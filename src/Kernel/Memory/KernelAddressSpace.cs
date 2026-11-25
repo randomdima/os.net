@@ -1,0 +1,128 @@
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Boot;
+using OsNet.Kernel.Diagnostics;
+
+namespace OsNet.Kernel.Memory
+{
+    /// <summary>
+    /// The kernel's own page tables, replacing the bootloader's, and the kernel virtual range allocator.
+    /// </summary>
+    /// <remarks>
+    /// Layout (4-level paging):
+    /// <list type="bullet">
+    /// <item>HHDM at the Limine offset: every non-reserved physical range, RW, NX.</item>
+    /// <item><see cref="DynamicBase"/> (PML4 slot 510): stacks, MMIO, and later heaps; reserved by bump allocation.</item>
+    /// <item>0xFFFFFFFF80000000 (PML4 slot 511): kernel image with W^X per section.</item>
+    /// </list>
+    /// </remarks>
+    internal static unsafe class KernelAddressSpace
+    {
+        public const ulong DynamicBase = 0xFFFF_FF00_0000_0000;
+        public const ulong DynamicSize = 512UL * 1024 * 1024 * 1024;
+
+        private static PageTables s_tables;
+        private static ulong s_nextDynamic;
+
+        public static PageTables* Tables
+        {
+            get { fixed (PageTables* tables = &s_tables) return tables; }
+        }
+
+        public static void Initialize(BootRequests* boot)
+        {
+            var exe = (ExecutableAddressResponse*)boot->ExecutableAddress.Response;
+            var memmap = (MemmapResponse*)boot->Memmap.Response;
+
+            PageTables.ConfigureNoExecute(CpuFeatures.NoExecute);
+            s_tables = PageTables.Create();
+
+            MapKernelImage(exe);
+            MapHigherHalfDirectMap(memmap);
+
+            ulong stackProbe = Cpu.ReadFramePointer();
+            if (s_tables.Translate(stackProbe) == ulong.MaxValue)
+                Panic.Halt("the boot stack is not covered by the new page tables");
+
+            s_tables.Activate();
+            s_nextDynamic = DynamicBase;
+        }
+
+        /// <summary>Reserves a page-aligned virtual range in the dynamic region. Ranges are never reused (until a real VA allocator exists).</summary>
+        public static ulong ReserveRange(ulong bytes)
+        {
+            ulong start = s_nextDynamic;
+            s_nextDynamic += PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
+            if (s_nextDynamic > DynamicBase + DynamicSize)
+                Panic.Halt("kernel dynamic virtual range exhausted");
+            return start;
+        }
+
+        /// <summary>Maps device registers; returns the virtual address corresponding to <paramref name="physical"/>.</summary>
+        public static ulong MapMmio(ulong physical, ulong bytes, CacheMode cache = CacheMode.Uncached)
+        {
+            ulong first = PhysicalMemory.AlignDown(physical, PageTables.Size4K);
+            ulong length = PhysicalMemory.AlignUp(physical + bytes, PageTables.Size4K) - first;
+            ulong virtualBase = ReserveRange(length);
+            for (ulong offset = 0; offset < length; offset += PageTables.Size4K)
+                s_tables.Map4K(virtualBase + offset, first + offset, PageFlags.Writable, cache);
+            return virtualBase + (physical - first);
+        }
+
+        /// <summary>Allocates a zeroed kernel stack with an unmapped guard page below it; returns the 16-byte aligned top.</summary>
+        public static ulong AllocateStack(ulong bytes, out ulong bottom)
+        {
+            ulong size = PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
+            ulong guard = ReserveRange(PageTables.Size4K + size);
+            bottom = guard + PageTables.Size4K;
+            for (ulong offset = 0; offset < size; offset += PageTables.Size4K)
+                s_tables.Map4K(bottom + offset, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+            return bottom + size;
+        }
+
+        private static void MapKernelImage(ExecutableAddressResponse* exe)
+        {
+            KernelImage layout = KernelImage.Current;
+            MapImageRange(exe, layout.Start, layout.TextEnd, PageFlags.Executable);
+            MapImageRange(exe, layout.RodataStart, layout.RodataEnd, PageFlags.None);
+            MapImageRange(exe, layout.DataStart, layout.End, PageFlags.Writable);
+        }
+
+        private static void MapImageRange(ExecutableAddressResponse* exe, ulong start, ulong end, PageFlags flags)
+        {
+            start = PhysicalMemory.AlignDown(start, PageTables.Size4K);
+            end = PhysicalMemory.AlignUp(end, PageTables.Size4K);
+            for (ulong va = start; va < end; va += PageTables.Size4K)
+                s_tables.Map4K(va, va - exe->VirtualBase + exe->PhysicalBase, flags | PageFlags.Global);
+        }
+
+        private static void MapHigherHalfDirectMap(MemmapResponse* memmap)
+        {
+            ulong offset = PhysicalMemory.HhdmOffset;
+            for (ulong i = 0; i < memmap->EntryCount; i++)
+            {
+                MemmapEntry* entry = memmap->Entries[i];
+                if (entry->Type == MemmapType.Reserved || entry->Type == MemmapType.BadMemory)
+                    continue;
+
+                ulong start = PhysicalMemory.AlignDown(entry->Base, PageTables.Size4K);
+                ulong end = PhysicalMemory.AlignUp(entry->Base + entry->Length, PageTables.Size4K);
+                ulong physical = start;
+                while (physical < end)
+                {
+                    bool canUseLarge = (physical & (PageTables.Size2M - 1)) == 0 && end - physical >= PageTables.Size2M;
+                    if (canUseLarge && s_tables.Translate(offset + physical) == ulong.MaxValue)
+                    {
+                        s_tables.Map2M(offset + physical, physical, PageFlags.Writable | PageFlags.Global);
+                        physical += PageTables.Size2M;
+                    }
+                    else
+                    {
+                        if (s_tables.Translate(offset + physical) == ulong.MaxValue)
+                            s_tables.Map4K(offset + physical, physical, PageFlags.Writable | PageFlags.Global);
+                        physical += PageTables.Size4K;
+                    }
+                }
+            }
+        }
+    }
+}

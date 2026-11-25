@@ -1,0 +1,155 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime;
+using Internal.Runtime.CompilerHelpers;
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Platform;
+
+namespace OsNet.Kernel.Diagnostics
+{
+    /// <summary>Fatal kernel errors: report over serial, signal failure to the host, halt this CPU.</summary>
+    /// <remarks>
+    /// Stack traces print raw addresses; <c>tools/symbolize.sh</c> resolves them against the kernel ELF on
+    /// the host. <c>in 0x...</c> is an exact instruction address, <c>at 0x...</c> a return address.
+    /// </remarks>
+    internal static unsafe class Panic
+    {
+        private const int MaxFrames = 32;
+        /// <summary>Frame pointers outside this window above the first frame are treated as the end of the chain.</summary>
+        private const ulong MaxStackSpan = 256 * 1024;
+        private const ulong HigherHalfStart = 0xFFFF_8000_0000_0000;
+
+        private static int s_depth;
+
+        [DoesNotReturn]
+        public static void Halt(string message)
+        {
+            Cpu.DisableInterrupts();
+            if (Enter())
+            {
+                Log.Write("os.net: PANIC: ");
+                Log.WriteLine(message);
+                WriteStackTrace(Cpu.ReadFramePointer());
+            }
+            Stop();
+        }
+
+        [DoesNotReturn]
+        public static void Interrupt(InterruptFrame* frame)
+        {
+            if (Enter())
+            {
+                Log.Write("os.net: PANIC: unhandled ");
+                Log.Write(ExceptionVector.Name(frame->Vector));
+                Log.Write(" (vector ");
+                Log.WriteDecimal(frame->Vector);
+                Log.Write(", error ");
+                Log.WriteHex(frame->ErrorCode);
+                Log.WriteLine(")");
+                if (frame->Vector == ExceptionVector.PageFault)
+                {
+                    Log.Write("  faulting address ");
+                    Log.WriteHex(Cpu.ReadCr2());
+                    Log.WriteChar('\n');
+                }
+                WriteRegisters(frame);
+                WriteInterruptedStackTrace(frame);
+            }
+            Stop();
+        }
+
+        /// <summary>Target of the corelib's compiler-generated checks until exception dispatch exists (M2).</summary>
+        [RuntimeExport("osnet_fail_fast")]
+        private static void FailFast(FailFastReason reason)
+        {
+            Cpu.DisableInterrupts();
+            if (Enter())
+            {
+                Log.Write("os.net: PANIC: fail-fast, reason ");
+                Log.WriteDecimal((ulong)reason);
+                Log.WriteChar('\n');
+                WriteStackTrace(Cpu.ReadFramePointer());
+            }
+            Stop();
+        }
+
+        /// <returns>False when already panicking: a nested panic only halts, so a broken reporter cannot recurse.</returns>
+        private static bool Enter() => ++s_depth == 1;
+
+        [DoesNotReturn]
+        private static void Stop()
+        {
+            QemuDebugExit.Exit(QemuDebugExit.Failure);
+            Cpu.HaltForever();
+        }
+
+        private static void WriteRegisters(InterruptFrame* f)
+        {
+            WriteRegister("rip", f->Rip); WriteRegister(" rsp", f->Rsp); WriteRegister(" rbp", f->Rbp); Log.WriteChar('\n');
+            WriteRegister("rax", f->Rax); WriteRegister(" rbx", f->Rbx); WriteRegister(" rcx", f->Rcx); Log.WriteChar('\n');
+            WriteRegister("rdx", f->Rdx); WriteRegister(" rsi", f->Rsi); WriteRegister(" rdi", f->Rdi); Log.WriteChar('\n');
+            WriteRegister("r8 ", f->R8); WriteRegister(" r9 ", f->R9); WriteRegister(" r10", f->R10); Log.WriteChar('\n');
+            WriteRegister("r11", f->R11); WriteRegister(" r12", f->R12); WriteRegister(" r13", f->R13); Log.WriteChar('\n');
+            WriteRegister("r14", f->R14); WriteRegister(" r15", f->R15); WriteRegister(" rfl", f->Rflags); Log.WriteChar('\n');
+            WriteRegister("cr3", Cpu.ReadCr3()); WriteRegister(" cs ", f->Cs); WriteRegister(" ss ", f->Ss); Log.WriteChar('\n');
+        }
+
+        private static void WriteRegister(string name, ulong value)
+        {
+            Log.Write("  ");
+            Log.Write(name);
+            Log.Write("=");
+            Log.WriteHex(value);
+        }
+
+        private static void WriteInterruptedStackTrace(InterruptFrame* frame)
+        {
+            Log.WriteLine("  stack:");
+            Log.Write("    in ");
+            Log.WriteHex(frame->Rip);
+            Log.WriteChar('\n');
+
+            // A frameless leaf (no push rbp) keeps its return address at [rsp], invisible to the RBP walk.
+            ulong top = *(ulong*)frame->Rsp;
+            if (KernelImage.Current.IsText(top))
+            {
+                WriteFrame(top);
+                Log.WriteLine("      (from [rsp]: correct if the faulting method has no frame)");
+            }
+            WalkFramePointers(frame->Rbp);
+        }
+
+        private static void WriteStackTrace(ulong framePointer)
+        {
+            Log.WriteLine("  stack:");
+            WalkFramePointers(framePointer);
+        }
+
+        /// <summary>Walks the RBP chain (ILC emits standard frames: [rbp] = caller rbp, [rbp + 8] = return address).</summary>
+        /// <remarks>Tail calls (RyuJIT emits them for <c>return Call()</c>) leave no frame, so callers can be missing.</remarks>
+        private static void WalkFramePointers(ulong framePointer)
+        {
+            ulong first = framePointer;
+            for (int i = 0; i < MaxFrames; i++)
+            {
+                if (framePointer < HigherHalfStart || (framePointer & 7) != 0 || framePointer - first > MaxStackSpan)
+                    return;
+                ulong returnAddress = ((ulong*)framePointer)[1];
+                if (returnAddress == 0)
+                    return;
+                WriteFrame(returnAddress);
+                ulong next = *(ulong*)framePointer;
+                if (next <= framePointer)
+                    return;
+                framePointer = next;
+            }
+        }
+
+        private static void WriteFrame(ulong ip)
+        {
+            Log.Write("    at ");
+            Log.WriteHex(ip);
+            Log.WriteChar('\n');
+        }
+    }
+}

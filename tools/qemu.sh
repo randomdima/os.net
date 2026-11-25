@@ -7,9 +7,10 @@
 #   --uefi     boot through OVMF instead of SeaBIOS
 #   --gdb      wait for a debugger on tcp::1234 before the first instruction
 #   --log      also copy serial output to FILE
+#   --symbols  kernel ELF; on a failed test, panic stack frames from the log are symbolised against it
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" image=""
+test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" symbols="" image=""
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
@@ -17,6 +18,7 @@ for arg in "$@"; do
         --gdb) gdb=1 ;;
         --timeout=*) timeout_s=${arg#*=} ;;
         --log=*) log=${arg#*=} ;;
+        --symbols=*) symbols=${arg#*=} ;;
         -*) echo "unknown option: $arg" >&2; exit 2 ;;
         *) image=$arg ;;
     esac
@@ -67,7 +69,12 @@ timeout "$timeout_s" qemu-system-x86_64 "${args[@]}" || status=$?
 # isa-debug-exit: QEMU status = (value << 1) | 1; values are OsNet.Kernel.Platform.QemuDebugExit.
 case $status in
     33) echo "qemu: PASS"; exit 0 ;;
-    35) echo "qemu: FAIL (kernel reported failure)"; exit 1 ;;
-    124) echo "qemu: FAIL (timeout after ${timeout_s}s)"; exit 1 ;;
-    *) echo "qemu: FAIL (exit status $status)"; exit 1 ;;
+    35) echo "qemu: FAIL (kernel reported failure)" ;;
+    124) echo "qemu: FAIL (timeout after ${timeout_s}s)" ;;
+    *) echo "qemu: FAIL (exit status $status)" ;;
 esac
+if [[ -n "$log" && -n "$symbols" ]] && grep -aqE '^\s+(in|at) 0x' "$log"; then
+    echo "symbolised stack:"
+    "$(dirname "$0")/symbolize.sh" "$log" "$symbols"
+fi
+exit 1

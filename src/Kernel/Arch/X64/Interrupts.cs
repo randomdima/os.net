@@ -1,0 +1,100 @@
+using System.Runtime;
+using System.Runtime.InteropServices;
+using OsNet.Kernel.Diagnostics;
+
+namespace OsNet.Kernel.Arch.X64
+{
+    /// <summary>IDT setup and the managed side of interrupt dispatch.</summary>
+    /// <remarks>
+    /// Handlers run with interrupts disabled on an IST stack and must not allocate, block, or take locks
+    /// that interrupted code may hold (OS-Plan.md §5.2).
+    /// </remarks>
+    internal static unsafe class Interrupts
+    {
+        public const int VectorCount = 256;
+        public const byte SpuriousVector = 0xFF;
+
+        private const int StubStride = 16;
+        private const byte InterruptGatePresent = 0x8E;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IdtTable { public fixed ulong Raw[VectorCount * 2]; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HandlerTable { public fixed ulong Entries[VectorCount]; }
+
+#pragma warning disable CS0169 // only accessed through `fixed`, which Roslyn does not count as a use
+        private static IdtTable s_idt;
+        private static HandlerTable s_handlers;
+#pragma warning restore CS0169
+
+        public static void Initialize()
+        {
+            ulong stubs = (ulong)(delegate*<void>)&Cpu.IsrStubs;
+            fixed (ulong* idt = s_idt.Raw)
+            {
+                for (int vector = 0; vector < VectorCount; vector++)
+                {
+                    ulong handler = stubs + (ulong)(vector * StubStride);
+                    idt[vector * 2] = (handler & 0xFFFF)
+                        | ((ulong)Gdt.KernelCode << 16)
+                        | ((ulong)IstFor(vector) << 32)
+                        | ((ulong)InterruptGatePresent << 40)
+                        | (((handler >> 16) & 0xFFFF) << 48);
+                    idt[vector * 2 + 1] = handler >> 32;
+                }
+
+                DescriptorTablePointer idtr;
+                idtr.Limit = (ushort)(VectorCount * 16 - 1);
+                idtr.Base = (ulong)idt;
+                Cpu.LoadIdt(&idtr);
+            }
+        }
+
+        private static byte IstFor(int vector)
+        {
+            switch (vector)
+            {
+                case ExceptionVector.DoubleFault: return Gdt.IstDoubleFault;
+                case ExceptionVector.Nmi: return Gdt.IstNmi;
+                case ExceptionVector.MachineCheck: return Gdt.IstMachineCheck;
+                default: return Gdt.IstGeneral;
+            }
+        }
+
+        /// <summary>Installs <paramref name="handler"/> for <paramref name="vector"/>, returning the previous one (null if none).</summary>
+        public static delegate*<InterruptFrame*, void> SetHandler(byte vector, delegate*<InterruptFrame*, void> handler)
+        {
+            fixed (ulong* entries = s_handlers.Entries)
+            {
+                var previous = (delegate*<InterruptFrame*, void>)entries[vector];
+                entries[vector] = (ulong)handler;
+                return previous;
+            }
+        }
+
+        [RuntimeExport("osnet_interrupt_dispatch")]
+        private static void Dispatch(InterruptFrame* frame)
+        {
+            ulong vector = frame->Vector;
+
+            delegate*<InterruptFrame*, void> handler;
+            fixed (ulong* entries = s_handlers.Entries)
+                handler = (delegate*<InterruptFrame*, void>)entries[vector & 0xFF];
+
+            if (handler != null)
+            {
+                handler(frame);
+                return;
+            }
+
+            if (vector < ExceptionVector.Count && FaultProbe.TryRecover(frame))
+                return;
+
+            if (vector == SpuriousVector)
+                return;
+
+            Panic.Interrupt(frame);
+        }
+    }
+}

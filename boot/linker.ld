@@ -19,11 +19,13 @@ SECTIONS
     .text : {
         *(.text .text.*)
         *(__managedcode)
+        __text_end = .;
     } :text
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
     .rodata : {
+        __rodata_start = .;
         *(.rodata .rodata.*)
     } :rodata
 
@@ -37,11 +39,13 @@ SECTIONS
 
     .dotnet_eh_table : {
         KEEP(*(.dotnet_eh_table))
+        __rodata_end = .;
     } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
     .data : {
+        __data_start = .;
         KEEP(*(.limine_requests))
         *(.data .data.*)
     } :data

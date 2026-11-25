@@ -65,6 +65,15 @@ namespace System.Runtime.CompilerServices
     [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Method, Inherited = false)]
     public sealed class CompilerGeneratedAttribute : Attribute { }
 
+    [AttributeUsage(AttributeTargets.Field, Inherited = false)]
+    public sealed class FixedBufferAttribute : Attribute
+    {
+        public FixedBufferAttribute(Type elementType, int length) { }
+    }
+
+    [AttributeUsage(AttributeTargets.Struct)]
+    public sealed class UnsafeValueTypeAttribute : Attribute { }
+
     public static unsafe class RuntimeHelpers
     {
         public static int OffsetToStringData => sizeof(nint) + sizeof(int);

@@ -36,6 +36,8 @@ namespace OsNet.Kernel.Boot
         public Request Hhdm;
         public Request Memmap;
         public Request ExecutableAddress;
+        public Request ExecutableCommandLine;
+        public Request TscFrequency;
 
         public bool BaseRevisionSupported => BaseRevision == 0;
     }
@@ -101,5 +103,19 @@ namespace OsNet.Kernel.Boot
         public ulong Revision;
         public ulong PhysicalBase;
         public ulong VirtualBase;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct ExecutableCommandLineResponse
+    {
+        public ulong Revision;
+        public byte* CommandLine;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TscFrequencyResponse
+    {
+        public ulong Revision;
+        public ulong Frequency;
     }
 }

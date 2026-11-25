@@ -17,6 +17,7 @@ KERNEL_OBJ := $(OUT)/kernel.o
 ENTRY_OBJ  := $(OUT)/entry.o
 KERNEL_ELF := $(OUT)/osnet-kernel.elf
 ISO        := $(BUILD)/osnet.iso
+TEST_ISO   := $(BUILD)/osnet-test.iso
 
 CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
 
@@ -26,11 +27,13 @@ ILC_FLAGS := --systemmodule:OsNet.CoreLib --targetos:linux --targetarch:x64 \
              --map:$(OUT)/kernel.map.xml
 
 QEMU_TIMEOUT ?= 60
+# Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
+CMDLINE ?=
 
-.PHONY: all iso run run-uefi test test-uefi check debug clean distclean
+.PHONY: all iso run run-uefi test test-uefi host-test check debug clean distclean FORCE
 
 all: iso
-iso: $(ISO)
+iso: $(ISO) $(TEST_ISO)
 
 $(ILC):
 	dotnet restore tools/ilc-package -p:IlcVersion=$(ILC_VERSION) --nologo -v q
@@ -53,19 +56,37 @@ $(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) boot/linker.ld
 $(LIMINE)/limine: tools/fetch-limine.sh
 	tools/fetch-limine.sh $(LIMINE)
 
-$(ISO): $(KERNEL_ELF) boot/limine.conf $(LIMINE)/limine
-	rm -rf $(ISO_ROOT)
-	mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
-	cp $(KERNEL_ELF) $(ISO_ROOT)/boot/
-	cp boot/limine.conf $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) \
-	   $(ISO_ROOT)/boot/limine/
-	cp $(LIMINE)/BOOTX64.EFI $(ISO_ROOT)/EFI/BOOT/
+# $(call make-iso,<output.iso>,<limine.conf>,<staging dir>)
+define make-iso
+	rm -rf $(3)
+	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT
+	cp $(KERNEL_ELF) $(3)/boot/
+	cp $(2) $(3)/boot/limine/limine.conf
+	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
+	cp $(LIMINE)/BOOTX64.EFI $(3)/EFI/BOOT/
 	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin \
 	        -no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
 	        -apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
 	        -efi-boot-part --efi-boot-image --protective-msdos-label \
-	        $(ISO_ROOT) -o $@
-	$(LIMINE)/limine bios-install $@ 2>/dev/null
+	        $(3) -o $(1)
+	$(LIMINE)/limine bios-install $(1) 2>/dev/null
+endef
+
+# Rewritten only when CMDLINE changes, so the image is not rebuilt needlessly.
+$(BUILD)/limine-run.conf: boot/limine.conf FORCE
+	@mkdir -p $(BUILD)
+	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+
+$(ISO): $(KERNEL_ELF) $(BUILD)/limine-run.conf $(LIMINE)/limine
+	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
+
+# Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
+$(BUILD)/limine-test.conf: boot/limine.conf
+	sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test|' $< > $@
+
+$(TEST_ISO): $(KERNEL_ELF) $(BUILD)/limine-test.conf $(LIMINE)/limine
+	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO)
 	tools/qemu.sh $(ISO)
@@ -76,16 +97,19 @@ run-uefi: $(ISO)
 debug: $(ISO)
 	tools/qemu.sh --gdb $(ISO)
 
-test: $(ISO)
-	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log $(ISO)
+test: $(TEST_ISO)
+	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) $(TEST_ISO)
 
-test-uefi: $(ISO)
-	tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log $(ISO)
+test-uefi: $(TEST_ISO)
+	tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) $(TEST_ISO)
 
-check: test test-uefi
+host-test:
+	dotnet test tests/HostTests --nologo -v q
+
+check: host-test test test-uefi
 
 clean:
-	rm -rf $(OUT) $(ISO_ROOT) $(ISO) $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
+	rm -rf $(OUT) $(ISO_ROOT) $(ISO_ROOT)-test $(ISO) $(TEST_ISO) $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
 
 distclean:
 	rm -rf $(BUILD)

@@ -1,108 +1,131 @@
 using System.Runtime;
-using Internal.Runtime.CompilerHelpers;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Boot;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Drivers;
+using OsNet.Kernel.Memory;
 using OsNet.Kernel.Platform;
+using OsNet.Kernel.Testing;
+using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel
 {
     internal static unsafe class KernelMain
     {
-        /// <summary>Called once by <c>_start</c> on the bootstrap CPU, with SSE enabled and interrupts off.</summary>
+        private const ulong BootStackBytes = 64 * 1024;
+
+        private static BootRequests* s_boot;
+        private static ulong s_bootStackBottom;
+
+        /// <summary>Lowest mapped byte of the kernel's boot stack; the page below it is the unmapped guard.</summary>
+        public static ulong BootStackBottom => s_bootStackBottom;
+
+        /// <summary>Called once by <c>_start</c> on the bootstrap CPU, with SSE enabled and interrupts off, on the bootloader's stack.</summary>
         [RuntimeExport("osnet_kmain")]
         private static void Main()
         {
             Serial16550.Initialize();
             Log.WriteLine("os.net: kernel entered");
 
-            BootRequests* boot = Limine.Requests();
-            if (!boot->BaseRevisionSupported)
-                Panic("bootloader does not support Limine base revision 6");
+            s_boot = Limine.Requests();
+            if (!s_boot->BaseRevisionSupported)
+                Panic.Halt("bootloader does not support Limine base revision 6");
+            RequireResponses(s_boot);
+            CommandLine.Initialize(s_boot);
 
-            ReportBootloader(boot);
-            ReportHhdm(boot);
-            ReportExecutable(boot);
-            ReportMemory(boot);
+            CpuFeatures.Detect();
+            ExtendedState.Initialize();
+            Gdt.Initialize();
+            Interrupts.Initialize();
 
-            Log.WriteLine("os.net: boot ok");
-            QemuDebugExit.Exit(QemuDebugExit.Success);
-            Cpu.HaltForever();
+            var hhdm = (HhdmResponse*)s_boot->Hhdm.Response;
+            PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
+            KernelAddressSpace.Initialize(s_boot);
+
+            ulong stackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);
+            Cpu.CallOnStack(stackTop, &MainOnKernelStack);
         }
 
-        private static void ReportBootloader(BootRequests* boot)
+        /// <summary>Continues boot on a kernel-owned, guard-paged stack; the bootloader's memory is no longer needed from here.</summary>
+        private static void MainOnKernelStack()
         {
-            var info = (BootloaderInfoResponse*)boot->BootloaderInfo.Response;
-            if (info == null)
-                return;
-            Log.Write("  bootloader: ");
-            Log.WriteAscii(info->Name);
-            Log.Write(" ");
-            Log.WriteAscii(info->Version);
-            Log.WriteChar('\n');
-        }
+            Tsc.Initialize(s_boot);
+            LocalApic.Initialize();
+            Timer.Start();
+            Cpu.EnableInterrupts();
 
-        private static void ReportHhdm(BootRequests* boot)
-        {
-            var hhdm = (HhdmResponse*)boot->Hhdm.Response;
-            if (hhdm == null)
-                Panic("no HHDM response");
-            Log.Write("  hhdm offset: ");
-            Log.WriteHex(hhdm->Offset);
-            Log.WriteChar('\n');
-        }
+            Report();
 
-        private static void ReportExecutable(BootRequests* boot)
-        {
-            var exe = (ExecutableAddressResponse*)boot->ExecutableAddress.Response;
-            if (exe == null)
-                Panic("no executable address response");
-            Log.Write("  kernel: phys ");
-            Log.WriteHex(exe->PhysicalBase);
-            Log.Write(" virt ");
-            Log.WriteHex(exe->VirtualBase);
-            Log.WriteChar('\n');
-        }
+            if (CommandLine.HasFlag("crash"))
+                CrashDiagnostics.PageFaultInNestedCalls();
 
-        private static void ReportMemory(BootRequests* boot)
-        {
-            var memmap = (MemmapResponse*)boot->Memmap.Response;
-            if (memmap == null)
-                Panic("no memory map response");
-
-            ulong usableBytes = 0;
-            for (ulong i = 0; i < memmap->EntryCount; i++)
+            if (CommandLine.TestMode)
             {
-                MemmapEntry* entry = memmap->Entries[i];
-                if (entry->Type == MemmapType.Usable)
-                    usableBytes += entry->Length;
+                bool passed = KernelTests.RunAll();
+                QemuDebugExit.Exit(passed ? QemuDebugExit.Success : QemuDebugExit.Failure);
+                Cpu.HaltForever();
             }
 
-            Log.Write("  memory map: ");
-            Log.WriteDecimal(memmap->EntryCount);
-            Log.Write(" entries, ");
-            Log.WriteDecimal(usableBytes / (1024 * 1024));
-            Log.WriteLine(" MiB usable");
+            Log.WriteLine("os.net: boot ok");
+            while (true)
+                Cpu.EnableInterruptsAndHalt();
         }
 
-        private static void Panic(string message)
+        private static void RequireResponses(BootRequests* boot)
         {
-            Log.Write("os.net: PANIC: ");
-            Log.WriteLine(message);
-            QemuDebugExit.Exit(QemuDebugExit.Failure);
-            Cpu.HaltForever();
+            if (boot->Hhdm.Response == null)
+                Panic.Halt("no HHDM response");
+            if (boot->Memmap.Response == null)
+                Panic.Halt("no memory map response");
+            if (boot->ExecutableAddress.Response == null)
+                Panic.Halt("no executable address response");
         }
 
-        /// <summary>Target of the corelib's compiler-generated checks until exception dispatch exists (M2).</summary>
-        [RuntimeExport("osnet_fail_fast")]
-        private static void FailFast(FailFastReason reason)
+        private static void Report()
         {
-            Log.Write("os.net: PANIC: fail-fast, reason ");
-            Log.WriteDecimal((ulong)reason);
+            var info = (BootloaderInfoResponse*)s_boot->BootloaderInfo.Response;
+            if (info != null)
+            {
+                Log.Write("  bootloader: ");
+                Log.WriteAscii(info->Name);
+                Log.Write(" ");
+                Log.WriteAscii(info->Version);
+                Log.WriteChar('\n');
+            }
+            if (CommandLine.Text != null && *CommandLine.Text != 0)
+            {
+                Log.Write("  cmdline: ");
+                Log.WriteAscii(CommandLine.Text);
+                Log.WriteChar('\n');
+            }
+
+            Log.Write("  cpu: xsave=");
+            Log.WriteDecimal(CpuFeatures.Xsave ? 1UL : 0);
+            Log.Write(" nx=");
+            Log.WriteDecimal(CpuFeatures.NoExecute ? 1UL : 0);
+            Log.Write(" invariant-tsc=");
+            Log.WriteDecimal(CpuFeatures.InvariantTsc ? 1UL : 0);
+            Log.Write(" extended-state=");
+            Log.WriteDecimal(ExtendedState.SaveAreaBytes);
+            Log.WriteLine(" B");
+
+            Log.Write("  memory: ");
+            Log.WriteDecimal(PhysicalMemory.FreeBytes / (1024 * 1024));
+            Log.Write(" MiB free of ");
+            Log.WriteDecimal(PhysicalMemory.ManagedBytes / (1024 * 1024));
+            Log.Write(" MiB, page tables at ");
+            Log.WriteHex(KernelAddressSpace.Tables->RootPhysical);
             Log.WriteChar('\n');
-            QemuDebugExit.Exit(QemuDebugExit.Failure);
-            Cpu.HaltForever();
+
+            Log.Write("  time: tsc ");
+            Log.WriteDecimal(Tsc.Frequency / 1_000_000);
+            Log.Write(" MHz, lapic ");
+            Log.WriteDecimal(LocalApic.Id);
+            Log.Write(" timer ");
+            Log.WriteDecimal(LocalApic.TimerFrequency / 1000);
+            Log.Write(" kHz, tick ");
+            Log.WriteDecimal(Timer.Hz);
+            Log.WriteLine(" Hz");
         }
     }
 }

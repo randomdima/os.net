@@ -6,7 +6,14 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **M0 — toolchain and first light: done.**
 - A C# kernel, compiled by ILC (used only as the boot-image writer), boots through Limine on BIOS and UEFI.
-- It reports boot information over serial, then exits QEMU with a pass/fail status.
+
+**M1 — CPU and memory: done.**
+- Own GDT/TSS with IST stacks and a 256-vector IDT. Interrupt entry saves the full register and XSAVE state and dispatches to C# handlers.
+- Unhandled exceptions panic with a register dump and a frame-pointer stack trace, which the host symbolises against the kernel ELF.
+- A bitmap frame allocator, the kernel's own 4-level page tables (W^X kernel image, NX direct map), a kernel virtual-range allocator, and guard-paged stacks.
+- TSC and a periodic LAPIC timer at 100 Hz.
+
+**Deviation from plan:** the timer is periodic. TSC-deadline one-shot mode moves to the scheduler work in M2.
 
 ## Prerequisites
 
@@ -28,8 +35,10 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 |---|---|
 | `make` | Build `build/osnet.iso` |
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
-| `make test` / `make test-uefi` | Headless boot; exit 0 iff the kernel reports success |
-| `make check` | Both boot tests |
+| `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. |
+| `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel logic |
+| `make check` | Host tests, plus both boot tests |
+| `make run CMDLINE=crash` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `make debug` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
 
 KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
@@ -39,8 +48,9 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 ```
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 src/CoreLib/  kernel-world system module (minimal; replaced by the real CoreLib in M2)
-src/Kernel/   kernel (C#)
-tools/        build/run helpers
+src/Kernel/   kernel (C#): Arch/X64, Memory, Time, Drivers, Diagnostics, Testing
+tests/        host-side unit tests (kernel sources compiled against the real BCL)
+tools/        build, run and symbolisation helpers
 ```
 
 ## Pipeline
@@ -56,3 +66,7 @@ The kernel world has no GC, no exception dispatch and no module initialisation y
 - **No casts**, `is`, `as`, or covariant array stores.
 
 Compiler-generated checks (bounds, null, overflow) fail fast into a kernel panic.
+
+Interrupt handlers have further constraints:
+- They run with interrupts disabled, on an IST stack.
+- They must not allocate frames, block, or take locks that interrupted code may hold.

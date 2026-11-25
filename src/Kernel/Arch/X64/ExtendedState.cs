@@ -1,0 +1,40 @@
+using OsNet.Kernel.Diagnostics;
+
+namespace OsNet.Kernel.Arch.X64
+{
+    /// <summary>
+    /// x87/SSE/AVX register state saved on interrupt entry (and, from M2, on context switch).
+    /// </summary>
+    /// <remarks>
+    /// Only x87 and SSE are enabled in XCR0: the kernel is compiled for x86-64-v2 and the JIT ISA must never
+    /// exceed the state the kernel saves (OS-Plan.md §5.3). AVX is enabled together with a raised ISA level.
+    /// </remarks>
+    internal static class ExtendedState
+    {
+        private const ulong Xcr0X87 = 1UL << 0;
+        private const ulong Xcr0Sse = 1UL << 1;
+
+        /// <summary>Must equal EXTENDED_STATE_AREA in boot/entry.S.</summary>
+        private const uint InterruptSaveAreaBytes = 4096;
+
+        public static uint SaveAreaBytes { get; private set; }
+
+        public static void Initialize()
+        {
+            if (!CpuFeatures.Xsave)
+            {
+                SaveAreaBytes = 512;
+                return;
+            }
+
+            Cpu.WriteCr4(Cpu.ReadCr4() | ControlRegisters.Cr4OsXsave);
+            Cpu.WriteExtendedControlRegister(0, Xcr0X87 | Xcr0Sse);
+
+            SaveAreaBytes = Cpu.Cpuid(0xD, 0).Ebx;
+            if (SaveAreaBytes > InterruptSaveAreaBytes)
+                Panic.Halt("XSAVE area for the enabled state exceeds the interrupt save area");
+
+            Cpu.SetInterruptXsaveMode(1);
+        }
+    }
+}
