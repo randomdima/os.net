@@ -27,7 +27,7 @@ ILC_FLAGS := --systemmodule:System.Private.CoreLib --targetos:linux --targetarch
              --generateunmanagedentrypoints:System.Private.CoreLib \
              --map:$(OUT)/kernel.map.xml
 
-QEMU_TIMEOUT ?= 60
+QEMU_TIMEOUT ?= 180
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
 

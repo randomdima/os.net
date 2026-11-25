@@ -1,0 +1,257 @@
+using System.Runtime;
+using System.Runtime.CompilerServices;
+using Internal.Runtime;
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
+
+namespace OsNet.Kernel.Runtime
+{
+    /// <summary>
+    /// Stop-the-world, non-moving mark-sweep collector for <see cref="GcHeap"/> (OS-Plan.md §5.6, first stage).
+    /// </summary>
+    /// <remarks>
+    /// <para>Roots: every thread's stack and saved registers, scanned conservatively (any word that points
+    /// into a live block keeps it alive, interior pointers included); GC static bases; GC handles; the
+    /// argument pointer of every thread. Objects are traced precisely through their type's GCDesc (layout as
+    /// dotnet/runtime src/coreclr/gc/gcdesc.h, walk as gc.cpp <c>go_through_object</c>).</para>
+    /// <para>Stopping the world is disabling interrupts: on one CPU every other thread is switched out with its
+    /// registers on its stack. Finalizers are not run.</para>
+    /// </remarks>
+    internal static unsafe class GarbageCollector
+    {
+        /// <summary>Mark bit in an object's header word (unused by the runtime layer).</summary>
+        public const ulong MarkBit = 1UL << 63;
+
+        private const int MarkStackCapacity = 64 * 1024;
+
+        [RuntimeImport("osnet_spill_registers_and_call"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void SpillRegistersAndCall(delegate*<ulong, void> continuation);
+
+        private static void** s_markStack;
+        private static int s_markCount;
+        private static bool s_markOverflow;
+
+        private static ulong s_collections;
+        private static ulong s_lastFreedBytes;
+        private static ulong s_lastLiveBytes;
+
+        public static ulong Collections => s_collections;
+        public static ulong LastFreedBytes => s_lastFreedBytes;
+        public static ulong LastLiveBytes => s_lastLiveBytes;
+
+        /// <summary>Collection needs every thread's stack bounds, which exist once the boot thread adopted its kernel stack.</summary>
+        public static bool CanCollect => s_markStack != null && Scheduler.IsRunning && Scheduler.Current->StackTop != 0 && !Interrupts.InHandler;
+
+        public static void Initialize()
+        {
+            ulong bytes = (ulong)MarkStackCapacity * (ulong)sizeof(void*);
+            s_markStack = (void**)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateContiguous(bytes / PhysicalMemory.FrameSize, PhysicalMemory.FrameSize));
+        }
+
+        public static void Collect()
+        {
+            if (!CanCollect)
+                Panic.Halt("garbage collection requested before the runtime can collect");
+            InterruptGuard guard = InterruptGuard.Enter();
+            SpillRegistersAndCall(&CollectFromStackPointer);
+            guard.Exit();
+        }
+
+        [RuntimeExport("RhCollect")]
+        private static void CollectExport(int generation, int mode, int lowMemory) => Collect();
+
+        [RuntimeExport("RhGetGcCollectionCount")]
+        private static int CollectionCount(int generation, int getSpecialGcCount) => (int)s_collections;   // DllImport bool marshals as 4-byte BOOL
+
+        private static void CollectFromStackPointer(ulong currentStackPointer)
+        {
+            s_markCount = 0;
+            s_markOverflow = false;
+
+            ScanRange(currentStackPointer, Scheduler.Current->StackTop);
+            Scheduler.ForEachThread(&ScanThread);
+            Modules.ForEachStaticBaseSlot(&MarkSlot);
+            RuntimeServices.ForEachHandleSlot(&MarkSlot);
+
+            Drain();
+            while (s_markOverflow)
+            {
+                s_markOverflow = false;
+                RescanMarkedObjects();
+                Drain();
+            }
+
+            Sweep();
+            s_collections++;
+        }
+
+        private static void ScanThread(ThreadControlBlock* thread)
+        {
+            MarkCandidate((ulong)thread->Argument);
+            if (thread == Scheduler.Current || thread->State == ThreadState.Exited || thread->StackTop == 0)
+                return;
+            ScanRange(thread->SavedRsp, thread->StackTop);
+        }
+
+        private static void ScanRange(ulong low, ulong high)
+        {
+            for (ulong* word = (ulong*)low; word < (ulong*)high; word++)
+                MarkCandidate(*word);
+        }
+
+        private static void MarkSlot(void** slot) => MarkCandidate((ulong)*slot);
+
+        /// <summary>Conservative: any address inside a live block marks that block's object.</summary>
+        private static void MarkCandidate(ulong value)
+        {
+            void* obj = GcHeap.FindObject(value);
+            if (obj != null)
+                MarkAndPush(obj);
+        }
+
+        private static void MarkAndPush(void* obj)
+        {
+            ulong* header = GcHeap.Header(obj);
+            if ((*header & MarkBit) != 0)
+                return;
+            *header |= MarkBit;
+            if (!(*(MethodTable**)obj)->ContainsGCPointers)
+                return;
+            if (s_markCount == MarkStackCapacity)
+            {
+                s_markOverflow = true;      // marked but not traced: found again by RescanMarkedObjects
+                return;
+            }
+            s_markStack[s_markCount++] = obj;
+        }
+
+        private static void Drain()
+        {
+            while (s_markCount > 0)
+                TraceReferences(s_markStack[--s_markCount]);
+        }
+
+        /// <summary>After a mark-stack overflow: traces every marked object again so none is missed (re-marking is a no-op).</summary>
+        private static void RescanMarkedObjects()
+        {
+            for (ulong block = GcHeap.Start; block < GcHeap.End;)
+            {
+                void* obj = (void*)(block + GcHeap.ObjectHeaderSize);
+                ulong size = GcHeap.BlockSize(obj);
+                if (!GcHeap.IsFree(obj) && (*GcHeap.Header(obj) & MarkBit) != 0 && (*(MethodTable**)obj)->ContainsGCPointers)
+                {
+                    TraceReferences(obj);
+                    if (s_markOverflow)
+                        Drain();
+                }
+                block += size;
+            }
+        }
+
+        /// <summary>Marks every object referenced from <paramref name="obj"/>'s reference fields, per its GCDesc.</summary>
+        private static void TraceReferences(void* obj)
+        {
+            MethodTable* type = *(MethodTable**)obj;
+            byte* o = (byte*)obj;
+            ulong size = GcHeap.BlockSize(obj);
+            long seriesCount = *((long*)type - 1);
+            nuint* series = (nuint*)((long*)type - 1) - 2;      // highest series: { seriessize, startoffset }
+
+            if (seriesCount >= 0)
+            {
+                for (long i = 0; i < seriesCount; i++, series -= 2)
+                {
+                    void** field = (void**)(o + series[1]);
+                    void** stop = (void**)((byte*)field + (long)series[0] + (long)size);
+                    for (; field < stop; field++)
+                        MarkField(*field);
+                }
+                return;
+            }
+
+            // Array of structs: repeating { uint nptrs; uint skip } items, from the highest series down.
+            void** element = (void**)(o + series[1]);
+            byte* end = o + size - GcHeap.ObjectHeaderSize;
+            uint* items = (uint*)series;
+            while ((byte*)element < end)
+            {
+                for (long i = 0; i > seriesCount; i--)
+                {
+                    uint count = items[2 * i];
+                    uint skip = items[2 * i + 1];
+                    void** stop = element + count;
+                    do
+                    {
+                        MarkField(*element);
+                        element++;
+                    } while (element < stop);
+                    element = (void**)((byte*)stop + skip);
+                }
+            }
+        }
+
+        /// <summary>Precise: a reference field holds null, a frozen (image) object, or an object start in the heap.</summary>
+        private static void MarkField(void* reference)
+        {
+            ulong address = (ulong)reference;
+            if (address < GcHeap.Start || address >= GcHeap.End)
+                return;
+            MarkAndPush(reference);
+        }
+
+        /// <summary>Frees every unmarked block, coalescing runs into free blocks, and clears the marks of survivors.</summary>
+        private static void Sweep()
+        {
+            GcHeap.ResetFreeList();
+            ulong tail = 0;
+            ulong freeStart = 0;
+            ulong freedBytes = 0;
+            ulong liveBytes = 0;
+            ulong liveObjects = 0;
+
+            ulong block = GcHeap.Start;
+            ulong end = GcHeap.End;
+            while (block < end)
+            {
+                void* obj = (void*)(block + GcHeap.ObjectHeaderSize);
+                ulong size = GcHeap.BlockSize(obj);
+                bool free = GcHeap.IsFree(obj);
+                bool live = !free && (*GcHeap.Header(obj) & MarkBit) != 0;
+
+                if (live)
+                {
+                    *GcHeap.Header(obj) &= ~MarkBit;
+                    liveBytes += size;
+                    liveObjects++;
+                    if (freeStart != 0)
+                    {
+                        GcHeap.AddFreeBlock(freeStart, block - freeStart, ref tail);
+                        freeStart = 0;
+                    }
+                }
+                else
+                {
+                    if (!free)
+                        freedBytes += size;
+                    if (freeStart == 0)
+                        freeStart = block;
+                    else
+                        GcHeap.ClearBlockStart(block);
+                }
+                block += size;
+            }
+
+            if (freeStart != 0)
+            {
+                GcHeap.ClearBlockStart(freeStart);
+                GcHeap.TrimEnd(freeStart);
+            }
+
+            s_lastFreedBytes = freedBytes;
+            s_lastLiveBytes = liveBytes;
+            GcHeap.OnCollectionFinished(liveBytes, liveObjects);
+        }
+    }
+}

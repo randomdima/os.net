@@ -89,13 +89,7 @@ namespace OsNet.Kernel.Runtime
             return slot;
         }
 
-        // ---- GC queries (no collector yet) ----
-
-        [RuntimeExport("RhCollect")]
-        private static void Collect(int generation, int mode, int lowMemory) { }
-
-        [RuntimeExport("RhGetGcCollectionCount")]
-        private static int GetGcCollectionCount(int generation, int getSpecialGcCount) => 0;   // DllImport bool marshals as 4-byte BOOL
+        // ---- GC queries ----
 
         [RuntimeExport("RhGetMaxGcGeneration")]
         private static int GetMaxGcGeneration() => 0;

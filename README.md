@@ -21,7 +21,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Casting, type tests, virtual and interface dispatch. The kernel world now builds on NativeAOT's managed runtime layer (`Runtime.Base` + `Test.CoreLib`, vendored unmodified in `third_party/dotnet-runtime`), whose native imports the kernel implements in C#.
 - [x] Stack walking and exception dispatch. A C# DWARF CFI unwinder over ILC's `.eh_frame` and an EH clause decoder for ILC's unwind blocks support upstream's managed two-pass dispatcher: catch, filter, finally, rethrow, and exceptions thrown inside catch/finally/filter. `eh-trace` on the kernel command line logs the walk.
 - [x] Threads and a preemptive round-robin scheduler (single CPU): kernel threads with guard-paged stacks, timer preemption, yield/sleep/join, events, and per-thread exception chains.
-- [ ] Mark-sweep GC.
+- [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. Finalizers are not run yet.
 - [ ] Switch to the real CoreLib.
 
 ## Prerequisites
@@ -69,8 +69,9 @@ C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2)
 
 ## Kernel-world rules (current)
 
-The kernel world has a heap, initialised statics, casting, dispatch, exceptions and threads, but no collector yet:
-- **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers.
+The kernel world has a collected heap, initialised statics, casting, dispatch, exceptions and threads:
+- **Allocation (`new`) works and garbage is collected** (automatically every 16 MiB, or more as live data grows). It is forbidden in interrupt handlers.
+- **Objects referenced only from unmanaged memory are not roots.** Only thread stacks, saved registers, statics, GC handles and thread arguments are; keep such objects reachable from one of those.
 - **Exceptions work in thread context, not inside interrupt handlers.** An unhandled exception panics the kernel. CPU faults such as null dereference still panic directly; mapping them to `NullReferenceException` is a later step.
 - **No `[ThreadStatic]`, finalizers, or generic virtual methods** (those need the type loader).
 - **The system module is minimal** (Test.CoreLib): no `List<T>`, no string formatting, no `Span<T>` helpers.

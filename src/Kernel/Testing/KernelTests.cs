@@ -30,6 +30,7 @@ namespace OsNet.Kernel.Testing
             TypeSystemTests.Register(ref run);
             ExceptionTests.Register(ref run);
             ThreadingTests.Register(ref run);
+            GcTests.Register(ref run);
 
             run.WriteSummary();
             return run.Failed == 0;

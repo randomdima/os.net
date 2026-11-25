@@ -48,6 +48,7 @@ namespace OsNet.Kernel
             GcHeap.Initialize();
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
             RuntimeServices.Initialize();
+            GarbageCollector.Initialize();
             Runtime.Unwinding.FrameIterator.Initialize();
             Modules.Initialize();
 

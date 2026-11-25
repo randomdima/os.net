@@ -203,6 +203,29 @@ osnet_thread_trampoline:
     call osnet_thread_main
     ud2
 
+/* void osnet_spill_registers_and_call(void (*fn)(ulong rsp)) — pushes the callee-saved registers so a
+   conservative stack scan from the passed RSP sees every object reference the caller's frames hold. */
+    .global osnet_spill_registers_and_call
+osnet_spill_registers_and_call:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rax, rdi
+    mov rdi, rsp
+    sub rsp, 8                      /* 16-byte alignment at the call */
+    call rax
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
 /* ulong osnet_save_flags_and_disable_interrupts(void) / void osnet_restore_flags(ulong) */
     .global osnet_save_flags_and_disable_interrupts
 osnet_save_flags_and_disable_interrupts:

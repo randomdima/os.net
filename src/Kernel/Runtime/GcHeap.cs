@@ -8,13 +8,17 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Runtime
 {
     /// <summary>
-    /// The managed object heap: allocation entry points that ILC-generated code calls (<c>RhpNew*</c>).
+    /// The managed object heap: allocation entry points that ILC-generated code calls (<c>RhpNew*</c>), block
+    /// layout, and the free list that <see cref="GarbageCollector"/> refills.
     /// </summary>
     /// <remarks>
-    /// <para>Layout: one contiguous virtual range, committed (backed by zeroed frames) on demand. Objects are
-    /// laid out back to back, each <c>[header 8][MethodTable* 8][fields...]</c>, 8-byte aligned, so the heap
-    /// stays walkable by object size, which the mark-sweep collector relies on.</para>
-    /// <para>Allocation only, no collection yet (next M2 step). Never called from interrupt handlers.</para>
+    /// <para>One contiguous virtual range, committed on demand. Blocks lie back to back, 8-byte aligned, each
+    /// either an object (<c>[header 8][MethodTable* 8][fields...]</c>) or a free block formatted as an object
+    /// of <see cref="FreeType"/>. The heap is therefore always walkable by block size.</para>
+    /// <para>An object-start bitmap (one bit per 8 bytes) marks where blocks begin, so the collector can map
+    /// an interior pointer to its object. Objects never move.</para>
+    /// <para>Free blocks keep their free-list link in the header word. Live objects use bit 63 of the header
+    /// as the collector's mark bit; the rest of the header stays unused.</para>
     /// </remarks>
     internal static unsafe class GcHeap
     {
@@ -25,14 +29,35 @@ namespace OsNet.Kernel.Runtime
         /// <summary>Bytes before the MethodTable pointer in every object: the object header (sync block word).</summary>
         public const int ObjectHeaderSize = 8;
 
+        /// <summary>Smallest block: header, MethodTable pointer, and one more word (array length or a field).</summary>
+        public const ulong MinBlockBytes = 24;
+
+        /// <summary>Allocation volume between automatic collections, until live data dominates.</summary>
+        private const ulong MinCollectionBudget = 16 * 1024 * 1024;
+
         private static ulong s_start;
         private static ulong s_allocationPointer;
+        /// <summary>Highest bump pointer ever reached: memory below it may be dirty after the sweep trims the heap end.</summary>
+        private static ulong s_highWater;
         private static ulong s_committedEnd;
+        private static ulong* s_startBits;
         private static ulong s_objectCount;
 
+        /// <summary>First free block (block address, not object reference), linked through header words in address order.</summary>
+        private static ulong s_freeList;
+        private static ulong s_allocatedSinceCollection;
+        private static ulong s_collectionBudget;
+        private static bool s_collecting;
+
+        /// <summary>Type of free blocks: an array of bytes, so a block's size is encoded like any array's.</summary>
+        private static MethodTable* s_freeType;
+
         public static ulong Start => s_start;
+        public static ulong End => s_allocationPointer;
         public static ulong UsedBytes => s_allocationPointer - s_start;
         public static ulong CommittedBytes => s_committedEnd - s_start;
+        public static MethodTable* FreeType => s_freeType;
+
         /// <remarks>
         /// RyuJIT treats allocation helpers as free of observable side effects and may move a <c>new</c>
         /// across neighbouring calls and loads, so this count is only meaningful around non-inlined code.
@@ -43,11 +68,98 @@ namespace OsNet.Kernel.Runtime
         {
             s_start = KernelAddressSpace.ReserveRange(ReservedBytes);
             s_allocationPointer = s_start;
+            s_highWater = s_start;
             s_committedEnd = s_start;
+            s_startBits = (ulong*)KernelAddressSpace.ReserveRange(ReservedBytes / ObjectAlignment / 8);
+            s_collectionBudget = MinCollectionBudget;
+
+            // Shaped like a byte[] type: component size 1, base size = header + MethodTable* + length + padding.
+            ulong page = PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
+            s_freeType = (MethodTable*)(page + 64);
+            *(uint*)s_freeType = 0x8000_0000u | 1;                     // HasComponentSize, ComponentSize = 1
+            *((uint*)s_freeType + 1) = (uint)MinBlockBytes;            // BaseSize
         }
 
-        /// <summary>True if <paramref name="address"/> points into allocated heap memory (objects, not frozen image data).</summary>
-        public static bool Contains(ulong address) => address >= s_start && address < s_allocationPointer;
+        // ---- block geometry ----
+
+        /// <summary>Size in bytes of the block holding the object at <paramref name="obj"/> (the MethodTable slot).</summary>
+        public static ulong BlockSize(void* obj)
+        {
+            MethodTable* type = *(MethodTable**)obj;
+            ulong size = type->BaseSize;
+            if (type->HasComponentSize)
+                size += (ulong)type->ComponentSize * *(uint*)((byte*)obj + sizeof(nint));
+            return (size + ObjectAlignment - 1) & ~(ObjectAlignment - 1);
+        }
+
+        public static bool IsFree(void* obj) => *(MethodTable**)obj == s_freeType;
+
+        public static ulong* Header(void* obj) => (ulong*)((byte*)obj - ObjectHeaderSize);
+
+        /// <summary>The object whose block contains <paramref name="address"/>, or null (outside the heap, or in a free block).</summary>
+        public static void* FindObject(ulong address)
+        {
+            if (address < s_start || address >= s_allocationPointer)
+                return null;
+            ulong index = (address - s_start) / ObjectAlignment;
+            ulong word = index / 64;
+            ulong bits = s_startBits[word] & (ulong.MaxValue >> (int)(63 - index % 64));
+            while (bits == 0)
+            {
+                if (word == 0)
+                    return null;
+                bits = s_startBits[--word];
+            }
+            ulong block = s_start + (word * 64 + (ulong)HighestSetBit(bits)) * ObjectAlignment;
+            void* obj = (void*)(block + ObjectHeaderSize);
+            if (IsFree(obj) || address >= block + BlockSize(obj))
+                return null;
+            return obj;
+        }
+
+        public static void SetBlockStart(ulong block) =>
+            s_startBits[(block - s_start) / ObjectAlignment / 64] |= 1UL << (int)((block - s_start) / ObjectAlignment % 64);
+
+        public static void ClearBlockStart(ulong block) =>
+            s_startBits[(block - s_start) / ObjectAlignment / 64] &= ~(1UL << (int)((block - s_start) / ObjectAlignment % 64));
+
+        private static int HighestSetBit(ulong value)
+        {
+            int bit = 63;
+            while ((value & (1UL << bit)) == 0)
+                bit--;
+            return bit;
+        }
+
+        // ---- free list (rebuilt by the collector's sweep) ----
+
+        public static void ResetFreeList() => s_freeList = 0;
+
+        /// <summary>Formats <c>[block, block + size)</c> as a free block and appends it to the free list.</summary>
+        public static void AddFreeBlock(ulong block, ulong size, ref ulong tail)
+        {
+            void* obj = (void*)(block + ObjectHeaderSize);
+            *(MethodTable**)obj = s_freeType;
+            *(uint*)((byte*)obj + sizeof(nint)) = (uint)(size - MinBlockBytes);
+            *(ulong*)block = 0;
+            if (tail == 0)
+                s_freeList = block;
+            else
+                *(ulong*)tail = block;
+            tail = block;
+        }
+
+        /// <summary>Gives back the tail of the heap: everything from <paramref name="block"/> to the bump pointer is free.</summary>
+        public static void TrimEnd(ulong block) => s_allocationPointer = block;
+
+        public static void OnCollectionFinished(ulong liveBytes, ulong liveObjects)
+        {
+            s_allocatedSinceCollection = 0;
+            s_collectionBudget = liveBytes > MinCollectionBudget ? liveBytes : MinCollectionBudget;
+            s_objectCount = liveObjects;
+        }
+
+        // ---- allocation ----
 
         /// <summary>Allocation that must never move (static bases). Every object is pinned in this non-moving heap.</summary>
         public static void* AllocatePinned(MethodTable* type) => Allocate(type, type->BaseSize, 0);
@@ -67,7 +179,7 @@ namespace OsNet.Kernel.Runtime
         private static void* NewArrayCore(MethodTable* arrayType, int length)
         {
             if (length < 0)
-                Panic.Halt("negative array length");   // OverflowException once exceptions exist
+                Panic.Halt("negative array length");   // OverflowException once allocation can throw
             ulong size = arrayType->BaseSize + (ulong)arrayType->ComponentSize * (ulong)length;
             if (size > ReservedBytes)
                 Panic.Halt("array allocation larger than the heap");
@@ -81,22 +193,76 @@ namespace OsNet.Kernel.Runtime
                 Panic.Halt("managed allocation inside an interrupt handler");
 
             size = (size + ObjectAlignment - 1) & ~(ObjectAlignment - 1);
-            InterruptGuard guard = InterruptGuard.Enter();
-            ulong block = s_allocationPointer;
-            ulong end = block + size;
-            if (end > s_committedEnd)
-                Commit(end);
-            s_allocationPointer = end;
-            s_objectCount++;
-            guard.Exit();
+            if (size < MinBlockBytes)
+                size = MinBlockBytes;
 
-            // Committed memory comes from zeroed frames and is never reused before the collector exists,
-            // so fields are already zero.
+            if (s_allocatedSinceCollection + size > s_collectionBudget && !s_collecting && GarbageCollector.CanCollect)
+            {
+                s_collecting = true;
+                GarbageCollector.Collect();
+                s_collecting = false;
+            }
+
+            InterruptGuard guard = InterruptGuard.Enter();
+            ulong block = TakeFromFreeList(size);
+            if (block == 0)
+            {
+                block = s_allocationPointer;
+                ulong end = block + size;
+                if (end > s_committedEnd)
+                    Commit(end);
+                if (block < s_highWater)
+                    MemoryOps.Zero((byte*)block, (nuint)((end < s_highWater ? end : s_highWater) - block));
+                else
+                    s_highWater = end;
+                if (end > s_highWater)
+                    s_highWater = end;
+                s_allocationPointer = end;
+            }
+            SetBlockStart(block);
+            s_objectCount++;
+            s_allocatedSinceCollection += size;
+
             void* obj = (void*)(block + ObjectHeaderSize);
             *(MethodTable**)obj = type;
             if (type->HasComponentSize)
                 *(int*)((byte*)obj + sizeof(nint)) = length;
+            guard.Exit();
             return obj;
+        }
+
+        /// <summary>First fit; splits when the remainder can still form a block. Returns a zeroed block, or 0.</summary>
+        private static ulong TakeFromFreeList(ulong size)
+        {
+            ulong previous = 0;
+            for (ulong block = s_freeList; block != 0; previous = block, block = *(ulong*)block)
+            {
+                ulong blockSize = BlockSize((void*)(block + ObjectHeaderSize));
+                if (blockSize != size && blockSize < size + MinBlockBytes)
+                    continue;
+
+                ulong next = *(ulong*)block;
+                if (blockSize != size)
+                {
+                    // The tail stays free, in this block's place on the list.
+                    ulong rest = block + size;
+                    ulong restSize = blockSize - size;
+                    void* restObj = (void*)(rest + ObjectHeaderSize);
+                    *(MethodTable**)restObj = s_freeType;
+                    *(uint*)((byte*)restObj + sizeof(nint)) = (uint)(restSize - MinBlockBytes);
+                    *(ulong*)rest = next;
+                    SetBlockStart(rest);
+                    next = rest;
+                }
+                if (previous == 0)
+                    s_freeList = next;
+                else
+                    *(ulong*)previous = next;
+
+                MemoryOps.Zero((byte*)block, (nuint)size);
+                return block;
+            }
+            return 0;
         }
 
         private static void Commit(ulong required)
@@ -109,8 +275,38 @@ namespace OsNet.Kernel.Runtime
                 ulong chunkEnd = s_committedEnd + CommitChunkBytes;
                 for (ulong page = s_committedEnd; page < chunkEnd; page += PageTables.Size4K)
                     tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+
+                // Object-start bitmap pages covering the new chunk.
+                ulong bitsStart = PhysicalMemory.AlignDown((ulong)s_startBits + (s_committedEnd - s_start) / ObjectAlignment / 8, PageTables.Size4K);
+                ulong bitsEnd = (ulong)s_startBits + (chunkEnd - s_start) / ObjectAlignment / 8;
+                for (ulong page = bitsStart; page < bitsEnd; page += PageTables.Size4K)
+                {
+                    if (tables->Translate(page) == ulong.MaxValue)
+                        tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+                }
                 s_committedEnd = chunkEnd;
             }
+        }
+
+        /// <summary>Checks the heap's structural invariants; returns the first violation, or null.</summary>
+        public static string Verify()
+        {
+            ulong block = s_start;
+            while (block < s_allocationPointer)
+            {
+                void* obj = (void*)(block + ObjectHeaderSize);
+                if ((s_startBits[(block - s_start) / ObjectAlignment / 64] & (1UL << (int)((block - s_start) / ObjectAlignment % 64))) == 0)
+                    return "block start bit missing";
+                if (*(MethodTable**)obj == null)
+                    return "block without a type";
+                ulong size = BlockSize(obj);
+                if (size < MinBlockBytes || block + size > s_allocationPointer)
+                    return "block size out of range";
+                if (!IsFree(obj) && (*Header(obj) & GarbageCollector.MarkBit) != 0)
+                    return "mark bit left set";
+                block += size;
+            }
+            return block == s_allocationPointer ? null : "heap walk overran the bump pointer";
         }
     }
 }
