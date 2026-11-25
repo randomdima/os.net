@@ -33,6 +33,7 @@ namespace OsNet.Kernel
                 Panic.Halt("bootloader does not support Limine base revision 6");
             RequireResponses(s_boot);
             CommandLine.Initialize(s_boot);
+            Runtime.Unwinding.FrameIterator.Trace = CommandLine.HasFlag("eh-trace");
 
             CpuFeatures.Detect();
             ExtendedState.Initialize();
@@ -44,6 +45,7 @@ namespace OsNet.Kernel
             KernelAddressSpace.Initialize(s_boot);
             GcHeap.Initialize();
             RuntimeServices.Initialize();
+            Runtime.Unwinding.FrameIterator.Initialize();
             Modules.Initialize();
 
             ulong stackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);

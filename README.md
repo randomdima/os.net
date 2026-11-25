@@ -19,7 +19,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
 - [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
 - [x] Casting, type tests, virtual and interface dispatch. The kernel world now builds on NativeAOT's managed runtime layer (`Runtime.Base` + `Test.CoreLib`, vendored unmodified in `third_party/dotnet-runtime`), whose native imports the kernel implements in C#.
-- [ ] Stack walking and exception dispatch.
+- [x] Stack walking and exception dispatch. A C# DWARF CFI unwinder over ILC's `.eh_frame` and an EH clause decoder for ILC's unwind blocks support upstream's managed two-pass dispatcher: catch, filter, finally, rethrow, and exceptions thrown inside catch/finally/filter. `eh-trace` on the kernel command line logs the walk.
 - [ ] Threads and scheduler.
 - [ ] Mark-sweep GC.
 - [ ] Switch to the real CoreLib.
@@ -69,9 +69,9 @@ C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2)
 
 ## Kernel-world rules (current)
 
-The kernel world has a heap, initialised statics, casting and dispatch, but no collector or exception dispatch yet:
+The kernel world has a heap, initialised statics, casting, dispatch and exceptions, but no collector or threads yet:
 - **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers.
-- **`throw` reaches a kernel panic.** This includes exceptions raised by runtime checks such as an invalid cast. Real exception dispatch is the next M2 step.
+- **Exceptions work in thread context, not inside interrupt handlers.** An unhandled exception panics the kernel. CPU faults such as null dereference still panic directly; mapping them to `NullReferenceException` is a later step.
 - **No `[ThreadStatic]`, finalizers, or generic virtual methods** (those need the type loader).
 - **The system module is minimal** (Test.CoreLib): no `List<T>`, no string formatting, no `Span<T>` helpers.
 

@@ -549,7 +549,7 @@ RhpCheckedAssignRef:
 
 /* Reason codes for osnet_fail_fast (OsNet.Kernel.Diagnostics.Panic.FailFast). */
 #define FAIL_FAST_FALLBACK 0
-#define FAIL_FAST_THROW_UNSUPPORTED 1
+#define FAIL_FAST_THROW_UNSUPPORTED 1   /* a runtime path that is not implemented yet */
 
 /* Runtime fail-fast; also the target of stack-cookie mismatches. */
     .global RhpFallbackFailFast
@@ -559,32 +559,236 @@ RhpFallbackFailFast:
     call osnet_fail_fast
     jmp osnet_halt_forever
 
-/* Exception dispatch entry points and its native helpers: stand-ins until the managed exception
-   dispatcher runs (next M2 step). Reaching any of them means an exception was thrown. */
+/* ---- Exception dispatch (ported from dotnet/runtime nativeaot/Runtime/amd64/ExceptionHandling.S, v11.0.0, MIT) ----
+ * Layouts come from src/CoreLib/Generated/AsmOffsets.cs (Unix amd64). The managed dispatcher is
+ * Runtime.Base's ExceptionHandling.cs; the stack-frame iterator and EH enumeration are
+ * OsNet.Kernel.Runtime.Exceptions. One thread exists until the thread store does, so the ExInfo chain head
+ * is a global (osnet_exinfo_head) instead of Thread::m_pExInfoStackHead.
+ */
+#define SIZEOF_ExInfo 0x190
+#define ExInfo_m_pPrevExInfo 0x0
+#define ExInfo_m_pExContext 0x8
+#define ExInfo_m_exception 0x10
+#define ExInfo_m_kind 0x18
+#define ExInfo_m_passNumber 0x19
+#define ExInfo_m_idxCurClause 0x1c
+#define SIZEOF_PAL_LIMITED_CONTEXT 0x50
+#define REGDISPLAY_pRbx 0x18
+#define REGDISPLAY_pRbp 0x20
+#define REGDISPLAY_pR12 0x58
+#define REGDISPLAY_pR13 0x60
+#define REGDISPLAY_pR14 0x68
+#define REGDISPLAY_pR15 0x70
+#define REGDISPLAY_SP 0x78
+#define EXKIND_THROW 1
+#define EXKIND_HARDWARE_FAULT 2
+
+    .section .data
+    .balign 8
+    .global osnet_exinfo_head
+osnet_exinfo_head:
+    .quad 0
+
+    .section .text
+
+/* Builds a PAL_LIMITED_CONTEXT for the throw site (the caller of the RhpThrow* entry) and an ExInfo below
+   it, links the ExInfo into the chain, and leaves: rsi = ExInfo*, rdx = 0, rax = old chain head.
+   Stack on entry: [rsp] = return address into the throw stub, [rsp + 8] = return address of the throw site. */
+.macro BUILD_THROW_FRAME kind
+    lea rax, [rsp + 8]              /* throw site RSP */
+    mov rcx, [rsp]                  /* throw site IP */
+    xor edx, edx
+    push rdx                        /* padding */
+    push r15
+    push r14
+    push r13
+    push r12
+    push rdx                        /* Rdx = 0 */
+    push rbx
+    push rdx                        /* Rax = 0 */
+    push rbp
+    push rax                        /* Rsp */
+    push rcx                        /* IP */
+    sub rsp, SIZEOF_ExInfo
+    mov rsi, rsp
+    mov [rsi + ExInfo_m_exception], rdx
+    mov byte ptr [rsi + ExInfo_m_passNumber], 1
+    mov dword ptr [rsi + ExInfo_m_idxCurClause], 0xFFFFFFFF
+    mov byte ptr [rsi + ExInfo_m_kind], \kind
+    mov rax, [rip + osnet_exinfo_head]
+    mov [rsi + ExInfo_m_pPrevExInfo], rax
+    mov [rip + osnet_exinfo_head], rsi
+    lea rcx, [rsp + SIZEOF_ExInfo]
+    mov [rsi + ExInfo_m_pExContext], rcx
+.endm
+
+/* void RhpThrowEx(object exception) — never returns. */
     .global RhpThrowEx
 RhpThrowEx:
+    BUILD_THROW_FRAME EXKIND_THROW
+    /* rdi = exception, rsi = ExInfo* */
+    call RhThrowEx
+    int3
+
+/* void RhpRethrow() — `throw;` inside a catch handler; never returns. */
     .global RhpRethrow
 RhpRethrow:
-    .global RhpThrowHwEx
-RhpThrowHwEx:
+    BUILD_THROW_FRAME 0
+    mov rdi, rax                    /* rdi = active ExInfo (the one whose catch handler is running) */
+    call RhRethrow
+    int3
+
+/* void* RhpCallCatchFunclet(object exception, void* handler, REGDISPLAY* regs, ExInfo* exInfo)
+   Runs the catch funclet with the handling frame's callee-saved registers, pops every ExInfo whose frame
+   is unwound by resuming, then resumes at the address the funclet returns, on the handling frame's stack.
+   Frame (after prologue): [rsp+0x10] exception, [+0x18] handler, [+0x20] REGDISPLAY*, [+0x28] ExInfo*;
+   OsNet.Kernel.Runtime.Exceptions reads ExInfo* from here when unwinding a frame that threw inside a catch. */
     .global RhpCallCatchFunclet
+    .global RhpCallCatchFunclet2
 RhpCallCatchFunclet:
+    push r15
+    push r14
+    push r13
+    push r12
+    push rbx
+    push rbp
+    sub rsp, 0x38
+    mov [rsp + 0x10], rdi
+    mov [rsp + 0x18], rsi
+    mov [rsp + 0x20], rdx
+    mov [rsp + 0x28], rcx
+    mov rax, [rdx + REGDISPLAY_pRbx]
+    mov rbx, [rax]
+    mov rax, [rdx + REGDISPLAY_pRbp]
+    mov rbp, [rax]
+    mov rax, [rdx + REGDISPLAY_pR12]
+    mov r12, [rax]
+    mov rax, [rdx + REGDISPLAY_pR13]
+    mov r13, [rax]
+    mov rax, [rdx + REGDISPLAY_pR14]
+    mov r14, [rax]
+    mov rax, [rdx + REGDISPLAY_pR15]
+    mov r15, [rax]
+    mov rdi, [rsp + 0x10]
+    call qword ptr [rsp + 0x18]
+RhpCallCatchFunclet2:
+    mov rdx, [rsp + 0x20]
+    mov rdi, [rsp + 0x28]
+    mov rdx, [rdx + REGDISPLAY_SP]  /* resume SP */
+1:  mov rdi, [rdi + ExInfo_m_pPrevExInfo]
+    test rdi, rdi
+    jz 2f
+    cmp rdi, rdx
+    jb 1b                           /* below the resume SP: that ExInfo's frame is gone */
+2:  mov [rip + osnet_exinfo_head], rdi
+    mov rsp, rdx
+    jmp rax
+
+/* void RhpCallFinallyFunclet(void* handler, REGDISPLAY* regs) — runs a finally/fault funclet and writes
+   the callee-saved registers back into the frame it ran for. */
+    .global RhpCallFinallyFunclet
+    .global RhpCallFinallyFunclet2
+RhpCallFinallyFunclet:
+    push r15
+    push r14
+    push r13
+    push r12
+    push rbx
+    push rbp
+    sub rsp, 0x18
+    mov [rsp + 0x8], rdi
+    mov [rsp + 0x10], rsi
+    mov rax, [rsi + REGDISPLAY_pRbx]
+    mov rbx, [rax]
+    mov rax, [rsi + REGDISPLAY_pRbp]
+    mov rbp, [rax]
+    mov rax, [rsi + REGDISPLAY_pR12]
+    mov r12, [rax]
+    mov rax, [rsi + REGDISPLAY_pR13]
+    mov r13, [rax]
+    mov rax, [rsi + REGDISPLAY_pR14]
+    mov r14, [rax]
+    mov rax, [rsi + REGDISPLAY_pR15]
+    mov r15, [rax]
+    call qword ptr [rsp + 0x8]
+RhpCallFinallyFunclet2:
+    mov rsi, [rsp + 0x10]
+    mov rax, [rsi + REGDISPLAY_pRbx]
+    mov [rax], rbx
+    mov rax, [rsi + REGDISPLAY_pRbp]
+    mov [rax], rbp
+    mov rax, [rsi + REGDISPLAY_pR12]
+    mov [rax], r12
+    mov rax, [rsi + REGDISPLAY_pR13]
+    mov [rax], r13
+    mov rax, [rsi + REGDISPLAY_pR14]
+    mov [rax], r14
+    mov rax, [rsi + REGDISPLAY_pR15]
+    mov [rax], r15
+    add rsp, 0x18
+    pop rbp
+    pop rbx
+    pop r12
+    pop r13
+    pop r14
+    pop r15
+    ret
+
+/* bool RhpCallFilterFunclet(object exception, void* filter, REGDISPLAY* regs) — runs a filter with the
+   frame's RBP. Carries CFI so an exception escaping the filter unwinds through it into the managed
+   dispatcher, which treats it as "filter returned false". */
     .global RhpCallFilterFunclet
 RhpCallFilterFunclet:
-    .global RhpCallFinallyFunclet
-RhpCallFinallyFunclet:
-    .global RhpEHEnumInitFromStackFrameIterator
-RhpEHEnumInitFromStackFrameIterator:
-    .global RhpEHEnumNext
-RhpEHEnumNext:
-    .global RhpSfiInit
-RhpSfiInit:
-    .global RhpSfiNext
-RhpSfiNext:
+    .cfi_startproc
+    push r15
+    .cfi_adjust_cfa_offset 8
+    .cfi_rel_offset r15, 0
+    push r14
+    .cfi_adjust_cfa_offset 8
+    .cfi_rel_offset r14, 0
+    push r13
+    .cfi_adjust_cfa_offset 8
+    .cfi_rel_offset r13, 0
+    push r12
+    .cfi_adjust_cfa_offset 8
+    .cfi_rel_offset r12, 0
+    push rbx
+    .cfi_adjust_cfa_offset 8
+    .cfi_rel_offset rbx, 0
+    push rbp
+    .cfi_adjust_cfa_offset 8
+    .cfi_rel_offset rbp, 0
+    sub rsp, 8
+    .cfi_adjust_cfa_offset 8
+    mov rax, [rdx + REGDISPLAY_pRbp]
+    mov rbp, [rax]
+    call rsi
+    add rsp, 8
+    pop rbp
+    pop rbx
+    pop r12
+    pop r13
+    pop r14
+    pop r15
+    ret
+    .cfi_endproc
+
+/* Hardware-fault exceptions (NullReference from #PF...) arrive with M2's fault-to-exception step. */
+    .global RhpThrowHwEx
+RhpThrowHwEx:
     mov edi, FAIL_FAST_THROW_UNSUPPORTED
     and rsp, -16
     call osnet_fail_fast
     jmp osnet_halt_forever
+
+/* Unwind data bounds for OsNet.Kernel.Runtime.Exceptions (symbols from boot/linker.ld). */
+    .global osnet_eh_frame_bounds
+osnet_eh_frame_bounds:
+    lea rax, [rip + __eh_frame_start]
+    mov [rdi], rax
+    lea rax, [rip + __eh_frame_end]
+    mov [rsi], rax
+    ret
 
 /* Interface call through a dispatch cell (r11 = cell, rdi = this).
    Fast path: the cell's monomorphic cache (MethodTable at [cell], target at [cell + 8], see

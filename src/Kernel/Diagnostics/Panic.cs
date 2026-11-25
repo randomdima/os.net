@@ -68,7 +68,7 @@ namespace OsNet.Kernel.Diagnostics
             if (Enter())
             {
                 Log.Write("os.net: PANIC: runtime fail-fast: ");
-                Log.WriteLine(reason == 1 ? "exception thrown (exception dispatch not implemented yet)" : "RhpFallbackFailFast");
+                Log.WriteLine(reason == 1 ? "runtime path not implemented yet" : "RhpFallbackFailFast (unhandled exception or runtime invariant)");
                 WriteStackTrace(Cpu.ReadFramePointer());
             }
             Stop();
