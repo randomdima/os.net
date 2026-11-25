@@ -248,7 +248,22 @@ Measured from `microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0`: the un
 
 Details and the provisioning plan are in `spikes/s1-clrjit/README.md`. The JIT's EE side (`CorInfoImpl` + ILC type system) needs the full BCL, which places "real CoreLib in the kernel world" on M4's critical path.
 
-## 11. Sources (primary)
+## 11. Measured: the real System.Private.CoreLib contract (2026-11-26)
+
+A NativeAOT static-library probe was built with the stock SDK (`PublishAot`, `NativeLib=Static`, invariant globalization). It exercises `List`, `Dictionary`, `StringBuilder`, string interpolation and formatting, `Span`, exceptions, `lock` and `Thread`. Its object file imports 135 symbols:
+
+- **74 `Rh*` runtime entry points.** The kernel's managed runtime already implements about 45 of them (allocation, dispatch, exception dispatch, module sections, handles, GC queries). The rest are mostly small queries and thread hooks: `RhGetProcessCpuCount`, `RhGetDefaultStackSize`, `RhSetThreadExitCallback`, `RhpGcPoll`, `RhpTrapThreads`, `RhNewString`, `RhFindBlob`, dependent handles, `RhSuppressFinalize`.
+- **57 `SystemNative_*` functions: the BCL's OS ABI** (plan §4.6 A):
+  - memory (`Malloc`, `AlignedAlloc`, `MMap`);
+  - low-level monitors and futexes (`LowLevelMonitor_*`, `LowLevelFutex_*`) and `CreateThread`;
+  - time (`GetTimestamp`, `GetSystemTimeAsTicks`), random bytes, `GetEnv`, errno conversion;
+  - file and directory calls (`Open`, `Stat`, `Read`, …), which can fail cleanly until a VFS exists.
+- **`__tls_get_addr`.** Thread statics. In a static link, lld relaxes these to FS-relative local-exec accesses, so each kernel thread needs an FS base that points at its own copy of the TLS template.
+- **`memmove`, `memset`, `__security_cookie`.**
+
+**Consequence.** The kernel world can switch to the real CoreLib by building the kernel as an ordinary NativeAOT static library (stock MSBuild pipeline, full BCL) and linking its object file with the kernel's asm and runtime. The cost: the kernel must stop using CoreLib internals through `InternalsVisibleTo`, and keep its own copies of the runtime data layouts (MethodTable, ExInfo, ...), as in M2 step 1.
+
+## 12. Sources (primary)
 
 - dotnet/runtime: `src/coreclr/inc/{corjit.h,corinfo.h,corjithost.h,jiteeversionguid.h}`, `src/coreclr/tools/Common/JitInterface/`, `src/coreclr/tools/aot/jitinterface/`, `src/coreclr/gc/{gcinterface.h,gcinterface.ee.h,env/gcenv.os.h,wasm/gcenv.cpp,sample/}`, `src/coreclr/nativeaot/{Runtime,Runtime.Base,Test.CoreLib,System.Private.TypeLoader}`, `src/coreclr/interpreter/`, `docs/design/coreclr/botr/{guide-for-porting.md,threading.md}`
 - dotnet/corert (archived): `src/System.Private.Jit`, `src/System.Private.Interpreter`
