@@ -1,5 +1,6 @@
 using OsNet.Kernel.Boot;
 using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Memory
 {
@@ -54,7 +55,10 @@ namespace OsNet.Kernel.Memory
 
         public static ulong AllocateFrame()
         {
-            if (!s_frames.TryAllocate(out ulong frame))
+            InterruptGuard guard = InterruptGuard.Enter();
+            bool allocated = s_frames.TryAllocate(out ulong frame);
+            guard.Exit();
+            if (!allocated)
                 Panic.Halt("out of physical memory");
             return frame * FrameSize;
         }
@@ -70,7 +74,10 @@ namespace OsNet.Kernel.Memory
         public static ulong AllocateContiguous(ulong frameCount, ulong alignmentBytes)
         {
             ulong alignmentFrames = alignmentBytes < FrameSize ? 1 : alignmentBytes / FrameSize;
-            if (!s_frames.TryAllocateContiguous(frameCount, alignmentFrames, out ulong first))
+            InterruptGuard guard = InterruptGuard.Enter();
+            bool allocated = s_frames.TryAllocateContiguous(frameCount, alignmentFrames, out ulong first);
+            guard.Exit();
+            if (!allocated)
                 Panic.Halt("out of contiguous physical memory");
             ulong physical = first * FrameSize;
             Zero(ToVirtual(physical), frameCount * FrameSize);
@@ -79,13 +86,19 @@ namespace OsNet.Kernel.Memory
 
         public static void FreeFrame(ulong physical)
         {
-            if (physical % FrameSize != 0 || !s_frames.Free(physical / FrameSize))
+            InterruptGuard guard = InterruptGuard.Enter();
+            bool freed = physical % FrameSize == 0 && s_frames.Free(physical / FrameSize);
+            guard.Exit();
+            if (!freed)
                 Panic.Halt("invalid or double free of a physical frame");
         }
 
         public static bool IsAllocated(ulong physical) => !s_frames.IsFree(physical / FrameSize);
 
         public static ulong ToVirtual(ulong physical) => physical + s_hhdmOffset;
+
+        /// <summary>Physical address of a direct-map (HHDM) virtual address.</summary>
+        public static ulong FromVirtual(ulong virtualAddress) => virtualAddress - s_hhdmOffset;
 
         public static ulong AlignUp(ulong value, ulong alignment) => (value + alignment - 1) & ~(alignment - 1);
         public static ulong AlignDown(ulong value, ulong alignment) => value & ~(alignment - 1);

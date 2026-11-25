@@ -1,0 +1,311 @@
+using System.Runtime;
+using System.Runtime.CompilerServices;
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Time;
+
+namespace OsNet.Kernel.Threading
+{
+    /// <summary>
+    /// Preemptive round-robin scheduler for one CPU (OS-Plan.md §5.5, phase 1). Every timer tick preempts the
+    /// running thread when another is ready.
+    /// </summary>
+    /// <remarks>
+    /// All state changes happen with interrupts disabled (<see cref="InterruptGuard"/>), never allocate, and
+    /// may run inside the timer interrupt. A thread interrupted by the timer keeps its full register and
+    /// extended state in the interrupt frame on its own stack. Switching is a callee-saved register swap
+    /// (osnet_switch_context), done from whichever context called <see cref="Schedule"/>.
+    /// </remarks>
+    internal static unsafe class Scheduler
+    {
+        public const ulong DefaultStackBytes = 64 * 1024;
+
+        [RuntimeImport("osnet_switch_context"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void SwitchContext(ulong* saveRsp, ulong loadRsp);
+
+        [RuntimeImport("osnet_thread_trampoline"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ThreadTrampoline();
+
+        [RuntimeImport("osnet_set_current_thread"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void SetCurrentThreadPointer(ThreadControlBlock* thread);
+
+        private static ThreadControlBlock* s_current;
+        private static ThreadControlBlock* s_idle;
+        private static WaitQueue s_ready;
+        /// <summary>Sleeping threads ordered by wake tick.</summary>
+        private static ThreadControlBlock* s_sleepers;
+        /// <summary>Exited non-joinable threads whose stacks the idle thread frees.</summary>
+        private static WaitQueue s_zombies;
+        private static ThreadControlBlock* s_live;
+        private static ulong s_nextId;
+        private static ulong s_switches;
+
+        public static ThreadControlBlock* Current => s_current;
+        public static ulong ContextSwitches => s_switches;
+        public static bool IsRunning => s_idle != null;
+
+        /// <summary>Adopts the running boot code as the first thread and creates the idle thread.</summary>
+        public static void Initialize()
+        {
+            ThreadControlBlock* boot = AllocateBlock();
+            boot->State = ThreadState.Running;
+            boot->BorrowedStack = true;
+            AddLive(boot);
+            s_current = boot;
+            SetCurrentThreadPointer(boot);
+
+            s_idle = CreateCore(&IdleLoop, null, joinable: false, enqueue: false);
+        }
+
+        /// <summary>Records the kernel stack the boot thread moved to (it started on the bootloader's).</summary>
+        public static void AdoptBootStack(ulong bottom, ulong top)
+        {
+            s_current->StackBottom = bottom;
+            s_current->StackTop = top;
+        }
+
+        /// <summary>Creates a ready thread running <paramref name="entry"/>(<paramref name="argument"/>).</summary>
+        /// <param name="joinable">If true, exactly one <see cref="Join"/> must follow; it releases the thread.</param>
+        public static ThreadControlBlock* Create(delegate*<void*, void> entry, void* argument, bool joinable) =>
+            CreateCore(entry, argument, joinable, enqueue: true);
+
+        private static ThreadControlBlock* CreateCore(delegate*<void*, void> entry, void* argument, bool joinable, bool enqueue)
+        {
+            ThreadControlBlock* thread = AllocateBlock();
+            thread->Entry = entry;
+            thread->Argument = argument;
+            thread->Joinable = joinable;
+            thread->StackTop = KernelAddressSpace.AllocateStack(DefaultStackBytes, out thread->StackBottom);
+
+            // Initial frame consumed by osnet_switch_context: r15, r14, r13, r12, rbx, rbp, then the return address.
+            ulong* sp = (ulong*)thread->StackTop;
+            *--sp = 0;                                                  // keeps the trampoline's stack 16-byte aligned
+            *--sp = (ulong)(delegate*<void>)&ThreadTrampoline;
+            *--sp = 0;                                                  // rbp
+            *--sp = 0;                                                  // rbx
+            *--sp = (ulong)thread;                                      // r12: the trampoline's argument
+            *--sp = 0;                                                  // r13
+            *--sp = 0;                                                  // r14
+            *--sp = 0;                                                  // r15
+            thread->SavedRsp = (ulong)sp;
+
+            InterruptGuard guard = InterruptGuard.Enter();
+            AddLive(thread);
+            if (enqueue)
+            {
+                thread->State = ThreadState.Ready;
+                s_ready.Enqueue(thread);
+            }
+            guard.Exit();
+            return thread;
+        }
+
+        /// <summary>Entry of every new thread (from osnet_thread_trampoline), with interrupts still disabled.</summary>
+        [RuntimeExport("osnet_thread_main")]
+        private static void ThreadMain(ThreadControlBlock* thread)
+        {
+            Cpu.EnableInterrupts();
+            thread->Entry(thread->Argument);
+            Exit();
+        }
+
+        public static void Yield()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (!s_ready.IsEmpty)
+            {
+                s_current->State = ThreadState.Ready;
+                s_ready.Enqueue(s_current);
+                Schedule();
+            }
+            guard.Exit();
+        }
+
+        /// <summary>Blocks for at least <paramref name="milliseconds"/> (rounded up to timer ticks).</summary>
+        public static void Sleep(ulong milliseconds)
+        {
+            ulong ticks = (milliseconds * Timer.Hz + 999) / 1000;
+            InterruptGuard guard = InterruptGuard.Enter();
+            ThreadControlBlock* self = s_current;
+            self->WakeTick = Timer.Ticks + (ticks == 0 ? 1 : ticks);
+            self->State = ThreadState.Sleeping;
+            InsertSleeper(self);
+            Schedule();
+            guard.Exit();
+        }
+
+        /// <summary>Waits until <paramref name="thread"/> exits, then releases it. Valid once per joinable thread.</summary>
+        public static void Join(ThreadControlBlock* thread)
+        {
+            if (!thread->Joinable)
+                Panic.Halt("Join on a thread created as not joinable");
+            InterruptGuard guard = InterruptGuard.Enter();
+            while (thread->State != ThreadState.Exited)
+                Block(&thread->Joiners);
+            Release(thread);
+            guard.Exit();
+        }
+
+        /// <summary>Ends the current thread. Its stack is freed later by the idle thread or the joiner.</summary>
+        public static void Exit()
+        {
+            InterruptGuard.Enter();
+            ThreadControlBlock* self = s_current;
+            self->State = ThreadState.Exited;
+            WakeAll(&self->Joiners);
+            if (!self->Joinable)
+                s_zombies.Enqueue(self);
+            Schedule();
+            Panic.Halt("an exited thread was scheduled");
+        }
+
+        /// <summary>Puts the current thread on <paramref name="queue"/> and runs another. Requires an InterruptGuard.</summary>
+        public static void Block(WaitQueue* queue)
+        {
+            s_current->State = ThreadState.Blocked;
+            queue->Enqueue(s_current);
+            Schedule();
+        }
+
+        /// <summary>Makes every thread on <paramref name="queue"/> ready. Requires an InterruptGuard.</summary>
+        public static void WakeAll(WaitQueue* queue)
+        {
+            ThreadControlBlock* thread;
+            while ((thread = queue->Dequeue()) != null)
+                MakeReady(thread);
+        }
+
+        /// <summary>Makes the first thread on <paramref name="queue"/> ready; false if none waited. Requires an InterruptGuard.</summary>
+        public static bool WakeOne(WaitQueue* queue)
+        {
+            ThreadControlBlock* thread = queue->Dequeue();
+            if (thread == null)
+                return false;
+            MakeReady(thread);
+            return true;
+        }
+
+        /// <summary>Timer interrupt hook: wakes due sleepers and preempts the running thread. Interrupts are disabled.</summary>
+        public static void OnTimerTick()
+        {
+            if (!IsRunning)
+                return;
+            ulong now = Timer.Ticks;
+            while (s_sleepers != null && s_sleepers->WakeTick <= now)
+            {
+                ThreadControlBlock* thread = s_sleepers;
+                s_sleepers = thread->Next;
+                MakeReady(thread);
+            }
+
+            if (s_ready.IsEmpty)
+                return;
+            if (s_current != s_idle)
+            {
+                s_current->State = ThreadState.Ready;
+                s_ready.Enqueue(s_current);
+            }
+            Schedule();
+        }
+
+        /// <summary>Visits every live thread (GC stack roots).</summary>
+        public static void ForEachThread(delegate*<ThreadControlBlock*, void> visit)
+        {
+            for (ThreadControlBlock* thread = s_live; thread != null; thread = thread->NextLive)
+                visit(thread);
+        }
+
+        /// <summary>Switches to the next ready thread, or idle. The caller has set the current thread's state and queued it as needed.</summary>
+        private static void Schedule()
+        {
+            ThreadControlBlock* previous = s_current;
+            ThreadControlBlock* next = s_ready.Dequeue();
+            if (next == null)
+                next = s_idle;
+            if (next == previous)
+            {
+                previous->State = ThreadState.Running;
+                return;
+            }
+
+            previous->InterruptNesting = Interrupts.Nesting;
+            next->State = ThreadState.Running;
+            s_current = next;
+            SetCurrentThreadPointer(next);
+            Interrupts.Nesting = next->InterruptNesting;
+            s_switches++;
+            SwitchContext(&previous->SavedRsp, next->SavedRsp);
+        }
+
+        private static void MakeReady(ThreadControlBlock* thread)
+        {
+            thread->State = ThreadState.Ready;
+            s_ready.Enqueue(thread);
+        }
+
+        private static void InsertSleeper(ThreadControlBlock* thread)
+        {
+            fixed (ThreadControlBlock** head = &s_sleepers)
+            {
+                ThreadControlBlock** link = head;
+                while (*link != null && (*link)->WakeTick <= thread->WakeTick)
+                    link = &(*link)->Next;
+                thread->Next = *link;
+                *link = thread;
+            }
+        }
+
+        private static void IdleLoop(void* argument)
+        {
+            while (true)
+            {
+                ReapZombies();
+                Cpu.EnableInterruptsAndHalt();
+            }
+        }
+
+        private static void ReapZombies()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            ThreadControlBlock* thread;
+            while ((thread = s_zombies.Dequeue()) != null)
+                Release(thread);
+            guard.Exit();
+        }
+
+        /// <summary>Frees an exited thread's stack and control block. Requires an InterruptGuard; never the current thread.</summary>
+        private static void Release(ThreadControlBlock* thread)
+        {
+            RemoveLive(thread);
+            if (!thread->BorrowedStack)
+                KernelAddressSpace.FreeStack(thread->StackBottom, thread->StackTop);
+            PhysicalMemory.FreeFrame(PhysicalMemory.FromVirtual((ulong)thread));
+        }
+
+        private static ThreadControlBlock* AllocateBlock()
+        {
+            var thread = (ThreadControlBlock*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
+            thread->Id = ++s_nextId;
+            return thread;
+        }
+
+        private static void AddLive(ThreadControlBlock* thread)
+        {
+            thread->NextLive = s_live;
+            s_live = thread;
+        }
+
+        private static void RemoveLive(ThreadControlBlock* thread)
+        {
+            fixed (ThreadControlBlock** head = &s_live)
+            {
+                ThreadControlBlock** link = head;
+                while (*link != null && *link != thread)
+                    link = &(*link)->NextLive;
+                if (*link == thread)
+                    *link = thread->NextLive;
+            }
+        }
+    }
+}

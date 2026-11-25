@@ -2,6 +2,7 @@ using System.Runtime;
 using Internal.Runtime;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Runtime
 {
@@ -77,10 +78,14 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhpHandleAlloc")]
         private static void** HandleAlloc(void* obj, int type)
         {
-            if (s_handleCount == HandleCapacity)
+            InterruptGuard guard = InterruptGuard.Enter();
+            bool full = s_handleCount == HandleCapacity;
+            void** slot = full ? null : &s_handles[s_handleCount++];
+            if (slot != null)
+                *slot = obj;
+            guard.Exit();
+            if (full)
                 Panic.Halt("GC handle table full");
-            void** slot = &s_handles[s_handleCount++];
-            *slot = obj;
             return slot;
         }
 

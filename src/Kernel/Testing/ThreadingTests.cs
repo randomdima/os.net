@@ -1,0 +1,192 @@
+using System;
+using System.Runtime.CompilerServices;
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
+using OsNet.Kernel.Time;
+
+namespace OsNet.Kernel.Testing
+{
+    /// <summary>Kernel threads and the preemptive scheduler.</summary>
+    internal static unsafe class ThreadingTests
+    {
+        public static void Register(ref TestRun run)
+        {
+            run.Run("threads.create_join", &CreateAndJoin);
+            run.Run("threads.cooperative_yield", &YieldInterleavesThreads);
+            run.Run("threads.preemption", &TimerPreemptsBusyThread);
+            run.Run("threads.sleep", &SleepWaitsRequestedTime);
+            run.Run("threads.event", &EventWakesWaiter);
+            run.Run("threads.exceptions_per_thread", &ExceptionsStayOnTheirThread);
+            run.Run("threads.churn_releases_memory", &ManyShortThreadsReleaseMemory);
+        }
+
+        private static int s_counter;
+        private static volatile int s_flag;
+
+        private static void Increment(void* argument)
+        {
+            int times = (int)(nint)argument;
+            for (int i = 0; i < times; i++)
+                s_counter++;
+        }
+
+        private static void CreateAndJoin()
+        {
+            s_counter = 0;
+            ThreadControlBlock* a = Scheduler.Create(&Increment, (void*)1000, joinable: true);
+            ThreadControlBlock* b = Scheduler.Create(&Increment, (void*)2000, joinable: true);
+            Scheduler.Join(a);
+            Scheduler.Join(b);
+            Assert.Equal(3000, (ulong)s_counter, "both threads ran to completion");
+        }
+
+        private static int s_turns;
+        private static int s_lastWriter;
+        private static int s_alternations;
+
+        private static void TakeTurns(void* argument)
+        {
+            int me = (int)(nint)argument;
+            for (int i = 0; i < 50; i++)
+            {
+                if (s_lastWriter != me)
+                    s_alternations++;
+                s_lastWriter = me;
+                s_turns++;
+                Scheduler.Yield();
+            }
+        }
+
+        private static void YieldInterleavesThreads()
+        {
+            s_turns = 0;
+            s_alternations = 0;
+            s_lastWriter = 0;
+            ThreadControlBlock* a = Scheduler.Create(&TakeTurns, (void*)1, joinable: true);
+            ThreadControlBlock* b = Scheduler.Create(&TakeTurns, (void*)2, joinable: true);
+            Scheduler.Join(a);
+            Scheduler.Join(b);
+            Assert.Equal(100, (ulong)s_turns, "all turns taken");
+            Assert.True(s_alternations > 50, "yield hands the CPU to the other thread");
+        }
+
+        private static void SpinUntilFlag(void* argument)
+        {
+            while (s_flag == 0)
+                s_counter++;   // never yields, never blocks: only the timer can take the CPU away
+        }
+
+        private static void TimerPreemptsBusyThread()
+        {
+            s_flag = 0;
+            s_counter = 0;
+            ulong switchesBefore = Scheduler.ContextSwitches;
+            ThreadControlBlock* spinner = Scheduler.Create(&SpinUntilFlag, null, joinable: true);
+
+            // This thread spins too; it can only observe progress if the timer preempts both ways.
+            ulong deadline = Tsc.Now + Tsc.Frequency;     // 1 s
+            while (s_counter == 0 && Tsc.Now < deadline)
+                Cpu.Pause();
+            bool spinnerRan = s_counter != 0;
+            s_flag = 1;
+            Scheduler.Join(spinner);
+
+            Assert.True(spinnerRan, "busy thread got the CPU without yielding");
+            Assert.True(Scheduler.ContextSwitches > switchesBefore + 1, "context switches happened");
+        }
+
+        private static void SleepWaitsRequestedTime()
+        {
+            ulong start = Tsc.Now;
+            Scheduler.Sleep(50);
+            ulong elapsedMs = Tsc.TicksToNanoseconds(Tsc.Now - start) / 1_000_000;
+            Assert.InRange(45, 250, elapsedMs, "Sleep(50) duration in ms");
+        }
+
+        private static KernelEvent s_event;
+        private static int s_woken;
+
+        private static void WaitForEvent(void* argument)
+        {
+            s_event.Wait();
+            s_woken++;
+        }
+
+        private static void EventWakesWaiter()
+        {
+            s_event = new KernelEvent(autoReset: false);
+            s_woken = 0;
+            ThreadControlBlock* a = Scheduler.Create(&WaitForEvent, null, joinable: true);
+            ThreadControlBlock* b = Scheduler.Create(&WaitForEvent, null, joinable: true);
+            Scheduler.Sleep(30);
+            Assert.Equal(0, (ulong)s_woken, "waiters block until the event is set");
+            s_event.Set();
+            Scheduler.Join(a);
+            Scheduler.Join(b);
+            Assert.Equal(2, (ulong)s_woken, "manual-reset event released every waiter");
+        }
+
+        private sealed class ThreadTestException : Exception
+        {
+            public readonly int Owner;
+            public ThreadTestException(int owner) { Owner = owner; }
+        }
+
+        private static int s_exceptionMismatches;
+        private static int s_exceptionsCaught;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowAfterYield(int owner)
+        {
+            Scheduler.Yield();
+            throw new ThreadTestException(owner);
+        }
+
+        private static void ThrowAndCatchRepeatedly(void* argument)
+        {
+            int me = (int)(nint)argument;
+            for (int i = 0; i < 100; i++)
+            {
+                try
+                {
+                    ThrowAfterYield(me);
+                }
+                catch (ThreadTestException e)
+                {
+                    Scheduler.Yield();   // switch while this thread's exception is being handled
+                    if (e.Owner != me)
+                        s_exceptionMismatches++;
+                    s_exceptionsCaught++;
+                }
+            }
+        }
+
+        private static void ExceptionsStayOnTheirThread()
+        {
+            s_exceptionMismatches = 0;
+            s_exceptionsCaught = 0;
+            ThreadControlBlock* a = Scheduler.Create(&ThrowAndCatchRepeatedly, (void*)1, joinable: true);
+            ThreadControlBlock* b = Scheduler.Create(&ThrowAndCatchRepeatedly, (void*)2, joinable: true);
+            Scheduler.Join(a);
+            Scheduler.Join(b);
+            Assert.Equal(200, (ulong)s_exceptionsCaught, "every exception caught");
+            Assert.Equal(0, (ulong)s_exceptionMismatches, "each thread caught only its own exceptions");
+        }
+
+        private static void Nothing(void* argument) { }
+
+        private static void ManyShortThreadsReleaseMemory()
+        {
+            ulong freeBefore = PhysicalMemory.FreeBytes;
+            for (int i = 0; i < 100; i++)
+            {
+                ThreadControlBlock* thread = Scheduler.Create(&Nothing, null, joinable: true);
+                Scheduler.Join(thread);
+            }
+            ulong freeAfter = PhysicalMemory.FreeBytes;
+            // Page tables for the never-reused stack ranges may grow slightly; stacks themselves must come back.
+            Assert.True(freeBefore - freeAfter < 64 * 1024, "100 created/joined threads leaked less than 64 KiB");
+        }
+    }
+}

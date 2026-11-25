@@ -4,9 +4,8 @@ namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>Kernel GDT and TSS for the bootstrap CPU; replaces the bootloader's GDT.</summary>
     /// <remarks>
-    /// Every interrupt vector runs on an IST stack, so interrupt entry never writes to the interrupted
-    /// stack. Nested use of one IST (an exception inside a handler on the same IST) overwrites the outer
-    /// frame; that is accepted while handlers run with interrupts disabled and only fatal exceptions nest.
+    /// IST stacks serve only #DF, NMI and #MC (see Interrupts.IstFor); other vectors use the interrupted
+    /// thread's stack. IstGeneral is kept for vectors that may need it later.
     /// </remarks>
     internal static unsafe class Gdt
     {

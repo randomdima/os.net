@@ -33,6 +33,13 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>True while an interrupt or exception handler runs; code that must not run there (allocation) checks it.</summary>
         public static bool InHandler => s_nesting != 0;
 
+        /// <summary>Handler nesting depth of the running thread; the scheduler saves and restores it across switches.</summary>
+        public static int Nesting
+        {
+            get => s_nesting;
+            set => s_nesting = value;
+        }
+
         public static void Initialize()
         {
             ulong stubs = (ulong)(delegate*<void>)&Cpu.IsrStubs;
@@ -56,14 +63,19 @@ namespace OsNet.Kernel.Arch.X64
             }
         }
 
+        /// <summary>
+        /// Only vectors that can arrive with an unusable stack get an IST stack. Everything else runs on the
+        /// interrupted thread's own stack, so the scheduler can switch threads inside a handler. That is safe
+        /// because nothing in the kernel uses the red zone (ILC output checked; asm and C built -mno-red-zone).
+        /// </summary>
         private static byte IstFor(int vector)
         {
             switch (vector)
             {
-                case ExceptionVector.DoubleFault: return Gdt.IstDoubleFault;
+                case ExceptionVector.DoubleFault: return Gdt.IstDoubleFault;    // includes stack overflow into a guard page
                 case ExceptionVector.Nmi: return Gdt.IstNmi;
                 case ExceptionVector.MachineCheck: return Gdt.IstMachineCheck;
-                default: return Gdt.IstGeneral;
+                default: return 0;
             }
         }
 

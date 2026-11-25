@@ -3,6 +3,7 @@ using Internal.Runtime;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Runtime
 {
@@ -80,12 +81,14 @@ namespace OsNet.Kernel.Runtime
                 Panic.Halt("managed allocation inside an interrupt handler");
 
             size = (size + ObjectAlignment - 1) & ~(ObjectAlignment - 1);
+            InterruptGuard guard = InterruptGuard.Enter();
             ulong block = s_allocationPointer;
             ulong end = block + size;
             if (end > s_committedEnd)
                 Commit(end);
             s_allocationPointer = end;
             s_objectCount++;
+            guard.Exit();
 
             // Committed memory comes from zeroed frames and is never reused before the collector exists,
             // so fields are already zero.

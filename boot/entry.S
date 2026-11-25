@@ -164,6 +164,59 @@ osnet_call_on_stack:
     call rsi
     jmp osnet_halt_forever
 
+/* ---- Threads ---- */
+
+    .global osnet_set_current_thread
+osnet_set_current_thread:
+    mov [rip + osnet_current_thread], rdi
+    ret
+
+/* void osnet_switch_context(ulong* saveRsp, ulong loadRsp) — saves the callee-saved registers of the
+   current thread on its stack, stores its RSP, and resumes the thread whose RSP is loadRsp. Caller-saved
+   and vector registers need no saving at a call boundary (SysV); interrupted threads have their full state
+   on their stack, saved by isr_common. Called with interrupts disabled. */
+    .global osnet_switch_context
+osnet_switch_context:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [rdi], rsp
+    mov rsp, rsi
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+/* First instruction of every new thread: osnet_switch_context "returns" here with r12 = its control block.
+   OsNet.Kernel.Threading.Scheduler.ThreadMain never returns. */
+    .global osnet_thread_trampoline
+osnet_thread_trampoline:
+    mov rdi, r12
+    xor ebp, ebp
+    and rsp, -16
+    call osnet_thread_main
+    ud2
+
+/* ulong osnet_save_flags_and_disable_interrupts(void) / void osnet_restore_flags(ulong) */
+    .global osnet_save_flags_and_disable_interrupts
+osnet_save_flags_and_disable_interrupts:
+    pushfq
+    pop rax
+    cli
+    ret
+
+    .global osnet_restore_flags
+osnet_restore_flags:
+    push rdi
+    popfq
+    ret
+
 /* ---- Port I/O ---- */
 
     .global osnet_in8
@@ -562,8 +615,8 @@ RhpFallbackFailFast:
 /* ---- Exception dispatch (ported from dotnet/runtime nativeaot/Runtime/amd64/ExceptionHandling.S, v11.0.0, MIT) ----
  * Layouts come from src/CoreLib/Generated/AsmOffsets.cs (Unix amd64). The managed dispatcher is
  * Runtime.Base's ExceptionHandling.cs; the stack-frame iterator and EH enumeration are
- * OsNet.Kernel.Runtime.Exceptions. One thread exists until the thread store does, so the ExInfo chain head
- * is a global (osnet_exinfo_head) instead of Thread::m_pExInfoStackHead.
+ * OsNet.Kernel.Runtime.Unwinding. The ExInfo chain head lives in the current thread's control block
+ * (TCB_ExInfoHead) instead of upstream's Thread::m_pExInfoStackHead.
  */
 #define SIZEOF_ExInfo 0x190
 #define ExInfo_m_pPrevExInfo 0x0
@@ -583,10 +636,14 @@ RhpFallbackFailFast:
 #define EXKIND_THROW 1
 #define EXKIND_HARDWARE_FAULT 2
 
+/* Current thread's control block (OsNet.Kernel.Threading.ThreadControlBlock); the ExInfo chain head is a
+   field of it. Set by the scheduler; before threading starts it points at the boot thread's block. */
+#define TCB_ExInfoHead 0x8
+
     .section .data
     .balign 8
-    .global osnet_exinfo_head
-osnet_exinfo_head:
+    .global osnet_current_thread
+osnet_current_thread:
     .quad 0
 
     .section .text
@@ -615,9 +672,10 @@ osnet_exinfo_head:
     mov byte ptr [rsi + ExInfo_m_passNumber], 1
     mov dword ptr [rsi + ExInfo_m_idxCurClause], 0xFFFFFFFF
     mov byte ptr [rsi + ExInfo_m_kind], \kind
-    mov rax, [rip + osnet_exinfo_head]
+    mov rcx, [rip + osnet_current_thread]
+    mov rax, [rcx + TCB_ExInfoHead]
     mov [rsi + ExInfo_m_pPrevExInfo], rax
-    mov [rip + osnet_exinfo_head], rsi
+    mov [rcx + TCB_ExInfoHead], rsi
     lea rcx, [rsp + SIZEOF_ExInfo]
     mov [rsi + ExInfo_m_pExContext], rcx
 .endm
@@ -680,7 +738,8 @@ RhpCallCatchFunclet2:
     jz 2f
     cmp rdi, rdx
     jb 1b                           /* below the resume SP: that ExInfo's frame is gone */
-2:  mov [rip + osnet_exinfo_head], rdi
+2:  mov rcx, [rip + osnet_current_thread]
+    mov [rcx + TCB_ExInfoHead], rdi
     mov rsp, rdx
     jmp rax
 

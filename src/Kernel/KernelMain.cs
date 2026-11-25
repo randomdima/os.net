@@ -7,6 +7,7 @@ using OsNet.Kernel.Memory;
 using OsNet.Kernel.Platform;
 using OsNet.Kernel.Runtime;
 using OsNet.Kernel.Testing;
+using OsNet.Kernel.Threading;
 using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel
@@ -17,6 +18,7 @@ namespace OsNet.Kernel
 
         private static BootRequests* s_boot;
         private static ulong s_bootStackBottom;
+        private static ulong s_bootStackTop;
 
         /// <summary>Lowest mapped byte of the kernel's boot stack; the page below it is the unmapped guard.</summary>
         public static ulong BootStackBottom => s_bootStackBottom;
@@ -44,17 +46,19 @@ namespace OsNet.Kernel
             PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
             KernelAddressSpace.Initialize(s_boot);
             GcHeap.Initialize();
+            Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
             RuntimeServices.Initialize();
             Runtime.Unwinding.FrameIterator.Initialize();
             Modules.Initialize();
 
-            ulong stackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);
-            Cpu.CallOnStack(stackTop, &MainOnKernelStack);
+            s_bootStackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);
+            Cpu.CallOnStack(s_bootStackTop, &MainOnKernelStack);
         }
 
         /// <summary>Continues boot on a kernel-owned, guard-paged stack; the bootloader's memory is no longer needed from here.</summary>
         private static void MainOnKernelStack()
         {
+            Scheduler.AdoptBootStack(s_bootStackBottom, s_bootStackTop);
             Tsc.Initialize(s_boot);
             LocalApic.Initialize();
             Timer.Start();

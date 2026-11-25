@@ -21,7 +21,8 @@ namespace OsNet.Kernel.Time
         private static void OnTick(InterruptFrame* frame)
         {
             s_ticks++;
-            LocalApic.EndOfInterrupt();
+            LocalApic.EndOfInterrupt();             // before a possible switch: the next tick must not wait for this thread
+            Threading.Scheduler.OnTimerTick();
         }
     }
 }

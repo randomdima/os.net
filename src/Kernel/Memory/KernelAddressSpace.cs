@@ -1,6 +1,7 @@
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Boot;
 using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Memory
 {
@@ -50,9 +51,12 @@ namespace OsNet.Kernel.Memory
         /// <summary>Reserves a page-aligned virtual range in the dynamic region. Ranges are never reused (until a real VA allocator exists).</summary>
         public static ulong ReserveRange(ulong bytes)
         {
+            InterruptGuard guard = InterruptGuard.Enter();
             ulong start = s_nextDynamic;
             s_nextDynamic += PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
-            if (s_nextDynamic > DynamicBase + DynamicSize)
+            bool exhausted = s_nextDynamic > DynamicBase + DynamicSize;
+            guard.Exit();
+            if (exhausted)
                 Panic.Halt("kernel dynamic virtual range exhausted");
             return start;
         }
@@ -72,11 +76,29 @@ namespace OsNet.Kernel.Memory
         public static ulong AllocateStack(ulong bytes, out ulong bottom)
         {
             ulong size = PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
-            ulong guard = ReserveRange(PageTables.Size4K + size);
-            bottom = guard + PageTables.Size4K;
+            ulong guardPage = ReserveRange(PageTables.Size4K + size);
+            bottom = guardPage + PageTables.Size4K;
             for (ulong offset = 0; offset < size; offset += PageTables.Size4K)
-                s_tables.Map4K(bottom + offset, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+            {
+                ulong frame = PhysicalMemory.AllocateZeroedFrame();
+                InterruptGuard guard = InterruptGuard.Enter();
+                s_tables.Map4K(bottom + offset, frame, PageFlags.Writable);
+                guard.Exit();
+            }
             return bottom + size;
+        }
+
+        /// <summary>Unmaps a stack from <see cref="AllocateStack"/> and frees its frames. The range is not reused.</summary>
+        public static void FreeStack(ulong bottom, ulong top)
+        {
+            for (ulong page = bottom; page < top; page += PageTables.Size4K)
+            {
+                InterruptGuard guard = InterruptGuard.Enter();
+                ulong frame = s_tables.Unmap4K(page);
+                guard.Exit();
+                if (frame != 0)
+                    PhysicalMemory.FreeFrame(frame);
+            }
         }
 
         private static void MapKernelImage(ExecutableAddressResponse* exe)

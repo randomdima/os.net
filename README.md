@@ -20,7 +20,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
 - [x] Casting, type tests, virtual and interface dispatch. The kernel world now builds on NativeAOT's managed runtime layer (`Runtime.Base` + `Test.CoreLib`, vendored unmodified in `third_party/dotnet-runtime`), whose native imports the kernel implements in C#.
 - [x] Stack walking and exception dispatch. A C# DWARF CFI unwinder over ILC's `.eh_frame` and an EH clause decoder for ILC's unwind blocks support upstream's managed two-pass dispatcher: catch, filter, finally, rethrow, and exceptions thrown inside catch/finally/filter. `eh-trace` on the kernel command line logs the walk.
-- [ ] Threads and scheduler.
+- [x] Threads and a preemptive round-robin scheduler (single CPU): kernel threads with guard-paged stacks, timer preemption, yield/sleep/join, events, and per-thread exception chains.
 - [ ] Mark-sweep GC.
 - [ ] Switch to the real CoreLib.
 
@@ -69,15 +69,18 @@ C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2)
 
 ## Kernel-world rules (current)
 
-The kernel world has a heap, initialised statics, casting, dispatch and exceptions, but no collector or threads yet:
+The kernel world has a heap, initialised statics, casting, dispatch, exceptions and threads, but no collector yet:
 - **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers.
 - **Exceptions work in thread context, not inside interrupt handlers.** An unhandled exception panics the kernel. CPU faults such as null dereference still panic directly; mapping them to `NullReferenceException` is a later step.
 - **No `[ThreadStatic]`, finalizers, or generic virtual methods** (those need the type loader).
 - **The system module is minimal** (Test.CoreLib): no `List<T>`, no string formatting, no `Span<T>` helpers.
 
 Interrupt handlers have further constraints:
-- They run with interrupts disabled, on an IST stack.
+- They run with interrupts disabled, on the interrupted thread's stack (#DF, NMI and #MC use IST stacks).
+- The timer handler may switch threads.
 - They must not allocate, block, or take locks that interrupted code may hold.
+
+Shared kernel state is protected by `InterruptGuard` (interrupts off), which is sufficient on one CPU. Class constructors are not yet thread-safe.
 
 RyuJIT treats allocation helpers as free of observable side effects. It may reorder a `new` relative to neighbouring calls and loads, so runtime-internal counters cannot be used to observe individual allocations.
 
