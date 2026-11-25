@@ -72,7 +72,7 @@ C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2)
 The kernel world has a collected heap, initialised statics, casting, dispatch, exceptions and threads:
 - **Allocation (`new`) works and garbage is collected** (automatically every 16 MiB, or more as live data grows). It is forbidden in interrupt handlers.
 - **Objects referenced only from unmanaged memory are not roots.** Only thread stacks, saved registers, statics, GC handles and thread arguments are; keep such objects reachable from one of those.
-- **Exceptions work in thread context, not inside interrupt handlers.** An unhandled exception panics the kernel. CPU faults such as null dereference still panic directly; mapping them to `NullReferenceException` is a later step.
+- **Exceptions work in thread context, not inside interrupt handlers.** An unhandled exception panics the kernel. In managed thread code, null dereferences raise `NullReferenceException` and integer division by zero raises `DivideByZeroException`, as in .NET. Other CPU faults panic.
 - **No `[ThreadStatic]`, finalizers, or generic virtual methods** (those need the type loader).
 - **The system module is minimal** (Test.CoreLib): no `List<T>`, no string formatting, no `Span<T>` helpers.
 

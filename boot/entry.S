@@ -855,13 +855,39 @@ RhpCallFilterFunclet:
     ret
     .cfi_endproc
 
-/* Hardware-fault exceptions (NullReference from #PF...) arrive with M2's fault-to-exception step. */
+/* void RhpThrowHwEx(uint exceptionCode, void* faultingIp) — entered (not called) from the CPU-exception
+   handler, which rewrote the interrupt frame so that iretq resumes here with every register as at the fault
+   except rdi/rsi. Builds the faulting context and dispatches as an instruction fault; never returns. */
     .global RhpThrowHwEx
 RhpThrowHwEx:
-    mov edi, FAIL_FAST_THROW_UNSUPPORTED
+    mov rax, rsp                    /* faulting RSP */
     and rsp, -16
-    call osnet_fail_fast
-    jmp osnet_halt_forever
+    xor edx, edx
+    push r15
+    push r14
+    push r13
+    push r12
+    push rdx                        /* Rdx = 0 */
+    push rbx
+    push rdx                        /* Rax = 0 */
+    push rbp
+    push rax                        /* Rsp */
+    push rsi                        /* IP: the faulting instruction */
+    sub rsp, SIZEOF_ExInfo
+    mov rsi, rsp
+    mov [rsi + ExInfo_m_exception], rdx
+    mov byte ptr [rsi + ExInfo_m_passNumber], 1
+    mov dword ptr [rsi + ExInfo_m_idxCurClause], 0xFFFFFFFF
+    mov byte ptr [rsi + ExInfo_m_kind], EXKIND_HARDWARE_FAULT
+    mov rcx, [rip + osnet_current_thread]
+    mov rax, [rcx + TCB_ExInfoHead]
+    mov [rsi + ExInfo_m_pPrevExInfo], rax
+    mov [rcx + TCB_ExInfoHead], rsi
+    lea rcx, [rsp + SIZEOF_ExInfo]
+    mov [rsi + ExInfo_m_pExContext], rcx
+    /* rdi = exception code, rsi = ExInfo* */
+    call RhThrowHwEx
+    int3
 
 /* Unwind data bounds for OsNet.Kernel.Runtime.Exceptions (symbols from boot/linker.ld). */
     .global osnet_eh_frame_bounds

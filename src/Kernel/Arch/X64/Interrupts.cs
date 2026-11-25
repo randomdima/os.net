@@ -115,6 +115,9 @@ namespace OsNet.Kernel.Arch.X64
             if (vector < ExceptionVector.Count && FaultProbe.TryRecover(frame))
                 return;
 
+            if (vector < ExceptionVector.Count && Runtime.HardwareExceptions.TryRaise(frame, s_nesting - 1))
+                return;
+
             if (vector == SpuriousVector)
                 return;
 

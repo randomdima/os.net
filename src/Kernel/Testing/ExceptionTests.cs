@@ -19,6 +19,8 @@ namespace OsNet.Kernel.Testing
             run.Run("exceptions.throw_in_catch", &NewExceptionFromCatchReachesOuterHandler);
             run.Run("exceptions.throw_in_finally", &ExceptionFromFinallyReplacesOriginal);
             run.Run("exceptions.throw_in_filter", &ExceptionInFilterMeansNoMatch);
+            run.Run("exceptions.null_dereference", &NullDereferenceThrowsNullReferenceException);
+            run.Run("exceptions.divide_by_zero", &DivideByZeroThrows);
         }
 
         private sealed class KernelTestException : Exception
@@ -305,6 +307,51 @@ namespace OsNet.Kernel.Testing
                 handler = e.Code;
             }
             Assert.Equal(5, (ulong)handler, "a filter that throws counts as false; the next clause catches");
+        }
+
+        private sealed class Holder
+        {
+            public long Field;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Holder NoHolder() => null;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static long ReadField(Holder holder) => holder.Field++;
+
+        private static void NullDereferenceThrowsNullReferenceException()
+        {
+            int caught = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                try
+                {
+                    ReadField(NoHolder());
+                }
+                catch (NullReferenceException)
+                {
+                    caught++;
+                }
+            }
+            Assert.Equal(3, (ulong)caught, "field access through null raised NullReferenceException each time");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Divide(int a, int b) => a / b;
+
+        private static void DivideByZeroThrows()
+        {
+            bool caught = false;
+            try
+            {
+                Divide(10, 0);
+            }
+            catch (DivideByZeroException)
+            {
+                caught = true;
+            }
+            Assert.True(caught, "integer division by zero raised DivideByZeroException");
         }
     }
 }
