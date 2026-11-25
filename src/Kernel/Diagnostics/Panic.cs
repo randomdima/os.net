@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime;
-using Internal.Runtime.CompilerHelpers;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Platform;
@@ -58,16 +57,18 @@ namespace OsNet.Kernel.Diagnostics
             Stop();
         }
 
-        /// <summary>Target of the corelib's compiler-generated checks until exception dispatch exists (M2).</summary>
+        /// <summary>
+        /// Runtime fail-fast (upstream <c>RhpFallbackFailFast</c>) and the stand-ins in <c>boot/entry.S</c> for
+        /// runtime paths not implemented yet; <paramref name="reason"/> is one of the <c>FAIL_FAST_*</c> codes there.
+        /// </summary>
         [RuntimeExport("osnet_fail_fast")]
-        private static void FailFast(FailFastReason reason)
+        private static void FailFast(uint reason)
         {
             Cpu.DisableInterrupts();
             if (Enter())
             {
-                Log.Write("os.net: PANIC: fail-fast, reason ");
-                Log.WriteDecimal((ulong)reason);
-                Log.WriteChar('\n');
+                Log.Write("os.net: PANIC: runtime fail-fast: ");
+                Log.WriteLine(reason == 1 ? "exception thrown (exception dispatch not implemented yet)" : "RhpFallbackFailFast");
                 WriteStackTrace(Cpu.ReadFramePointer());
             }
             Stop();

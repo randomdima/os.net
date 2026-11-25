@@ -21,6 +21,9 @@ namespace OsNet.Kernel.Runtime
         private const ulong CommitChunkBytes = 256 * 1024;
         private const ulong ObjectAlignment = 8;
 
+        /// <summary>Bytes before the MethodTable pointer in every object: the object header (sync block word).</summary>
+        public const int ObjectHeaderSize = 8;
+
         private static ulong s_start;
         private static ulong s_allocationPointer;
         private static ulong s_committedEnd;
@@ -57,6 +60,9 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhpNewPtrArrayFast")]
         private static void* NewReferenceArray(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length);
 
+        /// <summary>Array allocation for runtime callers that already validated <paramref name="length"/> as non-negative.</summary>
+        public static void* NewArrayUnchecked(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length);
+
         private static void* NewArrayCore(MethodTable* arrayType, int length)
         {
             if (length < 0)
@@ -83,7 +89,7 @@ namespace OsNet.Kernel.Runtime
 
             // Committed memory comes from zeroed frames and is never reused before the collector exists,
             // so fields are already zero.
-            void* obj = (void*)(block + MethodTable.ObjectHeaderSize);
+            void* obj = (void*)(block + ObjectHeaderSize);
             *(MethodTable**)obj = type;
             if (type->HasComponentSize)
                 *(int*)((byte*)obj + sizeof(nint)) = length;

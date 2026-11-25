@@ -12,7 +12,7 @@ LIMINE    := $(BUILD)/deps/limine
 ISO_ROOT  := $(BUILD)/iso_root
 
 KERNEL_IL  := $(IL_DIR)/OsNet.Kernel.dll
-CORELIB_IL := $(IL_DIR)/OsNet.CoreLib.dll
+CORELIB_IL := $(IL_DIR)/System.Private.CoreLib.dll
 KERNEL_OBJ := $(OUT)/kernel.o
 ENTRY_OBJ  := $(OUT)/entry.o
 KERNEL_ELF := $(OUT)/osnet-kernel.elf
@@ -22,8 +22,9 @@ TEST_ISO   := $(BUILD)/osnet-test.iso
 CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
 
 # ISA floor: x86-64-v2, no AVX until context switches save AVX state (OS-Plan.md §5.3).
-ILC_FLAGS := --systemmodule:OsNet.CoreLib --targetos:linux --targetarch:x64 \
-             -O --nativelib --instruction-set:x86-64-v2 \
+ILC_FLAGS := --systemmodule:System.Private.CoreLib --targetos:linux --targetarch:x64 \
+             -O --nativelib --instruction-set:x86-64-v2 --reflectiondata:none --stacktracedata:none \
+             --generateunmanagedentrypoints:System.Private.CoreLib \
              --map:$(OUT)/kernel.map.xml
 
 QEMU_TIMEOUT ?= 60
@@ -41,7 +42,7 @@ $(ILC):
 $(KERNEL_IL) $(CORELIB_IL) &: $(CS_SOURCES)
 	dotnet build src/Kernel -c $(CONFIG) --nologo -v q
 
-$(KERNEL_OBJ): $(KERNEL_IL) $(CORELIB_IL) | $(ILC)
+$(KERNEL_OBJ): $(KERNEL_IL) $(CORELIB_IL) Makefile | $(ILC)
 	@mkdir -p $(OUT)
 	$(ILC) $(KERNEL_IL) -r:$(CORELIB_IL) $(ILC_FLAGS) -o:$@
 

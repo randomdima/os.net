@@ -53,10 +53,14 @@ namespace OsNet.Kernel.Runtime
             public byte* Start;
         }
 
-        /// <summary>Target of a module's TypeManagerIndirection cell; interface dispatch finds its module through it.</summary>
+        /// <summary>
+        /// Target of a module's TypeManagerIndirection cell, and the value behind the corelib's <c>TypeManagerHandle</c>.
+        /// Layout must match the prefix the corelib reads (upstream TypeManagerHandle.cs: OsHandle, ReadyToRunHeader).
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         public struct TypeManager
         {
+            public nint OsHandle;
             public ReadyToRunHeader* Header;
         }
 
@@ -71,7 +75,7 @@ namespace OsNet.Kernel.Runtime
         private struct ModuleTable
         {
             public fixed ulong Headers[MaxModules];
-            public fixed ulong TypeManagers[MaxModules];
+            public fixed ulong TypeManagers[MaxModules * 2];   // TypeManager is two pointers
         }
 
         [RuntimeImport("osnet_module_headers"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -109,7 +113,7 @@ namespace OsNet.Kernel.Runtime
                     if (s_moduleCount == MaxModules)
                         Panic.Halt("too many ILC modules");
 
-                    var typeManager = (TypeManager*)&typeManagers[s_moduleCount];
+                    var typeManager = (TypeManager*)&typeManagers[s_moduleCount * 2];
                     typeManager->Header = header;
                     headers[s_moduleCount] = (ulong)header;
                     InitializeModule(header, typeManager, s_moduleCount);
@@ -121,6 +125,40 @@ namespace OsNet.Kernel.Runtime
                 for (int i = 0; i < s_moduleCount; i++)
                     RunInitializers((ReadyToRunHeader*)headers[i], SectionModuleInitializerList);
             }
+        }
+
+        /// <summary>Corelib imports used by dispatch resolution (src/CoreLib/OsNet/Dispatch.cs) to enumerate modules.</summary>
+        [RuntimeExport("osnet_runtime_module_count")]
+        private static int ModuleCountExport() => s_moduleCount;
+
+        [RuntimeExport("osnet_runtime_type_manager")]
+        private static TypeManager* TypeManagerExport(int index)
+        {
+            fixed (ulong* typeManagers = s_modules.TypeManagers)
+                return (TypeManager*)&typeManagers[index * 2];
+        }
+
+        /// <summary>Corelib import: <c>RuntimeImports.RhGetModuleSection</c>.</summary>
+        [RuntimeExport("RhpGetModuleSection")]
+        private static byte* GetModuleSection(TypeManager** module, int sectionId, int* length) =>
+            Section((*module)->Header, sectionId, out *length);
+
+        /// <summary>
+        /// Corelib imports used only by the upstream startup path (<c>StartupCodeHelpers.InitializeModules</c>),
+        /// which the kernel replaces with <see cref="Initialize"/>.
+        /// </summary>
+        [RuntimeExport("RhpCreateTypeManager")]
+        private static void* CreateTypeManager(nint osModule, nint header, nint* classlibFunctions, int count)
+        {
+            Panic.Halt("RhpCreateTypeManager: module startup is owned by the kernel");
+            return null;
+        }
+
+        [RuntimeExport("RhpRegisterOsModule")]
+        private static nint RegisterOsModule(nint osModule)
+        {
+            Panic.Halt("RhpRegisterOsModule: module startup is owned by the kernel");
+            return 0;
         }
 
         /// <summary>Visits every GC static base object (GC roots for the collector).</summary>
@@ -176,7 +214,7 @@ namespace OsNet.Kernel.Runtime
             {
                 byte* data = ReadRelative((int*)slot + 1);
                 byte* fields = (byte*)obj + sizeof(nint);
-                uint size = type->BaseSize - (uint)(MethodTable.ObjectHeaderSize + sizeof(nint));
+                uint size = type->BaseSize - (uint)(GcHeap.ObjectHeaderSize + sizeof(nint));
                 for (uint i = 0; i < size; i++)
                     fields[i] = data[i];
             }

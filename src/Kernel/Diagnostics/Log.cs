@@ -7,8 +7,9 @@ namespace OsNet.Kernel.Diagnostics
     {
         public static void Write(string text)
         {
+            char* chars = Runtime.StringData.Chars(text);
             for (int i = 0; i < text.Length; i++)
-                WriteChar(text[i]);
+                WriteChar(chars[i]);
         }
 
         public static void WriteLine(string text)

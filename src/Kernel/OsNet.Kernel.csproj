@@ -5,6 +5,6 @@
     <RootNamespace>OsNet.Kernel</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../CoreLib/OsNet.CoreLib.csproj" />
+    <ProjectReference Include="../CoreLib/System.Private.CoreLib.csproj" />
   </ItemGroup>
 </Project>

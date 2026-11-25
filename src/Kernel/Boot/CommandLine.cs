@@ -40,9 +40,10 @@ namespace OsNet.Kernel.Boot
         {
             if (end - start != flag.Length)
                 return false;
+            char* chars = Runtime.StringData.Chars(flag);
             for (int i = 0; i < flag.Length; i++)
             {
-                if (start[i] != flag[i])
+                if (start[i] != chars[i])
                     return false;
             }
             return true;

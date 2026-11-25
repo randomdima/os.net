@@ -547,13 +547,98 @@ RhpCheckedAssignRef:
     mov [rdi], rsi
     ret
 
-/* Stack cookie mismatch. Reason value = FailFastReason.StackBufferOverrun in the corelib. */
+/* Reason codes for osnet_fail_fast (OsNet.Kernel.Diagnostics.Panic.FailFast). */
+#define FAIL_FAST_FALLBACK 0
+#define FAIL_FAST_THROW_UNSUPPORTED 1
+
+/* Runtime fail-fast; also the target of stack-cookie mismatches. */
     .global RhpFallbackFailFast
 RhpFallbackFailFast:
-    mov edi, 10
+    mov edi, FAIL_FAST_FALLBACK
     and rsp, -16
     call osnet_fail_fast
     jmp osnet_halt_forever
+
+/* Exception dispatch entry points and its native helpers: stand-ins until the managed exception
+   dispatcher runs (next M2 step). Reaching any of them means an exception was thrown. */
+    .global RhpThrowEx
+RhpThrowEx:
+    .global RhpRethrow
+RhpRethrow:
+    .global RhpThrowHwEx
+RhpThrowHwEx:
+    .global RhpCallCatchFunclet
+RhpCallCatchFunclet:
+    .global RhpCallFilterFunclet
+RhpCallFilterFunclet:
+    .global RhpCallFinallyFunclet
+RhpCallFinallyFunclet:
+    .global RhpEHEnumInitFromStackFrameIterator
+RhpEHEnumInitFromStackFrameIterator:
+    .global RhpEHEnumNext
+RhpEHEnumNext:
+    .global RhpSfiInit
+RhpSfiInit:
+    .global RhpSfiNext
+RhpSfiNext:
+    mov edi, FAIL_FAST_THROW_UNSUPPORTED
+    and rsp, -16
+    call osnet_fail_fast
+    jmp osnet_halt_forever
+
+/* Interface call through a dispatch cell (r11 = cell, rdi = this).
+   Fast path: the cell's monomorphic cache (MethodTable at [cell], target at [cell + 8], see
+   Internal.Runtime.DispatchCell). Otherwise the managed resolver RhpCidResolve_Worker(this, cell) finds and
+   caches the target. All argument registers are preserved across it; upstream's lock-free hashtable probe
+   in front of the resolver is a later optimisation. A null `this` faults on the first load. */
+    .global RhpInterfaceDispatch
+RhpInterfaceDispatch:
+    mov r10, [rdi]
+    cmp [r11], r10
+    jne 1f
+    jmp qword ptr [r11 + 8]
+1:  push rdi
+    push rsi
+    push rdx
+    push rcx
+    push r8
+    push r9
+    sub rsp, 136                        /* 8 pad (16-byte alignment at the call) + xmm0-7 */
+    movdqu [rsp + 0], xmm0
+    movdqu [rsp + 16], xmm1
+    movdqu [rsp + 32], xmm2
+    movdqu [rsp + 48], xmm3
+    movdqu [rsp + 64], xmm4
+    movdqu [rsp + 80], xmm5
+    movdqu [rsp + 96], xmm6
+    movdqu [rsp + 112], xmm7
+    mov rsi, r11
+    call RhpCidResolve_Worker
+    movdqu xmm0, [rsp + 0]
+    movdqu xmm1, [rsp + 16]
+    movdqu xmm2, [rsp + 32]
+    movdqu xmm3, [rsp + 48]
+    movdqu xmm4, [rsp + 64]
+    movdqu xmm5, [rsp + 80]
+    movdqu xmm6, [rsp + 96]
+    movdqu xmm7, [rsp + 112]
+    add rsp, 136
+    pop r9
+    pop r8
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    jmp rax
+
+/* P/Invoke transition frames. The kernel's collector will find threads through the scheduler rather than
+   transition frames, so linking a frame to its thread is not needed yet. */
+    .global RhpPInvoke
+RhpPInvoke:
+    ret
+    .global RhpPInvokeReturn
+RhpPInvokeReturn:
+    ret
 
 /* Only reached through __managed__Startup / reverse P/Invoke, neither of which the kernel uses yet:
    trap loudly instead of running without a runtime. */

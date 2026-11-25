@@ -18,7 +18,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 **M2 — runtime in the kernel: in progress.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
 - [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
 - [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
-- [ ] Casting and interface dispatch.
+- [x] Casting, type tests, virtual and interface dispatch. The kernel world now builds on NativeAOT's managed runtime layer (`Runtime.Base` + `Test.CoreLib`, vendored unmodified in `third_party/dotnet-runtime`), whose native imports the kernel implements in C#.
 - [ ] Stack walking and exception dispatch.
 - [ ] Threads and scheduler.
 - [ ] Mark-sweep GC.
@@ -56,7 +56,8 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 
 ```
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
-src/CoreLib/  kernel-world system module (minimal; replaced by the real CoreLib in M2)
+src/CoreLib/  kernel-world System.Private.CoreLib: vendored NativeAOT runtime layer plus the os.net overlay (OsNet/)
+third_party/  vendored upstream sources (dotnet/runtime v11.0.0 subset, MIT)
 src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Time, Drivers, Diagnostics, Testing
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers
@@ -68,16 +69,16 @@ C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2)
 
 ## Kernel-world rules (current)
 
-The kernel world has a heap and initialised statics, but no collector or exception dispatch yet:
-- **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers; the allocator panics if called from one.
-- **No `[ThreadStatic]`.** Thread statics wait for the thread store.
-- **No casts**, `is`, `as`, or covariant array stores.
-- **No shared generic code over reference types**, no multi-dimensional arrays, no finalizers.
-
-Compiler-generated checks (bounds, null, overflow) fail fast into a kernel panic.
+The kernel world has a heap, initialised statics, casting and dispatch, but no collector or exception dispatch yet:
+- **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers.
+- **`throw` reaches a kernel panic.** This includes exceptions raised by runtime checks such as an invalid cast. Real exception dispatch is the next M2 step.
+- **No `[ThreadStatic]`, finalizers, or generic virtual methods** (those need the type loader).
+- **The system module is minimal** (Test.CoreLib): no `List<T>`, no string formatting, no `Span<T>` helpers.
 
 Interrupt handlers have further constraints:
 - They run with interrupts disabled, on an IST stack.
 - They must not allocate, block, or take locks that interrupted code may hold.
 
 RyuJIT treats allocation helpers as free of observable side effects. It may reorder a `new` relative to neighbouring calls and loads, so runtime-internal counters cannot be used to observe individual allocations.
+
+ILC devirtualises interface calls when whole-program analysis allows. Tests that must exercise runtime dispatch need receivers it cannot predict (see `TypeSystemTests`).

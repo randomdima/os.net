@@ -51,7 +51,7 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(6, (ulong)s_primes.Length, "preinitialized array length");
             Assert.Equal(13, (ulong)s_primes[5], "preinitialized array element");
             Assert.Equal(13, (ulong)s_greeting.Length, "string static");
-            Assert.True(s_greeting[0] == 's', "string static content");
+            Assert.True(Runtime.StringData.At(s_greeting, 0) == 's', "string static content");
         }
 
         private static void ClassConstructorRunsOnceOnFirstAccess()

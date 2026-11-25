@@ -43,6 +43,7 @@ namespace OsNet.Kernel
             PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
             KernelAddressSpace.Initialize(s_boot);
             GcHeap.Initialize();
+            RuntimeServices.Initialize();
             Modules.Initialize();
 
             ulong stackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);
