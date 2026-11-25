@@ -77,6 +77,9 @@ namespace System.Runtime.CompilerServices
     public static unsafe class RuntimeHelpers
     {
         public static int OffsetToStringData => sizeof(nint) + sizeof(int);
+
+        /// <summary>Address of the first field (or array length) of <paramref name="obj"/>, just past its MethodTable pointer.</summary>
+        internal static void* GetRawData(object obj) => obj.GetRawDataPointer();
     }
 }
 

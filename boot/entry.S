@@ -526,7 +526,17 @@ osnet_test_extended_state_survives_interrupt:
     mov eax, ecx
     ret
 
-/* ---- Runtime helpers referenced by ILC output, ahead of the real runtime (M2) ---- */
+/* ---- Runtime helpers referenced by ILC output ---- */
+
+/* GC write barriers: *rdi = rsi. RyuJIT assumes these preserve nearly every register, so they stay in asm.
+   The heap is non-generational and non-concurrent (OsNet.Kernel.Runtime.GcHeap), so no card marking is
+   needed yet; a generational or concurrent collector must extend these. */
+    .global RhpAssignRef
+RhpAssignRef:
+    .global RhpCheckedAssignRef
+RhpCheckedAssignRef:
+    mov [rdi], rsi
+    ret
 
 /* Stack cookie mismatch. Reason value = FailFastReason.StackBufferOverrun in the corelib. */
     .global RhpFallbackFailFast

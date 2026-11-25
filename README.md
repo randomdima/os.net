@@ -15,6 +15,15 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **Deviation from plan:** the timer is periodic. TSC-deadline one-shot mode moves to the scheduler work in M2.
 
+**M2 — runtime in the kernel: in progress.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
+- [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
+- [ ] Module initialisation (reference-type statics, frozen objects).
+- [ ] Casting and interface dispatch.
+- [ ] Stack walking and exception dispatch.
+- [ ] Threads and scheduler.
+- [ ] Mark-sweep GC.
+- [ ] Switch to the real CoreLib.
+
 ## Prerequisites
 
 - .NET SDK 11.0.100 (pinned in `global.json`).
@@ -48,7 +57,7 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 ```
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 src/CoreLib/  kernel-world system module (minimal; replaced by the real CoreLib in M2)
-src/Kernel/   kernel (C#): Arch/X64, Memory, Time, Drivers, Diagnostics, Testing
+src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Time, Drivers, Diagnostics, Testing
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers
 ```
@@ -57,16 +66,19 @@ tools/        build, run and symbolisation helpers
 
 C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2) → `ld.lld` with `boot/linker.ld` → Limine hybrid ISO (`xorriso`).
 
-## Kernel-world rules until M2
+## Kernel-world rules (current)
 
-The kernel world has no GC, no exception dispatch and no module initialisation yet:
-- **No reference-type allocation.** `new` of a class or array has no runtime behind it.
+The kernel world has a heap but no collector, exception dispatch or module initialisation yet:
+- **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers; the allocator panics if called from one.
 - **No reference-type static fields.**
 - **No static constructors** that ILC cannot pre-initialise.
 - **No casts**, `is`, `as`, or covariant array stores.
+- **No shared generic code over reference types**, no multi-dimensional arrays, no finalizers.
 
 Compiler-generated checks (bounds, null, overflow) fail fast into a kernel panic.
 
 Interrupt handlers have further constraints:
 - They run with interrupts disabled, on an IST stack.
-- They must not allocate frames, block, or take locks that interrupted code may hold.
+- They must not allocate, block, or take locks that interrupted code may hold.
+
+RyuJIT treats allocation helpers as free of observable side effects. It may reorder a `new` relative to neighbouring calls and loads, so runtime-internal counters cannot be used to observe individual allocations.

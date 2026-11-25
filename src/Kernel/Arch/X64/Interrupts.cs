@@ -28,6 +28,11 @@ namespace OsNet.Kernel.Arch.X64
         private static HandlerTable s_handlers;
 #pragma warning restore CS0169
 
+        private static int s_nesting;
+
+        /// <summary>True while an interrupt or exception handler runs; code that must not run there (allocation) checks it.</summary>
+        public static bool InHandler => s_nesting != 0;
+
         public static void Initialize()
         {
             ulong stubs = (ulong)(delegate*<void>)&Cpu.IsrStubs;
@@ -75,6 +80,13 @@ namespace OsNet.Kernel.Arch.X64
 
         [RuntimeExport("osnet_interrupt_dispatch")]
         private static void Dispatch(InterruptFrame* frame)
+        {
+            s_nesting++;
+            DispatchCore(frame);
+            s_nesting--;
+        }
+
+        private static void DispatchCore(InterruptFrame* frame)
         {
             ulong vector = frame->Vector;
 

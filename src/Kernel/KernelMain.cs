@@ -5,6 +5,7 @@ using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Drivers;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Platform;
+using OsNet.Kernel.Runtime;
 using OsNet.Kernel.Testing;
 using OsNet.Kernel.Time;
 
@@ -41,6 +42,7 @@ namespace OsNet.Kernel
             var hhdm = (HhdmResponse*)s_boot->Hhdm.Response;
             PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
             KernelAddressSpace.Initialize(s_boot);
+            GcHeap.Initialize();
 
             ulong stackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);
             Cpu.CallOnStack(stackTop, &MainOnKernelStack);

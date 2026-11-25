@@ -26,6 +26,7 @@ namespace OsNet.Kernel.Testing
             run.Run("time.tsc_frequency_plausible", &TscFrequencyIsPlausible);
             run.Run("time.timer_ticks", &TimerTicksWhileInterruptsEnabled);
             run.Run("time.halt_wakes_on_timer", &HaltWakesOnTimer);
+            RuntimeTests.Register(ref run);
 
             run.WriteSummary();
             return run.Failed == 0;

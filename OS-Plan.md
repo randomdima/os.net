@@ -82,8 +82,8 @@ Research, sources and verification status: [OS-Research.md](OS-Research.md). Pat
 
 | Option | Verdict |
 |---|---|
-| **A. Reuse the NativeAOT runtime** (`src/coreclr/nativeaot/Runtime` + `src/coreclr/gc`) and replace its PAL with a kernel PAL written in C# | **Recommended.** Precise generational GC, working two-pass exception handling, a thread store with hijack-based suspension, and GC-info decoding. These are years of work and must match RyuJIT's output exactly. Its OS surface is small: about 40 `GCToOSInterface` functions plus the `Pal*` layer. The GC tolerates fake reserve/commit (`gc/wasm/gcenv.cpp`). |
-| B. Reimplement the Rhp* runtime and a GC in C# (Cosmos gen3: non-moving, mostly conservative, uniprocessor) | Not first. Most "pure", but Cosmos shows the GC quality ceiling. Keep it as a later, component-by-component replacement path, e.g. a C# GC behind `IGCHeap` like ManagedDotnetGC. |
+| A. Reuse the NativeAOT C++ runtime (`src/coreclr/nativeaot/Runtime` + `src/coreclr/gc`), either prebuilt against a kernel "runtime libc" or rebuilt with an os.net PAL | **Rejected (2026-11-25).** Measured in OS-Research.md §9: the prebuilt runtime needs about 110 libc/pthread functions and Linux signal/`ucontext_t` semantics for GC suspension. A source build avoids the Linux shape but leaves the system's core in C++ beside the kernel, as a dotnet/runtime fork. Neither fits a pure .NET system. |
+| **B. Managed runtime in C#.** Reuse NativeAOT's C# runtime layer (`Runtime.Base`: casting, interface dispatch, two-pass exception dispatch; MIT). Write in C#: the allocator, the GC, the stack-frame iterator (unwind info plus GC info decoding) and the thread store. | **Recommended (chosen 2026-11-25).** One language from the scheduler to the JIT host. **The kernel owns thread suspension:** the GC asks the scheduler to stop threads and reads their saved contexts, with no signals or hijack emulation. The unwinder and GC-info decoding are verifiable on the host against ILC output. Cosmos gen3 demonstrates the route. **Cost:** GC quality starts low (non-moving mark-sweep, conservative stack roots), and precision and compaction are later work. |
 | C. Minimal corelib without GC (zerolib/MOOS) | Rejected. No GC, no EH, and it cannot host apps. |
 
 ### 4.3 Execution engine for IL apps
@@ -176,7 +176,7 @@ The alternatives are rejected:
 - **Stack overflow.** Detected through the guard page. It terminates the domain and never panics the kernel.
 
 ### 5.6 GC suspension and hardware faults
-- **Suspension.** The runtime's suspend request becomes an IPI to the CPUs running affected threads. The handler captures the interrupted context into the thread object. That is the analogue of the Unix activation signal: the runtime then either decides the thread is at a safe point or hijacks the return address.
+- **Suspension (managed runtime, §4.2 B).** The GC asks the scheduler to stop every other thread. Threads that are not running already have saved contexts. On SMP, running threads are stopped by IPI, and the handler saves the interrupted context into the thread object. No signals and no return-address hijacking are needed while stack roots are conservative. Precise roots later require stopping at GC safe points, via GC poll or hijack driven directly by the scheduler.
 - **`FlushProcessWriteBuffers`** becomes an IPI broadcast.
 - **Bring-up order:**
   1. conservative stack reporting (`FEATURE_CONSERVATIVE_GC`, supported by NativeAOT);
@@ -348,10 +348,7 @@ What must be proven, layer by layer:
 11. **Ring 3 and per-domain heaps.** Whether and when, after M5.
 12. **Self-hosting (ILC on os.net).** Stretch goal; timing open.
 
-13. **How the NativeAOT runtime meets the kernel (M2).** Measured in OS-Research.md §9: the prebuilt `libRuntime.*.a` needs about 110 libc/pthread functions and no C++ runtime.
-    - **(A) Prebuilt runtime plus a kernel "runtime libc".** Implement that function set in kernel C# (thin C only where varargs force it). Emulate signal delivery for GC activation in the scheduler. Keep the Linux `ucontext_t` layout confined to one file.
-    - **(B) Build the runtime from dotnet/runtime source with an os.net PAL** (`PalOsNet` in place of `PalUnix`/`gcenv.unix`). This is cleaner at the boundary, but needs the dotnet/runtime native build and a fork to maintain.
-    - **Recommendation:** A for S3/M2, because upgrades become a package bump and nothing needs building from source. Switch to B if signal/ucontext emulation proves invasive.
+13. ~~How the NativeAOT runtime meets the kernel (M2).~~ **Resolved 2026-11-25:** the managed runtime in C# (§4.2 B). The C++ runtime is not used.
 
 ## 12. Environment notes (observed 2026-11-25 on the dev host)
 

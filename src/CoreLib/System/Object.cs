@@ -11,6 +11,15 @@ namespace System
 
         public Object() { }
 
+        internal Internal.Runtime.MethodTable* GetMethodTable() => (Internal.Runtime.MethodTable*)_methodTable;
+
+        /// <remarks>The heap never moves objects (non-moving mark-sweep), so the address may outlive `fixed`.</remarks>
+        internal void* GetRawDataPointer()
+        {
+            fixed (void** methodTableSlot = &_methodTable)
+                return methodTableSlot + 1;
+        }
+
         public virtual bool Equals(object obj) => this == obj;
         public virtual int GetHashCode() => 0;
         public virtual string ToString() => null;
@@ -68,6 +77,13 @@ namespace System
     public abstract class Type
     {
         public abstract RuntimeTypeHandle TypeHandle { get; }
+    }
+
+    /// <remarks>RyuJIT asks for this class (CLASSID_RUNTIME_TYPE) while optimising type checks; no instances exist yet.</remarks>
+    internal sealed class RuntimeType : Type
+    {
+        private RuntimeTypeHandle _handle;
+        public override RuntimeTypeHandle TypeHandle => _handle;
     }
 
     public class Exception { }
