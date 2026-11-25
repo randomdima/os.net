@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../KernelWorld.props" />
+  <PropertyGroup>
+    <AssemblyName>OsNet.Kernel</AssemblyName>
+    <RootNamespace>OsNet.Kernel</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CoreLib/OsNet.CoreLib.csproj" />
+  </ItemGroup>
+</Project>

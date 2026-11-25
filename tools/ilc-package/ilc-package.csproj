@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Restores the pinned ILCompiler (boot-image writer) into the NuGet cache; nothing is built.
+    Version must match the SDK's runtime and every vendored dotnet/runtime component (OS-Plan.md §5.7).
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="runtime.linux-x64.Microsoft.DotNet.ILCompiler" Version="[$(IlcVersion)]" />
+  </ItemGroup>
+</Project>

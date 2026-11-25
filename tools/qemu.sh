@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Boots an os.net image in QEMU.
+#
+#   qemu.sh [--test] [--uefi] [--gdb] [--timeout=SECONDS] [--log=FILE] <image.iso>
+#
+#   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
+#   --uefi     boot through OVMF instead of SeaBIOS
+#   --gdb      wait for a debugger on tcp::1234 before the first instruction
+#   --log      also copy serial output to FILE
+set -euo pipefail
+
+test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" image=""
+for arg in "$@"; do
+    case "$arg" in
+        --test) test_mode=1 ;;
+        --uefi) uefi=1 ;;
+        --gdb) gdb=1 ;;
+        --timeout=*) timeout_s=${arg#*=} ;;
+        --log=*) log=${arg#*=} ;;
+        -*) echo "unknown option: $arg" >&2; exit 2 ;;
+        *) image=$arg ;;
+    esac
+done
+[[ -n "$image" ]] || { echo "usage: qemu.sh [options] <image.iso>" >&2; exit 2; }
+
+# x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it.
+args=(
+    -machine q35 -cpu max -m 256M -smp 1
+    -cdrom "$image"
+    -no-reboot
+    -device isa-debug-exit,iobase=0xf4,iosize=0x04
+)
+if [[ -e /dev/kvm && -w /dev/kvm ]]; then
+    args+=(-accel kvm)
+else
+    args+=(-accel tcg)
+fi
+if (( uefi )); then
+    # Stateless (no NVRAM) firmware image; location differs per distro. Override with $OVMF.
+    ovmf=${OVMF:-}
+    for candidate in /usr/share/edk2/ovmf/OVMF.stateless.fd /usr/share/ovmf/OVMF.fd /usr/share/qemu/OVMF.fd; do
+        [[ -z "$ovmf" && -f "$candidate" ]] && ovmf=$candidate
+    done
+    [[ -n "$ovmf" ]] || { echo "qemu.sh: no OVMF firmware found; set OVMF=<path>" >&2; exit 2; }
+    args+=(-bios "$ovmf")
+fi
+if (( gdb )); then
+    args+=(-s -S)
+fi
+if (( test_mode )); then
+    args+=(-display none -monitor none -d guest_errors,cpu_reset -D "${image%.iso}.qemu.log")
+fi
+
+if [[ -n "$log" ]]; then
+    args+=(-chardev "stdio,id=serial0,logfile=$log,signal=on" -serial chardev:serial0)
+else
+    args+=(-serial stdio)
+fi
+
+if (( ! test_mode )); then
+    exec qemu-system-x86_64 "${args[@]}"
+fi
+
+status=0
+timeout "$timeout_s" qemu-system-x86_64 "${args[@]}" || status=$?
+
+# isa-debug-exit: QEMU status = (value << 1) | 1; values are OsNet.Kernel.Platform.QemuDebugExit.
+case $status in
+    33) echo "qemu: PASS"; exit 0 ;;
+    35) echo "qemu: FAIL (kernel reported failure)"; exit 1 ;;
+    124) echo "qemu: FAIL (timeout after ${timeout_s}s)"; exit 1 ;;
+    *) echo "qemu: FAIL (exit status $status)"; exit 1 ;;
+esac
