@@ -1,6 +1,5 @@
 using System.Runtime;
 using System.Runtime.CompilerServices;
-using Internal.Runtime;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
@@ -90,6 +89,12 @@ namespace OsNet.Kernel.Runtime
         private static void ScanThread(ThreadControlBlock* thread)
         {
             MarkCandidate((ulong)thread->Argument);
+            MarkCandidate((ulong)thread->ThreadStaticStorage);
+            if (thread->ThreadPointer != 0)
+            {
+                ThreadLocalStorage.Range(thread->ThreadPointer, out ulong low, out ulong high);
+                ScanRange(low, high);
+            }
             if (thread == Scheduler.Current || thread->State == ThreadState.Exited || thread->StackTop == 0)
                 return;
             ScanRange(thread->SavedRsp, thread->StackTop);

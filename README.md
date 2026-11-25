@@ -28,7 +28,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Stack walking and exception dispatch. A C# DWARF CFI unwinder over ILC's `.eh_frame` and an EH clause decoder for ILC's unwind blocks support upstream's managed two-pass dispatcher: catch, filter, finally, rethrow, and exceptions thrown inside catch/finally/filter. `eh-trace` on the kernel command line logs the walk.
 - [x] Threads and a preemptive round-robin scheduler (single CPU): kernel threads with guard-paged stacks, timer preemption, yield/sleep/join, events, and per-thread exception chains.
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. Finalizers are not run yet.
-- [ ] Switch to the real CoreLib.
+- [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
 ## Prerequisites
 
@@ -63,8 +63,8 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 
 ```
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
-src/CoreLib/  kernel-world System.Private.CoreLib: vendored NativeAOT runtime layer plus the os.net overlay (OsNet/)
-third_party/  vendored upstream code and data: dotnet/runtime v11.0.0 subset (MIT), Terminus font (OFL-1.1)
+third_party/  vendored data: Terminus font (OFL-1.1)
+spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Diagnostics, Testing
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers
@@ -72,23 +72,22 @@ tools/        build, run and symbolisation helpers
 
 ## Pipeline
 
-C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2) → `ld.lld` with `boot/linker.ld` → Limine hybrid ISO (`xorriso`).
+C# → IL → x86_64 object (`dotnet publish`: stock NativeAOT, `NativeLib=Static`, x86-64-v2; NativeAOT's C++ runtime is not linked) → `ld.lld` with the asm shim and `boot/linker.ld` → Limine hybrid ISO (`xorriso`).
 
 ## Kernel-world rules (current)
 
-The kernel world has a collected heap, initialised statics, casting, dispatch, exceptions and threads:
-- **Allocation (`new`) works and garbage is collected** (automatically every 16 MiB, or more as live data grows). It is forbidden in interrupt handlers.
-- **Objects referenced only from unmanaged memory are not roots.** Only thread stacks, saved registers, statics, GC handles and thread arguments are; keep such objects reachable from one of those.
-- **Exceptions work in thread context, not inside interrupt handlers.** An unhandled exception panics the kernel. In managed thread code, null dereferences raise `NullReferenceException` and integer division by zero raises `DivideByZeroException`, as in .NET. Other CPU faults panic.
-- **No `[ThreadStatic]`, finalizers, or generic virtual methods** (those need the type loader).
-- **The system module is minimal** (Test.CoreLib): no `List<T>`, no string formatting, no `Span<T>` helpers.
+The kernel world runs the real System.Private.CoreLib and BCL on its own runtime.
+- **Garbage collection.** Allocation works and garbage is collected (stop-the-world mark-sweep, non-moving). Finalizers do not run.
+- **GC roots.** Only thread stacks, saved registers, TLS blocks, statics, GC handles and thread arguments are roots. An object referenced only from unmanaged memory must also be reachable from one of these.
+- **Exceptions.** They work in thread context, including `NullReferenceException` and `DivideByZeroException` raised by CPU faults. An unhandled exception panics the kernel.
+- **No managed code before module start.** Code that runs before `Modules.Initialize` must not touch reference-type statics; CoreLib's `InitializeModules` sets them up.
+- **Threads.** `System.Threading.Thread` is not wired to kernel threads yet (`SystemNative_CreateThread`). Use `Scheduler.Create`. `lock`, `Monitor` and `[ThreadStatic]` work.
+- **Globalization** is invariant. There is no file system.
 
 Interrupt handlers have further constraints:
 - They run with interrupts disabled, on the interrupted thread's stack (#DF, NMI and #MC use IST stacks).
 - The timer handler may switch threads.
 - They must not allocate, block, or take locks that interrupted code may hold.
-
-Shared kernel state is protected by `InterruptGuard` (interrupts off), which is sufficient on one CPU. Class constructors are not yet thread-safe.
 
 RyuJIT treats allocation helpers as free of observable side effects. It may reorder a `new` relative to neighbouring calls and loads, so runtime-internal counters cannot be used to observe individual allocations.
 

@@ -966,13 +966,110 @@ RhpPInvoke:
 RhpPInvokeReturn:
     ret
 
-/* Only reached through __managed__Startup / reverse P/Invoke, neither of which the kernel uses yet:
-   trap loudly instead of running without a runtime. */
+/* Reverse P/Invoke transitions (entry to [UnmanagedCallersOnly] code, e.g. CoreLib's InitializeModules).
+   Threads never leave cooperative mode in this kernel (the collector stops the world by disabling
+   interrupts and scans conservatively), so there is no state to switch. */
     .global RhpReversePInvoke
 RhpReversePInvoke:
-    ud2
+    ret
     .global RhpReversePInvokeReturn
 RhpReversePInvokeReturn:
+    ret
+
+/* GC polling: compiled code tests RhpTrapThreads and calls RhpGcPoll when it is set. Never set: the
+   collector does not need threads to reach safe points. */
+    .section .data
+    .balign 8
+    .global RhpTrapThreads
+RhpTrapThreads:
+    .quad 0
+    .section .text
+    .global RhpGcPoll
+RhpGcPoll:
+    ret
+
+/* object RhpCheckedLockCmpXchg(ref object location, object value, object comparand) — Interlocked on
+   references. No card marking (non-generational heap). */
+    .global RhpCheckedLockCmpXchg
+RhpCheckedLockCmpXchg:
+    mov rax, rdx
+    lock cmpxchg [rdi], rsi
+    ret
+
+/* object RhpCheckedXchg(ref object location, object value) */
+    .global RhpCheckedXchg
+RhpCheckedXchg:
+    mov rax, rsi
+    xchg [rdi], rax
+    ret
+
+/* Stack probe for frames larger than a page (ported from upstream amd64 MiscStubs.S): touches every page from
+   the current one down to r11 (the new frame's lowest address), so a stack overflow hits the guard page in
+   order instead of skipping past it. Preserves r11. */
+    .global RhpStackProbe
+RhpStackProbe:
+    push rbp
+    mov rbp, rsp
+    and rsp, -0x1000
+1:  sub rsp, 0x1000
+    test dword ptr [rsp], eax
+    cmp rsp, r11
+    ja 1b
+    mov rsp, rbp
+    pop rbp
+    ret
+
+/* C library primitives used by ILC-generated code and CoreLib. */
+    .global memmove
+memmove:
+    mov rax, rdi
+    mov rcx, rdx
+    cmp rdi, rsi
+    jbe 1f
+    lea r8, [rsi + rdx]
+    cmp rdi, r8
+    jae 1f
+    /* destination overlaps above the source: copy backwards */
+    lea rsi, [rsi + rdx - 1]
+    lea rdi, [rdi + rdx - 1]
+    std
+    rep movsb
+    cld
+    ret
+1:  rep movsb
+    ret
+
+    .global memcpy
+memcpy:
+    mov rax, rdi
+    mov rcx, rdx
+    rep movsb
+    ret
+
+    .global memset
+memset:
+    mov r8, rdi
+    mov eax, esi
+    mov rcx, rdx
+    rep stosb
+    mov rax, r8
+    ret
+
+/* Thread-local storage is accessed FS-relative (lld relaxes the general-dynamic sequences in this static
+   link), so this is only reached by an unrelaxed access: fail loudly. */
+    .global __tls_get_addr
+__tls_get_addr:
     ud2
+
+/* void osnet_tls_bounds(TlsTemplate* out) — the TLS template from boot/linker.ld. */
+    .global osnet_tls_bounds
+osnet_tls_bounds:
+    lea rax, [rip + __tls_start]
+    mov [rdi + 0], rax
+    lea rax, [rip + __tdata_end]
+    mov [rdi + 8], rax
+    lea rax, [rip + __tls_end]
+    mov [rdi + 16], rax
+    ret
 
     .section .note.GNU-stack, "", @progbits

@@ -1,5 +1,4 @@
 using System.Runtime;
-using Internal.Runtime;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;

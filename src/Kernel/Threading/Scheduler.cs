@@ -51,6 +51,8 @@ namespace OsNet.Kernel.Threading
             ThreadControlBlock* boot = AllocateBlock();
             boot->State = ThreadState.Running;
             boot->BorrowedStack = true;
+            boot->ThreadPointer = ThreadLocalStorage.Create(out boot->TlsBlock);
+            ThreadLocalStorage.Activate(boot->ThreadPointer);
             AddLive(boot);
             s_current = boot;
             SetCurrentThreadPointer(boot);
@@ -77,6 +79,7 @@ namespace OsNet.Kernel.Threading
             thread->Argument = argument;
             thread->Joinable = joinable;
             thread->StackTop = KernelAddressSpace.AllocateStack(DefaultStackBytes, out thread->StackBottom);
+            thread->ThreadPointer = ThreadLocalStorage.Create(out thread->TlsBlock);
 
             // Initial frame consumed by osnet_switch_context: r15, r14, r13, r12, rbx, rbp, then the return address.
             ulong* sp = (ulong*)thread->StackTop;
@@ -168,6 +171,24 @@ namespace OsNet.Kernel.Threading
             Schedule();
         }
 
+        /// <summary>
+        /// Like <see cref="Block"/>, but gives up after <paramref name="milliseconds"/>. Requires an InterruptGuard.
+        /// </summary>
+        /// <returns>True if woken through the queue, false on timeout.</returns>
+        public static bool BlockWithTimeout(WaitQueue* queue, ulong milliseconds)
+        {
+            ThreadControlBlock* self = s_current;
+            self->State = ThreadState.Blocked;
+            self->TimedOut = false;
+            self->WaitingOn = queue;
+            queue->Enqueue(self);
+            ulong ticks = (milliseconds * Timer.Hz + 999) / 1000;
+            self->WakeTick = Timer.Ticks + (ticks == 0 ? 1 : ticks);
+            InsertSleeper(self);
+            Schedule();
+            return !self->TimedOut;
+        }
+
         /// <summary>Makes every thread on <paramref name="queue"/> ready. Requires an InterruptGuard.</summary>
         public static void WakeAll(WaitQueue* queue)
         {
@@ -195,7 +216,15 @@ namespace OsNet.Kernel.Threading
             while (s_sleepers != null && s_sleepers->WakeTick <= now)
             {
                 ThreadControlBlock* thread = s_sleepers;
-                s_sleepers = thread->Next;
+                s_sleepers = thread->NextSleeper;
+                thread->NextSleeper = null;
+                thread->Sleeping = false;
+                if (thread->WaitingOn != null)
+                {
+                    thread->WaitingOn->Remove(thread);
+                    thread->WaitingOn = null;
+                    thread->TimedOut = true;
+                }
                 MakeReady(thread);
             }
 
@@ -234,14 +263,32 @@ namespace OsNet.Kernel.Threading
             s_current = next;
             SetCurrentThreadPointer(next);
             Interrupts.Nesting = next->InterruptNesting;
+            ThreadLocalStorage.Activate(next->ThreadPointer);
             s_switches++;
             SwitchContext(&previous->SavedRsp, next->SavedRsp);
         }
 
         private static void MakeReady(ThreadControlBlock* thread)
         {
+            if (thread->Sleeping)
+                RemoveSleeper(thread);                  // timed waiter woken through its queue
+            thread->WaitingOn = null;
             thread->State = ThreadState.Ready;
             s_ready.Enqueue(thread);
+        }
+
+        private static void RemoveSleeper(ThreadControlBlock* thread)
+        {
+            fixed (ThreadControlBlock** head = &s_sleepers)
+            {
+                ThreadControlBlock** link = head;
+                while (*link != null && *link != thread)
+                    link = &(*link)->NextSleeper;
+                if (*link == thread)
+                    *link = thread->NextSleeper;
+            }
+            thread->NextSleeper = null;
+            thread->Sleeping = false;
         }
 
         private static void InsertSleeper(ThreadControlBlock* thread)
@@ -250,10 +297,11 @@ namespace OsNet.Kernel.Threading
             {
                 ThreadControlBlock** link = head;
                 while (*link != null && (*link)->WakeTick <= thread->WakeTick)
-                    link = &(*link)->Next;
-                thread->Next = *link;
+                    link = &(*link)->NextSleeper;
+                thread->NextSleeper = *link;
                 *link = thread;
             }
+            thread->Sleeping = true;
         }
 
         private static void IdleLoop(void* argument)
@@ -280,6 +328,7 @@ namespace OsNet.Kernel.Threading
             RemoveLive(thread);
             if (!thread->BorrowedStack)
                 KernelAddressSpace.FreeStack(thread->StackBottom, thread->StackTop);
+            ThreadLocalStorage.Free(thread->TlsBlock);
             PhysicalMemory.FreeFrame(PhysicalMemory.FromVirtual((ulong)thread));
         }
 

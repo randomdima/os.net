@@ -103,6 +103,10 @@ namespace OsNet.Kernel.Memory
             return start;
         }
 
+        /// <summary>Unmaps a range from <see cref="AllocateZeroed"/> and frees its frames. The range is not reused.</summary>
+        public static void FreeZeroed(ulong start, ulong bytes) =>
+            FreeStack(start, start + PhysicalMemory.AlignUp(bytes, PageTables.Size4K));
+
         /// <summary>Unmaps a stack from <see cref="AllocateStack"/> and frees its frames. The range is not reused.</summary>
         public static void FreeStack(ulong bottom, ulong top)
         {

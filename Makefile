@@ -1,31 +1,20 @@
-# os.net build: C# -> IL (dotnet) -> x86_64 object (ILC, the boot-image writer) -> ELF (ld.lld) -> ISO (Limine).
-
-ILC_VERSION    := 11.0.0
-NUGET_PACKAGES ?= $(HOME)/.nuget/packages
-ILC            := $(NUGET_PACKAGES)/runtime.linux-x64.microsoft.dotnet.ilcompiler/$(ILC_VERSION)/tools/ilc
+# os.net build: C# -> IL -> x86_64 object (stock NativeAOT publish: ILC as the boot-image writer)
+# -> ELF (ld.lld with the asm shim) -> ISO (Limine).
 
 CONFIG    := Release
 BUILD     := build
-IL_DIR    := $(BUILD)/bin/OsNet.Kernel/$(CONFIG)
 OUT       := $(BUILD)/kernel
 LIMINE    := $(BUILD)/deps/limine
 ISO_ROOT  := $(BUILD)/iso_root
 
-KERNEL_IL  := $(IL_DIR)/OsNet.Kernel.dll
-CORELIB_IL := $(IL_DIR)/System.Private.CoreLib.dll
-KERNEL_OBJ := $(OUT)/kernel.o
+# Object file the NativeAOT pipeline produces for the static library (before archiving).
+KERNEL_OBJ := $(BUILD)/obj/OsNet.Kernel/$(CONFIG)/net11.0/linux-x64/native/OsNet.Kernel.o
 ENTRY_OBJ  := $(OUT)/entry.o
 KERNEL_ELF := $(OUT)/osnet-kernel.elf
 ISO        := $(BUILD)/osnet.iso
 TEST_ISO   := $(BUILD)/osnet-test.iso
 
 CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
-
-# ISA floor: x86-64-v2, no AVX until context switches save AVX state (OS-Plan.md §5.3).
-ILC_FLAGS := --systemmodule:System.Private.CoreLib --targetos:linux --targetarch:x64 \
-             -O --nativelib --instruction-set:x86-64-v2 --reflectiondata:none --stacktracedata:none \
-             --generateunmanagedentrypoints:System.Private.CoreLib \
-             --map:$(OUT)/kernel.map.xml
 
 QEMU_TIMEOUT ?= 180
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
@@ -36,15 +25,8 @@ CMDLINE ?=
 all: iso
 iso: $(ISO) $(TEST_ISO)
 
-$(ILC):
-	dotnet restore tools/ilc-package -p:IlcVersion=$(ILC_VERSION) --nologo -v q
-
-$(KERNEL_IL) $(CORELIB_IL) &: $(CS_SOURCES)
-	dotnet build src/Kernel -c $(CONFIG) --nologo -v q
-
-$(KERNEL_OBJ): $(KERNEL_IL) $(CORELIB_IL) Makefile | $(ILC)
-	@mkdir -p $(OUT)
-	$(ILC) $(KERNEL_IL) -r:$(CORELIB_IL) $(ILC_FLAGS) -o:$@
+$(KERNEL_OBJ): $(CS_SOURCES)
+	dotnet publish src/Kernel -c $(CONFIG) -o $(BUILD)/kernel-publish --nologo -v q
 
 $(ENTRY_OBJ): boot/entry.S third_party/fonts/terminus/ter-v16n.psf
 	@mkdir -p $(OUT)
@@ -120,7 +102,7 @@ system-test-uefi: $(BUILD)/osnet-system.iso
 check: host-test test test-uefi system-test system-test-uefi
 
 clean:
-	rm -rf $(OUT) $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
+	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
 
 distclean:
 	rm -rf $(BUILD)

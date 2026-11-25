@@ -1,10 +1,33 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../KernelWorld.props" />
+  <!--
+    The kernel image's managed part: an ordinary NativeAOT static library over the real System.Private.CoreLib
+    and BCL. The stock ILC pipeline compiles it to one object file (obj/.../native/OsNet.Kernel.o), which the
+    Makefile links with the asm shim. NativeAOT's C++ runtime is not linked: the kernel implements the runtime
+    contract (Rh* exports, SystemNative_* OS ABI) in C# (OS-Plan.md §4.2, OS-Research.md §11).
+  -->
   <PropertyGroup>
     <AssemblyName>OsNet.Kernel</AssemblyName>
     <RootNamespace>OsNet.Kernel</RootNamespace>
+    <OutputType>Library</OutputType>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Static</NativeLib>
+    <SelfContained>true</SelfContained>
+
+    <!-- ISA floor: x86-64-v2, no AVX until context switches save AVX state (OS-Plan.md §5.3). -->
+    <IlcInstructionSet>x86-64-v2</IlcInstructionSet>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <IlcGenerateMapFile>true</IlcGenerateMapFile>
+
+    <!-- Features the kernel does not support yet. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <IlcGenerateStackTraceData>false</IlcGenerateStackTraceData>
+    <EventSourceSupport>false</EventSourceSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <StackTraceSupport>false</StackTraceSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <UseNativeHttpHandler>false</UseNativeHttpHandler>
+    <IlcDehydrate>false</IlcDehydrate>
   </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../CoreLib/System.Private.CoreLib.csproj" />
-  </ItemGroup>
 </Project>

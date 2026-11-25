@@ -18,7 +18,7 @@ namespace OsNet.Kernel.Threading
     /// <remarks>
     /// The first two fields are read by boot/entry.S (TCB_ExInfoHead); keep them in place.
     /// </remarks>
-    [StructLayout(LayoutKind.Explicit, Size = 0x80)]
+    [StructLayout(LayoutKind.Explicit, Size = 0x100)]
     internal unsafe struct ThreadControlBlock
     {
         /// <summary>Stack pointer saved by osnet_switch_context while the thread is not running.</summary>
@@ -44,6 +44,21 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x60)] public bool Joinable;
         /// <summary>True for the boot thread: its stack is not owned by the scheduler.</summary>
         [FieldOffset(0x61)] public bool BorrowedStack;
+        /// <summary>FS base: the thread pointer of this thread's TLS block (<see cref="ThreadLocalStorage"/>).</summary>
+        [FieldOffset(0x68)] public ulong ThreadPointer;
+        [FieldOffset(0x70)] public ulong TlsBlock;
+        /// <summary>errno of the BCL's OS ABI (SystemNative_GetErrNo/SetErrNo).</summary>
+        [FieldOffset(0x78)] public int Errno;
+        /// <summary>Wait queue the thread is blocked on with a timeout, so the timer can take it off again.</summary>
+        [FieldOffset(0x80)] public WaitQueue* WaitingOn;
+        [FieldOffset(0x88)] public bool TimedOut;
+        [FieldOffset(0x89)] public bool Sleeping;
+        /// <summary>Address a futex waiter waits on (<see cref="Futex"/>).</summary>
+        [FieldOffset(0x90)] public void* FutexAddress;
+        /// <summary>Link in the sleep list, separate from <see cref="Next"/> because a timed waiter is in both.</summary>
+        [FieldOffset(0x98)] public ThreadControlBlock* NextSleeper;
+        /// <summary>CoreLib's storage for thread statics that are not inlined in TLS (an object[][]; a GC root).</summary>
+        [FieldOffset(0xA0)] public void* ThreadStaticStorage;
     }
 
     /// <summary>FIFO of threads blocked on something; manipulated only inside an <see cref="InterruptGuard"/>.</summary>
@@ -64,6 +79,21 @@ namespace OsNet.Kernel.Threading
             while (tail->Next != null)
                 tail = tail->Next;
             tail->Next = thread;
+        }
+
+        public bool Remove(ThreadControlBlock* thread)
+        {
+            fixed (ThreadControlBlock** head = &Head)
+            {
+                ThreadControlBlock** link = head;
+                while (*link != null && *link != thread)
+                    link = &(*link)->Next;
+                if (*link == null)
+                    return false;
+                *link = thread->Next;
+                thread->Next = null;
+                return true;
+            }
         }
 
         public ThreadControlBlock* Dequeue()

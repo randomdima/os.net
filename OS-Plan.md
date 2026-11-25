@@ -339,7 +339,7 @@ What must be proven, layer by layer:
 2. **Freestanding C/C++ base for vendored native code.** picolibc, mlibc or a minimal in-house libc; how libm/printf are provided for clrjit; and whether C++ exceptions stay or the JIT's error trap is reworked.
 3. **Kernel PAL implementation language.** C# `UnmanagedCallersOnly` exports (preferred), or a thin C layer forwarding to C#.
 4. **Initial ISA level** for the boot image and JIT (x86-64-v2 proposed) and when to enable AVX.
-5. **Boot-image CoreLib.** *Narrowed 2026-11-26 (OS-Research.md §11).* Steps 1–6 of M2 run on NativeAOT's Test.CoreLib layer. The real CoreLib is reachable unchanged: its contract is 74 `Rh*` + 57 `SystemNative_*` + TLS. The remaining choice is how the kernel build consumes it; recommendation: the stock NativeAOT MSBuild pipeline producing a static object.
+5. **Boot-image CoreLib.** *Resolved 2026-11-26: the real CoreLib, through the stock NativeAOT pipeline (`NativeLib=Static`). The kernel implements its runtime contract and OS ABI.* Earlier note: *Narrowed 2026-11-26 (OS-Research.md §11).* Steps 1–6 of M2 run on NativeAOT's Test.CoreLib layer. The real CoreLib is reachable unchanged: its contract is 74 `Rh*` + 57 `SystemNative_*` + TLS. The remaining choice is how the kernel build consumes it; recommendation: the stock NativeAOT MSBuild pipeline producing a static object.
 6. **Scope of the os.net ABI** and which BCL assemblies get substituted rather than served through it. Decide per failure, keeping an inventory.
 7. **Interpreter.** Whether to build one at all (S1 fallback only, or a tier-0 for startup).
 8. **Console rendering.** Own PSF renderer (proposed) or vendored Flanterm.

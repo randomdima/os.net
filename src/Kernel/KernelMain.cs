@@ -46,7 +46,9 @@ namespace OsNet.Kernel
             PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
             KernelAddressSpace.Initialize(s_boot);
             GcHeap.Initialize();
+            NativeHeap.Initialize();
             Console.FramebufferConsole.Initialize(s_boot);
+            ThreadLocalStorage.Initialize();
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
             RuntimeServices.Initialize();
             GarbageCollector.Initialize();

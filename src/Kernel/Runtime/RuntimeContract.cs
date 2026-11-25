@@ -1,0 +1,102 @@
+using System.Runtime;
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Runtime.Unwinding;
+using OsNet.Kernel.Threading;
+
+namespace OsNet.Kernel.Runtime
+{
+    /// <summary>
+    /// Smaller entries of the real CoreLib's runtime contract (RuntimeImports.cs): queries, finalization and
+    /// thread hooks. Signatures follow dotnet/runtime v11.0.0 nativeaot/System.Private.CoreLib. Booleans are
+    /// returned as int, which suits both managed (byte) and marshalled (4-byte BOOL) callers.
+    /// </summary>
+    internal static unsafe class RuntimeContract
+    {
+        private static delegate* unmanaged<void> s_threadExitCallback;
+
+        public static delegate* unmanaged<void> ThreadExitCallback => s_threadExitCallback;
+
+        [RuntimeExport("RhNewString")]
+        private static void* NewString(MethodTable* stringType, nint length) => GcHeap.NewArrayUnchecked(stringType, (int)length);
+
+        [RuntimeExport("RhGetProcessCpuCount")]
+        private static int ProcessCpuCount() => 1;
+
+        [RuntimeExport("RhCurrentOSThreadId")]
+        private static ulong CurrentThreadId() => Scheduler.Current->Id;
+
+        /// <summary>The current thread's slot for CoreLib's non-inlined thread statics (<c>ref object[][]</c>).</summary>
+        [RuntimeExport("RhGetThreadStaticStorage")]
+        private static void** ThreadStaticStorage() => &Scheduler.Current->ThreadStaticStorage;
+
+        [RuntimeExport("RhSetThreadExitCallback")]
+        private static void SetThreadExitCallback(delegate* unmanaged<void> callback) => s_threadExitCallback = callback;
+
+        [RuntimeExport("RhSpinWait")]
+        private static void SpinWait(int iterations)
+        {
+            for (int i = 0; i < iterations; i++)
+                Cpu.Pause();
+        }
+
+        [RuntimeExport("RhYield")]
+        private static int YieldThread()
+        {
+            Scheduler.Yield();
+            return 1;
+        }
+
+        [RuntimeExport("RhFindMethodStartAddress")]
+        private static nint FindMethodStartAddress(nint code)
+        {
+            FrameDescription* fde = FrameIterator.Find((ulong)code);
+            return fde == null ? 0 : (nint)fde->PcBegin;
+        }
+
+        /// <remarks>Finalizers are not run yet (no finalizer thread), so registration changes are accepted and ignored.</remarks>
+        [RuntimeExport("RhReRegisterForFinalize")]
+        private static int ReRegisterForFinalize(void* obj) => 1;
+
+        [RuntimeExport("RhSuppressFinalize")]
+        private static void SuppressFinalize(void* obj) { }
+
+        /// <remarks>Thread statics are found by scanning each thread's TLS block, so no registration is needed.</remarks>
+        [RuntimeExport("RhRegisterInlinedThreadStaticRoot")]
+        private static void RegisterInlinedThreadStaticRoot(void** root, void* typeManager) { }
+
+        /// <remarks>RhpInterfaceDispatch resolves misses in managed code directly; the shared cache is not probed from asm.</remarks>
+        [RuntimeExport("RhpRegisterDispatchCache")]
+        private static void RegisterDispatchCache(byte* cache) { }
+
+        [RuntimeExport("RhUpdateFrozenSegment")]
+        private static void UpdateFrozenSegment(nint segment, void* allocated, void* committed) { }
+
+        [RuntimeExport("RhGetMemoryInfo")]
+        private static void GetMemoryInfo(byte* info, int kind) { }
+
+        [RuntimeExport("RhGetKnobValues")]
+        private static uint GetKnobValues(byte*** keys, byte*** values)
+        {
+            *keys = null;
+            *values = null;
+            return 0;
+        }
+
+        [RuntimeExport("RhGetCrashInfoBuffer")]
+        private static byte* GetCrashInfoBuffer(int* size)
+        {
+            *size = 0;
+            return null;
+        }
+
+        [RuntimeExport("RhCreateCrashDumpIfEnabled")]
+        private static void CreateCrashDumpIfEnabled(nint exceptionRecord) { }
+
+        [RuntimeExport("RhGetRuntimeVersion")]
+        private static byte* GetRuntimeVersion(int* length)
+        {
+            *length = 0;
+            return null;
+        }
+    }
+}

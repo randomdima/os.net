@@ -1,0 +1,103 @@
+using System.Runtime;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
+using OsNet.Kernel.Time;
+
+namespace OsNet.Kernel.Platform
+{
+    /// <summary>
+    /// The BCL's OS ABI (<c>libSystem.Native</c> exports, OS-Plan.md §4.6 A) as far as the kernel world reaches it,
+    /// implemented directly on kernel services. These are <c>SystemNative_*</c> function shapes, not Linux system
+    /// calls; anything without a kernel counterpart fails cleanly instead of pretending.
+    /// </summary>
+    /// <remarks>Synchronization exports live in <see cref="Futex"/> and <see cref="LowLevelMonitor"/>.</remarks>
+    internal static unsafe class SystemNative
+    {
+        private const int ErrorNotSupported = 0x10045;      // PAL error code returned for unsupported operations
+        private const long MapFailed = -1;
+
+        private static ulong s_randomState;
+
+        [RuntimeExport("SystemNative_Malloc")]
+        private static void* Malloc(nuint size) => NativeHeap.Allocate(size);
+
+        [RuntimeExport("SystemNative_Free")]
+        private static void Free(void* pointer) => NativeHeap.Free(pointer);
+
+        [RuntimeExport("SystemNative_AlignedAlloc")]
+        private static void* AlignedAlloc(nuint alignment, nuint size) => NativeHeap.AllocateAligned(alignment, size);
+
+        [RuntimeExport("SystemNative_AlignedFree")]
+        private static void AlignedFree(void* pointer) => NativeHeap.FreeAligned(pointer);
+
+        /// <summary>Anonymous mappings only: there is no file system to map from yet.</summary>
+        [RuntimeExport("SystemNative_MMap")]
+        private static void* MMap(void* address, ulong length, int protection, int flags, nint fd, long offset)
+        {
+            if (fd != -1)
+                return (void*)MapFailed;
+            return (void*)KernelAddressSpace.AllocateZeroed(length);
+        }
+
+        [RuntimeExport("SystemNative_MUnmap")]
+        private static int MUnmap(void* address, ulong length)
+        {
+            KernelAddressSpace.FreeZeroed((ulong)address, length);
+            return 0;
+        }
+
+        /// <summary>Mappings are always read/write/no-execute; protection changes are accepted and ignored.</summary>
+        [RuntimeExport("SystemNative_MProtect")]
+        private static int MProtect(void* address, ulong length, int protection) => 0;
+
+        [RuntimeExport("SystemNative_GetEnv")]
+        private static byte* GetEnv(byte* name) => null;
+
+        [RuntimeExport("SystemNative_GetErrNo")]
+        private static int GetErrNo() => Scheduler.Current->Errno;
+
+        [RuntimeExport("SystemNative_SetErrNo")]
+        private static void SetErrNo(int value) => Scheduler.Current->Errno = value;
+
+        /// <summary>Monotonic time in nanoseconds (Stopwatch.Frequency on Unix is 1e9).</summary>
+        [RuntimeExport("SystemNative_GetTimestamp")]
+        private static ulong GetTimestamp() => Tsc.NanosecondsSinceBoot;
+
+        [RuntimeExport("SystemNative_GetLowResolutionTimestamp")]
+        private static long GetLowResolutionTimestamp() => (long)(Tsc.NanosecondsSinceBoot / 1_000_000);
+
+        /// <summary>xorshift64* seeded from the TSC: adequate for hashing seeds, never for cryptography.</summary>
+        [RuntimeExport("SystemNative_GetNonCryptographicallySecureRandomBytes")]
+        private static void GetRandomBytes(byte* buffer, int length)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (s_randomState == 0)
+                s_randomState = Tsc.Now | 1;
+            for (int i = 0; i < length; i++)
+            {
+                s_randomState ^= s_randomState >> 12;
+                s_randomState ^= s_randomState << 25;
+                s_randomState ^= s_randomState >> 27;
+                buffer[i] = (byte)((s_randomState * 0x2545_F491_4F6C_DD1D) >> 56);
+            }
+            guard.Exit();
+        }
+
+        [RuntimeExport("SystemNative_Log")]
+        private static void LogMessage(byte* message, int length)
+        {
+            for (int i = 0; i < length; i++)
+                Log.WriteChar((char)message[i]);
+        }
+
+        [RuntimeExport("SystemNative_LogError")]
+        private static void LogError(byte* message, int length) => LogMessage(message, length);
+
+        [RuntimeExport("SystemNative_SchedGetCpu")]
+        private static int SchedGetCpu() => 0;
+
+        [RuntimeExport("SystemNative_Abort")]
+        private static void Abort() => Panic.Halt("SystemNative_Abort");
+    }
+}

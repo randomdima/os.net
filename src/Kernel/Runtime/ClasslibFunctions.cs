@@ -3,6 +3,24 @@ using System.Runtime.CompilerServices;
 
 namespace OsNet.Kernel.Runtime
 {
+    /// <summary>Indices of the class library callback table (Runtime.Base InternalCalls.cs; fixed by the runtime contract).</summary>
+    internal enum ClassLibFunctionId
+    {
+        GetRuntimeException = 0,
+        FailFast = 1,
+        ThreadEntryPoint = 2,
+        AppendExceptionStackFrame = 3,
+        ResolveDispatch = 4,
+        GetSystemArrayEEType = 5,
+        OnFirstChance = 6,
+        OnUnhandledException = 7,
+        ObjectiveCMarshalTryGetTaggedMemory = 8,
+        ObjectiveCMarshalGetIsTrackedReferenceCallback = 9,
+        ObjectiveCMarshalGetOnEnteredFinalizerQueueCallback = 10,
+        ObjectiveCMarshalGetUnhandledExceptionPropagationHandler = 11,
+        Count = 12,
+    }
+
     /// <summary>
     /// The class library's callback table (exception objects, fail-fast, interface resolution...), which
     /// NativeAOT's C++ bootstrapper normally registers as <c>c_classlibFunctions</c>.
@@ -21,6 +39,29 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("GetSystemArrayEEType"), MethodImpl(MethodImplOptions.InternalCall)] private static extern void GetSystemArrayEEType();
         [RuntimeImport("OnFirstChanceException"), MethodImpl(MethodImplOptions.InternalCall)] private static extern void OnFirstChanceException();
         [RuntimeImport("OnUnhandledException"), MethodImpl(MethodImplOptions.InternalCall)] private static extern void OnUnhandledException();
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct TableStorage { public fixed long Entries[(int)ClassLibFunctionId.Count]; }
+
+#pragma warning disable CS0169 // accessed through `fixed`
+        private static TableStorage s_table;
+#pragma warning restore CS0169
+
+        public static int Count => (int)ClassLibFunctionId.Count;
+
+        /// <summary>The table passed to CoreLib's InitializeModules (upstream bootstrapper's c_classlibFunctions).</summary>
+        public static nint* Table
+        {
+            get
+            {
+                fixed (long* entries = s_table.Entries)
+                {
+                    for (int id = 0; id < Count; id++)
+                        entries[id] = (long)Lookup((ClassLibFunctionId)id);
+                    return (nint*)entries;
+                }
+            }
+        }
 
         private static void* Lookup(ClassLibFunctionId id)
         {

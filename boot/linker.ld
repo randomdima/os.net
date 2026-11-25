@@ -57,12 +57,20 @@ SECTIONS
         __modules_z = .;
     } :data
 
-    /* Thread-static template. Unused until M2 gives threads an FS-based TLS block copied from it. */
+    /* Thread-local storage template: initialised data (.tdata) then zero-fill (.tbss). Each kernel thread gets a
+       copy below its FS base (x86_64 variant II, OsNet.Kernel.Threading.ThreadLocalStorage). */
+    . = ALIGN(64);
+    __tls_start = .;
     .tdata : {
-        __tdata_start = .;
         *(.tdata .tdata.*)
         __tdata_end = .;
     } :data :tls
+    .tbss : {
+        *(.tbss .tbss.*)
+        *(.tcommon)
+    } :data :tls
+    __tls_end = __tls_start + SIZEOF(.tdata) + SIZEOF(.tbss);
+    . = __tls_end;
 
     .bss : {
         *(.bss .bss.*)

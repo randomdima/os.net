@@ -1,5 +1,4 @@
 using System.Runtime;
-using Internal.Runtime;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Threading;
@@ -88,6 +87,39 @@ namespace OsNet.Kernel.Runtime
                 Panic.Halt("GC handle table full");
             return slot;
         }
+
+        /// <summary>Dependent handle: two consecutive slots, primary then secondary. Both are strong roots (no ephemeron semantics yet).</summary>
+        [RuntimeExport("RhpHandleAllocDependent")]
+        private static void** HandleAllocDependent(void* primary, void* secondary)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            bool full = s_handleCount + 2 > HandleCapacity;
+            void** slot = full ? null : &s_handles[s_handleCount];
+            if (slot != null)
+            {
+                slot[0] = primary;
+                slot[1] = secondary;
+                s_handleCount += 2;
+            }
+            guard.Exit();
+            if (full)
+                Panic.Halt("GC handle table full");
+            return slot;
+        }
+
+        [RuntimeExport("RhHandleGetDependent")]
+        private static void* HandleGetDependent(void** handle, void** secondary)
+        {
+            *secondary = handle[1];
+            return handle[0];
+        }
+
+        [RuntimeExport("RhHandleSet")]
+        private static void HandleSet(void** handle, void* value) => *handle = value;
+
+        /// <remarks>Slots are not reused yet; freeing clears the reference so it stops being a root.</remarks>
+        [RuntimeExport("RhHandleFree")]
+        private static void HandleFree(void** handle) => *handle = null;
 
         // ---- GC queries ----
 
