@@ -233,7 +233,22 @@ Measured from `microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0`: the un
 
 **Implication for M2.** The prebuilt runtime can be linked into the kernel unchanged if the kernel provides these ~110 functions. Many of them can be stubs that fail cleanly: `fork`/`exec`/`dlopen`/`opendir`, and file reads of `/proc`. The genuinely hard part is narrow: GC suspension through `pthread_kill(SIGRTMIN)`, where the handler expects Linux signal-frame and `ucontext_t` semantics, plus TLS through `__tls_get_addr`. See the plan's open decision 13.
 
-## 10. Sources (primary)
+## 10. Measured: freestanding RyuJIT build (spike S1, 2026-11-26)
+
+`spikes/s1-clrjit/build.sh` compiles the x64 JIT (`v11.0.0`, 107 sources) with kernel flags (`-mcmodel=kernel`, no red zone, no PIC, no stack protector). Every source compiles unchanged. The combined object imports 125 symbols:
+
+| Group | Count |
+|---|---|
+| libm | 48 |
+| GC-info encoder (upstream `gcinfo/`) | 20 |
+| C++ exception runtime (libunwind/libc++abi subset) | 12 |
+| PAL/utilcode shims | 10 |
+| libc strings/stdio/printf | 31 |
+| minipal | 4 |
+
+Details and the provisioning plan are in `spikes/s1-clrjit/README.md`. The JIT's EE side (`CorInfoImpl` + ILC type system) needs the full BCL, which places "real CoreLib in the kernel world" on M4's critical path.
+
+## 11. Sources (primary)
 
 - dotnet/runtime: `src/coreclr/inc/{corjit.h,corinfo.h,corjithost.h,jiteeversionguid.h}`, `src/coreclr/tools/Common/JitInterface/`, `src/coreclr/tools/aot/jitinterface/`, `src/coreclr/gc/{gcinterface.h,gcinterface.ee.h,env/gcenv.os.h,wasm/gcenv.cpp,sample/}`, `src/coreclr/nativeaot/{Runtime,Runtime.Base,Test.CoreLib,System.Private.TypeLoader}`, `src/coreclr/interpreter/`, `docs/design/coreclr/botr/{guide-for-porting.md,threading.md}`
 - dotnet/corert (archived): `src/System.Private.Jit`, `src/System.Private.Interpreter`
