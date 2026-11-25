@@ -14,6 +14,7 @@ KERNEL_ELF := $(OUT)/osnet-kernel.elf
 ISO        := $(BUILD)/osnet.iso
 TEST_ISO   := $(BUILD)/osnet-test.iso
 
+RUNTIME_SRC := $(BUILD)/deps/runtime
 CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
 
 QEMU_TIMEOUT ?= 180
@@ -25,7 +26,7 @@ CMDLINE ?=
 all: iso
 iso: $(ISO) $(TEST_ISO)
 
-$(KERNEL_OBJ): $(CS_SOURCES)
+$(KERNEL_OBJ): $(CS_SOURCES) $(RUNTIME_SRC)/.complete
 	dotnet publish src/Kernel -c $(CONFIG) -o $(BUILD)/kernel-publish --nologo -v q
 
 $(ENTRY_OBJ): boot/entry.S third_party/fonts/terminus/ter-v16n.psf
@@ -33,7 +34,6 @@ $(ENTRY_OBJ): boot/entry.S third_party/fonts/terminus/ter-v16n.psf
 	clang --target=x86_64-elf -ffreestanding -mno-red-zone -c $< -o $@
 
 # RyuJIT and its native support, from the pinned dotnet/runtime sources (native/jit/README.md).
-RUNTIME_SRC := $(BUILD)/deps/runtime
 JIT_LIB     := $(BUILD)/native/libosnet-jit.a
 
 $(RUNTIME_SRC)/.complete: tools/fetch-runtime-sources.sh
@@ -46,14 +46,29 @@ $(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB) boot/linker.ld
 	ld.lld -T boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 \
 	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB)
 
+# IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK.
+SMOKE_DLL := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
+APP_DLLS  := $(SMOKE_DLL)
+
+# The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
+# (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
+NUGET_PACKAGES  ?= $(HOME)/.nuget/packages
+FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64
+FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(FRAMEWORK_PACK)/lib/net11.0/System.Runtime.dll
+
+$(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
+	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
+
 $(LIMINE)/limine: tools/fetch-limine.sh
 	tools/fetch-limine.sh $(LIMINE)
 
 # $(call make-iso,<output.iso>,<limine.conf>,<staging dir>)
 define make-iso
 	rm -rf $(3)
-	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT
+	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
+	cp $(APP_DLLS) $(3)/apps/
+	cp $(FRAMEWORK_DLLS) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(3)/EFI/BOOT/
@@ -71,14 +86,14 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 $(BUILD)/limine-test.conf: boot/limine.conf
 	sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test|' $< > $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO)

@@ -16,5 +16,8 @@ actual=$(git -C "$dest" rev-parse HEAD)
 [[ $actual == "$COMMIT" ]] || { echo "fetch-runtime-sources: $TAG is $actual, expected $COMMIT" >&2; exit 1; }
 git -C "$dest" sparse-checkout set \
     src/coreclr/jit src/coreclr/jitshared src/coreclr/inc src/coreclr/pal/inc src/coreclr/pal/prebuilt/inc \
-    src/coreclr/minipal src/native/minipal src/coreclr/gcinfo src/coreclr/tools/aot/jitinterface
+    src/coreclr/minipal src/native/minipal src/coreclr/gcinfo src/coreclr/tools/aot/jitinterface \
+    src/coreclr/tools/Common src/coreclr/tools/aot/ILCompiler.TypeSystem \
+    src/libraries/Common/src/Internal src/libraries/Common/src/System/Text \
+    src/coreclr/nativeaot/System.Private.CoreLib/src/System/Runtime
 touch "$dest/.complete"

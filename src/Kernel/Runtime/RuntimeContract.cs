@@ -54,6 +54,29 @@ namespace OsNet.Kernel.Runtime
         }
 
         /// <remarks>Finalizers are not run yet (no finalizer thread), so registration changes are accepted and ignored.</remarks>
+        /// <summary>Size of the GCDesc that precedes <paramref name="type"/>, as <c>CGCDesc::GetSize</c> computes it.</summary>
+        [RuntimeExport("RhGetGCDescSize")]
+        private static int GetGCDescSize(MethodTable* type)
+        {
+            if (!type->ContainsGCPointers)
+                return 0;
+            long seriesCount = *((long*)type - 1);
+            return seriesCount >= 0
+                ? 8 + (int)seriesCount * 16                 // count + { size, offset } series
+                : 8 + 16 + (int)(-seriesCount - 1) * 8;     // count + first series + { nptrs, skip } items
+        }
+
+        /// <remarks>The GC is not generational: every object is in generation 0.</remarks>
+        [RuntimeExport("RhGetGeneration")]
+        private static int GetGeneration(void* obj) => 0;
+
+        /// <remarks>Upstream steps through unboxing and jump stubs; the kernel reports the address as the target.</remarks>
+        [RuntimeExport("RhGetCodeTarget")]
+        private static nint GetCodeTarget(nint code) => code;
+
+        [RuntimeExport("RhGetTargetOfUnboxingAndInstantiatingStub")]
+        private static nint GetTargetOfUnboxingAndInstantiatingStub(nint code) => 0;
+
         [RuntimeExport("RhReRegisterForFinalize")]
         private static int ReRegisterForFinalize(void* obj) => 1;
 

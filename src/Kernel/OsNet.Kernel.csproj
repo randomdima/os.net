@@ -30,4 +30,7 @@
     <UseNativeHttpHandler>false</UseNativeHttpHandler>
     <IlcDehydrate>false</IlcDehydrate>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
+  </ItemGroup>
 </Project>

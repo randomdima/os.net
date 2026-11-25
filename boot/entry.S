@@ -42,6 +42,9 @@ osnet_boot_request_block:
     /* RSDP */
     .quad LIMINE_COMMON_MAGIC, 0xc5e77b6b397e7b43, 0x27637845accdcf3c
     .quad 0, 0
+    /* modules (the ramdisk: module_path entries in limine.conf) */
+    .quad LIMINE_COMMON_MAGIC, 0x3e7e279702be32af, 0xca1c4f3bd1280cee
+    .quad 0, 0
 
 limine_requests_end_marker:
     .quad 0xadc0e0531bb10d03, 0x9572709f31764c62

@@ -35,6 +35,7 @@ namespace OsNet.Kernel
                 Panic.Halt("bootloader does not support Limine base revision 6");
             RequireResponses(s_boot);
             CommandLine.Initialize(s_boot);
+            BootModules.Initialize(s_boot);
             Runtime.Unwinding.FrameIterator.Trace = CommandLine.HasFlag("eh-trace");
 
             CpuFeatures.Detect();
@@ -127,6 +128,16 @@ namespace OsNet.Kernel
             Log.Write(" extended-state=");
             Log.WriteDecimal(ExtendedState.SaveAreaBytes);
             Log.WriteLine(" B");
+
+            for (int i = 0; i < BootModules.Count; i++)
+            {
+                LimineFile* module = BootModules.Get(i);
+                Log.Write("  module: ");
+                Log.WriteAscii(module->Path);
+                Log.Write(", ");
+                Log.WriteDecimal(module->Size);
+                Log.WriteLine(" B");
+            }
 
             Log.Write("  memory: ");
             Log.WriteDecimal(PhysicalMemory.FreeBytes / (1024 * 1024));

@@ -33,6 +33,7 @@ namespace OsNet.Kernel.Testing
             GcTests.Register(ref run);
             BclTests.Register(ref run);
             JitTests.Register(ref run);
+            ExecutionTests.Register(ref run);
 
             run.WriteSummary();
             return run.Failed == 0;

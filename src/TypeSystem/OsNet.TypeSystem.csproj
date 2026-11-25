@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The execution engine's type system: upstream ILC's Internal.TypeSystem (MIT), compiled unmodified from the
+    pinned dotnet/runtime sources (tools/fetch-runtime-sources.sh) into the kernel image (OS-Plan.md §4.3 A).
+  -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.TypeSystem</AssemblyName>
+    <RootNamespace>Internal.TypeSystem</RootNamespace>
+    <OutputType>Library</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RuntimeSources Condition="'$(RuntimeSources)' == ''">$(MSBuildThisFileDirectory)../../build/deps/runtime</RuntimeSources>
+    <DefineConstants>$(DefineConstants);DISABLE_UNMANAGED_PDB_SYMBOLS</DefineConstants>
+    <!-- Upstream code, built with upstream's warning settings rather than the kernel's. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;CS8632;CA1859;IL2026;IL2070;IL2075;IL3050</NoWarn>
+  </PropertyGroup>
+  <Import Project="TypeSystemSources.props" />
+</Project>

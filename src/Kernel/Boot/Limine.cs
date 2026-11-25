@@ -40,6 +40,7 @@ namespace OsNet.Kernel.Boot
         public Request TscFrequency;
         public Request Framebuffer;
         public Request Rsdp;
+        public Request Modules;
 
         public bool BaseRevisionSupported => BaseRevision == 0;
     }
@@ -153,5 +154,27 @@ namespace OsNet.Kernel.Boot
         public ulong Revision;
         /// <summary>RSDP location: physical with base revision 3, an HHDM address otherwise.</summary>
         public ulong Address;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct ModuleResponse
+    {
+        public ulong Revision;
+        public ulong ModuleCount;
+        public LimineFile** Modules;
+    }
+
+    /// <summary>A file Limine loaded; for modules, the bytes stay in <see cref="MemmapType.ExecutableAndModules"/> memory.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct LimineFile
+    {
+        public ulong Revision;
+        /// <summary>HHDM address of the contents.</summary>
+        public byte* Address;
+        public ulong Size;
+        /// <summary>Path in Limine syntax, for example <c>boot():/apps/smoke.dll</c>.</summary>
+        public byte* Path;
+        /// <summary><c>module_string</c> from the configuration.</summary>
+        public byte* String;
     }
 }
