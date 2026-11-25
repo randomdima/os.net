@@ -13,6 +13,54 @@ namespace OsNet.Kernel.Testing
             run.Run("runtime.reference_fields", &StoresAndReadsReferenceFields);
             run.Run("runtime.boxing", &BoxesAndUnboxesValues);
             run.Run("runtime.heap_grows", &HeapGrowsAcrossCommitChunks);
+            run.Run("runtime.reference_statics", &ReferenceStaticsWork);
+            run.Run("runtime.preinitialized_statics", &PreinitializedStaticsHaveValues);
+            run.Run("runtime.lazy_class_constructor", &ClassConstructorRunsOnceOnFirstAccess);
+        }
+
+        private static Node s_head;
+        private static readonly int[] s_primes = { 2, 3, 5, 7, 11, 13 };
+        private static readonly string s_greeting = "static string";
+
+        private static class LazyStatics
+        {
+            public static int ConstructorRuns;
+            public static readonly Node Instance = CreateInstance();
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static Node CreateInstance()
+            {
+                ConstructorRuns++;
+                var node = new Node();
+                node.Value = 42;
+                return node;
+            }
+        }
+
+        private static void ReferenceStaticsWork()
+        {
+            Assert.True(s_head == null, "reference static starts null");
+            Node node = new Node();
+            node.Value = 7;
+            s_head = node;
+            Assert.True(s_head == node && s_head.Value == 7, "reference static holds the stored object");
+        }
+
+        private static void PreinitializedStaticsHaveValues()
+        {
+            Assert.Equal(6, (ulong)s_primes.Length, "preinitialized array length");
+            Assert.Equal(13, (ulong)s_primes[5], "preinitialized array element");
+            Assert.Equal(13, (ulong)s_greeting.Length, "string static");
+            Assert.True(s_greeting[0] == 's', "string static content");
+        }
+
+        private static void ClassConstructorRunsOnceOnFirstAccess()
+        {
+            Node first = LazyStatics.Instance;
+            Node second = LazyStatics.Instance;
+            Assert.True(first != null && first == second, "static initialised once and stable");
+            Assert.Equal(42, (ulong)first.Value, "initializer result");
+            Assert.Equal(1, (ulong)LazyStatics.ConstructorRuns, "constructor ran exactly once");
         }
 
         private sealed class Node

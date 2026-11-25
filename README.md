@@ -17,7 +17,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **M2 — runtime in the kernel: in progress.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
 - [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
-- [ ] Module initialisation (reference-type statics, frozen objects).
+- [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
 - [ ] Casting and interface dispatch.
 - [ ] Stack walking and exception dispatch.
 - [ ] Threads and scheduler.
@@ -68,10 +68,9 @@ C# → IL (`dotnet build`) → x86_64 ELF object (ILC, `--nativelib`, x86-64-v2)
 
 ## Kernel-world rules (current)
 
-The kernel world has a heap but no collector, exception dispatch or module initialisation yet:
+The kernel world has a heap and initialised statics, but no collector or exception dispatch yet:
 - **Allocation (`new`) works, but nothing is ever freed.** It is forbidden in interrupt handlers; the allocator panics if called from one.
-- **No reference-type static fields.**
-- **No static constructors** that ILC cannot pre-initialise.
+- **No `[ThreadStatic]`.** Thread statics wait for the thread store.
 - **No casts**, `is`, `as`, or covariant array stores.
 - **No shared generic code over reference types**, no multi-dimensional arrays, no finalizers.
 

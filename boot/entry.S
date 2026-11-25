@@ -147,6 +147,15 @@ osnet_kernel_layout:
     mov [rdi + 40], rax
     ret
 
+/* void osnet_module_headers(void*** start, void*** end) — the ILC module header pointer list (__modules section). */
+    .global osnet_module_headers
+osnet_module_headers:
+    lea rax, [rip + __modules_a]
+    mov [rdi], rax
+    lea rax, [rip + __modules_z]
+    mov [rsi], rax
+    ret
+
 /* void osnet_call_on_stack(void* stackTop, void (*fn)(void)) — never returns; fn must not return either. */
     .global osnet_call_on_stack
 osnet_call_on_stack:

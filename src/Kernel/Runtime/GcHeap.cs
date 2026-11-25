@@ -45,6 +45,9 @@ namespace OsNet.Kernel.Runtime
         /// <summary>True if <paramref name="address"/> points into allocated heap memory (objects, not frozen image data).</summary>
         public static bool Contains(ulong address) => address >= s_start && address < s_allocationPointer;
 
+        /// <summary>Allocation that must never move (static bases). Every object is pinned in this non-moving heap.</summary>
+        public static void* AllocatePinned(MethodTable* type) => Allocate(type, type->BaseSize, 0);
+
         [RuntimeExport("RhpNewFast")]
         private static void* NewObject(MethodTable* type) => Allocate(type, type->BaseSize, 0);
 
