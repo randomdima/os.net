@@ -22,7 +22,7 @@ STEPS = [
     ("gc", ["freed", "live"]),
     ("threads", ["threads,", "context switches"]),
     ("uptime", ["up ", " s"]),
-    ("jit", ["JIT-compiled Add(int, int) from IL", "Add(40, 2) = 42"]),
+    ("run smoke", ["smoke exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
 ]
 

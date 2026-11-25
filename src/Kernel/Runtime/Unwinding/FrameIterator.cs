@@ -119,6 +119,8 @@ namespace OsNet.Kernel.Runtime.Unwinding
 
         [RuntimeImport("osnet_eh_frame_bounds"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void EhFrameBounds(byte** start, byte** end);
+        [RuntimeImport("osnet_managed_code_bounds"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ManagedCodeBounds(byte** start, byte** end);
         [RuntimeImport("RhpCallCatchFunclet2"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void CatchFuncletReturn();
         [RuntimeImport("RhpCallFinallyFunclet2"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -126,6 +128,8 @@ namespace OsNet.Kernel.Runtime.Unwinding
 
         private static FrameDescription* s_table;
         private static int s_count;
+        private static ulong s_managedCodeStart;
+        private static ulong s_managedCodeEnd;
 
         /// <summary>Set by the <c>eh-trace</c> command-line flag: log every frame and clause the dispatcher examines.</summary>
         public static bool Trace;
@@ -137,6 +141,9 @@ namespace OsNet.Kernel.Runtime.Unwinding
         {
             byte* start;
             byte* end;
+            ManagedCodeBounds(&start, &end);
+            s_managedCodeStart = (ulong)start;
+            s_managedCodeEnd = (ulong)end;
             EhFrameBounds(&start, &end);
 
             int count = 0;
@@ -243,9 +250,9 @@ namespace OsNet.Kernel.Runtime.Unwinding
                     }
                     return false;                                   // left managed code: end of the walk
                 }
-                if (fde->Lsda == 0)
+                if (fde->Lsda == 0 || !IsManagedCode(fde->PcBegin))
                 {
-                    if (!UnwindOneFrame(it))                        // assembly stub with CFI: walk through it
+                    if (!UnwindOneFrame(it))                        // assembly stub or C++ (the JIT) with CFI: walk through it
                         return false;
                     it->Flags = 0;
                     continue;
@@ -267,6 +274,9 @@ namespace OsNet.Kernel.Runtime.Unwinding
                 return true;
             }
         }
+
+        /// <summary>Whether <paramref name="pc"/> is in code ILC compiled; only that code's LSDAs are in ILC's format.</summary>
+        private static bool IsManagedCode(ulong pc) => pc >= s_managedCodeStart && pc < s_managedCodeEnd;
 
         private static ulong LookupPc(Iterator* it) =>
             (it->Flags & FlagFaultingFrame) != 0 ? it->Registers.IP : it->Registers.IP - 1;

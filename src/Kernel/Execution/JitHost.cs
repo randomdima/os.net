@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using Internal.IL;
+using Internal.JitInterface;
+using Internal.TypeSystem;
+using Internal.TypeSystem.Ecma;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Runtime.Jit;
+
+namespace OsNet.Kernel.Execution
+{
+    /// <summary>
+    /// The execution engine's side of the JIT-EE interface (ICorJitInfo) over ILC's type system: compiles app
+    /// methods with the in-kernel RyuJIT. Logic follows upstream's <c>CorInfoImpl</c> (tools/Common/JitInterface).
+    /// </summary>
+    /// <remarks>
+    /// <para>Callbacks are static methods in the JitInterfaceCallbacks table that upstream's C++ wrapper
+    /// (tools/aot/jitinterface) hands to RyuJIT; each receives (thisHandle, ppException, ...). A managed
+    /// exception escaping a callback is unhandled and panics. Slots without an implementation route to stubs
+    /// in boot/entry.S that panic with the callback's name.</para>
+    /// <para>One compilation runs at a time (<see cref="s_lock"/>). Handles given to the JIT index
+    /// <see cref="s_handleToObject"/> and stay valid for the life of the engine.</para>
+    /// <para>Unwind and GC info are accepted but not registered yet, so generated code must not throw, and it
+    /// is only scanned conservatively by the GC.</para>
+    /// </remarks>
+    internal static unsafe partial class JitHost
+    {
+        [RuntimeImport("osnet_jit_stubs"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void UnimplementedStubs();
+
+        [RuntimeImport("JitCompileMethod"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern CorJitResult JitCompileMethod(IntPtr* exception, void* jit, void* thisHandle, void** callbacks,
+            CORINFO_METHOD_INFO* methodInfo, uint flags, byte** entry, uint* codeSize);
+
+        private const int StubStride = 16;
+        private const int HandleBase = 0x420000;
+        private const int HandleMultiplier = 8;
+
+        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
+        private static void** s_callbacks;
+
+        private static readonly Dictionary<object, IntPtr> s_objectToHandle = new Dictionary<object, IntPtr>();
+        private static readonly List<object> s_handleToObject = new List<object>();
+
+        /// <summary>Keeps arrays whose addresses the JIT holds alive; the GC does not move objects.</summary>
+        private static readonly List<object> s_pinned = new List<object>();
+
+        private static MethodDesc s_methodBeingCompiled;
+
+        public static ulong CompiledMethods { get; private set; }
+        public static ulong CompiledBytes { get; private set; }
+
+        /// <returns>The entry point of the generated code.</returns>
+        public static void* Compile(MethodDesc method)
+        {
+            lock (s_lock)
+            {
+                EnsureCallbacks();
+                MethodIL il = GetMethodIL(method);
+                if (il == null)
+                    throw new NotSupportedException("no IL body: " + method.ToString());
+
+                CORINFO_METHOD_INFO info;
+                FillMethodInfo(method, il, &info);
+
+                s_methodBeingCompiled = method;
+                IntPtr exception = IntPtr.Zero;
+                byte* entry = null;
+                uint size = 0;
+                CorJitResult result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &entry, &size);
+                s_methodBeingCompiled = null;
+                if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
+                {
+                    Log.Write("jit: compiling ");
+                    Log.WriteLine(method.ToString());
+                    Panic.Halt("RyuJIT reported failure");
+                }
+                CompiledMethods++;
+                CompiledBytes += size;
+                return entry;
+            }
+        }
+
+        private static MethodIL GetMethodIL(MethodDesc method)
+        {
+            if (method is EcmaMethod ecma)
+                return ecma.IsPInvoke || ecma.IsInternalCall || ecma.IsAbstract ? null : EcmaMethodIL.Create(ecma);
+            return null;
+        }
+
+        private static void EnsureCallbacks()
+        {
+            if (s_callbacks != null)
+                return;
+            int count = (int)JitCallback.Count;
+            s_callbacks = (void**)NativeHeap.AllocateZeroed((ulong)(count * sizeof(void*)));
+            byte* stubs = (byte*)(delegate*<void>)&UnimplementedStubs;
+            for (int i = 0; i < count; i++)
+                s_callbacks[i] = stubs + i * StubStride;
+            RegisterMethodCallbacks();
+            RegisterTypeCallbacks();
+            RegisterCallCallbacks();
+            RegisterCodeCallbacks();
+        }
+
+        private static void Set(JitCallback slot, void* implementation) => s_callbacks[(int)slot] = implementation;
+
+        [RuntimeExport("osnet_jit_unimplemented")]
+        private static void Unimplemented(int slot)
+        {
+            Log.Write("jit: JIT-EE callback not implemented: ");
+            Log.WriteLine(JitCallbackNames.Of(slot));
+            if (s_methodBeingCompiled != null)
+            {
+                Log.Write("jit: while compiling ");
+                Log.WriteLine(s_methodBeingCompiled.ToString());
+            }
+            Panic.Halt("unimplemented JIT-EE callback");
+        }
+
+        // ---- handles ----
+
+        private static IntPtr ObjectToHandle(object obj)
+        {
+            if (!s_objectToHandle.TryGetValue(obj, out IntPtr handle))
+            {
+                handle = (IntPtr)(HandleMultiplier * s_handleToObject.Count + HandleBase);
+                s_handleToObject.Add(obj);
+                s_objectToHandle.Add(obj, handle);
+            }
+            return handle;
+        }
+
+        private static object HandleToObject(void* handle) => s_handleToObject[((int)(nint)handle - HandleBase) / HandleMultiplier];
+
+        private static MethodDesc HandleToObject(CORINFO_METHOD_STRUCT_* method) => (MethodDesc)HandleToObject((void*)method);
+        private static CORINFO_METHOD_STRUCT_* ObjectToHandle(MethodDesc method) => (CORINFO_METHOD_STRUCT_*)ObjectToHandle((object)method);
+        private static TypeDesc HandleToObject(CORINFO_CLASS_STRUCT_* type) => (TypeDesc)HandleToObject((void*)type);
+        private static CORINFO_CLASS_STRUCT_* ObjectToHandle(TypeDesc type) => (CORINFO_CLASS_STRUCT_*)ObjectToHandle((object)type);
+        private static FieldDesc HandleToObject(CORINFO_FIELD_STRUCT_* field) => (FieldDesc)HandleToObject((void*)field);
+        private static CORINFO_FIELD_STRUCT_* ObjectToHandle(FieldDesc field) => (CORINFO_FIELD_STRUCT_*)ObjectToHandle((object)field);
+        private static MethodIL HandleToObject(CORINFO_MODULE_STRUCT_* scope) => (MethodIL)HandleToObject((void*)scope);
+        private static CORINFO_MODULE_STRUCT_* ObjectToHandle(MethodIL il) => (CORINFO_MODULE_STRUCT_*)ObjectToHandle((object)il);
+
+        private static CORINFO_CONTEXT_STRUCT* ContextFromMethod(MethodDesc method)
+            => (CORINFO_CONTEXT_STRUCT*)((nuint)ObjectToHandle(method) | (nuint)CorInfoContextFlags.CORINFO_CONTEXTFLAGS_METHOD);
+
+        private static CORINFO_CONTEXT_STRUCT* ContextFromType(TypeDesc type)
+            => (CORINFO_CONTEXT_STRUCT*)((nuint)ObjectToHandle(type) | (nuint)CorInfoContextFlags.CORINFO_CONTEXTFLAGS_CLASS);
+
+        /// <summary>METHOD_BEING_COMPILED_CONTEXT (corinfo.h): the JIT's shorthand for the root method's own context.</summary>
+        private static readonly CORINFO_CONTEXT_STRUCT* MethodBeingCompiledContext = (CORINFO_CONTEXT_STRUCT*)1;
+
+        private static TypeSystemEntity EntityFromContext(CORINFO_CONTEXT_STRUCT* context)
+            => context == MethodBeingCompiledContext
+                ? s_methodBeingCompiled
+                : (TypeSystemEntity)HandleToObject((void*)((nuint)context & ~(nuint)CorInfoContextFlags.CORINFO_CONTEXTFLAGS_MASK));
+
+        /// <summary>Address of an array's first element, kept alive for the life of the engine.</summary>
+        private static T* Pin<T>(T[] array) where T : unmanaged
+        {
+            s_pinned.Add(array);
+            return array.Length == 0 ? null : (T*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(array));
+        }
+
+        /// <summary>A NUL-terminated UTF-8 copy of <paramref name="text"/>, kept alive for the life of the engine.</summary>
+        private static byte* PinUtf8(string text)
+        {
+            byte[] bytes = new byte[Encoding.UTF8.GetByteCount(text) + 1];
+            Encoding.UTF8.GetBytes(text, 0, text.Length, bytes, 0);
+            return Pin(bytes);
+        }
+    }
+}

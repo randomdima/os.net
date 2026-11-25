@@ -915,6 +915,15 @@ osnet_eh_frame_bounds:
     mov [rsi], rax
     ret
 
+/* Code ILC compiled (section __managedcode): frames there carry ILC's EH info; C++ frames (the JIT) do not. */
+    .global osnet_managed_code_bounds
+osnet_managed_code_bounds:
+    lea rax, [rip + __managedcode_start]
+    mov [rdi], rax
+    lea rax, [rip + __managedcode_end]
+    mov [rsi], rax
+    ret
+
 /* Interface call through a dispatch cell (r11 = cell, rdi = this).
    Fast path: the cell's monomorphic cache (MethodTable at [cell], target at [cell + 8], see
    Internal.Runtime.DispatchCell). Otherwise the managed resolver RhpCidResolve_Worker(this, cell) finds and
@@ -960,8 +969,56 @@ RhpInterfaceDispatch:
     pop rdi
     jmp rax
 
+/* Lazy compilation (OsNet.Kernel.Execution.MethodEntryPoints): a method's precode jumps here with its index in
+   r10. osnet_jit_prepare compiles the method and patches its entry cell; the call then continues in the
+   compiled code with the original arguments. The frame pointer keeps panic stack traces walkable. */
+    .global osnet_jit_prestub
+osnet_jit_prestub:
+    .cfi_startproc
+    push rbp
+    .cfi_def_cfa_offset 16
+    .cfi_offset rbp, -16
+    mov rbp, rsp
+    .cfi_def_cfa_register rbp
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push r8
+    push r9
+    sub rsp, 128                        /* xmm0-7; rsp stays 16-byte aligned for the call */
+    movdqu [rsp + 0], xmm0
+    movdqu [rsp + 16], xmm1
+    movdqu [rsp + 32], xmm2
+    movdqu [rsp + 48], xmm3
+    movdqu [rsp + 64], xmm4
+    movdqu [rsp + 80], xmm5
+    movdqu [rsp + 96], xmm6
+    movdqu [rsp + 112], xmm7
+    mov rdi, r10
+    call osnet_jit_prepare
+    movdqu xmm0, [rsp + 0]
+    movdqu xmm1, [rsp + 16]
+    movdqu xmm2, [rsp + 32]
+    movdqu xmm3, [rsp + 48]
+    movdqu xmm4, [rsp + 64]
+    movdqu xmm5, [rsp + 80]
+    movdqu xmm6, [rsp + 96]
+    movdqu xmm7, [rsp + 112]
+    add rsp, 128
+    pop r9
+    pop r8
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    pop rbp
+    .cfi_def_cfa rsp, 8
+    jmp rax
+    .cfi_endproc
+
 /* JIT-EE callbacks os.net does not implement yet: one stub per JitInterfaceCallbacks slot (16 bytes apart from
-   osnet_jit_stubs), each reporting its slot index to OsNet.Kernel.Runtime.Jit.JitInterface. */
+   osnet_jit_stubs), each reporting its slot index to OsNet.Kernel.Execution.JitHost. */
     .macro JIT_STUB n
     .balign 16
     mov edi, \n

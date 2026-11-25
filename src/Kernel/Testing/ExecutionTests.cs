@@ -17,6 +17,10 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.ramdisk_has_smoke", &RamdiskHasSmoke);
             run.Run("ee.metadata_entry_point", &ReadsEntryPointFromMetadata);
             run.Run("ee.type_system_loads_smoke", &TypeSystemLoadsSmoke);
+            run.Run("ee.jit_recursion", &JitCompilesRecursion);
+            run.Run("ee.jit_calls_and_inlining", &JitCompilesCallsAndInlining);
+            run.Run("ee.jit_long_arithmetic", &JitCompilesLongArithmetic);
+            run.Run("ee.run_smoke", &RunsSmoke);
         }
 
         private static void RamdiskHasSmoke()
@@ -83,5 +87,28 @@ namespace OsNet.Kernel.Testing
             }
             return 0;
         }
+    
+        private static void JitCompilesRecursion()
+        {
+            var fibonacci = (delegate*<int, int>)ExecutionEngine.Compile("smoke", "OsNet.Apps.Smoke", "Program", "Fibonacci");
+            Assert.Equal(6765, (ulong)fibonacci(20), "Fibonacci(20), through lazily compiled recursive calls");
+            Assert.Equal(1, (ulong)fibonacci(1), "Fibonacci(1)");
+        }
+
+        private static void JitCompilesCallsAndInlining()
+        {
+            var sumOfSquares = (delegate*<int, long>)ExecutionEngine.Compile("smoke", "OsNet.Apps.Smoke", "Program", "SumOfSquares");
+            Assert.Equal(338350, (ulong)sumOfSquares(100), "SumOfSquares(100)");
+            Assert.Equal(0, (ulong)sumOfSquares(0), "SumOfSquares(0)");
+        }
+
+        private static void JitCompilesLongArithmetic()
+        {
+            var collatz = (delegate*<long, int>)ExecutionEngine.Compile("smoke", "OsNet.Apps.Smoke", "Program", "Collatz");
+            Assert.Equal(111, (ulong)collatz(27), "Collatz(27)");
+            Assert.Equal(0, (ulong)collatz(1), "Collatz(1)");
+        }
+
+        private static void RunsSmoke() => Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "smoke.dll exit code");
     }
 }

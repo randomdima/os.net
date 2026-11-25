@@ -55,8 +55,8 @@ namespace OsNet.Kernel.Console
                 Uptime();
             else if (Is(chars, nameLength, "crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
-            else if (Is(chars, nameLength, "jit"))
-                JitDemo();
+            else if (Is(chars, nameLength, "run"))
+                RunApp(chars + argumentStart, line.Length - argumentStart);
             else if (Is(chars, nameLength, "poweroff"))
                 PowerOff();
             else
@@ -75,7 +75,7 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  gc         run a garbage collection");
             Log.WriteLine("  threads    scheduler statistics");
             Log.WriteLine("  uptime     time since boot");
-            Log.WriteLine("  jit        JIT-compile a method from IL in the kernel and run it");
+            Log.WriteLine("  run APP    run an IL app from the ramdisk (JIT-compiled in the kernel)");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
         }
@@ -139,35 +139,28 @@ namespace OsNet.Kernel.Console
             Log.WriteLine(" s");
         }
 
-        /// <summary>JIT-compiles <c>static int Add(int a, int b) => a + b;</c> from raw IL in the kernel and calls it.</summary>
-        private static void JitDemo()
+        /// <summary>Runs an IL app from the ramdisk and reports its exit code.</summary>
+        private static void RunApp(char* name, int length)
         {
-            byte* il = stackalloc byte[] { 0x02, 0x03, 0x58, 0x2A };   // ldarg.0, ldarg.1, add, ret
-            var parameters = stackalloc Runtime.Jit.CorInfoType[] { Runtime.Jit.CorInfoType.Int, Runtime.Jit.CorInfoType.Int };
-            Runtime.Jit.JitInterface.StaticMethod method = default;
-            method.IL = il;
-            method.ILSize = 4;
-            method.MaxStack = 2;
-            method.ReturnType = Runtime.Jit.CorInfoType.Int;
-            method.ParameterTypes = parameters;
-            method.ParameterCount = 2;
-
-            ulong start = Tsc.Now;
-            void* code = Runtime.Jit.JitInterface.CompileStatic(&method, out uint size);
-            ulong microseconds = Tsc.TicksToNanoseconds(Tsc.Now - start) / 1000;
-            if (code == null)
+            if (length == 0)
+            {
+                Log.WriteLine("usage: run APP (an IL assembly in the ramdisk, without .dll)");
                 return;
-            int result = ((delegate*<int, int, int>)code)(40, 2);
-            Log.Write("  JIT-compiled Add(int, int) from IL: ");
-            Log.WriteDecimal(size);
-            Log.Write(" bytes of x64 at ");
-            Log.WriteHex((ulong)code);
-            Log.Write(" in ");
-            Log.WriteDecimal(microseconds);
-            Log.WriteLine(" us");
-            Log.Write("  Add(40, 2) = ");
-            Log.WriteDecimal((ulong)result);
-            Log.WriteChar('\n');
+            }
+            string app = new string(name, 0, length);
+            ulong start = Tsc.Now;
+            ulong compiledBefore = Execution.JitHost.CompiledMethods;
+            int exitCode = Execution.ExecutionEngine.Run(app);
+            ulong milliseconds = Tsc.TicksToNanoseconds(Tsc.Now - start) / 1_000_000;
+            Log.Write("  ");
+            Log.Write(app);
+            Log.Write(" exited with ");
+            Log.WriteDecimal((ulong)exitCode);
+            Log.Write(" after ");
+            Log.WriteDecimal(milliseconds);
+            Log.Write(" ms (");
+            Log.WriteDecimal(Execution.JitHost.CompiledMethods - compiledBefore);
+            Log.WriteLine(" methods JIT-compiled)");
         }
 
         private static void PowerOff()

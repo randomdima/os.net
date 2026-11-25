@@ -1,0 +1,88 @@
+using System;
+using Internal.IL;
+using Internal.JitInterface;
+using Internal.TypeSystem;
+using OsNet.Kernel.Runtime.Jit;
+
+namespace OsNet.Kernel.Execution
+{
+    /// <summary>Tokens and calls.</summary>
+    internal static unsafe partial class JitHost
+    {
+        private static void RegisterCallCallbacks()
+        {
+            Set(JitCallback.resolveToken, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, void>)&ResolveToken);
+            Set(JitCallback.getFunctionEntryPoint, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CORINFO_CONST_LOOKUP*, CORINFO_ACCESS_FLAGS, void>)&GetFunctionEntryPoint);
+            Set(JitCallback.getCallInfo, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, CORINFO_RESOLVED_TOKEN*, CORINFO_METHOD_STRUCT_*, CORINFO_CALLINFO_FLAGS, CORINFO_CALL_INFO*, void>)&GetCallInfo);
+        }
+
+        private static void ResolveToken(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token)
+        {
+            MethodIL il = HandleToObject(token->tokenScope);
+            object result = il.GetObject((int)token->token);
+            token->hClass = null;
+            token->hMethod = null;
+            token->hField = null;
+            switch (result)
+            {
+                case MethodDesc method:
+                    token->hMethod = ObjectToHandle(method);
+                    token->hClass = ObjectToHandle(method.OwningType);
+                    break;
+                case FieldDesc field:
+                    if (field.IsLiteral)
+                        ThrowHelper.ThrowMissingFieldException(field.OwningType, field.GetName());
+                    token->hField = ObjectToHandle(field);
+                    token->hClass = ObjectToHandle(field.OwningType);
+                    break;
+                default:
+                    var type = (TypeDesc)result;
+                    if (token->tokenType == CorInfoTokenKind.CORINFO_TOKENKIND_Newarr)
+                        type = type.MakeArrayType();
+                    token->hClass = ObjectToHandle(type);
+                    break;
+            }
+            token->pTypeSpec = null;
+            token->cbTypeSpec = 0;
+            token->pMethodSpec = null;
+            token->cbMethodSpec = 0;
+        }
+
+        private static void GetFunctionEntryPoint(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_CONST_LOOKUP* result, CORINFO_ACCESS_FLAGS flags)
+        {
+            result->accessType = InfoAccessType.IAT_PVALUE;
+            result->addr = MethodEntryPoints.Cell(HandleToObject(method));
+        }
+
+        /// <remarks>
+        /// Direct calls only so far: every target is called through its entry cell (<see cref="MethodEntryPoints"/>),
+        /// which starts at the method's precode and is patched to the compiled code on first call.
+        /// </remarks>
+        private static void GetCallInfo(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, CORINFO_RESOLVED_TOKEN* constrainedToken,
+            CORINFO_METHOD_STRUCT_* caller, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* result)
+        {
+            MethodDesc method = HandleToObject(token->hMethod);
+            if (constrainedToken != null)
+                throw new NotSupportedException("constrained calls are not supported yet: " + method.ToString());
+            bool virtualCall = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_CALLVIRT) != 0;
+            if (virtualCall && method.IsVirtual && !method.IsFinal)
+                throw new NotSupportedException("virtual calls are not supported yet: " + method.ToString());
+            if ((flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_LDFTN) != 0)
+                throw new NotSupportedException("ldftn is not supported yet: " + method.ToString());
+
+            *result = default;
+            result->hMethod = token->hMethod;
+            result->methodFlags = GetMethodAttribs(self, exception, token->hMethod);
+            result->classFlags = GetClassAttribs(self, exception, token->hClass);
+            FillSignature(method, &result->sig);
+            result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
+            result->thisTransform = CORINFO_THIS_TRANSFORM.CORINFO_NO_THIS_TRANSFORM;
+            result->kind = CORINFO_CALL_KIND.CORINFO_CALL;
+            result->nullInstanceCheck = virtualCall && !method.Signature.IsStatic;
+            result->contextHandle = ContextFromType(method.OwningType);
+            result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
+            result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_PVALUE;
+            result->codePointerOrStubLookup.constLookup.addr = MethodEntryPoints.Cell(method);
+        }
+    }
+}

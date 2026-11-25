@@ -18,7 +18,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 **M3 — console: done.**
 - A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) mirrors all kernel output, alongside serial.
 - Input comes from the PS/2 keyboard and the serial port, routed through the I/O APIC (ACPI MADT, honouring interrupt source overrides).
-- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `jit`, `crash`, `poweroff`.
+- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `run`, `crash`, `poweroff`.
 - `make run` opens the VM window at the shell.
 
 **M2 — runtime in the kernel: done.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
@@ -30,11 +30,16 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. Finalizers are not run yet.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
-**S1 — RyuJIT in the kernel: done.**
-- RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image.
-- The JIT-EE interface (`ICorJitInfo`) is implemented in C# (`src/Kernel/Runtime/Jit`). It covers static methods over primitive types, with arguments, locals, branches and 64-bit arithmetic, compiled from raw IL.
-- Code goes to a double-mapped code heap: one RX alias to run, one RW alias to write, so W^X holds.
-- The `jit.*` kernel tests and the shell's `jit` command exercise it. Unwind and GC info for JIT-compiled code are not yet registered, so such code must not throw or allocate.
+**S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
+
+**M4 — execution engine: in progress.** `run smoke` in the shell runs `apps/Smoke` (an ordinary IL `.dll`) from the ramdisk.
+- [x] Ramdisk: Limine modules carry the app world's framework as IL (NativeAOT's `System.Private.CoreLib`, `System.Runtime`) and the apps.
+- [x] Type system: upstream ILC's `Internal.TypeSystem`, compiled unmodified into the kernel (`src/TypeSystem`), with ILC's NativeAOT field-layout rules. It loads ramdisk assemblies in place and follows type forwarders.
+- [x] JIT-EE host in C# (`src/Kernel/Execution`). It covers methods, signatures, tokens, inlining and direct calls. Code goes to a double-mapped code heap (W^X).
+- [x] Lazy compilation: each method has an entry cell that starts at a precode stub. The first call compiles the method and patches the cell.
+- [ ] Objects: runtime-built MethodTables for app types, allocation and casting helpers, statics and class constructors, strings.
+- [ ] Virtual and interface calls, generics, exceptions (unwind and GC info for JIT-compiled code), P/Invoke to the os.net ABI.
+- [ ] Unmodified `hello.dll` prints through `System.Console`.
 
 ## Prerequisites
 
@@ -68,10 +73,13 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 ## Layout
 
 ```
+apps/         IL apps for the ramdisk (plain SDK projects)
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
+native/jit/   C/C++ glue that lets RyuJIT run in the kernel
 third_party/  vendored data: Terminus font (OFL-1.1)
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
-src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Diagnostics, Testing
+src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Execution, Diagnostics, Testing
+src/TypeSystem/  upstream ILC type system and JIT-EE types, built from the pinned runtime sources
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers
 ```

@@ -18,7 +18,9 @@ SECTIONS
 
     .text : {
         *(.text .text.*)
+        __managedcode_start = .;
         *(__managedcode)
+        __managedcode_end = .;
         __text_end = .;
     } :text
 

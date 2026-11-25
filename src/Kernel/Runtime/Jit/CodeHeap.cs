@@ -20,11 +20,6 @@ namespace OsNet.Kernel.Runtime.Jit
 
         public static ulong UsedBytes => s_used;
 
-        public static void Initialize()
-        {
-            s_executableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
-            s_writableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
-        }
 
         /// <param name="executable">Address the code runs at.</param>
         /// <returns>Address to write the same bytes through.</returns>
@@ -33,6 +28,11 @@ namespace OsNet.Kernel.Runtime.Jit
             if (alignment == 0)
                 alignment = 1;
             InterruptGuard guard = InterruptGuard.Enter();
+            if (s_executableBase == 0)
+            {
+                s_executableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
+                s_writableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
+            }
             ulong offset = (s_used + alignment - 1) & ~(alignment - 1);
             ulong end = offset + size;
             if (end > ReservedBytes)
