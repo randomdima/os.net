@@ -46,6 +46,7 @@ namespace OsNet.Kernel
             PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
             KernelAddressSpace.Initialize(s_boot);
             GcHeap.Initialize();
+            Console.FramebufferConsole.Initialize(s_boot);
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
             RuntimeServices.Initialize();
             GarbageCollector.Initialize();
@@ -63,6 +64,12 @@ namespace OsNet.Kernel
             Tsc.Initialize(s_boot);
             LocalApic.Initialize();
             Timer.Start();
+            Platform.Acpi.AcpiTables.Initialize(s_boot);
+            Platform.Acpi.Madt.Initialize();
+            IoApic.Initialize();
+            Console.ConsoleInput.Initialize();
+            Ps2Keyboard.Initialize();
+            Serial16550.EnableInput();
             Cpu.EnableInterrupts();
 
             Report();
@@ -78,8 +85,7 @@ namespace OsNet.Kernel
             }
 
             Log.WriteLine("os.net: boot ok");
-            while (true)
-                Cpu.EnableInterruptsAndHalt();
+            Console.KernelShell.Run();
         }
 
         private static void RequireResponses(BootRequests* boot)
@@ -127,6 +133,19 @@ namespace OsNet.Kernel
             Log.Write(" MiB, page tables at ");
             Log.WriteHex(KernelAddressSpace.Tables->RootPhysical);
             Log.WriteChar('\n');
+
+            if (Console.FramebufferConsole.IsAvailable)
+            {
+                Log.Write("  console: ");
+                Log.WriteDecimal(Console.FramebufferConsole.PixelWidth);
+                Log.Write("x");
+                Log.WriteDecimal(Console.FramebufferConsole.PixelHeight);
+                Log.Write(" framebuffer, ");
+                Log.WriteDecimal((ulong)Console.FramebufferConsole.Columns);
+                Log.Write("x");
+                Log.WriteDecimal((ulong)Console.FramebufferConsole.Rows);
+                Log.WriteLine(" cells");
+            }
 
             Log.Write("  time: tsc ");
             Log.WriteDecimal(Tsc.Frequency / 1_000_000);

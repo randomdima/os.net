@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Boots the normal os.net image and drives the kernel shell over serial (OS-Plan.md section 9, layer 4).
+
+    system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE]
+
+Each step waits for the shell prompt, sends a command, and checks the reply. The run passes only if every
+check holds and `poweroff` makes QEMU exit through isa-debug-exit with the success status.
+"""
+import os
+import select
+import subprocess
+import sys
+import time
+
+PROMPT = b"os.net> "
+
+# (command, substrings that must appear in its output)
+STEPS = [
+    ("help", ["poweroff", "threads"]),
+    ("echo system test 123", ["system test 123"]),
+    ("mem", ["KiB free of", "collections"]),
+    ("gc", ["freed", "live"]),
+    ("threads", ["threads,", "context switches"]),
+    ("uptime", ["up ", " s"]),
+    ("nonsense", ["unknown command: nonsense"]),
+]
+
+OVMF_CANDIDATES = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"]
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    options = dict(a[2:].split("=", 1) if "=" in a else (a[2:], "1") for a in sys.argv[1:] if a.startswith("--"))
+    if len(args) != 1:
+        print(__doc__)
+        return 2
+    timeout = float(options.get("timeout", "120"))
+
+    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-cdrom", args[0],
+               "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
+               "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
+    command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
+    if "uefi" in options:
+        firmware = os.environ.get("OVMF") or next((p for p in OVMF_CANDIDATES if os.path.exists(p)), None)
+        if firmware is None:
+            print("system-test: no OVMF firmware found; set OVMF=<path>")
+            return 2
+        command += ["-bios", firmware]
+
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + timeout
+    transcript = bytearray()
+
+    def read_until(marker):
+        start = len(transcript)
+        while marker not in transcript[start:]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or qemu.poll() is not None:
+                return None
+            ready, _, _ = select.select([qemu.stdout], [], [], min(remaining, 0.5))
+            if ready:
+                chunk = os.read(qemu.stdout.fileno(), 4096)
+                if not chunk:
+                    return None
+                transcript.extend(chunk)
+        return transcript[start:].decode("ascii", "replace").replace("\r", "")
+
+    def send(line):
+        qemu.stdin.write(line.encode() + b"\r")
+        qemu.stdin.flush()
+
+    failures = []
+    if read_until(PROMPT) is None:
+        failures.append("no shell prompt after boot")
+    else:
+        for step, expected in STEPS:
+            send(step)
+            output = read_until(PROMPT)
+            if output is None:
+                failures.append(f"{step!r}: no prompt after the command")
+                break
+            missing = [e for e in expected if e not in output]
+            print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
+            if missing:
+                failures.append(f"{step!r}: missing {missing}")
+
+    if not failures:
+        send("poweroff")
+    try:
+        status = qemu.wait(timeout=max(deadline - time.monotonic(), 1))
+    except subprocess.TimeoutExpired:
+        qemu.kill()
+        status = None
+        failures.append("QEMU did not exit")
+    transcript.extend(qemu.stdout.read() or b"")
+    if not failures and status != 33:
+        failures.append(f"QEMU exit status {status}, expected 33 (isa-debug-exit success)")
+
+    if "log" in options:
+        with open(options["log"], "wb") as log:
+            log.write(bytes(transcript))
+    for failure in failures:
+        print("system-test: FAIL:", failure)
+    print("system-test:", "PASS" if not failures else "FAIL")
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

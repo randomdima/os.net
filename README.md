@@ -15,6 +15,12 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **Deviation from plan:** the timer is periodic. TSC-deadline one-shot mode moves to the scheduler work in M2.
 
+**M3 — console: done.**
+- A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) mirrors all kernel output, alongside serial.
+- Input comes from the PS/2 keyboard and the serial port, routed through the I/O APIC (ACPI MADT, honouring interrupt source overrides).
+- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `crash`, `poweroff`.
+- `make run` opens the VM window at the shell.
+
 **M2 — runtime in the kernel: in progress.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
 - [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
 - [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
@@ -46,7 +52,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
 | `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. |
 | `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel logic |
-| `make check` | Host tests, plus both boot tests |
+| `make system-test` / `make system-test-uefi` | Boots the normal image and drives the kernel shell over serial (`tools/system-test.py`) |
+| `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI |
 | `make run CMDLINE=crash` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `make debug` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
 
@@ -57,8 +64,8 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 ```
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 src/CoreLib/  kernel-world System.Private.CoreLib: vendored NativeAOT runtime layer plus the os.net overlay (OsNet/)
-third_party/  vendored upstream sources (dotnet/runtime v11.0.0 subset, MIT)
-src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Time, Drivers, Diagnostics, Testing
+third_party/  vendored upstream code and data: dotnet/runtime v11.0.0 subset (MIT), Terminus font (OFL-1.1)
+src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Diagnostics, Testing
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers
 ```

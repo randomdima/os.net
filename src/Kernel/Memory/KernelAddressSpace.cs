@@ -88,6 +88,21 @@ namespace OsNet.Kernel.Memory
             return bottom + size;
         }
 
+        /// <summary>Maps zeroed, writable, non-executable kernel memory (not necessarily physically contiguous).</summary>
+        public static ulong AllocateZeroed(ulong bytes)
+        {
+            ulong size = PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
+            ulong start = ReserveRange(size);
+            for (ulong offset = 0; offset < size; offset += PageTables.Size4K)
+            {
+                ulong frame = PhysicalMemory.AllocateZeroedFrame();
+                InterruptGuard guard = InterruptGuard.Enter();
+                s_tables.Map4K(start + offset, frame, PageFlags.Writable);
+                guard.Exit();
+            }
+            return start;
+        }
+
         /// <summary>Unmaps a stack from <see cref="AllocateStack"/> and frees its frames. The range is not reused.</summary>
         public static void FreeStack(ulong bottom, ulong top)
         {

@@ -14,6 +14,12 @@ namespace OsNet.Kernel.Drivers
         private const ushort ModemControl = Com1 + 4;
         private const ushort LineStatus = Com1 + 5;
 
+        public const byte Vector = 0x24;
+        private const int IsaIrq = 4;
+        private const byte InterruptOnReceive = 0x01;
+        private const byte LineStatusDataReady = 0x01;
+        private const byte ModemControlInterruptsEnabled = 0x08;   // OUT2 gates the UART's IRQ line
+
         private const byte LineStatusTransmitEmpty = 0x20;
         private const byte LineControlDivisorLatch = 0x80;
         private const byte LineControl8N1 = 0x03;
@@ -28,6 +34,26 @@ namespace OsNet.Kernel.Drivers
             Cpu.Out8(LineControl, LineControl8N1);
             Cpu.Out8(FifoControl, 0xC7);    // enable + clear FIFOs, 14-byte threshold
             Cpu.Out8(ModemControl, 0x03);   // DTR + RTS
+        }
+
+        /// <summary>Delivers received bytes to <see cref="Console.ConsoleInput"/> via IRQ 4.</summary>
+        public static unsafe void EnableInput()
+        {
+            Interrupts.SetHandler(Vector, &OnInterrupt);
+            IoApic.RouteIsaIrq(IsaIrq, Vector);
+            Cpu.Out8(ModemControl, 0x03 | ModemControlInterruptsEnabled);
+            Cpu.Out8(InterruptEnable, InterruptOnReceive);
+        }
+
+        private static unsafe void OnInterrupt(InterruptFrame* frame)
+        {
+            while ((Cpu.In8(LineStatus) & LineStatusDataReady) != 0)
+            {
+                byte b = Cpu.In8(Data);
+                char c = b == '\r' ? '\n' : b == 0x7F ? '\b' : (char)b;
+                Console.ConsoleInput.Push(c);
+            }
+            LocalApic.EndOfInterrupt();
         }
 
         public static void Write(byte value)

@@ -27,7 +27,7 @@ namespace OsNet.Kernel.Diagnostics
                 return;
             }
             for (; *text != 0; text++)
-                Serial16550.Write(*text);
+                WriteChar((char)*text);
         }
 
         public static void WriteHex(ulong value)
@@ -59,6 +59,7 @@ namespace OsNet.Kernel.Diagnostics
             if (c == '\n')
                 Serial16550.Write((byte)'\r');
             Serial16550.Write(c < 0x80 ? (byte)c : (byte)'?');
+            Console.FramebufferConsole.Write(c);
         }
     }
 }

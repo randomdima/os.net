@@ -38,6 +38,8 @@ namespace OsNet.Kernel.Boot
         public Request ExecutableAddress;
         public Request ExecutableCommandLine;
         public Request TscFrequency;
+        public Request Framebuffer;
+        public Request Rsdp;
 
         public bool BaseRevisionSupported => BaseRevision == 0;
     }
@@ -117,5 +119,39 @@ namespace OsNet.Kernel.Boot
     {
         public ulong Revision;
         public ulong Frequency;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct FramebufferResponse
+    {
+        public ulong Revision;
+        public ulong FramebufferCount;
+        public LimineFramebuffer** Framebuffers;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct LimineFramebuffer
+    {
+        /// <summary>Virtual address (in the HHDM) of the first pixel.</summary>
+        public byte* Address;
+        public ulong Width;
+        public ulong Height;
+        public ulong Pitch;
+        public ushort BitsPerPixel;
+        public byte MemoryModel;
+        public byte RedMaskSize;
+        public byte RedMaskShift;
+        public byte GreenMaskSize;
+        public byte GreenMaskShift;
+        public byte BlueMaskSize;
+        public byte BlueMaskShift;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct RsdpResponse
+    {
+        public ulong Revision;
+        /// <summary>RSDP location: physical with base revision 3, an HHDM address otherwise.</summary>
+        public ulong Address;
     }
 }

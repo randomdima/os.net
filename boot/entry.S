@@ -36,6 +36,12 @@ osnet_boot_request_block:
     /* TSC frequency */
     .quad LIMINE_COMMON_MAGIC, 0x10f2ee1d87d195e4, 0xf747a2b78f6ddb31
     .quad 0, 0
+    /* framebuffer */
+    .quad LIMINE_COMMON_MAGIC, 0x9d5827dcd881dd75, 0xa3148604f6fab11b
+    .quad 0, 0
+    /* RSDP */
+    .quad LIMINE_COMMON_MAGIC, 0xc5e77b6b397e7b43, 0x27637845accdcf3c
+    .quad 0, 0
 
 limine_requests_end_marker:
     .quad 0xadc0e0531bb10d03, 0x9572709f31764c62
@@ -118,6 +124,14 @@ _start:
     .size _start, . - _start
 
     .section .rodata
+    /* Console font: Terminus 8x16 (PSF1, SIL OFL 1.1; see third_party/fonts/terminus). */
+    .balign 16
+    .global osnet_console_font
+osnet_console_font:
+    .incbin "third_party/fonts/terminus/ter-v16n.psf"
+    .global osnet_console_font_end
+osnet_console_font_end:
+
 .Lcpu_unsupported_msg:
     .asciz "os.net: PANIC: CPU lacks x86-64-v2 (SSE4.2/POPCNT/CX16); use -cpu max or newer hardware\r\n"
 

@@ -31,7 +31,7 @@ QEMU_TIMEOUT ?= 180
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
 
-.PHONY: all iso run run-uefi test test-uefi host-test check debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi host-test system-test system-test-uefi check debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -46,7 +46,7 @@ $(KERNEL_OBJ): $(KERNEL_IL) $(CORELIB_IL) Makefile | $(ILC)
 	@mkdir -p $(OUT)
 	$(ILC) $(KERNEL_IL) -r:$(CORELIB_IL) $(ILC_FLAGS) -o:$@
 
-$(ENTRY_OBJ): boot/entry.S
+$(ENTRY_OBJ): boot/entry.S third_party/fonts/terminus/ter-v16n.psf
 	@mkdir -p $(OUT)
 	clang --target=x86_64-elf -ffreestanding -mno-red-zone -c $< -o $@
 
@@ -107,10 +107,20 @@ test-uefi: $(TEST_ISO)
 host-test:
 	dotnet test tests/HostTests --nologo -v q
 
-check: host-test test test-uefi
+# The normal image (no kernel command line), driven through the kernel shell over serial.
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) boot/limine.conf $(LIMINE)/limine
+	$(call make-iso,$@,boot/limine.conf,$(ISO_ROOT)-system)
+
+system-test: $(BUILD)/osnet-system.iso
+	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log
+
+system-test-uefi: $(BUILD)/osnet-system.iso
+	python3 -I tools/system-test.py $< --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log
+
+check: host-test test test-uefi system-test system-test-uefi
 
 clean:
-	rm -rf $(OUT) $(ISO_ROOT) $(ISO_ROOT)-test $(ISO) $(TEST_ISO) $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
+	rm -rf $(OUT) $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
 
 distclean:
 	rm -rf $(BUILD)
