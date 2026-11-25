@@ -1061,6 +1061,15 @@ memset:
 __tls_get_addr:
     ud2
 
+/* void osnet_init_array_bounds(void (***start)(void), void (***end)(void)) */
+    .global osnet_init_array_bounds
+osnet_init_array_bounds:
+    lea rax, [rip + __init_array_start]
+    mov [rdi], rax
+    lea rax, [rip + __init_array_end]
+    mov [rsi], rax
+    ret
+
 /* void osnet_tls_bounds(TlsTemplate* out) — the TLS template from boot/linker.ld. */
     .global osnet_tls_bounds
 osnet_tls_bounds:

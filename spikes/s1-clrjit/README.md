@@ -24,6 +24,9 @@ All 107 sources compile unchanged into one 6.4 MB relocatable object, which impo
 - Those require the full BCL: collections, `System.Reflection.Metadata`, LINQ.
 - So the kernel world must move from Test.CoreLib to the real System.Private.CoreLib (M2's last step) before the in-kernel JIT host (M4) can be built.
 
-**Not yet done:**
-- linking the JIT into the kernel against the shims above;
-- running `jitStartup`/`getJit` and compiling a method in QEMU (spike completion criteria).
+**Linked and started (2026-11-26).**
+- `tools/build-native-jit.sh` builds the JIT and upstream's GC-info encoder and JIT-EE wrapper with the kernel flags, together with os.net's glue (`native/jit`), into `libosnet-jit.a`.
+- The archive links into the kernel image with no unresolved symbols beyond the kernel's own exports.
+- In QEMU, the shell's `jit` command runs `jitStartup` with the kernel's `ICorJitHost` and obtains the `ICorJitCompiler`.
+
+**Not yet done:** compiling a method in QEMU, which needs the C# side of the JIT-EE interface (`ICorJitInfo` callbacks).

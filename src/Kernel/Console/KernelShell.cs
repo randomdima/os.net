@@ -55,6 +55,12 @@ namespace OsNet.Kernel.Console
                 Uptime();
             else if (Is(chars, nameLength, "crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
+            else if (Is(chars, nameLength, "jit"))
+            {
+                Log.Write("  RyuJIT at ");
+                Log.WriteHex((ulong)Runtime.Jit.RyuJit.Compiler);
+                Log.WriteChar('\n');
+            }
             else if (Is(chars, nameLength, "poweroff"))
                 PowerOff();
             else

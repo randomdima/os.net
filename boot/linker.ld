@@ -50,6 +50,14 @@ SECTIONS
         *(.data .data.*)
     } :data
 
+    /* C++ static constructors of linked native code (the JIT); run by OsNet.Kernel.Runtime.Jit.NativeSupport. */
+    .init_array : {
+        __init_array_start = .;
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+        KEEP(*(.init_array))
+        __init_array_end = .;
+    } :data
+
     /* ILC module header list, walked by the runtime's module registration in M2. */
     __modules : {
         __modules_a = .;

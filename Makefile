@@ -32,9 +32,19 @@ $(ENTRY_OBJ): boot/entry.S third_party/fonts/terminus/ter-v16n.psf
 	@mkdir -p $(OUT)
 	clang --target=x86_64-elf -ffreestanding -mno-red-zone -c $< -o $@
 
-$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) boot/linker.ld
+# RyuJIT and its native support, from the pinned dotnet/runtime sources (native/jit/README.md).
+RUNTIME_SRC := $(BUILD)/deps/runtime
+JIT_LIB     := $(BUILD)/native/libosnet-jit.a
+
+$(RUNTIME_SRC)/.complete: tools/fetch-runtime-sources.sh
+	tools/fetch-runtime-sources.sh $(RUNTIME_SRC)
+
+$(JIT_LIB): $(RUNTIME_SRC)/.complete tools/build-native-jit.sh $(wildcard native/jit/*)
+	tools/build-native-jit.sh $(RUNTIME_SRC) $(BUILD)/native
+
+$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB) boot/linker.ld
 	ld.lld -T boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 \
-	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ)
+	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB)
 
 $(LIMINE)/limine: tools/fetch-limine.sh
 	tools/fetch-limine.sh $(LIMINE)
