@@ -18,10 +18,10 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 **M3 — console: done.**
 - A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) mirrors all kernel output, alongside serial.
 - Input comes from the PS/2 keyboard and the serial port, routed through the I/O APIC (ACPI MADT, honouring interrupt source overrides).
-- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `crash`, `poweroff`.
+- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `jit`, `crash`, `poweroff`.
 - `make run` opens the VM window at the shell.
 
-**M2 — runtime in the kernel: in progress.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
+**M2 — runtime in the kernel: done.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
 - [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
 - [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
 - [x] Casting, type tests, virtual and interface dispatch. The kernel world now builds on NativeAOT's managed runtime layer (`Runtime.Base` + `Test.CoreLib`, vendored unmodified in `third_party/dotnet-runtime`), whose native imports the kernel implements in C#.
@@ -29,6 +29,12 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Threads and a preemptive round-robin scheduler (single CPU): kernel threads with guard-paged stacks, timer preemption, yield/sleep/join, events, and per-thread exception chains.
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. Finalizers are not run yet.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
+
+**S1 — RyuJIT in the kernel: done.**
+- RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image.
+- The JIT-EE interface (`ICorJitInfo`) is implemented in C# (`src/Kernel/Runtime/Jit`). It covers static methods over primitive types, with arguments, locals, branches and 64-bit arithmetic, compiled from raw IL.
+- Code goes to a double-mapped code heap: one RX alias to run, one RW alias to write, so W^X holds.
+- The `jit.*` kernel tests and the shell's `jit` command exercise it. Unwind and GC info for JIT-compiled code are not yet registered, so such code must not throw or allocate.
 
 ## Prerequisites
 

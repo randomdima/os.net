@@ -957,6 +957,25 @@ RhpInterfaceDispatch:
     pop rdi
     jmp rax
 
+/* JIT-EE callbacks os.net does not implement yet: one stub per JitInterfaceCallbacks slot (16 bytes apart from
+   osnet_jit_stubs), each reporting its slot index to OsNet.Kernel.Runtime.Jit.JitInterface. */
+    .macro JIT_STUB n
+    .balign 16
+    mov edi, \n
+    jmp osnet_jit_unimplemented
+    .endm
+
+    .balign 16
+    .global osnet_jit_stubs
+osnet_jit_stubs:
+    .altmacro
+    .set slot, 0
+    .rept 256
+    JIT_STUB %slot
+    .set slot, slot + 1
+    .endr
+    .noaltmacro
+
 /* P/Invoke transition frames. The kernel's collector will find threads through the scheduler rather than
    transition frames, so linking a frame to its thread is not needed yet. */
     .global RhpPInvoke

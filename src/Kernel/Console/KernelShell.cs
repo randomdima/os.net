@@ -56,11 +56,7 @@ namespace OsNet.Kernel.Console
             else if (Is(chars, nameLength, "crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
             else if (Is(chars, nameLength, "jit"))
-            {
-                Log.Write("  RyuJIT at ");
-                Log.WriteHex((ulong)Runtime.Jit.RyuJit.Compiler);
-                Log.WriteChar('\n');
-            }
+                JitDemo();
             else if (Is(chars, nameLength, "poweroff"))
                 PowerOff();
             else
@@ -79,6 +75,7 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  gc         run a garbage collection");
             Log.WriteLine("  threads    scheduler statistics");
             Log.WriteLine("  uptime     time since boot");
+            Log.WriteLine("  jit        JIT-compile a method from IL in the kernel and run it");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
         }
@@ -140,6 +137,37 @@ namespace OsNet.Kernel.Console
             if (fraction < 10) Log.WriteChar('0');
             Log.WriteDecimal(fraction);
             Log.WriteLine(" s");
+        }
+
+        /// <summary>JIT-compiles <c>static int Add(int a, int b) => a + b;</c> from raw IL in the kernel and calls it.</summary>
+        private static void JitDemo()
+        {
+            byte* il = stackalloc byte[] { 0x02, 0x03, 0x58, 0x2A };   // ldarg.0, ldarg.1, add, ret
+            var parameters = stackalloc Runtime.Jit.CorInfoType[] { Runtime.Jit.CorInfoType.Int, Runtime.Jit.CorInfoType.Int };
+            Runtime.Jit.JitInterface.StaticMethod method = default;
+            method.IL = il;
+            method.ILSize = 4;
+            method.MaxStack = 2;
+            method.ReturnType = Runtime.Jit.CorInfoType.Int;
+            method.ParameterTypes = parameters;
+            method.ParameterCount = 2;
+
+            ulong start = Tsc.Now;
+            void* code = Runtime.Jit.JitInterface.CompileStatic(&method, out uint size);
+            ulong microseconds = Tsc.TicksToNanoseconds(Tsc.Now - start) / 1000;
+            if (code == null)
+                return;
+            int result = ((delegate*<int, int, int>)code)(40, 2);
+            Log.Write("  JIT-compiled Add(int, int) from IL: ");
+            Log.WriteDecimal(size);
+            Log.Write(" bytes of x64 at ");
+            Log.WriteHex((ulong)code);
+            Log.Write(" in ");
+            Log.WriteDecimal(microseconds);
+            Log.WriteLine(" us");
+            Log.Write("  Add(40, 2) = ");
+            Log.WriteDecimal((ulong)result);
+            Log.WriteChar('\n');
         }
 
         private static void PowerOff()

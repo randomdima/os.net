@@ -1,0 +1,59 @@
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
+
+namespace OsNet.Kernel.Runtime.Jit
+{
+    /// <summary>
+    /// Memory for JIT-generated code and its read-only data. Every frame is mapped twice: read+execute where
+    /// code runs, and read+write where the JIT writes it (its <c>blockRW</c>), so no page is ever both writable
+    /// and executable.
+    /// </summary>
+    internal static unsafe class CodeHeap
+    {
+        private const ulong ReservedBytes = 64UL * 1024 * 1024;
+
+        private static ulong s_executableBase;
+        private static ulong s_writableBase;
+        private static ulong s_used;
+        private static ulong s_mapped;
+
+        public static ulong UsedBytes => s_used;
+
+        public static void Initialize()
+        {
+            s_executableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
+            s_writableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
+        }
+
+        /// <param name="executable">Address the code runs at.</param>
+        /// <returns>Address to write the same bytes through.</returns>
+        public static byte* Allocate(ulong size, ulong alignment, out byte* executable)
+        {
+            if (alignment == 0)
+                alignment = 1;
+            InterruptGuard guard = InterruptGuard.Enter();
+            ulong offset = (s_used + alignment - 1) & ~(alignment - 1);
+            ulong end = offset + size;
+            if (end > ReservedBytes)
+                Panic.Halt("JIT code heap exhausted");
+            PageTables* tables = KernelAddressSpace.Tables;
+            while (s_mapped < end)
+            {
+                ulong frame = PhysicalMemory.AllocateZeroedFrame();
+                tables->Map4K(s_executableBase + s_mapped, frame, PageFlags.Executable);
+                tables->Map4K(s_writableBase + s_mapped, frame, PageFlags.Writable);
+                s_mapped += PageTables.Size4K;
+            }
+            s_used = end;
+            guard.Exit();
+            executable = (byte*)(s_executableBase + offset);
+            return (byte*)(s_writableBase + offset);
+        }
+
+        /// <summary>The writable alias of an address inside the executable range.</summary>
+        public static byte* WritableAlias(void* executable) => (byte*)(s_writableBase + ((ulong)executable - s_executableBase));
+
+        public static bool Contains(void* address) => (ulong)address >= s_executableBase && (ulong)address < s_executableBase + s_used;
+    }
+}

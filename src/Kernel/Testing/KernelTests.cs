@@ -32,6 +32,7 @@ namespace OsNet.Kernel.Testing
             ThreadingTests.Register(ref run);
             GcTests.Register(ref run);
             BclTests.Register(ref run);
+            JitTests.Register(ref run);
 
             run.WriteSummary();
             return run.Failed == 0;
