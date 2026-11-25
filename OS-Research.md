@@ -209,7 +209,31 @@ Other NativeAOT kernels exist (Novellium and Zenith on Cosmos gen3, CLROS, Patie
   - Antigen (UNVERIFIED availability).
 - **Debugging JIT-ed code with GDB.** Implement GDB's JIT interface (`__jit_debug_register_code`), the same mechanism LLVM ORC and CoreCLR's perf maps rely on (UNVERIFIED for clrjit specifically).
 
-## 9. Sources (primary)
+## 9. Measured: NativeAOT runtime import surface (11.0.0, 2026-11-25)
+
+Measured from `microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0`: the undefined symbols of `libRuntime.WorkstationGC.a`, `libRuntime.VxsortDisabled.a` and `libstandalonegc-disabled.a`, minus those defined by `libaotminipal.a`, `libeventpipe-disabled.a` and `libstdc++compat.a`.
+
+- **No C++ runtime imports.** There is no `__cxa_throw` and no libstdc++; only `__cxa_atexit`.
+- **111 libc/pthread functions:**
+
+| Group | Count | Members / notes |
+|---|---|---|
+| threads/sync | 34 | `pthread_create`, mutex, cond (`timedwait`, `setclock`), rwlock, keys, `pthread_getattr_np`/`attr_getstack`, `sched_getaffinity`/`getcpu`/`yield` |
+| memory | 10 | `mmap64`, `munmap`, `mprotect`, `madvise`, `malloc`/`free`, `mem*` |
+| signals | 5 (+ `pthread_kill`, `pthread_sigmask`) | `sigaction`, `__libc_current_sigrtmin`. GC activation/hijack: the handler reads a Linux `ucontext_t`. |
+| time | 3 | `clock_gettime`, `clock_nanosleep`, `nanosleep` |
+| files/dirs | 17 | stdio for diagnostics; `/proc`, `/sys`, cgroup reads; `opendir` |
+| process | 15 | `fork`/`execv`/`waitpid` (crash-dump helper; stub as failing), `sysconf`, `sysinfo`, `getrlimit64`, `getenv`, `syscall` (membarrier) |
+| dynamic loading | 5 | `dl_iterate_phdr` (unwind tables), `dladdr`, `dlopen`/`dlsym` (stub), `__tls_get_addr` (runtime TLS) |
+| strings/format | 20 | `str*`, `snprintf`/`vsnprintf`/`asprintf`/`sscanf`, `log` |
+| errors | 2 | `__errno_location`, `__stack_chk_fail` |
+
+- **Managed callbacks the corelib must export:** `RhThrowEx`, `RhThrowHwEx`, `RhRethrow`, `RhpCidResolve`, `RhExceptionHandling_FailedAllocation`, `RhpCalculateStackTraceWorker`, `ProcessFinalizers`.
+- **Compiler-emitted data:** `g_compilerEmbeddedKnobsBlob`, `g_compilerEmbeddedSettingsBlob`, `g_requiredCpuFeatures`, `DotNetManagedContractDescriptor`.
+
+**Implication for M2.** The prebuilt runtime can be linked into the kernel unchanged if the kernel provides these ~110 functions. Many of them can be stubs that fail cleanly: `fork`/`exec`/`dlopen`/`opendir`, and file reads of `/proc`. The genuinely hard part is narrow: GC suspension through `pthread_kill(SIGRTMIN)`, where the handler expects Linux signal-frame and `ucontext_t` semantics, plus TLS through `__tls_get_addr`. See the plan's open decision 13.
+
+## 10. Sources (primary)
 
 - dotnet/runtime: `src/coreclr/inc/{corjit.h,corinfo.h,corjithost.h,jiteeversionguid.h}`, `src/coreclr/tools/Common/JitInterface/`, `src/coreclr/tools/aot/jitinterface/`, `src/coreclr/gc/{gcinterface.h,gcinterface.ee.h,env/gcenv.os.h,wasm/gcenv.cpp,sample/}`, `src/coreclr/nativeaot/{Runtime,Runtime.Base,Test.CoreLib,System.Private.TypeLoader}`, `src/coreclr/interpreter/`, `docs/design/coreclr/botr/{guide-for-porting.md,threading.md}`
 - dotnet/corert (archived): `src/System.Private.Jit`, `src/System.Private.Interpreter`

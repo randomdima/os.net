@@ -348,6 +348,11 @@ What must be proven, layer by layer:
 11. **Ring 3 and per-domain heaps.** Whether and when, after M5.
 12. **Self-hosting (ILC on os.net).** Stretch goal; timing open.
 
+13. **How the NativeAOT runtime meets the kernel (M2).** Measured in OS-Research.md §9: the prebuilt `libRuntime.*.a` needs about 110 libc/pthread functions and no C++ runtime.
+    - **(A) Prebuilt runtime plus a kernel "runtime libc".** Implement that function set in kernel C# (thin C only where varargs force it). Emulate signal delivery for GC activation in the scheduler. Keep the Linux `ucontext_t` layout confined to one file.
+    - **(B) Build the runtime from dotnet/runtime source with an os.net PAL** (`PalOsNet` in place of `PalUnix`/`gcenv.unix`). This is cleaner at the boundary, but needs the dotnet/runtime native build and a fork to maintain.
+    - **Recommendation:** A for S3/M2, because upgrades become a package bump and nothing needs building from source. Switch to B if signal/ucontext emulation proves invasive.
+
 ## 12. Environment notes (observed 2026-11-25 on the dev host)
 
 - **Present:** .NET SDK 11.0.100, gcc.
