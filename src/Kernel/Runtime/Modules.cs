@@ -146,10 +146,14 @@ namespace OsNet.Kernel.Runtime
             return *blob != null ? 1 : 0;
         }
 
+        private static byte s_noFileName;
+
+        /// <remarks>Modules have no file: an empty name, not null (CoreLib decodes it as a UTF-8 string).</remarks>
         [RuntimeExport("RhGetModuleFileName")]
         private static int ModuleFileName(nint module, byte** name)
         {
-            *name = null;
+            fixed (byte* empty = &s_noFileName)
+                *name = empty;
             return 0;
         }
 

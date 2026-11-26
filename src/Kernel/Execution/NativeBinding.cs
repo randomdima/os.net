@@ -34,6 +34,7 @@ namespace OsNet.Kernel.Execution
             "OsNetApps_Run" => (delegate*<char*, int, int>)&ExecutionEngine.RunFromApp,
             "OsNetApps_List" => (delegate*<char*, int, int>)&ExecutionEngine.ListApps,
             "OsNetApps_TypeName" => (delegate*<void*, char*, int, int>)&ExecutionEngine.TypeName,
+            "OsNetApps_DescribeMethod" => (delegate*<nint, char*, int, int>)&StackTraceNames.Describe,
             "SystemNative_CreateThread" => (delegate*<nint, delegate* unmanaged<nint, nint>, nint, bool>)&AppThreads.Create,
             "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddress,
             "RhGetDefaultStackSize" => (delegate*<nint>)&AppThreads.DefaultStackSize,

@@ -77,7 +77,8 @@ APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_D
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
 OSNET_RUNTIME_DLL := $(BUILD)/bin/OsNet.Runtime/$(CONFIG)/net11.0/OsNet.Runtime.dll
-OSNET_FRAMEWORK   := $(OSNET_CONSOLE_DLL) $(OSNET_RUNTIME_DLL)
+OSNET_STACKTRACE_DLL := $(BUILD)/bin/System.Private.StackTraceMetadata/$(CONFIG)/net11.0/System.Private.StackTraceMetadata.dll
+OSNET_FRAMEWORK   := $(OSNET_CONSOLE_DLL) $(OSNET_RUNTIME_DLL) $(OSNET_STACKTRACE_DLL)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
@@ -130,6 +131,9 @@ $(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
 
 $(OSNET_RUNTIME_DLL): $(wildcard framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
 	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
+
+$(OSNET_STACKTRACE_DLL): $(wildcard framework/System.Private.StackTraceMetadata/*.cs framework/System.Private.StackTraceMetadata/*.csproj)
+	dotnet build framework/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
 
 $(OSNET_CONSOLE_DLL): $(wildcard framework/System.Console/*.cs framework/System.Console/*.csproj)
 	dotnet build framework/System.Console -c $(CONFIG) --nologo -v q

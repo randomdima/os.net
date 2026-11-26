@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 
 namespace OsNet.Runtime
 {
@@ -10,9 +9,6 @@ namespace OsNet.Runtime
     public static unsafe class AppHost
     {
         public const int UnhandledExceptionExitCode = 255;
-
-        [DllImport("osnet", EntryPoint = "OsNetApps_TypeName")]
-        private static extern int TypeName(object value, char* buffer, int capacity);
 
         public static int Run(delegate*<int> main)
         {
@@ -64,12 +60,10 @@ namespace OsNet.Runtime
             }
         }
 
-        /// <remarks>The type name comes from the engine: the app world has no reflection metadata.</remarks>
+        /// <summary>As .NET reports one: the exception's type, message and stack trace.</summary>
         private static int Report(Exception e)
         {
-            char* name = stackalloc char[256];
-            int length = TypeName(e, name, 256);
-            Console.WriteLine("Unhandled exception: " + new string(name, 0, length) + ": " + e.Message);
+            Console.WriteLine("Unhandled exception: " + e.ToString());
             return UnhandledExceptionExitCode;
         }
     }

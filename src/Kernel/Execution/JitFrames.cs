@@ -58,6 +58,20 @@ namespace OsNet.Kernel.Execution
             return null;
         }
 
+        /// <summary>The JIT-compiled method whose code (body or funclet) contains <paramref name="address"/>; null if none.</summary>
+        public static MethodDesc MethodAt(ulong address)
+        {
+            lock (s_methods)
+            {
+                foreach ((ulong start, ulong end, MethodDesc method) in s_methods)
+                {
+                    if (address >= start && address < end)
+                        return method;
+                }
+            }
+            return null;
+        }
+
         public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses)
         {
             ulong end = (ulong)code;

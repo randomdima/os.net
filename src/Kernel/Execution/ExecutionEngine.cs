@@ -46,7 +46,8 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>Framework libraries whose initializers ILC's startup code runs, after CoreLib's, in this order.</summary>
-        private static readonly string[] s_initializedLibraries = { "System.Private.TypeLoader", "System.Private.Reflection.Execution" };
+        private static readonly string[] s_initializedLibraries =
+            { "System.Private.TypeLoader", "System.Private.Reflection.Execution", "System.Private.StackTraceMetadata" };
 
         /// <summary>
         /// What NativeAOT's startup does for an app, given that its types come from the kernel: CoreLib's module list

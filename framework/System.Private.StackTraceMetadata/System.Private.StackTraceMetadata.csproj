@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    os.net's System.Private.StackTraceMetadata (OS-Plan.md §4.6 B): same name and role as NativeAOT's, which reads
+    stack trace tables ILC emits. Here the execution engine names JIT-compiled methods directly. Compiled against
+    NativeAOT's implementation CoreLib, as upstream's private libraries are, for Internal.Runtime.Augments.
+  -->
+  <PropertyGroup>
+    <AssemblyName>System.Private.StackTraceMetadata</AssemblyName>
+    <RootNamespace>Internal.StackTraceMetadata</RootNamespace>
+    <OutputType>Library</OutputType>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NativeAotPack>$(NuGetPackageRoot)microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64</NativeAotPack>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(NativeAotPack)/native/System.Private.CoreLib.dll" Private="false" />
+  </ItemGroup>
+</Project>
