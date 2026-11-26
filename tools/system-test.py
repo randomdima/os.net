@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
-    system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
+    system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -102,7 +102,7 @@ STEPS = [
     ("ls /disk", ["docs/", "readme.txt", "52 B"]),
     ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."]),
     ("cat /disk/missing.txt", ["cat: "]),
-    ("run primes", ["on 4 CPUs", "parallel:", "primes exited with 0"]),
+    ("run primes", ["on {smp} CPUs", "parallel:", "primes exited with 0"]),
     ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello exited with 7"]),
     ("run diskbench", ["diskbench: 4096 KiB in 4 KiB reads", "diskbench: 4096 KiB in 1024 KiB reads", "diskbench exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
@@ -136,11 +136,12 @@ def main():
         print(__doc__)
         return 2
     timeout = float(options.get("timeout", "120"))
+    smp = options.get("smp", "4")
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         host_port = probe.getsockname()[1]
-    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", "4", "-cdrom", args[0], "-boot", "order=d",
+    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", smp, "-cdrom", args[0], "-boot", "order=d",
                "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
@@ -198,6 +199,7 @@ def main():
         for step, expected, *rest in steps:
             prompt = rest[0] if rest else PROMPT
             action = rest[1] if len(rest) > 1 else None
+            expected = [e.format(smp=smp) for e in expected]
             send(step)
             output = ""
             if action is not None:

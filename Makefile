@@ -18,10 +18,14 @@ RUNTIME_SRC := $(BUILD)/deps/runtime
 CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
 
 QEMU_TIMEOUT ?= 900
+# CPUs QEMU gives the guest (`make test SMP=8`).
+SMP ?= 4
+# Serial logs of runs on other CPU counts get their own names (build/serial-bios-smp8.log).
+SMP_SUFFIX := $(if $(filter-out 4,$(SMP)),-smp$(SMP))
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
 
-.PHONY: all iso run run-uefi test test-uefi host-test system-test system-test-uefi check debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp host-test system-test system-test-uefi check debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -76,6 +80,7 @@ NET_DLL     := $(BUILD)/bin/Net/$(CONFIG)/net11.0/net.dll
 HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
 DISKBENCH_DLL := $(BUILD)/bin/DiskBench/$(CONFIG)/net11.0/diskbench.dll
+SCHEDBENCH_DLL := $(BUILD)/bin/SchedBench/$(CONFIG)/net11.0/schedbench.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
@@ -104,7 +109,7 @@ WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
 DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL)
 
 # os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the framework's
 # by name (OS-Plan.md D6).
@@ -229,6 +234,9 @@ $(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
 $(DISKBENCH_DLL): $(wildcard apps/DiskBench/*.cs apps/DiskBench/*.csproj)
 	dotnet build apps/DiskBench -c $(CONFIG) --nologo -v q
 
+$(SCHEDBENCH_DLL): $(wildcard apps/SchedBench/*.cs apps/SchedBench/*.csproj)
+	dotnet build apps/SchedBench -c $(CONFIG) --nologo -v q
+
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
@@ -301,13 +309,13 @@ $(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_ME
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --disk=$(DISK_IMG) $(ISO)
+	tools/qemu.sh --smp=$(SMP) --disk=$(DISK_IMG) $(ISO)
 
 run-uefi: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --uefi --disk=$(DISK_IMG) $(ISO)
+	tools/qemu.sh --uefi --smp=$(SMP) --disk=$(DISK_IMG) $(ISO)
 
 debug: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --gdb --disk=$(DISK_IMG) $(ISO)
+	tools/qemu.sh --gdb --smp=$(SMP) --disk=$(DISK_IMG) $(ISO)
 
 # Test runs boot from their own copies of the data disk, so they do not contend for QEMU's image lock with `make run`.
 # The BIOS run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind.
@@ -317,14 +325,18 @@ WITH_ECHO := tools/with-echo-server.sh 5555
 
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
-	$(WITH_ECHO) tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) \
+	$(WITH_ECHO) tools/qemu.sh --test --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
 	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk-uefi.img
-	$(WITH_ECHO) tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) \
+	$(WITH_ECHO) tools/qemu.sh --test --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk-uefi.img $(TEST_ISO)
+
+# The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another.
+test-smp: $(TEST_ISO) $(DISK_IMG)
+	for n in 1 2 4 8; do $(MAKE) --no-print-directory test SMP=$$n || exit 1; done
 
 host-test:
 	dotnet test tests/HostTests --nologo -v q
@@ -340,11 +352,11 @@ $(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FO
 
 system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk.img
-	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(BUILD)/system-disk.img
+	python3 -I tools/system-test.py $< --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(BUILD)/system-disk.img
 
 system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk-uefi.img
-	python3 -I tools/system-test.py $< --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(BUILD)/system-disk-uefi.img
+	python3 -I tools/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(BUILD)/system-disk-uefi.img
 
 check: host-test test test-uefi system-test system-test-uefi
 

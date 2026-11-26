@@ -6,7 +6,7 @@ using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel.Testing
 {
-    /// <summary>Threads on several CPUs (tools/qemu.sh runs -smp 4): spreading work, and collecting while others allocate.</summary>
+    /// <summary>Threads on every CPU QEMU gives (<c>make test SMP=n</c>): spreading work, and collecting while others allocate.</summary>
     internal static unsafe class SmpTests
     {
         public static void Register(ref TestRun run)
@@ -19,7 +19,6 @@ namespace OsNet.Kernel.Testing
         /// <summary>Every CPU QEMU was given started and reported in.</summary>
         private static void ApplicationProcessorsOnline()
         {
-            Assert.Equal(4, (ulong)Smp.CpuCount, "CPUs reported by the firmware");
             Assert.Equal((ulong)Smp.CpuCount, (ulong)Smp.OnlineCount, "CPUs online");
         }
 
@@ -50,7 +49,7 @@ namespace OsNet.Kernel.Testing
                 threads[i] = Scheduler.Create(&Spin, null, joinable: true);
             for (int i = 0; i < 8; i++)
                 Scheduler.Join(threads[i]);
-            Assert.True(System.Numerics.BitOperations.PopCount((uint)s_cpusSeen) >= 2, "busy threads ran on more than one CPU");
+            Assert.True(System.Numerics.BitOperations.PopCount((uint)s_cpusSeen) >= (Smp.OnlineCount > 1 ? 2 : 1), "busy threads ran on more than one CPU");
         }
 
         private sealed class Node

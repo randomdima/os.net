@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-const int Limit = 3_000_000;
+int Limit = args.Length > 0 ? int.Parse(args[0]) : 3_000_000;
 const int Chunks = 64;
 
 static bool IsPrime(int n)

@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # Boots an os.net image in QEMU.
 #
-#   qemu.sh [--test] [--uefi] [--gdb] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] <image.iso>
+#   qemu.sh [--test] [--uefi] [--gdb] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--symbols=ELF] [--disk=FILE]
+#           [--keep-disk-writes] <image.iso>
 #
 #   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
 #   --uefi     boot through OVMF instead of SeaBIOS
 #   --gdb      wait for a debugger on tcp::1234 before the first instruction
+#   --smp      number of CPUs (default 4)
 #   --log      also copy serial output to FILE
 #   --symbols  kernel ELF; on a failed test, panic stack frames from the log are symbolised against it
 #   --disk     raw disk image attached as a virtio-blk device (modern transport only); with --test, writes are
 #              discarded (snapshot) unless --keep-disk-writes
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 image=""
+test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 image=""
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
         --uefi) uefi=1 ;;
         --gdb) gdb=1 ;;
+        --smp=*) smp=${arg#*=} ;;
         --timeout=*) timeout_s=${arg#*=} ;;
         --log=*) log=${arg#*=} ;;
         --symbols=*) symbols=${arg#*=} ;;
@@ -31,7 +34,7 @@ done
 
 # x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it.
 args=(
-    -machine q35 -cpu max -m 512M -smp 4
+    -machine q35 -cpu max -m 512M -smp "$smp"
     -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04

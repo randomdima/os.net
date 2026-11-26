@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Scheduling measurements (OS-Plan.md P4): parallel allocation, pool starvation behind blocked work items, and
+       threads parked for the kernel to count their cost. -->
+  <PropertyGroup>
+    <AssemblyName>schedbench</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
