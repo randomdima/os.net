@@ -1,4 +1,5 @@
 using System;
+using ILCompiler;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
@@ -99,12 +100,15 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// Calls to IL methods go through their entry cell; calls to bound native code go straight to it; string
-        /// constructors go to their allocator.
+        /// constructors go to their allocator; a multi-dimensional array's <c>Address</c> to its variant whose body
+        /// takes the hidden array type argument (see <see cref="ArrayMethod"/>).
         /// </summary>
         private static CORINFO_CONST_LOOKUP DirectCallTarget(MethodDesc method)
         {
             if (method.IsConstructor && method.OwningType.IsString)
                 method = StringAllocator(method);
+            if (method.IsArrayAddressMethod())
+                method = ((ArrayType)method.OwningType).GetArrayMethod(ArrayMethodKind.AddressWithHiddenArg);
             CORINFO_CONST_LOOKUP lookup = default;
             if (NativeBinding.IsNative(method))
             {

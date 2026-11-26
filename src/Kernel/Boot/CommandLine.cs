@@ -36,6 +36,27 @@ namespace OsNet.Kernel.Boot
             return false;
         }
 
+        /// <summary>The value of a <c>name=value</c> option, or null if absent.</summary>
+        public static string Option(string name)
+        {
+            if (s_text == null)
+                return null;
+            byte* token = s_text;
+            while (*token != 0)
+            {
+                while (*token == ' ')
+                    token++;
+                byte* end = token;
+                while (*end != 0 && *end != ' ')
+                    end++;
+                byte* equals = token + name.Length;
+                if (equals < end && *equals == '=' && Matches(token, equals, name))
+                    return new string((sbyte*)equals + 1, 0, (int)(end - equals - 1));
+                token = end;
+            }
+            return null;
+        }
+
         private static bool Matches(byte* start, byte* end, string flag)
         {
             if (end - start != flag.Length)

@@ -80,9 +80,12 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - Construction goes through NativeAOT's `Delegate.Initialize*` methods, chosen as ILC's DelegateCreationInfo chooses them. The JIT calls these as alternate constructors.
   - Delegate types carry ILC's synthetic methods (invoke thunks, the `GetThunk` override), so open static, closed instance, virtual (`ldvirtftn`) and multicast delegates all work.
 - **Generic virtual methods.** Calls go through `CORINFO_HELP_GVMLOOKUP_FOR_SLOT` with a cell naming the method. The kernel resolves the override (class, interface, explicit, variant) on the object's type and returns the exact instantiation's entry point.
-- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) checks collections, LINQ, `StringBuilder`, formatting, string APIs, spans, sorting with comparers, `Queue`/`Stack`, parsing and generic constraints.
+- **Default interface methods.** Dispatch maps carry ILC's default entries; the implementations sit in a sealed vtable (relative pointers, in the code heap). Reabstracted and diamond cases throw as in NativeAOT.
+- **Multi-dimensional arrays.** Allocation goes through CoreLib's `Array.Ctor`; `Get`/`Set`/`Address` are JIT intrinsics, with ILC's array method IL as the fallback.
+- **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
+- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 40 checks: collections, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri` and `Regex`. Checks of known gaps (reflection) are reported as `gap`.
 - [ ] Not yet:
-  - reflection; runtime-async methods; default interface methods; open instance delegates;
+  - reflection (`Enum.ToString`, `Type.Name`); runtime-async methods; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.
@@ -107,7 +110,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 |---|---|
 | `make` | Build `build/osnet.iso` |
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
-| `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. |
+| `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. `TESTS=<prefix>` runs only the tests whose names start with the prefix, e.g. `make test TESTS=ee.run_bcl`. |
 | `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel logic |
 | `make system-test` / `make system-test-uefi` | Boots the normal image and drives the kernel shell over serial (`tools/system-test.py`) |
 | `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI |

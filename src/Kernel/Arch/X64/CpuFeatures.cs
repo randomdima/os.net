@@ -9,6 +9,7 @@ namespace OsNet.Kernel.Arch.X64
         public static bool InvariantTsc { get; private set; }
         public static bool TscDeadline { get; private set; }
         public static bool X2Apic { get; private set; }
+        public static bool Rdrand { get; private set; }
         public static uint MaxBasicLeaf { get; private set; }
 
         public static void Detect()
@@ -20,6 +21,7 @@ namespace OsNet.Kernel.Arch.X64
             Xsave = (leaf1.Ecx & (1u << 26)) != 0;
             X2Apic = (leaf1.Ecx & (1u << 21)) != 0;
             TscDeadline = (leaf1.Ecx & (1u << 24)) != 0;
+            Rdrand = (leaf1.Ecx & (1u << 30)) != 0;
 
             uint maxExtendedLeaf = Cpu.Cpuid(0x8000_0000).Eax;
             if (maxExtendedLeaf >= 0x8000_0001)

@@ -1,4 +1,5 @@
 using System.Runtime;
+using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Threading;
@@ -93,6 +94,28 @@ namespace OsNet.Kernel.Platform
                 buffer[i] = (byte)((s_randomState * 0x2545_F491_4F6C_DD1D) >> 56);
             }
             guard.Exit();
+        }
+
+        /// <summary>The CPU's DRNG (RDRAND). Fails (-1) without one: there is no other entropy source yet.</summary>
+        [RuntimeExport("SystemNative_GetCryptographicallySecureRandomBytes")]
+        private static int GetSecureRandomBytes(byte* buffer, int length)
+        {
+            if (!CpuFeatures.Rdrand)
+                return -1;
+            for (int i = 0; i < length; i += sizeof(ulong))
+            {
+                ulong value;
+                // Intel's DRNG guide: retry up to 10 times; persistent failure means a broken DRNG.
+                int attempt = 0;
+                while (Cpu.TryReadRandom(&value) == 0)
+                {
+                    if (++attempt == 10)
+                        return -1;
+                }
+                for (int b = 0; b < sizeof(ulong) && i + b < length; b++)
+                    buffer[i + b] = (byte)(value >> (8 * b));
+            }
+            return 0;
         }
 
         [RuntimeExport("SystemNative_Log")]

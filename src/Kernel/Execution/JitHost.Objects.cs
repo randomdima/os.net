@@ -441,6 +441,8 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPEHANDLE => CoreLibEntryPoint("System", "RuntimeTypeHandle", "GetRuntimeTypeHandleFromMethodTable"),
                 CorInfoHelpFunc.CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPEHANDLE_MAYBENULL => CoreLibEntryPoint("System", "RuntimeTypeHandle", "GetRuntimeTypeHandleFromMethodTable"),
                 CorInfoHelpFunc.CORINFO_HELP_GETREFANY => CoreLibEntryPoint("System", "TypedReference", "GetRefAny"),
+                CorInfoHelpFunc.CORINFO_HELP_NEW_MDARR => CoreLibEntryPoint("System", "Array", "Ctor"),
+                CorInfoHelpFunc.CORINFO_HELP_NEW_MDARR_RARE => CoreLibEntryPoint("System", "Array", "CtorRare"),
                 CorInfoHelpFunc.CORINFO_HELP_ARRADDR_ST => CoreLibEntryPoint("System.Runtime", "TypeCast", "StelemRef"),
                 CorInfoHelpFunc.CORINFO_HELP_LDELEMA_REF => CoreLibEntryPoint("System.Runtime", "TypeCast", "LdelemaRef"),
                 CorInfoHelpFunc.CORINFO_HELP_MEMSET => CoreLibEntryPoint("System", "SpanHelpers", "Fill"),

@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace OsNet.Apps.Bcl
+{
+    /// <summary>Library areas beyond collections: math, time, text encodings, numerics, regex.</summary>
+    public static partial class Program
+    {
+        private static void LibraryChecks()
+        {
+            Check("Math", MathFunctions);
+            Check("DateTime and TimeSpan", DateTimes);
+            Check("Guid and Random", GuidRandom);
+            Check("UTF-8, Base64 and BitConverter", Encodings);
+            Check("Stopwatch", Stopwatches);
+            Check("BigInteger", BigIntegers);
+            Check("Lazy<T>", Lazies);
+            Check("ConcurrentDictionary", Concurrent);
+            Check("ImmutableArray", Immutable);
+            Check("Uri", Uris);
+            Check("Regex", Regexes);
+        }
+
+        public static bool MathFunctions()
+            => Math.Sqrt(16) == 4 && Math.Abs(Math.Sin(Math.PI / 2) - 1) < 1e-12 && Math.Pow(2, 10) == 1024
+               && Math.Round(2.5) == 2 && Math.Round(2.5, MidpointRounding.AwayFromZero) == 3 && Math.Clamp(15, 0, 10) == 10
+               && double.IsNaN(Math.Log(-1)) && Math.Floor(-1.5) == -2 && MathF.Max(1f, 2f) == 2f;
+
+        public static bool DateTimes()
+        {
+            var date = new DateTime(2024, 2, 28, 13, 45, 0, DateTimeKind.Utc);
+            DateTime next = date.AddDays(2);
+            TimeSpan span = TimeSpan.FromMinutes(90);
+            return next.Month == 3 && next.Day == 1 && date.DayOfWeek == DayOfWeek.Wednesday
+                && date.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) == "2024-02-28 13:45"
+                && span.ToString() == "01:30:00" && DateTime.UtcNow.Year >= 2024
+                && DateTime.Parse("2024-02-28T13:45:00Z", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal) == date;
+        }
+
+        public static bool GuidRandom()
+        {
+            Guid a = Guid.NewGuid();
+            Guid parsed = Guid.Parse(a.ToString());
+            var random = new Random(1234);
+            int roll = random.Next(1, 7);
+            var bytes = new byte[16];
+            Random.Shared.NextBytes(bytes);
+            return a != Guid.Empty && parsed == a && a != Guid.NewGuid() && roll >= 1 && roll <= 6;
+        }
+
+        public static bool Encodings()
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes("héllo €");
+            byte[] number = BitConverter.GetBytes(0x01020304);
+            return utf8.Length == 10 && Encoding.UTF8.GetString(utf8) == "héllo €"
+                && Convert.ToBase64String(Encoding.ASCII.GetBytes("os.net")) == "b3MubmV0"
+                && number[0] == 4 && BitConverter.ToInt32(number) == 0x01020304 && Convert.ToHexString(new byte[] { 0xAB, 1 }) == "AB01";
+        }
+
+        public static bool Stopwatches()
+        {
+            var watch = Stopwatch.StartNew();
+            System.Threading.Thread.Sleep(20);
+            watch.Stop();
+            return watch.ElapsedMilliseconds >= 15 && watch.ElapsedMilliseconds < 5000 && Stopwatch.Frequency > 0;
+        }
+
+        public static bool BigIntegers()
+        {
+            BigInteger factorial = BigInteger.One;
+            for (int i = 2; i <= 30; i++)
+                factorial *= i;
+            return factorial.ToString() == "265252859812191058636308480000000" && BigInteger.Pow(2, 100) % 1000 == 376;
+        }
+
+        public static bool Lazies()
+        {
+            int created = 0;
+            var lazy = new Lazy<string>(() => { created++; return "value"; });
+            return !lazy.IsValueCreated && lazy.Value == "value" && lazy.Value == "value" && created == 1;
+        }
+
+        public static bool Concurrent()
+        {
+            var counts = new ConcurrentDictionary<string, int>();
+            foreach (string word in "a b a c a b".Split(' '))
+                counts.AddOrUpdate(word, 1, (_, n) => n + 1);
+            var queue = new ConcurrentQueue<int>();
+            queue.Enqueue(1);
+            return counts["a"] == 3 && counts["b"] == 2 && counts.Count == 3 && queue.TryDequeue(out int one) && one == 1;
+        }
+
+        public static bool Immutable()
+        {
+            ImmutableArray<int> first = ImmutableArray.Create(1, 2, 3);
+            ImmutableArray<int> second = first.Add(4).RemoveAt(0);
+            return first.Length == 3 && second.Length == 3 && second[0] == 2 && second[2] == 4;
+        }
+
+        public static bool Uris()
+        {
+            var uri = new Uri("https://example.org:8443/path/to/page?q=1#top");
+            return uri.Host == "example.org" && uri.Port == 8443 && uri.AbsolutePath == "/path/to/page" && uri.Query == "?q=1"
+                && Uri.EscapeDataString("a b&c") == "a%20b%26c";
+        }
+
+        public static bool Regexes()
+        {
+            var date = new Regex(@"(?<year>\d{4})-(?<month>\d{2})");
+            Match match = date.Match("released 2024-06, patched 2024-09");
+            return match.Success && match.Groups["year"].Value == "2024" && match.Groups["month"].Value == "06"
+                && date.Matches("2024-06 2024-09").Count == 2 && Regex.Replace("a1b22c333", @"\d+", "#") == "a#b#c#"
+                && Regex.IsMatch("Hello", "^h", RegexOptions.IgnoreCase);
+        }
+    }
+}

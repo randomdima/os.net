@@ -6,33 +6,56 @@ using System.Text;
 namespace OsNet.Apps.Bcl
 {
     /// <summary>Each check prints its name and result; Main returns the number of failures.</summary>
-    public static class Program
+    public static partial class Program
     {
         private static int s_failures;
 
         public static int Main()
         {
-            Check("List<T> add/remove/sort", Lists());
-            Check("Dictionary<K,V>", Dictionaries());
-            Check("HashSet<T>", Sets());
-            Check("LINQ", Linq());
-            Check("StringBuilder", Builder());
-            Check("string.Format and interpolation", Formatting());
-            Check("string APIs", Strings());
-            Check("Span<T> and stackalloc", Spans());
-            Check("Array.Sort with comparer", Sorting());
-            Check("Queue and Stack", QueueStack());
-            Check("int/double parsing", Parsing());
-            Check("generic constraints and interfaces", Generics());
+            Check("List<T> add/remove/sort", Lists);
+            Check("Dictionary<K,V>", Dictionaries);
+            Check("HashSet<T>", Sets);
+            Check("LINQ", Linq);
+            Check("StringBuilder", Builder);
+            Check("string.Format and interpolation", Formatting);
+            Check("string APIs", Strings);
+            Check("Span<T> and stackalloc", Spans);
+            Check("Array.Sort with comparer", Sorting);
+            Check("Queue and Stack", QueueStack);
+            Check("int/double parsing", Parsing);
+            Check("generic constraints and interfaces", Generics);
+            LanguageChecks();
+            LibraryChecks();
             Console.WriteLine($"bcl: {s_failures} failures");
             return s_failures;
         }
 
-        private static void Check(string name, bool passed)
+        /// <summary>Runs one check; an exception it throws fails it and is reported by message.</summary>
+        private static void Check(string name, Func<bool> check)
         {
-            Console.WriteLine((passed ? "  ok    " : "  FAIL  ") + name);
-            if (!passed)
+            string failure = Failure(check);
+            Console.WriteLine((failure == null ? "  ok    " : "  FAIL  ") + name + failure);
+            if (failure != null)
                 s_failures++;
+        }
+
+        /// <summary>A check of a feature os.net lacks so far: expected to fail; passing is reported, not counted.</summary>
+        private static void KnownGap(string name, Func<bool> check)
+        {
+            string failure = Failure(check);
+            Console.WriteLine((failure == null ? "  XPASS " : "  gap   ") + name + failure);
+        }
+
+        private static string Failure(Func<bool> check)
+        {
+            try
+            {
+                return check() ? null : "";
+            }
+            catch (Exception e)
+            {
+                return " (threw: " + e.Message + ")";
+            }
         }
 
         public static bool Lists()

@@ -1,4 +1,5 @@
 using System;
+using ILCompiler;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
@@ -35,7 +36,29 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getArgNext, (delegate*<IntPtr, IntPtr*, CORINFO_ARG_LIST_STRUCT_*, CORINFO_ARG_LIST_STRUCT_*>)&GetArgNext);
             Set(JitCallback.getArgType, (delegate*<IntPtr, IntPtr*, CORINFO_SIG_INFO*, CORINFO_ARG_LIST_STRUCT_*, CORINFO_CLASS_STRUCT_**, CorInfoTypeWithMod>)&GetArgType);
             Set(JitCallback.getArgClass, (delegate*<IntPtr, IntPtr*, CORINFO_SIG_INFO*, CORINFO_ARG_LIST_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetArgClass);
+            Set(JitCallback.findCallSiteSig, (delegate*<IntPtr, IntPtr*, CORINFO_MODULE_STRUCT_*, uint, CORINFO_CONTEXT_STRUCT*, CORINFO_SIG_INFO*, void>)&FindCallSiteSig);
+            Set(JitCallback.getArrayIntrinsicID, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CorInfoArrayIntrinsic>)&GetArrayIntrinsicID);
         }
+
+        /// <summary>The signature of the method a call-site token names, in its method's IL.</summary>
+        private static void FindCallSiteSig(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, CORINFO_CONTEXT_STRUCT* context, CORINFO_SIG_INFO* sig)
+        {
+            FillSignature((MethodDesc)HandleToObject(scope).GetObject((int)token), sig);
+            sig->scope = scope;
+            sig->token = (mdToken)token;
+        }
+
+        /// <summary>Multi-dimensional array accessors the JIT may expand inline (as ILC's getArrayIntrinsicID).</summary>
+        private static CorInfoArrayIntrinsic GetArrayIntrinsicID(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method)
+            => HandleToObject(method) is ArrayMethod arrayMethod
+                ? arrayMethod.Kind switch
+                {
+                    ArrayMethodKind.Get => CorInfoArrayIntrinsic.GET,
+                    ArrayMethodKind.Set => CorInfoArrayIntrinsic.SET,
+                    ArrayMethodKind.Address => CorInfoArrayIntrinsic.ADDRESS,
+                    _ => CorInfoArrayIntrinsic.ILLEGAL,
+                }
+                : CorInfoArrayIntrinsic.ILLEGAL;
 
         private static void FillMethodInfo(MethodDesc method, MethodIL il, CORINFO_METHOD_INFO* info)
         {
@@ -59,6 +82,9 @@ namespace OsNet.Kernel.Execution
             if (method.IsSharedByGenericInstantiations)
                 throw new NotSupportedException("shared generic code is not supported yet: " + method.ToString());
             FillSignature(method.Signature, sig);
+            // As ILC: callers of an array's Address pass the array type, which the body checks the element type against.
+            if (method.IsArrayAddressMethod())
+                sig->callConv |= CorInfoCallConv.CORINFO_CALLCONV_PARAMTYPE;
             Instantiation typeInstantiation = method.OwningType.Instantiation;
             sig->sigInst.classInstCount = (uint)typeInstantiation.Length;
             if (typeInstantiation.Length != 0)

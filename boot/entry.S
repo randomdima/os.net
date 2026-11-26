@@ -341,6 +341,17 @@ osnet_rdtsc:
     or rax, rdx
     ret
 
+/* int osnet_rdrand64(ulong* out): 1 if the DRNG delivered a value (CF), else 0. */
+    .global osnet_rdrand64
+osnet_rdrand64:
+    rdrand rax
+    jnc 1f
+    mov [rdi], rax
+    mov eax, 1
+    ret
+1:  xor eax, eax
+    ret
+
 /* void osnet_cpuid(uint leaf, uint subleaf, CpuidResult* out) */
     .global osnet_cpuid
 osnet_cpuid:

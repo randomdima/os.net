@@ -19,7 +19,7 @@ namespace OsNet.Kernel.Execution
     /// (<c>MethodTable.GetFieldOffset</c> in nativeaot/Common/src/Internal/Runtime/MethodTable.cs).</para>
     /// <para>MethodTables are immortal. A type is registered before its references are filled in, so cycles
     /// (String implements IEquatable&lt;String&gt;) resolve to the table under construction.</para>
-    /// <para>Not yet: default interface methods, sealed vtables, generic dictionaries.</para>
+    /// <para>Not yet: generic dictionaries. Sealed vtables hold only default interface methods.</para>
     /// </remarks>
     internal static unsafe class RuntimeTypes
     {
@@ -112,8 +112,12 @@ namespace OsNet.Kernel.Execution
             bool generic = type.HasInstantiation;
             bool finalizable = type.HasFinalizer;
             bool hasDispatchMap = !type.IsInterface && interfaces.Length != 0;
+            DefType implementation = type.IsDefType || type.IsArray ? type.GetClosestDefType() : null;
+            var sealedSlots = new List<MethodDesc>();
+            void* dispatchMap = hasDispatchMap ? BuildDispatchMap(implementation, interfaces, slots, sealedSlots) : null;
+            bool hasSealedSlots = sealedSlots.Count != 0;
 
-            int optionalSlots = 2 + (hasDispatchMap ? 1 : 0) + (finalizable ? 1 : 0) + (generic ? 2 : 0) + 2;
+            int optionalSlots = 2 + (hasDispatchMap ? 1 : 0) + (finalizable ? 1 : 0) + (hasSealedSlots ? 1 : 0) + (generic ? 2 : 0) + 2;
             int bytes = gcDescBytes + HeaderBytes + (emittedSlots + interfaces.Length + optionalSlots) * sizeof(void*);
             byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
             byte* mt = block + gcDescBytes;
@@ -129,6 +133,8 @@ namespace OsNet.Kernel.Execution
             uint flags = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
             if (hasDispatchMap)
                 flags |= (uint)EETypeFlags.HasDispatchMap;
+            if (hasSealedSlots)
+                flags |= (uint)EETypeFlags.HasSealedVTableEntriesFlag;
             if (type.IsArray)
                 flags |= (ushort)((ArrayType)type).ElementType.GetElementSize().AsInt;
             else if (type.IsString)
@@ -145,7 +151,6 @@ namespace OsNet.Kernel.Execution
             *(int*)(mt + 20) = type.GetHashCode();
 
             void** cursor = (void**)(mt + HeaderBytes);
-            DefType implementation = type.IsDefType || type.IsArray ? type.GetClosestDefType() : null;
             for (int i = 0; i < emittedSlots; i++)
                 *cursor++ = slots[i] == null || type.IsInterface ? null : SlotTarget(implementation, slots[i]);
             for (int i = 0; i < interfaces.Length; i++)
@@ -154,9 +159,11 @@ namespace OsNet.Kernel.Execution
             *cursor++ = TypeManagerIndirection();
             *cursor++ = NativeHeap.AllocateZeroed(16);                   // writable data
             if (hasDispatchMap)
-                *cursor++ = BuildDispatchMap(implementation, interfaces, slots);
+                *cursor++ = dispatchMap;
             if (finalizable)
                 *cursor++ = MethodEntryPoints.EntryPoint(type.GetFinalizer());
+            if (hasSealedSlots)
+                *cursor++ = BuildSealedVTable(sealedSlots);
             if (generic)
             {
                 *cursor++ = GetLocked(type.GetTypeDefinition());
@@ -209,13 +216,16 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
-        /// The map from (interface index, interface slot) to vtable slot that interface dispatch searches, as ILC's
-        /// InterfaceDispatchMapNode emits it: { standard, default, static, static default counts } then
-        /// { ushort interfaceIndex, interfaceSlot, implSlot } entries. Default interface methods are not mapped yet.
+        /// The map from (interface index, interface slot) to implementation slot that interface dispatch searches, as
+        /// ILC's InterfaceDispatchMapNode emits it: { standard, default, static, static default counts } then
+        /// { ushort interfaceIndex, interfaceSlot, implSlot } entries, standard before default. A default interface
+        /// method's implSlot indexes the sealed vtable (after the vtable's slots), into which it is appended to
+        /// <paramref name="sealedSlots"/>; reabstracted and ambiguous (diamond) ones get the special slots.
         /// </summary>
-        private static void* BuildDispatchMap(DefType type, DefType[] interfaces, MethodDesc[] vtable)
+        private static void* BuildDispatchMap(DefType type, DefType[] interfaces, MethodDesc[] vtable, List<MethodDesc> sealedSlots)
         {
-            var entries = new List<ushort>();
+            var standard = new List<ushort>();
+            var defaults = new List<ushort>();
             for (int interfaceIndex = 0; interfaceIndex < interfaces.Length; interfaceIndex++)
             {
                 MethodDesc[] interfaceSlots = VirtualSlots(interfaces[interfaceIndex]);
@@ -225,21 +235,66 @@ namespace OsNet.Kernel.Execution
                     if (declaration == null || declaration.Signature.IsStatic)
                         continue;
                     MethodDesc implementation = type.ResolveInterfaceMethodToVirtualMethodOnType(declaration);
-                    if (implementation == null || !implementation.IsVirtual)
+                    if (implementation != null)
+                    {
+                        if (!implementation.IsVirtual)
+                            continue;
+                        int implSlot = Array.IndexOf(vtable, MetadataVirtualMethodAlgorithm.FindSlotDefiningMethodForVirtualMethod(implementation));
+                        if (implSlot >= 0)
+                            AddEntry(standard, interfaceIndex, interfaceSlot, implSlot);
                         continue;
-                    int implSlot = Array.IndexOf(vtable, MetadataVirtualMethodAlgorithm.FindSlotDefiningMethodForVirtualMethod(implementation));
-                    if (implSlot < 0)
-                        continue;
-                    entries.Add((ushort)interfaceIndex);
-                    entries.Add((ushort)interfaceSlot);
-                    entries.Add((ushort)implSlot);
+                    }
+
+                    switch (type.ResolveInterfaceMethodToDefaultImplementationOnType(declaration, out MethodDesc defaultImplementation))
+                    {
+                        case DefaultInterfaceMethodResolution.DefaultImplementation:
+                            AddEntry(defaults, interfaceIndex, interfaceSlot, vtable.Length + sealedSlots.Count);
+                            sealedSlots.Add(defaultImplementation);
+                            break;
+                        case DefaultInterfaceMethodResolution.Reabstraction:
+                            AddEntry(defaults, interfaceIndex, interfaceSlot, SpecialSlotReabstraction);
+                            break;
+                        case DefaultInterfaceMethodResolution.Diamond:
+                            AddEntry(defaults, interfaceIndex, interfaceSlot, SpecialSlotDiamond);
+                            break;
+                    }
                 }
             }
-            var map = (ushort*)NativeHeap.AllocateZeroed((ulong)((4 + Math.Max(entries.Count, 3)) * sizeof(ushort)));
-            map[0] = (ushort)(entries.Count / 3);
-            for (int i = 0; i < entries.Count; i++)
-                map[4 + i] = entries[i];
+            int entries = standard.Count + defaults.Count;
+            var map = (ushort*)NativeHeap.AllocateZeroed((ulong)((4 + Math.Max(entries, 3)) * sizeof(ushort)));
+            map[0] = (ushort)(standard.Count / 3);
+            map[1] = (ushort)(defaults.Count / 3);
+            for (int i = 0; i < standard.Count; i++)
+                map[4 + i] = standard[i];
+            for (int i = 0; i < defaults.Count; i++)
+                map[4 + standard.Count + i] = defaults[i];
             return map;
+        }
+
+        /// <summary>SpecialDispatchMapSlot (Common/Internal/Runtime/RuntimeConstants.cs).</summary>
+        private const int SpecialSlotDiamond = 0xFFFE;
+        private const int SpecialSlotReabstraction = 0xFFFF;
+
+        private static void AddEntry(List<ushort> entries, int interfaceIndex, int interfaceSlot, int implSlot)
+        {
+            entries.Add(checked((ushort)interfaceIndex));
+            entries.Add(checked((ushort)interfaceSlot));
+            entries.Add(checked((ushort)implSlot));
+        }
+
+        /// <summary>
+        /// The sealed vtable: 32-bit pointers relative to each entry (MethodTable.GetSealedVirtualSlot reads them
+        /// relative even for dynamic types), so it lives in the code heap, within reach of the entry points.
+        /// </summary>
+        private static void* BuildSealedVTable(List<MethodDesc> methods)
+        {
+            byte* writable = Runtime.Jit.CodeHeap.Allocate((ulong)(methods.Count * sizeof(int)), sizeof(int), out byte* table);
+            for (int i = 0; i < methods.Count; i++)
+            {
+                long delta = (long)MethodEntryPoints.EntryPoint(methods[i]) - (long)(table + i * sizeof(int));
+                ((int*)writable)[i] = checked((int)delta);
+            }
+            return table;
         }
 
         /// <summary>One argument: the argument's MethodTable itself; more: a pointer to a list of them.</summary>

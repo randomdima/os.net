@@ -15,8 +15,13 @@ namespace OsNet.Kernel.Testing
         public int Passed;
         public int Failed;
 
+        /// <summary><c>tests=prefix</c> on the kernel command line runs only the tests whose names start with it.</summary>
+        private static readonly string s_filter = Boot.CommandLine.Option("tests");
+
         public void Run(string name, delegate*<void> test)
         {
+            if (s_filter != null && !name.StartsWith(s_filter, System.StringComparison.Ordinal))
+                return;
             int failuresBefore = Assert.FailureCount;
             Log.Write("[test] ");
             Log.Write(name);

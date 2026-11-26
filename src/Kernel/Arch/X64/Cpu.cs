@@ -53,6 +53,10 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeImport("osnet_rdtsc"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern ulong ReadTimestampCounter();
 
+        /// <summary>RDRAND; requires <see cref="CpuFeatures.Rdrand"/>.</summary>
+        [RuntimeImport("osnet_rdrand64"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern int TryReadRandom(ulong* value);
+
         [RuntimeImport("osnet_cpuid"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void CpuidRaw(uint leaf, uint subleaf, CpuidResult* result);
 
