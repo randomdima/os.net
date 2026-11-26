@@ -62,6 +62,9 @@
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DelegateThunks.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DelegateThunks.Sorting.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/AsyncMethodVariant.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.Async.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/AsyncContinuationType.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/CachingVirtualMethodAlgorithm.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncResumptionStub.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncResumptionStub.Sorting.cs" />
   </ItemGroup>

@@ -740,6 +740,7 @@ RhpFallbackFailFast:
 #define REGDISPLAY_SP 0x78
 #define EXKIND_THROW 1
 #define EXKIND_HARDWARE_FAULT 2
+#define EXKIND_RETHROW_FLAG 4
 
 /* The current thread's control block (OsNet.Kernel.Threading.ThreadControlBlock) is at gs:[8]
    (OsNet.Kernel.Arch.X64.PerCpu.CurrentThread); the ExInfo chain head is a field of it. */
@@ -783,6 +784,14 @@ RhpFallbackFailFast:
 RhpThrowEx:
     BUILD_THROW_FRAME EXKIND_THROW
     /* rdi = exception, rsi = ExInfo* */
+    call RhThrowEx
+    int3
+
+/* void RhpThrowExact(object exception) — throw keeping the exception's stack trace (runtime-async
+   resumption rethrowing a captured exception); kind as in NativeAOT's amd64/ExceptionHandling.S. */
+    .global RhpThrowExact
+RhpThrowExact:
+    BUILD_THROW_FRAME EXKIND_RETHROW_FLAG
     call RhThrowEx
     int3
 

@@ -13,16 +13,28 @@ namespace ILCompiler
         protected CompilerTypeSystemContext(TargetDetails details)
             : base(details)
         {
+            _continuationTypeHashtable = new ContinuationTypeHashtable(this);
         }
 
-        // Runtime-async method variants (upstream CompilerTypeSystemContext.Async.cs) are not supported by the
-        // kernel's execution engine yet.
-        public MethodDesc GetAsyncVariantMethod(MethodDesc method) => throw NotSupported(method);
-        public MethodDesc GetTargetOfAsyncVariantMethod(MethodDesc method) => throw NotSupported(method);
-        public MethodDesc GetTargetOfReturnDroppingThunk(MethodDesc method) => throw NotSupported(method);
+        /// <summary>Virtual method resolution that knows async variants (upstream's choice for every compiler context).</summary>
+        protected VirtualMethodAlgorithm CreateVirtualMethodAlgorithm() => new AsyncAwareVirtualMethodResolutionAlgorithm(this);
 
-        private static System.NotSupportedException NotSupported(MethodDesc method)
-            => new System.NotSupportedException("runtime-async methods are not supported yet: " + method.ToString());
+        /// <summary>
+        /// Types known to load (upstream's loadability cache in CompilerTypeSystemContext.cs, which the kernel does not
+        /// compile): the async continuation types register here.
+        /// </summary>
+        private readonly ValidTypeSet _validTypes = new ValidTypeSet();
+
+        private sealed class ValidTypeSet
+        {
+            private readonly System.Collections.Generic.HashSet<TypeDesc> _types = new System.Collections.Generic.HashSet<TypeDesc>();
+
+            public bool TryAdd(TypeDesc type)
+            {
+                lock (_types)
+                    return _types.Add(type);
+            }
+        }
 
         /// <summary>The type whose vtable an array uses: <c>Array&lt;T&gt;</c> when the array implements generic interfaces.</summary>
         internal DefType GetClosestDefType(TypeDesc type)

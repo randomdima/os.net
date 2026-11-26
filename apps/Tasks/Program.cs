@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +17,8 @@ namespace OsNet.Apps.Tasks
                 return 3;
             if (Delay() != 1)
                 return 4;
+            if (AsyncShapes() != 0)
+                return 5;
             return 0;
         }
 
@@ -49,6 +52,71 @@ namespace OsNet.Apps.Tasks
             await Task.Yield();
             steps += await Task.Run(() => 1);
             return steps;
+        }
+
+        /// <summary>
+        /// Runtime-async (this app is compiled with <c>runtime-async=on</c>): awaits that suspend and resume on
+        /// pool threads, ValueTask, a generic async method, exceptions across awaits, a deep await chain.
+        /// 0 when all hold, else the number of the first failing check.
+        /// </summary>
+        public static int AsyncShapes() => AsyncShapesAsync().GetAwaiter().GetResult();
+
+        private static async Task<int> AsyncShapesAsync()
+        {
+            if (await AddLaterAsync(40, 2) != 42)
+                return 1;
+            if (await IdentityAsync("os.net") != "os.net")
+                return 2;
+            try
+            {
+                await ThrowLaterAsync();
+                return 3;
+            }
+            catch (InvalidOperationException e) when (e.Message == "after await")
+            {
+            }
+            if (await ChainAsync(50) != 50)
+                return 4;
+            long sum = 0;
+            for (int i = 0; i < 20; i++)
+                sum += await SquareAsync(i);
+            if (sum != 2470)
+                return 5;
+            return 0;
+        }
+
+        private static async ValueTask<int> AddLaterAsync(int a, int b)
+        {
+            await Task.Delay(1);
+            return a + b;
+        }
+
+        private static async Task<T> IdentityAsync<T>(T value)
+        {
+            await Task.Yield();
+            return value;
+        }
+
+        private static async Task ThrowLaterAsync()
+        {
+            await Task.Yield();
+            throw new InvalidOperationException("after await");
+        }
+
+        private static async Task<int> ChainAsync(int depth)
+        {
+            if (depth == 0)
+                return 0;
+            if (depth % 10 == 0)
+                await Task.Yield();
+            return 1 + await ChainAsync(depth - 1);
+        }
+
+        private static async ValueTask<long> SquareAsync(int value)
+        {
+            if ((value & 3) == 0)
+                await Task.Yield();
+            return (long)value * value;
         }
 
         /// <summary>Task.Delay (the timer queue) completes after roughly the requested time.</summary>

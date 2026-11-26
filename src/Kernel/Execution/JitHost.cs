@@ -147,6 +147,7 @@ namespace OsNet.Kernel.Execution
             RegisterObjectCallbacks();
             RegisterCastingCallbacks();
             RegisterDelegateCallbacks();
+            RegisterAsyncCallbacks();
         }
 
         private static void Set(JitCallback slot, void* implementation) => s_callbacks[(int)slot] = implementation;

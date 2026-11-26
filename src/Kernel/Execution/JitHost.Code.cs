@@ -1,4 +1,5 @@
 using System;
+using ILCompiler;
 using Internal.JitInterface;
 using Internal.TypeSystem;
 using OsNet.Kernel.Diagnostics;
@@ -51,6 +52,8 @@ namespace OsNet.Kernel.Execution
             instructionSets.Set64BitInstructionSetVariants(TargetArchitecture.X64);
             instructionSets.ExpandInstructionSetByImplication(TargetArchitecture.X64);
             flags->InstructionSetFlags = instructionSets;
+            if (s_methodBeingCompiled.IsAsyncCall())
+                flags->Set(CorJitFlag.CORJIT_FLAG_ASYNC);
             if (s_methodBeingCompiled.IsUnmanagedCallersOnly)
                 flags->Set(CorJitFlag.CORJIT_FLAG_REVERSE_PINVOKE);    // native callers: RhpReversePInvoke in prolog and epilog
             return (uint)sizeof(CORJIT_FLAGS);

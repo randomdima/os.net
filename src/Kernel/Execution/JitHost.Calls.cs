@@ -29,6 +29,14 @@ namespace OsNet.Kernel.Execution
             switch (result)
             {
                 case MethodDesc method:
+                    // An await of a Task-returning call resolves to its async variant (ILC: CORINFO_TOKENKIND_Await);
+                    // without one, the JIT falls back to an ordinary call and a blocking wait.
+                    if (token->tokenType == CorInfoTokenKind.CORINFO_TOKENKIND_Await)
+                    {
+                        if (!HasCallableAsyncVariant(method))
+                            break;
+                        method = ExecutionEngine.Context.GetAsyncVariantMethod(method);
+                    }
                     token->hMethod = ObjectToHandle(method);
                     token->hClass = ObjectToHandle(method.OwningType);
                     break;

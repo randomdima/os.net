@@ -27,6 +27,8 @@ namespace OsNet.Kernel.Execution
         private static extern void CheckedAssignRef();
         [RuntimeImport("RhpThrowEx"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ThrowEx();
+        [RuntimeImport("RhpThrowExact"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ThrowExact();
         [RuntimeImport("RhpRethrow"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void Rethrow();
         [RuntimeImport("RhpStackProbe"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -420,6 +422,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_CHECKED_ASSIGN_REF => (delegate*<void>)&CheckedAssignRef,
                 CorInfoHelpFunc.CORINFO_HELP_THROW => (delegate*<void>)&ThrowEx,
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
+                CorInfoHelpFunc.CORINFO_HELP_THROWEXACT => (delegate*<void>)&ThrowExact,
                 CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
                 CorInfoHelpFunc.CORINFO_HELP_GVMLOOKUP_FOR_SLOT => (delegate*<void*, CORINFO_METHOD_STRUCT_**, void*>)&GenericVirtualLookup,
                 CorInfoHelpFunc.CORINFO_HELP_VIRTUAL_FUNC_PTR => (delegate*<void*, MethodTable*, CORINFO_METHOD_STRUCT_*, void*>)&VirtualFunctionPointer,
@@ -450,6 +453,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPEHANDLE_MAYBENULL => CoreLibEntryPoint("System", "RuntimeTypeHandle", "GetRuntimeTypeHandleFromMethodTable"),
                 CorInfoHelpFunc.CORINFO_HELP_GETREFANY => CoreLibEntryPoint("System", "TypedReference", "GetRefAny"),
                 CorInfoHelpFunc.CORINFO_HELP_NEW_MDARR => CoreLibEntryPoint("System", "Array", "Ctor"),
+                CorInfoHelpFunc.CORINFO_HELP_ALLOC_CONTINUATION => CoreLibEntryPoint("System.Runtime.CompilerServices", "AsyncHelpers", "AllocContinuation"),
                 CorInfoHelpFunc.CORINFO_HELP_NEW_MDARR_RARE => CoreLibEntryPoint("System", "Array", "CtorRare"),
                 CorInfoHelpFunc.CORINFO_HELP_ARRADDR_ST => CoreLibEntryPoint("System.Runtime", "TypeCast", "StelemRef"),
                 CorInfoHelpFunc.CORINFO_HELP_LDELEMA_REF => CoreLibEntryPoint("System.Runtime", "TypeCast", "LdelemaRef"),

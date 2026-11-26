@@ -6,5 +6,6 @@
     <UseAppHost>false</UseAppHost>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
+    <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
 </Project>

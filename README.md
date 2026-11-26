@@ -36,7 +36,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] A receive thread processes frames every 10 ms, so ARP requests and pings are answered while nothing waits for the network.
 - [x] UDP sockets for apps: the BCL's socket ABI (`SystemNative_Socket/Bind/Connect/SendMessage/ReceiveMessage/...`, socket addresses, and event ports for SocketAsyncEngine, edge-triggered as epoll) over kernel UDP endpoints. `apps/Net` uses `UdpClient` against a host echo server that `make test` starts (the guest reaches the host as 10.0.2.2).
 - [x] TCP clients (`Net/Tcp.cs`): active open, in-order receive with immediate ACKs and window updates, segmentation by MSS within the peer's window, go-back-N retransmission with back-off, FIN and RST. `TcpClient`/`NetworkStream` (synchronous) work: `apps/Net` round-trips 100 KB through the host echo server.
-- [ ] Async socket calls (.NET 11 compiles System.Net.Sockets as runtime-async, which the engine lacks), listening sockets, DNS, interrupt-driven receive.
+- [x] Async socket calls: `ConnectAsync`/`WriteAsync`/`ReadAsync` through SocketAsyncEngine on the event ports (System.Net.Sockets is runtime-async in .NET 11; see Tasks below).
+- [ ] Listening sockets, DNS, interrupt-driven receive.
 
 **M6 — SMP: threads run on every CPU.**
 - [x] Application processors start through Limine's MP request. Each gets its own stack, GDT, TSS and IST stacks, the shared IDT, its local APIC and timer, and the BSP's CPU state (SSE, write protection, XSAVE). It then adopts its start stack as its idle thread.
@@ -94,7 +95,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - `[UnmanagedCallersOnly]` methods compile with reverse P/Invoke frames.
   - Thread statics are keyed by thread id.
   - `Interlocked`, `lock`/Monitor under contention, and `Join` work.
-- **Tasks.** The thread pool, `Task.Run`, `WaitAll`, `async`/`await` and `Task.Delay` (the timer queue) work. Timed futex waits and the CMOS real-time clock back them; the clock gives `DateTime.UtcNow`.
+- **Tasks.** The thread pool, `Task.Run`, `WaitAll`, `async`/`await` and `Task.Delay` (the timer queue) work. Runtime-async methods (.NET 11's `MethodImpl.Async`, used by the framework and by apps built with `runtime-async=on`) compile through ILC's async variants, Task-returning thunks and resumption stubs; continuation types get MethodTables sized by the JIT's GC map (`Execution/ContinuationLayout.cs`). Timed futex waits and the CMOS real-time clock back them; the clock gives `DateTime.UtcNow`.
 - **Console input and the IL shell.**
   - os.net's `System.Console` reads lines and keys through the kernel's line editor.
   - `run shell` starts `apps/Shell`, an ordinary IL app. It lists and runs the other apps through `OsNet.Runtime.AppLauncher` and prints the time.
@@ -120,7 +121,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
 - **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 45 checks: collections, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 256 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
 - [ ] Not yet:
-  - tiered compilation (an experiment showed it needs background tier-up and on-stack replacement to pay off); generic methods through reflection; runtime-async methods; open instance delegates;
+  - tiered compilation (an experiment showed it needs background tier-up and on-stack replacement to pay off); generic methods through reflection; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.

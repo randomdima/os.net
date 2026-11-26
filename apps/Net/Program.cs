@@ -3,8 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 
 // Usage: net [port]. Talks to the echo server on 10.0.2.2 (the host, through QEMU's user-mode network):
-// UDP datagrams and a 100 KB TCP round trip. Returns 0 when everything came back intact.
-// (Async socket calls need runtime-async support in the engine: .NET 11 compiles System.Net.Sockets that way.)
+// UDP datagrams, a 100 KB TCP round trip and an async TCP exchange. Returns 0 when everything came back intact.
 int port = args.Length > 0 ? int.Parse(args[0]) : 5555;
 var server = new IPEndPoint(IPAddress.Parse("10.0.2.2"), port);
 int failures = 0;
@@ -56,4 +55,28 @@ using (var tcp = new TcpClient())
     failures += same ? 0 : 1;
 }
 
+const string greeting = "async hello from os.net";
+string asyncReply = await EchoAsync(server, greeting);
+Console.WriteLine($"tcp async: \"{asyncReply}\"");
+failures += asyncReply == greeting ? 0 : 1;
+
 return failures;
+
+static async Task<string> EchoAsync(IPEndPoint server, string text)
+{
+    using var tcp = new TcpClient();
+    await tcp.ConnectAsync(server.Address, server.Port);
+    NetworkStream stream = tcp.GetStream();
+    byte[] message = Encoding.UTF8.GetBytes(text);
+    await stream.WriteAsync(message);
+    var buffer = new byte[message.Length];
+    int total = 0;
+    while (total < buffer.Length)
+    {
+        int read = await stream.ReadAsync(buffer.AsMemory(total));
+        if (read == 0)
+            break;
+        total += read;
+    }
+    return Encoding.UTF8.GetString(buffer, 0, total);
+}

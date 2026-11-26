@@ -76,6 +76,12 @@ namespace OsNet.Kernel.Execution
             info->maxStack = (uint)il.MaxStack;
             info->EHcount = (uint)il.GetExceptionRegions().Length;
             info->options = il.IsInitLocals ? CorInfoOptions.CORINFO_OPT_INIT_LOCALS : 0;
+            // As ILC: user-written runtime-async methods save and restore the async contexts (thunks are transparent);
+            // an async-version thunk's IL is the Task-returning method's.
+            if (method.RequiresSaveRestoreOfAsyncContexts())
+                info->options |= CorInfoOptions.CORINFO_ASYNC_SAVE_CONTEXTS;
+            if (method.SupportsAsyncVersionCodegen())
+                info->options |= CorInfoOptions.CORINFO_ASYNC_VERSION;
             info->regionKind = CorInfoRegionKind.CORINFO_REGION_NONE;
             FillSignature(method, &info->args);
             FillLocalsSignature(il.GetLocals(), &info->locals);
@@ -90,6 +96,8 @@ namespace OsNet.Kernel.Execution
             // As ILC: callers of an array's Address pass the array type, which the body checks the element type against.
             if (method.IsArrayAddressMethod())
                 sig->callConv |= CorInfoCallConv.CORINFO_CALLCONV_PARAMTYPE;
+            if (method.IsAsyncCall())
+                sig->callConv |= CorInfoCallConv.CORINFO_CALLCONV_ASYNCCALL;
             Instantiation typeInstantiation = method.OwningType.Instantiation;
             sig->sigInst.classInstCount = (uint)typeInstantiation.Length;
             if (typeInstantiation.Length != 0)
@@ -223,6 +231,9 @@ namespace OsNet.Kernel.Execution
         private static CorInfoInline CanInline(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* caller, CORINFO_METHOD_STRUCT_* callee)
         {
             MethodDesc method = HandleToObject(callee);
+            // As ILC: an async callee brings suspension points that a non-async method cannot host.
+            if (method.IsAsyncCall() && !s_methodBeingCompiled.IsAsyncCall())
+                return CorInfoInline.INLINE_FAIL;
             return !method.IsSharedByGenericInstantiations && GetMethodIL(method) != null ? CorInfoInline.INLINE_PASS : CorInfoInline.INLINE_NEVER;
         }
 

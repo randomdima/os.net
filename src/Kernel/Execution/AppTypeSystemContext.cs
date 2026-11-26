@@ -29,8 +29,9 @@ namespace OsNet.Kernel.Execution
         private readonly Int128FieldLayoutAlgorithm _int128FieldLayout;
         private readonly DecimalFieldLayoutAlgorithm _decimalFieldLayout;
         private readonly TypeWithRepeatedFieldsFieldLayoutAlgorithm _repeatedFieldsLayout;
+        private readonly ContinuationLayout _continuationLayout = new ContinuationLayout();
         private readonly MetadataRuntimeInterfacesAlgorithm _runtimeInterfaces = new MetadataRuntimeInterfacesAlgorithm();
-        private readonly MetadataVirtualMethodAlgorithm _virtualMethods = new MetadataVirtualMethodAlgorithm();
+        private readonly VirtualMethodAlgorithm _virtualMethods;
         private ArrayOfTRuntimeInterfacesAlgorithm _arrayOfTRuntimeInterfaces;
 
         public AppTypeSystemContext()
@@ -41,6 +42,7 @@ namespace OsNet.Kernel.Execution
             _int128FieldLayout = new Int128FieldLayoutAlgorithm(_metadataFieldLayout);
             _decimalFieldLayout = new DecimalFieldLayoutAlgorithm(_metadataFieldLayout);
             _repeatedFieldsLayout = new TypeWithRepeatedFieldsFieldLayoutAlgorithm(_metadataFieldLayout);
+            _virtualMethods = CreateVirtualMethodAlgorithm();
             SetSystemModule(LoadModule(SystemModuleName, throwIfNotFound: true));
         }
 
@@ -106,6 +108,8 @@ namespace OsNet.Kernel.Execution
                 return _decimalFieldLayout;
             if (type is TypeWithRepeatedFields)
                 return _repeatedFieldsLayout;
+            if (type is AsyncContinuationType)
+                return _continuationLayout;
             return _metadataFieldLayout;
         }
 

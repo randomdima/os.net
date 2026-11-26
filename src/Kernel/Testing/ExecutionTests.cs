@@ -46,6 +46,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.tasks_wait_all", &TasksWaitAll);
             run.Run("ee.tasks_async_await", &TasksAsyncAwait);
             run.Run("ee.tasks_delay", &TasksDelay);
+            run.Run("ee.tasks_runtime_async", &TasksRuntimeAsync);
             run.Run("ee.run_tasks", &RunsTasks);
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
@@ -222,6 +223,8 @@ namespace OsNet.Kernel.Testing
         private static void TasksAsyncAwait() => Assert.Equal(3, (ulong)CallTasks("AsyncAwait"), "async method awaiting pool work and Task.Yield");
 
         private static void TasksDelay() => Assert.Equal(1, (ulong)CallTasks("Delay"), "Task.Delay(50) through the timer queue");
+
+        private static void TasksRuntimeAsync() => Assert.Equal(0, (ulong)CallTasks("AsyncShapes"), "runtime-async awaits, ValueTask, generic, exceptions, deep chain");
 
         private static void RunsTasks() => Assert.Equal(0, (ulong)ExecutionEngine.Run("tasks"), "tasks.dll exit code");
 

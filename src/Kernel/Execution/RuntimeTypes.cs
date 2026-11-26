@@ -106,7 +106,10 @@ namespace OsNet.Kernel.Execution
         private static MethodTable* Build(TypeDesc type)
         {
             bool hasInstances = !type.IsInterface && (type.IsDefType || type.IsArray);
-            int gcDescBytes = hasInstances ? GCDescEncoder.GetGCDescSize(type) : 0;
+            var continuation = type as AsyncContinuationType;
+            GCPointerMap continuationMap = continuation != null ? ContinuationLayout.PointerMap(continuation) : default;
+            int gcDescBytes = continuation != null ? (continuationMap.NumSeries * 2 + 1) * sizeof(void*)
+                : hasInstances ? GCDescEncoder.GetGCDescSize(type) : 0;
             MethodDesc[] slots = type.IsDefType || type.IsArray ? VirtualSlots(type.GetClosestDefType()) : Array.Empty<MethodDesc>();
             int emittedSlots = type.IsInterface ? (HasGenericDictionarySlot(type) ? 1 : 0) : slots.Length;
             DefType[] interfaces = type.IsDefType || type.IsArray ? type.RuntimeInterfaces : Array.Empty<DefType>();
@@ -128,7 +131,10 @@ namespace OsNet.Kernel.Execution
             if (gcDescBytes != 0)
             {
                 var writer = new GCDescWriter(block, gcDescBytes);
-                GCDescEncoder.EncodeGCDesc(ref writer, type);
+                if (continuation != null)
+                    GCDescEncoder.EncodeStandardGCDesc(ref writer, continuationMap, EETypeBuilderHelpers.ComputeBaseSize(type), 0);
+                else
+                    GCDescEncoder.EncodeGCDesc(ref writer, type);
             }
 
             uint flags = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
