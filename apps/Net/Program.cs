@@ -63,6 +63,23 @@ failures += asyncReply == greeting ? 0 : 1;
 
 failures += await LoopbackServerAsync() ? 0 : 1;
 
+// Names from the test DNS server next to the echo server (the kernel test points the resolver at it).
+try
+{
+    IPHostEntry entry = await Dns.GetHostEntryAsync("alias.osnet.test");
+    IPAddress[] multi = Dns.GetHostAddresses("multi.osnet.test");
+    Console.WriteLine($"dns: alias.osnet.test is {entry.HostName} {string.Join(", ", entry.AddressList.Select(a => a.ToString()))}; multi.osnet.test has {multi.Length} addresses; this machine is {Dns.GetHostName()}");
+    failures += entry.HostName == "echo.osnet.test" && entry.AddressList.Single().Equals(server.Address) && multi.Length == 2 ? 0 : 1;
+    using var named = new TcpClient();
+    await named.ConnectAsync("echo.osnet.test", port);
+    Console.WriteLine($"dns: connected by name to {named.Client.RemoteEndPoint}");
+}
+catch (SocketException e)
+{
+    Console.WriteLine($"dns: {e.SocketErrorCode}: {e.Message}");
+    failures++;
+}
+
 return failures;
 
 // Accepts on 127.0.0.1 (an ephemeral port) and echoes 64 KB back reversed to a client in the same app.

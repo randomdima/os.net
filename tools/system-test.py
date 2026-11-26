@@ -57,6 +57,7 @@ STEPS = [
     ("pci", ["8086:29c0", "1af4:1042", "1af4:1041"]),
     ("net", ["address 10.0.2.15", "gateway 10.0.2.2"]),
     ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"]),
+    ("host localhost", ["localhost has address 127.0.0.1"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),

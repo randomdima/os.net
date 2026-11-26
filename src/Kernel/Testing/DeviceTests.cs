@@ -15,6 +15,7 @@ namespace OsNet.Kernel.Testing
             run.Run("net.dhcp", &DhcpConfiguresAddress);
             run.Run("net.ping_gateway", &PingsGateway);
             run.Run("net.ping_after_idle", &PingsAfterIdle);
+            run.Run("net.dns_resolves", &DnsResolves);
             run.Run("fat.reads_files", &FatReadsFiles);
             run.Run("fat.writes_files", &FatWritesFiles);
         }
@@ -43,6 +44,30 @@ namespace OsNet.Kernel.Testing
         {
             Threading.Scheduler.Sleep(200);
             Assert.True(Net.NetworkStack.Ping(0x0A00_0202, 2, timeoutMilliseconds: 2000) >= 0, "echo reply after idling");
+        }
+
+        /// <summary>The host-side test DNS server: tools/echo-server.py answers on the echo port + 1, reached as 10.0.2.2.</summary>
+        internal static void UseTestDnsServer()
+        {
+            Net.Dns.ServerOverride = 0x0A00_0202;
+            Net.Dns.ServerPortOverride = 5556;
+        }
+
+        /// <summary>A, multiple A, CNAME then A, NXDOMAIN, and the names resolved locally.</summary>
+        private static void DnsResolves()
+        {
+            for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
+                Threading.Scheduler.Sleep(10);
+            UseTestDnsServer();
+            Assert.Equal((ulong)Net.Dns.Status.Success, (ulong)Net.Dns.Resolve("echo.osnet.test", out _, out uint[] echo), "echo.osnet.test");
+            Assert.True(echo != null && echo.Length == 1 && echo[0] == 0x0A00_0202, "echo.osnet.test is 10.0.2.2");
+            Net.Dns.Resolve("multi.osnet.test", out _, out uint[] multi);
+            Assert.True(multi != null && multi.Length == 2 && multi[1] == 0xC000_0202, "two addresses");
+            Net.Dns.Resolve("alias.osnet.test", out string canonical, out _);
+            Assert.True(canonical == "echo.osnet.test", "canonical name from the CNAME");
+            Assert.Equal((ulong)Net.Dns.Status.NoName, (ulong)Net.Dns.Resolve("missing.osnet.test", out _, out _), "NXDOMAIN");
+            Net.Dns.Resolve("localhost", out _, out uint[] local);
+            Assert.True(local[0] == 0x7F00_0001, "localhost");
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>

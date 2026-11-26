@@ -57,6 +57,8 @@ namespace OsNet.Kernel.Console
                 ShowNetwork();
             else if (Is(chars, nameLength, "ping"))
                 Ping(new string(chars, argumentStart, line.Length - argumentStart));
+            else if (Is(chars, nameLength, "host"))
+                LookUp(new string(chars, argumentStart, line.Length - argumentStart).Trim());
             else if (Is(chars, nameLength, "pci"))
                 ListPci();
             else if (Is(chars, nameLength, "crash"))
@@ -84,6 +86,7 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  pci        PCI devices");
             Log.WriteLine("  net        network configuration");
             Log.WriteLine("  ping IP    send four ICMP echo requests");
+            Log.WriteLine("  host NAME  look up a name's IPv4 addresses (DNS)");
             Log.WriteLine("  run APP    run an IL app from the ramdisk (JIT-compiled in the kernel)");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
@@ -123,6 +126,30 @@ namespace OsNet.Kernel.Console
                     Log.WriteLine(" ms");
                 }
             }
+        }
+
+        private static void LookUp(string name)
+        {
+            if (name.Length == 0)
+            {
+                Log.WriteLine("usage: host NAME");
+                return;
+            }
+            Net.Dns.Status status = Net.Dns.Resolve(name, out string canonicalName, out uint[] addresses);
+            if (status != Net.Dns.Status.Success)
+            {
+                Log.WriteLine("  " + name + (status switch
+                {
+                    Net.Dns.Status.NoName => ": not found",
+                    Net.Dns.Status.TryAgain => ": no answer from the DNS server",
+                    _ => ": lookup failed",
+                }));
+                return;
+            }
+            if (!string.Equals(canonicalName, name, System.StringComparison.OrdinalIgnoreCase))
+                Log.WriteLine("  " + name + " is an alias for " + canonicalName);
+            foreach (uint address in addresses)
+                Log.WriteLine("  " + canonicalName + " has address " + Net.NetworkStack.Format(address));
         }
 
         private static void ListPci()

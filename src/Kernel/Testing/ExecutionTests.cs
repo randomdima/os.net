@@ -259,6 +259,7 @@ namespace OsNet.Kernel.Testing
         {
             for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
                 Threading.Scheduler.Sleep(10);
+            DeviceTests.UseTestDnsServer();
             Assert.Equal(0, (ulong)ExecutionEngine.Run("net"), "net.dll exit code");
         }
 
