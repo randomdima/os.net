@@ -37,14 +37,16 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <remarks>
-        /// Full optimization; interface calls through the dispatch helper, as NativeAOT does; the kernel's ISA
-        /// floor, x86-64-v2 (X86Base, 128-bit vectors and Vector&lt;T&gt;): no AVX until context switches save
-        /// AVX state (OS-Plan.md §5.3).
+        /// Full optimization, or tier 0 when asked (<see cref="MethodEntryPoints"/>); interface calls through the
+        /// dispatch helper, as NativeAOT does; the kernel's ISA floor, x86-64-v2 (X86Base, 128-bit vectors and
+        /// Vector&lt;T&gt;): no AVX until context switches save AVX state (OS-Plan.md §5.3).
         /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
             *flags = default;
             flags->Set(CorJitFlag.CORJIT_FLAG_USE_DISPATCH_HELPERS);
+            if (s_tier0)
+                flags->Set(CorJitFlag.CORJIT_FLAG_TIER0);
             InstructionSetFlags instructionSets = default;
             instructionSets.AddInstructionSet(InstructionSet.X64_X86Base);
             instructionSets.AddInstructionSet(InstructionSet.X64_Vector128);

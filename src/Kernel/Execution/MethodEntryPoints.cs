@@ -21,11 +21,33 @@ namespace OsNet.Kernel.Execution
     ///   +32  .quad osnet_jit_prestub
     /// </code>
     /// <c>osnet_jit_prestub</c> (boot/entry.S) preserves the argument registers around <see cref="Prepare"/>.
+    /// <para>Tiered compilation: a method is first compiled at tier 0 (quick to produce; the JIT still optimizes
+    /// methods with loops, as there is no on-stack replacement). Its cell then points at a call-counting stub;
+    /// the call that uses up the count queues it, and a background thread compiles it optimized and points the
+    /// cell at that code. Counting stub (code heap, 64 bytes; the counter is in writable memory):</para>
+    /// <code>
+    ///   +0   mov rax, counter
+    ///   +10  lock dec dword [rax]
+    ///   +13  jz +21
+    ///   +15  jmp [rip+19]           ; tier-0 code, at +40
+    ///   +21  mov r10, index
+    ///   +31  jmp [rip+11]           ; osnet_jit_promote_stub, at +48
+    /// </code>
     /// </remarks>
     internal static unsafe class MethodEntryPoints
     {
         [RuntimeImport("osnet_jit_prestub"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void Prestub();
+
+        [RuntimeImport("osnet_jit_promote_stub"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void PromoteStub();
+
+        /// <summary>Calls at tier 0 before a method is recompiled optimized (CoreCLR's default).</summary>
+        private const int CallCountThreshold = 30;
+        private const int CountingStubBytes = 64;
+
+        /// <summary>Off with the <c>notiering</c> kernel command-line flag: every method is compiled optimized at once.</summary>
+        public static bool TieringEnabled = true;
 
         private const int PrecodeBytes = 48;
         private const int CellOffset = 8;
@@ -34,6 +56,7 @@ namespace OsNet.Kernel.Execution
 
         private sealed class Entry
         {
+            public int Index;
             public MethodDesc Method;
             public byte* Precode;
             public void* Code;
@@ -82,7 +105,7 @@ namespace OsNet.Kernel.Execution
             {
                 if (s_entries.TryGetValue(method, out Entry entry))
                     return entry;
-                entry = new Entry { Method = method, Precode = CreatePrecode(s_byIndex.Count) };
+                entry = new Entry { Index = s_byIndex.Count, Method = method, Precode = CreatePrecode(s_byIndex.Count) };
                 s_entries.Add(method, entry);
                 s_byIndex.Add(entry);
                 return entry;
@@ -108,17 +131,110 @@ namespace OsNet.Kernel.Execution
         {
             if (entry.Code == null)
             {
-                void* code = JitHost.Compile(entry.Method);
+                bool tier0 = TieringEnabled && !entry.Method.IsAggressiveOptimization;
+                void* code = JitHost.Compile(entry.Method, tier0, out bool producedTier0);
                 lock (s_lock)
                 {
                     if (entry.Code == null)
                     {
                         entry.Code = code;
-                        *(void**)CodeHeap.WritableAlias(entry.Precode + CellOffset) = code;
+                        SetCell(entry, producedTier0 ? CreateCountingStub(entry) : code);
+                        if (producedTier0)
+                            Tier0Methods++;
                     }
                 }
             }
             return entry.Code;
+        }
+
+        private static void SetCell(Entry entry, void* target) => *(void**)CodeHeap.WritableAlias(entry.Precode + CellOffset) = target;
+
+        /// <summary>Methods compiled at tier 0, and those since recompiled optimized.</summary>
+        public static int Tier0Methods { get; private set; }
+        public static int TieredUpMethods { get; private set; }
+
+        /// <summary>Whether calls to <paramref name="method"/> reach optimized code (tier 1, or optimized from the start).</summary>
+        public static bool IsOptimized(MethodDesc method)
+        {
+            Entry entry = GetEntry(method);
+            lock (s_lock)
+                return entry.Code != null && *(void**)(entry.Precode + CellOffset) == entry.Code;
+        }
+
+        private static void* CreateCountingStub(Entry entry)
+        {
+            var counter = (int*)Memory.NativeHeap.Allocate(sizeof(int));
+            *counter = CallCountThreshold;
+            byte* writable = CodeHeap.Allocate(CountingStubBytes, 16, out byte* stub);
+            writable[0] = 0x48; writable[1] = 0xB8;                         // mov rax, imm64
+            *(ulong*)(writable + 2) = (ulong)counter;
+            writable[10] = 0xF0; writable[11] = 0xFF; writable[12] = 0x08;  // lock dec dword [rax]
+            writable[13] = 0x74; writable[14] = 0x06;                       // jz +6
+            writable[15] = 0xFF; writable[16] = 0x25;                       // jmp [rip+19]
+            *(int*)(writable + 17) = 19;
+            writable[21] = 0x49; writable[22] = 0xBA;                       // mov r10, imm64
+            *(ulong*)(writable + 23) = (ulong)entry.Index;
+            writable[31] = 0xFF; writable[32] = 0x25;                       // jmp [rip+11]
+            *(int*)(writable + 33) = 11;
+            *(ulong*)(writable + 40) = (ulong)entry.Code;
+            *(ulong*)(writable + 48) = (ulong)(delegate*<void>)&PromoteStub;
+            return stub;
+        }
+
+        private static readonly Queue<Entry> s_tierUpQueue = new Queue<Entry>();
+        private static readonly Threading.KernelEvent s_tierUpRequested = new Threading.KernelEvent(autoReset: true);
+        private static bool s_tierUpWorkerStarted;
+
+        /// <summary>Called by <c>osnet_jit_promote_stub</c> when a tier-0 method's count runs out; returns its tier-0 code.</summary>
+        [RuntimeExport("osnet_jit_promote")]
+        private static void* Promote(nint index)
+        {
+            Entry entry;
+            lock (s_lock)
+            {
+                entry = s_byIndex[(int)index];
+                s_tierUpQueue.Enqueue(entry);
+                if (!s_tierUpWorkerStarted)
+                {
+                    s_tierUpWorkerStarted = true;
+                    Threading.Scheduler.Create(&TierUpWorker, null, joinable: false);
+                }
+            }
+            s_tierUpRequested.Set();
+            return entry.Code;
+        }
+
+        /// <summary>Recompiles queued methods optimized, on its own thread (another CPU, if one is idle).</summary>
+        private static void TierUpWorker(void* argument)
+        {
+            while (true)
+            {
+                s_tierUpRequested.Wait();
+                while (true)
+                {
+                    Entry entry;
+                    lock (s_lock)
+                    {
+                        if (!s_tierUpQueue.TryDequeue(out entry))
+                            break;
+                    }
+                    void* code;
+                    try
+                    {
+                        code = JitHost.Compile(entry.Method);
+                    }
+                    catch (JitFailure)
+                    {
+                        continue;                       // stays at tier 0
+                    }
+                    lock (s_lock)
+                    {
+                        entry.Code = code;
+                        SetCell(entry, code);
+                        TieredUpMethods++;
+                    }
+                }
+            }
         }
 
         /// <summary>Called by <c>osnet_jit_prestub</c> with the precode's index; returns the code to continue in.</summary>

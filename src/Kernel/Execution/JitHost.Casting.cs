@@ -16,6 +16,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.compareTypesForEquality, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*, TypeCompareState>)&CompareTypesForEquality);
             Set(JitCallback.isExactType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsExactType);
             Set(JitCallback.isEnum, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_**, TypeCompareState>)&IsEnum);
+            Set(JitCallback.isNullableType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, TypeCompareState>)&IsNullableType);
             Set(JitCallback.getTypeForBox, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetTypeForBox);
             Set(JitCallback.getBoxHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetBoxHelper);
             Set(JitCallback.getUnBoxHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetUnBoxHelper);
@@ -72,6 +73,9 @@ namespace OsNet.Kernel.Execution
                 return 0;
             return type.IsValueType || type is MetadataType { IsSealed: true } ? (byte)1 : (byte)0;
         }
+
+        private static TypeCompareState IsNullableType(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* cls)
+            => HandleToObject(cls).IsNullable ? TypeCompareState.Must : TypeCompareState.MustNot;
 
         private static TypeCompareState IsEnum(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* handle, CORINFO_CLASS_STRUCT_** underlyingType)
         {

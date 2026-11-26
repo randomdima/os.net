@@ -59,8 +59,18 @@ namespace OsNet.Kernel.Execution
         public static ulong CompiledMethods { get; private set; }
         public static ulong CompiledBytes { get; private set; }
 
+        /// <summary>Whether the compilation in progress asked for tier-0 code (quick to produce, not optimized).</summary>
+        private static bool s_tier0;
+        /// <summary>The JIT chose to optimize the method in progress although tier 0 was asked for (it has loops).</summary>
+        private static bool s_switchedToOptimized;
+
         /// <returns>The entry point of the generated code.</returns>
-        public static void* Compile(MethodDesc method)
+        public static void* Compile(MethodDesc method) => Compile(method, tier0: false, out _);
+
+        /// <param name="tier0">Ask for tier-0 code; the JIT still optimizes methods with loops.</param>
+        /// <param name="producedTier0">Whether the code is tier 0, so worth recompiling optimized once it is hot.</param>
+        /// <returns>The entry point of the generated code.</returns>
+        public static void* Compile(MethodDesc method, bool tier0, out bool producedTier0)
         {
             lock (s_lock)
             {
@@ -77,6 +87,8 @@ namespace OsNet.Kernel.Execution
                 FillMethodInfo(method, il, &info);
 
                 s_methodBeingCompiled = method;
+                s_tier0 = tier0;
+                s_switchedToOptimized = false;
                 s_unwindRegions.Clear();
                 s_ehClauses = null;
                 IntPtr exception = IntPtr.Zero;
@@ -104,6 +116,7 @@ namespace OsNet.Kernel.Execution
                     Log.WriteLine("jit: " + failure.Message);
                     throw failure;
                 }
+                producedTier0 = tier0 && !s_switchedToOptimized;
                 JitFrames.Register(il, entry, s_unwindRegions, s_ehClauses);
                 CompiledMethods++;
                 CompiledBytes += size;

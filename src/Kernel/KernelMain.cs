@@ -72,6 +72,7 @@ namespace OsNet.Kernel
             Timer.Start();
             if (CommandLine.HasFlag("profile"))
                 Diagnostics.Profiler.Start();
+            Execution.MethodEntryPoints.TieringEnabled = !CommandLine.HasFlag("notiering");
             Platform.Acpi.AcpiTables.Initialize(s_boot);
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();

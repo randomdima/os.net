@@ -63,7 +63,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Rename: `File.Move` and `Directory.Move` (POSIX rename within FAT, replacing a target file; `EXDEV` across file systems). Stat reports a distinct device and inode per file.
 - [ ] Timestamps set by apps; a block cache.
 
-**C# compiler on os.net: done.** Roslyn (`Microsoft.CodeAnalysis.CSharp` from the SDK) runs as an ordinary app. `run csc /disk/greet.cs` compiles a top-level-statements program against the framework in `/system` and writes `/disk/apps/greet.dll`; `run greet` then JIT-compiles and runs it. `ee.csc_compiles_and_runs` does both (about 75 s under TCG, almost all of it JIT-compiling Roslyn).
+**C# compiler on os.net: done.** Roslyn (`Microsoft.CodeAnalysis.CSharp` from the SDK) runs as an ordinary app. `run csc /disk/greet.cs` compiles a top-level-statements program against the framework in `/system` and writes `/disk/apps/greet.dll`; `run greet` then JIT-compiles and runs it. `ee.csc_compiles_and_runs` does both (about 55 s under TCG, almost all of it JIT-compiling Roslyn).
 - `run csi` is interactive C#: each line is compiled in the same process and run from memory (`AppLauncher.RunImage`, the engine's `OsNetApps_RunImage`); an expression's value is printed. Once Roslyn is JIT-compiled, a line takes one to two seconds under TCG.
 - `apps/Csc` and `apps/Csi` host the compiler; they and Roslyn's two assemblies ship on the data disk. Their reflection metadata is in the image, since Roslyn formats enums and finds resources by type name.
 - Roslyn needed: `System.Reflection.Metadata`, XML and `CodePages` in the framework set; arrays dispatching `System.Array`'s own interfaces (`ICollection.Count`); hashing; `run APP ARGS...` passing arguments to `Main`.
@@ -86,6 +86,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - string literals, raw-handle intrinsics;
   - x86-64-v2 instruction sets.
 - **Lazy compilation.** Each method has a precode, a stable entry point. The precode jumps through a cell that the first call patches to the compiled code. Code goes to a double-mapped code heap (W^X) within rel32 reach of the kernel image.
+- **Tiered compilation.** Methods are first compiled at tier 0 (quick JIT, unoptimized); the JIT still optimizes methods with loops at once, since there is no on-stack replacement. A tier-0 method's cell points at a call-counting stub; after 30 calls a background thread recompiles it optimized and repoints the cell. Cold Roslyn compiles in 54 s instead of 75 s under TCG. `notiering` on the kernel command line compiles everything optimized.
 - **App types.**
   - MethodTables are built at run time in NativeAOT's dynamic-type format: vtable, interface list, dispatch map, GCDesc and generic composition. The kernel's allocator, GC, casting and interface resolver handle app objects unchanged.
   - Generic code is never shared: every exact instantiation is compiled, so there are no dictionaries or runtime lookups.
@@ -133,7 +134,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
 - **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 60 checks: collections, arrays through their collection interfaces, hashes and HMAC, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 512 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
 - [ ] Not yet:
-  - tiered compilation (an experiment showed it needs background tier-up and on-stack replacement to pay off); generic methods through reflection; open instance delegates;
+  - on-stack replacement; generic methods through reflection; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.

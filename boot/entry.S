@@ -1124,8 +1124,9 @@ RhpInterfaceDispatch:
 /* Lazy compilation (OsNet.Kernel.Execution.MethodEntryPoints): a method's precode jumps here with its index in
    r10. osnet_jit_prepare compiles the method and patches its entry cell; the call then continues in the
    compiled code with the original arguments. The frame pointer keeps panic stack traces walkable. */
-    .global osnet_jit_prestub
-osnet_jit_prestub:
+.macro JIT_TRAMPOLINE name, target
+    .global \name
+\name:
     .cfi_startproc
     push rbp
     .cfi_def_cfa_offset 16
@@ -1148,7 +1149,7 @@ osnet_jit_prestub:
     movdqu [rsp + 96], xmm6
     movdqu [rsp + 112], xmm7
     mov rdi, r10
-    call osnet_jit_prepare
+    call \target
     movdqu xmm0, [rsp + 0]
     movdqu xmm1, [rsp + 16]
     movdqu xmm2, [rsp + 32]
@@ -1168,6 +1169,14 @@ osnet_jit_prestub:
     .cfi_def_cfa rsp, 8
     jmp rax
     .cfi_endproc
+.endm
+
+    JIT_TRAMPOLINE osnet_jit_prestub, osnet_jit_prepare
+
+/* Tiered compilation (MethodEntryPoints): a tier-0 method's call-counting stub jumps here, with the method's index
+   in r10, on the call that uses up its count. osnet_jit_promote queues the optimized recompilation and returns the
+   tier-0 code, where this call continues. */
+    JIT_TRAMPOLINE osnet_jit_promote_stub, osnet_jit_promote
 
 /* JIT-EE callbacks os.net does not implement yet: one stub per JitInterfaceCallbacks slot (16 bytes apart from
    osnet_jit_stubs), each reporting its slot index to OsNet.Kernel.Execution.JitHost. */

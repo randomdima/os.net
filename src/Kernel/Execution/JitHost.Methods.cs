@@ -207,7 +207,11 @@ namespace OsNet.Kernel.Execution
         /// <remarks>Methods compile lazily through their precode (<see cref="MethodEntryPoints"/>).</remarks>
         private static void MethodMustBeLoadedBeforeCodeIsRun(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method) { }
 
-        private static void SetMethodAttribs(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CorInfoMethodRuntimeFlags attributes) { }
+        private static void SetMethodAttribs(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CorInfoMethodRuntimeFlags attributes)
+        {
+            if ((attributes & CorInfoMethodRuntimeFlags.CORINFO_FLG_SWITCHED_TO_OPTIMIZED) != 0 && HandleToObject(method) == s_methodBeingCompiled)
+                s_switchedToOptimized = true;
+        }
 
         private static void GetMethodSig(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_SIG_INFO* sig, CORINFO_CLASS_STRUCT_* memberParent)
             => FillSignature(HandleToObject(method), sig);

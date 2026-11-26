@@ -50,6 +50,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.run_tasks", &RunsTasks);
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_catches_jit_failure", &AppCatchesJitFailure);
+            run.Run("ee.tiering_promotes_hot_methods", &TieringPromotesHotMethods);
             run.Run("ee.csc_compiles_and_runs", &CscCompilesAndRuns);
             run.Run("ee.csi_runs_lines", &CsiRunsLines);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
@@ -253,6 +254,23 @@ namespace OsNet.Kernel.Testing
             foreach (char c in "Enumerable.Range(1, 10).Sum()\nvar words = new[] { \"os\", \"net\" }; Console.WriteLine(string.Join(\".\", words));\nMath.Sqrt(2)\nexit\n")
                 Console.ConsoleInput.Push(c);
             Assert.Equal(0, (ulong)ExecutionEngine.Run("csi"), "csi: lines that failed");
+        }
+
+        /// <summary>A loop-free method starts at tier 0; calls through its entry point past the threshold get it recompiled optimized.</summary>
+        private static void TieringPromotesHotMethods()
+        {
+            var type = (Internal.TypeSystem.MetadataType)ExecutionEngine.Context.LoadModule("objects", throwIfNotFound: true)
+                .GetType("OsNet.Apps.Objects"u8, "Program"u8);
+            Internal.TypeSystem.MethodDesc points = type.GetMethod("Points"u8, null);
+            var entry = (delegate*<int>)MethodEntryPoints.EntryPoint(points);
+            int sum = 0;
+            for (int i = 0; i < 100; i++)
+                sum += entry();
+            for (int i = 0; i < 300 && !MethodEntryPoints.IsOptimized(points); i++)
+                Threading.Scheduler.Sleep(10);
+            Assert.True(MethodEntryPoints.IsOptimized(points), "Points() recompiled optimized after 100 calls");
+            Assert.Equal(30, (ulong)entry(), "same result from the optimized code");
+            Assert.Equal(3000, (ulong)sum, "100 calls across the tiers");
         }
 
         private static void AppNotFound() => Assert.Equal(unchecked((ulong)-1), (ulong)(long)ExecutionEngine.Run("no-such-app"), "missing app");
