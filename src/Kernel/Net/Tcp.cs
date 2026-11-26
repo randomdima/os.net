@@ -7,9 +7,9 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Net
 {
     /// <summary>
-    /// TCP (RFC 9293), enough for clients: active open, in-order receive with immediate ACKs, segmentation by MSS within
-    /// the peer's window, go-back-N retransmission on a timer with exponential back-off, orderly close (FIN) and reset.
-    /// Out-of-order segments are dropped and re-acknowledged. Passive open (listening) is not implemented yet.
+    /// TCP (RFC 9293): active and passive open, in-order receive with immediate ACKs, segmentation by MSS within the
+    /// peer's window, go-back-N retransmission on a timer with exponential back-off, orderly close (FIN) and reset.
+    /// Out-of-order segments are dropped and re-acknowledged.
     /// </summary>
     /// <remarks>
     /// Segments are built under the TCP lock and sent after it is released: sending may resolve a hardware address,
@@ -38,7 +38,7 @@ namespace OsNet.Kernel.Net
         public const int ECONNRESET = 0x1000F;
         public const int ETIMEDOUT = 0x1004D;
 
-        public enum TcpState { Closed, SynSent, Established, FinWait1, FinWait2, CloseWait, Closing, LastAck }
+        public enum TcpState { Closed, SynSent, SynReceived, Established, FinWait1, FinWait2, CloseWait, Closing, LastAck }
 
         /// <summary>One connection. Fields change only under the TCP lock.</summary>
         public sealed class Connection
@@ -64,10 +64,26 @@ namespace OsNet.Kernel.Net
             /// <summary>Change counters for edge-triggered readiness: data, EOF or error; connected, space, or error.</summary>
             public int ReadEvents;
             public int WriteEvents;
+            /// <summary>The listener that accepted this connection's SYN, until <see cref="Accept"/> hands it out.</summary>
+            public Listener Listener;
 
             public bool IsWritable => State is TcpState.Established or TcpState.CloseWait || Error != 0;
             public bool IsReadable => Received.Count != 0 || FinReceived || Error != 0;
             public int SendInFlight => (int)(SendNext - SendUnacknowledged);
+        }
+
+        /// <summary>A listening port: connections complete the handshake here and wait for <see cref="Accept"/>.</summary>
+        public sealed class Listener
+        {
+            public ushort LocalPort;
+            public int Backlog;
+            /// <summary>Handshakes in progress or complete, not yet accepted; at most <see cref="Backlog"/>.</summary>
+            public int Embryonic;
+            public readonly Queue<Connection> Established = new Queue<Connection>();
+            /// <summary>Change counter for edge-triggered readiness: a connection to accept.</summary>
+            public int ReadEvents;
+
+            public bool IsReadable => Established.Count != 0;
         }
 
         private readonly struct Segment
@@ -83,6 +99,7 @@ namespace OsNet.Kernel.Net
         }
 
         private static readonly List<Connection> s_connections = new List<Connection>();
+        private static readonly List<Listener> s_listeners = new List<Listener>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
         private static ushort s_nextPort = FirstEphemeralPort;
 
@@ -100,10 +117,59 @@ namespace OsNet.Kernel.Net
                 connection.State = TcpState.SynSent;
                 connection.RetransmitDeadline = Tsc.NanosecondsSinceBoot + connection.RetransmitInterval;
                 s_connections.Add(connection);
-                segments.Add(Build(connection, initial, FlagSyn, ReadOnlySpan<byte>.Empty, synOption: true));
+                segments.Add(SynSegment(connection));
             }
             Transmit(segments);
             return connection;
+        }
+
+        /// <summary>Listens on <paramref name="port"/> (0: an ephemeral port); null if the port is taken.</summary>
+        public static Listener Listen(ushort port, int backlog)
+        {
+            lock (s_lock)
+            {
+                if (port == 0)
+                    port = AllocatePort();
+                else if (PortInUse(port))
+                    return null;
+                var listener = new Listener { LocalPort = port, Backlog = Math.Clamp(backlog, 1, 128) };
+                s_listeners.Add(listener);
+                return listener;
+            }
+        }
+
+        /// <summary>The next fully established connection on <paramref name="listener"/>, or null.</summary>
+        public static Connection Accept(Listener listener)
+        {
+            lock (s_lock)
+            {
+                if (!listener.Established.TryDequeue(out Connection connection))
+                    return null;
+                listener.Embryonic--;
+                connection.Listener = null;
+                return connection;
+            }
+        }
+
+        /// <summary>Stops listening; connections not yet accepted are reset.</summary>
+        public static void StopListening(Listener listener)
+        {
+            var segments = new List<Segment>();
+            lock (s_lock)
+            {
+                s_listeners.Remove(listener);
+                for (int i = s_connections.Count - 1; i >= 0; i--)
+                {
+                    Connection connection = s_connections[i];
+                    if (connection.Listener != listener)
+                        continue;
+                    segments.Add(Build(connection, connection.SendNext, FlagRst | FlagAck, ReadOnlySpan<byte>.Empty));
+                    Remove(connection, ECONNRESET);
+                }
+                listener.Established.Clear();
+                listener.Embryonic = 0;
+            }
+            Transmit(segments);
         }
 
         /// <summary>Queues <paramref name="data"/>; returns how much was accepted (0 when the buffer is full), or -1 if the connection cannot send.</summary>
@@ -155,9 +221,9 @@ namespace OsNet.Kernel.Net
             var segments = new List<Segment>();
             lock (s_lock)
             {
-                if (connection.FinQueued || connection.State is TcpState.Closed or TcpState.SynSent)
+                if (connection.FinQueued || connection.State is TcpState.Closed or TcpState.SynSent or TcpState.SynReceived)
                 {
-                    if (connection.State == TcpState.SynSent)
+                    if (connection.State is TcpState.SynSent or TcpState.SynReceived)
                         Remove(connection, 0);
                     return;
                 }
@@ -187,8 +253,16 @@ namespace OsNet.Kernel.Net
                 Connection connection = Find(destinationPort, source, sourcePort);
                 if (connection == null)
                 {
-                    if ((flags & FlagRst) == 0)
+                    Listener listener = FindListener(destinationPort);
+                    if ((flags & (FlagSyn | FlagAck | FlagRst)) == FlagSyn && listener != null)
+                    {
+                        if (listener.Embryonic < listener.Backlog)       // else drop: the peer retries the SYN
+                            segments.Add(Open(listener, source, sourcePort, sequence, window));
+                    }
+                    else if ((flags & FlagRst) == 0)
+                    {
                         segments.Add(Reset(source, destinationPort, sourcePort, sequence, acknowledgment, flags, data.Length));
+                    }
                 }
                 else
                 {
@@ -208,7 +282,7 @@ namespace OsNet.Kernel.Net
                 for (int i = s_connections.Count - 1; i >= 0; i--)
                 {
                     Connection connection = s_connections[i];
-                    bool outstanding = connection.State == TcpState.SynSent || connection.SendInFlight != 0;
+                    bool outstanding = connection.State is TcpState.SynSent or TcpState.SynReceived || connection.SendInFlight != 0;
                     if (!outstanding || now < connection.RetransmitDeadline)
                         continue;
                     if (++connection.Retransmits > MaxRetransmits)
@@ -218,9 +292,9 @@ namespace OsNet.Kernel.Net
                     }
                     connection.RetransmitInterval *= 2;
                     connection.RetransmitDeadline = now + connection.RetransmitInterval;
-                    if (connection.State == TcpState.SynSent)
+                    if (connection.State is TcpState.SynSent or TcpState.SynReceived)
                     {
-                        segments.Add(Build(connection, connection.SendUnacknowledged, FlagSyn, ReadOnlySpan<byte>.Empty, synOption: true));
+                        segments.Add(SynSegment(connection));
                         continue;
                     }
                     connection.SendNext = connection.SendUnacknowledged;        // go back N
@@ -239,7 +313,32 @@ namespace OsNet.Kernel.Net
                 return;
             }
 
-            if (connection.State == TcpState.SynSent)
+            if (connection.State == TcpState.SynReceived)
+            {
+                if ((flags & FlagSyn) != 0)
+                {
+                    if (sequence + 1 == connection.ReceiveNext)
+                        segments.Add(SynSegment(connection));       // our SYN-ACK was lost
+                    return;
+                }
+                if ((flags & FlagAck) == 0)
+                    return;
+                if (acknowledgment != connection.SendNext)
+                {
+                    segments.Add(Reset(connection.RemoteAddress, connection.LocalPort, connection.RemotePort, sequence, acknowledgment, flags, data.Length));
+                    return;
+                }
+                connection.SendUnacknowledged = acknowledgment;
+                connection.PeerWindow = window;
+                connection.State = TcpState.Established;
+                connection.Retransmits = 0;
+                connection.RetransmitInterval = InitialRetransmitNanoseconds;
+                connection.WriteEvents++;
+                connection.Listener.Established.Enqueue(connection);
+                connection.Listener.ReadEvents++;
+                // The ACK may carry data or a FIN: carry on as an established connection.
+            }
+            else if (connection.State == TcpState.SynSent)
             {
                 if ((flags & (FlagSyn | FlagAck)) != (FlagSyn | FlagAck) || acknowledgment != connection.SendNext)
                     return;
@@ -324,7 +423,7 @@ namespace OsNet.Kernel.Net
         /// <summary>Sends as much of the send buffer as the peer's window allows, then the FIN if it is due.</summary>
         private static void Pump(Connection connection, List<Segment> segments)
         {
-            if (connection.State is TcpState.Closed or TcpState.SynSent)
+            if (connection.State is TcpState.Closed or TcpState.SynSent or TcpState.SynReceived)
                 return;
             int window = (int)Math.Max(connection.PeerWindow, 1);
             while (true)
@@ -351,6 +450,35 @@ namespace OsNet.Kernel.Net
                 else if (connection.State == TcpState.CloseWait)
                     connection.State = TcpState.LastAck;
             }
+        }
+
+        /// <summary>A passive open: the connection for a SYN to <paramref name="listener"/>, and its SYN-ACK.</summary>
+        private static Segment Open(Listener listener, uint address, ushort port, uint sequence, ushort window)
+        {
+            uint initial = (uint)Tsc.NanosecondsSinceBoot ^ ((uint)port << 16) ^ address;
+            var connection = new Connection
+            {
+                LocalPort = listener.LocalPort,
+                RemoteAddress = address,
+                RemotePort = port,
+                State = TcpState.SynReceived,
+                SendUnacknowledged = initial,
+                SendNext = initial + 1,
+                ReceiveNext = sequence + 1,
+                PeerWindow = window,
+                Listener = listener,
+            };
+            connection.RetransmitDeadline = Tsc.NanosecondsSinceBoot + connection.RetransmitInterval;
+            listener.Embryonic++;
+            s_connections.Add(connection);
+            return SynSegment(connection);
+        }
+
+        /// <summary>The SYN (active open) or SYN-ACK (passive open), with our MSS.</summary>
+        private static Segment SynSegment(Connection connection)
+        {
+            byte flags = connection.State == TcpState.SynReceived ? (byte)(FlagSyn | FlagAck) : FlagSyn;
+            return Build(connection, connection.SendUnacknowledged, flags, ReadOnlySpan<byte>.Empty, synOption: true);
         }
 
         private static Segment Build(Connection connection, uint sequence, byte flags, ReadOnlySpan<byte> data, bool synOption = false)
@@ -421,8 +549,20 @@ namespace OsNet.Kernel.Net
             return null;
         }
 
+        private static Listener FindListener(ushort localPort)
+        {
+            foreach (Listener listener in s_listeners)
+            {
+                if (listener.LocalPort == localPort)
+                    return listener;
+            }
+            return null;
+        }
+
         private static void Remove(Connection connection, int error)
         {
+            if (connection.Listener != null && connection.State == TcpState.SynReceived)
+                connection.Listener.Embryonic--;            // established ones leave the backlog through Accept
             connection.State = TcpState.Closed;
             if (error != 0 && connection.Error == 0)
                 connection.Error = error;
@@ -437,13 +577,22 @@ namespace OsNet.Kernel.Net
             {
                 ushort port = s_nextPort;
                 s_nextPort = s_nextPort == ushort.MaxValue ? FirstEphemeralPort : (ushort)(s_nextPort + 1);
-                bool used = false;
-                foreach (Connection connection in s_connections)
-                    used |= connection.LocalPort == port;
-                if (!used)
+                if (!PortInUse(port))
                     return port;
             }
             throw new InvalidOperationException("tcp: no free port");
+        }
+
+        private static bool PortInUse(ushort port)
+        {
+            if (FindListener(port) != null)
+                return true;
+            foreach (Connection connection in s_connections)
+            {
+                if (connection.LocalPort == port)
+                    return true;
+            }
+            return false;
         }
     }
 }

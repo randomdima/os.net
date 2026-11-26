@@ -75,9 +75,10 @@ BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
 PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
 NET_DLL     := $(BUILD)/bin/Net/$(CONFIG)/net11.0/net.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
+HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
@@ -153,6 +154,9 @@ $(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
 
 $(NET_DLL): $(wildcard apps/Net/*.cs apps/Net/*.csproj)
 	dotnet build apps/Net -c $(CONFIG) --nologo -v q
+
+$(HTTPD_DLL): $(wildcard apps/Httpd/*.cs apps/Httpd/*.csproj)
+	dotnet build apps/Httpd -c $(CONFIG) --nologo -v q
 
 $(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
 	dotnet build apps/Primes -c $(CONFIG) --nologo -v q

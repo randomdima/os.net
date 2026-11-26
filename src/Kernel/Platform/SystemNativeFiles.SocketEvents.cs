@@ -46,6 +46,13 @@ namespace OsNet.Kernel.Platform
         /// <summary>Change counters for edge-triggered readiness, and whether the socket can be written now.</summary>
         private static void Readiness(Socket socket, out int readSequence, out int writeSequence, out bool writable)
         {
+            if (socket.Listener != null)
+            {
+                readSequence = socket.Listener.ReadEvents;
+                writeSequence = 0;
+                writable = false;
+                return;
+            }
             if (socket.Connection != null)
             {
                 readSequence = socket.Connection.ReadEvents;

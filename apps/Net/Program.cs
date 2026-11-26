@@ -3,7 +3,8 @@ using System.Net.Sockets;
 using System.Text;
 
 // Usage: net [port]. Talks to the echo server on 10.0.2.2 (the host, through QEMU's user-mode network):
-// UDP datagrams, a 100 KB TCP round trip and an async TCP exchange. Returns 0 when everything came back intact.
+// UDP datagrams, a 100 KB TCP round trip and an async TCP exchange; then a TCP server of its own over loopback.
+// Returns 0 when everything came back intact.
 int port = args.Length > 0 ? int.Parse(args[0]) : 5555;
 var server = new IPEndPoint(IPAddress.Parse("10.0.2.2"), port);
 int failures = 0;
@@ -60,7 +61,57 @@ string asyncReply = await EchoAsync(server, greeting);
 Console.WriteLine($"tcp async: \"{asyncReply}\"");
 failures += asyncReply == greeting ? 0 : 1;
 
+failures += await LoopbackServerAsync() ? 0 : 1;
+
 return failures;
+
+// Accepts on 127.0.0.1 (an ephemeral port) and echoes 64 KB back reversed to a client in the same app.
+static async Task<bool> LoopbackServerAsync()
+{
+    var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+    var payload = new byte[64 * 1024];
+    for (int i = 0; i < payload.Length; i++)
+        payload[i] = (byte)(i * 13 + 5);
+
+    Task<int> server = Task.Run(async () =>
+    {
+        using TcpClient connection = await listener.AcceptTcpClientAsync();
+        NetworkStream stream = connection.GetStream();
+        byte[] received = await ReadExactlyAsync(stream, payload.Length);
+        Array.Reverse(received);
+        await stream.WriteAsync(received);
+        return received.Length;
+    });
+
+    using var client = new TcpClient();
+    await client.ConnectAsync(IPAddress.Loopback, port);
+    NetworkStream clientStream = client.GetStream();
+    await clientStream.WriteAsync(payload);
+    byte[] reply = await ReadExactlyAsync(clientStream, payload.Length);
+    int served = await server;
+    listener.Stop();
+
+    Array.Reverse(reply);
+    bool same = served == payload.Length && reply.AsSpan().SequenceEqual(payload);
+    Console.WriteLine($"tcp server: {served:N0} bytes accepted on port {port} and echoed {(same ? "intact" : "CORRUPT")}");
+    return same;
+}
+
+static async Task<byte[]> ReadExactlyAsync(NetworkStream stream, int length)
+{
+    var buffer = new byte[length];
+    int total = 0;
+    while (total < length)
+    {
+        int read = await stream.ReadAsync(buffer.AsMemory(total));
+        if (read == 0)
+            break;
+        total += read;
+    }
+    return total == length ? buffer : buffer.AsSpan(0, total).ToArray();
+}
 
 static async Task<string> EchoAsync(IPEndPoint server, string text)
 {

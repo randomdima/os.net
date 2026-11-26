@@ -35,8 +35,13 @@ args=(
     -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04
-    -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on   # QEMU's user-mode network: DHCP, gateway 10.0.2.2
+    -device virtio-net-pci,netdev=net0,disable-legacy=on
 )
+# QEMU's user-mode network: DHCP, gateway 10.0.2.2. Interactive runs forward host port $OSNET_HTTP_PORT
+# (default 8080) to the guest's 8080, where `run httpd` listens.
+netdev="user,id=net0"
+(( test_mode )) || netdev+=",hostfwd=tcp:127.0.0.1:${OSNET_HTTP_PORT:-8080}-:8080"
+args+=(-netdev "$netdev")
 if [[ -e /dev/kvm && -w /dev/kvm ]]; then
     args+=(-accel kvm)
 else

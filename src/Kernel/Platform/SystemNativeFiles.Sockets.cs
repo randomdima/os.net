@@ -47,6 +47,9 @@ namespace OsNet.Kernel.Platform
         {
             public bool Stream;
             public Tcp.Connection Connection;
+            public Tcp.Listener Listener;
+            /// <summary>The port a stream socket was bound to, for <see cref="Listen"/>.</summary>
+            public ushort BoundPort;
             public NetworkStack.UdpEndpoint Endpoint;
             public uint PeerAddress;
             public ushort PeerPort;
@@ -91,6 +94,8 @@ namespace OsNet.Kernel.Platform
                 NetworkStack.UnbindUdp(socket.Endpoint);
             if (socket.Connection != null)
                 Tcp.Close(socket.Connection);
+            if (socket.Listener != null)
+                Tcp.StopListening(socket.Listener);
             return true;
         }
 
@@ -135,7 +140,7 @@ namespace OsNet.Kernel.Platform
             *addressFamily = AddressFamilyInterNetwork;
             *socketType = socket.Stream ? SocketTypeStream : SocketTypeDgram;
             *protocolType = socket.Stream ? ProtocolTcp : ProtocolUdp;
-            *isListening = 0;
+            *isListening = socket.Listener != null ? 1 : 0;
             return 0;
         }
 
@@ -156,9 +161,12 @@ namespace OsNet.Kernel.Platform
                 return Errno.EBADF;
             if (!ReadSockaddr(address, addressLength, out _, out ushort port))
                 return Errno.EINVAL;
-            if (socket.Stream)
-                return port == 0 ? 0 : EOPNOTSUPP;          // TCP picks its port at connect; no listening yet
-            return EnsureBound(socket, port);
+            if (!socket.Stream)
+                return EnsureBound(socket, port);
+            if (socket.Connection != null || socket.Listener != null)
+                return Errno.EINVAL;
+            socket.BoundPort = port;            // claimed by Listen; a connecting socket takes an ephemeral port
+            return 0;
         }
 
         [RuntimeExport("SystemNative_Connect")]
@@ -337,7 +345,48 @@ namespace OsNet.Kernel.Platform
         }
 
         [RuntimeExport("SystemNative_Listen")]
-        private static int Listen(nint fd, int backlog) => EOPNOTSUPP;
+        private static int Listen(nint fd, int backlog)
+        {
+            Socket socket = SocketOf(fd);
+            if (socket == null)
+                return Errno.EBADF;
+            if (!socket.Stream)
+                return EOPNOTSUPP;
+            if (socket.Connection != null)
+                return EISCONN;
+            if (socket.Listener != null)
+                return 0;
+            socket.Listener = Tcp.Listen(socket.BoundPort, backlog);
+            return socket.Listener == null ? EADDRINUSE : 0;
+        }
+
+        [RuntimeExport("SystemNative_Accept")]
+        private static int Accept(nint fd, byte* address, int* addressLength, nint* acceptedFd)
+        {
+            Socket socket = SocketOf(fd);
+            if (socket == null)
+                return Errno.EBADF;
+            Tcp.Listener listener = socket.Listener;
+            if (listener == null)
+                return Errno.EINVAL;
+            Tcp.Connection connection = null;
+            WaitUntil(() => (connection = Tcp.Accept(listener)) != null, socket.NonBlocking ? 0 : -1);
+            if (connection == null)
+                return EAGAIN;
+            var accepted = new Socket { Stream = true, Connection = connection, PeerAddress = connection.RemoteAddress, PeerPort = connection.RemotePort };
+            lock (s_lock)
+            {
+                long descriptor = s_nextDescriptor++;
+                s_sockets.Add(descriptor, accepted);
+                *acceptedFd = (nint)descriptor;
+            }
+            if (address != null && addressLength != null && *addressLength >= SockaddrInBytes)
+            {
+                WriteSockaddr(address, connection.RemoteAddress, connection.RemotePort);
+                *addressLength = SockaddrInBytes;
+            }
+            return 0;
+        }
 
 #pragma warning disable CS0649 // written by the caller (Interop.Sys.PollEvent)
         private struct PollEvent
@@ -382,6 +431,8 @@ namespace OsNet.Kernel.Platform
                 return PollNval;
             if (!socket.Stream)
                 return (short)(PollOut | (socket.Endpoint != null && socket.Endpoint.NextLength != 0 ? PollIn : 0));
+            if (socket.Listener != null)
+                return socket.Listener.IsReadable ? PollIn : (short)0;
             Tcp.Connection connection = socket.Connection;
             if (connection == null)
                 return PollOut;
@@ -434,7 +485,7 @@ namespace OsNet.Kernel.Platform
                 return Errno.EBADF;
             if (*addressLength < SockaddrInBytes)
                 return Errno.EINVAL;
-            WriteSockaddr(address, NetworkStack.Address, socket.Connection?.LocalPort ?? socket.Endpoint?.Port ?? 0);
+            WriteSockaddr(address, NetworkStack.Address, socket.Connection?.LocalPort ?? socket.Listener?.LocalPort ?? socket.Endpoint?.Port ?? socket.BoundPort);
             *addressLength = SockaddrInBytes;
             return 0;
         }
@@ -600,6 +651,9 @@ namespace OsNet.Kernel.Platform
                 return false;
             port = BinaryPrimitives.ReadUInt16BigEndian(new ReadOnlySpan<byte>(address + 2, 2));
             ipv4 = BinaryPrimitives.ReadUInt32BigEndian(new ReadOnlySpan<byte>(address + 4, 4));
+            // One interface: loopback (127/8) is our own address, which the stack delivers locally.
+            if ((ipv4 >> 24) == 127 && NetworkStack.Address != 0)
+                ipv4 = NetworkStack.Address;
             return true;
         }
 

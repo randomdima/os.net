@@ -8,15 +8,45 @@ check holds and `poweroff` makes QEMU exit through isa-debug-exit with the succe
 """
 import os
 import select
+import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 PROMPT = b"os.net> "
 
 IL_PROMPT = b"il> "
 
-# (command, substrings that must appear in its output[, prompt that follows])
+HTTPD_GUEST_PORT = 8080
+
+
+def http_get(host_port, path):
+    with urllib.request.urlopen(f"http://127.0.0.1:{host_port}{path}", timeout=30) as response:
+        return response.read().decode()
+
+
+def query_httpd(host_port):
+    """Host to guest through QEMU's port forward: two pages, then /quit ends the app. Returns failures."""
+    failures = []
+    for path in ["/", "/status"]:
+        try:
+            body = http_get(host_port, path)
+        except OSError as e:
+            failures.append(f"GET {path}: {e}")
+            continue
+        print(f"system-test: GET {path} -> {body.strip()!r}")
+        if f"Hello from os.net httpd: {path}" not in body:
+            failures.append(f"GET {path}: unexpected body {body!r}")
+    try:
+        http_get(host_port, "/quit")
+    except OSError as e:
+        failures.append(f"GET /quit: {e}")
+    return failures
+
+
+# (command, substrings that must appear in its output[, prompt that follows[, (output marker, host action)]])
+# A host action runs once the marker is printed and returns a list of failures.
 STEPS = [
     ("help", ["poweroff", "threads"]),
     ("echo system test 123", ["system test 123"]),
@@ -32,6 +62,7 @@ STEPS = [
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
     ("run threads", ["threads exited with 0"]),
     ("run tasks", ["tasks exited with 0"]),
+    ("run httpd", ["GET /status", "GET /quit", "httpd exited with 3"], PROMPT, (b"listening on port", query_httpd)),
     ("run shell", ["os.net IL shell"], IL_PROMPT),
     ("apps", ["hello", "shell", "tasks", "diskhello"], IL_PROMPT),
     ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], IL_PROMPT),
@@ -58,10 +89,13 @@ def main():
         return 2
     timeout = float(options.get("timeout", "120"))
 
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        host_port = probe.getsockname()[1]
     command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-smp", "4", "-cdrom", args[0], "-boot", "order=d",
                "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
-               "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
+               "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
     if "disk" in options:
         command += ["-drive", f"file={options['disk']},if=none,id=disk0,format=raw,snapshot=on",
@@ -99,9 +133,21 @@ def main():
     if read_until(PROMPT) is None:
         failures.append("no shell prompt after boot")
     else:
-        for step, expected, *prompt in STEPS:
+        for step, expected, *rest in STEPS:
+            prompt = rest[0] if rest else PROMPT
+            action = rest[1] if len(rest) > 1 else None
             send(step)
-            output = read_until(prompt[0] if prompt else PROMPT)
+            output = ""
+            if action is not None:
+                marker, run = action
+                before = read_until(marker)
+                if before is None:
+                    failures.append(f"{step!r}: no {marker!r}")
+                    break
+                failures += [f"{step!r}: {f}" for f in run(host_port)]
+                output = before
+            after = read_until(prompt)
+            output = None if after is None else output + after
             if output is None:
                 failures.append(f"{step!r}: no prompt after the command")
                 break

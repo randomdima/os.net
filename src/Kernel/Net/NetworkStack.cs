@@ -29,6 +29,8 @@ namespace OsNet.Kernel.Net
         private static readonly Dictionary<uint, byte[]> s_arpCache = new Dictionary<uint, byte[]>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
         private static readonly byte[] s_frame = new byte[1600];
+        /// <summary>Frames sent to our own address, delivered by the next <see cref="Poll"/>.</summary>
+        private static readonly Queue<byte[]> s_loopback = new Queue<byte[]>();
 
         private static ushort s_nextIdentification = 1;
         private const ushort EchoIdentifier = 0x05E7;
@@ -252,6 +254,14 @@ namespace OsNet.Kernel.Net
 
         internal static bool SendIPv4(uint destination, byte protocol, ReadOnlySpan<byte> payload)
         {
+            if (destination == Address && Address != 0)
+            {
+                // Queued, not handled here: the receive path answers by sending, which would recurse.
+                byte[] frame = BuildIPv4Frame(VirtioNet.Device.Mac, Address, destination, protocol, payload);
+                lock (s_lock)
+                    s_loopback.Enqueue(frame);
+                return true;
+            }
             uint nextHop = (destination & SubnetMask) == (Address & SubnetMask) ? destination : Gateway;
             byte[] mac = Resolve(nextHop);
             if (mac == null)
@@ -261,6 +271,9 @@ namespace OsNet.Kernel.Net
         }
 
         private static void SendIPv4Frame(byte[] destinationMac, uint source, uint destination, byte protocol, ReadOnlySpan<byte> payload)
+            => VirtioNet.Device.Send(BuildIPv4Frame(destinationMac, source, destination, protocol, payload));
+
+        private static byte[] BuildIPv4Frame(byte[] destinationMac, uint source, uint destination, byte protocol, ReadOnlySpan<byte> payload)
         {
             var frame = new byte[EthernetHeader + IPv4Header + payload.Length];
             WriteEthernet(frame, destinationMac, EtherTypeIPv4);
@@ -274,7 +287,7 @@ namespace OsNet.Kernel.Net
             BinaryPrimitives.WriteUInt32BigEndian(ip.Slice(16), destination);
             BinaryPrimitives.WriteUInt16BigEndian(ip.Slice(10), Checksum(ip.Slice(0, IPv4Header)));
             payload.CopyTo(ip.Slice(IPv4Header));
-            VirtioNet.Device.Send(frame);
+            return frame;
         }
 
         private static void WriteEthernet(byte[] frame, byte[] destination, ushort etherType)
@@ -361,10 +374,17 @@ namespace OsNet.Kernel.Net
                 int length;
                 lock (s_lock)
                 {
-                    length = VirtioNet.Device.TryReceive(s_frame);
-                    if (length == 0)
-                        return;
-                    frame = s_frame.AsSpan(0, length).ToArray();
+                    if (s_loopback.TryDequeue(out frame))
+                    {
+                        length = frame.Length;
+                    }
+                    else
+                    {
+                        length = VirtioNet.Device.TryReceive(s_frame);
+                        if (length == 0)
+                            return;
+                        frame = s_frame.AsSpan(0, length).ToArray();
+                    }
                 }
                 if (length < EthernetHeader)
                     continue;

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A minimal HTTP/1.1 server on port 8080: TcpListener and async streams, reached from the host by QEMU port forwarding. -->
+  <PropertyGroup>
+    <AssemblyName>httpd</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>
