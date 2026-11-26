@@ -73,10 +73,11 @@ SHELL_DLL   := $(BUILD)/bin/Shell/$(CONFIG)/net11.0/shell.dll
 FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
 BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
 PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
+NET_DLL     := $(BUILD)/bin/Net/$(CONFIG)/net11.0/net.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
@@ -91,7 +92,8 @@ FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.lin
 # Framework assemblies for apps: every small one (facades into CoreLib, about 3 MiB in all), plus larger
 # implementation assemblies apps commonly use. os.net's own replacements (OSNET_FRAMEWORK) override by name.
 FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq System.Runtime.InteropServices \
-                   System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions
+                   System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions \
+                   System.Net.Primitives System.Net.Sockets System.Diagnostics.DiagnosticSource
 FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
@@ -148,6 +150,9 @@ $(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
 
 $(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
 	dotnet build apps/Bcl -c $(CONFIG) --nologo -v q
+
+$(NET_DLL): $(wildcard apps/Net/*.cs apps/Net/*.csproj)
+	dotnet build apps/Net -c $(CONFIG) --nologo -v q
 
 $(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
 	dotnet build apps/Primes -c $(CONFIG) --nologo -v q
@@ -216,14 +221,19 @@ debug: $(ISO)
 
 # The BIOS run writes to a copy of the data disk, which fsck.fat then checks: the FAT driver must leave a
 # consistent file system behind.
+# The network tests talk to a UDP echo server on the host (the guest reaches it as 10.0.2.2:$(ECHO_PORT)).
+ECHO_PORT ?= 5555
+WITH_ECHO = python3 -I tools/udp-echo.py $(ECHO_PORT) & echo_server=$$!;
+
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
-	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) \
-	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
+	$(WITH_ECHO) tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) \
+	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO); status=$$?; kill $$echo_server; exit $$status
 	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
-	tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) --disk=$(DISK_IMG) $(TEST_ISO)
+	$(WITH_ECHO) tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) \
+	    --disk=$(DISK_IMG) $(TEST_ISO); status=$$?; kill $$echo_server; exit $$status
 
 host-test:
 	dotnet test tests/HostTests --nologo -v q

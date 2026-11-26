@@ -53,6 +53,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.run_bcl", &RunsBcl);
             run.Run("ee.run_from_disk", &RunsAppFromDisk);
             run.Run("ee.run_primes", &RunsPrimes);
+            run.Run("ee.run_net_udp", &RunsNet);
         }
 
         private static void RamdiskHasSmoke()
@@ -249,6 +250,14 @@ namespace OsNet.Kernel.Testing
 
         /// <summary>primes.dll counts primes sequentially and with Parallel.For; it returns 0 when both agree.</summary>
         private static void RunsPrimes() => Assert.Equal(0, (ulong)ExecutionEngine.Run("primes"), "primes.dll exit code");
+
+        /// <summary>net.dll: UDP round trips through System.Net.Sockets to the host's echo server (make test starts it).</summary>
+        private static void RunsNet()
+        {
+            for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
+                Threading.Scheduler.Sleep(10);
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("net"), "net.dll exit code");
+        }
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

@@ -15,7 +15,7 @@ namespace OsNet.Kernel.Platform
     /// file systems that support them (FAT on <c>/disk</c>); elsewhere they fail with EROFS. Errors are returned as -1
     /// with the PAL code in errno.
     /// </summary>
-    internal static unsafe class SystemNativeFiles
+    internal static unsafe partial class SystemNativeFiles
     {
         // Interop.Sys.OpenFlags
         private const int AccessModeMask = 0x0003;
@@ -145,11 +145,16 @@ namespace OsNet.Kernel.Platform
             }
         }
 
+        /// <summary>Closes a file or a socket (they share descriptor numbers).</summary>
         [RuntimeExport("SystemNative_Close")]
         private static int Close(nint fd)
         {
             lock (s_lock)
-                return s_files.Remove(fd) ? 0 : Fail(Errno.EBADF);
+            {
+                if (s_files.Remove(fd))
+                    return 0;
+            }
+            return CloseSocket(fd) ? 0 : Fail(Errno.EBADF);
         }
 
         [RuntimeExport("SystemNative_FStat")]

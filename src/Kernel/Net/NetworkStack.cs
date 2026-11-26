@@ -381,7 +381,7 @@ namespace OsNet.Kernel.Net
             if (protocol == ProtocolIcmp && payload.Length >= 8)
                 HandleIcmp(source, payload);
             else if (protocol == ProtocolUdp && payload.Length >= UdpHeader)
-                HandleUdp(payload);
+                HandleUdp(source, payload);
         }
 
         private static void HandleIcmp(uint source, ReadOnlySpan<byte> icmp)
@@ -405,15 +405,129 @@ namespace OsNet.Kernel.Net
             }
         }
 
-        private static void HandleUdp(ReadOnlySpan<byte> datagram)
+        private static void HandleUdp(uint source, ReadOnlySpan<byte> datagram)
         {
+            ushort sourcePort = BinaryPrimitives.ReadUInt16BigEndian(datagram);
             ushort destinationPort = BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(2));
             int length = Math.Min(BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(4)), datagram.Length);
-            if (destinationPort == DhcpClientPort && length > UdpHeader)
+            if (length < UdpHeader)
+                return;
+            byte[] payload = datagram.Slice(UdpHeader, length - UdpHeader).ToArray();
+            if (destinationPort == DhcpClientPort)
             {
                 lock (s_lock)
-                    s_dhcpReply = datagram.Slice(UdpHeader, length - UdpHeader).ToArray();
+                    s_dhcpReply = payload;
+                return;
             }
+            UdpEndpoint endpoint;
+            lock (s_lock)
+                s_udpEndpoints.TryGetValue(destinationPort, out endpoint);
+            endpoint?.Deliver(source, sourcePort, payload);
+        }
+
+        // ---- UDP endpoints (sockets) ----
+
+        private const ushort FirstEphemeralPort = 49152;
+        private static readonly Dictionary<ushort, UdpEndpoint> s_udpEndpoints = new Dictionary<ushort, UdpEndpoint>();
+        private static ushort s_nextEphemeralPort = FirstEphemeralPort;
+
+        /// <summary>A bound UDP port: received datagrams queue here until read.</summary>
+        public sealed class UdpEndpoint
+        {
+            private const int MaxQueued = 64;
+            private readonly Queue<(uint Address, ushort Port, byte[] Data)> _received = new Queue<(uint, ushort, byte[])>();
+
+            public UdpEndpoint(ushort port) => Port = port;
+
+            public ushort Port { get; }
+
+            /// <summary>Counts arrivals, so edge-triggered readiness (socket event ports) can tell new data from old.</summary>
+            public int Arrivals { get; private set; }
+
+            public void Deliver(uint address, ushort port, byte[] data)
+            {
+                lock (_received)
+                {
+                    if (_received.Count == MaxQueued)
+                        return;                 // dropped, as UDP may
+                    _received.Enqueue((address, port, data));
+                    Arrivals++;
+                }
+            }
+
+            /// <summary>Bytes in the next datagram, or 0 if none is queued.</summary>
+            public int NextLength
+            {
+                get
+                {
+                    lock (_received)
+                        return _received.Count == 0 ? 0 : _received.Peek().Data.Length;
+                }
+            }
+
+            /// <summary>Takes the next datagram, waiting up to <paramref name="timeoutMilliseconds"/> (negative: forever; 0: not at all).</summary>
+            public bool TryReceive(int timeoutMilliseconds, out uint address, out ushort port, out byte[] data)
+            {
+                ulong deadline = timeoutMilliseconds < 0 ? ulong.MaxValue : Tsc.NanosecondsSinceBoot + (ulong)timeoutMilliseconds * 1_000_000;
+                while (true)
+                {
+                    lock (_received)
+                    {
+                        if (_received.Count != 0)
+                        {
+                            (address, port, data) = _received.Dequeue();
+                            return true;
+                        }
+                    }
+                    if (Tsc.NanosecondsSinceBoot >= deadline)
+                    {
+                        (address, port, data) = (0, 0, null);
+                        return false;
+                    }
+                    Poll();                     // do not wait for the receive thread's next round
+                    Scheduler.Sleep(1);
+                }
+            }
+        }
+
+        /// <summary>Binds a UDP port (0: a free ephemeral one). Null if the port is taken.</summary>
+        public static UdpEndpoint BindUdp(ushort port)
+        {
+            lock (s_lock)
+            {
+                if (port == 0)
+                {
+                    for (int tries = 0; tries < 16384 && s_udpEndpoints.ContainsKey(s_nextEphemeralPort); tries++)
+                        s_nextEphemeralPort = s_nextEphemeralPort == ushort.MaxValue ? FirstEphemeralPort : (ushort)(s_nextEphemeralPort + 1);
+                    port = s_nextEphemeralPort++;
+                    if (s_nextEphemeralPort == 0)
+                        s_nextEphemeralPort = FirstEphemeralPort;
+                }
+                if (s_udpEndpoints.ContainsKey(port))
+                    return null;
+                var endpoint = new UdpEndpoint(port);
+                s_udpEndpoints.Add(port, endpoint);
+                return endpoint;
+            }
+        }
+
+        public static void UnbindUdp(UdpEndpoint endpoint)
+        {
+            lock (s_lock)
+                s_udpEndpoints.Remove(endpoint.Port);
+        }
+
+        /// <summary>Sends one UDP datagram from our address; false if the next hop does not answer ARP.</summary>
+        public static bool SendUdpTo(uint destination, ushort sourcePort, ushort destinationPort, ReadOnlySpan<byte> payload)
+        {
+            if (!IsAvailable || Address == 0)
+                return false;
+            var datagram = new byte[UdpHeader + payload.Length];
+            BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(0), sourcePort);
+            BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(2), destinationPort);
+            BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(4), (ushort)datagram.Length);
+            payload.CopyTo(datagram.AsSpan(UdpHeader));
+            return SendIPv4(destination, ProtocolUdp, datagram);
         }
 
         /// <summary>The Internet checksum (RFC 1071) of <paramref name="data"/>.</summary>
