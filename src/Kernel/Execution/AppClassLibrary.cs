@@ -27,6 +27,7 @@ namespace OsNet.Kernel.Execution
             ClasslibFunctions.AppDomain.ForCode = &ForCode;
             ClasslibFunctions.AppDomain.ExceptionInKernelFrame = &ReportEscape;
             Diagnostics.ThreadDump.DescribeCode = &JitFrames.Describe;
+            Diagnostics.Profiler.DescribeCode = &JitFrames.Describe;
         }
 
         private static void* s_lastReported;

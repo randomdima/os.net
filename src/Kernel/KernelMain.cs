@@ -70,6 +70,8 @@ namespace OsNet.Kernel
             RealTimeClock.Initialize();
             LocalApic.Initialize();
             Timer.Start();
+            if (CommandLine.HasFlag("profile"))
+                Diagnostics.Profiler.Start();
             Platform.Acpi.AcpiTables.Initialize(s_boot);
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();

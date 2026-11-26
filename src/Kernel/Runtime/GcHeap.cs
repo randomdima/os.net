@@ -42,8 +42,16 @@ namespace OsNet.Kernel.Runtime
         private static ulong* s_startBits;
         private static ulong s_objectCount;
 
-        /// <summary>First free block (block address, not object reference), linked through header words in address order.</summary>
-        private static ulong s_freeList;
+        /// <summary>Free blocks smaller than this are kept in exact-size lists; larger ones in one list.</summary>
+        private const ulong SmallBlockLimit = 512;
+        private const int SizeClassCount = (int)(SmallBlockLimit / ObjectAlignment);
+
+        /// <summary>
+        /// Free blocks (block addresses, not object references) linked through their header words: one list per
+        /// small size (index size / ObjectAlignment) for O(1) reuse, and one list of large blocks to split from.
+        /// </summary>
+        private static ulong* s_sizeClasses;
+        private static ulong s_largeBlocks;
         private static ulong s_allocatedSinceCollection;
         private static ulong s_collectionBudget;
         private static bool s_collecting;
@@ -74,6 +82,7 @@ namespace OsNet.Kernel.Runtime
             s_committedEnd = s_start;
             s_startBits = (ulong*)KernelAddressSpace.ReserveRange(ReservedBytes / ObjectAlignment / 8);
             s_collectionBudget = MinCollectionBudget;
+            s_sizeClasses = (ulong*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());   // SizeClassCount words
 
             // Shaped like a byte[] type: component size 1, base size = header + MethodTable* + length + padding.
             ulong page = PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
@@ -135,20 +144,22 @@ namespace OsNet.Kernel.Runtime
 
         // ---- free list (rebuilt by the collector's sweep) ----
 
-        public static void ResetFreeList() => s_freeList = 0;
+        public static void ResetFreeList()
+        {
+            for (int i = 0; i < SizeClassCount; i++)
+                s_sizeClasses[i] = 0;
+            s_largeBlocks = 0;
+        }
 
-        /// <summary>Formats <c>[block, block + size)</c> as a free block and appends it to the free list.</summary>
-        public static void AddFreeBlock(ulong block, ulong size, ref ulong tail)
+        /// <summary>Formats <c>[block, block + size)</c> as a free block and puts it on its list.</summary>
+        public static void AddFreeBlock(ulong block, ulong size)
         {
             void* obj = (void*)(block + ObjectHeaderSize);
             *(MethodTable**)obj = s_freeType;
             *(uint*)((byte*)obj + sizeof(nint)) = (uint)(size - MinBlockBytes);
-            *(ulong*)block = 0;
-            if (tail == 0)
-                s_freeList = block;
-            else
-                *(ulong*)tail = block;
-            tail = block;
+            ref ulong head = ref size < SmallBlockLimit ? ref s_sizeClasses[size / ObjectAlignment] : ref s_largeBlocks;
+            *(ulong*)block = head;
+            head = block;
         }
 
         /// <summary>Gives back the tail of the heap: everything from <paramref name="block"/> to the bump pointer is free.</summary>
@@ -233,34 +244,37 @@ namespace OsNet.Kernel.Runtime
             return obj;
         }
 
-        /// <summary>First fit; splits when the remainder can still form a block. Returns a zeroed block, or 0.</summary>
+        /// <summary>
+        /// A zeroed free block of exactly <paramref name="size"/> bytes, or 0: the head of its size class, else a
+        /// piece of a large block (first fit; the remainder goes back on its list).
+        /// </summary>
         private static ulong TakeFromFreeList(ulong size)
         {
+            ulong block;
+            if (size < SmallBlockLimit && (block = s_sizeClasses[size / ObjectAlignment]) != 0)
+            {
+                s_sizeClasses[size / ObjectAlignment] = *(ulong*)block;
+                MemoryOps.Zero((byte*)block, (nuint)size);
+                return block;
+            }
+
             ulong previous = 0;
-            for (ulong block = s_freeList; block != 0; previous = block, block = *(ulong*)block)
+            for (block = s_largeBlocks; block != 0; previous = block, block = *(ulong*)block)
             {
                 ulong blockSize = BlockSize((void*)(block + ObjectHeaderSize));
                 if (blockSize != size && blockSize < size + MinBlockBytes)
                     continue;
-
                 ulong next = *(ulong*)block;
-                if (blockSize != size)
-                {
-                    // The tail stays free, in this block's place on the list.
-                    ulong rest = block + size;
-                    ulong restSize = blockSize - size;
-                    void* restObj = (void*)(rest + ObjectHeaderSize);
-                    *(MethodTable**)restObj = s_freeType;
-                    *(uint*)((byte*)restObj + sizeof(nint)) = (uint)(restSize - MinBlockBytes);
-                    *(ulong*)rest = next;
-                    SetBlockStart(rest);
-                    next = rest;
-                }
                 if (previous == 0)
-                    s_freeList = next;
+                    s_largeBlocks = next;
                 else
                     *(ulong*)previous = next;
-
+                if (blockSize != size)
+                {
+                    ulong rest = block + size;
+                    SetBlockStart(rest);
+                    AddFreeBlock(rest, blockSize - size);
+                }
                 MemoryOps.Zero((byte*)block, (nuint)size);
                 return block;
             }

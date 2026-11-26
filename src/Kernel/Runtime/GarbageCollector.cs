@@ -247,7 +247,6 @@ namespace OsNet.Kernel.Runtime
         private static void Sweep()
         {
             GcHeap.ResetFreeList();
-            ulong tail = 0;
             ulong freeStart = 0;
             ulong freedBytes = 0;
             ulong liveBytes = 0;
@@ -269,7 +268,7 @@ namespace OsNet.Kernel.Runtime
                     liveObjects++;
                     if (freeStart != 0)
                     {
-                        GcHeap.AddFreeBlock(freeStart, block - freeStart, ref tail);
+                        GcHeap.AddFreeBlock(freeStart, block - freeStart);
                         freeStart = 0;
                     }
                 }

@@ -39,7 +39,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Async socket calls: `ConnectAsync`/`WriteAsync`/`ReadAsync` through SocketAsyncEngine on the event ports (System.Net.Sockets is runtime-async in .NET 11; see Tasks below).
 - [x] TCP servers: passive open with a backlog, `SystemNative_Listen/Accept`, listener readiness for `AcceptAsync`, and local delivery for our own address and 127/8. `apps/Net` serves itself over loopback; `apps/Httpd` is a small HTTP server on port 8080 that the system test queries from the host through a QEMU port forward (`make run` forwards host port 8080, or `$OSNET_HTTP_PORT`: `run httpd`, then `curl localhost:8080/`).
 - [x] DNS (`Net/Dns.cs`): a stub resolver for A records (CNAMEs followed, answers cached for their TTL) against the DHCP-supplied server, behind `SystemNative_GetHostEntryForName`, so `Dns.GetHostEntry` and connecting by name work. The tests use a fixed zone served next to the echo server; the shell has `host NAME`.
-- [x] `HttpClient` (SocketsHttpHandler, HTTP/1.1): `apps/Net` GETs and POSTs against a test web server next to the echo server, by name. This needed `read`/`write` on socket descriptors (System.Net.Sockets uses them for flag-less stream I/O) and Linux's zero-byte-read semantics. The first request JIT-compiles the HTTP stack: about 90 s under TCG.
+- [x] `HttpClient` (SocketsHttpHandler, HTTP/1.1): `apps/Net` GETs and POSTs against a test web server next to the echo server, by name. This needed `read`/`write` on socket descriptors (System.Net.Sockets uses them for flag-less stream I/O) and Linux's zero-byte-read semantics. The first request JIT-compiles the HTTP stack: about 3.5 s under TCG.
 - [ ] Interrupt-driven receive; TLS (needs a managed or ported crypto provider: System.Security.Cryptography's Unix PAL is OpenSSL).
 
 **M6 — SMP: threads run on every CPU.**
@@ -153,6 +153,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 | `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel logic |
 | `make system-test` / `make system-test-uefi` | Boots the normal image and drives the kernel shell over serial (`tools/system-test.py`) |
 | `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI |
+| `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
 | `make run CMDLINE=crash` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `make debug` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
 

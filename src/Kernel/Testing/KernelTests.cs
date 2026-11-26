@@ -38,6 +38,7 @@ namespace OsNet.Kernel.Testing
             DeviceTests.Register(ref run);
             ExecutionTests.Register(ref run);
 
+            Diagnostics.Profiler.Report();
             run.WriteSummary();
             return run.Failed == 0;
         }

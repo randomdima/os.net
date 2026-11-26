@@ -82,7 +82,7 @@ catch (SocketException e)
 }
 
 // HttpClient (SocketsHttpHandler, HTTP/1.1) against the host's test web server, by name. The timeout covers
-// JIT-compiling the HTTP stack on first use, which takes tens of seconds under TCG.
+// JIT-compiling the HTTP stack on first use, which takes seconds under TCG.
 using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
 {
     var watch = System.Diagnostics.Stopwatch.StartNew();

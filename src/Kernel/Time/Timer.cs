@@ -26,6 +26,7 @@ namespace OsNet.Kernel.Time
 
         private static void OnTick(InterruptFrame* frame)
         {
+            Diagnostics.Profiler.Sample(frame);
             if (PerCpu.This->Index == 0)
                 s_ticks++;
             LocalApic.EndOfInterrupt();             // before a possible switch: the next tick must not wait for this thread
