@@ -41,6 +41,9 @@ namespace OsNet.Kernel.Boot
         public Request Framebuffer;
         public Request Rsdp;
         public Request Modules;
+        public Request Mp;
+        /// <summary>The MP request's own field after the common header: 0 asks for xAPIC mode.</summary>
+        public ulong MpFlags;
 
         public bool BaseRevisionSupported => BaseRevision == 0;
     }
@@ -176,5 +179,26 @@ namespace OsNet.Kernel.Boot
         public byte* Path;
         /// <summary><c>module_string</c> from the configuration.</summary>
         public byte* String;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct MpResponse
+    {
+        public ulong Revision;
+        public uint Flags;
+        public uint BspLapicId;
+        public ulong CpuCount;
+        public MpInfo** Cpus;
+    }
+
+    /// <summary>One CPU. Writing <see cref="GotoAddress"/> starts a parked AP there (rdi = this structure).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct MpInfo
+    {
+        public uint ProcessorId;
+        public uint LapicId;
+        public ulong Reserved;
+        public ulong GotoAddress;
+        public ulong ExtraArgument;
     }
 }

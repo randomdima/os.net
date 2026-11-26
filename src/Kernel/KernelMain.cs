@@ -72,6 +72,7 @@ namespace OsNet.Kernel
             Platform.Acpi.AcpiTables.Initialize(s_boot);
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();
+            Smp.StartApplicationProcessors(s_boot);
             Drivers.Pci.PciBus.Initialize();
             Drivers.Storage.VirtioBlock.Probe();
             FileSystems.Vfs.Initialize();
@@ -133,6 +134,11 @@ namespace OsNet.Kernel
             Log.Write(" extended-state=");
             Log.WriteDecimal(ExtendedState.SaveAreaBytes);
             Log.WriteLine(" B");
+            Log.Write("  cpus: ");
+            Log.WriteDecimal((ulong)Smp.OnlineCount);
+            Log.Write(" of ");
+            Log.WriteDecimal((ulong)Smp.CpuCount);
+            Log.WriteLine(" online (application processors parked)");
 
             for (int i = 0; i < BootModules.Count; i++)
             {

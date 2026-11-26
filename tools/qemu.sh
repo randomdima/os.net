@@ -31,7 +31,7 @@ done
 
 # x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it.
 args=(
-    -machine q35 -cpu max -m 256M -smp 1
+    -machine q35 -cpu max -m 256M -smp 4
     -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04

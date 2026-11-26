@@ -45,6 +45,9 @@ osnet_boot_request_block:
     /* modules (the ramdisk: module_path entries in limine.conf) */
     .quad LIMINE_COMMON_MAGIC, 0x3e7e279702be32af, 0xca1c4f3bd1280cee
     .quad 0, 0
+    /* multiprocessor (application processors start parked; flags = 0: xAPIC mode) */
+    .quad LIMINE_COMMON_MAGIC, 0x95a67b819a1b857e, 0xa0b61b723b6a73e0
+    .quad 0, 0, 0
 
 limine_requests_end_marker:
     .quad 0xadc0e0531bb10d03, 0x9572709f31764c62
@@ -304,6 +307,20 @@ osnet_halt_forever:
     cli
 1:  hlt
     jmp 1b
+
+/* Application processor entry (Limine's goto_address; rdi = limine_mp_info*). extra_argument (+24) points to
+   OsNet.Kernel.Arch.X64.Smp.ApStart: { kernel CR3, stack top, entry function }. Leaves the bootloader's page
+   tables and stack at once, then calls the entry with the ApStart pointer. */
+    .global osnet_ap_entry
+osnet_ap_entry:
+    mov rsi, [rdi + 24]
+    mov rax, [rsi]
+    mov cr3, rax
+    mov rsp, [rsi + 8]
+    xor ebp, ebp
+    mov rdi, rsi
+    call [rsi + 16]
+    jmp osnet_halt_forever
 
 /* Waits for the next interrupt with interrupts enabled; sti's one-instruction shadow closes the wake-up race. */
     .global osnet_enable_interrupts_and_halt

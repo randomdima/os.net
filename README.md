@@ -30,7 +30,11 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. GC handles have their kinds: weak handles clear when the target dies, dependent handles are ephemerons, and freed slots are reused. App objects are finalized with NativeAOT's protocol: the collector queues unreachable finalizable objects (resurrecting what they reference), and the app CoreLib's finalizer loop runs them on its own thread. The kernel world runs no finalizers.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
-**M7 — storage: in progress.**
+**M6 — SMP: started.**
+- [x] Application processors start through Limine's MP request and move onto the kernel's page tables, their own stack, GDT, TSS and IST stacks, the shared IDT and their local APIC. They then park with interrupts off. QEMU runs with `-smp 4`, and `smp.application_processors_online` checks that every CPU reports in.
+- [ ] Running threads on them: per-CPU scheduler state, spinlocks where interrupt masking serves as the lock today, IPIs, TLB shootdown, and stopping every CPU for collections.
+
+**M7 — storage: done (polling, no MSI-X yet).**
 - [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the shell lists the devices.
 - [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues polled for completion) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 64 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
 - [x] FAT16/FAT32 (`FileSystems/FatVolume*.cs`): BPB, cluster chains, long file names, NT lower-case short names. Writing: files and directories are created (long names with unique `~N` aliases), written, truncated, extended and deleted; clusters are allocated in every FAT copy; directories grow. Changes are written through immediately. `make test` runs on a copy of the data disk and checks it with `fsck.fat` afterwards.

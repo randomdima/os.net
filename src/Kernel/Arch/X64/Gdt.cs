@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace OsNet.Kernel.Arch.X64
 {
-    /// <summary>Kernel GDT and TSS for the bootstrap CPU; replaces the bootloader's GDT.</summary>
+    /// <summary>Kernel GDT and TSS: the bootstrap CPU's in static data (replacing the bootloader's), others' in memory the BSP prepares (<see cref="Smp"/>).</summary>
     /// <remarks>
     /// IST stacks serve only #DF, NMI and #MC (see Interrupts.IstFor); other vectors use the interrupted
     /// thread's stack. IstGeneral is kept for vectors that may need it later.
@@ -45,6 +45,9 @@ namespace OsNet.Kernel.Arch.X64
         private static IstStacks s_istStacks;
 #pragma warning restore CS0169
 
+        /// <summary>Bytes of one CPU's GDT, TSS and IST stacks, as <see cref="Load"/> lays them out.</summary>
+        public static int PerCpuBytes => EntryCount * sizeof(ulong) + sizeof(TaskStateSegment) + 3 * SmallIstBytes + GeneralIstBytes + 16;
+
         public static void Initialize()
         {
             fixed (TaskStateSegment* tss = &s_tss)
@@ -53,31 +56,45 @@ namespace OsNet.Kernel.Arch.X64
             fixed (byte* machineCheck = s_istStacks.MachineCheck)
             fixed (byte* general = s_istStacks.General)
             fixed (ulong* entries = s_table.Entries)
-            {
-                tss->SetIst(IstDoubleFault, StackTop(doubleFault, SmallIstBytes));
-                tss->SetIst(IstNmi, StackTop(nmi, SmallIstBytes));
-                tss->SetIst(IstMachineCheck, StackTop(machineCheck, SmallIstBytes));
-                tss->SetIst(IstGeneral, StackTop(general, GeneralIstBytes));
-                tss->IoMapBase = (ushort)sizeof(TaskStateSegment);
+                Load(entries, tss, doubleFault, nmi, machineCheck, general);
+        }
 
-                entries[0] = 0;
-                entries[KernelCode / 8] = KernelCodeDescriptor;
-                entries[KernelData / 8] = KernelDataDescriptor;
+        /// <summary>Loads a GDT and TSS on the calling CPU from <see cref="PerCpuBytes"/> zeroed bytes at <paramref name="block"/>.</summary>
+        /// <remarks>Runs on application processors before they have a thread: no allocation, no thread-local state.</remarks>
+        public static void LoadPerCpu(byte* block)
+        {
+            block = (byte*)(((ulong)block + 15) & ~15UL);
+            var entries = (ulong*)block;
+            var tss = (TaskStateSegment*)(block + EntryCount * sizeof(ulong));
+            byte* stacks = (byte*)tss + sizeof(TaskStateSegment);
+            Load(entries, tss, stacks, stacks + SmallIstBytes, stacks + 2 * SmallIstBytes, stacks + 3 * SmallIstBytes);
+        }
 
-                ulong tssBase = (ulong)tss;
-                ulong tssLimit = (ulong)sizeof(TaskStateSegment) - 1;
-                entries[Tss / 8] = (tssLimit & 0xFFFF)
-                    | ((tssBase & 0xFF_FFFF) << 16)
-                    | (TssAvailable64 << 40)
-                    | (((tssLimit >> 16) & 0xF) << 48)
-                    | (((tssBase >> 24) & 0xFF) << 56);
-                entries[Tss / 8 + 1] = tssBase >> 32;
+        private static void Load(ulong* entries, TaskStateSegment* tss, byte* doubleFault, byte* nmi, byte* machineCheck, byte* general)
+        {
+            tss->SetIst(IstDoubleFault, StackTop(doubleFault, SmallIstBytes));
+            tss->SetIst(IstNmi, StackTop(nmi, SmallIstBytes));
+            tss->SetIst(IstMachineCheck, StackTop(machineCheck, SmallIstBytes));
+            tss->SetIst(IstGeneral, StackTop(general, GeneralIstBytes));
+            tss->IoMapBase = (ushort)sizeof(TaskStateSegment);
 
-                DescriptorTablePointer gdtr;
-                gdtr.Limit = (ushort)(EntryCount * sizeof(ulong) - 1);
-                gdtr.Base = (ulong)entries;
-                Cpu.LoadGdt(&gdtr, KernelCode, KernelData, Tss);
-            }
+            entries[0] = 0;
+            entries[KernelCode / 8] = KernelCodeDescriptor;
+            entries[KernelData / 8] = KernelDataDescriptor;
+
+            ulong tssBase = (ulong)tss;
+            ulong tssLimit = (ulong)sizeof(TaskStateSegment) - 1;
+            entries[Tss / 8] = (tssLimit & 0xFFFF)
+                | ((tssBase & 0xFF_FFFF) << 16)
+                | (TssAvailable64 << 40)
+                | (((tssLimit >> 16) & 0xF) << 48)
+                | (((tssBase >> 24) & 0xFF) << 56);
+            entries[Tss / 8 + 1] = tssBase >> 32;
+
+            DescriptorTablePointer gdtr;
+            gdtr.Limit = (ushort)(EntryCount * sizeof(ulong) - 1);
+            gdtr.Base = (ulong)entries;
+            Cpu.LoadGdt(&gdtr, KernelCode, KernelData, Tss);
         }
 
         private static ulong StackTop(byte* stack, int size) => ((ulong)stack + (ulong)size) & ~15UL;

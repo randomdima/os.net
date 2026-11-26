@@ -56,6 +56,15 @@ namespace OsNet.Kernel.Arch.X64
                     idt[vector * 2 + 1] = handler >> 32;
                 }
 
+                LoadOnThisCpu();
+            }
+        }
+
+        /// <summary>Loads the shared IDT on the calling CPU (application processors; allocation-free).</summary>
+        public static void LoadOnThisCpu()
+        {
+            fixed (ulong* idt = s_idt.Raw)
+            {
                 DescriptorTablePointer idtr;
                 idtr.Limit = (ushort)(VectorCount * 16 - 1);
                 idtr.Base = (ulong)idt;

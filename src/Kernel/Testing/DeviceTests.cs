@@ -10,10 +10,18 @@ namespace OsNet.Kernel.Testing
     {
         public static void Register(ref TestRun run)
         {
+            run.Run("smp.application_processors_online", &ApplicationProcessorsOnline);
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
             run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
             run.Run("fat.reads_files", &FatReadsFiles);
             run.Run("fat.writes_files", &FatWritesFiles);
+        }
+
+        /// <summary>Every CPU QEMU was given (tools/qemu.sh: -smp 4) started and reported in.</summary>
+        private static void ApplicationProcessorsOnline()
+        {
+            Assert.Equal(4, (ulong)Arch.X64.Smp.CpuCount, "CPUs reported by the firmware");
+            Assert.Equal((ulong)Arch.X64.Smp.CpuCount, (ulong)Arch.X64.Smp.OnlineCount, "CPUs online");
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>

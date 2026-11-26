@@ -55,7 +55,7 @@ def main():
         return 2
     timeout = float(options.get("timeout", "120"))
 
-    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-cdrom", args[0], "-boot", "order=d",
+    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-smp", "4", "-cdrom", args[0], "-boot", "order=d",
                "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]

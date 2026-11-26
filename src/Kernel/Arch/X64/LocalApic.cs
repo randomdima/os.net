@@ -44,6 +44,19 @@ namespace OsNet.Kernel.Arch.X64
             Write(RegisterSpurious, SpuriousSoftwareEnable | Interrupts.SpuriousVector);
         }
 
+        /// <summary>
+        /// Enables the calling CPU's local APIC (application processors): every CPU's APIC is at the same physical
+        /// address, already mapped by <see cref="Initialize"/>. Allocation-free.
+        /// </summary>
+        public static void EnableOnThisCpu()
+        {
+            ulong apicBase = Cpu.ReadMsr(Msr.ApicBase);
+            if ((apicBase & ApicBaseEnable) == 0)
+                Cpu.WriteMsr(Msr.ApicBase, apicBase | ApicBaseEnable);
+            Write(RegisterTaskPriority, 0);
+            Write(RegisterSpurious, SpuriousSoftwareEnable | Interrupts.SpuriousVector);
+        }
+
         /// <summary>Starts the timer firing <paramref name="vector"/> at <paramref name="hz"/>, calibrated against the TSC.</summary>
         public static void StartPeriodicTimer(byte vector, ulong hz)
         {
