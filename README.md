@@ -78,6 +78,12 @@ Today the services are still compiled into the boot image as static classes. Pha
 - [x] Rename: `File.Move` and `Directory.Move` (POSIX rename within FAT, replacing a target file; `EXDEV` across file systems). Stat reports a distinct device and inode per file.
 - [ ] Timestamps set by apps; a block cache.
 
+**ASP.NET Core and the Generic Host (OS-Plan P1): done.** The ASP.NET Core shared framework from the SDK (which carries `Microsoft.Extensions.Hosting` and the DI container) and two apps are on the data disk; their reflection metadata is in the image.
+- `run web` (`apps/Web`): Kestrel and a minimal API built with `WebApplication.CreateEmptyBuilder`, listening on port 8080. The system test fetches `/` (text), `/json` (`System.Text.Json` over an anonymous type) and `/quit` (a handler that takes `IHostApplicationLifetime` from DI) through the port forward. Routing compiles its request delegates as expression trees, which run on the LINQ interpreter.
+- `run generichost` (`apps/GenericHost`): `Host.CreateEmptyApplicationBuilder` with in-memory configuration bound to options, simple console logging, a singleton and a `BackgroundService`, which greets three times and stops the host; start, stop and disposal run cleanly.
+- What it took, beyond the engine work below: `SystemNative_GetProcessPath` (`/system/osnet`, so `AppContext.BaseDirectory` is `/system/`), the `PosixSignalRegistration` exports, `MSG_PEEK` on stream sockets (the BCL turns every zero-byte read into a one-byte peek), and `System.Net.WebSockets`, `System.ComponentModel.TypeConverter`/`Annotations` and `System.Diagnostics.Process` in the image.
+- Startup under TCG (4 vCPUs, no KVM), everything JIT-compiled cold: `web` listens after 9–13 s and answers its first request about 5 s later (about 12,000 methods compiled in all); `generichost` is started after 7.5 s and done after 9 s (about 6,400 methods), or 1.9 s when `web` ran before it.
+
 **C# compiler on os.net: done.** Roslyn (`Microsoft.CodeAnalysis.CSharp` from the SDK) runs as an ordinary app. `run csc /disk/greet.cs` compiles a top-level-statements program against the framework in `/system` and writes `/disk/apps/greet.dll`; `run greet` then JIT-compiles and runs it. `ee.csc_compiles_and_runs` does both (about 55 s under TCG, almost all of it JIT-compiling Roslyn).
 - `run csi` is interactive C#: each line is compiled in the same process and run from memory (`AppLauncher.RunImage`, the engine's `OsNetApps_RunImage`); an expression's value is printed. Once Roslyn is JIT-compiled, a line takes one to two seconds under TCG.
 - `apps/Csc` and `apps/Csi` host the compiler; they and Roslyn's two assemblies ship on the data disk. Their reflection metadata is in the image, since Roslyn formats enums and finds resources by type name.
@@ -109,9 +115,9 @@ Today the services are still compiled into the boot image as static classes. Pha
   - MethodTables are built at run time in NativeAOT's dynamic-type format: vtable, interface list, dispatch map, GCDesc and generic composition. The kernel's allocator, GC, casting and interface resolver handle app objects unchanged.
   - Generic code is never shared: every exact instantiation is compiled, so there are no dictionaries or runtime lookups.
 - **Statics.**
-  - Non-GC statics live in unmanaged memory. GC statics live in pinned, rooted holder objects. Thread statics are per thread.
+  - Non-GC statics live in unmanaged memory. GC statics live in pinned, rooted holder objects. Thread statics are per thread, in a block the thread owns and frees when it exits.
   - RVA data is read in place.
-  - Lazy and precise `.cctor` semantics run through static-base helpers.
+  - Lazy and precise `.cctor` semantics as NativeAOT has them: a type with a class constructor has a construction context before its statics, which compiled code tests inline, and the static-base helpers run the constructor through the app CoreLib's `ClassConstructorRunner` (one thread runs it while others wait, cycles are broken, a failure becomes a `TypeInitializationException` that every use rethrows).
 - **Exceptions.**
   - Each JIT-compiled function and funclet gets a frame description with the JIT's CFI unwind codes, plus an LSDA in ILC's format. The kernel's dispatcher therefore handles app frames like AOT frames.
   - Typed catch, filters, finally and fault all work. Hardware faults in app code (#DE, null #PF) become app-world exceptions.
@@ -124,7 +130,6 @@ Today the services are still compiled into the boot image as static classes. Pha
 - **Threads.**
   - `System.Threading.Thread` runs on kernel scheduler threads. Thread creation, the entry point, the stack size and the exit callback bind per domain, so the app cannot replace the kernel's callbacks.
   - `[UnmanagedCallersOnly]` methods compile with reverse P/Invoke frames.
-  - Thread statics are keyed by thread id.
   - `Interlocked`, `lock`/Monitor under contention, and `Join` work.
 - **Tasks.** The thread pool, `Task.Run`, `WaitAll`, `async`/`await` and `Task.Delay` (the timer queue) work. Runtime-async methods (.NET 11's `MethodImpl.Async`, used by the framework and by apps built with `runtime-async=on`) compile through ILC's async variants, Task-returning thunks and resumption stubs; continuation types get MethodTables sized by the JIT's GC map (`Execution/ContinuationLayout.cs`). Timed futex waits and the CMOS real-time clock back them; the clock gives `DateTime.UtcNow`.
 - **Console input and the IL shell.**
@@ -134,19 +139,19 @@ Today the services are still compiled into the boot image as static classes. Pha
   - App entry points run inside `OsNet.Runtime.AppHost`. An exception the app does not handle is reported, the app exits with 255, and the kernel and the shell carry on.
   - A P/Invoke with no os.net export binds to a stub that throws `EntryPointNotFoundException` only if called.
 - **SIMD.** Hardware-intrinsic classes are recognised as ILC recognises them, including nested `X64` classes. Vectorised CoreLib text and number code runs.
-- **Diagnostics.** In test mode a watchdog dumps every thread's stack after 300 s, naming JIT-compiled frames. Each test logs its duration.
+- **Diagnostics.** In test mode a watchdog dumps every thread's stack after 300 s, naming JIT-compiled frames. Each test logs its duration. Ctrl+\ on the console (serial or keyboard) dumps every thread's stack at any time; the system test sends it when a step fails.
 - **App domain setup.** At domain creation the app CoreLib's AppContext switches are set as a runtimeconfig would set them: resource keys, invariant globalization, no EventSource.
 - **Delegates.**
   - Construction goes through NativeAOT's `Delegate.Initialize*` methods, chosen as ILC's DelegateCreationInfo chooses them. The JIT calls these as alternate constructors.
   - Delegate types carry ILC's synthetic methods (invoke thunks, the `GetThunk` override), so open static, closed instance, virtual (`ldvirtftn`) and multicast delegates all work.
-- **Generic virtual methods.** Calls go through `CORINFO_HELP_GVMLOOKUP_FOR_SLOT` with a cell naming the method. The kernel resolves the override (class, interface, explicit, variant) on the object's type and returns the exact instantiation's entry point.
+- **Generic virtual methods.** Calls go through `CORINFO_HELP_GVMLOOKUP_FOR_SLOT` with a cell naming the method. The kernel resolves the override (class, interface, explicit, variant) on the object's type and returns the exact instantiation's entry point; the cell caches the targets of the first few receiver types, and a global cache serves the rest and `ldvirtftn`.
 - **Default interface methods.** Dispatch maps carry ILC's default entries; the implementations sit in a sealed vtable (relative pointers, in the code heap). Reabstracted and diamond cases throw as in NativeAOT.
 - **Multi-dimensional arrays.** Allocation goes through CoreLib's `Array.Ctor`; `Get`/`Set`/`Address` are JIT intrinsics, with ILC's array method IL as the fallback.
 - **Reflection.**
   - The app world runs NativeAOT's own reflection stack (`System.Private.TypeLoader`, `System.Private.Reflection.Execution`), initialised at domain creation as ILC's startup code does.
-  - Its data comes in ILC's format. `tools/MetadataGen` runs upstream's `MetadataTransform` on the host over every assembly in the image (complete metadata with type and method handle maps; about 15 MiB now that it covers the disk apps, Roslyn and ASP.NET Core). The kernel serves it through the blobs of one run-time type manager, together with tables it builds from the MethodTables created so far: the type map, the invoke map (methods of every type the app holds a `System.Type` for, and of its base types, with ILC's dynamic-invoke thunks) and the fixups table they index.
-  - Working: `GetType()`, `Type.Name`/`Namespace`, `Enum.ToString`/`Parse`, `[Flags]`, `IsDefined`, generic type definitions, member listing, `PropertyInfo.GetValue`, `MethodInfo.Invoke`, `Activator.CreateInstance`.
-  - Not yet: virtual invoke through a base `MethodInfo` calls the declared implementation.
+  - Its data comes in ILC's format. `tools/MetadataGen` runs upstream's `MetadataTransform` on the host over every assembly in the image (complete metadata with type, method and field handle maps; about 15 MiB now that it covers the disk apps, Roslyn and ASP.NET Core). The kernel serves it through the blobs of one run-time type manager.
+  - ILC's mapping tables (type map, invoke map) are not built, since types keep appearing at run time. The type loader's lookups are redirected to the engine instead: a type's metadata handle and back, `Activator`'s default constructor, what `MethodInfo.Invoke` calls (the method's entry point and ILC's dynamic-invoke thunk for its signature), and `Delegate.Method`. `ldtoken` of a method or field yields ILC's handle layout, so expression trees and `GetMethodFromHandle` work.
+  - Working: `GetType()`, `Type.Name`/`Namespace`, `Enum.ToString`/`Parse`, `[Flags]`, `IsDefined`, generic type definitions, member listing, `PropertyInfo.GetValue`, `MethodInfo.Invoke` (a virtual or abstract method reaches the receiver's override through a small virtual-call stub), `Activator.CreateInstance`, `Delegate.Method`, expression trees (interpreted).
 - **Stack traces.** `Exception.ToString()` and `StackTrace` name JIT-compiled frames (`at Namespace.Type.Method(ParameterTypes)`). os.net's own `System.Private.StackTraceMetadata` (`framework/`) replaces NativeAOT's: instead of ILC's tables, it asks the engine, which records what it compiled where. There are no line numbers yet. Unhandled app exceptions are reported with their stack trace.
 - **Interface dispatch cache.** `RhpInterfaceDispatch` probes CoreLib's dispatch cache before resolving, as upstream's stub does, so polymorphic interface calls stay off the slow resolver. `RhpDispatchResolve` does the same for generic virtual methods in kernel code.
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
@@ -155,7 +160,7 @@ Today the services are still compiled into the boot image as static classes. Pha
   - on-stack replacement;
   - separate app domains (all apps share one);
   - `Console.ReadKey` and colours (a terminal mode for the console).
-  - ASP.NET Core: `apps/Web` (Kestrel, minimal API) and the shared framework are on the data disk, and the `Microsoft.Extensions` abstractions are in the image, but the app does not start yet: the first missing piece is `SystemNative_GetProcessPath` (`AppContext.BaseDirectory`).
+  - TLS for Kestrel and `HttpClient` (no crypto provider yet), and signals: `PosixSignalRegistration` registers, but nothing raises SIGINT or SIGTERM.
 
 ## Prerequisites
 

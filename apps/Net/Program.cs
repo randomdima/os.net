@@ -103,7 +103,8 @@ using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
 
 return failures;
 
-// Accepts on 127.0.0.1 (an ephemeral port) and echoes 64 KB back reversed to a client in the same app.
+// Accepts on 127.0.0.1 (an ephemeral port), waits with a zero-byte read and echoes 64 KB back reversed to a client in
+// the same app.
 static async Task<bool> LoopbackServerAsync()
 {
     var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -117,6 +118,9 @@ static async Task<bool> LoopbackServerAsync()
     {
         using TcpClient connection = await listener.AcceptTcpClientAsync();
         NetworkStream stream = connection.GetStream();
+        // Waits for data without taking any (the BCL peeks one byte), as Kestrel does.
+        if (await stream.ReadAsync(Memory<byte>.Empty) != 0)
+            throw new InvalidOperationException("a zero-byte read returned data");
         byte[] received = await ReadExactlyAsync(stream, payload.Length);
         Array.Reverse(received);
         await stream.WriteAsync(received);

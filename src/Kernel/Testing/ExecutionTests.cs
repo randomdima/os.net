@@ -30,6 +30,9 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_statics", &ObjectsStatics);
             run.Run("ee.objects_failed_type_initializer", &ObjectsFailedTypeInitializer);
             run.Run("ee.objects_interfaces", &ObjectsInterfaces);
+            run.Run("ee.objects_checked_conversions", &ObjectsCheckedConversions);
+            run.Run("ee.objects_faulting_type_initializer", &ObjectsFaultingTypeInitializer);
+            run.Run("ee.objects_member_tokens", &ObjectsMemberTokens);
             run.Run("ee.kernel_exports", &KernelExportTable);
             run.Run("ee.objects_runtime", &ObjectsRuntime);
             run.Run("ee.app_runtime_exception", &AppRuntimeException);
@@ -173,7 +176,16 @@ namespace OsNet.Kernel.Testing
         }
 
         private static void ObjectsFailedTypeInitializer() =>
-            Assert.Equal(3, (ulong)CallObjects("FailedTypeInitializer"), "a throwing class constructor fails every use, not hangs");
+            Assert.Equal(3, (ulong)CallObjects("FailedTypeInitializer"), "a throwing class constructor fails every use with TypeInitializationException, not hangs");
+
+        private static void ObjectsFaultingTypeInitializer() =>
+            Assert.Equal(1, (ulong)CallObjects("FaultingTypeInitializer"), "a null dereference in a class constructor is a catchable TypeInitializationException");
+
+        private static void ObjectsMemberTokens() =>
+            Assert.Equal(3, (ulong)CallObjects("MemberTokens"), "ldtoken of a method and a field name them (GetMethodFromHandle, GetFieldFromHandle)");
+
+        private static void ObjectsCheckedConversions() =>
+            Assert.Equal(127, (ulong)CallObjects("CheckedConversions"), "checked double conversions in and out of range; double and float remainders");
 
         private static void ObjectsStatics()
         {

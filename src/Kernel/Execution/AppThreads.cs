@@ -42,6 +42,7 @@ namespace OsNet.Kernel.Execution
             start.Entry(start.Parameter);
             if (s_exitCallback != null)
                 s_exitCallback();
+            Statics.ReleaseThreadStatics();
         }
 
         /// <summary>RhGetThreadEntryPointAddress: the app CoreLib's [UnmanagedCallersOnly] Thread.ThreadEntryPoint.</summary>

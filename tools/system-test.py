@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Boots the normal os.net image and drives the kernel shell over serial (OS-Plan.md section 9, layer 4).
 
-    system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE] [--disk=FILE]
+    system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
 
-Each step waits for the shell prompt, sends a command, and checks the reply. The run passes only if every
+Each step waits for the shell prompt, sends a command, and checks the reply. --only runs just the steps whose
+command starts with one of the given prefixes (for iterating on one step). The run passes only if every
 check holds and `poweroff` makes QEMU exit through isa-debug-exit with the success status.
 """
 import os
@@ -12,6 +13,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 PROMPT = b"os.net> "
@@ -22,8 +24,12 @@ HTTPD_GUEST_PORT = 8080
 
 
 def http_get(host_port, path):
-    with urllib.request.urlopen(f"http://127.0.0.1:{host_port}{path}", timeout=120) as response:
-        return response.read().decode()
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{host_port}{path}", timeout=120) as response:
+            return response.read().decode()
+    except urllib.error.HTTPError as e:
+        raise OSError(f"{e} after {time.monotonic() - started:.1f} s, body {e.read()[:500]!r}") from e
 
 
 def query_httpd(host_port):
@@ -40,6 +46,27 @@ def query_httpd(host_port):
             failures.append(f"GET {path}: unexpected body {body!r}")
     try:
         http_get(host_port, "/quit")
+    except OSError as e:
+        failures.append(f"GET /quit: {e}")
+    return failures
+
+
+def query_web(host_port):
+    """ASP.NET Core (apps/Web) through the port forward: the root page, JSON, then /quit stops the host."""
+    failures = []
+    for path, expected in [("/", "Hello from ASP.NET Core on os.net (request 1"), ("/json", '"os":"os.net"')]:
+        try:
+            body = http_get(host_port, path)
+        except OSError as e:
+            failures.append(f"GET {path}: {e}")
+            continue
+        print(f"system-test: GET {path} -> {body.strip()!r}")
+        if expected not in body:
+            failures.append(f"GET {path}: unexpected body {body!r}")
+    try:
+        body = http_get(host_port, "/quit")
+        if body != "stopping":
+            failures.append(f"GET /quit: unexpected body {body!r}")
     except OSError as e:
         failures.append(f"GET /quit: {e}")
     return failures
@@ -64,6 +91,9 @@ STEPS = [
     ("run threads", ["threads exited with 0"]),
     ("run tasks", ["tasks exited with 0"]),
     ("run httpd", ["GET /status", "GET /quit", "httpd exited with 3"], PROMPT, (b"listening on port", query_httpd)),
+    ("run web", ["web: stopped after 3 requests", "web exited with 0"], PROMPT, (b"web: listening on port", query_web)),
+    ("run generichost", ["generichost: started in", "Hello, os.net (3 of 3)", "Stopping after 3 greetings",
+                         "generichost: stopped", "generichost: 3 greetings", "generichost exited with 3"]),
     ("run shell", ["os.net IL shell"], IL_PROMPT),
     ("apps", ["hello", "shell", "tasks", "diskhello"], IL_PROMPT),
     ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], IL_PROMPT),
@@ -111,10 +141,15 @@ def main():
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + timeout
     transcript = bytearray()
+    # Written as it arrives, so a hung step can be inspected while the run waits.
+    log = open(options["log"], "wb") if "log" in options else None
 
-    def read_until(marker):
+    def read_until(marker, give_up_at=None):
+        """Output up to `marker`; None on timeout, exit, or (if given) `give_up_at` appearing first."""
         start = len(transcript)
         while marker not in transcript[start:]:
+            if give_up_at is not None and give_up_at in transcript[start:]:
+                return None
             remaining = deadline - time.monotonic()
             if remaining <= 0 or qemu.poll() is not None:
                 return None
@@ -124,28 +159,38 @@ def main():
                 if not chunk:
                     return None
                 transcript.extend(chunk)
+                if log:
+                    log.write(chunk)
+                    log.flush()
         return transcript[start:].decode("ascii", "replace").replace("\r", "")
 
     def send(line):
         qemu.stdin.write(line.encode() + b"\r")
         qemu.stdin.flush()
 
+    steps = STEPS
+    if "only" in options:
+        prefixes = tuple(options["only"].split(","))
+        steps = [s for s in STEPS if s[0].startswith(prefixes)]
     failures = []
     if read_until(PROMPT) is None:
         failures.append("no shell prompt after boot")
     else:
-        for step, expected, *rest in STEPS:
+        for step, expected, *rest in steps:
             prompt = rest[0] if rest else PROMPT
             action = rest[1] if len(rest) > 1 else None
             send(step)
             output = ""
             if action is not None:
                 marker, run = action
-                before = read_until(marker)
+                before = read_until(marker, give_up_at=prompt)
                 if before is None:
                     failures.append(f"{step!r}: no {marker!r}")
                     break
-                failures += [f"{step!r}: {f}" for f in run(host_port)]
+                action_failures = [f"{step!r}: {f}" for f in run(host_port)]
+                failures += action_failures
+                if action_failures:
+                    break                   # the app may never return to the prompt: dump threads now
                 output = before
             after = read_until(prompt)
             output = None if after is None else output + after
@@ -160,6 +205,14 @@ def main():
     if not failures:
         send("poweroff")
     else:
+        # Ctrl+\ makes the kernel dump every thread's stack into the log, for diagnosing a hang.
+        if qemu.poll() is None:
+            deadline = time.monotonic() + 20         # first let the app report what failed
+            read_until(b"\0never")
+            qemu.stdin.write(b"\x1c")
+            qemu.stdin.flush()
+            deadline = time.monotonic() + 10
+            read_until(b"\0never")
         qemu.kill()                         # no clean shutdown to wait for after a failed step
     try:
         status = qemu.wait(timeout=max(deadline - time.monotonic(), 1))
@@ -167,13 +220,14 @@ def main():
         qemu.kill()
         status = None
         failures.append("QEMU did not exit")
-    transcript.extend(qemu.stdout.read() or b"")
+    rest = qemu.stdout.read() or b""
+    transcript.extend(rest)
     if not failures and status != 33:
         failures.append(f"QEMU exit status {status}, expected 33 (isa-debug-exit success)")
 
-    if "log" in options:
-        with open(options["log"], "wb") as log:
-            log.write(bytes(transcript))
+    if log:
+        log.write(rest)
+        log.close()
     for failure in failures:
         print("system-test: FAIL:", failure)
     print("system-test:", "PASS" if not failures else "FAIL")

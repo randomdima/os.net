@@ -13,11 +13,6 @@ Everything else calls into C# through `osnet_*` exports (`OsNet.Kernel.Runtime.J
 
 **Fatal JIT errors.** A fatal JIT error (bad IL, an implementation limit, an internal assertion) reaches `osnet_native_fatal` through `RaiseException`, a C++ throw or `DebugBreak`. During a compilation, `NativeSupport.Fatal` throws a C# `InvalidProgramException` through the JIT's frames. That fails only the method being compiled, and the app sees the exception at the call. Outside a compilation, the error is a kernel panic.
 
-The throw skips RyuJIT's own error traps:
-- an inlinee failure fails the whole caller;
-- there is no MinOpts retry;
-- the compilation's arena leaks.
-
-See Tech-Debt E5.
+The throw skips RyuJIT's own error traps: an inlinee failure fails the whole caller, and the compilation's arena leaks. The engine therefore retries a method the JIT gave up on once with MinOpts, which inlines nothing, as CoreCLR does; only a second failure fails the method. Returning through the JIT's own error path instead remains open (Tech-Debt E5).
 
 **Concurrency.** The critical sections and static-local guards are no-ops, because the engine serialises all compilations under one lock. Concurrent compilation needs real ones (Tech-Debt E15).

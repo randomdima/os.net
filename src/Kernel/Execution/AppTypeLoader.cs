@@ -30,7 +30,17 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         public static MethodIL TryGetRedirectedIL(MethodDesc method)
         {
-            if (method.OwningType is not MetadataType owner || !owner.Namespace.StringEquals("Internal.Runtime.TypeLoader"))
+            if (method.OwningType is not MetadataType owner)
+                return null;
+            if (owner.Namespace.StringEquals("Internal.Reflection.Execution") && owner.Name.StringEquals("ExecutionEnvironmentImplementation"))
+            {
+                if (method.Name.StringEquals("TryGetMethodForOriginalLdFtnResult") && method.Signature.Length == 4)
+                    return MethodForAddressIL(method, "TryGetMethodForAddress");
+                if (method.Name.StringEquals("TryGetMethodForStartAddress") && method.Signature.Length == 3)
+                    return MethodForAddressIL(method, "TryGetMethodForStartAddress");
+                return null;
+            }
+            if (!owner.Namespace.StringEquals("Internal.Runtime.TypeLoader"))
                 return null;
             if (owner.Name.StringEquals("CanonicallyEquivalentEntryLocator") && method.Name.StringEquals("IsCanonicallyEquivalent"))
                 return ExactEquivalenceIL(method, owner);
@@ -42,20 +52,38 @@ namespace OsNet.Kernel.Execution
                     return NamedTypeForMetadataIL(method);
                 if (method.Name.StringEquals("TryGetMethodInvokeMetadata") && method.Signature.Length == 4)
                     return MethodInvokeMetadataIL(method, owner);
+                if (method.Name.StringEquals("TryGetMetadataForNamedType") && method.Signature.Length == 2)
+                    return MetadataForNamedTypeIL(method);
+                if (method.Name.StringEquals("TryGetFieldAccessMetadataFromFieldAccessMap") && method.Signature.Length == 3)
+                    return FieldAccessMetadataIL(method);
+                if (method.Name.StringEquals("GetStaticClassConstructionContext") && method.Signature.Length == 1)
+                    return ForwardArgumentsIL(method, TypeServicesMethod("StaticClassConstructionContext"));
                 return null;
             }
             if (method.Name.StringEquals("CanInstantiationsShareCode") && method.Signature.Length == 3)
                 return ExactInstantiationsIL(method);
+            if (method.Name.StringEquals("TryGetNonGcStaticFieldData") && method.Signature.Length == 1)
+                return ForwardArgumentsIL(method, TypeServicesMethod("NonGCStaticBase"));
+            if (method.Name.StringEquals("TryGetGcStaticFieldData") && method.Signature.Length == 1)
+                return ForwardArgumentsIL(method, TypeServicesMethod("GCStaticSlot"));
+            if (method.Name.StringEquals("TryGetDefaultConstructorForType") && method.Signature.Length == 1
+                && method.Signature[0] is MetadataType { Name: var parameterName } && parameterName.StringEquals("RuntimeTypeHandle"))
+                return ForwardArgumentsIL(method, TypeServicesMethod("DefaultConstructor"));
             string name = Array.Find(s_redirected, candidate => method.Name.StringEquals(candidate));
             if (name == null)
                 return null;
-            MethodDesc target = TypeServicesMethod(name);
+            return ForwardArgumentsIL(method, TypeServicesMethod(name));
+        }
+
+        /// <summary>IL for a method that passes its arguments (not <c>this</c>) to the static <paramref name="target"/> and returns its result.</summary>
+        private static MethodIL ForwardArgumentsIL(MethodDesc method, MethodDesc target)
+        {
             if (target == null || target.Signature.Length != method.Signature.Length)
                 return null;
-
             var emitter = new ILEmitter();
             ILCodeStream code = emitter.NewCodeStream();
-            for (int i = 1; i <= method.Signature.Length; i++)
+            int first = method.Signature.IsStatic ? 0 : 1;
+            for (int i = first; i < first + method.Signature.Length; i++)
                 code.EmitLdArg(i);
             code.Emit(ILOpcode.call, emitter.NewToken(target));
             code.Emit(ILOpcode.ret);
@@ -110,37 +138,251 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
-        /// <c>static bool TryGetMethodInvokeMetadata(declaringType, QMethodDefinition method, instantiation, out metadata)</c>:
-        /// first <c>TypeServices.PrepareGenericMethodInvoke(declaringType, method._handle, instantiation)</c>, which
-        /// lists a generic method instantiation in the invoke map (ILC would have listed the ones it compiled), then
-        /// the type loader's own lookup, <c>TryGetMethodInvokeMetadataFromInvokeMap(reader, declaringType, handle,
-        /// instantiation, out metadata)</c>.
+        /// <c>static bool TryGetMetadataForNamedType(RuntimeTypeHandle, out QTypeDefinition)</c> from the engine, which
+        /// knows each type's metadata handle (<see cref="AppReflection.MetadataHandleOf"/>), instead of ILC's TypeMap:
+        /// <code>
+        /// int handle = TypeServices.MetadataHandleForType(type);
+        /// definition = default;
+        /// if (handle == 0) return false;
+        /// definition._reader = ModuleList.Instance.GetMetadataReaderForModule(RuntimeAugments.GetModuleFromTypeHandle(type));
+        /// definition._handle = handle;
+        /// return true;
+        /// </code>
+        /// </summary>
+        private static MethodIL MetadataForNamedTypeIL(MethodDesc method)
+        {
+            var definition = (MetadataType)((ByRefType)method.Signature[1]).ParameterType;
+            FieldDesc readerField = definition.GetField("_reader"u8);
+            FieldDesc handleField = definition.GetField("_handle"u8);
+            var moduleList = (MetadataType)((MetadataType)method.OwningType).Module.GetType("Internal.Runtime.TypeLoader"u8, "ModuleList"u8, throwIfNotFound: false);
+            MethodDesc instance = moduleList?.GetMethod("get_Instance"u8, null);
+            MethodDesc readerForModule = moduleList?.GetMethod("GetMetadataReaderForModule"u8, null);
+            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc handleOf = TypeServicesMethod("MetadataHandleForType");
+            if (readerField == null || handleField == null || instance == null || readerForModule == null || moduleOfType == null || handleOf == null)
+                return null;
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            Internal.IL.Stubs.ILLocalVariable handle = emitter.NewLocal(method.Context.GetWellKnownType(WellKnownType.Int32));
+            ILCodeLabel found = emitter.NewCodeLabel();
+            code.EmitLdArg(1);
+            code.Emit(ILOpcode.initobj, emitter.NewToken(definition));
+            code.EmitLdArg(0);
+            code.Emit(ILOpcode.call, emitter.NewToken(handleOf));
+            code.EmitStLoc(handle);
+            code.EmitLdLoc(handle);
+            code.Emit(ILOpcode.brtrue, found);
+            code.EmitLdc(0);
+            code.Emit(ILOpcode.ret);
+            code.EmitLabel(found);
+            code.EmitLdArg(1);
+            code.Emit(ILOpcode.call, emitter.NewToken(instance));
+            code.EmitLdArg(0);
+            code.Emit(ILOpcode.call, emitter.NewToken(moduleOfType));
+            code.Emit(ILOpcode.callvirt, emitter.NewToken(readerForModule));
+            code.Emit(ILOpcode.stfld, emitter.NewToken(readerField));
+            code.EmitLdArg(1);
+            code.EmitLdLoc(handle);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(handleField));
+            code.EmitLdc(1);
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
+        }
+
+        /// <summary>
+        /// <c>bool TryGetMethodForOriginalLdFtnResult(IntPtr address, ref RuntimeTypeHandle declaringType, out
+        /// QMethodDefinition method, out RuntimeTypeHandle[] instantiation)</c> (Delegate.Method), and
+        /// <c>TryGetMethodForStartAddress</c> (the same without the instantiation; stack frames), from the engine, which
+        /// maps every entry point and code address back to its method, instead of a reverse index of ILC's InvokeMap:
+        /// <code>
+        /// method = default;
+        /// if (!TypeServices.lookup(address, ref declaringType, out int handle[, out instantiation])) return false;
+        /// method = QMethodDefinition.FromObjectAndInt(ModuleList.Instance.GetMetadataReaderForModule(
+        ///     RuntimeAugments.GetModuleFromTypeHandle(declaringType)), handle);
+        /// return true;
+        /// </code>
+        /// </summary>
+        private static MethodIL MethodForAddressIL(MethodDesc method, string lookupName)
+        {
+            var qMethod = (MetadataType)((ByRefType)method.Signature[2]).ParameterType;
+            var typeHandle = (MetadataType)((ByRefType)method.Signature[1]).ParameterType;
+            MethodDesc fromObjectAndInt = qMethod.GetMethod("FromObjectAndInt"u8, null);
+            var moduleList = (MetadataType)ExecutionEngine.Context.LoadModule("System.Private.TypeLoader", throwIfNotFound: false)
+                ?.GetType("Internal.Runtime.TypeLoader"u8, "ModuleList"u8, throwIfNotFound: false);
+            MethodDesc instance = moduleList?.GetMethod("get_Instance"u8, null);
+            MethodDesc readerForModule = moduleList?.GetMethod("GetMetadataReaderForModule"u8, null);
+            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc lookup = TypeServicesMethod(lookupName);
+            if (fromObjectAndInt == null || instance == null || readerForModule == null || moduleOfType == null || lookup == null)
+                return null;
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            Internal.IL.Stubs.ILLocalVariable handle = emitter.NewLocal(method.Context.GetWellKnownType(WellKnownType.Int32));
+            ILCodeLabel found = emitter.NewCodeLabel();
+            code.EmitLdArg(3);
+            code.Emit(ILOpcode.initobj, emitter.NewToken(qMethod));
+            code.EmitLdArg(1);
+            code.EmitLdArg(2);
+            code.EmitLdLoca(handle);
+            if (method.Signature.Length == 4)
+                code.EmitLdArg(4);
+            code.Emit(ILOpcode.call, emitter.NewToken(lookup));
+            code.Emit(ILOpcode.brtrue, found);
+            code.EmitLdc(0);
+            code.Emit(ILOpcode.ret);
+            code.EmitLabel(found);
+            code.EmitLdArg(3);
+            code.Emit(ILOpcode.call, emitter.NewToken(instance));
+            code.EmitLdArg(2);
+            code.Emit(ILOpcode.ldobj, emitter.NewToken(typeHandle));
+            code.Emit(ILOpcode.call, emitter.NewToken(moduleOfType));
+            code.Emit(ILOpcode.callvirt, emitter.NewToken(readerForModule));
+            code.EmitLdLoc(handle);
+            code.Emit(ILOpcode.call, emitter.NewToken(fromObjectAndInt));
+            code.Emit(ILOpcode.stobj, emitter.NewToken(qMethod));
+            code.EmitLdc(1);
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
+        }
+
+        /// <summary>
+        /// <c>static bool TryGetFieldAccessMetadataFromFieldAccessMap(RuntimeTypeHandle declaringType, FieldHandle field,
+        /// out FieldAccessMetadata metadata)</c> from the engine (<see cref="AppReflection.FieldAccess"/>) instead of ILC's
+        /// FieldAccessMap:
+        /// <code>
+        /// metadata = default;
+        /// if (!TypeServices.TryGetFieldAccess(declaringType, field._value, out IntPtr cookie, out int flags, out int offset))
+        ///     return false;
+        /// metadata.MappingTableModule = RuntimeAugments.GetModuleFromTypeHandle(declaringType);
+        /// metadata.Cookie = cookie; metadata.Flags = flags; metadata.Offset = offset;
+        /// return true;
+        /// </code>
+        /// </summary>
+        private static MethodIL FieldAccessMetadataIL(MethodDesc method)
+        {
+            TypeDesc fieldHandle = method.Signature[1];
+            var metadataType = (MetadataType)((ByRefType)method.Signature[2]).ParameterType;
+            FieldDesc valueField = fieldHandle.GetField("_value"u8);
+            FieldDesc moduleField = metadataType.GetField("MappingTableModule"u8);
+            FieldDesc cookieField = metadataType.GetField("Cookie"u8);
+            FieldDesc flagsField = metadataType.GetField("Flags"u8);
+            FieldDesc offsetField = metadataType.GetField("Offset"u8);
+            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc lookup = TypeServicesMethod("TryGetFieldAccess");
+            if (valueField == null || moduleField == null || cookieField == null || flagsField == null || offsetField == null
+                || moduleOfType == null || lookup == null)
+                return null;
+            TypeSystemContext context = method.Context;
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            Internal.IL.Stubs.ILLocalVariable cookie = emitter.NewLocal(context.GetWellKnownType(WellKnownType.IntPtr));
+            Internal.IL.Stubs.ILLocalVariable flags = emitter.NewLocal(context.GetWellKnownType(WellKnownType.Int32));
+            Internal.IL.Stubs.ILLocalVariable offset = emitter.NewLocal(context.GetWellKnownType(WellKnownType.Int32));
+            ILCodeLabel found = emitter.NewCodeLabel();
+            code.EmitLdArg(2);
+            code.Emit(ILOpcode.initobj, emitter.NewToken(metadataType));
+            code.EmitLdArg(0);
+            code.EmitLdArga(1);
+            code.Emit(ILOpcode.ldfld, emitter.NewToken(valueField));
+            code.EmitLdLoca(cookie);
+            code.EmitLdLoca(flags);
+            code.EmitLdLoca(offset);
+            code.Emit(ILOpcode.call, emitter.NewToken(lookup));
+            code.Emit(ILOpcode.brtrue, found);
+            code.EmitLdc(0);
+            code.Emit(ILOpcode.ret);
+            code.EmitLabel(found);
+            code.EmitLdArg(2);
+            code.EmitLdArg(0);
+            code.Emit(ILOpcode.call, emitter.NewToken(moduleOfType));
+            code.Emit(ILOpcode.stfld, emitter.NewToken(moduleField));
+            code.EmitLdArg(2);
+            code.EmitLdLoc(cookie);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(cookieField));
+            code.EmitLdArg(2);
+            code.EmitLdLoc(flags);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(flagsField));
+            code.EmitLdArg(2);
+            code.EmitLdLoc(offset);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(offsetField));
+            code.EmitLdc(1);
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
+        }
+
+        /// <summary>
+        /// <c>static bool TryGetMethodInvokeMetadata(RuntimeTypeHandle declaringType, QMethodDefinition method,
+        /// RuntimeTypeHandle[] instantiation, out MethodInvokeMetadata metadata)</c> from the engine
+        /// (<see cref="AppReflection.MethodInvoke"/>) instead of ILC's InvokeMap:
+        /// <code>
+        /// metadata = default;
+        /// if (!TypeServices.TryGetMethodInvoke(declaringType, method._handle, instantiation, out IntPtr entry, out uint thunk, out int flags))
+        ///     return false;
+        /// metadata.MappingTableModule = ModuleList.Instance.GetModuleInfoByHandle(RuntimeAugments.GetModuleFromTypeHandle(declaringType));
+        /// metadata.MethodEntryPoint = metadata.RawMethodEntryPoint = entry;
+        /// metadata.DynamicInvokeCookie = thunk;
+        /// metadata.InvokeTableFlags = flags;
+        /// return true;
+        /// </code>
         /// </summary>
         private static MethodIL MethodInvokeMetadataIL(MethodDesc method, MetadataType environment)
         {
             TypeDesc qMethod = method.Signature[1];
+            var metadataType = (MetadataType)((ByRefType)method.Signature[3]).ParameterType;
             FieldDesc handleField = qMethod.GetField("_handle"u8);
-            MethodDesc reader = qMethod.GetMethod("get_NativeFormatReader"u8, null);
-            MethodDesc handle = qMethod.GetMethod("get_NativeFormatHandle"u8, null);
-            MethodDesc lookup = environment.GetMethod("TryGetMethodInvokeMetadataFromInvokeMap"u8, null);
-            MethodDesc prepare = TypeServicesMethod("PrepareGenericMethodInvoke");
-            if (handleField == null || reader == null || handle == null || lookup == null || prepare == null)
+            FieldDesc moduleField = metadataType.GetField("MappingTableModule"u8);
+            FieldDesc entryField = metadataType.GetField("MethodEntryPoint"u8);
+            FieldDesc rawEntryField = metadataType.GetField("RawMethodEntryPoint"u8);
+            FieldDesc cookieField = metadataType.GetField("DynamicInvokeCookie"u8);
+            FieldDesc flagsField = metadataType.GetField("InvokeTableFlags"u8);
+            var moduleList = (MetadataType)environment.Module.GetType("Internal.Runtime.TypeLoader"u8, "ModuleList"u8, throwIfNotFound: false);
+            MethodDesc instance = moduleList?.GetMethod("get_Instance"u8, null);
+            MethodDesc moduleInfo = moduleList?.GetMethod("GetModuleInfoByHandle"u8, null);
+            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc lookup = TypeServicesMethod("TryGetMethodInvoke");
+            if (handleField == null || moduleField == null || entryField == null || rawEntryField == null || cookieField == null
+                || flagsField == null || instance == null || moduleInfo == null || moduleOfType == null || lookup == null)
                 return null;
+            TypeSystemContext context = method.Context;
             var emitter = new ILEmitter();
             ILCodeStream code = emitter.NewCodeStream();
+            Internal.IL.Stubs.ILLocalVariable entry = emitter.NewLocal(context.GetWellKnownType(WellKnownType.IntPtr));
+            Internal.IL.Stubs.ILLocalVariable thunk = emitter.NewLocal(context.GetWellKnownType(WellKnownType.UInt32));
+            Internal.IL.Stubs.ILLocalVariable flags = emitter.NewLocal(context.GetWellKnownType(WellKnownType.Int32));
+            ILCodeLabel found = emitter.NewCodeLabel();
+            code.EmitLdArg(3);
+            code.Emit(ILOpcode.initobj, emitter.NewToken(metadataType));
             code.EmitLdArg(0);
             code.EmitLdArga(1);
             code.Emit(ILOpcode.ldfld, emitter.NewToken(handleField));
             code.EmitLdArg(2);
-            code.Emit(ILOpcode.call, emitter.NewToken(prepare));
-            code.EmitLdArga(1);
-            code.Emit(ILOpcode.call, emitter.NewToken(reader));
-            code.EmitLdArg(0);
-            code.EmitLdArga(1);
-            code.Emit(ILOpcode.call, emitter.NewToken(handle));
-            code.EmitLdArg(2);
-            code.EmitLdArg(3);
+            code.EmitLdLoca(entry);
+            code.EmitLdLoca(thunk);
+            code.EmitLdLoca(flags);
             code.Emit(ILOpcode.call, emitter.NewToken(lookup));
+            code.Emit(ILOpcode.brtrue, found);
+            code.EmitLdc(0);
+            code.Emit(ILOpcode.ret);
+            code.EmitLabel(found);
+            code.EmitLdArg(3);
+            code.Emit(ILOpcode.call, emitter.NewToken(instance));
+            code.EmitLdArg(0);
+            code.Emit(ILOpcode.call, emitter.NewToken(moduleOfType));
+            code.Emit(ILOpcode.callvirt, emitter.NewToken(moduleInfo));
+            code.Emit(ILOpcode.stfld, emitter.NewToken(moduleField));
+            code.EmitLdArg(3);
+            code.EmitLdLoc(entry);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(entryField));
+            code.EmitLdArg(3);
+            code.EmitLdLoc(entry);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(rawEntryField));
+            code.EmitLdArg(3);
+            code.EmitLdLoc(thunk);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(cookieField));
+            code.EmitLdArg(3);
+            code.EmitLdLoc(flags);
+            code.Emit(ILOpcode.stfld, emitter.NewToken(flagsField));
+            code.EmitLdc(1);
             code.Emit(ILOpcode.ret);
             return emitter.Link(method);
         }
@@ -160,14 +402,40 @@ namespace OsNet.Kernel.Execution
             return emitter.Link(method);
         }
 
-        /// <summary>OsNetApps_AddGenericMethodInvokeEntry (<see cref="AppReflection.AddGenericMethodInvokeEntry"/>): 1 if listed.</summary>
-        public static int AddGenericMethodInvokeEntry(MethodTable* declaringType, int methodHandle, MethodTable** instantiation, int count)
-            => AppReflection.AddGenericMethodInvokeEntry(declaringType, (uint)methodHandle, instantiation, count) ? 1 : 0;
+        /// <summary>OsNetApps_MethodInvoke (<see cref="AppReflection.MethodInvoke"/>): 1 if the method can be invoked.</summary>
+        public static int MethodInvoke(MethodTable* declaringType, int methodHandle, MethodTable** instantiation, int count, void** entryPoint, uint* invokeThunk, int* flags)
+            => AppReflection.MethodInvoke(declaringType, (uint)methodHandle, instantiation, count, entryPoint, invokeThunk, flags) ? 1 : 0;
 
         private static MethodDesc TypeServicesMethod(string name)
             => (ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
                 ?.GetType("OsNet.Runtime"u8, "TypeServices"u8, throwIfNotFound: false) as MetadataType)
                 ?.GetMethod(System.Text.Encoding.UTF8.GetBytes(name), null);
+
+        /// <summary>OsNetApps_MethodForAddress (<see cref="AppReflection.MethodForAddress"/>).</summary>
+        public static int MethodForAddress(void* address, int typeDefinition, MethodTable** declaringType, int* methodHandle, MethodTable** instantiation, int capacity)
+            => AppReflection.MethodForAddress(address, typeDefinition != 0, declaringType, methodHandle, instantiation, capacity);
+
+        /// <summary>OsNetApps_FieldAccess (<see cref="AppReflection.FieldAccess"/>): 1 if reflection can access the field.</summary>
+        public static int FieldAccess(MethodTable* declaringType, int fieldHandle, void** cookie, int* flags, int* offset)
+            => AppReflection.FieldAccess(declaringType, (uint)fieldHandle, cookie, flags, offset) ? 1 : 0;
+
+        /// <summary>
+        /// OsNetApps_StaticsView: <paramref name="kind"/> 0 the class construction context (null without a class
+        /// constructor), 1 the non-GC statics base, 2 the slot holding the GC statics object.
+        /// </summary>
+        public static void* StaticsView(MethodTable* type, int kind)
+        {
+            if (RuntimeTypes.TypeOf(type) is not MetadataType metadataType)
+                return null;
+            Statics.GetReflectionView(metadataType, out void* context, out void* nonGCBase, out void* gcSlot);
+            return kind switch { 0 => context, 1 => nonGCBase, _ => gcSlot };
+        }
+
+        /// <summary>OsNetApps_MetadataForType: the reflection metadata handle of a type definition's MethodTable, or 0.</summary>
+        public static int MetadataForType(MethodTable* type) => (int)AppReflection.MetadataHandleOf(type);
+
+        /// <summary>OsNetApps_DefaultConstructor: what Activator calls to construct an instance (<see cref="AppReflection.DefaultConstructor"/>).</summary>
+        public static void* DefaultConstructor(MethodTable* type) => AppReflection.DefaultConstructor(type);
 
         /// <summary>OsNetApps_TypeForMetadata: the MethodTable for a type definition in reflection metadata, or null.</summary>
         public static MethodTable* TypeForMetadata(int handle) => AppReflection.TypeForMetadata((uint)handle);

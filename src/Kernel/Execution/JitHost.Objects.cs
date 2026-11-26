@@ -246,11 +246,29 @@ namespace OsNet.Kernel.Execution
             return null;
         }
 
-        /// <remarks>No inline "already initialized?" check: the JIT calls the static-base helper, which checks.</remarks>
-        private static byte GetIsClassInitedFlagAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, CORINFO_CONST_LOOKUP* address, int* offset) => 0;
+        /// <summary>
+        /// As ILC: the class construction context just before the non-GC statics, which the JIT tests inline (0 once
+        /// initialized; NativeAOT ABI) so the static-base helper is called only until the constructor has run.
+        /// </summary>
+        private static byte GetIsClassInitedFlagAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, CORINFO_CONST_LOOKUP* address, int* offset)
+        {
+            if (!Statics.TryGetInlineInitialization(HandleToObject(type), gcStatics: false, out void* context, out void* nonGCBase))
+                return 0;
+            address->accessType = InfoAccessType.IAT_VALUE;
+            address->addr = nonGCBase;
+            *offset = (int)((byte*)context - (byte*)nonGCBase);
+            return 1;
+        }
 
-        /// <remarks>Static bases are not exposed for direct addressing; fields are given by address (getFieldInfo).</remarks>
-        private static byte GetStaticBaseAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, byte isGC, CORINFO_CONST_LOOKUP* address) => 0;
+        /// <summary>The statics base the JIT uses once the inline initialization check passes; statics never move.</summary>
+        private static byte GetStaticBaseAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, byte isGC, CORINFO_CONST_LOOKUP* address)
+        {
+            if (!Statics.TryGetInlineInitialization(HandleToObject(type), isGC != 0, out _, out void* staticBase))
+                return 0;
+            address->accessType = InfoAccessType.IAT_VALUE;
+            address->addr = staticBase;
+            return 1;
+        }
 
         /// <summary><c>RuntimeHelpers.InitializeArray</c>: the RVA data the JIT copies into a new array.</summary>
         private static void* GetArrayInitializationData(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* handle, uint size)
@@ -332,6 +350,8 @@ namespace OsNet.Kernel.Execution
             result->lookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
             if (embedParent == 0 && token->hMethod != null)
             {
+                // The JIT handle itself: ldvirtftn passes it to CORINFO_HELP_VIRTUAL_FUNC_PTR, and ldtoken to
+                // CORINFO_HELP_METHODDESC_TO_STUBRUNTIMEMETHOD, which makes the RuntimeMethodHandle.
                 result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_METHOD;
                 result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hMethod;
                 result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)token->hMethod;
@@ -409,9 +429,24 @@ namespace OsNet.Kernel.Execution
         /// Runtime helpers: the kernel's runtime exports where ILC binds to them by name, and methods of the app
         /// domain's own CoreLib where ILC binds to managed code (JitHelper.GetEntryPoint).
         /// </summary>
+        /// <summary>Helper targets by helper id, resolved once (the CoreLib ones need a type-system lookup); compiles hold the lock.</summary>
+        private static void*[] s_helpers;
+
         private static void GetHelperFtn(IntPtr self, IntPtr* exception, CorInfoHelpFunc helper, CORINFO_CONST_LOOKUP* entryPoint, CORINFO_METHOD_STRUCT_** method)
         {
-            void* target = helper switch
+            s_helpers ??= new void*[(int)CorInfoHelpFunc.CORINFO_HELP_COUNT];
+            void* target = s_helpers[(int)helper];
+            if (target == null)
+                s_helpers[(int)helper] = target = HelperTarget(helper);
+            entryPoint->accessType = InfoAccessType.IAT_VALUE;
+            entryPoint->addr = target;
+            if (method != null)
+                *method = null;
+        }
+
+        private static void* HelperTarget(CorInfoHelpFunc helper)
+        {
+            return helper switch
             {
                 CorInfoHelpFunc.CORINFO_HELP_NEWSFAST => (delegate*<void>)&NewFast,
                 CorInfoHelpFunc.CORINFO_HELP_NEWSFAST_FINALIZE => (delegate*<void>)&NewFinalizable,
@@ -428,7 +463,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_MON_EXIT => CoreLibEntryPoint("System.Threading", "Monitor", "SynchronizedMethodExit"),
                 CorInfoHelpFunc.CORINFO_HELP_GETSYNCFROMCLASSHANDLE => CoreLibEntryPoint("System", "Type", "GetTypeFromMethodTable"),
                 CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
-                CorInfoHelpFunc.CORINFO_HELP_GVMLOOKUP_FOR_SLOT => (delegate*<void*, CORINFO_METHOD_STRUCT_**, void*>)&GenericVirtualLookup,
+                CorInfoHelpFunc.CORINFO_HELP_GVMLOOKUP_FOR_SLOT => (delegate*<void*, GenericVirtualCell*, void*>)&GenericVirtualLookup,
                 CorInfoHelpFunc.CORINFO_HELP_VIRTUAL_FUNC_PTR => (delegate*<void*, MethodTable*, CORINFO_METHOD_STRUCT_*, void*>)&VirtualFunctionPointer,
                 CorInfoHelpFunc.CORINFO_HELP_JIT_REVERSE_PINVOKE_ENTER => (delegate*<void>)&ReversePInvoke,
                 CorInfoHelpFunc.CORINFO_HELP_JIT_REVERSE_PINVOKE_EXIT => (delegate*<void>)&ReversePInvokeReturn,
@@ -445,12 +480,21 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_INITCLASS => (delegate*<MethodTable*, void>)&Statics.InitClass,
                 CorInfoHelpFunc.CORINFO_HELP_RNGCHKFAIL => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowIndexOutOfRangeException"),
                 CorInfoHelpFunc.CORINFO_HELP_OVERFLOW => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowOverflowException"),
+                // Checked floating-point conversions and remainders, as ILC's JitHelper maps them.
+                CorInfoHelpFunc.CORINFO_HELP_DBL2INT_OVF => CoreLibEntryPoint("System", "Math", "ConvertToInt32Checked"),
+                CorInfoHelpFunc.CORINFO_HELP_DBL2UINT_OVF => CoreLibEntryPoint("System", "Math", "ConvertToUInt32Checked"),
+                CorInfoHelpFunc.CORINFO_HELP_DBL2LNG_OVF => CoreLibEntryPoint("System", "Math", "ConvertToInt64Checked"),
+                CorInfoHelpFunc.CORINFO_HELP_DBL2ULNG_OVF => CoreLibEntryPoint("System", "Math", "ConvertToUInt64Checked"),
+                CorInfoHelpFunc.CORINFO_HELP_DBLREM => KernelExports.Find("fmod"),
+                CorInfoHelpFunc.CORINFO_HELP_FLTREM => KernelExports.Find("fmodf"),
                 CorInfoHelpFunc.CORINFO_HELP_THROWDIVZERO => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowDivideByZeroException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROWNULLREF => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowNullReferenceException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROW_ARGUMENTEXCEPTION => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowArgumentException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROW_ARGUMENTOUTOFRANGEEXCEPTION => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowArgumentOutOfRangeException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROW_NOT_IMPLEMENTED => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowNotImplementedException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROW_PLATFORM_NOT_SUPPORTED => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowPlatformNotSupportedException"),
+                CorInfoHelpFunc.CORINFO_HELP_METHODDESC_TO_STUBRUNTIMEMETHOD => (delegate*<CORINFO_METHOD_STRUCT_*, void*>)&RuntimeMethodHandleOf,
+                CorInfoHelpFunc.CORINFO_HELP_FIELDDESC_TO_STUBRUNTIMEFIELD => (delegate*<CORINFO_FIELD_STRUCT_*, void*>)&RuntimeFieldHandleOf,
                 CorInfoHelpFunc.CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE => CoreLibEntryPoint("System", "Type", "GetTypeFromMethodTable"),
                 CorInfoHelpFunc.CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE_MAYBENULL => CoreLibEntryPoint("System", "Type", "GetTypeFromMethodTableMaybeNull"),
                 CorInfoHelpFunc.CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPEHANDLE => CoreLibEntryPoint("System", "RuntimeTypeHandle", "GetRuntimeTypeHandleFromMethodTable"),
@@ -482,11 +526,13 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_BULK_WRITEBARRIER => CoreLibEntryPoint("System", "Buffer", "BulkMoveWithWriteBarrier"),
                 _ => throw new NotSupportedException("JIT helper not supported yet: " + helper.ToString()),
             };
-            entryPoint->accessType = InfoAccessType.IAT_VALUE;
-            entryPoint->addr = target;
-            if (method != null)
-                *method = null;
         }
+
+        /// <summary>CORINFO_HELP_METHODDESC_TO_STUBRUNTIMEMETHOD: <c>ldtoken</c> of a method, from the JIT handle embedded in the code.</summary>
+        private static void* RuntimeMethodHandleOf(CORINFO_METHOD_STRUCT_* method) => AppReflection.RuntimeMethodHandle(HandleToObject(method));
+
+        /// <summary>CORINFO_HELP_FIELDDESC_TO_STUBRUNTIMEFIELD: <c>ldtoken</c> of a field.</summary>
+        private static void* RuntimeFieldHandleOf(CORINFO_FIELD_STRUCT_* field) => AppReflection.RuntimeFieldHandle(HandleToObject(field));
 
         private static void* CoreLibEntryPoint(string typeNamespace, string typeName, string methodName)
             => MethodEntryPoints.EntryPoint(CoreLib.Method(typeNamespace, typeName, methodName));

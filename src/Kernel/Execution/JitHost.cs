@@ -46,9 +46,21 @@ namespace OsNet.Kernel.Execution
         private static void** s_callbacks;
 
         private static readonly Dictionary<object, IntPtr> s_objectToHandle = new Dictionary<object, IntPtr>();
-        private static readonly List<object> s_handleToObject = new List<object>();
+        private static readonly System.Threading.Lock s_handleLock = new System.Threading.Lock();
 
-        /// <summary>Keeps arrays whose addresses the JIT holds alive; the GC does not move objects.</summary>
+        /// <summary>
+        /// Handle index to object, in chunks that never move, so run-time helpers read it without a lock: an object is
+        /// stored before <see cref="s_handleCount"/> covers it, and a larger chunk directory is published whole.
+        /// </summary>
+        private static object[][] s_handleChunks = new object[64][];
+        private static int s_handleCount;
+        private const int HandleChunkShift = 12;
+        private const int HandleChunkSize = 1 << HandleChunkShift;
+
+        /// <summary>
+        /// Keeps arrays whose addresses the JIT holds alive until the compilation ends; the GC does not move objects
+        /// (a moving GC needs real pins here).
+        /// </summary>
         private static readonly List<object> s_pinned = new List<object>();
 
         private static MethodDesc s_methodBeingCompiled;
@@ -65,6 +77,8 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>Whether the compilation in progress asked for tier-0 code (quick to produce, not optimized).</summary>
         private static bool s_tier0;
+        /// <summary>Whether the compilation in progress is the MinOpts retry of a failed one.</summary>
+        private static bool s_minOpts;
         /// <summary>The JIT chose to optimize the method in progress although tier 0 was asked for (it has loops).</summary>
         private static bool s_switchedToOptimized;
 
@@ -74,6 +88,10 @@ namespace OsNet.Kernel.Execution
         /// <param name="tier0">Ask for tier-0 code; the JIT still optimizes methods with loops.</param>
         /// <param name="producedTier0">Whether the code is tier 0, so worth recompiling optimized once it is hot.</param>
         /// <returns>The entry point of the generated code.</returns>
+        /// <remarks>
+        /// When RyuJIT itself gives up (an implementation limit or internal assertion, often in an inlinee or an
+        /// optimization), the method is compiled once more with MinOpts, which inlines nothing, as CoreCLR retries.
+        /// </remarks>
         public static void* Compile(MethodDesc method, bool tier0, out bool producedTier0)
         {
             lock (s_lock)
@@ -82,47 +100,75 @@ namespace OsNet.Kernel.Execution
                 if (s_methodBeingCompiled != null)
                     Panic.Halt("nested JIT compilation of " + method.ToString() + " inside " + s_methodBeingCompiled.ToString());
                 EnsureCallbacks();
-                MethodIL il = null;
-                IntPtr exception = IntPtr.Zero;
-                byte* entry = null;
-                uint size = 0;
-                CorJitResult result;
-                try
+                if (TryCompile(method, tier0, minOpts: false, out byte* entry, out Exception error))
                 {
-                    il = GetMethodIL(method) ?? throw new NotSupportedException("no IL body: " + method.ToString());
-                    CORINFO_METHOD_INFO info;
-                    FillMethodInfo(method, il, &info);
-
-                    s_methodBeingCompiled = method;
-                    s_tier0 = tier0;
-                    s_switchedToOptimized = false;
-                    s_unwindRegions.Clear();
-                    s_ehClauses = null;
-                    result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &entry, &size);
+                    producedTier0 = tier0 && !s_switchedToOptimized;
+                    return entry;
                 }
-                catch (Exception e)
+                if (error is null or InvalidProgramException)
                 {
-                    // Thrown by the type system resolving the method, or by a callback and unwound through the JIT's
-                    // C++ frames without their destructors. RyuJIT keeps per-compilation state in its arena (leaked
-                    // here); what it keeps globally (the thread's current compiler) is reset by the next compilation.
-                    s_methodBeingCompiled = null;
-                    var failure = new JitFailure(method, e);
-                    Log.WriteLine("jit: " + failure.Message);
-                    throw failure;
+                    Log.WriteLine("jit: retrying with MinOpts: " + method.ToString());
+                    if (TryCompile(method, tier0: false, minOpts: true, out entry, out error))
+                    {
+                        producedTier0 = false;
+                        return entry;
+                    }
                 }
-                s_methodBeingCompiled = null;
-                if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
-                {
-                    var failure = new JitFailure(method, null);
-                    Log.WriteLine("jit: " + failure.Message);
-                    throw failure;
-                }
-                producedTier0 = tier0 && !s_switchedToOptimized;
-                JitFrames.Register(il, entry, s_unwindRegions, s_ehClauses);
-                CompiledMethods++;
-                CompiledBytes += size;
-                return entry;
+                var failure = new JitFailure(method, error);
+                Log.WriteLine("jit: " + failure.Message);
+                throw failure;
             }
+        }
+
+        /// <param name="error">Why the compilation failed: an exception from the type system or a callback (a JIT
+        /// fatal error is an InvalidProgramException), or null when RyuJIT returned failure itself.</param>
+        private static bool TryCompile(MethodDesc method, bool tier0, bool minOpts, out byte* entry, out Exception error)
+        {
+            MethodIL il = null;
+            IntPtr exception = IntPtr.Zero;
+            byte* code = null;
+            entry = null;
+            error = null;
+            uint size = 0;
+            CorJitResult result;
+            try
+            {
+                il = GetMethodIL(method) ?? throw new NotSupportedException("no IL body: " + method.ToString());
+                CORINFO_METHOD_INFO info;
+                FillMethodInfo(method, il, &info);
+
+                s_methodBeingCompiled = method;
+                s_tier0 = tier0;
+                s_minOpts = minOpts;
+                s_switchedToOptimized = false;
+                s_unwindRegions.Clear();
+                s_codeChunks.Clear();
+                s_ehClauses = null;
+                result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &code, &size);
+            }
+            catch (Exception e)
+            {
+                // Thrown by the type system resolving the method, or by a callback and unwound through the JIT's
+                // C++ frames without their destructors. RyuJIT keeps per-compilation state in its arena (leaked
+                // here); what it keeps globally (the thread's current compiler) is reset by the next compilation.
+                s_methodBeingCompiled = null;
+                s_pinned.Clear();
+                DiscardFailedCompilation();
+                error = e;
+                return false;
+            }
+            s_methodBeingCompiled = null;
+            s_pinned.Clear();
+            if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
+            {
+                DiscardFailedCompilation();
+                return false;
+            }
+            JitFrames.Register(il, code, s_unwindRegions, s_ehClauses);
+            entry = code;
+            CompiledMethods++;
+            CompiledBytes += size;
+            return true;
         }
 
         /// <summary>
@@ -181,21 +227,35 @@ namespace OsNet.Kernel.Execution
 
         private static IntPtr ObjectToHandle(object obj)
         {
-            if (!s_objectToHandle.TryGetValue(obj, out IntPtr handle))
+            lock (s_handleLock)
             {
-                handle = (IntPtr)(HandleMultiplier * s_handleToObject.Count + HandleBase);
-                s_handleToObject.Add(obj);
+                if (s_objectToHandle.TryGetValue(obj, out IntPtr handle))
+                    return handle;
+                int index = s_handleCount;
+                object[][] chunks = s_handleChunks;
+                if ((index >> HandleChunkShift) == chunks.Length)
+                {
+                    var larger = new object[chunks.Length * 2][];
+                    Array.Copy(chunks, larger, chunks.Length);
+                    System.Threading.Volatile.Write(ref s_handleChunks, larger);
+                    chunks = larger;
+                }
+                ref object[] chunk = ref chunks[index >> HandleChunkShift];
+                chunk ??= new object[HandleChunkSize];
+                chunk[index & (HandleChunkSize - 1)] = obj;
+                System.Threading.Volatile.Write(ref s_handleCount, index + 1);
+                handle = (IntPtr)(HandleMultiplier * index + HandleBase);
                 s_objectToHandle.Add(obj, handle);
+                return handle;
             }
-            return handle;
         }
 
         private static object HandleToObject(void* handle)
         {
             nint index = ((nint)handle - HandleBase) / HandleMultiplier;
-            if ((nint)handle < HandleBase || index >= s_handleToObject.Count || ((nint)handle - HandleBase) % HandleMultiplier != 0)
+            if ((nint)handle < HandleBase || index >= System.Threading.Volatile.Read(ref s_handleCount) || ((nint)handle - HandleBase) % HandleMultiplier != 0)
                 throw new ArgumentException("not a JIT-EE handle: 0x" + ((ulong)(nint)handle).ToString("x"));
-            return s_handleToObject[(int)index];
+            return System.Threading.Volatile.Read(ref s_handleChunks)[index >> HandleChunkShift][index & (HandleChunkSize - 1)];
         }
 
         private static MethodDesc HandleToObject(CORINFO_METHOD_STRUCT_* method) => (MethodDesc)HandleToObject((void*)method);
@@ -221,14 +281,14 @@ namespace OsNet.Kernel.Execution
                 ? s_methodBeingCompiled
                 : (TypeSystemEntity)HandleToObject((void*)((nuint)context & ~(nuint)CorInfoContextFlags.CORINFO_CONTEXTFLAGS_MASK));
 
-        /// <summary>Address of an array's first element, kept alive for the life of the engine.</summary>
+        /// <summary>Address of an array's first element, kept alive until the compilation ends.</summary>
         private static T* Pin<T>(T[] array) where T : unmanaged
         {
             s_pinned.Add(array);
             return array.Length == 0 ? null : (T*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(array));
         }
 
-        /// <summary>A NUL-terminated UTF-8 copy of <paramref name="text"/>, kept alive for the life of the engine.</summary>
+        /// <summary>A NUL-terminated UTF-8 copy of <paramref name="text"/>, kept alive until the compilation ends.</summary>
         private static byte* PinUtf8(string text)
         {
             byte[] bytes = new byte[Encoding.UTF8.GetByteCount(text) + 1];

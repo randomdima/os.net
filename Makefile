@@ -85,10 +85,12 @@ SDK_VERSION := $(shell dotnet --version)
 ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Roslyn/bincore/
 CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
 CSI_DLL     := $(BUILD)/bin/Csi/$(CONFIG)/net11.0/csi.dll
-# ASP.NET Core: the shared framework from the SDK installation, and a Kestrel app; on the data disk too.
+# ASP.NET Core: the shared framework from the SDK installation (which also carries Microsoft.Extensions.Hosting and
+# the DI container), a Kestrel app and a Generic Host app; on the data disk too.
 ASPNET_DIR  := $(dir $(realpath $(shell command -v dotnet)))shared/Microsoft.AspNetCore.App/11.0.0/
 WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
-DISK_ASPNET_DLLS := $(WEB_DLL) $(wildcard $(ASPNET_DIR)*.dll)
+GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
+DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(wildcard $(ASPNET_DIR)*.dll)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
 
@@ -109,7 +111,8 @@ FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq 
                    System.Net.Http System.Net.Security System.Threading.Channels System.Net.NetworkInformation \
                    System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic \
                    System.Reflection.Metadata System.Text.Encoding.CodePages System.Linq.Expressions System.Reflection.Emit \
-                   System.Private.Xml System.Private.Xml.Linq System.Text.Json System.Text.Encodings.Web System.IO.Pipelines System.Console
+                   System.Private.Xml System.Private.Xml.Linq System.Text.Json System.Text.Encodings.Web System.IO.Pipelines System.Console \
+                   System.Net.WebSockets System.ComponentModel.TypeConverter System.ComponentModel.Annotations System.Diagnostics.Process
 # Microsoft.Extensions abstractions (dependency injection, options, logging, hosting) are part of the core
 # framework in .NET 11; ASP.NET Core builds on them.
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
@@ -195,6 +198,9 @@ $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 $(WEB_DLL): $(wildcard apps/Web/*.cs apps/Web/*.csproj)
 	dotnet build apps/Web -c $(CONFIG) --nologo -v q
 
+$(GENERICHOST_DLL): $(wildcard apps/GenericHost/*.cs apps/GenericHost/*.csproj)
+	dotnet build apps/GenericHost -c $(CONFIG) --nologo -v q
+
 $(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.cs framework/OsNet.Runtime/*.cs)
 	dotnet build apps/Csi -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
@@ -241,10 +247,11 @@ $(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile 
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 # `make test TESTS=ee.` runs only the tests whose names start with the prefix; `PROFILE=1` samples every CPU
-# and reports at the end (tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf).
+# and reports at the end (tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf); CMDLINE adds
+# kernel command-line flags (e.g. `CMDLINE=eh-trace`).
 TESTS ?=
 $(BUILD)/limine-test.conf: boot/limine.conf FORCE
-	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)|' $< > $@.new
+	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
 $(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine

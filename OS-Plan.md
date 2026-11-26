@@ -42,7 +42,7 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 ## 2. Where we are
 
-Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json` and a small HTTP server. ASP.NET Core does not start yet.
+Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1).
 
 **The gap to the principles is structural.** All kernel services are compiled into the boot image as static classes, and the boot code calls them directly (`src/Kernel/KernelMain.cs`). Only apps are JIT-compiled.
 
@@ -267,12 +267,7 @@ Today all of these already sit behind three types (`Drivers/Virtio/VirtioPciTran
   - Interface calls on hot paths are cheap once tier-1 code runs. Porting the JIT's devirtualisation callbacks (stubbed today in `Execution/JitHost.*.cs`) makes them cheaper.
   - Per-I/O allocation must stay near zero: pooled `IValueTaskSource`s, spans, ring buffers instead of `List<byte>`, one copy from the DMA buffer.
   - No DI scope per packet or per block.
-- **Engine hot paths the host will hit hard** (DI, logging, async state machines):
-  - generic virtual method dispatch, which today takes the compile lock and has no cache;
-  - static-base and thread-static access, which today take locks and dictionary lookups;
-  - reflection map rebuilds, which today are O(n²) during startup.
-
-  These are scheduled with P1 in [Tech-Debt.md](Tech-Debt.md).
+- **Engine hot paths the host hits hard** (DI, logging, async state machines) were reworked in P1: generic virtual methods are cached per call site, static bases are tested inline and thread statics live in a per-thread block, and the type loader asks the engine instead of ILC's mapping tables, which had to be rebuilt as types appeared.
 - **JIT strategy:** §3.12.
 
 ### 3.11 Sharing objects between apps (open design)
@@ -458,7 +453,8 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - a repeated `make check` loop (at least 5 runs) has no flakes;
   - a clean-clone build works.
 
-### P1 — Generic Host in the app world
+### P1 — Generic Host in the app world (done)
+- **Result:** `apps/Web` serves `/`, `/json` and `/quit` in the system test; `apps/GenericHost` starts a hosted service and stops cleanly. Startup under TCG, cold: Kestrel listens after 9–13 s, the Generic Host app is started after 7.5 s (README.md). The engine fold-ins are done; E5 keeps its remainder for P4.
 - **Scope:**
   - ASP.NET Core starts, beginning with `SystemNative_GetProcessPath` and continuing through the missing exports;
   - DI, Hosting, Logging, Options and Configuration work in the app world;

@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="../../src/Kernel/Memory/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
     <Compile Include="../../src/Kernel/Runtime/Unwinding/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
+    <Compile Include="../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
   </ItemGroup>
 
   <ItemGroup>

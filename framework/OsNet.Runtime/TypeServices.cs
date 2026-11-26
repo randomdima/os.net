@@ -28,6 +28,119 @@ namespace OsNet.Runtime
         public static bool TryGetNamedTypeForMetadata(int handle, out RuntimeTypeHandle type)
             => Result(TypeForMetadata(handle), out type);
 
+        [DllImport("osnet", EntryPoint = "OsNetApps_MetadataForType")]
+        private static extern int MetadataForType(IntPtr type);
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_DefaultConstructor")]
+        private static extern IntPtr DefaultConstructorOf(IntPtr type);
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_MethodForAddress")]
+        private static extern int MethodForAddress(IntPtr address, int typeDefinition, IntPtr* declaringType, int* methodHandle, IntPtr* instantiation, int capacity);
+
+        /// <summary>
+        /// The method a delegate's function pointer (an <c>ldftn</c> result) or a code start address belongs to: its
+        /// declaring type, metadata handle and method instantiation (null if not generic).
+        /// </summary>
+        public static bool TryGetMethodForAddress(IntPtr address, ref RuntimeTypeHandle declaringType, out int methodHandle, out RuntimeTypeHandle[] instantiation)
+        {
+            const int StackArguments = 8;
+            IntPtr type = 0;
+            int handle = 0;
+            IntPtr* arguments = stackalloc IntPtr[StackArguments];
+            int count = MethodForAddress(address, 0, &type, &handle, arguments, StackArguments);
+            methodHandle = handle;
+            instantiation = null;
+            if (count < 0)
+                return false;
+            if (count > StackArguments)
+            {
+                var all = new IntPtr[count];
+                fixed (IntPtr* allArguments = all)
+                    MethodForAddress(address, 0, &type, &handle, allArguments, count);
+                instantiation = new RuntimeTypeHandle[count];
+                for (int i = 0; i < count; i++)
+                    instantiation[i] = RuntimeTypeHandle.FromIntPtr(all[i]);
+            }
+            else if (count != 0)
+            {
+                instantiation = new RuntimeTypeHandle[count];
+                for (int i = 0; i < count; i++)
+                    instantiation[i] = RuntimeTypeHandle.FromIntPtr(arguments[i]);
+            }
+            declaringType = RuntimeTypeHandle.FromIntPtr(type);
+            return true;
+        }
+
+        /// <summary>The method whose compiled code starts at <paramref name="address"/>: its declaring type (a generic one's definition) and metadata handle.</summary>
+        public static bool TryGetMethodForStartAddress(IntPtr address, ref RuntimeTypeHandle declaringType, out int methodHandle)
+        {
+            IntPtr type = 0;
+            int handle = 0;
+            int count = MethodForAddress(address, 1, &type, &handle, null, 0);
+            methodHandle = handle;
+            if (count < 0)
+                return false;
+            declaringType = RuntimeTypeHandle.FromIntPtr(type);
+            return true;
+        }
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_MethodInvoke")]
+        private static extern int MethodInvoke(IntPtr declaringType, int methodHandle, IntPtr* instantiation, int count, IntPtr* entryPoint, uint* invokeThunk, int* flags);
+
+        /// <summary>
+        /// How reflection invokes a method: its entry point, its dynamic-invoke thunk (an index into the fixups
+        /// table) and its InvokeTableFlags. A generic method instantiation is compiled on first call.
+        /// </summary>
+        public static bool TryGetMethodInvoke(RuntimeTypeHandle declaringType, int methodHandle, RuntimeTypeHandle[] instantiation,
+            out IntPtr entryPoint, out uint invokeThunk, out int flags)
+        {
+            int count = instantiation == null ? 0 : instantiation.Length;
+            IntPtr* handles = stackalloc IntPtr[count];
+            for (int i = 0; i < count; i++)
+                handles[i] = instantiation[i].Value;
+            IntPtr entry = 0;
+            uint thunk = 0;
+            int invokeFlags = 0;
+            bool found = MethodInvoke(declaringType.Value, methodHandle, handles, count, &entry, &thunk, &invokeFlags) != 0;
+            entryPoint = entry;
+            invokeThunk = thunk;
+            flags = invokeFlags;
+            return found;
+        }
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_FieldAccess")]
+        private static extern int FieldAccess(IntPtr declaringType, int fieldHandle, IntPtr* cookie, int* flags, int* offset);
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_StaticsView")]
+        private static extern IntPtr StaticsView(IntPtr type, int kind);
+
+        /// <summary>How reflection reaches a field: its FieldTableFlags, offset and, for statics, the address to start from.</summary>
+        public static bool TryGetFieldAccess(RuntimeTypeHandle declaringType, int fieldHandle, out IntPtr cookie, out int flags, out int offset)
+        {
+            IntPtr address = 0;
+            int fieldFlags = 0;
+            int fieldOffset = 0;
+            bool found = FieldAccess(declaringType.Value, fieldHandle, &address, &fieldFlags, &fieldOffset) != 0;
+            cookie = address;
+            flags = fieldFlags;
+            offset = fieldOffset;
+            return found;
+        }
+
+        /// <summary>The type's StaticClassConstructionContext, zero without a class constructor.</summary>
+        public static IntPtr StaticClassConstructionContext(RuntimeTypeHandle type) => StaticsView(type.Value, 0);
+
+        public static IntPtr NonGCStaticBase(RuntimeTypeHandle type) => StaticsView(type.Value, 1);
+
+        /// <summary>The address of the slot that holds the type's GC statics object.</summary>
+        public static IntPtr GCStaticSlot(RuntimeTypeHandle type) => StaticsView(type.Value, 2);
+
+        /// <summary>The reflection metadata handle of a type definition, or 0.</summary>
+        public static int MetadataHandleForType(RuntimeTypeHandle type) => MetadataForType(type.Value);
+
+        /// <summary>The code Activator calls to construct <paramref name="type"/>, or zero if it has no default constructor.</summary>
+        public static IntPtr DefaultConstructor(RuntimeTypeHandle type) => DefaultConstructorOf(type.Value);
+
         public static bool TryGetArrayTypeForElementType(RuntimeTypeHandle elementType, bool isMdArray, int rank, out RuntimeTypeHandle arrayType)
             => Result(MakeType(elementType.Value, isMdArray ? KindMdArray : KindSzArray, rank), out arrayType);
 
@@ -43,20 +156,6 @@ namespace OsNet.Runtime
             for (int i = 0; i < arguments.Length; i++)
                 handles[i] = arguments[i].Value;
             return Result(MakeGenericType(definition.Value, handles, arguments.Length), out type);
-        }
-
-        [DllImport("osnet", EntryPoint = "OsNetApps_AddGenericMethodInvokeEntry")]
-        private static extern int AddGenericMethodInvokeEntry(IntPtr declaringType, int methodHandle, IntPtr* instantiation, int count);
-
-        /// <summary>Lists a generic method instantiation for reflection invoke (MakeGenericMethod), if it is not yet.</summary>
-        public static void PrepareGenericMethodInvoke(RuntimeTypeHandle declaringType, int methodHandle, RuntimeTypeHandle[] instantiation)
-        {
-            if (instantiation == null || instantiation.Length == 0)
-                return;
-            IntPtr* handles = stackalloc IntPtr[instantiation.Length];
-            for (int i = 0; i < instantiation.Length; i++)
-                handles[i] = instantiation[i].Value;
-            AddGenericMethodInvokeEntry(declaringType.Value, methodHandle, handles, instantiation.Length);
         }
 
         /// <summary>Instantiations share code only when identical: every instantiation is compiled on its own.</summary>

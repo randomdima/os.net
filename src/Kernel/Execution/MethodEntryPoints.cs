@@ -95,6 +95,28 @@ namespace OsNet.Kernel.Execution
             }
         }
 
+        /// <summary>
+        /// The method whose stable entry point (precode or unboxing stub) is <paramref name="address"/>, or null: what
+        /// <c>ldftn</c> gave a delegate, mapped back for <c>Delegate.Method</c>.
+        /// </summary>
+        public static MethodDesc MethodAtEntryPoint(void* address)
+        {
+            var code = (byte*)address;
+            if (!CodeHeap.Contains(code) || !CodeHeap.Contains(code + PrecodeBytes - 1))
+                return null;
+            if (code[0] == 0x48 && code[1] == 0x83 && code[2] == 0xC7 && code[3] == 0x08 && code[4] == 0xFF && code[5] == 0x25)
+                code = code + 10 + *(int*)(code + 6) - CellOffset;          // unboxing stub: its jmp goes through the precode's cell
+            if (!CodeHeap.Contains(code) || code[0] != 0xFF || code[1] != 0x25 || code[16] != 0x49 || code[17] != 0xBA)
+                return null;
+            ulong index = *(ulong*)(code + 18);
+            lock (s_lock)
+            {
+                if (index >= (ulong)s_byIndex.Count || s_byIndex[(int)index].Precode != code)
+                    return null;
+                return s_byIndex[(int)index].Method;
+            }
+        }
+
         /// <summary>The compiled code of <paramref name="method"/>, compiling it now if needed.</summary>
         public static void* Code(MethodDesc method)
             => NativeBinding.IsNative(method) ? NativeBinding.Target(method) : EnsureCompiled(GetEntry(method));

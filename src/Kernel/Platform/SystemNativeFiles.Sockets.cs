@@ -235,18 +235,27 @@ namespace OsNet.Kernel.Platform
             return error;
         }
 
+        // SocketFlags as the PAL passes them (pal_networking.h).
+        private const int MessagePeek = 0x0002;
+        private const int MessageTruncated = 0x0100;
+        private const int MessageDontWait = 0x1000;
+
         [RuntimeExport("SystemNative_ReceiveMessage")]
         private static int ReceiveMessage(nint fd, MessageHeader* header, int flags, long* received)
         {
             Socket socket = SocketOf(fd);
             if (socket == null)
                 return Errno.EBADF;
+            if ((flags & ~(MessagePeek | MessageDontWait)) != 0)
+                return EOPNOTSUPP;
             if (socket.Stream)
-                return ReceiveStream(socket, header, received);
+                return ReceiveStream(socket, header, (flags & MessagePeek) != 0, (flags & MessageDontWait) != 0, received);
+            if ((flags & MessagePeek) != 0)
+                return EOPNOTSUPP;                                  // datagram peek: not supported yet
             int error = EnsureBound(socket, 0);
             if (error != 0)
                 return error;
-            int timeout = socket.NonBlocking ? 0 : socket.ReceiveTimeoutMilliseconds;
+            int timeout = socket.NonBlocking || (flags & MessageDontWait) != 0 ? 0 : socket.ReceiveTimeoutMilliseconds;
             if (!socket.Endpoint.TryReceive(timeout, out uint address, out ushort port, out byte[] data))
                 return EAGAIN;
             int copied = Scatter(header, data);
@@ -255,7 +264,7 @@ namespace OsNet.Kernel.Platform
                 WriteSockaddr(header->SocketAddress, address, port);
                 header->SocketAddressLen = SockaddrInBytes;
             }
-            header->Flags = copied < data.Length ? 0x20 : 0;          // SocketFlags.Truncated
+            header->Flags = copied < data.Length ? MessageTruncated : 0;
             header->ControlBufferLen = 0;
             *received = copied;
             return 0;
@@ -299,12 +308,13 @@ namespace OsNet.Kernel.Platform
         }
 
         /// <summary>Received bytes; 0 at end of stream; EAGAIN when none and non-blocking or timed out.</summary>
-        private static int ReceiveStream(Socket socket, MessageHeader* header, long* received)
+        /// <param name="peek">MSG_PEEK: copy without taking. The BCL turns every zero-byte read into a one-byte peek.</param>
+        private static int ReceiveStream(Socket socket, MessageHeader* header, bool peek, bool dontWait, long* received)
         {
             Tcp.Connection connection = socket.Connection;
             if (connection == null)
                 return ENOTCONN;
-            int timeout = socket.NonBlocking ? 0 : socket.ReceiveTimeoutMilliseconds;
+            int timeout = socket.NonBlocking || dontWait ? 0 : socket.ReceiveTimeoutMilliseconds;
             WaitUntil(() => connection.IsReadable, timeout);
             long requested = 0;
             for (int i = 0; i < header->IOVectorCount; i++)
@@ -326,9 +336,10 @@ namespace OsNet.Kernel.Platform
             for (int i = 0; i < header->IOVectorCount; i++)
             {
                 IOVector vector = header->IOVectors[i];
-                int count = Tcp.Receive(connection, new Span<byte>(vector.Base, (int)vector.Count));
+                var destination = new Span<byte>(vector.Base, (int)vector.Count);
+                int count = peek ? Tcp.Peek(connection, destination) : Tcp.Receive(connection, destination);
                 total += count;
-                if (count < (int)vector.Count)
+                if (count < (int)vector.Count || peek)
                     break;
             }
             if (total == 0 && !connection.FinReceived)

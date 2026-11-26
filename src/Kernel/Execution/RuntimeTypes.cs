@@ -26,7 +26,9 @@ namespace OsNet.Kernel.Execution
         private const int HeaderBytes = 24;
 
         private static readonly Dictionary<TypeDesc, nint> s_methodTables = new Dictionary<TypeDesc, nint>();
-        private static readonly Dictionary<nint, TypeDesc> s_types = new Dictionary<nint, TypeDesc>();
+        /// <summary>MethodTable to type; read without the lock (compiled code's helpers ask it on every call).</summary>
+        private static readonly AddressMap<TypeDesc> s_types = new AddressMap<TypeDesc>();
+        private static int s_typeCount;
         private static readonly Dictionary<TypeDesc, MethodDesc[]> s_vtableSlots = new Dictionary<TypeDesc, MethodDesc[]>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
 
@@ -41,10 +43,7 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>The type a MethodTable built here describes.</summary>
         public static TypeDesc TypeOf(MethodTable* methodTable)
-        {
-            lock (s_lock)
-                return s_types[(nint)methodTable];
-        }
+            => s_types.Get((nint)methodTable) ?? throw new InvalidOperationException("not an app MethodTable");
 
         /// <summary>
         /// MethodTable of the object holding <paramref name="type"/>'s GC statics (or one thread's GC thread statics):
@@ -125,8 +124,7 @@ namespace OsNet.Kernel.Execution
             int bytes = gcDescBytes + HeaderBytes + (emittedSlots + interfaces.Length + optionalSlots) * sizeof(void*);
             byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
             byte* mt = block + gcDescBytes;
-            s_methodTables.Add(type, (nint)mt);
-            s_types.Add((nint)mt, type);
+            Register(type, mt);
 
             if (gcDescBytes != 0)
             {
@@ -181,6 +179,13 @@ namespace OsNet.Kernel.Execution
             return (MethodTable*)mt;
         }
 
+        private static void Register(TypeDesc type, byte* mt)
+        {
+            s_methodTables.Add(type, (nint)mt);
+            s_types.GetOrAdd((nint)mt, type);
+            s_typeCount++;
+        }
+
         /// <summary>
         /// The MethodTable of an open generic type: kind GenericTypeDefEEType, the parameter count in the base
         /// size field, no slots.
@@ -190,8 +195,7 @@ namespace OsNet.Kernel.Execution
             bool variance = type.HasVariance;
             int bytes = HeaderBytes + (2 + (variance ? 1 : 0) + 2) * sizeof(void*);
             byte* mt = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
-            s_methodTables.Add(type, (nint)mt);
-            s_types.Add((nint)mt, type);
+            Register(type, mt);
 
             *(uint*)mt = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
             *(uint*)(mt + 4) = (uint)type.Instantiation.Length;
@@ -384,7 +388,7 @@ namespace OsNet.Kernel.Execution
             get
             {
                 lock (s_lock)
-                    return s_types.Count;
+                    return s_typeCount;
             }
         }
 

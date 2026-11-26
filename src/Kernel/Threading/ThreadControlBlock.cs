@@ -66,6 +66,8 @@ namespace OsNet.Kernel.Threading
         /// collector scans from here instead of <see cref="SavedRsp"/>, which is stale for a running thread). 0 otherwise.
         /// </summary>
         [FieldOffset(0xB0)] public ulong SuspendedRsp;
+        /// <summary>The app world's thread statics for this thread (Execution.Statics); freed when an app thread exits.</summary>
+        [FieldOffset(0xB8)] public void* AppThreadStatics;
     }
 
     /// <summary>FIFO of threads blocked on something; manipulated only inside an <see cref="InterruptGuard"/>.</summary>

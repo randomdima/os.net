@@ -31,12 +31,20 @@ namespace OsNet.Kernel.Execution
             // ignores its arguments). os.net has no event tracing.
             _ when name.StartsWith("NativeRuntimeEventSource_", StringComparison.Ordinal) => (delegate*<void>)&Ignore,
             "RhSetCurrentThreadName" => (delegate*<void>)&Ignore,     // thread names live in the Thread object only
+            // Reflection's argument buffers on the stack: the conservative stack scan already finds what they hold.
+            // Precise roots (Tech-Debt R11) must report them.
+            "RhRegisterForGCReporting" or "RhUnregisterForGCReporting" => (delegate*<void>)&Ignore,
             "OsNetApps_Run" => (delegate*<char*, int, int>)&ExecutionEngine.RunFromApp,
             "OsNetApps_List" => (delegate*<char*, int, int>)&ExecutionEngine.ListApps,
             "OsNetApps_RunImage" => (delegate*<byte*, int, char*, int, int>)&ExecutionEngine.RunImage,
             "OsNetApps_MakeType" => (delegate*<Runtime.MethodTable*, int, int, Runtime.MethodTable*>)&AppTypeLoader.MakeType,
             "OsNetApps_TypeForMetadata" => (delegate*<int, Runtime.MethodTable*>)&AppTypeLoader.TypeForMetadata,
-            "OsNetApps_AddGenericMethodInvokeEntry" => (delegate*<Runtime.MethodTable*, int, Runtime.MethodTable**, int, int>)&AppTypeLoader.AddGenericMethodInvokeEntry,
+            "OsNetApps_MethodForAddress" => (delegate*<void*, int, Runtime.MethodTable**, int*, Runtime.MethodTable**, int, int>)&AppTypeLoader.MethodForAddress,
+            "OsNetApps_FieldAccess" => (delegate*<Runtime.MethodTable*, int, void**, int*, int*, int>)&AppTypeLoader.FieldAccess,
+            "OsNetApps_StaticsView" => (delegate*<Runtime.MethodTable*, int, void*>)&AppTypeLoader.StaticsView,
+            "OsNetApps_MetadataForType" => (delegate*<Runtime.MethodTable*, int>)&AppTypeLoader.MetadataForType,
+            "OsNetApps_DefaultConstructor" => (delegate*<Runtime.MethodTable*, void*>)&AppTypeLoader.DefaultConstructor,
+            "OsNetApps_MethodInvoke" => (delegate*<Runtime.MethodTable*, int, Runtime.MethodTable**, int, void**, uint*, int*, int>)&AppTypeLoader.MethodInvoke,
             "OsNetApps_MakeGenericType" => (delegate*<Runtime.MethodTable*, Runtime.MethodTable**, int, Runtime.MethodTable*>)&AppTypeLoader.MakeGenericType,
             "OsNetApps_TypeName" => (delegate*<void*, char*, int, int>)&ExecutionEngine.TypeName,
             "OsNetApps_DescribeMethod" => (delegate*<nint, char*, int, int>)&StackTraceNames.Describe,

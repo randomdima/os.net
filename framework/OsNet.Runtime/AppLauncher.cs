@@ -37,8 +37,16 @@ namespace OsNet.Runtime
         /// <summary>The names of the apps in the ramdisk, without ".dll".</summary>
         public static string[] List()
         {
-            char* buffer = stackalloc char[1024];
-            int length = ListNative(buffer, 1024);
+            var buffer = new char[1024];
+            int length;
+            while (true)
+            {
+                fixed (char* chars = buffer)
+                    length = ListNative(chars, buffer.Length);
+                if (length <= buffer.Length)
+                    break;
+                buffer = new char[length];
+            }
             return length == 0 ? new string[0] : new string(buffer, 0, length).Split('\n');
         }
     }

@@ -55,9 +55,12 @@ namespace OsNet.Kernel.Execution
 
         private static void SetData(string name, string value) => s_setData(AppObjects.NewString(name), AppObjects.NewString(value));
 
-        /// <summary>Framework libraries whose initializers ILC's startup code runs, after CoreLib's, in this order.</summary>
+        /// <summary>
+        /// Framework libraries whose initializers ILC's startup code runs, in this order. CoreLib's sets up its
+        /// <c>ClassConstructorRunner</c>, which class constructors go through from then on.
+        /// </summary>
         private static readonly string[] s_initializedLibraries =
-            { "System.Private.TypeLoader", "System.Private.Reflection.Execution", "System.Private.StackTraceMetadata" };
+            { "System.Private.CoreLib", "System.Private.TypeLoader", "System.Private.Reflection.Execution", "System.Private.StackTraceMetadata" };
 
         /// <summary>
         /// What NativeAOT's startup does for an app, given that its types come from the kernel: CoreLib's module list
@@ -80,6 +83,8 @@ namespace OsNet.Kernel.Execution
                     .GetType("Internal.Runtime.CompilerHelpers"u8, "LibraryInitializer"u8)
                     .GetMethod("InitializeLibrary"u8, null);
                 ((delegate*<void>)MethodEntryPoints.Code(initializer))();
+                if (library == "System.Private.CoreLib")
+                    Statics.UseClassConstructorRunner();
             }
 
             // NativeAOT's runtime starts the finalizer thread at startup; it runs CoreLib's finalizer loop.
@@ -203,6 +208,7 @@ namespace OsNet.Kernel.Execution
         /// OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>) and on the data disk (<c>/disk/apps</c>),
         /// newline-separated, into <paramref name="buffer"/>.
         /// </summary>
+        /// <returns>The list's full length: when over <paramref name="capacity"/>, only a prefix was written.</returns>
         public static int ListApps(char* buffer, int capacity)
         {
             var names = new System.Collections.Generic.List<string>();
@@ -225,7 +231,7 @@ namespace OsNet.Kernel.Execution
             int length = text.Length < capacity ? text.Length : capacity;
             for (int i = 0; i < length; i++)
                 buffer[i] = text[i];
-            return length;
+            return text.Length;
         }
 
         /// <summary>An app-world copy of <paramref name="items"/>, kept alive by a handle while app code may hold it only in registers.</summary>

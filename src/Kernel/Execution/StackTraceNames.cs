@@ -13,6 +13,7 @@ namespace OsNet.Kernel.Execution
         /// OsNetApps_DescribeMethod: "owning type\nmethod name\nparameter types" for the method whose code contains
         /// <paramref name="address"/>, into <paramref name="buffer"/>; 0 if the address is not JIT-compiled code.
         /// </summary>
+        /// <returns>The description's full length: when over <paramref name="capacity"/>, only a prefix was written.</returns>
         public static int Describe(nint address, char* buffer, int capacity)
         {
             MethodDesc method = JitFrames.MethodAt((ulong)address);
@@ -28,7 +29,7 @@ namespace OsNet.Kernel.Execution
             int length = text.Length < capacity ? text.Length : capacity;
             for (int i = 0; i < length; i++)
                 buffer[i] = text[i];
-            return length;
+            return text.Length;
         }
 
         /// <summary>As .NET prints types in stack traces: Namespace.Outer+Inner, generic arguments in brackets.</summary>

@@ -231,8 +231,8 @@ namespace OsNet.Apps.Objects
         public static int Points() => new Point(10, 20).Sum();
 
         /// <summary>
-        /// A throwing class constructor: the first use sees its exception, later uses TypeInitializationException.
-        /// Returns 3 when both hold.
+        /// A throwing class constructor: every use, the first included, sees a TypeInitializationException; the first
+        /// one wraps the constructor's own exception. Returns 3 when both hold.
         /// </summary>
         public static int FailedTypeInitializer()
         {
@@ -241,13 +241,9 @@ namespace OsNet.Apps.Objects
             {
                 Broken.Get();
             }
-            catch (System.InvalidOperationException)
+            catch (System.TypeInitializationException e) when (e.InnerException is System.InvalidOperationException)
             {
                 result |= 1;
-            }
-            catch (System.TypeInitializationException)
-            {
-                result |= 1;            // CoreCLR wraps the first one too
             }
             try
             {
@@ -257,6 +253,76 @@ namespace OsNet.Apps.Objects
             {
                 result |= 2;
             }
+            return result;
+        }
+
+        /// <summary>
+        /// A class constructor that faults (a null dereference in its own code): the fault becomes a catchable
+        /// TypeInitializationException wrapping NullReferenceException. Returns 1 when it does.
+        /// </summary>
+        public static int FaultingTypeInitializer()
+        {
+            try
+            {
+                return Faulting.Get();
+            }
+            catch (System.TypeInitializationException e) when (e.InnerException is System.NullReferenceException)
+            {
+                return 1;
+            }
+        }
+
+        /// <summary><c>ldtoken</c> of a method and of a field, through expression trees. Returns 3 when both are named right.</summary>
+        public static int MemberTokens()
+        {
+            System.Linq.Expressions.Expression<System.Func<string, string>> upper = s => s.ToUpperInvariant();
+            System.Linq.Expressions.Expression<System.Func<int>> count = () => Registry.Count;
+            return (((System.Linq.Expressions.MethodCallExpression)upper.Body).Method.Name == "ToUpperInvariant" ? 1 : 0)
+                | (((System.Linq.Expressions.MemberExpression)count.Body).Member.Name == "Count" ? 2 : 0);
+        }
+
+        private static readonly double[] s_doubles = { 1e9, 3e9, -1.0, 1e18, 1.5e19, 7.5, 2.0 };
+
+        /// <summary>
+        /// Checked floating-point conversions (JIT helpers) in range and out of range, and floating-point remainders.
+        /// Returns 127 when all seven checks hold.
+        /// </summary>
+        public static int CheckedConversions()
+        {
+            double[] d = s_doubles;
+            int result = 0;
+            if (checked((int)d[0]) == 1_000_000_000)
+                result |= 1;
+            try
+            {
+                _ = checked((int)d[1]);
+            }
+            catch (System.OverflowException)
+            {
+                result |= 2;
+            }
+            try
+            {
+                _ = checked((uint)d[2]);
+            }
+            catch (System.OverflowException)
+            {
+                result |= 4;
+            }
+            if (checked((long)d[3]) == 1_000_000_000_000_000_000L && checked((ulong)d[4]) == 15_000_000_000_000_000_000UL)
+                result |= 8;
+            try
+            {
+                _ = checked((ulong)d[2]);
+            }
+            catch (System.OverflowException)
+            {
+                result |= 16;
+            }
+            if (d[5] % d[6] == 1.5)
+                result |= 32;
+            if ((float)d[5] % (float)d[6] == 1.5f)
+                result |= 64;
             return result;
         }
 
@@ -319,6 +385,17 @@ namespace OsNet.Apps.Objects
         }
 
         private static int Fail() => throw new System.InvalidOperationException("class constructor failure");
+
+        public static int Get() => s_value;
+    }
+
+    public static class Faulting
+    {
+        private static readonly string s_missing = Missing();
+        private static readonly int s_value = s_missing.Length;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static string Missing() => null;
 
         public static int Get() => s_value;
     }

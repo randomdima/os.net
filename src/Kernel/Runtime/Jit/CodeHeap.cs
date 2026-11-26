@@ -51,6 +51,22 @@ namespace OsNet.Kernel.Runtime.Jit
             return (byte*)(s_writableBase + offset);
         }
 
+        /// <summary>
+        /// Returns the most recent allocation, ending at <paramref name="executable"/> + <paramref name="size"/>, to the
+        /// heap (a failed compilation's code). Anything allocated after it since keeps it: then it stays allocated.
+        /// </summary>
+        public static void ReleaseIfLast(byte* executable, ulong size)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            ulong offset = (ulong)executable - s_executableBase;
+            if (offset + size == s_used)
+            {
+                s_used = offset;
+                MemoryOps.Zero((byte*)(s_writableBase + offset), (nuint)size);
+            }
+            guard.Exit();
+        }
+
         /// <summary>The writable alias of an address inside the executable range.</summary>
         public static byte* WritableAlias(void* executable) => (byte*)(s_writableBase + ((ulong)executable - s_executableBase));
 

@@ -8,7 +8,7 @@ namespace Internal.StackTraceMetadata
     /// <summary>Method names for stack frames, from the os.net execution engine (OsNetApps_DescribeMethod).</summary>
     internal sealed unsafe class EngineStackTraceMetadata : StackTraceMetadataCallbacks
     {
-        private const int Capacity = 1024;
+        private const int StackCapacity = 1024;
 
         [DllImport("osnet", EntryPoint = "OsNetApps_DescribeMethod")]
         private static extern int DescribeMethod(IntPtr address, char* buffer, int capacity);
@@ -24,11 +24,22 @@ namespace Internal.StackTraceMetadata
             fileName = null;
             lineNumber = 0;
 
-            char* buffer = stackalloc char[Capacity];
-            int length = DescribeMethod(methodStartAddress, buffer, Capacity);
+            char* stackBuffer = stackalloc char[StackCapacity];
+            int length = DescribeMethod(methodStartAddress, stackBuffer, StackCapacity);
             if (length == 0)
                 return null;
-            var description = new ReadOnlySpan<char>(buffer, length);
+            ReadOnlySpan<char> description;
+            if (length <= StackCapacity)
+            {
+                description = new ReadOnlySpan<char>(stackBuffer, length);
+            }
+            else
+            {
+                var heapBuffer = new char[length];
+                fixed (char* buffer = heapBuffer)
+                    length = DescribeMethod(methodStartAddress, buffer, heapBuffer.Length);
+                description = heapBuffer.AsSpan(0, Math.Min(length, heapBuffer.Length));
+            }
             int typeEnd = description.IndexOf('\n');
             int nameEnd = typeEnd + 1 + description.Slice(typeEnd + 1).IndexOf('\n');
             owningType = new string(description.Slice(0, typeEnd));

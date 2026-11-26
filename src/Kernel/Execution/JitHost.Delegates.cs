@@ -81,22 +81,91 @@ namespace OsNet.Kernel.Execution
             return slot == null ? null : type.FindVirtualFunctionTargetMethodOnObjectType(slot) ?? slot;
         }
 
+        /// <summary>
+        /// A generic virtual method call site's cell (CORINFO_HELP_GVMLOOKUP_FOR_SLOT's argument): the method, and a
+        /// small cache of { count, (MethodTable, target)... } for the receiver types seen there. A cache is never
+        /// changed once published; a new receiver type publishes a copy with one more entry.
+        /// </summary>
+        public struct GenericVirtualCell
+        {
+            public CORINFO_METHOD_STRUCT_* Method;
+            public nint* Cache;
+        }
+
+        private const int MaxCallSiteTargets = 4;
+
+        public static GenericVirtualCell* NewGenericVirtualCell(MethodDesc method)
+        {
+            var cell = (GenericVirtualCell*)OsNet.Kernel.Memory.NativeHeap.AllocateZeroed((ulong)sizeof(GenericVirtualCell));
+            cell->Method = ObjectToHandle(method);
+            return cell;
+        }
+
         /// <summary>CORINFO_HELP_GVMLOOKUP_FOR_SLOT: a generic virtual method's target on <paramref name="obj"/>, named by its cell.</summary>
-        public static void* GenericVirtualLookup(void* obj, CORINFO_METHOD_STRUCT_** cell) => VirtualFunctionPointer(obj, null, *cell);
+        public static void* GenericVirtualLookup(void* obj, GenericVirtualCell* cell)
+        {
+            if (obj == null)
+                AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
+            nint methodTable = *(nint*)obj;
+            nint* cache = (nint*)System.Threading.Volatile.Read(ref *(nint*)&cell->Cache);
+            int count = cache == null ? 0 : (int)cache[0];
+            for (int i = 0; i < count; i++)
+            {
+                if (cache[1 + 2 * i] == methodTable)
+                    return (void*)cache[2 + 2 * i];
+            }
+            void* target = VirtualFunctionPointer(obj, null, cell->Method);
+            if (count < MaxCallSiteTargets)
+            {
+                lock (s_dispatchLock)
+                {
+                    // Superseded caches are not freed: another CPU may be reading one.
+                    cache = cell->Cache;
+                    count = cache == null ? 0 : (int)cache[0];
+                    if (count < MaxCallSiteTargets)
+                    {
+                        var copy = (nint*)OsNet.Kernel.Memory.NativeHeap.Allocate((ulong)((3 + 2 * count) * sizeof(nint)));
+                        for (int i = 0; i < 2 * count; i++)
+                            copy[1 + i] = cache[1 + i];
+                        copy[1 + 2 * count] = methodTable;
+                        copy[2 + 2 * count] = (nint)target;
+                        copy[0] = count + 1;
+                        System.Threading.Volatile.Write(ref *(nint*)&cell->Cache, (nint)copy);
+                    }
+                }
+            }
+            return target;
+        }
+
+        private static readonly System.Threading.Lock s_dispatchLock = new System.Threading.Lock();
+
+        /// <summary>Targets resolved so far by (method handle, MethodTable); entries never change.</summary>
+        private static readonly Dictionary<(nint Method, nint MethodTable), nint> s_dispatchTargets = new Dictionary<(nint, nint), nint>();
 
         /// <summary>
         /// CORINFO_HELP_VIRTUAL_FUNC_PTR, for <c>ldvirtftn</c>: the code a call of <paramref name="method"/> (a JIT-EE
-        /// handle embedded in the caller) reaches on <paramref name="obj"/>. Resolved the way the call itself would
-        /// be: interface methods through the kernel's dispatch resolver, class virtuals through the vtable, generic
-        /// virtual methods through the type system.
+        /// handle embedded in the caller) reaches on <paramref name="obj"/>. Resolved once per receiver type the way
+        /// the call itself would be: interface methods through the kernel's dispatch resolver, class virtuals through
+        /// the vtable, generic virtual methods through the type system.
         /// </summary>
         public static void* VirtualFunctionPointer(void* obj, MethodTable* declaringType, CORINFO_METHOD_STRUCT_* method)
         {
             if (obj == null)
                 AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
-            MethodDesc target;
-            lock (s_lock)
-                target = HandleToObject(method);
+            var key = ((nint)method, *(nint*)obj);
+            lock (s_dispatchLock)
+            {
+                if (s_dispatchTargets.TryGetValue(key, out nint cached))
+                    return (void*)cached;
+            }
+            void* target = ResolveVirtual(obj, HandleToObject(method));
+            lock (s_dispatchLock)
+                s_dispatchTargets.TryAdd(key, (nint)target);
+            return target;
+        }
+
+        private static void* ResolveVirtual(void* obj, MethodDesc target)
+        {
             if (!target.HasInstantiation)
             {
                 if (target.OwningType.IsInterface)

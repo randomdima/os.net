@@ -53,6 +53,36 @@ namespace OsNet.Apps.Bcl
             });
             Check("generic method through reflection", () => (int)typeof(Program).GetMethod(nameof(Twice), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
                 .MakeGenericMethod(typeof(int)).Invoke(null, new object[] { 21 }) == 42);
+            Check("framework generic method found by name and invoked", () =>
+                typeof(Array).GetMethod("Empty", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                    ?.MakeGenericMethod(typeof(object)).Invoke(null, null) is object[] { Length: 0 });
+            Check("Delegate.Method of a method group and a lambda", () =>
+            {
+                Func<int, int> twice = Twice;
+                Func<int, int> lambda = x => x + 1;
+                return twice.Method.Name == "Twice" && twice.Method.IsGenericMethod && lambda.Method.ReturnType == typeof(int);
+            });
+            Check("MethodInfo.Invoke of abstract and base virtual methods calls the override", () =>
+                (string)typeof(Shape).GetMethod(nameof(Shape.Name)).Invoke(new Disc(), null) == "disc"
+                && (string)typeof(object).GetMethod(nameof(ToString)).Invoke(new Disc(), null) == "a disc"
+                && (int)typeof(Shape).GetProperty(nameof(Shape.Corners)).GetValue(new Disc()) == 0);
+            Check("FieldInfo get and set: instance, static (class constructor first), generic static", () =>
+            {
+                var holder = new Holder<int> { Value = 5 };
+                System.Reflection.FieldInfo value = typeof(Holder<int>).GetField(nameof(Holder<int>.Value));
+                value.SetValue(holder, 7);
+                typeof(Holder<string>).GetField(nameof(Holder<string>.Shared)).SetValue(null, "set");
+                return (int)value.GetValue(holder) == 7 && holder.Value == 7
+                    && (string)typeof(Configured).GetField(nameof(Configured.Greeting)).GetValue(null) == "hello"
+                    && Holder<string>.Shared == "set";
+            });
+            Check("expression trees name their members (ldtoken)", () =>
+            {
+                System.Linq.Expressions.Expression<Func<string, int>> length = s => s.Length;
+                System.Linq.Expressions.Expression<Func<string, string>> upper = s => s.ToUpperInvariant();
+                return ((System.Linq.Expressions.MemberExpression)length.Body).Member.Name == "Length"
+                    && ((System.Linq.Expressions.MethodCallExpression)upper.Body).Method.DeclaringType == typeof(string);
+            });
             Check("Type.MakeArrayType at run time", () => typeof(Version).MakeArrayType() == typeof(Version[]));
             Check("Type.MakeGenericType at run time", () => typeof(List<>).MakeGenericType(typeof(Version)) == typeof(List<Version>));
             Check("Type.MakePointerType at run time", () => typeof(Program).MakePointerType().ToString() == "OsNet.Apps.Bcl.Program*");
@@ -94,9 +124,18 @@ namespace OsNet.Apps.Bcl
 
         public sealed class Holder<T>
         {
+            public static string Shared;
+
             public T Value;
 
             public string Pair<TOther>(TOther other) => Value + "/" + other;
+        }
+
+        public static class Configured
+        {
+            public static readonly string Greeting = Make();
+
+            private static string Make() => "hel" + "lo".ToString();
         }
 
         private struct Named
@@ -108,6 +147,22 @@ namespace OsNet.Apps.Bcl
         private struct Measured
         {
             public double Value;
+        }
+
+        public abstract class Shape
+        {
+            public abstract string Name();
+
+            public virtual int Corners => 4;
+        }
+
+        public sealed class Disc : Shape
+        {
+            public override string Name() => "disc";
+
+            public override int Corners => 0;
+
+            public override string ToString() => "a disc";
         }
 
         public class Base<T> { }

@@ -209,6 +209,22 @@ namespace OsNet.Kernel.Net
             return count;
         }
 
+        /// <summary>Copies received bytes into <paramref name="destination"/> without taking them (MSG_PEEK).</summary>
+        public static int Peek(Connection connection, Span<byte> destination)
+        {
+            lock (s_lock)
+            {
+                int count = 0;
+                foreach (byte value in connection.Received)
+                {
+                    if (count == destination.Length)
+                        break;
+                    destination[count++] = value;
+                }
+                return count;
+            }
+        }
+
         public static int Available(Connection connection)
         {
             lock (s_lock)

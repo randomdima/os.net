@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ILCompiler;
 using Internal.JitInterface;
 using Internal.TypeSystem;
@@ -47,6 +48,8 @@ namespace OsNet.Kernel.Execution
             flags->Set(CorJitFlag.CORJIT_FLAG_USE_DISPATCH_HELPERS);
             if (s_tier0)
                 flags->Set(CorJitFlag.CORJIT_FLAG_TIER0);
+            if (s_minOpts)
+                flags->Set(CorJitFlag.CORJIT_FLAG_MIN_OPT);
             InstructionSetFlags instructionSets = default;
             instructionSets.AddInstructionSet(InstructionSet.X64_X86Base);
             instructionSets.AddInstructionSet(InstructionSet.X64_Vector128);
@@ -90,7 +93,22 @@ namespace OsNet.Kernel.Execution
                 AllocMemChunk* chunk = &arguments->chunks[i];
                 chunk->blockRW = CodeHeap.Allocate(chunk->size, Math.Max(chunk->alignment, 16u), out byte* block);
                 chunk->block = block;
+                s_codeChunks.Add(((nint)block, chunk->size));
             }
+        }
+
+        /// <summary>Code chunks of the compilation in progress, released if it fails.</summary>
+        private static readonly List<(nint Start, ulong Size)> s_codeChunks = new List<(nint, ulong)>();
+
+        /// <summary>Frees what a failed compilation allocated: its code (when nothing was allocated after it) and unwind copies.</summary>
+        private static void DiscardFailedCompilation()
+        {
+            for (int i = s_codeChunks.Count - 1; i >= 0; i--)
+                CodeHeap.ReleaseIfLast((byte*)s_codeChunks[i].Start, s_codeChunks[i].Size);
+            foreach (JitFrames.Region region in s_unwindRegions)
+                NativeHeap.Free(region.Cfi);
+            s_unwindRegions.Clear();
+            s_codeChunks.Clear();
         }
 
         private static void ReserveUnwindInfo(IntPtr self, IntPtr* exception, byte isFunclet, byte isColdCode, uint unwindSize) { }

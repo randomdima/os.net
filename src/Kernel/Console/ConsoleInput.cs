@@ -5,7 +5,8 @@ namespace OsNet.Kernel.Console
     /// <summary>
     /// Characters typed on any input device (PS/2 keyboard, serial), in arrival order. Interrupt handlers
     /// push; threads read and block while it is empty. Control characters: <c>\n</c> Enter, <c>\b</c> Backspace,
-    /// <c>\x03</c> Ctrl+C.
+    /// <c>\x03</c> Ctrl+C. <c>\x1C</c> (Ctrl+\, the SIGQUIT key) is not input: it dumps every thread's stack to
+    /// the log, for diagnosing a hang while the shell is blocked.
     /// </summary>
     internal static unsafe class ConsoleInput
     {
@@ -16,6 +17,8 @@ namespace OsNet.Kernel.Console
         private static int s_count;
         private static ulong s_dropped;
         private static KernelEvent s_available;
+        private static KernelEvent s_dumpRequested;
+        private const char DumpThreads = '\x1C';
 
         public static ulong Dropped => s_dropped;
 
@@ -24,6 +27,18 @@ namespace OsNet.Kernel.Console
         {
             s_buffer = (char*)Memory.KernelAddressSpace.AllocateZeroed((ulong)(Capacity * sizeof(char)));
             s_available = new KernelEvent(autoReset: false);
+            s_dumpRequested = new KernelEvent(autoReset: true);
+            Scheduler.Create(&DumpOnRequest, null, joinable: false);
+        }
+
+        /// <summary>The dump runs on its own thread: interrupt handlers must not walk stacks or log at length.</summary>
+        private static void DumpOnRequest(void* argument)
+        {
+            while (true)
+            {
+                s_dumpRequested.Wait();
+                Diagnostics.ThreadDump.All();
+            }
         }
 
         /// <summary>Called from interrupt handlers (interrupts disabled); drops input when full.</summary>
@@ -31,6 +46,11 @@ namespace OsNet.Kernel.Console
         {
             if (s_buffer == null)
                 return;
+            if (c == DumpThreads)
+            {
+                s_dumpRequested.Set();
+                return;
+            }
             if (s_count == Capacity)
             {
                 s_dropped++;

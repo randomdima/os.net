@@ -104,6 +104,8 @@ namespace OsNet.Kernel.Drivers
                 c = (char)(c - 'A' + 'a');
             if (s_control && c >= 'a' && c <= 'z')
                 c = (char)(c - 'a' + 1);                             // Ctrl+C = 0x03
+            else if (s_control && c == '\\')
+                c = '\x1C';
             ConsoleInput.Push(c);
         }
 

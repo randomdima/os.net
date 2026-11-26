@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Internal.TypeSystem;
 using Internal.TypeSystem.Ecma;
 using OsNet.Kernel.Memory;
@@ -15,13 +16,14 @@ namespace OsNet.Kernel.Execution
     /// holder object whose MethodTable describes them to the GC.
     /// </summary>
     /// <remarks>
-    /// Generic code is never shared, so each exact instantiation simply has its own statics.
-    /// Class constructors run on first use through the static-base helpers (<see cref="NonGCStaticBase"/>,
-    /// <see cref="GCStaticBase"/>, <see cref="InitClass"/>), which JIT-compiled code calls when
-    /// <see cref="JitHost"/> reports that a type still needs initialization. A thread that re-enters a
-    /// constructor it is running sees the type as initialized (ECMA-335 II.10.5.3.3); other threads wait.
-    /// Unlike CoreCLR, the first caller sees the constructor's exception itself, not wrapped; later ones get
-    /// TypeInitializationException. Cross-thread initialization cycles still wait forever.
+    /// <para>Generic code is never shared, so each exact instantiation simply has its own statics.</para>
+    /// <para>A type with a class constructor has NativeAOT's <c>StaticClassConstructionContext</c> just before its
+    /// non-GC statics: the constructor's entry point while it has not completed, then 0. Compiled code tests it inline
+    /// (getIsClassInitedFlagAddress) and calls the static-base helpers only while it is set. The helpers run the
+    /// constructor through the app CoreLib's <c>ClassConstructorRunner</c>, as NativeAOT does: one thread runs it while
+    /// others wait, a thread re-entering it or closing a cycle proceeds (ECMA-335 II.10.5.3.3), and a failure becomes a
+    /// TypeInitializationException that every later use rethrows. CoreLib's own types, which that runner relies on,
+    /// are initialized by the engine (<see cref="RunInKernel"/>).</para>
     /// </remarks>
     internal static unsafe class Statics
     {
@@ -39,12 +41,31 @@ namespace OsNet.Kernel.Execution
             public MetadataType Type;
             public byte* NonGCBase;
             public byte* GCBase;
+            /// <summary>The strong handle slot that roots, and holds, <see cref="GCBase"/>.</summary>
+            public void** GCSlot;
+            /// <summary>The construction context (before <see cref="NonGCBase"/>); null without a class constructor.</summary>
+            public nint* Context;
+            /// <summary>Index into each thread's <see cref="ThreadStaticsBlock"/>; -1 without thread statics.</summary>
+            public int ThreadStaticIndex = -1;
+            // Engine-run constructors only (RunInKernel):
             public InitState State;
             public ulong RunningThread;
+
+            public bool Initialized => Context == null || Volatile.Read(ref *Context) == 0;
         }
 
         private static readonly Dictionary<TypeDesc, TypeStatics> s_types = new Dictionary<TypeDesc, TypeStatics>();
-        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
+        private static readonly AddressMap<TypeStatics> s_byMethodTable = new AddressMap<TypeStatics>();
+        private static readonly Lock s_lock = new Lock();
+        private static int s_threadStaticTypes;
+
+        /// <summary>The app CoreLib's <c>ClassConstructorRunner.EnsureClassConstructorRun</c>, once its library is initialized.</summary>
+        private static delegate*<nint*, void> s_classConstructorRunner;
+
+        /// <summary>Called once the app CoreLib's library initializer ran: class constructors go through its runner from now on.</summary>
+        public static void UseClassConstructorRunner()
+            => s_classConstructorRunner = (delegate*<nint*, void>)MethodEntryPoints.Code(
+                CoreLib.Method("System.Runtime.CompilerServices", "ClassConstructorRunner", "EnsureClassConstructorRun"));
 
         /// <summary>The address of a static field's storage; allocates the type's statics, does not initialize them.</summary>
         public static byte* FieldAddress(FieldDesc field)
@@ -57,19 +78,62 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>Whether code touching <paramref name="type"/>'s statics must first make sure its constructor ran.</summary>
         public static bool NeedsInitialization(TypeDesc type)
+            => type.HasStaticConstructor && !Get((MetadataType)type).Initialized;
+
+        /// <summary>
+        /// The construction context compiled code tests inline (0 once initialized), and the statics base it then uses
+        /// directly; false for a type without a class constructor or without that kind of statics.
+        /// </summary>
+        public static bool TryGetInlineInitialization(TypeDesc type, bool gcStatics, out void* context, out void* staticBase)
         {
-            if (!type.HasStaticConstructor)
+            context = null;
+            staticBase = null;
+            if (!type.HasStaticConstructor || type is not MetadataType metadataType)
                 return false;
-            lock (s_lock)
-                return !s_types.TryGetValue(type, out TypeStatics statics) || statics.State != InitState.Done;
+            TypeStatics statics = Get(metadataType);
+            context = statics.Context;
+            staticBase = gcStatics ? statics.GCBase : statics.NonGCBase;
+            return staticBase != null;
+        }
+
+        /// <summary>
+        /// For reflection (NativeAOT's field accessors): the construction context of <paramref name="type"/>, or null
+        /// without a class constructor; its non-GC statics base; and the address of the slot holding its GC statics
+        /// object.
+        /// </summary>
+        public static void GetReflectionView(MetadataType type, out void* context, out void* nonGCBase, out void* gcSlot)
+        {
+            TypeStatics statics = Get(type);
+            context = statics.Context;
+            nonGCBase = statics.NonGCBase;
+            gcSlot = statics.GCSlot;
         }
 
         /// <summary>Runs <paramref name="type"/>'s class constructor unless it ran or is running on this thread.</summary>
         public static void EnsureInitialized(TypeDesc type)
         {
-            if (!type.HasStaticConstructor)
+            if (type.HasStaticConstructor)
+                EnsureInitialized(Get((MetadataType)type));
+        }
+
+        private static void EnsureInitialized(TypeStatics statics)
+        {
+            if (statics.Initialized)
                 return;
-            TypeStatics statics = Get((MetadataType)type);
+            if (s_classConstructorRunner != null && !IsCoreLibType(statics.Type))
+                s_classConstructorRunner(statics.Context);
+            else
+                RunInKernel(statics);
+        }
+
+        private static bool IsCoreLibType(MetadataType type) => type.Module == ExecutionEngine.Context.SystemModule;
+
+        /// <summary>
+        /// The engine's own constructor protocol, for the app CoreLib's types (and every type before its runner is
+        /// ready): the first caller sees the constructor's exception unwrapped; others wait by yielding.
+        /// </summary>
+        private static void RunInKernel(TypeStatics statics)
+        {
             ulong thread = Scheduler.Current->Id;
             while (true)
             {
@@ -87,7 +151,7 @@ namespace OsNet.Kernel.Execution
                     }
                 }
                 if (state == InitState.Failed)
-                    AppClassLibrary.Throw("System", "TypeInitializationException", "The type initializer for '" + type.ToString() + "' threw an exception.");
+                    AppClassLibrary.Throw("System", "TypeInitializationException", "The type initializer for '" + statics.Type.ToString() + "' threw an exception.");
                 Scheduler.Yield();
             }
 
@@ -96,13 +160,17 @@ namespace OsNet.Kernel.Execution
             bool completed = false;
             try
             {
-                ((delegate*<void>)MethodEntryPoints.Code(type.GetStaticConstructor()))();
+                ((delegate*<void>)*statics.Context)();
                 completed = true;
             }
             finally
             {
                 lock (s_lock)
+                {
                     statics.State = completed ? InitState.Done : InitState.Failed;
+                    if (completed)
+                        Volatile.Write(ref *statics.Context, 0);
+                }
             }
         }
 
@@ -114,7 +182,17 @@ namespace OsNet.Kernel.Execution
                     return statics;
                 statics = new TypeStatics { Type = type };
                 int nonGCSize = type.NonGCStaticFieldSize.AsInt;
-                if (nonGCSize != 0)
+                if (type.HasStaticConstructor)
+                {
+                    // The context word sits just before the base; the prefix keeps the base aligned.
+                    int alignment = Math.Max(type.NonGCStaticFieldAlignment.AsInt, sizeof(nint));
+                    var block = (byte*)NativeHeap.AllocateAligned((ulong)alignment, (ulong)(alignment + nonGCSize));
+                    new Span<byte>(block, alignment + nonGCSize).Clear();
+                    statics.NonGCBase = block + alignment;
+                    statics.Context = (nint*)statics.NonGCBase - 1;
+                    *statics.Context = (nint)MethodEntryPoints.EntryPoint(type.GetStaticConstructor());
+                }
+                else if (nonGCSize != 0)
                 {
                     statics.NonGCBase = (byte*)NativeHeap.AllocateAligned((ulong)type.NonGCStaticFieldAlignment.AsInt, (ulong)nonGCSize);
                     new Span<byte>(statics.NonGCBase, nonGCSize).Clear();
@@ -122,9 +200,11 @@ namespace OsNet.Kernel.Execution
                 if (type.GCStaticFieldSize.AsInt != 0)
                 {
                     void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: false));
-                    RuntimeServices.AllocateHandle(holder);
+                    statics.GCSlot = RuntimeServices.AllocateHandle(holder);
                     statics.GCBase = (byte*)holder;
                 }
+                if (type.ThreadNonGcStaticFieldSize.AsInt != 0 || type.ThreadGcStaticFieldSize.AsInt != 0)
+                    statics.ThreadStaticIndex = s_threadStaticTypes++;
                 s_types.Add(type, statics);
                 return statics;
             }
@@ -141,63 +221,114 @@ namespace OsNet.Kernel.Execution
 
         // ---- helpers called by JIT-compiled code (CORINFO_HELP_GET_*STATIC_BASE, CORINFO_HELP_INITCLASS) ----
 
+        /// <summary>The statics of the type <paramref name="methodTable"/> describes: no lock once known.</summary>
+        private static TypeStatics ForMethodTable(MethodTable* methodTable)
+            => s_byMethodTable.Get((nint)methodTable)
+                ?? s_byMethodTable.GetOrAdd((nint)methodTable, Get((MetadataType)RuntimeTypes.TypeOf(methodTable)));
+
         public static byte* NonGCStaticBase(MethodTable* type)
         {
-            TypeDesc typeDesc = RuntimeTypes.TypeOf(type);
-            EnsureInitialized(typeDesc);
-            return Get((MetadataType)typeDesc).NonGCBase;
+            TypeStatics statics = ForMethodTable(type);
+            EnsureInitialized(statics);
+            return statics.NonGCBase;
         }
 
         public static byte* GCStaticBase(MethodTable* type)
         {
-            TypeDesc typeDesc = RuntimeTypes.TypeOf(type);
-            EnsureInitialized(typeDesc);
-            return Get((MetadataType)typeDesc).GCBase;
+            TypeStatics statics = ForMethodTable(type);
+            EnsureInitialized(statics);
+            return statics.GCBase;
         }
 
-        public static void InitClass(MethodTable* type) => EnsureInitialized(RuntimeTypes.TypeOf(type));
+        public static void InitClass(MethodTable* type) => EnsureInitialized(ForMethodTable(type));
 
         // ---- thread statics: per thread and type, allocated on the thread's first access ----
 
-        private sealed unsafe class ThreadStatics
+        private struct ThreadStaticsEntry
         {
             public byte* NonGCBase;
             public byte* GCBase;
+            /// <summary>The strong handle that roots <see cref="GCBase"/>'s holder.</summary>
+            public void** Handle;
+            public bool Allocated;
         }
 
-        /// <summary>Keyed by thread id, never by TCB address: control blocks of exited threads are reused.</summary>
-        private static readonly Dictionary<(ulong Thread, TypeDesc Type), ThreadStatics> s_threadStatics = new Dictionary<(ulong, TypeDesc), ThreadStatics>();
-
-        public static byte* NonGCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type).NonGCBase;
-
-        public static byte* GCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type).GCBase;
-
-        /// <remarks>Storage is never reclaimed when a thread exits (no thread-exit hook into the engine yet).</remarks>
-        private static ThreadStatics CurrentThreadStatics(MethodTable* methodTable)
+        /// <summary>A thread's thread statics (<see cref="ThreadControlBlock.AppThreadStatics"/>), touched only by that thread: a capacity, then entries.</summary>
+        private struct ThreadStaticsBlock
         {
-            var type = (MetadataType)RuntimeTypes.TypeOf(methodTable);
-            EnsureInitialized(type);
-            var key = (Scheduler.Current->Id, (TypeDesc)type);
-            lock (s_lock)
+            public long Capacity;
+
+            public static ThreadStaticsEntry* Entries(ThreadStaticsBlock* block) => (ThreadStaticsEntry*)(block + 1);
+        }
+
+        public static byte* NonGCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type)->NonGCBase;
+
+        public static byte* GCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type)->GCBase;
+
+        private static ThreadStaticsEntry* CurrentThreadStatics(MethodTable* methodTable)
+        {
+            TypeStatics statics = ForMethodTable(methodTable);
+            EnsureInitialized(statics);
+            int index = statics.ThreadStaticIndex;
+            var block = (ThreadStaticsBlock*)Scheduler.Current->AppThreadStatics;
+            if (block != null && index < block->Capacity && ThreadStaticsBlock.Entries(block)[index].Allocated)
+                return &ThreadStaticsBlock.Entries(block)[index];
+            return AllocateThreadStatics(statics);
+        }
+
+        private static ThreadStaticsEntry* AllocateThreadStatics(TypeStatics statics)
+        {
+            ThreadControlBlock* thread = Scheduler.Current;
+            int index = statics.ThreadStaticIndex;
+            var block = (ThreadStaticsBlock*)thread->AppThreadStatics;
+            if (block == null || index >= block->Capacity)
             {
-                if (s_threadStatics.TryGetValue(key, out ThreadStatics statics))
-                    return statics;
-                statics = new ThreadStatics();
-                int nonGCSize = type.ThreadNonGcStaticFieldSize.AsInt;
-                if (nonGCSize != 0)
+                int capacity = Math.Max(16, Math.Max(index + 1, block == null ? 0 : (int)block->Capacity * 2));
+                var grown = (ThreadStaticsBlock*)NativeHeap.AllocateZeroed((ulong)(sizeof(ThreadStaticsBlock) + capacity * sizeof(ThreadStaticsEntry)));
+                grown->Capacity = capacity;
+                if (block != null)
                 {
-                    statics.NonGCBase = (byte*)NativeHeap.AllocateAligned((ulong)type.ThreadNonGcStaticFieldAlignment.AsInt, (ulong)nonGCSize);
-                    new Span<byte>(statics.NonGCBase, nonGCSize).Clear();
+                    new Span<ThreadStaticsEntry>(ThreadStaticsBlock.Entries(block), (int)block->Capacity).CopyTo(new Span<ThreadStaticsEntry>(ThreadStaticsBlock.Entries(grown), capacity));
+                    NativeHeap.Free(block);
                 }
-                if (type.ThreadGcStaticFieldSize.AsInt != 0)
-                {
-                    void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: true));
-                    RuntimeServices.AllocateHandle(holder);
-                    statics.GCBase = (byte*)holder;
-                }
-                s_threadStatics.Add(key, statics);
-                return statics;
+                thread->AppThreadStatics = grown;
+                block = grown;
             }
+            ThreadStaticsEntry* entry = &ThreadStaticsBlock.Entries(block)[index];
+            MetadataType type = statics.Type;
+            int nonGCSize = type.ThreadNonGcStaticFieldSize.AsInt;
+            if (nonGCSize != 0)
+            {
+                entry->NonGCBase = (byte*)NativeHeap.AllocateAligned((ulong)type.ThreadNonGcStaticFieldAlignment.AsInt, (ulong)nonGCSize);
+                new Span<byte>(entry->NonGCBase, nonGCSize).Clear();
+            }
+            if (type.ThreadGcStaticFieldSize.AsInt != 0)
+            {
+                void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: true));
+                entry->Handle = RuntimeServices.AllocateHandle(holder);
+                entry->GCBase = (byte*)holder;
+            }
+            entry->Allocated = true;
+            return entry;
+        }
+
+        /// <summary>Frees the current thread's thread statics; it runs no more app code.</summary>
+        public static void ReleaseThreadStatics()
+        {
+            ThreadControlBlock* thread = Scheduler.Current;
+            var block = (ThreadStaticsBlock*)thread->AppThreadStatics;
+            if (block == null)
+                return;
+            thread->AppThreadStatics = null;
+            for (int i = 0; i < block->Capacity; i++)
+            {
+                ThreadStaticsEntry* entry = &ThreadStaticsBlock.Entries(block)[i];
+                if (entry->NonGCBase != null)
+                    NativeHeap.FreeAligned(entry->NonGCBase);
+                if (entry->Handle != null)
+                    RuntimeServices.FreeHandle(entry->Handle);
+            }
+            NativeHeap.Free(block);
         }
     }
 }

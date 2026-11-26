@@ -55,12 +55,24 @@ namespace OsNet.Kernel.Platform
 
         /// <summary>The kernel release (uname -r) for <c>Environment.OSVersion</c>: a heap copy, which the caller frees.</summary>
         [RuntimeExport("SystemNative_GetUnixRelease")]
-        private static byte* GetUnixRelease()
+        private static byte* GetUnixRelease() => CopyToHeap("0.1.0-os.net"u8);
+
+        /// <summary>
+        /// The executable's path, as minipal_getexepath gives it: a heap copy the caller frees.
+        /// <c>AppContext.BaseDirectory</c> is its directory.
+        /// </summary>
+        /// <remarks>
+        /// All apps share one domain, which caches the answer, so it names the runtime in <c>/system</c> (beside the
+        /// framework) rather than any one app. The file does not exist.
+        /// </remarks>
+        [RuntimeExport("SystemNative_GetProcessPath")]
+        private static byte* GetProcessPath() => CopyToHeap("/system/osnet"u8);
+
+        private static byte* CopyToHeap(ReadOnlySpan<byte> text)
         {
-            ReadOnlySpan<byte> release = "0.1.0-os.net"u8;
-            var copy = (byte*)NativeHeap.Allocate((ulong)release.Length + 1);
-            release.CopyTo(new Span<byte>(copy, release.Length));
-            copy[release.Length] = 0;
+            var copy = (byte*)NativeHeap.Allocate((ulong)text.Length + 1);
+            text.CopyTo(new Span<byte>(copy, text.Length));
+            copy[text.Length] = 0;
             return copy;
         }
 
