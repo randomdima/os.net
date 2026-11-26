@@ -159,6 +159,8 @@ These are stages, each independently useful and measured. Names are descriptive;
 - **Wake bias** (Singularity): a thread woken by an event runs before preempted threads and inherits the waker's remaining quantum. Request/response chains (interrupt → driver thread → socket waiter → pool worker) then flow without waiting for a tick.
 - **Timer:** one-shot TSC-deadline, tickless when idle. Timed waits get sub-millisecond resolution instead of today's 10 ms.
 - **Preemption:** kept, so runaway loops don't own a core. Stop-the-world uses IPIs. Precise roots later add safe points or return-address hijack (OS-Plan §3.9).
+- **Deferred preemption:** a per-CPU "don't preempt" counter. When the timer fires inside such a section, it only sets "reschedule pending", and the thread switches as the section ends. Most kernel code then needs no `cli`; the three lock kinds are in OS-Plan §3.8.
+- **Interrupt dispatch without the global lock:** a handler takes only the IRQ-safe locks it needs (Tech-Debt R13). Exceptions use trap gates (R25). Device vectors are spread across CPUs (R26).
 
 ### S6 — Cheap blocked threads
 - **Demand-committed stacks.** A page fault from stack growth currently lands on the faulting stack itself and escalates to a double fault, because only #DF, NMI and #MC have IST stacks (`Gdt.cs`, `Interrupts.cs`). So:

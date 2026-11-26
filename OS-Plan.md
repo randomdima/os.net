@@ -220,11 +220,20 @@ Today all of these already sit behind three types (`Drivers/Virtio/VirtioPciTran
   - stop-the-world must reach threads in loops without GC polls;
   - timeouts must fire.
 - **Threads stay cheap:** a demand-committed, guard-paged stack and a small control block. A dedicated thread per driver queue or per blocking job is affordable.
-- **Locks.** The single kernel lock (`Threading/InterruptGuard.cs`, `KernelLock.cs`) splits as contention shows. The first candidates the reviews identified:
-  - the allocator (per-CPU allocation contexts);
+- **Locks.** Today one kernel lock (`Threading/InterruptGuard.cs`, `KernelLock.cs`) serves everything, and it always disables interrupts. It is replaced by three kinds, chosen by who else touches the data:
+
+  | Kind | Interrupts | For |
+  |---|---|---|
+  | **IRQ-safe spinlock** (disables interrupts, then spins) | Off | Only state an interrupt handler also touches: run queues, wait and event signalling, the timer list, per-device completion flags |
+  | **Spinlock with preemption off** (a per-CPU counter, not `cli`) | On | Short sections no handler touches: page tables, the native heap, the JIT frame tables |
+  | **Sleeping mutex** | On | Long sections, or ones that allocate: the JIT, the VFS, the network stack |
+
+  This works because handlers only acknowledge the device and signal (§3.5), so very little state is shared with interrupt context. When the timer fires inside a preemption-off section, it only marks "reschedule pending", and the switch happens when the section ends. The first sections to move off the global lock:
+  - the allocator (per-thread allocation contexts: the fast path takes no lock);
   - the scheduler (per-CPU queues);
   - the JIT (per-compilation context instead of one global compile lock);
-  - the runtime-type and statics lookups that compiled code reaches on hot paths.
+  - the runtime-type and statics lookups that compiled code reaches on hot paths;
+  - the log (a per-CPU ring buffer drained by a thread).
 - **TLB shootdown** comes before any kernel range is reused or re-protected.
 
 ### 3.9 Memory and GC
@@ -402,6 +411,8 @@ Rejected for now, kept for reference:
 - **GC roots.** An object referenced only from unmanaged memory must also be reachable from a root: stacks, saved registers, TLS, statics, handles.
 - **Interrupt entry** saves full register and XSAVE state and keeps RSP 16-byte aligned. #DF, NMI and #MC use IST stacks. Native code is built `-mno-red-zone`.
 - **A null dereference while the kernel lock is held must panic**, not unwind. Today it unwinds; see [Tech-Debt.md](Tech-Debt.md).
+- **Interrupts are off only for microseconds:** inside IRQ-safe locks (§3.8), the context switch, the idle loop's `sti; hlt`, and interrupt handlers, which only acknowledge and signal. Everything else runs with interrupts on. IF=0 time is measured per call site (Tech-Debt R24).
+- **Apps reach the nucleus only through the app ABI exports**, never through privileged entry points (Tech-Debt E19).
 
 These rules apply only to the nucleus. Host code is ordinary .NET.
 
