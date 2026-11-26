@@ -35,6 +35,25 @@ namespace OsNet.Kernel.Execution
         /// <summary>Marks an app exception the kernel throws on purpose from its own frame, so it is not reported as escaping.</summary>
         public static void ThrowingFromKernel(void* exception) => s_lastReported = exception;
 
+        [System.Runtime.RuntimeImport("RhpThrowEx"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void ThrowEx(void* exception);
+
+        /// <summary>
+        /// Throws an app-world exception from a kernel frame that app code called (a runtime helper or export); it
+        /// unwinds into the app, which can catch it.
+        /// </summary>
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void Throw(void* exception)
+        {
+            ThrowingFromKernel(exception);
+            ThrowEx(exception);
+        }
+
+        /// <summary>Throws a new app <c>typeNamespace.typeName</c> built with its (string message) constructor.</summary>
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void Throw(string typeNamespace, string typeName, string message) =>
+            Throw(AppObjects.NewException(typeNamespace, typeName, message));
+
         /// <summary>Logs, once per exception, an app exception that app code did not handle and that is now unwinding kernel frames.</summary>
         private static void ReportEscape(void* exception)
         {

@@ -20,6 +20,8 @@ namespace OsNet.Kernel.Execution
     /// <see cref="GCStaticBase"/>, <see cref="InitClass"/>), which JIT-compiled code calls when
     /// <see cref="JitHost"/> reports that a type still needs initialization. A thread that re-enters a
     /// constructor it is running sees the type as initialized (ECMA-335 II.10.5.3.3); other threads wait.
+    /// Unlike CoreCLR, the first caller sees the constructor's exception itself, not wrapped; later ones get
+    /// TypeInitializationException. Cross-thread initialization cycles still wait forever.
     /// </remarks>
     internal static unsafe class Statics
     {
@@ -28,6 +30,8 @@ namespace OsNet.Kernel.Execution
             NotStarted,
             Running,
             Done,
+            /// <summary>The constructor threw: every later use throws TypeInitializationException.</summary>
+            Failed,
         }
 
         private sealed unsafe class TypeStatics
@@ -69,26 +73,37 @@ namespace OsNet.Kernel.Execution
             ulong thread = Scheduler.Current->Id;
             while (true)
             {
+                InitState state;
                 lock (s_lock)
                 {
-                    if (statics.State == InitState.Done)
+                    state = statics.State;
+                    if (state == InitState.Done || (state == InitState.Running && statics.RunningThread == thread))
                         return;
-                    if (statics.State == InitState.Running && statics.RunningThread == thread)
-                        return;
-                    if (statics.State == InitState.NotStarted)
+                    if (state == InitState.NotStarted)
                     {
                         statics.State = InitState.Running;
                         statics.RunningThread = thread;
                         break;
                     }
                 }
+                if (state == InitState.Failed)
+                    AppClassLibrary.Throw("System", "TypeInitializationException", "The type initializer for '" + type.ToString() + "' threw an exception.");
                 Scheduler.Yield();
             }
 
-            MethodDesc constructor = type.GetStaticConstructor();
-            ((delegate*<void>)MethodEntryPoints.Code(constructor))();
-            lock (s_lock)
-                statics.State = InitState.Done;
+            // The constructor's own exception, an app object, passes on to the caller; a finally sees it without
+            // having to catch an app-world type.
+            bool completed = false;
+            try
+            {
+                ((delegate*<void>)MethodEntryPoints.Code(type.GetStaticConstructor()))();
+                completed = true;
+            }
+            finally
+            {
+                lock (s_lock)
+                    statics.State = completed ? InitState.Done : InitState.Failed;
+            }
         }
 
         private static TypeStatics Get(MetadataType type)

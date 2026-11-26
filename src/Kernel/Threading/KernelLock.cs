@@ -21,8 +21,12 @@ namespace OsNet.Kernel.Threading
         public static void Acquire()
         {
             PerCpu* cpu = PerCpu.This;
-            if (cpu->KernelLockDepth++ != 0)
+            if (cpu->KernelLockDepth != 0)
+            {
+                cpu->KernelLockDepth++;
                 return;
+            }
+            // The depth is set only once owned: an NMI or #MC arriving during the spin must not see itself as owner.
             int me = cpu->Index + 1;
             while (Interlocked.CompareExchange(ref s_owner, me, Free) != Free)
             {
@@ -33,6 +37,7 @@ namespace OsNet.Kernel.Threading
                     Cpu.Pause();
                 }
             }
+            cpu->KernelLockDepth = 1;
         }
 
         public static void Release()

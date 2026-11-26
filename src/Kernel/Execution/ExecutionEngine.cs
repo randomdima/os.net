@@ -37,13 +37,23 @@ namespace OsNet.Kernel.Execution
             ("System.Diagnostics.Debugger.IsSupported", false),
         };
 
+        /// <remarks>
+        /// Then every <c>app.name=value</c> kernel command-line option becomes <c>AppContext.SetData(name, value)</c>, as a
+        /// runtimeconfig.json property: e.g. <c>app.System.Threading.ThreadPool.MinThreads=8</c>.
+        /// </remarks>
         private static void ConfigureAppContext()
         {
-            MethodDesc setSwitch = CoreLib.Method("System", "AppContext", "SetSwitch");
-            var call = (delegate*<void*, bool, void>)MethodEntryPoints.Code(setSwitch);
+            var setSwitch = (delegate*<void*, bool, void>)MethodEntryPoints.Code(CoreLib.Method("System", "AppContext", "SetSwitch"));
             foreach ((string name, bool value) in s_switches)
-                call(AppObjects.NewString(name), value);
+                setSwitch(AppObjects.NewString(name), value);
+
+            s_setData = (delegate*<void*, void*, void>)MethodEntryPoints.Code(CoreLib.Method("System", "AppContext", "SetData"));
+            Boot.CommandLine.ForEachOption("app", &SetData);
         }
+
+        private static delegate*<void*, void*, void> s_setData;
+
+        private static void SetData(string name, string value) => s_setData(AppObjects.NewString(name), AppObjects.NewString(value));
 
         /// <summary>Framework libraries whose initializers ILC's startup code runs, after CoreLib's, in this order.</summary>
         private static readonly string[] s_initializedLibraries =

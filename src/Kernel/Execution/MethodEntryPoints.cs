@@ -127,15 +127,18 @@ namespace OsNet.Kernel.Execution
             return precode;
         }
 
+        /// <remarks>The entry's own lock makes threads first calling the same method wait for one compilation.</remarks>
         private static void* EnsureCompiled(Entry entry)
         {
-            if (entry.Code == null)
+            if (entry.Code != null)
+                return entry.Code;
+            lock (entry)
             {
-                bool tier0 = TieringEnabled && !entry.Method.IsAggressiveOptimization;
-                void* code = JitHost.Compile(entry.Method, tier0, out bool producedTier0);
-                lock (s_lock)
+                if (entry.Code == null)
                 {
-                    if (entry.Code == null)
+                    bool tier0 = TieringEnabled && !entry.Method.IsAggressiveOptimization;
+                    void* code = JitHost.Compile(entry.Method, tier0, out bool producedTier0);
+                    lock (s_lock)
                     {
                         entry.Code = code;
                         SetCell(entry, producedTier0 ? CreateCountingStub(entry) : code);
@@ -143,8 +146,8 @@ namespace OsNet.Kernel.Execution
                             Tier0Methods++;
                     }
                 }
+                return entry.Code;
             }
-            return entry.Code;
         }
 
         private static void SetCell(Entry entry, void* target) => *(void**)CodeHeap.WritableAlias(entry.Precode + CellOffset) = target;
@@ -255,13 +258,8 @@ namespace OsNet.Kernel.Execution
             }
             // Thrown from here, outside the kernel's own dispatch, it unwinds through the prestub into the caller:
             // the app sees the failure as its own exception type, which it can catch.
-            void* exception = AppObjects.NewException(failure.AppExceptionNamespace, failure.AppExceptionName, failure.Message);
-            AppClassLibrary.ThrowingFromKernel(exception);
-            ThrowInApp(exception);
+            AppClassLibrary.Throw(failure.AppExceptionNamespace, failure.AppExceptionName, failure.Message);
             return null;
         }
-
-        [RuntimeImport("RhpThrowEx"), MethodImpl(MethodImplOptions.InternalCall)]
-        private static extern void ThrowInApp(void* exception);
     }
 }

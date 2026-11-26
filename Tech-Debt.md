@@ -12,34 +12,15 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| C1 | `src/Kernel/Threading/Scheduler.cs:360` | **Idle wake-up race.** `guard.Exit()` re-enables interrupts before `s_idleCpus` is incremented. A `MakeReady` in that window sends no IPI, so a ready thread waits up to one tick. The comment at `boot/entry.S:363` about the `sti` shadow does not hold. | Disable interrupts, increment, re-check the ready queue, then `sti; hlt`. | S | P0 |
-| C2 | `src/Kernel/Runtime/Unwinding/FrameIterator.cs:186-216` | **Unsynchronised JIT frame table.** `Find` reads `s_dynamic` without the lock while `RegisterDynamic` (e.g. the tier-up thread on another CPU) shifts entries and frees the old array. Exception dispatch and stack traces can read freed memory. | Publish a new array, then free the old one later, or search under the lock. Merging with E16 removes one of the two tables. | S | P0 |
-| C3 | `src/Kernel/Threading/Scheduler.cs:392` | `++s_nextId` runs outside the guard, so two CPUs can create threads with the same id. Thread statics are keyed by id. | `Interlocked.Increment`. | S | P0 |
-| C4 | `src/Kernel/Arch/X64/Smp.cs:74`, `PerCpu.cs:52` | AP index is the Limine CPU-array slot while the BSP is hard-coded 0. If the BSP is not slot 0, two CPUs share index 0, and both advance `Timer.Ticks` and wake sleepers. | Number APs with a counter starting at 1. | S | P0 |
-| C5 | `src/Kernel/Runtime/HardwareExceptions.cs:33` | A null dereference inside an `InterruptGuard` section becomes a managed throw that unwinds past `guard.Exit()`. The lock stays held with interrupts off, so the machine deadlocks. | Panic when the faulting context holds the kernel lock or has IF clear. | S | P0 |
-| C6 | `src/Kernel/Threading/KernelLock.cs:24` | Depth is incremented before the CAS succeeds. An NMI or #MC during the spin sees depth ≠ 0 and runs as if it held the lock. | Increment after acquiring, or skip the lock for IST vectors. | S | P0 |
-| C7 | `src/Kernel/Memory/KernelAddressSpace.cs:92` | `MapMmio` calls `Map4K` without the kernel lock. Concurrent table creation can lose an intermediate table. | Take the lock. Better: one `Commit` helper that holds it (R6). | S | P0 |
-| C8 | `src/Kernel/FileSystems/Vfs.cs:217`, `FatVolume.Write.cs:207-252` | **FAT corruption.** Each open has its own `FatNode` with a copy of the directory entry. Unlink, rename or a second writer leaves other nodes writing into freed clusters and slots. Two writers on an empty file both allocate chains. | One shared node per (directory cluster, slot) with an open count; free on last close. | M | P0 |
-| C9 | `src/Kernel/Net/NetworkStack.cs:219` | `DhcpMessageType` reads `message[o+2]` after checking only `o+1`. A malformed DHCP reply panics the kernel. | Bound-check; merge with the `DhcpOption` walker (`:229`). | S | P0 |
-| C10 | `src/Kernel/Execution/Statics.cs:64-92` | A throwing `.cctor` leaves the type `Running`: other threads spin forever, and the owner later treats it as initialised. Cross-thread cycles also spin forever. | Add a `Failed` state that throws `TypeInitializationException`; wait on an event; detect cycles. | S/M | P0 |
-| C11 | `src/Kernel/Execution/MethodEntryPoints.cs:130-148` | `EnsureCompiled` checks for code outside the compile lock, so N threads first-calling a method compile it N times. The losers' code stays registered. | Re-check after taking the lock, or keep a per-entry compiling state. | S | P0 |
-| C12 | `src/Kernel/Execution/JitHost.cs:80-90` | Method IL and locals are resolved outside the `try`. `TypeSystemException`/`NotSupportedException` escape unconverted, and a kernel exception unwinds into app frames. | Widen the `try` to cover them. | S | P0 |
-| C13 | `src/Kernel/Execution/JitHost.cs:78` | The compile lock is re-entrant, so a nested compile would overwrite the static per-compilation state. | Panic on re-entry until E15 removes the static state. | S | P0 |
-| C14 | `src/Kernel/Execution/JitHost.Delegates.cs:123` | Throws a kernel-world `EntryPointNotFoundException` into app code. The same method throws app-world exceptions elsewhere. | Throw the app exception. | S | P0 |
-| C15 | `src/Kernel/Execution/AppTypeSystemContext.cs:21,77-103` | `_modules` is mutated from JIT callbacks, reflection and `RunFromApp` without a lock. | Lock it. | S | P0 |
+| C10 | `src/Kernel/Execution/Statics.cs` | A failed class constructor now fails every later use with `TypeInitializationException`, but the first caller sees the constructor's own exception unwrapped (CoreCLR wraps it). Other threads still wait by yielding, and a cross-thread initialization cycle still waits forever. | Wrap the first exception (needs an app-world catch in the kernel); wait on an event; detect cycles as CoreCLR does. | S/M | P1 |
 | C16 | `framework/System.Private.StackTraceMetadata/StackTraceMetadata.cs:11,32` | A frame description over 1024 chars is truncated, `IndexOf('\n')` returns -1, and `Slice` throws inside `Exception.ToString()`. Long generic names (DI, Kestrel) hit it. `AppLauncher.cs:38` truncates the app list the same way. | Return the needed length and retry with a larger buffer. | S | P1 |
-| C17 | `src/Kernel/Diagnostics/Panic.cs:78-85` | Panic depth is not atomic, and only the panicking CPU halts; the others keep printing. | The first panicker wins via `Interlocked`; stop the others by IPI or NMI. | S | P0 |
 | C18 | `src/Kernel/Net/Tcp.cs:288,399` | No persist timer: zero-window probes count as retransmits, so a live connection dies with `ETIMEDOUT` after about 2 minutes when the peer stops reading. | Separate persist state; do not count probes. | M | P5 |
 | C19 | `src/Kernel/Net/Tcp.cs:285,383-415` | No FIN-WAIT-2 timeout, so connections leak when the peer never sends FIN. TIME-WAIT is skipped. | Add the timers. | S | P5 |
 | C20 | `src/Kernel/Platform/SystemNativeFiles.Sockets.cs:26,239-262` | `ReceiveMessage` ignores flags, so `MSG_PEEK` consumes data. | Implement peek, or return `EOPNOTSUPP` for unknown flags. | S | P5 |
 | C21 | `src/Kernel/Net/NetworkStack.cs:464-479`, `Tcp.cs:237` | No IPv4, UDP or TCP checksum verification. Fragments are parsed as whole datagrams. The TCP destination address is not checked. | Verify checksums, drop fragments, filter the destination. | S | P5 |
 | C22 | `src/Kernel/Platform/SystemNative.cs:40` | `MMap` with an fd returns failure without setting errno, so the BCL reports a stale error. | Set `ENOTSUP`. | S | P3 |
-| C23 | `src/Kernel/Platform/SystemNative.cs:143` | `SchedGetCpu` returns 0 on SMP. The thread pool and striped collections use it. | Return the CPU index. | S | P0 |
 | C24 | `src/Kernel/Drivers/Ps2Keyboard.cs:101-106` | Caps Lock is applied before Ctrl, so Ctrl+C with Caps Lock yields `'C'`. | Fold case before the control mapping. | S | Any |
-| C25 | `src/Kernel/Drivers/Network/VirtioNet.cs:113-116` | `written - HeaderBytes` underflows when `written < 12`. | Guard the length. | S | P0 |
 | C26 | `src/Kernel/Net/Dns.cs` | The resolver records a CNAME but never re-queries, although the README says CNAMEs are followed. | Follow the chain (bounded). | S | P5 |
-| C28 | `src/Kernel/Platform/SystemNative.cs:84` | `SystemNative_GetCpuUtilization` returns `int 0`, while CoreLib declares `double` (`Interop.GetCpuUtilization.cs`). The thread pool reads garbage from `xmm0`, and that value gates starvation injection (below 80%) and hill climbing (above 95%). | Return `double`, computed from per-CPU idle time (Scheduling-Plan S1). | S | P0 |
-| C29 | `src/Kernel/Execution/AppThreads.cs:23-33` | `Thread(maxStackSize)` is ignored, and threads are created non-joinable. The thread exit callback is one static field, not per domain. | Honour the stack size; keep the callback with the domain (E12). | S | P0 |
 | C27 | `src/Kernel/Platform/SystemNativeFiles*.cs` | `PRead`/`LSeek`/`FStat` on a socket return `EBADF`; Linux gives `ESPIPE`, or `S_IFSOCK` for fstat. | Fall out of S1's descriptor objects. | S | P3 |
 
 ## 2. Execution engine
@@ -61,21 +42,14 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 | E13 | `src/Kernel/Execution/JitHost.Objects.cs:172,239,537`, `JitHost.Casting.cs:101` | Optimisation callbacks are stubbed: devirtualisation, static-readonly folding, exact classes, default comparers, `getTypeLayout`. Tier-1 code is weaker than upstream's. | Port upstream `CorInfoImpl` logic callback by callback, measuring each. | M | P4 |
 | E14 | `src/Kernel/Runtime/Jit/CodeHeap.cs:14,38` | A fixed 64 MiB bump heap: no reclamation of tier-0, stub or failed-compile code, and exhaustion panics the kernel. | Grow by reserving more ranges; throw `OutOfMemoryException`; later free tier-0 code once no stack holds it. | M | P8 |
 | E15 | `src/Kernel/Execution/JitHost.cs:44-68,103`, `native/jit/osnet_cxxrt.cpp:21`, `osnet_pal.cpp:22` | Per-compilation state is static and one global lock serialises all compiles. The native glue relies on it: non-atomic static-local guards and no-op critical sections. | A per-compilation context passed as the JIT's `this` handle; real guards and critical sections; concurrent compiles. | L | P4 |
-| E16 | `src/Kernel/Execution/JitFrames.cs:46,83`, `Runtime/Unwinding/FrameIterator.cs:186` | Two parallel sorted address tables for JIT code. | One table whose entries carry the method record. | M | P0 (with C2) |
 | E19 | `tools/gen-export-table.sh`, `src/Kernel/Execution/NativeBinding.cs` | The export table includes the asm entry points (`osnet_disable_interrupts`, `osnet_wrmsr`, `osnet_load_idt`, …), and an app P/Invoke binds to any export by name, so apps can execute privileged operations. | Split exports into the app ABI (`SystemNative_*`, `CryptoNative_*`, `OsNet*`) and nucleus-internal symbols; bind app P/Invokes only to the former. | S | P3 |
-| E18 | `src/Kernel/Execution/ExecutionEngine.cs:32-45` | Domain setup sets only boolean AppContext switches, so numeric runtime settings (thread pool `MinThreads`, `Blocking.*`, `HillClimbing.*`) can't be set. | Support `AppContext.SetData` values from configuration. | S | P0 |
 | E17 | `src/Kernel/Execution/JitHost.cs:184`, `JitHost.Calls.cs:193`, `JitHost.Objects.cs:323`, `JitHost.Code.cs:131` | Code embeds absolute handle, cell and MethodTable addresses, and relocations are applied without being recorded. The handle table roots every type and IL body forever. This blocks unloading and a code cache. | Record relocations symbolically; scope handles and cells per load context. | L | P6, P8 |
 
 ## 3. Runtime, memory, threading
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| R1 | `src/Kernel/Runtime/RuntimeServices.cs:225-246`, `PhysicalMemory.cs:121`, `NativeHeap.cs:73`, `ThreadLocalStorage.cs:52`, `Drivers/Virtio/Virtqueue.cs:50` | `MemoryOps.Zero`/`Move` and four other loops work byte by byte. They zero every allocation under the global lock and back `Array.Copy`. | Route all of them to the `memset`/`memmove` already in `entry.S` (`rep stosb`/`movsb`). | S | P0 |
 | R2 | `src/Kernel/Runtime/RuntimeServices.cs:163-207` | Dependent handles never reuse freed slots, and the table is fixed at 16384. `ConditionalWeakTable` churn will panic. | A free list of slot pairs; a table that grows in segments. | S/M | P1 |
-| R3 | `src/Kernel/Memory/NativeHeap.cs:110-124` | `Free` merges only with the next block; a free predecessor is never revisited. Allocate and free are O(n) under the global lock. | Merge on both sides; size classes if the native heap shows up in profiles. | S | P0 |
-| R4 | `src/Kernel/Runtime/Finalization.cs:121-131` | Each dequeue shifts the whole ready array: O(n²) with interrupts off. | Ring buffer or head index. | S | P0 |
-| R5 | `src/Kernel/Runtime/GcHeap.cs:139`, `Memory/FrameBitmap.cs:140` | Bit scans loop bit by bit; `HighestSetBit` runs for every conservative candidate. | `BitOperations.LeadingZeroCount`/`TrailingZeroCount`. | S | P0 |
-| R6 | `GcHeap.Commit`, `NativeHeap.cs:54`, `KernelAddressSpace.AllocateStack/AllocateZeroed`, `Jit/CodeHeap.cs:44` | The same "map a fresh zeroed frame per page" loop five times, some taking the lock per page. | One `KernelAddressSpace.Commit(range, flags)` holding the lock once. | S | P0 |
 | R7 | `src/Kernel/Memory/PageTables.cs:83`, `KernelAddressSpace.cs:133` | No TLB shootdown, yet stacks and TLS blocks that ran on other CPUs are freed and their frames reused. A stale TLB entry turns use-after-free into silent corruption. | A shootdown IPI per batch, or defer frame reuse until every CPU has flushed. | M | P4 |
 | R8 | `src/Kernel/Runtime/GcHeap.cs:222-254` | Every allocation disables interrupts, takes the global lock and searches the free list. `s_collecting`/`NeedsCollection` are read unsynchronised, so collections can run back to back. | Per-CPU allocation contexts (bump within a claimed block); lock only on refill. The standalone GC brings its own allocation contexts in P7, so keep the P4 version minimal. | L | P4 |
 | R9 | `src/Kernel/Threading/ThreadControlBlock.cs:77`, `Scheduler.cs:316-352` | `WaitQueue.Enqueue` walks to the tail. Sleeper insert and remove are O(n). `MakeReady` broadcasts the wake IPI to all CPUs. | A tail pointer; a sleeper heap or timer wheel; an IPI to one idle CPU from a bitmask. | M | P4 |
@@ -127,18 +101,11 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| B1 | `Makefile:115-119` | `FRAMEWORK_SMALL`/`FRAMEWORK_EXTENSIONS` are expanded when the Makefile is parsed, before the runtime pack is restored. A clean NuGet cache (CI) produces an image without facades or `Microsoft.Extensions.*`. | A restore stamp, then generate the list into a file the image depends on. | M | P0 |
-| B2 | `tools/build-native-jit.sh:71` | Objects rebuild only when their `.cpp` changes; header changes recompile nothing. | Compiler depfiles (`-MMD`). | M | P0 |
-| B3 | `Makefile:143` | MetadataGen does not depend on the runtime-sources stamp, so `make -j` races on a fresh clone. | Add the prerequisite. | S | P0 |
-| B4 | `Makefile:84` | `ROSLYN_DIR` uses the `global.json` version, while `rollForward: latestPatch` allows newer SDKs. | Use `dotnet --version`. | S | P0 |
-| B5 | `tools/fetch-{limine,musl,runtime-sources}.sh` | The stamp files ignore the version, so a version bump never refetches. | Write the version into the stamp and compare. | S | P0 |
 | B6 | `Makefile:89,103`, `tools/fetch-runtime-sources.sh:6` | `11.0.0` is hard-coded three times; the ILCompiler version is implicit from the SDK. | One `RUNTIME_VERSION`; pin `RuntimeFrameworkVersion`. | S | Any |
 | B7 | `Makefile:149-202` | 16 copy-paste `dotnet build` rules run one after another. Rules ignore `Directory.Build.props`, and `wildcard *.cs` misses subdirectories. | One traversal project, or a `foreach` generator. | M | Any |
 | B8 | `Makefile:233,244,276` | Three 50 MB ISOs; the system-test ISO equals the run ISO. `make` builds both run and test ISOs. | Reuse `$(ISO)` for system tests; build only what the target needs. | M | Any |
 | B9 | `Makefile:126,146,233` | The Makefile itself is a prerequisite of the disk, metadata and ISOs, so a comment edit regenerates 15 MB of metadata. | A stamp of the variables that matter. | S | Any |
 | B10 | `Makefile:146` | Metadata is generated for the whole ASP.NET shared framework (134 files) on every build. | Keep while P1 is active; after P2, generate only for what the image and disk carry. | S | P2 |
-| B11 | `Makefile:77,238,253,259,285`, `DeviceTests.cs:53` | Small fixes: a misplaced comment (Httpd and Missing are in the ramdisk); a wrong profile-report ELF path; `debug` attaches no data disk; the echo port is hard-coded while looking configurable, so `test` and `test-uefi` collide under `make -j`. | Fix each; pass the port on the kernel command line. | S | P0 |
-| B12 | `.github/workflows/ci.yml:20` | `mtools`/`dosfstools` are not installed, and the 20-minute timeout is tight for two full suites. | Install them; raise or split the timeout. | S | P0 |
 | B13 | `tools/system-test.py:96-109` | Duplicates `qemu.sh`'s command line (machine, memory, SMP, network, KVM detection, OVMF). | A headless mode in `qemu.sh` that the test spawns. | M | Any |
 | B14 | `tools/symbolize.sh:16` | One `llvm-symbolizer` process per frame. | Batch, as `profile-report.py` does. | S | Any |
 | B15 | `tools/jit-layout/`, `spikes/s1-clrjit/build.sh` | Dead: superseded by upstream `CorInfoTypes.cs` and `tools/build-native-jit.sh`, and already drifted. | Delete. Archive `spikes/s1-clrjit/README.md` under `docs/` with an "archived" note and fix its five links. | S | Any |
@@ -151,8 +118,6 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| T1 | `src/Kernel/Testing/KernelTest.cs:30` | An exception escaping a test panics the whole run without a summary. | Catch and count as a failure. | S | P0 |
-| T2 | `KernelTest.cs:23` | A `TESTS=` prefix matching nothing passes with "0 passed". | Fail when zero tests ran. | S | P0 |
 | T3 | `build/serial-*.log` | Suite time is about 99 s, of which `ee.csc_compiles_and_runs` takes 60 s and `ee.run_bcl` 21 s. UEFI once took 145 s for `run_bcl`. `make check` runs everything twice. | A firmware smoke subset for UEFI; investigate the UEFI slowdown. | M | Any |
 | T4 | `ExecutionTests.cs:39-50`, `tools/system-test.py:61-70` | `ee.run_objects/threads/tasks` re-run methods already tested one by one. The system test re-runs apps the in-kernel suite covers. | Drop the duplicates; focus system tests on the shell and services. | S | Any |
 | T5 | `ThreadingTests.cs:105`, `KernelTests.cs:232`, `ExecutionTests.cs:266` | Tight timing bounds under TCG (sleep accuracy, tick counts, a 3 s tier-up wait). | Widen bounds or drop upper bounds under TCG. | S | Any |
@@ -164,10 +129,4 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 
 ## 7. Documentation and licensing
 
-| ID | Where | Problem | Fix | Size | Phase |
-|---|---|---|---|---|---|
-| D1 | `boot/entry.S:520`, `Arch/X64/Interrupts.cs:9` | "Every vector runs on an IST stack": only #DF, NMI and #MC do. | Correct the comments. | S | P0 |
-| D2 | `Runtime/GarbageCollector.cs:18`, `RuntimeContract.cs:67`, `entry.S:1210`, `FrameBitmap.cs:7`, `LocalApic.cs:7`, `linker.ld:35,64` | Comments predating SMP and finalization ("one CPU", "finalizers are not run", "until M6", "M2"). | Correct them. | S | P0 |
-| D3 | `native/jit/osnet_pal.cpp:12`, `osnet_cxxrt.cpp:1`, `Execution/JitHost.cs:24,107` | Say JIT fatal errors panic and mention a pooled arena. Fatal errors fail the method being compiled (`NativeSupport.Fatal`), and there is no pool in v11. | Correct them. | S | P0 |
-| D4 | `Net/NetworkStack.cs:13`, `Platform/SystemNative.cs:36`, `.Sockets.cs:12`, `Drivers/Serial16550.cs:5` | Stale: "every 10 ms", "no file system", "client sockets", "polled". | Correct them. | S | P0 |
-| D5 | repository root | No `LICENSE` or `THIRD_PARTY_NOTICES`, although Limine, Terminus, musl and dotnet/runtime code are vendored or compiled in. | Add both. | S | P0 |
+No open items.

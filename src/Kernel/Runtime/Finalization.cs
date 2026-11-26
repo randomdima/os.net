@@ -25,6 +25,8 @@ namespace OsNet.Kernel.Runtime
         private static int s_registeredCapacity;
 
         private static void** s_ready;
+        /// <summary>The finalizer takes from s_ready[s_readyHead]; both indexes return to 0 once it catches up.</summary>
+        private static int s_readyHead;
         private static int s_readyCount;
         private static int s_readyCapacity;
 
@@ -62,7 +64,7 @@ namespace OsNet.Kernel.Runtime
         /// <summary>Objects waiting for their finalizer are roots until it has run.</summary>
         public static void ForEachReadyObject(delegate*<void*, void> visit)
         {
-            for (int i = 0; i < s_readyCount; i++)
+            for (int i = s_readyHead; i < s_readyCount; i++)
                 visit(s_ready[i]);
         }
 
@@ -122,10 +124,9 @@ namespace OsNet.Kernel.Runtime
             void* obj = null;
             if (s_readyCount != 0)
             {
-                obj = s_ready[0];
-                for (int i = 1; i < s_readyCount; i++)
-                    s_ready[i - 1] = s_ready[i];
-                s_readyCount--;
+                obj = s_ready[s_readyHead++];
+                if (s_readyHead == s_readyCount)
+                    s_readyHead = s_readyCount = 0;
             }
             guard.Exit();
             return obj;

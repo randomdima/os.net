@@ -28,6 +28,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_strings", &ObjectsStrings);
             run.Run("ee.objects_linked_list", &ObjectsLinkedList);
             run.Run("ee.objects_statics", &ObjectsStatics);
+            run.Run("ee.objects_failed_type_initializer", &ObjectsFailedTypeInitializer);
             run.Run("ee.objects_interfaces", &ObjectsInterfaces);
             run.Run("ee.kernel_exports", &KernelExportTable);
             run.Run("ee.objects_runtime", &ObjectsRuntime);
@@ -41,6 +42,8 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.threads_start_join", &ThreadsStartAndJoin);
             run.Run("ee.threads_lock", &ThreadsLock);
             run.Run("ee.threads_identity", &ThreadsIdentity);
+            run.Run("ee.threads_large_stack", &ThreadsLargeStack);
+            run.Run("ee.app_context_data", &AppContextData);
             run.Run("ee.run_threads", &RunsThreads);
             run.Run("ee.tasks_run", &TasksRun);
             run.Run("ee.tasks_wait_all", &TasksWaitAll);
@@ -169,6 +172,9 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(500500, (ulong)linked(1000), "after a collection, a list of 1000 nodes");
         }
 
+        private static void ObjectsFailedTypeInitializer() =>
+            Assert.Equal(3, (ulong)CallObjects("FailedTypeInitializer"), "a throwing class constructor fails every use, not hangs");
+
         private static void ObjectsStatics()
         {
             Assert.Equal(81, (ulong)CallObjects("Statics"), "statics and class constructors");
@@ -211,6 +217,10 @@ namespace OsNet.Kernel.Testing
         private static void ThreadsLock() => Assert.Equal(2000, (ulong)CallThreads("Locked"), "lock (Monitor) with Thread.Yield inside");
 
         private static void ThreadsIdentity() => Assert.Equal(1, (ulong)CallThreads("ThreadIdentity"), "Thread.CurrentThread on a started thread");
+
+        private static void ThreadsLargeStack() => Assert.Equal(160, (ulong)CallThreads("LargeStack"), "640 KiB used on a thread created with a 1 MiB stack");
+
+        private static void AppContextData() => Assert.Equal(42, (ulong)CallThreads("CommandLineAppContextData"), "app.* command-line option read through AppContext.GetData");
 
         private static void RunsThreads() => Assert.Equal(0, (ulong)ExecutionEngine.Run("threads"), "threads.dll exit code");
 

@@ -74,14 +74,14 @@ FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
 BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
 PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
 NET_DLL     := $(BUILD)/bin/Net/$(CONFIG)/net11.0/net.dll
-# Apps on the data disk (/disk/apps), not in the ramdisk.
 HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
+# Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
-# The C# compiler: Roslyn from the SDK (global.json pins it) and its host app, on the data disk. Their reflection
+# The C# compiler: Roslyn from the SDK global.json selects and its host app, on the data disk. Their reflection
 # metadata goes in the image like everyone's: Roslyn formats enums and finds its resources by type name.
-SDK_VERSION := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' global.json)
+SDK_VERSION := $(shell dotnet --version)
 ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Roslyn/bincore/
 CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
 CSI_DLL     := $(BUILD)/bin/Csi/$(CONFIG)/net11.0/csi.dll
@@ -112,12 +112,18 @@ FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq 
                    System.Private.Xml System.Private.Xml.Linq System.Text.Json System.Text.Encodings.Web System.IO.Pipelines System.Console
 # Microsoft.Extensions abstractions (dependency injection, options, logging, hosting) are part of the core
 # framework in .NET 11; ASP.NET Core builds on them.
-FRAMEWORK_EXTENSIONS := $(wildcard $(FRAMEWORK_PACK)/lib/net11.0/Microsoft.Extensions.*.dll)
-FRAMEWORK_SMALL := $(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null)
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
-FRAMEWORK_DLLS  := $(foreach lib,$(FRAMEWORK_PRIVATE),$(FRAMEWORK_PACK)/native/$(lib).dll) \
-                   $(sort $(FRAMEWORK_SMALL) $(FRAMEWORK_EXTENSIONS) $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll))
+# The list is computed after the kernel publish has restored the pack (on a clean NuGet cache it does not exist when
+# the Makefile is parsed), and rewritten only when it changes. Recipes read it with $$(cat $(FRAMEWORK_LIST)).
+FRAMEWORK_LIST  := $(BUILD)/framework.list
+
+$(FRAMEWORK_LIST): $(KERNEL_OBJ) Makefile
+	@{ for lib in $(FRAMEWORK_PRIVATE); do echo $(FRAMEWORK_PACK)/native/$$lib.dll; done; \
+	   { find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k; \
+	     ls $(FRAMEWORK_PACK)/lib/net11.0/Microsoft.Extensions.*.dll; \
+	     for lib in $(FRAMEWORK_LIBS); do echo $(FRAMEWORK_PACK)/lib/net11.0/$$lib.dll; done; } | LC_ALL=C sort -u; } > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
 # Data disk (virtio-blk): a FAT32 file system with files the storage tests read.
 DISK_IMG := $(BUILD)/osnet-disk.img
@@ -140,11 +146,11 @@ $(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_
 METADATA_GEN   := $(BUILD)/bin/MetadataGen/$(CONFIG)/net11.0/metadata-gen.dll
 IMAGE_METADATA := $(BUILD)/osnet.metadata
 
-$(METADATA_GEN): $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
+$(METADATA_GEN): $(RUNTIME_SRC)/.complete $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
 	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(OSNET_FRAMEWORK) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS)
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(OSNET_FRAMEWORK) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(OSNET_FRAMEWORK) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -211,7 +217,7 @@ define make-iso
 	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
 	cp $(APP_DLLS) $(3)/apps/
-	cp $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) $(3)/system/
+	cp $$(cat $(FRAMEWORK_LIST)) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
 	for f in $(3)/system/*.dll $(3)/system/*.metadata $(3)/apps/*.dll; do echo "    module_path: boot():/$${f#$(3)/}"; done >> $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
@@ -235,10 +241,10 @@ $(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile 
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 # `make test TESTS=ee.` runs only the tests whose names start with the prefix; `PROFILE=1` samples every CPU
-# and reports at the end (tools/profile-report.py build/serial-bios.log build/osnet-kernel.elf).
+# and reports at the end (tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf).
 TESTS ?=
 $(BUILD)/limine-test.conf: boot/limine.conf FORCE
-	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)|' $< > $@.new
+	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
 $(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
@@ -250,24 +256,24 @@ run: $(ISO) $(DISK_IMG)
 run-uefi: $(ISO) $(DISK_IMG)
 	tools/qemu.sh --uefi --disk=$(DISK_IMG) $(ISO)
 
-debug: $(ISO)
-	tools/qemu.sh --gdb $(ISO)
+debug: $(ISO) $(DISK_IMG)
+	tools/qemu.sh --gdb --disk=$(DISK_IMG) $(ISO)
 
 # The BIOS run writes to a copy of the data disk, which fsck.fat then checks: the FAT driver must leave a
 # consistent file system behind.
-# The network tests talk to a UDP and TCP echo server on the host (the guest reaches it as 10.0.2.2:$(ECHO_PORT)).
-ECHO_PORT ?= 5555
-WITH_ECHO = python3 -I tools/echo-server.py $(ECHO_PORT) & echo_server=$$!;
+# The network tests talk to a UDP and TCP echo server on the host, which the guest reaches as 10.0.2.2:5555 (DNS on
+# 5556). The port is fixed in the test image, so runs needing it take turns (tools/with-echo-server.sh).
+WITH_ECHO := tools/with-echo-server.sh 5555
 
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
 	$(WITH_ECHO) tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) \
-	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO); status=$$?; kill $$echo_server; exit $$status
+	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
 	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
 	$(WITH_ECHO) tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) \
-	    --disk=$(DISK_IMG) $(TEST_ISO); status=$$?; kill $$echo_server; exit $$status
+	    --disk=$(DISK_IMG) $(TEST_ISO)
 
 host-test:
 	dotnet test tests/HostTests --nologo -v q

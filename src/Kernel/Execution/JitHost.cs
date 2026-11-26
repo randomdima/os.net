@@ -21,9 +21,10 @@ namespace OsNet.Kernel.Execution
     /// <remarks>
     /// <para>Callbacks are static methods in the JitInterfaceCallbacks table that upstream's C++ wrapper
     /// (tools/aot/jitinterface) hands to RyuJIT; each receives (thisHandle, ppException, ...). A managed
-    /// exception escaping a callback is unhandled and panics. Slots without an implementation route to stubs
+    /// exception escaping a callback unwinds through RyuJIT's frames into <see cref="Compile(MethodDesc, bool, out bool)"/>,
+    /// which fails the method with <see cref="JitFailure"/>. Slots without an implementation route to stubs
     /// in boot/entry.S that panic with the callback's name.</para>
-    /// <para>One compilation runs at a time (<see cref="s_lock"/>). Handles given to the JIT index
+    /// <para>One compilation runs at a time (<see cref="s_lock"/>), never nested. Handles given to the JIT index
     /// <see cref="s_handleToObject"/> and stay valid for the life of the engine.</para>
     /// <para>Unwind and EH info are registered with the kernel's frame iterator (<see cref="JitFrames"/>). GC
     /// info is not used: the GC scans stacks conservatively.</para>
@@ -77,36 +78,33 @@ namespace OsNet.Kernel.Execution
         {
             lock (s_lock)
             {
+                // The lock is re-entrant, but the compilation state is static: a nested compile would corrupt it.
+                if (s_methodBeingCompiled != null)
+                    Panic.Halt("nested JIT compilation of " + method.ToString() + " inside " + s_methodBeingCompiled.ToString());
                 EnsureCallbacks();
-                MethodIL il = GetMethodIL(method);
-                if (il == null)
-                {
-                    Log.Write("jit: no IL body to compile: ");
-                    Log.WriteLine(method.ToString());
-                    throw new NotSupportedException("no IL body: " + method.ToString());
-                }
-
-                CORINFO_METHOD_INFO info;
-                FillMethodInfo(method, il, &info);
-
-                s_methodBeingCompiled = method;
-                s_tier0 = tier0;
-                s_switchedToOptimized = false;
-                s_unwindRegions.Clear();
-                s_ehClauses = null;
+                MethodIL il = null;
                 IntPtr exception = IntPtr.Zero;
                 byte* entry = null;
                 uint size = 0;
                 CorJitResult result;
                 try
                 {
+                    il = GetMethodIL(method) ?? throw new NotSupportedException("no IL body: " + method.ToString());
+                    CORINFO_METHOD_INFO info;
+                    FillMethodInfo(method, il, &info);
+
+                    s_methodBeingCompiled = method;
+                    s_tier0 = tier0;
+                    s_switchedToOptimized = false;
+                    s_unwindRegions.Clear();
+                    s_ehClauses = null;
                     result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &entry, &size);
                 }
                 catch (Exception e)
                 {
-                    // Thrown by a callback and unwound through the JIT's C++ frames without their destructors.
-                    // RyuJIT keeps per-compilation state in its arena (leaked here); what it keeps globally (the
-                    // thread's current compiler, the pooled arena) is reset by the next compilation.
+                    // Thrown by the type system resolving the method, or by a callback and unwound through the JIT's
+                    // C++ frames without their destructors. RyuJIT keeps per-compilation state in its arena (leaked
+                    // here); what it keeps globally (the thread's current compiler) is reset by the next compilation.
                     s_methodBeingCompiled = null;
                     var failure = new JitFailure(method, e);
                     Log.WriteLine("jit: " + failure.Message);

@@ -2,7 +2,7 @@ using OsNet.Kernel.Arch.X64;
 
 namespace OsNet.Kernel.Drivers
 {
-    /// <summary>Polled 16550 UART on COM1: the first log channel and the test transport.</summary>
+    /// <summary>16550 UART on COM1: the first log channel and the test transport. Output is polled; input raises an interrupt.</summary>
     internal static class Serial16550
     {
         private const ushort Com1 = 0x3F8;

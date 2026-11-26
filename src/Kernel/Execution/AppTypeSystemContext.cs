@@ -18,7 +18,9 @@ namespace OsNet.Kernel.Execution
     {
         public const string SystemModuleName = "System.Private.CoreLib";
 
+        /// <summary>Loaded assemblies by simple name; guarded by <see cref="_modulesLock"/> (JIT callbacks, reflection and app launches race).</summary>
         private readonly Dictionary<string, EcmaModule> _modules = new Dictionary<string, EcmaModule>();
+        private readonly System.Threading.Lock _modulesLock = new System.Threading.Lock();
 
         // Layout and resolution as ILC computes them for NativeAOT (CompilerTypeSystemContext), so JIT-compiled
         // code and the runtime agree with the AOT world on object layout.
@@ -46,8 +48,6 @@ namespace OsNet.Kernel.Execution
             SetSystemModule(LoadModule(SystemModuleName, throwIfNotFound: true));
         }
 
-        /// <summary>The modules loaded so far.</summary>
-        public IEnumerable<EcmaModule> LoadedModules => _modules.Values;
 
         /// <summary>Where apps on the data disk live (<see cref="OpenImage"/>).</summary>
         public const string DiskAppDirectory = "/disk/apps/";
@@ -76,18 +76,21 @@ namespace OsNet.Kernel.Execution
         /// <summary>The assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
         public EcmaModule LoadModule(string simpleName, bool throwIfNotFound)
         {
-            if (_modules.TryGetValue(simpleName, out EcmaModule module))
-                return module;
-            PEReader image = OpenImage(simpleName);
-            if (image == null)
+            lock (_modulesLock)
             {
-                if (throwIfNotFound)
-                    ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, simpleName);
-                return null;
+                if (_modules.TryGetValue(simpleName, out EcmaModule module))
+                    return module;
+                PEReader image = OpenImage(simpleName);
+                if (image == null)
+                {
+                    if (throwIfNotFound)
+                        ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, simpleName);
+                    return null;
+                }
+                module = EcmaModule.Create(this, image, containingAssembly: null);
+                _modules.Add(simpleName, module);
+                return module;
             }
-            module = EcmaModule.Create(this, image, containingAssembly: null);
-            _modules.Add(simpleName, module);
-            return module;
         }
 
         /// <summary>An assembly from memory (not the ramdisk or disk), registered under its own simple name.</summary>
@@ -96,9 +99,11 @@ namespace OsNet.Kernel.Execution
         {
             var module = EcmaModule.Create(this, new PEReader(image, length), containingAssembly: null);
             string name = module.Assembly.GetName().Name;
-            if (_modules.ContainsKey(name))
-                throw new System.InvalidOperationException("an assembly named " + name + " is already loaded");
-            _modules.Add(name, module);
+            lock (_modulesLock)
+            {
+                if (!_modules.TryAdd(name, module))
+                    throw new System.InvalidOperationException("an assembly named " + name + " is already loaded");
+            }
             return module;
         }
 

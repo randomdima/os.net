@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 
 namespace OsNet.Apps.Threads
@@ -75,5 +76,27 @@ namespace OsNet.Apps.Threads
             thread.Join();
             return seen == thread && seen != self && thread.ManagedThreadId != self.ManagedThreadId ? 1 : 0;
         }
+
+        /// <summary>A thread asking for 1 MiB of stack can use more than the 256 KiB default.</summary>
+        public static int LargeStack()
+        {
+            int touched = 0;
+            var thread = new Thread(() => touched = TouchStack(), maxStackSize: 1024 * 1024);
+            thread.Start();
+            thread.Join();
+            return touched;
+        }
+
+        private static int TouchStack()
+        {
+            Span<byte> buffer = stackalloc byte[640 * 1024];
+            int touched = 0;
+            for (int i = 0; i < buffer.Length; i += 4096, touched++)
+                buffer[i] = 1;
+            return touched;
+        }
+
+        /// <summary>The test kernel command line sets <c>app.OsNet.Tests.Answer=42</c>.</summary>
+        public static int CommandLineAppContextData() => int.Parse((string)AppContext.GetData("OsNet.Tests.Answer"));
     }
 }

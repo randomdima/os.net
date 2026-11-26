@@ -19,19 +19,11 @@ namespace OsNet.Kernel.Boot
 
         public static bool HasFlag(string flag)
         {
-            if (s_text == null)
-                return false;
-            byte* token = s_text;
-            while (*token != 0)
+            byte* cursor = s_text;
+            while (NextToken(ref cursor, out byte* token, out byte* end))
             {
-                while (*token == ' ')
-                    token++;
-                byte* end = token;
-                while (*end != 0 && *end != ' ')
-                    end++;
                 if (Matches(token, end, flag))
                     return true;
-                token = end;
             }
             return false;
         }
@@ -39,22 +31,49 @@ namespace OsNet.Kernel.Boot
         /// <summary>The value of a <c>name=value</c> option, or null if absent.</summary>
         public static string Option(string name)
         {
-            if (s_text == null)
-                return null;
-            byte* token = s_text;
-            while (*token != 0)
+            byte* cursor = s_text;
+            while (NextToken(ref cursor, out byte* token, out byte* end))
             {
-                while (*token == ' ')
-                    token++;
-                byte* end = token;
-                while (*end != 0 && *end != ' ')
-                    end++;
                 byte* equals = token + name.Length;
                 if (equals < end && *equals == '=' && Matches(token, equals, name))
                     return new string((sbyte*)equals + 1, 0, (int)(end - equals - 1));
-                token = end;
             }
             return null;
+        }
+
+        /// <summary>Visits every <c>prefix.name=value</c> option with the name after the prefix and its dot.</summary>
+        public static void ForEachOption(string prefix, delegate*<string, string, void> visit)
+        {
+            byte* cursor = s_text;
+            while (NextToken(ref cursor, out byte* token, out byte* end))
+            {
+                byte* dot = token + prefix.Length;
+                if (dot >= end || *dot != '.' || !Matches(token, dot, prefix))
+                    continue;
+                byte* equals = dot + 1;
+                while (equals < end && *equals != '=')
+                    equals++;
+                if (equals == end || equals == dot + 1)
+                    continue;
+                visit(new string((sbyte*)dot + 1, 0, (int)(equals - dot - 1)), new string((sbyte*)equals + 1, 0, (int)(end - equals - 1)));
+            }
+        }
+
+        /// <summary>Advances <paramref name="cursor"/> past the next space-separated token; false at the end.</summary>
+        private static bool NextToken(ref byte* cursor, out byte* start, out byte* end)
+        {
+            start = end = null;
+            if (cursor == null)
+                return false;
+            while (*cursor == ' ')
+                cursor++;
+            if (*cursor == 0)
+                return false;
+            start = cursor;
+            while (*cursor != 0 && *cursor != ' ')
+                cursor++;
+            end = cursor;
+            return true;
         }
 
         private static bool Matches(byte* start, byte* end, string flag)

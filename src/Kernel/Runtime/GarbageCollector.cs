@@ -15,8 +15,9 @@ namespace OsNet.Kernel.Runtime
     /// into a live block keeps it alive, interior pointers included); GC static bases; GC handles; the
     /// argument pointer of every thread. Objects are traced precisely through their type's GCDesc (layout as
     /// dotnet/runtime src/coreclr/gc/gcdesc.h, walk as gc.cpp <c>go_through_object</c>).</para>
-    /// <para>Stopping the world is disabling interrupts: on one CPU every other thread is switched out with its
-    /// registers on its stack. Finalizers are not run.</para>
+    /// <para>Stopping the world: the collecting CPU holds the kernel lock and parks every other CPU
+    /// (<see cref="Arch.X64.Smp.StopOthers"/>), so every thread is either switched out or parked with its registers
+    /// spilled on its stack. Unreachable finalizable objects are queued for the finalizer thread (<see cref="Finalization"/>).</para>
     /// </remarks>
     internal static unsafe class GarbageCollector
     {

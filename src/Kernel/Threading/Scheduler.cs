@@ -99,16 +99,18 @@ namespace OsNet.Kernel.Threading
 
         /// <summary>Creates a ready thread running <paramref name="entry"/>(<paramref name="argument"/>).</summary>
         /// <param name="joinable">If true, exactly one <see cref="Join"/> must follow; it releases the thread.</param>
-        public static ThreadControlBlock* Create(delegate*<void*, void> entry, void* argument, bool joinable) =>
-            CreateCore(entry, argument, joinable, enqueue: true);
+        public static ThreadControlBlock* Create(delegate*<void*, void> entry, void* argument, bool joinable,
+            ulong stackBytes = DefaultStackBytes) =>
+            CreateCore(entry, argument, joinable, enqueue: true, stackBytes);
 
-        private static ThreadControlBlock* CreateCore(delegate*<void*, void> entry, void* argument, bool joinable, bool enqueue)
+        private static ThreadControlBlock* CreateCore(delegate*<void*, void> entry, void* argument, bool joinable, bool enqueue,
+            ulong stackBytes = DefaultStackBytes)
         {
             ThreadControlBlock* thread = AllocateBlock();
             thread->Entry = entry;
             thread->Argument = argument;
             thread->Joinable = joinable;
-            thread->StackTop = KernelAddressSpace.AllocateStack(DefaultStackBytes, out thread->StackBottom);
+            thread->StackTop = KernelAddressSpace.AllocateStack(stackBytes, out thread->StackBottom);
             thread->ThreadPointer = ThreadLocalStorage.Create(out thread->TlsBlock);
 
             // Initial frame consumed by osnet_switch_context: r15, r14, r13, r12, rbx, rbp, then the return address.
@@ -294,6 +296,8 @@ namespace OsNet.Kernel.Threading
                 previous->State = ThreadState.Running;
                 return;
             }
+            if (previous == cpu->IdleThread)
+                EndHalt(cpu);
 
             previous->InterruptNesting = cpu->InterruptNesting;
             previous->KernelLockDepth = cpu->KernelLockDepth;
@@ -321,6 +325,10 @@ namespace OsNet.Kernel.Threading
         public const byte WakeVector = 0xF2;
 
         private static int s_idleCpus;
+        private static long s_idleNanoseconds;
+
+        /// <summary>Time all CPUs together have spent halted with nothing to run, in nanoseconds.</summary>
+        public static ulong IdleNanoseconds => (ulong)System.Threading.Volatile.Read(ref s_idleNanoseconds);
 
         private static void OnWakeInterrupt(InterruptFrame* frame) => LocalApic.EndOfInterrupt();
 
@@ -356,24 +364,37 @@ namespace OsNet.Kernel.Threading
         {
             while (true)
             {
-                ReapZombies();
                 InterruptGuard guard = InterruptGuard.Enter();
+                EndHalt(PerCpu.This);
+                ThreadControlBlock* zombie;
+                while ((zombie = s_zombies.Dequeue()) != null)
+                    Release(zombie);
                 if (!s_ready.IsEmpty)
+                {
                     Schedule();                         // the idle thread is never queued; it resumes here later
-                guard.Exit();
+                    guard.Exit();
+                    continue;
+                }
+                // Counted idle before the lock is released, so any later MakeReady sends the wake IPI. Interrupts
+                // stay off until sti, whose shadow holds that IPI until hlt. The guard ends here: lock released, interrupts on.
+                PerCpu.This->HaltedSince = Tsc.NanosecondsSinceBoot;
                 System.Threading.Interlocked.Increment(ref s_idleCpus);
+                KernelLock.Release();
                 Cpu.EnableInterruptsAndHalt();
-                System.Threading.Interlocked.Decrement(ref s_idleCpus);
             }
         }
 
-        private static void ReapZombies()
+        /// <summary>
+        /// Ends the CPU's halted time, if any: after the halt returns, or when a wake-up switches away from the idle
+        /// thread inside the interrupt that ended it. Interrupts are disabled.
+        /// </summary>
+        private static void EndHalt(PerCpu* cpu)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            ThreadControlBlock* thread;
-            while ((thread = s_zombies.Dequeue()) != null)
-                Release(thread);
-            guard.Exit();
+            if (cpu->HaltedSince == 0)
+                return;
+            System.Threading.Interlocked.Add(ref s_idleNanoseconds, (long)(Tsc.NanosecondsSinceBoot - cpu->HaltedSince));
+            cpu->HaltedSince = 0;
+            System.Threading.Interlocked.Decrement(ref s_idleCpus);
         }
 
         /// <summary>Frees an exited thread's stack and control block. Requires an InterruptGuard; never the current thread.</summary>
@@ -389,7 +410,7 @@ namespace OsNet.Kernel.Threading
         private static ThreadControlBlock* AllocateBlock()
         {
             var thread = (ThreadControlBlock*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
-            thread->Id = ++s_nextId;
+            thread->Id = System.Threading.Interlocked.Increment(ref s_nextId);
             return thread;
         }
 

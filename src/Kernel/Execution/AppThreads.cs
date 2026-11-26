@@ -23,12 +23,15 @@ namespace OsNet.Kernel.Execution
         private static delegate* unmanaged<void> s_exitCallback;
 
         /// <summary>SystemNative_CreateThread: runs <paramref name="entry"/>(<paramref name="parameter"/>) on a new kernel thread.</summary>
+        /// <param name="stackSize">0 for the default. Smaller requests get the default: RyuJIT compiles on the calling thread's stack.</param>
+        /// <remarks>Detached, as upstream's pthread: <c>Thread.Join</c> waits on a managed event.</remarks>
         public static bool Create(nint stackSize, delegate* unmanaged<nint, nint> entry, nint parameter)
         {
             var start = (Start*)NativeHeap.Allocate((ulong)sizeof(Start));
             start->Entry = entry;
             start->Parameter = parameter;
-            Scheduler.Create(&Run, start, joinable: false);
+            ulong stackBytes = (ulong)stackSize > Scheduler.DefaultStackBytes ? (ulong)stackSize : Scheduler.DefaultStackBytes;
+            Scheduler.Create(&Run, start, joinable: false, stackBytes);
             return true;
         }
 

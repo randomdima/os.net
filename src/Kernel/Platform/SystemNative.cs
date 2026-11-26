@@ -33,7 +33,7 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_AlignedFree")]
         private static void AlignedFree(void* pointer) => NativeHeap.FreeAligned(pointer);
 
-        /// <summary>Anonymous mappings only: there is no file system to map from yet.</summary>
+        /// <summary>Anonymous mappings only: mapping files is not supported.</summary>
         [RuntimeExport("SystemNative_MMap")]
         private static void* MMap(void* address, ulong length, int protection, int flags, nint fd, long offset)
         {
@@ -78,11 +78,30 @@ namespace OsNet.Kernel.Platform
         private static ulong GetTimestamp() => Tsc.NanosecondsSinceBoot;
 
         /// <summary>
-        /// CPU use since <paramref name="previous"/> in percent, for the thread pool's hill climbing. Not measured:
-        /// reports idle, so the pool adds workers only for queued work.
+        /// The leading fields of Interop.Sys.ProcessCpuInformation: its kernel-time slot carries the CPUs' total idle
+        /// time; the user-time slot after it is unused.
+        /// </summary>
+        private struct CpuSample
+        {
+            public ulong Nanoseconds;
+            public ulong IdleNanoseconds;
+        }
+
+        /// <summary>
+        /// Busy share of all CPUs since <paramref name="previous"/>, in percent, and records the new sample there. The
+        /// thread pool gates starvation injection and hill climbing on it. Everything not halted counts as busy.
         /// </summary>
         [RuntimeExport("SystemNative_GetCpuUtilization")]
-        private static int GetCpuUtilization(void* previous) => 0;
+        private static double GetCpuUtilization(CpuSample* previous)
+        {
+            ulong now = Tsc.NanosecondsSinceBoot;
+            ulong idle = Scheduler.IdleNanoseconds;
+            double capacity = (double)(now - previous->Nanoseconds) * Smp.OnlineCount;
+            double busy = capacity - (idle - previous->IdleNanoseconds);
+            previous->Nanoseconds = now;
+            previous->IdleNanoseconds = idle;
+            return capacity > 0 && busy > 0 ? busy * 100 / capacity : 0;
+        }
 
         /// <summary>UTC wall-clock time in 100 ns ticks since 1970-01-01 (CoreLib adds DateTime.UnixEpochTicks).</summary>
         [RuntimeExport("SystemNative_GetSystemTimeAsTicks")]
@@ -141,7 +160,7 @@ namespace OsNet.Kernel.Platform
         private static void LogError(byte* message, int length) => LogMessage(message, length);
 
         [RuntimeExport("SystemNative_SchedGetCpu")]
-        private static int SchedGetCpu() => 0;
+        private static int SchedGetCpu() => PerCpu.This->Index;
 
         [RuntimeExport("SystemNative_Abort")]
         private static void Abort() => Panic.Halt("SystemNative_Abort");

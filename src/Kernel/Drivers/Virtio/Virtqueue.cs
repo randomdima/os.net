@@ -47,8 +47,7 @@ namespace OsNet.Kernel.Drivers.Virtio
             ulong frames = PhysicalMemory.AlignUp(usedOffset + usedBytes, PhysicalMemory.FrameSize) / PhysicalMemory.FrameSize;
             ulong physical = PhysicalMemory.AllocateContiguous(frames, PhysicalMemory.FrameSize);
             var memory = (byte*)PhysicalMemory.ToVirtual(physical);
-            for (ulong i = 0; i < frames * PhysicalMemory.FrameSize; i++)
-                memory[i] = 0;
+            Runtime.MemoryOps.Zero(memory, (nuint)(frames * PhysicalMemory.FrameSize));
             _descriptors = (Descriptor*)memory;
             _available = (ushort*)(memory + descriptorBytes);
             _used = (ushort*)(memory + usedOffset);

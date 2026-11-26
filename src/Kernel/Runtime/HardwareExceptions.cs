@@ -12,8 +12,8 @@ namespace OsNet.Kernel.Runtime
     /// </summary>
     /// <remarks>
     /// The interrupt frame is rewritten so that <c>iretq</c> resumes in <c>RhpThrowHwEx</c> (boot/entry.S) on
-    /// the faulting thread's stack, with that thread's registers. Faults in interrupt handlers, in code without
-    /// an ILC unwind block, or at non-null addresses stay kernel panics.
+    /// the faulting thread's stack, with that thread's registers. Faults in interrupt handlers, with interrupts
+    /// disabled, in code without an ILC unwind block, or at non-null addresses stay kernel panics.
     /// </remarks>
     internal static unsafe class HardwareExceptions
     {
@@ -24,13 +24,17 @@ namespace OsNet.Kernel.Runtime
         private const uint NullReference = 0x0000_0000;
         private const uint IntegerDivideByZero = 0xC000_0094;
 
+        private const ulong RflagsInterruptEnable = 1 << 9;
+
         [RuntimeImport("RhpThrowHwEx"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ThrowHardwareException();
 
         /// <param name="nestingBeforeFault">Interrupt nesting of the faulting context (0 = thread code).</param>
         public static bool TryRaise(InterruptFrame* frame, int nestingBeforeFault)
         {
-            if (nestingBeforeFault != 0)
+            // With interrupts off the context may hold the kernel lock (every InterruptGuard does): unwinding past
+            // the guard's Exit would leave it held, and the machine deadlocked.
+            if (nestingBeforeFault != 0 || (frame->Rflags & RflagsInterruptEnable) == 0)
                 return false;
 
             uint code;

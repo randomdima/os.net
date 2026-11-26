@@ -19,6 +19,7 @@ namespace OsNet.Kernel.Testing
             run.Run("net.dns_resolves", &DnsResolves);
             run.Run("fat.reads_files", &FatReadsFiles);
             run.Run("fat.writes_files", &FatWritesFiles);
+            run.Run("fat.handles_share_a_file", &FatHandlesShareAFile);
         }
 
         /// <summary>QEMU's user-mode network hands out 10.0.2.15 with gateway 10.0.2.2 (DHCP runs from boot, in the background).</summary>
@@ -219,6 +220,33 @@ namespace OsNet.Kernel.Testing
             volume.Delete(directory);
             volume.Delete(file);
             Assert.True(volume.Find("many") == null && volume.Find("Written by the kernel.txt") == null, "removed");
+        }
+
+        /// <summary>Two lookups of one file share its entry: both writers extend one chain, and unlink makes both stale.</summary>
+        private static void FatHandlesShareAFile()
+        {
+            VfsNode disk = Vfs.Resolve("/disk", out _);
+            if (disk == null)
+            {
+                Assert.True(false, "no /disk");
+                return;
+            }
+            Assert.Equal(0, (ulong)disk.Create("shared.txt", directory: false, out _), "created");
+            VfsNode first = Vfs.Resolve("/disk/shared.txt", out _);
+            VfsNode second = Vfs.Resolve("/disk/SHARED.TXT", out _);
+            Assert.True(first != null && first == second, "one node per file");
+
+            Assert.Equal(0, (ulong)first.Write(0, "hello"u8), "first writer");
+            Assert.Equal(0, (ulong)second.Write(5, " world"u8), "second writer, continuing the first's chain");
+            var back = new byte[11];
+            Assert.True(first.Length == 11 && first.Read(0, back) == 11 && back[0] == (byte)'h' && back[10] == (byte)'d', "both writes in one file");
+
+            Assert.Equal(0, (ulong)first.MoveTo(disk, "renamed.txt"), "renamed");
+            Assert.True(second.Name == "renamed.txt" && Vfs.Resolve("/disk/renamed.txt", out _) == first, "the rename is seen through every handle");
+
+            Assert.Equal(0, (ulong)disk.Remove("renamed.txt"), "removed");
+            Assert.Equal((ulong)Errno.ENOENT, (ulong)second.Write(0, "late"u8), "a removed file refuses writes");
+            Assert.Equal(0, (ulong)first.Read(0, back), "and reads as empty");
         }
     }
 }

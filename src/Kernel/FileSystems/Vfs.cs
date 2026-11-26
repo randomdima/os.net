@@ -69,7 +69,7 @@ namespace OsNet.Kernel.FileSystems
                 FatVolume volume = FatVolume.Mount(VirtioBlock.Devices[0]);
                 if (volume != null)
                 {
-                    s_mounts.Add(new FatNode(volume, volume.Root, "disk"));
+                    s_mounts.Add(new FatNodeTable(volume).Mount("disk"));
                     Log.WriteLine("vfs: /disk is the FAT file system on virtio-blk 0");
                 }
             }
@@ -215,106 +215,136 @@ namespace OsNet.Kernel.FileSystems
         }
 
         /// <summary>
-        /// A FAT file or directory. Its entry is refreshed by its own changes; another node for the same file (opened
-        /// separately) does not see them until looked up again.
+        /// The nodes of one FAT volume: one per directory entry, shared by every lookup and open of it, so a change made
+        /// through one handle (size, first cluster, slots after a rename) is what every other handle uses next.
         /// </summary>
-        private sealed class FatNode : VfsNode
+        /// <remarks>
+        /// <see cref="Lock"/> guards every node's entry, including across the volume operation that replaces it, so two
+        /// writers to one file cannot both extend it from the same old entry. Nodes stay cached for the volume's life.
+        /// </remarks>
+        private sealed class FatNodeTable
         {
-            private readonly FatVolume _volume;
-            private FatVolume.Entry _entry;
-            private readonly string _name;
+            public readonly FatVolume Volume;
+            public readonly System.Threading.Lock Lock = new System.Threading.Lock();
+            private readonly Dictionary<(uint DirectoryCluster, int SlotOffset), FatNode> _nodes = new Dictionary<(uint, int), FatNode>();
 
-            public FatNode(FatVolume volume, FatVolume.Entry entry, string name)
+            public FatNodeTable(FatVolume volume) => Volume = volume;
+
+            public FatNode Mount(string name) => new FatNode(this, Volume.Root, name);
+
+            /// <summary>The node of <paramref name="entry"/>, just read from its directory. Requires <see cref="Lock"/>.</summary>
+            public FatNode Get(FatVolume.Entry entry)
             {
-                _volume = volume;
-                _entry = entry;
-                _name = name;
+                if (!_nodes.TryGetValue(Key(entry), out FatNode node))
+                {
+                    node = new FatNode(this, entry, null);
+                    _nodes.Add(Key(entry), node);
+                }
+                return node;
             }
 
-            public override string Name => _name;
+            /// <summary>Re-keys <paramref name="node"/> after its entry moved to <paramref name="moved"/>. Requires <see cref="Lock"/>.</summary>
+            public void Moved(FatNode node, FatVolume.Entry moved)
+            {
+                _nodes.Remove(Key(node.Entry));
+                Removed(moved);
+                _nodes.Add(Key(moved), node);
+            }
+
+            /// <summary>Marks the node of a removed entry stale. Requires <see cref="Lock"/>.</summary>
+            public void Removed(FatVolume.Entry entry)
+            {
+                if (_nodes.Remove(Key(entry), out FatNode node))
+                    node.Deleted = true;
+            }
+
+            private static (uint, int) Key(FatVolume.Entry entry) => (entry.DirectoryCluster, entry.SlotOffset);
+        }
+
+        /// <summary>A FAT file or directory; see <see cref="FatNodeTable"/>.</summary>
+        /// <remarks>
+        /// A removed node is stale: it reads as empty and refuses changes, since its clusters and slots may belong to
+        /// another file by now (FAT has nothing that keeps an unlinked file's data until its last close).
+        /// </remarks>
+        private sealed class FatNode : VfsNode
+        {
+            private readonly FatNodeTable _table;
+            private readonly string _mountName;
+            private FatVolume.Entry _entry;
+
+            public FatNode(FatNodeTable table, FatVolume.Entry entry, string mountName)
+            {
+                _table = table;
+                _entry = entry;
+                _mountName = mountName;
+            }
+
+            private FatVolume Volume => _table.Volume;
+
+            /// <summary>The current entry. Requires the table's lock.</summary>
+            public FatVolume.Entry Entry => _entry;
+
+            /// <summary>Set under the table's lock when the entry is removed or replaced.</summary>
+            public bool Deleted;
+
+            private FatVolume.Entry Snapshot()
+            {
+                lock (_table.Lock)
+                    return _entry;
+            }
+
+            public override string Name => _mountName ?? Snapshot().Name;
             public override long Device => 2;
             /// <summary>Where the entry's slots are; the root has none.</summary>
-            public override long Inode => _entry.IsRoot ? 1 : ((long)_entry.DirectoryCluster << 24 | (uint)_entry.SlotOffset) + 2;
+            public override long Inode
+            {
+                get
+                {
+                    FatVolume.Entry entry = Snapshot();
+                    return entry.IsRoot ? 1 : ((long)entry.DirectoryCluster << 24 | (uint)entry.SlotOffset) + 2;
+                }
+            }
             public override bool CaseInsensitiveNames => true;
-            public override bool IsWritable => !_entry.IsReadOnly;
+            public override bool IsWritable => !Snapshot().IsReadOnly;
             public override bool IsDirectory => _entry.IsDirectory;
-            public override long Length => _entry.IsDirectory ? 0 : _entry.Size;
-            public override long ModifiedUnixSeconds => _entry.ModifiedUnixSeconds;
-            public override int Read(long position, Span<byte> destination) => _volume.Read(_entry, position, destination);
+            public override long Length
+            {
+                get
+                {
+                    FatVolume.Entry entry = Snapshot();
+                    return entry.IsDirectory ? 0 : entry.Size;
+                }
+            }
+            public override long ModifiedUnixSeconds => Snapshot().ModifiedUnixSeconds;
+
+            public override int Read(long position, Span<byte> destination)
+            {
+                lock (_table.Lock)
+                    return Deleted ? 0 : Volume.Read(_entry, position, destination);
+            }
 
             public override List<VfsNode> Children()
             {
                 var children = new List<VfsNode>();
-                foreach (FatVolume.Entry entry in _volume.List(_entry))
-                    children.Add(new FatNode(_volume, entry, entry.Name));
+                lock (_table.Lock)
+                {
+                    if (Deleted)
+                        return children;
+                    foreach (FatVolume.Entry entry in Volume.List(_entry))
+                        children.Add(_table.Get(entry));
+                }
                 return children;
             }
 
             public override int Write(long position, ReadOnlySpan<byte> data)
             {
-                try
+                lock (_table.Lock)
                 {
-                    _entry = _volume.Write(_entry, position, data);
-                    return 0;
-                }
-                catch (FatVolume.FatException e)
-                {
-                    return e.Errno;
-                }
-            }
-
-            public override int SetLength(long length)
-            {
-                try
-                {
-                    _entry = _volume.SetLength(_entry, length);
-                    return 0;
-                }
-                catch (FatVolume.FatException e)
-                {
-                    return e.Errno;
-                }
-            }
-
-            public override int Create(string name, bool directory, out VfsNode created)
-            {
-                created = null;
-                try
-                {
-                    FatVolume.Entry entry = _volume.Create(_entry, name, directory);
-                    created = new FatNode(_volume, entry, entry.Name);
-                    return 0;
-                }
-                catch (FatVolume.FatException e)
-                {
-                    return e.Errno;
-                }
-            }
-
-            public override int MoveTo(VfsNode directory, string name)
-            {
-                if (directory is not FatNode target || target._volume != _volume)
-                    return Errno.EXDEV;
-                try
-                {
-                    _entry = _volume.Move(_entry, target._entry, name);
-                    return 0;
-                }
-                catch (FatVolume.FatException e)
-                {
-                    return e.Errno;
-                }
-            }
-
-            public override int Remove(string name)
-            {
-                foreach (FatVolume.Entry entry in _volume.List(_entry))
-                {
-                    if (!FatVolume.NamesEqual(entry.Name, name))
-                        continue;
+                    if (Deleted)
+                        return Errno.ENOENT;
                     try
                     {
-                        _volume.Delete(entry);
+                        _entry = Volume.Write(_entry, position, data);
                         return 0;
                     }
                     catch (FatVolume.FatException e)
@@ -322,7 +352,98 @@ namespace OsNet.Kernel.FileSystems
                         return e.Errno;
                     }
                 }
-                return Errno.ENOENT;
+            }
+
+            public override int SetLength(long length)
+            {
+                lock (_table.Lock)
+                {
+                    if (Deleted)
+                        return Errno.ENOENT;
+                    try
+                    {
+                        _entry = Volume.SetLength(_entry, length);
+                        return 0;
+                    }
+                    catch (FatVolume.FatException e)
+                    {
+                        return e.Errno;
+                    }
+                }
+            }
+
+            public override int Create(string name, bool directory, out VfsNode created)
+            {
+                created = null;
+                lock (_table.Lock)
+                {
+                    if (Deleted)
+                        return Errno.ENOENT;
+                    try
+                    {
+                        created = _table.Get(Volume.Create(_entry, name, directory));
+                        return 0;
+                    }
+                    catch (FatVolume.FatException e)
+                    {
+                        return e.Errno;
+                    }
+                }
+            }
+
+            public override int MoveTo(VfsNode directory, string name)
+            {
+                if (directory is not FatNode target || target._table != _table)
+                    return Errno.EXDEV;
+                lock (_table.Lock)
+                {
+                    if (Deleted || target.Deleted)
+                        return Errno.ENOENT;
+                    try
+                    {
+                        FatVolume.Entry? replaced = null;
+                        foreach (FatVolume.Entry entry in Volume.List(target._entry))
+                        {
+                            if (FatVolume.NamesEqual(entry.Name, name) && (entry.DirectoryCluster, entry.SlotOffset) != (_entry.DirectoryCluster, _entry.SlotOffset))
+                                replaced = entry;
+                        }
+                        FatVolume.Entry moved = Volume.Move(_entry, target._entry, name);
+                        if (replaced.HasValue)
+                            _table.Removed(replaced.Value);
+                        _table.Moved(this, moved);
+                        _entry = moved;
+                        return 0;
+                    }
+                    catch (FatVolume.FatException e)
+                    {
+                        return e.Errno;
+                    }
+                }
+            }
+
+            public override int Remove(string name)
+            {
+                lock (_table.Lock)
+                {
+                    if (Deleted)
+                        return Errno.ENOENT;
+                    foreach (FatVolume.Entry entry in Volume.List(_entry))
+                    {
+                        if (!FatVolume.NamesEqual(entry.Name, name))
+                            continue;
+                        try
+                        {
+                            Volume.Delete(entry);
+                            _table.Removed(entry);
+                            return 0;
+                        }
+                        catch (FatVolume.FatException e)
+                        {
+                            return e.Errno;
+                        }
+                    }
+                    return Errno.ENOENT;
+                }
             }
         }
     }

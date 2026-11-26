@@ -9,7 +9,8 @@
 
 extern "C" VOID PALAPI RaiseException(DWORD code, DWORD flags, DWORD argCount, CONST ULONG_PTR* args)
 {
-    // The JIT reports fatal internal errors this way; until C++ exceptions are supported they are panics.
+    // The JIT reports fatal internal errors this way. osnet_native_fatal fails the method being compiled
+    // (a managed InvalidProgramException unwinding past these frames), and panics outside a compilation.
     char message[64];
     sprintf_s(message, sizeof message, "JIT RaiseException 0x%x", (unsigned)code);
     osnet_native_fatal(message);

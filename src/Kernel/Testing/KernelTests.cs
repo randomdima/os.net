@@ -40,7 +40,7 @@ namespace OsNet.Kernel.Testing
 
             Diagnostics.Profiler.Report();
             run.WriteSummary();
-            return run.Failed == 0;
+            return run.Succeeded;
         }
 
         // ---- interrupts ----

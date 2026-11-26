@@ -49,8 +49,7 @@ namespace OsNet.Kernel.Threading
             ulong threadPointer = blockStart + size;
             byte* image = (byte*)threadPointer - size;
             ulong dataSize = (ulong)(s_template.DataEnd - s_template.Start);
-            for (ulong i = 0; i < dataSize; i++)
-                image[i] = s_template.Start[i];
+            Runtime.MemoryOps.Move(image, s_template.Start, (nuint)dataSize);
             *(ulong*)threadPointer = threadPointer;
             return threadPointer;
         }

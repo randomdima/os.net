@@ -18,7 +18,7 @@ namespace OsNet.Kernel.Diagnostics
         private const ulong MaxStackSpan = 256 * 1024;
         private const ulong HigherHalfStart = 0xFFFF_8000_0000_0000;
 
-        private static int s_depth;
+        private static int s_owner;        // reporting CPU's index + 1
 
         [DoesNotReturn]
         public static void Halt(string message)
@@ -74,12 +74,30 @@ namespace OsNet.Kernel.Diagnostics
             Stop();
         }
 
-        /// <returns>False when already panicking: a nested panic only halts, so a broken reporter cannot recurse.</returns>
-        private static bool Enter() => ++s_depth == 1;
+        /// <summary>The first panic on any CPU reports; a panic on another CPU meanwhile halts it silently.</summary>
+        /// <returns>False on a nested panic on the reporting CPU: it only stops, so a broken reporter cannot recurse.</returns>
+        private static bool Enter()
+        {
+            int me = PerCpu.This->Index + 1;
+            int owner = System.Threading.Interlocked.CompareExchange(ref s_owner, me, 0);
+            if (owner == 0)
+                return true;
+            if (owner != me)
+                Cpu.HaltForever();
+            return false;
+        }
 
+        /// <summary>Stops the other CPUs, then signals failure to the host and halts.</summary>
+        /// <remarks>
+        /// The NMI reaches them even with interrupts off; their dispatch finds no NMI handler and panics, which halts
+        /// them in <see cref="Enter"/>. It is sent only after the report, which may need the kernel lock one of them
+        /// holds (naming JIT-compiled frames).
+        /// </remarks>
         [DoesNotReturn]
         private static void Stop()
         {
+            if (Smp.OnlineCount > 1)
+                LocalApic.SendNmiToOthers();
             QemuDebugExit.Exit(QemuDebugExit.Failure);
             Cpu.HaltForever();
         }

@@ -93,11 +93,8 @@ namespace OsNet.Kernel.Execution
             return kernel;
         }
 
-        [System.Runtime.RuntimeImport("RhpThrowEx"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
-        private static extern void Throw(void* exception);
-
         /// <summary>Stands in for a P/Invoke with no os.net export: throws the app domain's EntryPointNotFoundException.</summary>
-        private static void ThrowEntryPointNotFound() => Throw(AppClassLibrary.CreateRuntimeException(11));
+        private static void ThrowEntryPointNotFound() => AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(11));
 
         /// <summary>For void entry points whose effect os.net does not need.</summary>
         private static void Ignore() { }

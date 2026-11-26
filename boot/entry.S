@@ -360,7 +360,8 @@ osnet_ap_entry:
     call [rsi + 16]
     jmp osnet_halt_forever
 
-/* Waits for the next interrupt with interrupts enabled; sti's one-instruction shadow closes the wake-up race. */
+/* Waits for the next interrupt. Called with interrupts off after publishing the idle state: sti's
+   one-instruction shadow delivers a wake-up sent after that only once hlt has started. */
     .global osnet_enable_interrupts_and_halt
 osnet_enable_interrupts_and_halt:
     sti
@@ -517,7 +518,8 @@ osnet_load_idt:
  * 256 stubs, 16 bytes apart starting at osnet_isr_stubs. Each pushes a uniform (error code, vector)
  * pair and joins isr_common, which builds an InterruptFrame (OsNet.Kernel.Arch.X64.InterruptFrame),
  * saves extended state (managed handlers freely use SSE) and calls osnet_interrupt_dispatch(frame).
- * Every vector runs on an IST stack (see Gdt.cs), so the interrupted stack is never written.
+ * Most vectors run on the interrupted thread's stack, so the scheduler can switch threads inside a handler;
+ * only #DF, NMI and #MC have IST stacks (Interrupts.IstFor, Gdt.cs).
  */
 
 /* Vectors for which the CPU pushes an error code. */
@@ -1207,8 +1209,8 @@ RhpPInvokeReturn:
     ret
 
 /* Reverse P/Invoke transitions (entry to [UnmanagedCallersOnly] code, e.g. CoreLib's InitializeModules).
-   Threads never leave cooperative mode in this kernel (the collector stops the world by disabling
-   interrupts and scans conservatively), so there is no state to switch. */
+   Threads never leave cooperative mode in this kernel (the collector parks the other CPUs and scans
+   every stack conservatively), so there is no state to switch. */
     .global RhpReversePInvoke
 RhpReversePInvoke:
     ret

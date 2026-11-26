@@ -21,6 +21,8 @@ namespace OsNet.Kernel.Arch.X64
         public int Index;
         /// <summary>How many times this CPU holds <see cref="Threading.KernelLock"/> (0: not held).</summary>
         public int KernelLockDepth;
+        /// <summary>When the idle thread last halted, in nanoseconds since boot; 0 while not halted.</summary>
+        public ulong HaltedSince;
 
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);

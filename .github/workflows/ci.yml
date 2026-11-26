@@ -7,7 +7,8 @@ on:
 jobs:
   boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A clean build (runtime sources, RyuJIT, ILC) plus both firmware suites; TCG without KVM is several times slower.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -18,7 +19,8 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso clang lld llvm libstdc++-14-dev
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso clang lld llvm libstdc++-14-dev \
+            mtools dosfstools
 
       - name: Enable KVM when the runner exposes it
         run: |

@@ -68,13 +68,20 @@ printf '%s\0' "${jobs[@]}" | xargs -0 -P "$(nproc)" -I{} bash -c '
     cxx=('"$(printf '%q ' "${cxx[@]}")"'); shim=('"$(printf '%q ' "${shim[@]}")"'); cc=('"$(printf '%q ' "${cc[@]}")"')
     source=${1%%|*}; kind=${1##*|}
     object="$out/obj/$(echo "${source#"$src/"}" | sed "s|^$here/||; s|/|_|g").o"
-    if [[ -f $object && $object -nt $source ]]; then exit 0; fi
+    # Up to date when newer than the source and every header it included (the compiler'"'"'s depfile).
+    if [[ -f $object && -f $object.d ]]; then
+        stale=0
+        for dependency in $(sed -e "1s/^[^:]*://" -e "s/\\\\$//" "$object.d"); do
+            [[ $object -nt $dependency ]] || { stale=1; break; }
+        done
+        (( stale )) || exit 0
+    fi
     case $kind in
         cxx) compiler=("${cxx[@]}") ;;
         shim) compiler=("${shim[@]}") ;;
         *) compiler=("${cc[@]}") ;;
     esac
-    "${compiler[@]}" -c "$source" -o "$object" 2>"$object.err" || { cat "$object.err"; exit 1; }
+    "${compiler[@]}" -MMD -MF "$object.d" -c "$source" -o "$object" 2>"$object.err" || { cat "$object.err"; exit 1; }
 ' _ {}
 
 # Exactly the current sources' objects: a removed source must not linger in the archive.

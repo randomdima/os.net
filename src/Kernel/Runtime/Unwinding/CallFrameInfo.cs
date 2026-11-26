@@ -46,6 +46,8 @@ namespace OsNet.Kernel.Runtime.Unwinding
         /// <summary>RyuJIT CFI_CODE records (cfi.h) when not null; then the DWARF fields are unused.</summary>
         public JitCfiCode* JitCfi;
         public int JitCfiCount;
+        /// <summary>The JIT-compiled method's handle in Execution.JitFrames (1-based); 0 for ILC-compiled code.</summary>
+        public int JitMethod;
     }
 
     /// <summary>RyuJIT's CFI_CODE (src/coreclr/inc/cfi.h): one unwind step at a code offset of its function or funclet.</summary>

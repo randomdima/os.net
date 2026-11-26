@@ -10,8 +10,8 @@ namespace OsNet.Kernel.Net
     /// <summary>
     /// A small IPv4 stack over <see cref="VirtioNet"/>: Ethernet II, ARP (RFC 826), IPv4 (RFC 791, no fragments, no
     /// options), ICMP echo (RFC 792, answered and sent), UDP (RFC 768), and a DHCP client (RFC 2131) for the address.
-    /// Frames are processed by a receive thread every 10 ms, and at once by callers waiting for a reply
-    /// (<see cref="Poll"/>).
+    /// Frames are processed by a receive thread woken by the device's receive interrupt (polling every 10 ms
+    /// without one), and at once by callers waiting for a reply (<see cref="Poll"/>).
     /// </summary>
     internal static class NetworkStack
     {
@@ -208,36 +208,36 @@ namespace OsNet.Kernel.Net
         }
 
         private static byte DhcpMessageType(byte[] message)
-        {
-            for (int o = 240; o + 1 < message.Length && message[o] != 255;)
-            {
-                if (message[o] == 0)
-                {
-                    o++;
-                    continue;
-                }
-                if (message[o] == 53)
-                    return message[o + 2];
-                o += 2 + message[o + 1];
-            }
-            return 0;
-        }
+            => FindDhcpOption(message, 53, out int offset, out int length) && length >= 1 ? message[offset] : (byte)0;
 
         /// <summary>The first 4 bytes of DHCP option <paramref name="code"/> as an address, or 0.</summary>
         private static uint DhcpOption(byte[] message, byte code)
+            => FindDhcpOption(message, code, out int offset, out int length) && length >= 4
+                ? BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(offset))
+                : 0;
+
+        /// <summary>Finds option <paramref name="code"/> after the magic cookie; its data lies wholly inside <paramref name="message"/>.</summary>
+        private static bool FindDhcpOption(byte[] message, byte code, out int offset, out int length)
         {
-            for (int o = 240; o + 1 < message.Length && message[o] != 255;)
+            for (int o = 240; o < message.Length && message[o] != 255;)
             {
                 if (message[o] == 0)
                 {
                     o++;
                     continue;
                 }
-                if (message[o] == code && message[o + 1] >= 4 && o + 6 <= message.Length)
-                    return BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(o + 2));
+                if (o + 2 > message.Length || o + 2 + message[o + 1] > message.Length)
+                    break;
+                if (message[o] == code)
+                {
+                    offset = o + 2;
+                    length = message[o + 1];
+                    return true;
+                }
                 o += 2 + message[o + 1];
             }
-            return 0;
+            offset = length = 0;
+            return false;
         }
 
         // ---- ICMP echo ----

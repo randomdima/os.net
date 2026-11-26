@@ -219,7 +219,7 @@ The kernel world runs the real System.Private.CoreLib and BCL on its own runtime
 - **GC roots.** Only thread stacks, saved registers, TLS blocks, statics, GC handles and thread arguments are roots. An object referenced only from unmanaged memory must also be reachable from one of these.
 - **Exceptions.** They work in thread context, including `NullReferenceException` and `DivideByZeroException` raised by CPU faults. An unhandled exception panics the kernel.
 - **No managed code before module start.** Code that runs before `Modules.Initialize` must not touch reference-type statics; CoreLib's `InitializeModules` sets them up.
-- **Faults under the kernel lock.** A null dereference inside an `InterruptGuard` section must not happen. Today it unwinds past the guard and deadlocks the machine (Tech-Debt C5).
+- **Faults with interrupts off.** A null dereference or division by zero inside an `InterruptGuard` section (or anywhere interrupts are disabled) panics instead of throwing: unwinding past the guard would leave the kernel lock held.
 - **Threads.** In the kernel world, `System.Threading.Thread` is not wired to kernel threads (`SystemNative_CreateThread` is bound for apps only). Use `Scheduler.Create`. `lock`, `Monitor` and `[ThreadStatic]` work.
 - **Globalization** is invariant. `System.IO` works over the VFS once `Vfs.Initialize` has run.
 
@@ -231,3 +231,7 @@ Interrupt handlers have further constraints:
 RyuJIT treats allocation helpers as free of observable side effects. It may reorder a `new` relative to neighbouring calls and loads, so runtime-internal counters cannot be used to observe individual allocations.
 
 ILC devirtualises interface calls when whole-program analysis allows. Tests that must exercise runtime dispatch need receivers it cannot predict (see `TypeSystemTests`).
+
+## License
+
+os.net is under the [MIT License](LICENSE). The third-party components it builds on are listed with their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

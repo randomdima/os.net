@@ -5,7 +5,7 @@ namespace OsNet.Kernel.Memory
     /// </summary>
     /// <remarks>
     /// Pure logic over caller-provided storage, shared with the host unit tests. Not thread-safe: callers
-    /// serialise access (single CPU with interrupt handlers that never allocate, until M6).
+    /// serialise access (PhysicalMemory under the kernel lock).
     /// </remarks>
     internal unsafe struct FrameBitmap
     {
@@ -137,16 +137,6 @@ namespace OsNet.Kernel.Memory
 
         private static ulong WordCount(ulong frameCount) => (frameCount + BitsPerWord - 1) / BitsPerWord;
 
-        private static int LowestClearBit(ulong word)
-        {
-            ulong free = ~word;
-            int bit = 0;
-            while ((free & 1) == 0)
-            {
-                free >>= 1;
-                bit++;
-            }
-            return bit;
-        }
+        private static int LowestClearBit(ulong word) => System.Numerics.BitOperations.TrailingZeroCount(~word);
     }
 }

@@ -53,9 +53,7 @@ namespace OsNet.Kernel.Memory
                 }
                 while (s_committedEnd < end)
                 {
-                    PageTables* tables = KernelAddressSpace.Tables;
-                    for (ulong page = s_committedEnd; page < s_committedEnd + CommitChunkBytes; page += PageTables.Size4K)
-                        tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+                    KernelAddressSpace.Commit(s_committedEnd, s_committedEnd + CommitChunkBytes);
                     s_committedEnd += CommitChunkBytes;
                 }
                 s_end = end;
@@ -69,10 +67,7 @@ namespace OsNet.Kernel.Memory
         {
             byte* p = (byte*)Allocate(bytes);
             if (p != null)
-            {
-                for (ulong i = 0; i < bytes; i++)
-                    p[i] = 0;
-            }
+                Runtime.MemoryOps.Zero(p, (nuint)bytes);
             return p;
         }
 
@@ -107,20 +102,31 @@ namespace OsNet.Kernel.Memory
             var freed = (FreeBlock*)block;
             freed->Size = *(ulong*)block;
 
-            FreeBlock** link;
-            fixed (FreeBlock** head = &s_free)
+            FreeBlock* previous = null;
+            FreeBlock* next = s_free;
+            while (next != null && (ulong)next < block)
             {
-                link = head;
-                while (*link != null && (ulong)*link < block)
-                    link = &(*link)->Next;
-                freed->Next = *link;
-                *link = freed;
+                previous = next;
+                next = next->Next;
             }
-            // Coalesce with the following block, then let the caller's predecessor absorb this one next time.
-            if (freed->Next != null && block + freed->Size == (ulong)freed->Next)
+            freed->Next = next;
+            if (next != null && block + freed->Size == (ulong)next)
             {
-                freed->Size += freed->Next->Size;
-                freed->Next = freed->Next->Next;
+                freed->Size += next->Size;
+                freed->Next = next->Next;
+            }
+            if (previous != null && (ulong)previous + previous->Size == block)
+            {
+                previous->Size += freed->Size;
+                previous->Next = freed->Next;
+            }
+            else if (previous != null)
+            {
+                previous->Next = freed;
+            }
+            else
+            {
+                s_free = freed;
             }
             guard.Exit();
         }

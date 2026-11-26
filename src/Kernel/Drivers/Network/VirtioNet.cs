@@ -108,13 +108,16 @@ namespace OsNet.Kernel.Drivers.Network
         {
             lock (_lock)
             {
-                if (!_receive.TryTakeUsed(out ushort descriptor, out uint written))
-                    return 0;
-                int length = (int)Math.Min(written - HeaderBytes, (uint)destination.Length);
-                new ReadOnlySpan<byte>(_receiveMemory + descriptor * BufferBytes + HeaderBytes, length).CopyTo(destination);
-                _receive.Post(descriptor, _receivePhysical + (ulong)descriptor * BufferBytes, BufferBytes, deviceWrites: true);
-                _receive.Notify();
-                return length;
+                while (_receive.TryTakeUsed(out ushort descriptor, out uint written))
+                {
+                    int length = written > HeaderBytes ? (int)Math.Min(written - HeaderBytes, (uint)destination.Length) : 0;
+                    new ReadOnlySpan<byte>(_receiveMemory + descriptor * BufferBytes + HeaderBytes, length).CopyTo(destination);
+                    _receive.Post(descriptor, _receivePhysical + (ulong)descriptor * BufferBytes, BufferBytes, deviceWrites: true);
+                    _receive.Notify();
+                    if (length != 0)
+                        return length;
+                }
+                return 0;
             }
         }
     }

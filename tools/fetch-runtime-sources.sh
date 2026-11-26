@@ -7,7 +7,8 @@ TAG=v11.0.0
 COMMIT=deae2e32bf0e018e09d64597b7c59b62b73bb3ce
 dest=${1:?usage: fetch-runtime-sources.sh <dest-dir>}
 
-if [[ -f "$dest/.complete" ]]; then
+# The stamp holds the commit, so bumping TAG/COMMIT refetches.
+if [[ "$(cat "$dest/.complete" 2>/dev/null)" == "$COMMIT" ]]; then
     exit 0
 fi
 rm -rf "$dest"
@@ -21,4 +22,4 @@ git -C "$dest" sparse-checkout set \
     src/coreclr/tools/aot/ILCompiler.Compiler src/coreclr/tools/aot/ILCompiler.MetadataTransform \
     src/libraries/Common/src/Internal src/libraries/Common/src/System/Text \
     src/coreclr/nativeaot/System.Private.CoreLib/src/System/Runtime
-touch "$dest/.complete"
+echo "$COMMIT" > "$dest/.complete"

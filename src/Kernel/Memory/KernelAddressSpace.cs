@@ -89,24 +89,41 @@ namespace OsNet.Kernel.Memory
             ulong first = PhysicalMemory.AlignDown(physical, PageTables.Size4K);
             ulong length = PhysicalMemory.AlignUp(physical + bytes, PageTables.Size4K) - first;
             ulong virtualBase = ReserveRange(length);
+            InterruptGuard guard = InterruptGuard.Enter();
             for (ulong offset = 0; offset < length; offset += PageTables.Size4K)
                 s_tables.Map4K(virtualBase + offset, first + offset, PageFlags.Writable, cache);
+            guard.Exit();
             return virtualBase + (physical - first);
+        }
+
+        /// <summary>Backs the page-aligned range [<paramref name="start"/>, <paramref name="end"/>) with fresh zeroed frames.</summary>
+        public static void Commit(ulong start, ulong end, PageFlags flags = PageFlags.Writable)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            for (ulong page = start; page < end; page += PageTables.Size4K)
+                s_tables.Map4K(page, PhysicalMemory.AllocateZeroedFrame(), flags);
+            guard.Exit();
+        }
+
+        /// <summary>Unmaps the page-aligned range [<paramref name="start"/>, <paramref name="end"/>) and frees its frames. The range is not reused.</summary>
+        public static void Decommit(ulong start, ulong end)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            for (ulong page = start; page < end; page += PageTables.Size4K)
+            {
+                ulong frame = s_tables.Unmap4K(page);
+                if (frame != 0)
+                    PhysicalMemory.FreeFrame(frame);
+            }
+            guard.Exit();
         }
 
         /// <summary>Allocates a zeroed kernel stack with an unmapped guard page below it; returns the 16-byte aligned top.</summary>
         public static ulong AllocateStack(ulong bytes, out ulong bottom)
         {
             ulong size = PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
-            ulong guardPage = ReserveRange(PageTables.Size4K + size);
-            bottom = guardPage + PageTables.Size4K;
-            for (ulong offset = 0; offset < size; offset += PageTables.Size4K)
-            {
-                ulong frame = PhysicalMemory.AllocateZeroedFrame();
-                InterruptGuard guard = InterruptGuard.Enter();
-                s_tables.Map4K(bottom + offset, frame, PageFlags.Writable);
-                guard.Exit();
-            }
+            bottom = ReserveRange(PageTables.Size4K + size) + PageTables.Size4K;
+            Commit(bottom, bottom + size);
             return bottom + size;
         }
 
@@ -115,32 +132,15 @@ namespace OsNet.Kernel.Memory
         {
             ulong size = PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
             ulong start = ReserveRange(size);
-            for (ulong offset = 0; offset < size; offset += PageTables.Size4K)
-            {
-                ulong frame = PhysicalMemory.AllocateZeroedFrame();
-                InterruptGuard guard = InterruptGuard.Enter();
-                s_tables.Map4K(start + offset, frame, PageFlags.Writable);
-                guard.Exit();
-            }
+            Commit(start, start + size);
             return start;
         }
 
         /// <summary>Unmaps a range from <see cref="AllocateZeroed"/> and frees its frames. The range is not reused.</summary>
-        public static void FreeZeroed(ulong start, ulong bytes) =>
-            FreeStack(start, start + PhysicalMemory.AlignUp(bytes, PageTables.Size4K));
+        public static void FreeZeroed(ulong start, ulong bytes) => Decommit(start, start + PhysicalMemory.AlignUp(bytes, PageTables.Size4K));
 
         /// <summary>Unmaps a stack from <see cref="AllocateStack"/> and frees its frames. The range is not reused.</summary>
-        public static void FreeStack(ulong bottom, ulong top)
-        {
-            for (ulong page = bottom; page < top; page += PageTables.Size4K)
-            {
-                InterruptGuard guard = InterruptGuard.Enter();
-                ulong frame = s_tables.Unmap4K(page);
-                guard.Exit();
-                if (frame != 0)
-                    PhysicalMemory.FreeFrame(frame);
-            }
-        }
+        public static void FreeStack(ulong bottom, ulong top) => Decommit(bottom, top);
 
         private static void MapKernelImage(ExecutableAddressResponse* exe)
         {

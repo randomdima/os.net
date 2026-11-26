@@ -32,7 +32,7 @@ SECTIONS
         *(.rodata .rodata.*)
     } :rodata
 
-    /* NativeAOT method metadata: unwind (.eh_frame) and EH/GC info (.dotnet_eh_table). Kept for M2's
+    /* NativeAOT method metadata: unwind (.eh_frame) and EH/GC info (.dotnet_eh_table), for the kernel's
        stack walker and exception dispatch. */
     .eh_frame : {
         __eh_frame_start = .;
@@ -61,7 +61,7 @@ SECTIONS
         __init_array_end = .;
     } :data
 
-    /* ILC module header list, walked by the runtime's module registration in M2. */
+    /* ILC module header list, walked by the runtime's module registration. */
     __modules : {
         __modules_a = .;
         KEEP(*(__modules))

@@ -64,7 +64,6 @@ namespace OsNet.Kernel.Runtime
             return fde == null ? 0 : (nint)fde->PcBegin;
         }
 
-        /// <remarks>Finalizers are not run yet (no finalizer thread), so registration changes are accepted and ignored.</remarks>
         /// <summary>Size of the GCDesc that precedes <paramref name="type"/>, as <c>CGCDesc::GetSize</c> computes it.</summary>
         [RuntimeExport("RhGetGCDescSize")]
         private static int GetGCDescSize(MethodTable* type)

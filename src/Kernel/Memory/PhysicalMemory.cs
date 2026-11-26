@@ -118,11 +118,6 @@ namespace OsNet.Kernel.Memory
             return 0;
         }
 
-        private static void Zero(ulong virtualAddress, ulong bytes)
-        {
-            ulong* p = (ulong*)virtualAddress;
-            for (ulong i = 0; i < bytes / sizeof(ulong); i++)
-                p[i] = 0;
-        }
+        private static void Zero(ulong virtualAddress, ulong bytes) => Runtime.MemoryOps.Zero((byte*)virtualAddress, (nuint)bytes);
     }
 }

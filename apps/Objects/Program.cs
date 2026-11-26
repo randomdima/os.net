@@ -230,6 +230,36 @@ namespace OsNet.Apps.Objects
 
         public static int Points() => new Point(10, 20).Sum();
 
+        /// <summary>
+        /// A throwing class constructor: the first use sees its exception, later uses TypeInitializationException.
+        /// Returns 3 when both hold.
+        /// </summary>
+        public static int FailedTypeInitializer()
+        {
+            int result = 0;
+            try
+            {
+                Broken.Get();
+            }
+            catch (System.InvalidOperationException)
+            {
+                result |= 1;
+            }
+            catch (System.TypeInitializationException)
+            {
+                result |= 1;            // CoreCLR wraps the first one too
+            }
+            try
+            {
+                Broken.Get();
+            }
+            catch (System.TypeInitializationException)
+            {
+                result |= 2;
+            }
+            return result;
+        }
+
         public static int Shapes()
         {
             Shape triangle = new Triangle();
@@ -278,6 +308,19 @@ namespace OsNet.Apps.Objects
         public static readonly int Count = Seed();
 
         private static int Seed() => 40;
+    }
+
+    public static class Broken
+    {
+        private static readonly int s_value = Fail();
+
+        static Broken()
+        {
+        }
+
+        private static int Fail() => throw new System.InvalidOperationException("class constructor failure");
+
+        public static int Get() => s_value;
     }
 
     public static class Precise

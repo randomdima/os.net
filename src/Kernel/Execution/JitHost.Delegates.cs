@@ -68,9 +68,6 @@ namespace OsNet.Kernel.Execution
             sig->token = (mdToken)token;
         }
 
-        [System.Runtime.RuntimeImport("RhpThrowEx"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
-        private static extern void ThrowApp(void* exception);
-
         [System.Runtime.RuntimeImport("RhResolveDispatch"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
         private static extern void* ResolveDispatch(void* obj, MethodTable* interfaceType, ushort slot);
 
@@ -96,7 +93,7 @@ namespace OsNet.Kernel.Execution
         public static void* VirtualFunctionPointer(void* obj, MethodTable* declaringType, CORINFO_METHOD_STRUCT_* method)
         {
             if (obj == null)
-                ThrowApp(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
+                AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
             MethodDesc target;
             lock (s_lock)
                 target = HandleToObject(method);
@@ -120,7 +117,7 @@ namespace OsNet.Kernel.Execution
                 Log.Write(target.ToString());
                 Log.Write(" on ");
                 Log.WriteLine(objectType.ToString());
-                throw new EntryPointNotFoundException(objectType.ToString() + " does not implement " + target.ToString());
+                AppClassLibrary.Throw("System", "EntryPointNotFoundException", objectType.ToString() + " does not implement " + target.ToString());
             }
             implementation = implementation.MakeInstantiatedMethod(target.Instantiation);
             return implementation.OwningType.IsValueType

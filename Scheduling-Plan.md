@@ -123,11 +123,11 @@ Keep two layers with two jobs: the pool distributes work, the kernel multiplexes
 
 These are stages, each independently useful and measured. Names are descriptive; exact APIs are left to implementation.
 
-### S1 — Correct the contract (P0)
-- **`GetCpuUtilization` returns `double`.** Compute it from per-CPU idle time, which the scheduler can count.
-- **Honour `Thread(maxStackSize)`.**
-- **Support numeric AppContext settings** (`AppContext.SetData`), so pool knobs can be set (`MinThreads`, `ThreadsToKeepAlive`, `Blocking.*`, `HillClimbing.*`).
-- **Fix the scheduler defects** in [Tech-Debt.md](Tech-Debt.md) C1, C3, C4 and C6.
+### S1 — Correct the contract (P0, done)
+- **`GetCpuUtilization` returns `double`,** the busy share of all CPUs, from the time each CPU's idle thread spends halted.
+- **`Thread(maxStackSize)` is honoured** above the default stack size. Smaller requests get the default, because RyuJIT compiles on the calling thread's stack.
+- **AppContext data from the kernel command line:** `app.<name>=<value>` becomes `AppContext.SetData(name, value)`, so pool knobs can be set (`app.System.Threading.ThreadPool.MinThreads=8`, `Blocking.*`, `HillClimbing.*`).
+- **Scheduler defects fixed:** the idle wake-up race, duplicate thread ids, AP numbering, and the kernel lock's depth during its spin.
 
 ### S2 — Thread roles and wait kinds
 - **Mark each thread's role in the control block:** pool worker, pool gate, timer, socket engine, driver, app, nucleus.

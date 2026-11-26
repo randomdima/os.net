@@ -57,6 +57,7 @@ namespace OsNet.Kernel.Arch.X64
             if (response == null)
                 return;
             CpuCount = (int)response->CpuCount;
+            int nextIndex = 1;                  // the bootstrap CPU is 0 whatever its slot in the response
             for (ulong i = 0; i < response->CpuCount; i++)
             {
                 MpInfo* cpu = response->Cpus[i];
@@ -71,7 +72,7 @@ namespace OsNet.Kernel.Arch.X64
                 start->Entry = &ApMain;
                 start->Descriptors = (byte*)NativeHeap.AllocateZeroed((ulong)Gdt.PerCpuBytes);
                 start->Cpu = (PerCpu*)NativeHeap.AllocateZeroed((ulong)sizeof(PerCpu));
-                start->Index = (int)i;
+                start->Index = nextIndex++;
                 cpu->ExtraArgument = (ulong)start;
                 Volatile.Write(ref cpu->GotoAddress, (ulong)(delegate*<void>)&ApEntryTrampoline);
             }

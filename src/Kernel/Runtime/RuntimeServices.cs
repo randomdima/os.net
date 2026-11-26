@@ -1,4 +1,5 @@
 using System.Runtime;
+using System.Runtime.CompilerServices;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Threading;
@@ -222,26 +223,18 @@ namespace OsNet.Kernel.Runtime
         private static int GetCurrentThreadStackTrace(nint* buffer, uint length, nuint addressInCurrentFrame) => 0;
     }
 
+    /// <summary>Bulk memory operations: the <c>rep movsb</c>/<c>rep stosb</c> routines in boot/entry.S.</summary>
     internal static unsafe class MemoryOps
     {
-        public static void Move(byte* destination, byte* source, nuint size)
-        {
-            if (destination <= source || destination >= source + size)
-            {
-                for (nuint i = 0; i < size; i++)
-                    destination[i] = source[i];
-            }
-            else
-            {
-                for (nuint i = size; i > 0; i--)
-                    destination[i - 1] = source[i - 1];
-            }
-        }
+        [RuntimeImport("memmove"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void* MemMove(void* destination, void* source, nuint size);
 
-        public static void Zero(byte* destination, nuint size)
-        {
-            for (nuint i = 0; i < size; i++)
-                destination[i] = 0;
-        }
+        [RuntimeImport("memset"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void* MemSet(void* destination, int value, nuint size);
+
+        /// <summary>Copies <paramref name="size"/> bytes; the ranges may overlap.</summary>
+        public static void Move(byte* destination, byte* source, nuint size) => MemMove(destination, source, size);
+
+        public static void Zero(byte* destination, nuint size) => MemSet(destination, 0, size);
     }
 }

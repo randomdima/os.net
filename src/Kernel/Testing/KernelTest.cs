@@ -4,6 +4,7 @@ namespace OsNet.Kernel.Testing
 {
     /// <summary>
     /// In-kernel test runner: each test is a static method; assertions record failures and let the test continue.
+    /// A kernel exception escaping a test fails it; an app exception escaping one still panics (no kernel catch matches it).
     /// </summary>
     /// <remarks>
     /// Output lines (<c>[test] name ... ok|FAILED</c> and the summary) are for humans; the host learns the
@@ -27,7 +28,14 @@ namespace OsNet.Kernel.Testing
             Log.WriteLine(" ...");
             TestWatchdog.Enter(name);
             ulong started = Time.Tsc.NanosecondsSinceBoot;
-            test();
+            try
+            {
+                test();
+            }
+            catch (System.Exception e)
+            {
+                Assert.True(false, "unhandled " + e.GetType().Name + ": " + e.Message);
+            }
             ulong milliseconds = (Time.Tsc.NanosecondsSinceBoot - started) / 1_000_000;
             TestWatchdog.Leave();
             if (Assert.FailureCount == failuresBefore)
@@ -48,6 +56,9 @@ namespace OsNet.Kernel.Testing
             }
         }
 
+        /// <summary>No failures, and at least one test ran: a <c>tests=</c> prefix that matches nothing is a mistake.</summary>
+        public readonly bool Succeeded => Failed == 0 && Passed != 0;
+
         public void WriteSummary()
         {
             Log.Write("[test] summary: ");
@@ -55,6 +66,8 @@ namespace OsNet.Kernel.Testing
             Log.Write(" passed, ");
             Log.WriteDecimal((ulong)Failed);
             Log.WriteLine(" failed");
+            if (Passed + Failed == 0)
+                Log.WriteLine("[test] no test matched tests=" + s_filter);
         }
     }
 

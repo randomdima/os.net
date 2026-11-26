@@ -130,8 +130,11 @@ namespace OsNet.Kernel.Runtime.Unwinding
         private static FrameDescription* s_table;
         private static int s_count;
 
-        /// <summary>Frames of JIT-compiled code, sorted by address; grown by <see cref="RegisterDynamic"/>.</summary>
-        private static FrameDescription* s_dynamic;
+        /// <summary>
+        /// Frames of JIT-compiled code, sorted by address; grown by <see cref="RegisterDynamic"/> and read under the
+        /// kernel lock. The descriptions themselves never move and are never freed, so a found one stays valid after it.
+        /// </summary>
+        private static FrameDescription** s_dynamic;
         private static int s_dynamicCount;
         private static int s_dynamicCapacity;
         private static ulong s_managedCodeStart;
@@ -185,26 +188,28 @@ namespace OsNet.Kernel.Runtime.Unwinding
         /// </summary>
         public static void RegisterDynamic(FrameDescription* description)
         {
+            var stable = (FrameDescription*)NativeHeap.Allocate((ulong)sizeof(FrameDescription));
+            *stable = *description;
             InterruptGuard guard = InterruptGuard.Enter();
             if (s_dynamicCount == s_dynamicCapacity)
             {
                 int capacity = s_dynamicCapacity == 0 ? 256 : s_dynamicCapacity * 2;
-                var grown = (FrameDescription*)NativeHeap.Allocate((ulong)(capacity * sizeof(FrameDescription)));
+                var grown = (FrameDescription**)NativeHeap.Allocate((ulong)capacity * (ulong)sizeof(FrameDescription*));
                 for (int i = 0; i < s_dynamicCount; i++)
                     grown[i] = s_dynamic[i];
-                FrameDescription* old = s_dynamic;
+                FrameDescription** old = s_dynamic;
                 s_dynamic = grown;
                 s_dynamicCapacity = capacity;
                 if (old != null)
                     NativeHeap.Free(old);
             }
             int index = s_dynamicCount;
-            while (index > 0 && s_dynamic[index - 1].PcBegin > description->PcBegin)
+            while (index > 0 && s_dynamic[index - 1]->PcBegin > stable->PcBegin)
             {
                 s_dynamic[index] = s_dynamic[index - 1];
                 index--;
             }
-            s_dynamic[index] = *description;
+            s_dynamic[index] = stable;
             s_dynamicCount++;
             guard.Exit();
         }
@@ -213,7 +218,7 @@ namespace OsNet.Kernel.Runtime.Unwinding
         public static FrameDescription* Find(ulong pc)
         {
             FrameDescription* found = Search(s_table, s_count, pc);
-            return found != null ? found : Search(s_dynamic, s_dynamicCount, pc);
+            return found != null ? found : FindDynamic(pc);
         }
 
         private static FrameDescription* Search(FrameDescription* table, int count, ulong pc)
@@ -231,6 +236,33 @@ namespace OsNet.Kernel.Runtime.Unwinding
                     return fde;
             }
             return null;
+        }
+
+        private static FrameDescription* FindDynamic(ulong pc)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            FrameDescription* found = null;
+            int low = 0, high = s_dynamicCount - 1;
+            while (low <= high)
+            {
+                int mid = (low + high) / 2;
+                FrameDescription* fde = s_dynamic[mid];
+                if (pc < fde->PcBegin)
+                {
+                    high = mid - 1;
+                }
+                else if (pc >= fde->PcEnd)
+                {
+                    low = mid + 1;
+                }
+                else
+                {
+                    found = fde;
+                    break;
+                }
+            }
+            guard.Exit();
+            return found;
         }
 
         // ---- stack-frame iterator ----
@@ -322,7 +354,7 @@ namespace OsNet.Kernel.Runtime.Unwinding
         /// format (C++ frames carry the C++ runtime's).
         /// </summary>
         private static bool IsManagedCode(ulong pc)
-            => (pc >= s_managedCodeStart && pc < s_managedCodeEnd) || Search(s_dynamic, s_dynamicCount, pc) != null;
+            => (pc >= s_managedCodeStart && pc < s_managedCodeEnd) || FindDynamic(pc) != null;
 
         private static ulong LookupPc(Iterator* it) =>
             (it->Flags & FlagFaultingFrame) != 0 ? it->Registers.IP : it->Registers.IP - 1;

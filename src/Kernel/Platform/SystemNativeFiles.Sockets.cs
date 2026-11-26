@@ -9,7 +9,7 @@ namespace OsNet.Kernel.Platform
 {
     /// <summary>
     /// The socket part of the BCL's OS ABI (<c>SystemNative_*</c> in System.Native's pal_networking.c), over
-    /// <see cref="NetworkStack"/> and <see cref="Tcp"/>: IPv4 UDP and TCP client sockets. Socket calls return a PAL error code (0: success)
+    /// <see cref="NetworkStack"/> and <see cref="Tcp"/>: IPv4 UDP and TCP sockets (TCP clients and listeners). Socket calls return a PAL error code (0: success)
     /// rather than -1 and errno. Socket addresses use Linux's <c>sockaddr_in</c> layout, which only these functions
     /// read and write (CoreLib's SocketAddressPal goes through them).
     /// </summary>

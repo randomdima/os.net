@@ -123,7 +123,7 @@ namespace OsNet.Kernel.Runtime
                     return null;
                 bits = s_startBits[--word];
             }
-            ulong block = s_start + (word * 64 + (ulong)HighestSetBit(bits)) * ObjectAlignment;
+            ulong block = s_start + (word * 64 + (ulong)System.Numerics.BitOperations.Log2(bits)) * ObjectAlignment;
             void* obj = (void*)(block + ObjectHeaderSize);
             if (IsFree(obj) || address >= block + BlockSize(obj))
                 return null;
@@ -135,14 +135,6 @@ namespace OsNet.Kernel.Runtime
 
         public static void ClearBlockStart(ulong block) =>
             s_startBits[(block - s_start) / ObjectAlignment / 64] &= ~(1UL << (int)((block - s_start) / ObjectAlignment % 64));
-
-        private static int HighestSetBit(ulong value)
-        {
-            int bit = 63;
-            while ((value & (1UL << bit)) == 0)
-                bit--;
-            return bit;
-        }
 
         // ---- free list (rebuilt by the collector's sweep) ----
 
@@ -299,8 +291,7 @@ namespace OsNet.Kernel.Runtime
             while (s_committedEnd < required)
             {
                 ulong chunkEnd = s_committedEnd + CommitChunkBytes;
-                for (ulong page = s_committedEnd; page < chunkEnd; page += PageTables.Size4K)
-                    tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+                KernelAddressSpace.Commit(s_committedEnd, chunkEnd);
 
                 // Object-start bitmap pages covering the new chunk.
                 ulong bitsStart = PhysicalMemory.AlignDown((ulong)s_startBits + (s_committedEnd - s_start) / ObjectAlignment / 8, PageTables.Size4K);

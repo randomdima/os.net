@@ -4,8 +4,8 @@ using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel.Arch.X64
 {
-    /// <summary>The bootstrap CPU's local APIC in xAPIC (MMIO) mode: end-of-interrupt and the periodic timer.</summary>
-    /// <remarks>x2APIC and TSC-deadline mode arrive with SMP and the scheduler (M2/M6).</remarks>
+    /// <summary>Each CPU's local APIC in xAPIC (MMIO) mode: end-of-interrupt, the periodic timer and IPIs.</summary>
+    /// <remarks>x2APIC and TSC-deadline mode are not used yet (Scheduling-Plan.md S5 plans a one-shot timer).</remarks>
     internal static class LocalApic
     {
         private const ulong ApicBaseEnable = 1UL << 11;
@@ -23,6 +23,7 @@ namespace OsNet.Kernel.Arch.X64
         private const uint RegisterInterruptCommandHigh = 0x310;
         private const uint IcrAllExcludingSelf = 3u << 18;
         private const uint IcrDeliveryPending = 1u << 12;
+        private const uint IcrDeliveryNmi = 4u << 8;
 
         private const uint SpuriousSoftwareEnable = 1u << 8;
         private const uint LvtMasked = 1u << 16;
@@ -91,12 +92,17 @@ namespace OsNet.Kernel.Arch.X64
         }
 
         /// <summary>Sends a fixed interrupt with <paramref name="vector"/> to every other CPU.</summary>
-        public static void SendToOthers(byte vector)
+        public static void SendToOthers(byte vector) => SendCommandToOthers(vector);
+
+        /// <summary>Sends an NMI to every other CPU; it arrives even with their interrupts disabled.</summary>
+        public static void SendNmiToOthers() => SendCommandToOthers(IcrDeliveryNmi);
+
+        private static void SendCommandToOthers(uint command)
         {
             while ((Read(RegisterInterruptCommandLow) & IcrDeliveryPending) != 0)
                 Cpu.Pause();
             Write(RegisterInterruptCommandHigh, 0);
-            Write(RegisterInterruptCommandLow, IcrAllExcludingSelf | vector);
+            Write(RegisterInterruptCommandLow, IcrAllExcludingSelf | command);
         }
 
         public static void EndOfInterrupt() => Write(RegisterEndOfInterrupt, 0);

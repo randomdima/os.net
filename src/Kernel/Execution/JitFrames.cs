@@ -42,54 +42,30 @@ namespace OsNet.Kernel.Execution
             public int CfiCount;
         }
 
-        /// <summary>Compiled methods, sorted by start address.</summary>
-        private static readonly List<(ulong Start, ulong End, MethodDesc Method)> s_methods = new List<(ulong, ulong, MethodDesc)>();
+        /// <summary>Compiled methods; a frame description's <see cref="FrameDescription.JitMethod"/> is an index here plus 1.</summary>
+        private static readonly List<MethodDesc> s_methods = new List<MethodDesc>();
 
         /// <summary>The JIT-compiled method a return address belongs to (it may point just past the method), for diagnostics; null if none.</summary>
-        public static string Describe(ulong address) => Find(address - 1)?.ToString();
+        public static string Describe(ulong address) => MethodAt(address - 1)?.ToString();
 
         /// <summary>The JIT-compiled method whose code (body or funclet) contains <paramref name="address"/>; null if none.</summary>
-        public static MethodDesc MethodAt(ulong address) => Find(address);
-
-        private static MethodDesc Find(ulong address)
+        public static MethodDesc MethodAt(ulong address)
         {
+            FrameDescription* fde = FrameIterator.Find(address);
+            if (fde == null || fde->JitMethod == 0)
+                return null;
             lock (s_methods)
-            {
-                int index = LastStartingAtOrBefore(address);
-                return index >= 0 && address < s_methods[index].End ? s_methods[index].Method : null;
-            }
-        }
-
-        /// <summary>Index of the last method starting at or before <paramref name="address"/>, or -1.</summary>
-        private static int LastStartingAtOrBefore(ulong address)
-        {
-            int low = 0, high = s_methods.Count - 1, found = -1;
-            while (low <= high)
-            {
-                int middle = (low + high) >>> 1;
-                if (s_methods[middle].Start <= address)
-                {
-                    found = middle;
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle - 1;
-                }
-            }
-            return found;
+                return s_methods[fde->JitMethod - 1];
         }
 
         public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses)
         {
-            ulong end = (ulong)code;
-            foreach (Region region in regions)
-            {
-                if ((ulong)code + region.EndOffset > end)
-                    end = (ulong)code + region.EndOffset;
-            }
+            int method;
             lock (s_methods)
-                s_methods.Insert(LastStartingAtOrBefore((ulong)code) + 1, ((ulong)code, end, il.OwningMethod));
+            {
+                s_methods.Add(il.OwningMethod);
+                method = s_methods.Count;
+            }
 
             byte* rootLsda = BuildRootLsda(il, clauses);
             foreach (Region region in regions)
@@ -102,6 +78,7 @@ namespace OsNet.Kernel.Execution
                     : (ulong)BuildFuncletLsda(rootLsda, region);
                 description.JitCfi = region.Cfi;
                 description.JitCfiCount = region.CfiCount;
+                description.JitMethod = method;
                 if (FrameIterator.Trace)
                 {
                     Diagnostics.Log.Write("[jit] region ");
