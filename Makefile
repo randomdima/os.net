@@ -216,11 +216,11 @@ host-test:
 $(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile boot/limine.conf $(LIMINE)/limine
 	$(call make-iso,$@,boot/limine.conf,$(ISO_ROOT)-system)
 
-system-test: $(BUILD)/osnet-system.iso
-	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log
+system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
+	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(DISK_IMG)
 
-system-test-uefi: $(BUILD)/osnet-system.iso
-	python3 -I tools/system-test.py $< --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log
+system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
+	python3 -I tools/system-test.py $< --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(DISK_IMG)
 
 check: host-test test test-uefi system-test system-test-uefi
 

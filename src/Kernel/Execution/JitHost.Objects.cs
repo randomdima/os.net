@@ -352,7 +352,7 @@ namespace OsNet.Kernel.Execution
         /// <summary>
         /// NativeAOT's raw-handle intrinsics (CorInfoImpl.RyuJit expandRawHandleIntrinsic): <c>MethodTable.Of&lt;T&gt;()</c>
         /// and <c>EETypePtrOf&lt;T&gt;()</c> become T's MethodTable, <c>DefaultConstructorOf&lt;T&gt;()</c> its default
-        /// constructor's entry point.
+        /// constructor's entry point, <c>Activator.AllocatorOf&lt;T&gt;()</c> the allocation helper for T.
         /// </summary>
         /// <remarks>The token arrives unresolved: as upstream, it is resolved again from its scope.</remarks>
         private static void ExpandRawHandleIntrinsic(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, CORINFO_METHOD_STRUCT_* caller, CORINFO_GENERICHANDLE_RESULT* result)
@@ -373,6 +373,14 @@ namespace OsNet.Kernel.Execution
                     ?? throw new NotSupportedException("no default constructor: " + type.ToString());
                 result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_METHOD;
                 result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)MethodEntryPoints.EntryPoint(constructor);
+            }
+            else if (method.Name.StringEquals("AllocatorOf"))
+            {
+                // ILC's ObjectAllocator lookup: the allocation helper for the type, called with its MethodTable.
+                result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_UNKNOWN;
+                result->lookup.constLookup.handle = type.HasFinalizer
+                    ? (CORINFO_GENERIC_STRUCT_*)(delegate*<void>)&NewFinalizable
+                    : (CORINFO_GENERIC_STRUCT_*)(delegate*<void>)&NewFast;
             }
             else
             {

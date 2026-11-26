@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boots the normal os.net image and drives the kernel shell over serial (OS-Plan.md section 9, layer 4).
 
-    system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE]
+    system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE] [--disk=FILE]
 
 Each step waits for the shell prompt, sends a command, and checks the reply. The run passes only if every
 check holds and `poweroff` makes QEMU exit through isa-debug-exit with the success status.
@@ -24,6 +24,7 @@ STEPS = [
     ("gc", ["freed", "live"]),
     ("threads", ["threads,", "context switches"]),
     ("uptime", ["up ", " s"]),
+    ("pci", ["8086:29c0", "1af4:1042"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
@@ -35,6 +36,9 @@ STEPS = [
     ("run fault", ["Unhandled exception: System.InvalidOperationException: deliberate failure",
                    "at OsNet.Apps.Fault.Program.Fail(System.Int32)", "fault exited with 255"], IL_PROMPT),
     ("time", [" UTC"], IL_PROMPT),
+    ("ls /disk", ["docs/", "readme.txt", "52 B"], IL_PROMPT),
+    ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."], IL_PROMPT),
+    ("cat /disk/missing.txt", ["cat: "], IL_PROMPT),
     ("exit", ["shell exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
 ]
@@ -50,10 +54,13 @@ def main():
         return 2
     timeout = float(options.get("timeout", "120"))
 
-    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-cdrom", args[0],
+    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-cdrom", args[0], "-boot", "order=d",
                "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
+    if "disk" in options:
+        command += ["-drive", f"file={options['disk']},if=none,id=disk0,format=raw,snapshot=on",
+                    "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]
     if "uefi" in options:
         firmware = os.environ.get("OVMF") or next((p for p in OVMF_CANDIDATES if os.path.exists(p)), None)
         if firmware is None:

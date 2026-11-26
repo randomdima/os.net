@@ -1,9 +1,10 @@
 using System;
+using System.IO;
 using OsNet.Runtime;
 
 namespace OsNet.Apps.Shell
 {
-    /// <summary>An interactive shell written as an ordinary IL app: lists and runs the other apps.</summary>
+    /// <summary>An interactive shell written as an ordinary IL app: runs the other apps, and browses files through System.IO.</summary>
     public static class Program
     {
         public static int Main()
@@ -24,6 +25,8 @@ namespace OsNet.Apps.Shell
                         Console.WriteLine("  apps       list the apps in the ramdisk");
                         Console.WriteLine("  run APP    run an app and report its exit code");
                         Console.WriteLine("  echo TEXT  print TEXT");
+                        Console.WriteLine("  ls [DIR]   list a directory (default /)");
+                        Console.WriteLine("  cat FILE   print a text file");
                         Console.WriteLine("  time       UTC wall-clock time");
                         Console.WriteLine("  exit       leave the shell");
                         break;
@@ -38,6 +41,12 @@ namespace OsNet.Apps.Shell
                     case "echo":
                         Console.WriteLine(argument);
                         break;
+                    case "ls":
+                        List(argument.Length == 0 ? "/" : argument);
+                        break;
+                    case "cat":
+                        Print(argument);
+                        break;
                     case "time":
                         Console.WriteLine(DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss") + " UTC");
                         break;
@@ -47,6 +56,33 @@ namespace OsNet.Apps.Shell
                         Console.WriteLine($"unknown command: {command}");
                         break;
                 }
+            }
+        }
+    
+        private static void List(string path)
+        {
+            try
+            {
+                foreach (string directory in Directory.GetDirectories(path))
+                    Console.WriteLine($"  {Path.GetFileName(directory)}/");
+                foreach (string file in Directory.GetFiles(path))
+                    Console.WriteLine($"  {Path.GetFileName(file),-32} {new FileInfo(file).Length,10:N0} B");
+            }
+            catch (IOException e)
+            {
+                Console.WriteLine($"ls: {e.Message}");
+            }
+        }
+
+        private static void Print(string path)
+        {
+            try
+            {
+                Console.Write(File.ReadAllText(path));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.WriteLine($"cat: {e.Message}");
             }
         }
     }

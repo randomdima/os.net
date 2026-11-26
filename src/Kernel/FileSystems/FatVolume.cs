@@ -236,7 +236,7 @@ namespace OsNet.Kernel.FileSystems
         /// Case-insensitive for ASCII letters, exact otherwise. (CoreLib's OrdinalIgnoreCase would initialise
         /// globalization, which the kernel world does not carry.)
         /// </summary>
-        private static bool NamesEqual(string a, string b)
+        public static bool NamesEqual(string a, string b)
         {
             if (a.Length != b.Length)
                 return false;

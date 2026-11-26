@@ -26,6 +26,7 @@ namespace OsNet.Apps.Bcl
             Check("generic constraints and interfaces", Generics);
             LanguageChecks();
             LibraryChecks();
+            FileChecks();
             Console.WriteLine($"bcl: {s_failures} failures");
             return s_failures;
         }

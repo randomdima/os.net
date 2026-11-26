@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using OsNet.Kernel.Boot;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Drivers.Storage;
+
+namespace OsNet.Kernel.FileSystems
+{
+    /// <summary>A file or directory in the virtual file system.</summary>
+    internal abstract class VfsNode
+    {
+        public abstract string Name { get; }
+        public abstract bool IsDirectory { get; }
+        public abstract long Length { get; }
+        public abstract long ModifiedUnixSeconds { get; }
+
+        /// <summary>Whether children are looked up ignoring ASCII case (FAT).</summary>
+        public virtual bool CaseInsensitiveNames => false;
+
+        /// <summary>Reads from <paramref name="position"/>; returns the bytes read (0 at the end).</summary>
+        public abstract int Read(long position, Span<byte> destination);
+
+        public abstract List<VfsNode> Children();
+    }
+
+    /// <summary>
+    /// The file namespace: <c>/system</c> and <c>/apps</c> are the boot ramdisk (Limine modules), <c>/disk</c> the FAT
+    /// file system on the first virtio-blk disk. Everything is read-only for now. Paths are Unix-style; relative paths
+    /// start at <c>/</c>, the only working directory.
+    /// </summary>
+    internal static class Vfs
+    {
+        private static readonly List<VfsNode> s_mounts = new List<VfsNode>();
+        private static readonly VfsNode s_root = new MountRoot();
+
+        public static void Initialize()
+        {
+            s_mounts.Add(new RamdiskDirectory("system"));
+            s_mounts.Add(new RamdiskDirectory("apps"));
+            if (VirtioBlock.Devices.Count != 0)
+            {
+                FatVolume volume = FatVolume.Mount(VirtioBlock.Devices[0]);
+                if (volume != null)
+                {
+                    s_mounts.Add(new FatNode(volume, volume.Root, "disk"));
+                    Log.WriteLine("vfs: /disk is the FAT file system on virtio-blk 0");
+                }
+            }
+        }
+
+        /// <summary>The node at <paramref name="path"/>, or null if there is none (<paramref name="error"/>: ENOENT or ENOTDIR).</summary>
+        public static VfsNode Resolve(string path, out int error)
+        {
+            error = 0;
+            var parts = new List<string>();
+            foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part == ".")
+                    continue;
+                if (part == "..")
+                {
+                    if (parts.Count != 0)
+                        parts.RemoveAt(parts.Count - 1);
+                    continue;
+                }
+                parts.Add(part);
+            }
+            VfsNode current = s_root;
+            foreach (string part in parts)
+            {
+                if (!current.IsDirectory)
+                {
+                    error = Errno.ENOTDIR;
+                    return null;
+                }
+                VfsNode next = null;
+                foreach (VfsNode child in current.Children())
+                {
+                    if (current.CaseInsensitiveNames ? FatVolume.NamesEqual(child.Name, part) : child.Name == part)
+                    {
+                        next = child;
+                        break;
+                    }
+                }
+                if (next == null)
+                {
+                    error = Errno.ENOENT;
+                    return null;
+                }
+                current = next;
+            }
+            return current;
+        }
+
+        private sealed class MountRoot : VfsNode
+        {
+            public override string Name => "";
+            public override bool IsDirectory => true;
+            public override long Length => 0;
+            public override long ModifiedUnixSeconds => 0;
+            public override int Read(long position, Span<byte> destination) => 0;
+            public override List<VfsNode> Children() => new List<VfsNode>(s_mounts);
+        }
+
+        /// <summary>The boot modules under one top-level ramdisk directory (Limine paths <c>boot():/NAME/FILE</c>).</summary>
+        private sealed unsafe class RamdiskDirectory : VfsNode
+        {
+            private readonly string _name;
+
+            public RamdiskDirectory(string name) => _name = name;
+
+            public override string Name => _name;
+            public override bool IsDirectory => true;
+            public override long Length => 0;
+            public override long ModifiedUnixSeconds => 0;
+            public override int Read(long position, Span<byte> destination) => 0;
+
+            public override List<VfsNode> Children()
+            {
+                var files = new List<VfsNode>();
+                string prefix = "/" + _name + "/";
+                for (int i = 0; i < BootModules.Count; i++)
+                {
+                    LimineFile* file = BootModules.Get(i);
+                    string path = new string((sbyte*)file->Path);
+                    int start = path.IndexOf(prefix, StringComparison.Ordinal);
+                    if (start >= 0 && path.IndexOf('/', start + prefix.Length) < 0)
+                        files.Add(new RamdiskFile(file, path.Substring(start + prefix.Length)));
+                }
+                return files;
+            }
+        }
+
+        private sealed unsafe class RamdiskFile : VfsNode
+        {
+            private readonly LimineFile* _file;
+            private readonly string _name;
+
+            public RamdiskFile(LimineFile* file, string name)
+            {
+                _file = file;
+                _name = name;
+            }
+
+            public override string Name => _name;
+            public override bool IsDirectory => false;
+            public override long Length => (long)_file->Size;
+            public override long ModifiedUnixSeconds => 0;
+            public override List<VfsNode> Children() => new List<VfsNode>();
+
+            public override int Read(long position, Span<byte> destination)
+            {
+                if (position >= Length)
+                    return 0;
+                int count = (int)Math.Min(destination.Length, Length - position);
+                new ReadOnlySpan<byte>(_file->Address + position, count).CopyTo(destination);
+                return count;
+            }
+        }
+
+        private sealed class FatNode : VfsNode
+        {
+            private readonly FatVolume _volume;
+            private readonly FatVolume.Entry _entry;
+            private readonly string _name;
+
+            public FatNode(FatVolume volume, FatVolume.Entry entry, string name)
+            {
+                _volume = volume;
+                _entry = entry;
+                _name = name;
+            }
+
+            public override string Name => _name;
+            public override bool CaseInsensitiveNames => true;
+            public override bool IsDirectory => _entry.IsDirectory;
+            public override long Length => _entry.IsDirectory ? 0 : _entry.Size;
+            public override long ModifiedUnixSeconds => _entry.ModifiedUnixSeconds;
+            public override int Read(long position, Span<byte> destination) => _volume.Read(_entry, position, destination);
+
+            public override List<VfsNode> Children()
+            {
+                var children = new List<VfsNode>();
+                foreach (FatVolume.Entry entry in _volume.List(_entry))
+                    children.Add(new FatNode(_volume, entry, entry.Name));
+                return children;
+            }
+        }
+    }
+
+    /// <summary>os.net's errno values are System.Native's PAL error codes (Interop.Error), so no translation is needed.</summary>
+    internal static class Errno
+    {
+        public const int EACCES = 0x10002;
+        public const int EBADF = 0x10008;
+        public const int EINVAL = 0x1001C;
+        public const int EISDIR = 0x1001F;
+        public const int ENOENT = 0x1002D;
+        public const int ENOTDIR = 0x10039;
+        public const int ENOTSUP = 0x1003D;
+        public const int EROFS = 0x10048;
+    }
+}
