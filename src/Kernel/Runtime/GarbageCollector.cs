@@ -61,6 +61,10 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhCollect")]
         private static void CollectExport(int generation, int mode, int lowMemory) => Collect();
 
+        /// <summary>GC.GetTotalMemory: live bytes at the last collection plus everything allocated since (an upper bound).</summary>
+        [RuntimeExport("RhGetGcTotalMemory")]
+        private static long TotalMemory() => (long)(s_lastLiveBytes + GcHeap.AllocatedSinceCollection);
+
         [RuntimeExport("RhGetGcCollectionCount")]
         private static int CollectionCount(int generation, int getSpecialGcCount) => (int)s_collections;   // DllImport bool marshals as 4-byte BOOL
 
@@ -72,8 +76,19 @@ namespace OsNet.Kernel.Runtime
             ScanRange(currentStackPointer, Scheduler.Current->StackTop);
             Scheduler.ForEachThread(&ScanThread);
             Modules.ForEachStaticBaseSlot(&MarkSlot);
-            RuntimeServices.ForEachHandleSlot(&MarkSlot);
+            RuntimeServices.ForEachStrongHandleSlot(&MarkSlot);
 
+            DrainAll();
+            while (RuntimeServices.MarkDependentSecondaries(&IsLive, &MarkObject))
+                DrainAll();
+            RuntimeServices.ClearDeadWeakHandles(&IsLive);
+
+            Sweep();
+            s_collections++;
+        }
+
+        private static void DrainAll()
+        {
             Drain();
             while (s_markOverflow)
             {
@@ -81,10 +96,16 @@ namespace OsNet.Kernel.Runtime
                 RescanMarkedObjects();
                 Drain();
             }
-
-            Sweep();
-            s_collections++;
         }
+
+        /// <summary>During a collection, after marking: whether <paramref name="obj"/> survives. Objects outside the GC heap always do.</summary>
+        private static bool IsLive(void* obj)
+        {
+            void* found = GcHeap.FindObject((ulong)obj);
+            return found == null || (*GcHeap.Header(found) & MarkBit) != 0;
+        }
+
+        private static void MarkObject(void* obj) => MarkCandidate((ulong)obj);
 
         private static void ScanThread(ThreadControlBlock* thread)
         {

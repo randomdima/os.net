@@ -12,24 +12,88 @@ namespace OsNet.Kernel.Runtime
     /// </summary>
     internal static unsafe class RuntimeServices
     {
-        private const int HandleCapacity = 4096;
+        private const int HandleCapacity = 16384;
+
+        /// <summary>Handle kinds (GCHandleType, plus dependent-handle halves and free slots).</summary>
+        private enum HandleKind : byte
+        {
+            Weak = 0,
+            WeakTrackResurrection = 1,
+            Normal = 2,
+            Pinned = 3,
+            DependentPrimary = 6,
+            DependentSecondary = 7,
+            Free = 0xFF,
+        }
 
         private static void** s_handles;
+        private static HandleKind* s_handleKinds;
+        private static int* s_freeHandles;
+        private static int s_freeHandleCount;
         private static int s_handleCount;
         private static ulong s_frozenSegments;
 
         public static void Initialize()
         {
-            ulong bytes = (ulong)HandleCapacity * (ulong)sizeof(void*);
-            s_handles = (void**)PhysicalMemory.ToVirtual(
-                PhysicalMemory.AllocateContiguous(bytes / PhysicalMemory.FrameSize, PhysicalMemory.FrameSize));
+            ulong bytes = (ulong)HandleCapacity * (ulong)(sizeof(void*) + sizeof(HandleKind) + sizeof(int));
+            byte* table = (byte*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateContiguous(
+                PhysicalMemory.AlignUp(bytes, PhysicalMemory.FrameSize) / PhysicalMemory.FrameSize, PhysicalMemory.FrameSize));
+            s_handles = (void**)table;
+            s_freeHandles = (int*)(table + HandleCapacity * sizeof(void*));
+            s_handleKinds = (HandleKind*)(table + HandleCapacity * (sizeof(void*) + sizeof(int)));
         }
 
-        /// <summary>Visits every GC handle slot (GC roots for the collector).</summary>
-        public static void ForEachHandleSlot(delegate*<void**, void> visit)
+        /// <summary>Visits every handle slot that is a GC root: normal and pinned handles.</summary>
+        public static void ForEachStrongHandleSlot(delegate*<void**, void> visit)
         {
             for (int i = 0; i < s_handleCount; i++)
-                visit(&s_handles[i]);
+            {
+                if (s_handleKinds[i] is HandleKind.Normal or HandleKind.Pinned)
+                    visit(&s_handles[i]);
+            }
+        }
+
+        /// <summary>
+        /// Dependent handles as ephemerons: marks the secondary of each handle whose primary is live. Returns whether
+        /// anything was marked, so the caller can trace and repeat until nothing changes.
+        /// </summary>
+        public static bool MarkDependentSecondaries(delegate*<void*, bool> isLive, delegate*<void*, void> mark)
+        {
+            bool marked = false;
+            for (int i = 0; i < s_handleCount; i++)
+            {
+                if (s_handleKinds[i] != HandleKind.DependentPrimary || s_handles[i] == null || s_handles[i + 1] == null)
+                    continue;
+                if (isLive(s_handles[i]) && !isLive(s_handles[i + 1]))
+                {
+                    mark(s_handles[i + 1]);
+                    marked = true;
+                }
+            }
+            return marked;
+        }
+
+        /// <summary>After marking: clears weak handles, and dependent handles, whose target is not live.</summary>
+        public static void ClearDeadWeakHandles(delegate*<void*, bool> isLive)
+        {
+            for (int i = 0; i < s_handleCount; i++)
+            {
+                switch (s_handleKinds[i])
+                {
+                    case HandleKind.Weak:
+                    case HandleKind.WeakTrackResurrection:
+                        if (s_handles[i] != null && !isLive(s_handles[i]))
+                            s_handles[i] = null;
+                        break;
+                    case HandleKind.DependentPrimary:
+                        if (s_handles[i] != null && !isLive(s_handles[i]))
+                        {
+                            s_handles[i] = null;
+                            s_handles[i + 1] = null;
+                        }
+                        break;
+                }
+            }
         }
 
         // ---- allocation ----
@@ -73,41 +137,44 @@ namespace OsNet.Kernel.Runtime
 
         // ---- handles ----
 
-        /// <summary>A strong handle: a GC root slot holding <paramref name="obj"/>, never freed.</summary>
-        public static void** AllocateHandle(void* obj) => HandleAlloc(obj, 2);
+        /// <summary>A strong handle: a GC root slot holding <paramref name="obj"/>.</summary>
+        public static void** AllocateHandle(void* obj) => HandleAlloc(obj, (int)HandleKind.Normal);
 
-        /// <remarks>Every handle type is treated as strong; slots are never freed (no RhHandleFree import yet).</remarks>
         [RuntimeExport("RhpHandleAlloc")]
         private static void** HandleAlloc(void* obj, int type)
         {
             InterruptGuard guard = InterruptGuard.Enter();
-            bool full = s_handleCount == HandleCapacity;
-            void** slot = full ? null : &s_handles[s_handleCount++];
-            if (slot != null)
-                *slot = obj;
+            int index = s_freeHandleCount != 0 ? s_freeHandles[--s_freeHandleCount] : s_handleCount < HandleCapacity ? s_handleCount++ : -1;
+            if (index >= 0)
+            {
+                s_handles[index] = obj;
+                s_handleKinds[index] = (HandleKind)type;
+            }
             guard.Exit();
-            if (full)
+            if (index < 0)
                 Panic.Halt("GC handle table full");
-            return slot;
+            return &s_handles[index];
         }
 
-        /// <summary>Dependent handle: two consecutive slots, primary then secondary. Both are strong roots (no ephemeron semantics yet).</summary>
+        /// <summary>Dependent handle: two consecutive slots, primary then secondary (never from the free list).</summary>
         [RuntimeExport("RhpHandleAllocDependent")]
         private static void** HandleAllocDependent(void* primary, void* secondary)
         {
             InterruptGuard guard = InterruptGuard.Enter();
             bool full = s_handleCount + 2 > HandleCapacity;
-            void** slot = full ? null : &s_handles[s_handleCount];
-            if (slot != null)
+            int index = s_handleCount;
+            if (!full)
             {
-                slot[0] = primary;
-                slot[1] = secondary;
+                s_handles[index] = primary;
+                s_handles[index + 1] = secondary;
+                s_handleKinds[index] = HandleKind.DependentPrimary;
+                s_handleKinds[index + 1] = HandleKind.DependentSecondary;
                 s_handleCount += 2;
             }
             guard.Exit();
             if (full)
                 Panic.Halt("GC handle table full");
-            return slot;
+            return &s_handles[index];
         }
 
         [RuntimeExport("RhHandleGetDependent")]
@@ -117,12 +184,27 @@ namespace OsNet.Kernel.Runtime
             return handle[0];
         }
 
+        [RuntimeExport("RhHandleSetDependentSecondary")]
+        private static void HandleSetDependentSecondary(void** handle, void* secondary) => handle[1] = secondary;
+
         [RuntimeExport("RhHandleSet")]
         private static void HandleSet(void** handle, void* value) => *handle = value;
 
-        /// <remarks>Slots are not reused yet; freeing clears the reference so it stops being a root.</remarks>
+        /// <summary>Returns the slot (both slots of a dependent handle) to the free list.</summary>
         [RuntimeExport("RhHandleFree")]
-        private static void HandleFree(void** handle) => *handle = null;
+        private static void HandleFree(void** handle)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            int index = (int)(handle - s_handles);
+            int slots = s_handleKinds[index] == HandleKind.DependentPrimary ? 2 : 1;
+            for (int i = index; i < index + slots; i++)
+            {
+                s_handles[i] = null;
+                s_handleKinds[i] = HandleKind.Free;
+                s_freeHandles[s_freeHandleCount++] = i;
+            }
+            guard.Exit();
+        }
 
         // ---- GC queries ----
 

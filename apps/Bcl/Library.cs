@@ -25,6 +25,8 @@ namespace OsNet.Apps.Bcl
             Check("ImmutableArray", Immutable);
             Check("Uri", Uris);
             Check("Regex", Regexes);
+            Check("GC under allocation pressure", AllocationPressure);
+            Check("GC.Collect and WeakReference", WeakReferences);
         }
 
         public static bool MathFunctions()
@@ -108,6 +110,53 @@ namespace OsNet.Apps.Bcl
             var uri = new Uri("https://example.org:8443/path/to/page?q=1#top");
             return uri.Host == "example.org" && uri.Port == 8443 && uri.AbsolutePath == "/path/to/page" && uri.Query == "?q=1"
                 && Uri.EscapeDataString("a b&c") == "a%20b%26c";
+        }
+
+        private sealed class Node
+        {
+            public Node Next;
+            public byte[] Payload;
+        }
+
+        /// <summary>About 400 MB allocated in total (more than the machine's RAM) while a small linked list stays live.</summary>
+        public static bool AllocationPressure()
+        {
+            Node live = null;
+            long checksum = 0;
+            for (int i = 0; i < 4000; i++)
+            {
+                var garbage = new byte[100_000];
+                garbage[i % garbage.Length] = (byte)i;
+                checksum += garbage[i % garbage.Length];
+                if (i % 100 == 0)
+                    live = new Node { Next = live, Payload = new byte[16] { (byte)(i / 100), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+            }
+            int count = 0;
+            int expected = 39;
+            for (Node n = live; n != null; n = n.Next, expected--)
+            {
+                if (n.Payload[0] != expected)
+                    return false;
+                count++;
+            }
+            long expectedChecksum = 0;
+            for (int i = 0; i < 4000; i++)
+                expectedChecksum += (byte)i;
+            return count == 40 && checksum == expectedChecksum;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static WeakReference MakeWeak() => new WeakReference(new object());
+
+        public static bool WeakReferences()
+        {
+            var strong = new object();
+            var toStrong = new WeakReference(strong);
+            WeakReference toGarbage = MakeWeak();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            bool collected = !toGarbage.IsAlive;
+            return toStrong.IsAlive && toStrong.Target == strong && collected && GC.GetTotalMemory(false) > 0;
         }
 
         public static bool Regexes()

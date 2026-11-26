@@ -93,6 +93,10 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhSuppressFinalize")]
         private static void SuppressFinalize(void* obj) { }
 
+        /// <remarks>The collector does not run finalizers yet, so none are ever pending.</remarks>
+        [RuntimeExport("RhWaitForPendingFinalizers")]
+        private static void WaitForPendingFinalizers(int allowReentrantWait) { }
+
         /// <remarks>Thread statics are found by scanning each thread's TLS block, so no registration is needed.</remarks>
         [RuntimeExport("RhRegisterInlinedThreadStaticRoot")]
         private static void RegisterInlinedThreadStaticRoot(void** root, void* typeManager) { }

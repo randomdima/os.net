@@ -63,6 +63,9 @@ namespace OsNet.Kernel.Runtime
         /// </remarks>
         public static ulong ObjectCount => s_objectCount;
 
+        /// <summary>Bytes allocated since the last collection (blocks, including headers).</summary>
+        public static ulong AllocatedSinceCollection => s_allocatedSinceCollection;
+
         public static void Initialize()
         {
             s_start = KernelAddressSpace.ReserveRange(ReservedBytes);

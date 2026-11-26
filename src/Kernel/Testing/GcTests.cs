@@ -15,6 +15,59 @@ namespace OsNet.Kernel.Testing
             run.Run("gc.other_thread_roots", &OtherThreadsStackRootsSurvive);
             run.Run("gc.interior_pointer_root", &InteriorPointerKeepsArrayAlive);
             run.Run("gc.heap_integrity", &HeapStaysWalkableAcrossReuse);
+            run.Run("gc.weak_handles", &WeakHandlesClearWhenTargetDies);
+            run.Run("gc.dependent_handles", &DependentHandlesAreEphemerons);
+            run.Run("gc.handle_slots_reused", &FreedHandleSlotsAreReused);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static System.WeakReference WeakToGarbage() => new System.WeakReference(new Node { Value = 1 });
+
+        private static void WeakHandlesClearWhenTargetDies()
+        {
+            var live = new Node { Value = 2 };
+            var toLive = new System.WeakReference(live);
+            System.WeakReference toGarbage = WeakToGarbage();
+            MakeGarbage(16, 64);                // overwrite stack slots that may still hold the dead object
+            System.GC.Collect();
+            Assert.True(toLive.IsAlive && toLive.Target == live, "weak handle to a reachable object survives");
+            Assert.False(toGarbage.IsAlive, "weak handle to an unreachable object is cleared");
+            Keep(live);
+        }
+
+        /// <summary>A dependent kept alive only through a dependent handle whose target is <paramref name="target"/>.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static System.Runtime.DependentHandle Depend(object target, out System.WeakReference toDependent)
+        {
+            var dependent = new Node { Value = 3 };
+            toDependent = new System.WeakReference(dependent);
+            return new System.Runtime.DependentHandle(target, dependent);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static System.Runtime.DependentHandle DependOnGarbage(out System.WeakReference toDependent) =>
+            Depend(new Node { Value = 4 }, out toDependent);
+
+        private static void DependentHandlesAreEphemerons()
+        {
+            var target = new Node { Value = 5 };
+            System.Runtime.DependentHandle kept = Depend(target, out System.WeakReference toKeptDependent);
+            System.Runtime.DependentHandle dropped = DependOnGarbage(out System.WeakReference toDroppedDependent);
+            MakeGarbage(16, 64);
+            System.GC.Collect();
+            Assert.True(toKeptDependent.IsAlive && kept.Dependent != null, "dependent of a live target survives");
+            Assert.True(dropped.Target == null && !toDroppedDependent.IsAlive, "dead target: handle cleared, dependent collected");
+            kept.Dispose();
+            dropped.Dispose();
+            Keep(target);
+        }
+
+        private static void FreedHandleSlotsAreReused()
+        {
+            var obj = new Node();
+            for (int i = 0; i < 40_000; i++)
+                System.Runtime.InteropServices.GCHandle.Alloc(obj).Free();
+            Assert.True(true, "more handles allocated and freed than the table holds");
         }
 
         private sealed class Node
