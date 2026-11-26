@@ -7,7 +7,11 @@ namespace OsNet.Kernel.Memory
     /// Unmanaged allocations (CoreLib's NativeMemory, OS-ABI malloc, runtime structures): first-fit over an
     /// address-ordered free list with coalescing, in a reserved range committed on demand.
     /// </summary>
-    /// <remarks>Every block has a 16-byte header holding its size, so payloads are 16-byte aligned.</remarks>
+    /// <remarks>
+    /// <para>Every block has a 16-byte header holding its size, so payloads are 16-byte aligned.</para>
+    /// <para>The range is near the kernel image, with the JIT code heap: NativeAOT's runtime data structures hold 32-bit
+    /// relative pointers between MethodTables, LSDAs, reflection tables and code, all of which live in one of these.</para>
+    /// </remarks>
     internal static unsafe class NativeHeap
     {
         private const ulong ReservedBytes = 256UL * 1024 * 1024;
@@ -28,7 +32,7 @@ namespace OsNet.Kernel.Memory
 
         public static void Initialize()
         {
-            s_start = KernelAddressSpace.ReserveRange(ReservedBytes);
+            s_start = KernelAddressSpace.ReserveNearKernel(ReservedBytes);
             s_end = s_start;
             s_committedEnd = s_start;
         }

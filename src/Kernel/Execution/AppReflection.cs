@@ -22,9 +22,10 @@ namespace OsNet.Kernel.Execution
     /// <para>EmbeddedMetadata: built with the image (<c>tools/MetadataGen</c>, upstream ILC's MetadataTransform over
     /// every assembly in the ramdisk) and read in place from <see cref="MetadataFile"/>, which also maps each
     /// assembly's type definitions to their metadata handles. Without the file, reflection finds no metadata.</para>
-    /// <para>TypeMap and CommonFixupsTable (ILC's TypeMetadataMapNode and ExternalReferencesTableNode): from type
-    /// definition MethodTable to metadata handle. MethodTables are built on demand, so these are rebuilt when new ones
-    /// exist. Superseded tables are not freed: a reader may still be walking them.</para>
+    /// <para>TypeMap and InvokeMap (ILC's TypeMetadataMapNode and ReflectionInvokeMapNode) cover the MethodTables built
+    /// so far; they are rebuilt when there are new ones. Both index CommonFixupsTable (ILC's
+    /// ExternalReferencesTableNode), which only grows, so indices stay valid. Superseded blobs are not freed: a reader may
+    /// still be walking them.</para>
     /// </remarks>
     internal static unsafe class AppReflection
     {
@@ -35,12 +36,19 @@ namespace OsNet.Kernel.Execution
 
         private static bool s_loaded;
         private static Blob s_metadata;
-        private static readonly Dictionary<string, Blob> s_typeHandlesByAssembly = new Dictionary<string, Blob>();
-        private static readonly Dictionary<EcmaModule, Blob> s_typeHandles = new Dictionary<EcmaModule, Blob>();
+        private static readonly Dictionary<string, (Blob Types, Blob Methods)> s_handlesByAssembly = new Dictionary<string, (Blob, Blob)>();
+        private static readonly Dictionary<EcmaModule, (Blob Types, Blob Methods)> s_handles = new Dictionary<EcmaModule, (Blob, Blob)>();
 
-        private static int s_mappedTypeCount = -1;
+        private static int* s_fixupTable;
+        private static int s_fixupCount;
+        private static int s_fixupCapacity;
+        private static readonly Dictionary<nint, uint> s_fixupIndices = new Dictionary<nint, uint>();
+
+        private static int s_typeMapTypeCount = -1;
         private static Blob s_typeMap;
-        private static Blob s_fixups;
+        private static int s_invokeMapTypeCount = -1;
+        private static Blob s_invokeMap;
+        private static readonly Dictionary<TypeDesc, List<InvokeEntry>> s_invokeEntries = new Dictionary<TypeDesc, List<InvokeEntry>>();
 
         private struct Blob
         {
@@ -73,12 +81,15 @@ namespace OsNet.Kernel.Execution
                         blob = s_metadata;
                         break;
                     case ReflectionMapBlob.TypeMap:
-                        EnsureMappings();
+                        EnsureTypeMap();
                         blob = s_typeMap;
                         break;
+                    case ReflectionMapBlob.InvokeMap:
+                        EnsureInvokeMap();
+                        blob = s_invokeMap;
+                        break;
                     case ReflectionMapBlob.CommonFixupsTable:
-                        EnsureMappings();
-                        blob = s_fixups;
+                        blob = Fixups;
                         break;
                     default:
                         blob = default;
@@ -103,7 +114,7 @@ namespace OsNet.Kernel.Execution
             }
             byte* cursor = file->Address;
             byte* end = cursor + file->Size;
-            if (file->Size < 16 || *(ulong*)cursor != 0x314D_5254_454E_534F)     // "OSNETRM1"
+            if (file->Size < 16 || *(ulong*)cursor != 0x324D_5254_454E_534F)     // "OSNETRM2"
                 throw new BadImageFormatException(MetadataFile + ": bad signature");
             cursor += 8;
             int moduleCount = *(int*)cursor;
@@ -114,10 +125,15 @@ namespace OsNet.Kernel.Execution
                 cursor += sizeof(ushort);
                 string name = System.Text.Encoding.UTF8.GetString(cursor, nameLength);
                 cursor += nameLength;
-                uint rows = *(uint*)cursor;
+                uint typeRows = *(uint*)cursor;
                 cursor += sizeof(uint);
-                s_typeHandlesByAssembly[name] = new Blob { Start = cursor, Length = rows };
-                cursor += rows * sizeof(uint);
+                var types = new Blob { Start = cursor, Length = typeRows };
+                cursor += typeRows * sizeof(uint);
+                uint methodRows = *(uint*)cursor;
+                cursor += sizeof(uint);
+                var methods = new Blob { Start = cursor, Length = methodRows };
+                cursor += methodRows * sizeof(uint);
+                s_handlesByAssembly[name] = (types, methods);
             }
             cursor = file->Address + (((cursor - file->Address) + 15) & ~15);
             uint metadataLength = *(uint*)cursor;
@@ -127,60 +143,209 @@ namespace OsNet.Kernel.Execution
             s_metadata = new Blob { Start = cursor, Length = metadataLength };
         }
 
-        /// <summary>Metadata handle of a type definition, or 0.</summary>
-        private static uint HandleOf(MetadataType type)
+        /// <summary>The type and method definition handle tables of <paramref name="module"/>.</summary>
+        private static (Blob Types, Blob Methods) HandleTables(EcmaModule module)
         {
-            if (type is not EcmaType ecmaType)
-                return 0;
-            var module = (EcmaModule)ecmaType.Module;
-            if (!s_typeHandles.TryGetValue(module, out Blob handles))
+            if (!s_handles.TryGetValue(module, out (Blob, Blob) tables))
             {
                 Ecma.MetadataReader reader = module.MetadataReader;
-                s_typeHandlesByAssembly.TryGetValue(reader.GetString(reader.GetAssemblyDefinition().Name), out handles);
-                s_typeHandles.Add(module, handles);
+                s_handlesByAssembly.TryGetValue(reader.GetString(reader.GetAssemblyDefinition().Name), out tables);
+                s_handles.Add(module, tables);
             }
-            int row = MetadataTokens.GetRowNumber(ecmaType.Handle);
-            return row >= 1 && row <= handles.Length ? ((uint*)handles.Start)[row - 1] : 0;
+            return tables;
         }
 
-        private static void EnsureMappings()
+        private static uint Lookup(Blob table, int row) => row >= 1 && row <= table.Length ? ((uint*)table.Start)[row - 1] : 0;
+
+        /// <summary>Metadata handle of a type definition, or 0.</summary>
+        private static uint HandleOf(MetadataType type)
+            => type is EcmaType ecmaType ? Lookup(HandleTables((EcmaModule)ecmaType.Module).Types, MetadataTokens.GetRowNumber(ecmaType.Handle)) : 0;
+
+        /// <summary>Metadata handle of a method definition, or 0.</summary>
+        private static uint HandleOf(MethodDesc method)
+            => method.GetTypicalMethodDefinition() is EcmaMethod ecmaMethod
+                ? Lookup(HandleTables((EcmaModule)ecmaMethod.Module).Methods, MetadataTokens.GetRowNumber(ecmaMethod.Handle))
+                : 0;
+
+        /// <summary>
+        /// Index of <paramref name="target"/> in CommonFixupsTable, appending it if new. Indices never change, so a
+        /// map read before the table grew stays valid with the larger table; the table moves when it grows.
+        /// </summary>
+        private static uint FixupIndex(void* target)
+        {
+            if (s_fixupIndices.TryGetValue((nint)target, out uint index))
+                return index;
+            index = (uint)s_fixupCount;
+            if (s_fixupCount == s_fixupCapacity)
+            {
+                int capacity = Math.Max(1024, s_fixupCapacity * 2);
+                var table = (int*)NativeHeap.AllocateZeroed((ulong)(capacity * sizeof(int)));
+                if (table == null)
+                    throw new OutOfMemoryException();
+                for (int i = 0; i < s_fixupCount; i++)
+                    table[i] = Relative((byte*)s_fixupTable + i * sizeof(int) + s_fixupTable[i], table + i);
+                s_fixupTable = table;
+                s_fixupCapacity = capacity;
+            }
+            s_fixupTable[s_fixupCount] = Relative(target, s_fixupTable + s_fixupCount);
+            s_fixupCount++;
+            s_fixupIndices.Add((nint)target, index);
+            return index;
+        }
+
+        /// <summary>A 32-bit pointer relative to <paramref name="field"/> (ExternalReferencesTable.GetAddressFromIndex).</summary>
+        private static int Relative(void* target, int* field)
+        {
+            long delta = (byte*)target - (byte*)field;
+            if (delta != (int)delta)
+                throw new InvalidOperationException("reflection fixup target out of relative-pointer range");
+            return (int)delta;
+        }
+
+        private static Blob Fixups => new Blob { Start = (byte*)s_fixupTable, Length = (uint)(s_fixupCount * sizeof(int)) };
+
+        /// <summary>TypeMap: type definition MethodTable to TypeDefinition handle (ILC's TypeMetadataMapNode).</summary>
+        private static void EnsureTypeMap()
         {
             int typeCount = RuntimeTypes.Count;
-            if (typeCount == s_mappedTypeCount || s_metadata.Start == null)
+            if (typeCount == s_typeMapTypeCount || s_metadata.Start == null)
                 return;
-            s_mappedTypeCount = typeCount;
+            s_typeMapTypeCount = typeCount;
 
             var writer = new NativeWriter();
             var hashtable = new VertexHashtable();
             Section section = writer.NewSection();
             section.Place(hashtable);
-            var methodTables = new List<nint>();
             foreach ((MetadataType type, nint methodTable) in RuntimeTypes.TypeDefinitions())
             {
                 uint handle = HandleOf(type);
                 if (handle == 0)
                     continue;
-                Vertex entry = writer.GetTuple(writer.GetUnsignedConstant((uint)methodTables.Count), writer.GetUnsignedConstant(handle));
+                Vertex entry = writer.GetTuple(writer.GetUnsignedConstant(FixupIndex((void*)methodTable)), writer.GetUnsignedConstant(handle));
                 hashtable.Append((uint)type.GetHashCode(), section.Place(entry));
-                methodTables.Add(methodTable);
             }
+            s_typeMap = Save(writer);
+        }
+
+        /// <summary>
+        /// InvokeMap (ILC's ReflectionInvokeMapNode): per invokable method of each type in <see cref="InvokableTypes"/>, its
+        /// flags, Method handle (offset part), declaring type, entry point and dynamic invoke thunk, hashed by the
+        /// declaring type's canonical form. Methods of a type are listed once, when the type is first seen.
+        /// </summary>
+        /// <remarks>
+        /// Not listed yet: generic methods (entries per instantiation), and virtual-invoke info, so invoking a virtual
+        /// method through a base MethodInfo calls the declared implementation.
+        /// </remarks>
+        private static void EnsureInvokeMap()
+        {
+            int typeCount = RuntimeTypes.Count;
+            if (typeCount == s_invokeMapTypeCount || s_metadata.Start == null)
+                return;
+            s_invokeMapTypeCount = typeCount;
+            int newEntries = 0;
+
+            foreach ((DefType type, nint methodTable) in InvokableTypes())
+            {
+                if (s_invokeEntries.ContainsKey(type))
+                    continue;
+                var entries = new List<InvokeEntry>();
+                s_invokeEntries.Add(type, entries);
+                if (type.IsNullable || HandleOf((MetadataType)type.GetTypeDefinition()) == 0)
+                    continue;
+                foreach (MethodDesc method in type.GetMethods())
+                {
+                    if (!IsInvokable(method))
+                        continue;
+                    uint handle = HandleOf(method);
+                    if (handle == 0)
+                        continue;
+                    bool unboxing = type.IsValueType && !method.Signature.IsStatic;
+                    MethodDesc thunk = ExecutionEngine.Context.GetDynamicInvokeThunk(method.Signature, unboxing);
+                    var flags = InvokeTableFlags.HasEntrypoint;
+                    if (method.IsDefaultConstructor)
+                        flags |= InvokeTableFlags.IsDefaultConstructor;
+                    entries.Add(new InvokeEntry
+                    {
+                        Flags = flags,
+                        MethodHandleOffset = handle & MetadataOffsetMask,
+                        DeclaringType = FixupIndex((void*)methodTable),
+                        EntryPoint = FixupIndex(unboxing ? MethodEntryPoints.UnboxingStub(method) : MethodEntryPoints.EntryPoint(method)),
+                        InvokeThunk = FixupIndex(MethodEntryPoints.EntryPoint(thunk)),
+                        Hash = (uint)type.ConvertToCanonForm(CanonicalFormKind.Specific).GetHashCode(),
+                    });
+                    newEntries++;
+                }
+            }
+
+            if (newEntries == 0 && s_invokeMap.Start != null)
+                return;
+            var writer = new NativeWriter();
+            var hashtable = new VertexHashtable();
+            Section section = writer.NewSection();
+            section.Place(hashtable);
+            foreach (List<InvokeEntry> entries in s_invokeEntries.Values)
+            {
+                foreach (InvokeEntry e in entries)
+                {
+                    Vertex vertex = writer.GetUnsignedConstant((uint)e.Flags);
+                    vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.MethodHandleOffset));
+                    vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.DeclaringType));
+                    vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.EntryPoint));
+                    vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.InvokeThunk));
+                    hashtable.Append(e.Hash, section.Place(vertex));
+                }
+            }
+            s_invokeMap = Save(writer);
+        }
+
+        /// <summary>
+        /// The types whose methods the invoke map lists: those the app has a <c>System.Type</c> for (member reflection
+        /// starts from one), and their base types (inherited members). ILC lists only reflection-rooted methods too;
+        /// listing every method of every type costs minutes without hardware virtualisation.
+        /// </summary>
+        private static List<(DefType Type, nint MethodTable)> InvokableTypes()
+        {
+            var result = new List<(DefType, nint)>();
+            var included = new HashSet<TypeDesc>();
+            foreach ((DefType type, nint methodTable) in RuntimeTypes.InstantiatedOrNonGenericTypes())
+            {
+                if (!RuntimeTypes.HasTypeObject(methodTable))
+                    continue;
+                for (DefType current = type; current != null && included.Add(current); current = current.BaseType)
+                    result.Add((current, (nint)RuntimeTypes.Get(current)));
+            }
+            return result;
+        }
+
+        /// <summary>ILC's MetadataManager.IsMethodSupportedInReflectionInvoke, for the kinds of method the map lists.</summary>
+        private static bool IsInvokable(MethodDesc method)
+        {
+            if (method.HasInstantiation || method.IsAbstract || method.IsFinalizer || method.IsStaticConstructor
+                || method.IsPInvoke || method.IsUnmanagedCallersOnly || method.IsAsync)
+                return false;
+            if (method.IsConstructor && (method.OwningType.IsDelegate || method.OwningType.IsString))
+                return false;
+            return true;
+        }
+
+        /// <summary>The offset part of a metadata handle (ILC's MetadataManager.MetadataOffsetMask).</summary>
+        private const uint MetadataOffsetMask = 0x01FF_FFFF;
+
+        private struct InvokeEntry
+        {
+            public InvokeTableFlags Flags;
+            public uint MethodHandleOffset;
+            public uint DeclaringType;
+            public uint EntryPoint;
+            public uint InvokeThunk;
+            public uint Hash;
+        }
+
+        private static Blob Save(NativeWriter writer)
+        {
             var stream = new MemoryStream();
             writer.Save(stream);
-            s_typeMap = Copy(stream.GetBuffer(), (int)stream.Length);
-
-            // 32-bit pointers relative to each entry (ExternalReferencesTable.GetAddressFromIndex): the table lives in
-            // the native heap with the MethodTables.
-            var fixups = (int*)NativeHeap.AllocateZeroed((ulong)(Math.Max(methodTables.Count, 1) * sizeof(int)));
-            if (fixups == null)
-                throw new OutOfMemoryException();
-            for (int i = 0; i < methodTables.Count; i++)
-            {
-                long delta = methodTables[i] - (nint)(fixups + i);
-                if (delta != (int)delta)
-                    throw new InvalidOperationException("MethodTable out of relative-pointer range of the fixups table");
-                fixups[i] = (int)delta;
-            }
-            s_fixups = new Blob { Start = (byte*)fixups, Length = (uint)(methodTables.Count * sizeof(int)) };
+            return Copy(stream.GetBuffer(), (int)stream.Length);
         }
 
         private static Blob Copy(byte[] bytes, int length)

@@ -21,7 +21,7 @@ namespace OsNet.Apps.Bcl
             Check("checked arithmetic and custom exceptions", Exceptions);
             Check("object.ToString and GetType().Name", TypeNames);
             Check("attributes and type properties", TypeReflection);
-            KnownGap("members via reflection", MemberReflection);
+            Check("members via reflection", MemberReflection);
             Check("nullable value types", Nullables);
             Check("closures and local functions", Closures);
         }

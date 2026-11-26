@@ -13,7 +13,7 @@ namespace OsNet.Kernel.Memory
     /// <list type="bullet">
     /// <item>HHDM at the Limine offset: every non-reserved physical range, RW, NX.</item>
     /// <item><see cref="DynamicBase"/> (PML4 slot 510): stacks, MMIO, and later heaps; reserved by bump allocation.</item>
-    /// <item><see cref="NearKernelBase"/> (PML4 slot 511): code that must reach the kernel image with rel32 (JIT-compiled code).</item>
+    /// <item><see cref="NearKernelBase"/> (PML4 slot 511): what must reach the kernel image with rel32 or 32-bit relative pointers: JIT-compiled code and the native heap.</item>
     /// <item>0xFFFFFFFF80000000 (PML4 slot 511): kernel image with W^X per section.</item>
     /// </list>
     /// </remarks>

@@ -6,7 +6,7 @@ namespace ILCompiler
     /// The part of ILC's <c>CompilerTypeSystemContext</c> that upstream type extensions (TypeExtensions.cs) call
     /// into. The kernel's app-domain context derives from it.
     /// </summary>
-    public abstract class CompilerTypeSystemContext : MetadataTypeSystemContext
+    public abstract partial class CompilerTypeSystemContext : MetadataTypeSystemContext
     {
         private MetadataType _arrayOfTType;
 

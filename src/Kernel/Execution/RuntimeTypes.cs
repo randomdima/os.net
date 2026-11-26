@@ -97,7 +97,8 @@ namespace OsNet.Kernel.Execution
         {
             if (s_methodTables.TryGetValue(type, out nint existing))
                 return (MethodTable*)existing;
-            if (type.IsCanonicalSubtype(CanonicalFormKind.Any) || type.IsRuntimeDeterminedSubtype)
+            // __Canon itself has one (ILC's CanonicalEETypeNode): runtime code takes typeof(__Canon).
+            if ((type.IsCanonicalSubtype(CanonicalFormKind.Any) && !type.IsCanonicalDefinitionType(CanonicalFormKind.Any)) || type.IsRuntimeDeterminedSubtype)
                 throw new NotSupportedException("shared generic types have no MethodTable: " + type.ToString());
             return type.IsGenericDefinition ? BuildGenericDefinition(type) : Build(type);
         }
@@ -373,6 +374,34 @@ namespace OsNet.Kernel.Execution
                 lock (s_lock)
                     return s_types.Count;
             }
+        }
+
+        /// <summary>
+        /// Whether the app world has created the <c>System.Type</c> of <paramref name="methodTable"/>: CoreLib caches it
+        /// in the first word of the MethodTable's writable data (Type.GetTypeFromMethodTable).
+        /// </summary>
+        public static bool HasTypeObject(nint methodTable)
+        {
+            var mt = (byte*)methodTable;
+            int slots = *(ushort*)(mt + 16);
+            int interfaces = *(ushort*)(mt + 18);
+            void** writableData = *(void***)(mt + HeaderBytes + (slots + interfaces) * sizeof(void*) + sizeof(void*));
+            return writableData != null && *writableData != null;
+        }
+
+        /// <summary>Every class, struct or interface with a MethodTable so far, other than open generic definitions.</summary>
+        public static List<(DefType Type, nint MethodTable)> InstantiatedOrNonGenericTypes()
+        {
+            var result = new List<(DefType, nint)>();
+            lock (s_lock)
+            {
+                foreach (KeyValuePair<TypeDesc, nint> entry in s_methodTables)
+                {
+                    if (entry.Key is DefType type && !type.IsGenericDefinition)
+                        result.Add((type, entry.Value));
+                }
+            }
+            return result;
         }
 
         /// <summary>Every type definition (non-generic, or an open generic definition) with a MethodTable so far.</summary>

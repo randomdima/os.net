@@ -20,9 +20,9 @@ namespace OsNet.Tools.MetadataGen
     /// metadata handles that the kernel needs to build the type map for MethodTables it creates at run time.
     /// </summary>
     /// <remarks>
-    /// Output (little endian): "OSNETRM1"; uint32 module count; per module: uint16 name length, UTF-8 simple name,
-    /// uint32 TypeDef row count, uint32 handle per row (0: none); zero padding to 16 bytes; uint32 metadata length;
-    /// the metadata blob.
+    /// Output (little endian): "OSNETRM2"; uint32 module count; per module: uint16 name length, UTF-8 simple name,
+    /// uint32 TypeDef row count, uint32 handle per row (0: none), uint32 MethodDef row count, uint32 handle per row;
+    /// zero padding to 16 bytes; uint32 metadata length; the metadata blob.
     /// </remarks>
     public static class Program
     {
@@ -55,7 +55,7 @@ namespace OsNet.Tools.MetadataGen
             writer.Write(metadata);
 
             using var file = new BinaryWriter(File.Create(output));
-            file.Write(Encoding.ASCII.GetBytes("OSNETRM1"));
+            file.Write(Encoding.ASCII.GetBytes("OSNETRM2"));
             file.Write(modules.Count);
             foreach (EcmaModule module in modules)
             {
@@ -69,6 +69,12 @@ namespace OsNet.Tools.MetadataGen
                     var type = (MetadataType)module.GetType(handle);
                     MetadataRecord record = (MetadataRecord)transformed.GetTransformedTypeDefinition(type)
                         ?? transformed.GetTransformedTypeReference(type);
+                    file.Write(record == null ? 0 : writer.GetRecordHandle(record));
+                }
+                file.Write(reader.MethodDefinitions.Count);
+                foreach (MethodDefinitionHandle handle in reader.MethodDefinitions)
+                {
+                    Method record = transformed.GetTransformedMethodDefinition(module.GetMethod(handle));
                     file.Write(record == null ? 0 : writer.GetRecordHandle(record));
                 }
             }

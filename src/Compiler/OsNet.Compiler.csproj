@@ -38,6 +38,7 @@
   <ItemGroup>
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MethodTable.Constants.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MetadataBlob.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MappingTableFlags.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/EETypeBuilderHelpers.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/GCDescEncoder.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/ITargetBinaryWriter.cs" />
@@ -63,6 +64,17 @@
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/AsyncMethodVariant.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncResumptionStub.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncResumptionStub.Sorting.cs" />
+  </ItemGroup>
+  <!-- Reflection invoke: ILC's dynamic invoke thunks, owned by its compiler-generated assembly. -->
+  <ItemGroup>
+    <!-- As upstream ILCompiler.Compiler: its own copy of the (internal) version-resilient hashing. -->
+    <Compile Include="$(RuntimeSources)/src/libraries/Common/src/Internal/VersionResilientHashCode.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/Common/VersionResilientHashCode.TypeSystem.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.GeneratedAssembly.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.GeneratedAssembly.Sorting.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.DynamicInvoke.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DynamicInvokeMethodThunk.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DynamicInvokeMethodThunk.Sorting.cs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.Kernel" />
