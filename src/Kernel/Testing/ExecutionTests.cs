@@ -42,6 +42,11 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.threads_lock", &ThreadsLock);
             run.Run("ee.threads_identity", &ThreadsIdentity);
             run.Run("ee.run_threads", &RunsThreads);
+            run.Run("ee.tasks_run", &TasksRun);
+            run.Run("ee.tasks_wait_all", &TasksWaitAll);
+            run.Run("ee.tasks_async_await", &TasksAsyncAwait);
+            run.Run("ee.tasks_delay", &TasksDelay);
+            run.Run("ee.run_tasks", &RunsTasks);
         }
 
         private static void RamdiskHasSmoke()
@@ -200,6 +205,18 @@ namespace OsNet.Kernel.Testing
         private static void ObjectsSimd() => Assert.Equal(127, (ulong)CallObjects("Simd"), "Vector128 load, narrow, mask, compare, TestZ, store");
 
         private static void ObjectsEncoding() => Assert.Equal(1225, (ulong)CallObjects("Encoding"), "UTF-8 byte counts of ASCII prefixes");
+
+        private static int CallTasks(string method) => ((delegate*<int>)ExecutionEngine.Compile("tasks", "OsNet.Apps.Tasks", "Program", method))();
+
+        private static void TasksRun() => Assert.Equal(42, (ulong)CallTasks("TaskRun"), "Task.Run(...).Result");
+
+        private static void TasksWaitAll() => Assert.Equal(1000, (ulong)CallTasks("WhenAll"), "four pool tasks, Task.WaitAll");
+
+        private static void TasksAsyncAwait() => Assert.Equal(3, (ulong)CallTasks("AsyncAwait"), "async method awaiting pool work and Task.Yield");
+
+        private static void TasksDelay() => Assert.Equal(1, (ulong)CallTasks("Delay"), "Task.Delay(50) through the timer queue");
+
+        private static void RunsTasks() => Assert.Equal(0, (ulong)ExecutionEngine.Run("tasks"), "tasks.dll exit code");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

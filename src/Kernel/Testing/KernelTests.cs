@@ -27,6 +27,7 @@ namespace OsNet.Kernel.Testing
             run.Run("time.tsc_frequency_plausible", &TscFrequencyIsPlausible);
             run.Run("time.timer_ticks", &TimerTicksWhileInterruptsEnabled);
             run.Run("time.halt_wakes_on_timer", &HaltWakesOnTimer);
+            run.Run("time.rtc_wall_clock", &RealTimeClockIsPlausible);
             RuntimeTests.Register(ref run);
             TypeSystemTests.Register(ref run);
             ExceptionTests.Register(ref run);
@@ -205,6 +206,17 @@ namespace OsNet.Kernel.Testing
         }
 
         // ---- time ----
+
+        /// <summary>The CMOS clock gives a date in this century, and wall-clock time advances with the TSC.</summary>
+        private static void RealTimeClockIsPlausible()
+        {
+            const long TicksPerYear = 365L * 24 * 3600 * 10_000_000;
+            long years = RealTimeClock.BootTicks / TicksPerYear;     // approximate years since 0001
+            Assert.InRange(2020, 2100, (ulong)years, "boot year from the RTC");
+            long before = RealTimeClock.UtcNowTicks;
+            Threading.Scheduler.Sleep(20);
+            Assert.True(RealTimeClock.UtcNowTicks - before >= 200_000, "wall clock advanced by at least 20 ms");
+        }
 
         private static void TscFrequencyIsPlausible() =>
             Assert.InRange(100_000_000, 10_000_000_000, Tsc.Frequency, "TSC Hz");

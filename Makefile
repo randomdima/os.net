@@ -68,7 +68,8 @@ SMOKE_DLL   := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
 OBJECTS_DLL := $(BUILD)/bin/Objects/$(CONFIG)/net11.0/objects.dll
 HELLO_DLL   := $(BUILD)/bin/Hello/$(CONFIG)/net11.0/hello.dll
 THREADS_DLL := $(BUILD)/bin/Threads/$(CONFIG)/net11.0/threads.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL)
+TASKS_DLL   := $(BUILD)/bin/Tasks/$(CONFIG)/net11.0/tasks.dll
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
@@ -96,6 +97,9 @@ $(HELLO_DLL): $(wildcard apps/Hello/*.cs apps/Hello/*.csproj)
 
 $(THREADS_DLL): $(wildcard apps/Threads/*.cs apps/Threads/*.csproj)
 	dotnet build apps/Threads -c $(CONFIG) --nologo -v q
+
+$(TASKS_DLL): $(wildcard apps/Tasks/*.cs apps/Tasks/*.csproj)
+	dotnet build apps/Tasks -c $(CONFIG) --nologo -v q
 
 $(OSNET_CONSOLE_DLL): $(wildcard framework/System.Console/*.cs framework/System.Console/*.csproj)
 	dotnet build framework/System.Console -c $(CONFIG) --nologo -v q

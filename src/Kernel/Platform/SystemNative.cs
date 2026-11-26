@@ -64,6 +64,17 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_GetTimestamp")]
         private static ulong GetTimestamp() => Tsc.NanosecondsSinceBoot;
 
+        /// <summary>
+        /// CPU use since <paramref name="previous"/> in percent, for the thread pool's hill climbing. Not measured:
+        /// reports idle, so the pool adds workers only for queued work.
+        /// </summary>
+        [RuntimeExport("SystemNative_GetCpuUtilization")]
+        private static int GetCpuUtilization(void* previous) => 0;
+
+        /// <summary>UTC wall-clock time in DateTime ticks (100 ns since 0001-01-01).</summary>
+        [RuntimeExport("SystemNative_GetSystemTimeAsTicks")]
+        private static long GetSystemTimeAsTicks() => RealTimeClock.UtcNowTicks;
+
         [RuntimeExport("SystemNative_GetLowResolutionTimestamp")]
         private static long GetLowResolutionTimestamp() => (long)(Tsc.NanosecondsSinceBoot / 1_000_000);
 

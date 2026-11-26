@@ -66,6 +66,7 @@ namespace OsNet.Kernel
         {
             Scheduler.AdoptBootStack(s_bootStackBottom, s_bootStackTop);
             Tsc.Initialize(s_boot);
+            RealTimeClock.Initialize();
             LocalApic.Initialize();
             Timer.Start();
             Platform.Acpi.AcpiTables.Initialize(s_boot);

@@ -19,6 +19,15 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhNewString")]
         private static void* NewString(MethodTable* stringType, nint length) => GcHeap.NewArrayUnchecked(stringType, (int)length);
 
+        /// <summary>The current thread's stack range (RuntimeHelpers.EnsureSufficientExecutionStack).</summary>
+        [RuntimeExport("RhGetCurrentThreadStackBounds")]
+        private static void GetCurrentThreadStackBounds(nint* low, nint* high)
+        {
+            ThreadControlBlock* thread = Scheduler.Current;
+            *low = (nint)thread->StackBottom;
+            *high = (nint)thread->StackTop;
+        }
+
         [RuntimeExport("RhGetProcessCpuCount")]
         private static int ProcessCpuCount() => 1;
 

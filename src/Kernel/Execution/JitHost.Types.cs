@@ -14,6 +14,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getClassAttribs, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetClassAttribs);
             Set(JitCallback.asCorInfoType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&AsCorInfoTypeCallback);
             Set(JitCallback.getTypeForPrimitiveValueClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetTypeForPrimitiveValueClass);
+            Set(JitCallback.getRuntimeTypePointer, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_OBJECT_STRUCT_*>)&GetRuntimeTypePointer);
             Set(JitCallback.getBuiltinClass, (delegate*<IntPtr, IntPtr*, CorInfoClassId, CORINFO_CLASS_STRUCT_*>)&GetBuiltinClass);
             Set(JitCallback.isIntrinsicType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsIntrinsicType);
             Set(JitCallback.getTypeForPrimitiveNumericClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetTypeForPrimitiveNumericClass);
@@ -62,6 +63,9 @@ namespace OsNet.Kernel.Execution
             TypeDesc type = HandleToObject(handle);
             return type.IsPrimitive || type.IsEnum ? AsCorInfoType(type, out _) : CorInfoType.CORINFO_TYPE_UNDEF;
         }
+
+        /// <remarks>No frozen RuntimeType objects: <c>typeof</c> goes through the runtime-type helpers.</remarks>
+        private static CORINFO_OBJECT_STRUCT_* GetRuntimeTypePointer(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type) => null;
 
         private static CORINFO_CLASS_STRUCT_* GetBuiltinClass(IntPtr self, IntPtr* exception, CorInfoClassId id)
         {

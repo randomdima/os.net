@@ -33,6 +33,22 @@ namespace OsNet.Kernel.Threading
             guard.Exit();
         }
 
+        /// <returns>1 if woken or the value already differed, 0 on timeout.</returns>
+        [RuntimeExport("SystemNative_LowLevelFutex_WaitOnAddressTimeout")]
+        private static int WaitOnAddressTimeout(int* address, int comparand, int timeoutMilliseconds)
+        {
+            bool woken = true;
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (*address == comparand)
+            {
+                Scheduler.Current->FutexAddress = address;
+                woken = Scheduler.BlockWithTimeout(Bucket(address), (ulong)timeoutMilliseconds);
+                Scheduler.Current->FutexAddress = null;
+            }
+            guard.Exit();
+            return woken ? 1 : 0;
+        }
+
         [RuntimeExport("SystemNative_LowLevelFutex_WakeByAddressSingle")]
         private static void WakeByAddressSingle(int* address)
         {

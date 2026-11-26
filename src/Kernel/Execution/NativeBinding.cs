@@ -28,7 +28,8 @@ namespace OsNet.Kernel.Execution
         {
             // NativeAOT's EventPipe sinks: all return void, so one no-op serves every signature (SysV callee
             // ignores its arguments). os.net has no event tracing.
-            _ when name.StartsWith("NativeRuntimeEventSource_", StringComparison.Ordinal) => (delegate*<void>)&IgnoreEvent,
+            _ when name.StartsWith("NativeRuntimeEventSource_", StringComparison.Ordinal) => (delegate*<void>)&Ignore,
+            "RhSetCurrentThreadName" => (delegate*<void>)&Ignore,     // thread names live in the Thread object only
             "SystemNative_CreateThread" => (delegate*<nint, delegate* unmanaged<nint, nint>, nint, bool>)&AppThreads.Create,
             "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddress,
             "RhGetDefaultStackSize" => (delegate*<nint>)&AppThreads.DefaultStackSize,
@@ -67,7 +68,8 @@ namespace OsNet.Kernel.Execution
             return kernel;
         }
 
-        private static void IgnoreEvent() { }
+        /// <summary>For void entry points whose effect os.net does not need.</summary>
+        private static void Ignore() { }
 
         /// <summary>The app CoreLib's method exported as <paramref name="name"/>, or null.</summary>
         public static MethodDesc FindRuntimeExport(string name) => RuntimeExports().TryGetValue(name, out MethodDesc method) ? method : null;
