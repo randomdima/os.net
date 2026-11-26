@@ -1,3 +1,5 @@
+using System.Runtime.Intrinsics;
+
 namespace OsNet.Apps.Objects
 {
     /// <summary>Exit code 0 when every check holds; otherwise the number of the first failing check.</summary>
@@ -167,6 +169,49 @@ namespace OsNet.Apps.Objects
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static int HashOf(object value) => value.GetHashCode();
+
+        /// <summary>UTF-8 encoding of ASCII text of several lengths, which takes CoreLib's vectorized narrowing paths.</summary>
+        public static int Encoding()
+        {
+            int total = 0;
+            string text = "DOTNET_Monitor_SpinCount_and_some_more_ascii_text";
+            for (int length = 0; length <= text.Length; length++)
+                total += System.Text.Encoding.UTF8.GetBytes(text.Substring(0, length)).Length;
+            return total;      // 0 + 1 + ... + 49
+        }
+
+        /// <summary>Vector128 operations CoreLib's text routines use; each correct result adds its bit.</summary>
+        public static unsafe int Simd()
+        {
+            int result = 0;
+            var a = Vector128.Create((ushort)65);
+            var b = Vector128.Create((ushort)66);
+            if (Vector128.ExtractMostSignificantBits(a.AsByte()) == 0)
+                result |= 1;
+            var narrowed = Vector128.Narrow(a, b);
+            if (narrowed.GetElement(0) == 65 && narrowed.GetElement(8) == 66)
+                result |= 2;
+            char[] text = "ABCDEFGHIJKLMNOPQRSTUVWX".ToCharArray();
+            fixed (char* p = text)
+            {
+                var loaded = Vector128.Load((ushort*)p);
+                if (loaded.GetElement(0) == 'A' && loaded.GetElement(7) == 'H')
+                    result |= 4;
+                var high = (loaded | b) & Vector128.Create((ushort)0xFF80);
+                if (high == Vector128<ushort>.Zero)
+                    result |= 8;
+            }
+            if (System.Runtime.Intrinsics.X86.Sse41.IsSupported
+                && System.Runtime.Intrinsics.X86.Sse41.TestZ(a, Vector128.Create((ushort)0xFF80)))
+                result |= 16;
+            byte* bytes = stackalloc byte[16];
+            narrowed.Store(bytes);
+            if (bytes[0] == 65 && bytes[7] == 65 && bytes[8] == 66)
+                result |= 32;
+            if (Vector128.IsHardwareAccelerated && Vector128<byte>.Count == 16)
+                result |= 64;
+            return result;
+        }
 
         private static int s_counter;
         private static readonly int[] s_primes = { 2, 3, 5, 7, 11 };

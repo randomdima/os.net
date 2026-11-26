@@ -104,8 +104,26 @@ namespace OsNet.Kernel.Execution
             sig->methodSignature = (MethodSignatureInfo*)ObjectToHandle(locals);
         }
 
-        private static byte IsIntrinsic(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method)
-            => HandleToObject(method).IsIntrinsic ? (byte)1 : (byte)0;
+        private static byte IsIntrinsic(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* handle)
+        {
+            MethodDesc method = HandleToObject(handle);
+            return method.IsIntrinsic || IsHardwareIntrinsic(method) ? (byte)1 : (byte)0;
+        }
+
+        /// <summary>
+        /// As ILC's HardwareIntrinsicHelpers.IsHardwareIntrinsic: every method of an [Intrinsic] class in
+        /// System.Runtime.Intrinsics.X86 (or nested in one). Their CoreLib bodies are self-calls the JIT must expand.
+        /// </summary>
+        private static bool IsHardwareIntrinsic(MethodDesc method)
+        {
+            TypeDesc owningType = method.OwningType;
+            if (!owningType.IsIntrinsic || owningType.HasInstantiation)
+                return false;
+            var owner = (MetadataType)owningType;
+            MetadataType containing = owner.ContainingType;
+            string ns = containing?.ContainingType?.GetNamespace() ?? containing?.GetNamespace() ?? owner.GetNamespace();
+            return ns == "System.Runtime.Intrinsics.X86";
+        }
 
         private static byte NotifyMethodInfoUsage(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method) => 1;
 
@@ -117,7 +135,7 @@ namespace OsNet.Kernel.Execution
                 result |= CorInfoFlag.CORINFO_FLG_STATIC;
             if (method.IsSynchronized)
                 result |= CorInfoFlag.CORINFO_FLG_SYNCH;
-            if (method.IsIntrinsic)
+            if (method.IsIntrinsic || IsHardwareIntrinsic(method))
                 result |= CorInfoFlag.CORINFO_FLG_INTRINSIC;
             if (method.IsVirtual)
             {
@@ -233,11 +251,18 @@ namespace OsNet.Kernel.Execution
             {
                 if (className != null)
                     *className = PinUtf8(owner.GetName());
-                if (namespaceName != null)
-                    *namespaceName = PinUtf8(owner.GetNamespace());
+                // A nested type has no namespace of its own: report the outermost enclosing type's, as upstream does
+                // (the JIT finds e.g. Sse41.X64 intrinsics by it).
+                string ns = owner.GetNamespace();
                 MetadataType containing = owner.ContainingType;
-                for (nuint i = 0; containing != null && i < maxEnclosingClassNames; i++, containing = containing.ContainingType)
-                    enclosingClassNames[i] = PinUtf8(containing.GetName());
+                for (nuint i = 0; containing != null; i++, containing = containing.ContainingType)
+                {
+                    if (i < maxEnclosingClassNames)
+                        enclosingClassNames[i] = PinUtf8(containing.GetName());
+                    ns = containing.GetNamespace();
+                }
+                if (namespaceName != null)
+                    *namespaceName = PinUtf8(ns);
             }
             return PinUtf8(method.GetName());
         }

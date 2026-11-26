@@ -21,7 +21,9 @@ namespace OsNet.Kernel.Testing
             Log.Write("[test] ");
             Log.Write(name);
             Log.WriteLine(" ...");
+            TestWatchdog.Enter(name);
             test();
+            TestWatchdog.Leave();
             if (Assert.FailureCount == failuresBefore)
             {
                 Passed++;

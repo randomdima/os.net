@@ -129,15 +129,20 @@ namespace OsNet.Kernel.Threading
         /// <summary>Blocks for at least <paramref name="milliseconds"/> (rounded up to timer ticks).</summary>
         public static void Sleep(ulong milliseconds)
         {
-            ulong ticks = (milliseconds * Timer.Hz + 999) / 1000;
             InterruptGuard guard = InterruptGuard.Enter();
             ThreadControlBlock* self = s_current;
-            self->WakeTick = Timer.Ticks + (ticks == 0 ? 1 : ticks);
+            self->WakeTick = WakeTickAfter(milliseconds);
             self->State = ThreadState.Sleeping;
             InsertSleeper(self);
             Schedule();
             guard.Exit();
         }
+
+        /// <summary>
+        /// The first tick at which at least <paramref name="milliseconds"/> have passed: the current tick is already
+        /// partly over, so it does not count.
+        /// </summary>
+        private static ulong WakeTickAfter(ulong milliseconds) => Timer.Ticks + 1 + (milliseconds * Timer.Hz + 999) / 1000;
 
         /// <summary>Waits until <paramref name="thread"/> exits, then releases it. Valid once per joinable thread.</summary>
         public static void Join(ThreadControlBlock* thread)
@@ -183,8 +188,7 @@ namespace OsNet.Kernel.Threading
             self->TimedOut = false;
             self->WaitingOn = queue;
             queue->Enqueue(self);
-            ulong ticks = (milliseconds * Timer.Hz + 999) / 1000;
-            self->WakeTick = Timer.Ticks + (ticks == 0 ? 1 : ticks);
+            self->WakeTick = WakeTickAfter(milliseconds);
             InsertSleeper(self);
             Schedule();
             return !self->TimedOut;

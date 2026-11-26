@@ -42,8 +42,33 @@ namespace OsNet.Kernel.Execution
             public int CfiCount;
         }
 
+        private static readonly List<(ulong Start, ulong End, MethodDesc Method)> s_methods = new List<(ulong, ulong, MethodDesc)>();
+
+        /// <summary>The JIT-compiled method containing <paramref name="address"/>, for diagnostics; null if none.</summary>
+        public static string Describe(ulong address)
+        {
+            lock (s_methods)
+            {
+                foreach ((ulong start, ulong end, MethodDesc method) in s_methods)
+                {
+                    if (address > start && address <= end)
+                        return method.ToString();
+                }
+            }
+            return null;
+        }
+
         public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses)
         {
+            ulong end = (ulong)code;
+            foreach (Region region in regions)
+            {
+                if ((ulong)code + region.EndOffset > end)
+                    end = (ulong)code + region.EndOffset;
+            }
+            lock (s_methods)
+                s_methods.Add(((ulong)code, end, il.OwningMethod));
+
             byte* rootLsda = BuildRootLsda(il, clauses);
             foreach (Region region in regions)
             {

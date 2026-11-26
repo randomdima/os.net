@@ -20,6 +20,22 @@ namespace OsNet.Kernel.Execution
     {
         private static Dictionary<string, MethodDesc> s_runtimeExports;
 
+        /// <summary>
+        /// Entry points the app world gets from the engine instead of the kernel's exports: per-domain state that
+        /// must not be shared with, or overwrite, the kernel's own.
+        /// </summary>
+        private static void* AppDomainImplementation(string name) => name switch
+        {
+            // NativeAOT's EventPipe sinks: all return void, so one no-op serves every signature (SysV callee
+            // ignores its arguments). os.net has no event tracing.
+            _ when name.StartsWith("NativeRuntimeEventSource_", StringComparison.Ordinal) => (delegate*<void>)&IgnoreEvent,
+            "SystemNative_CreateThread" => (delegate*<nint, delegate* unmanaged<nint, nint>, nint, bool>)&AppThreads.Create,
+            "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddress,
+            "RhGetDefaultStackSize" => (delegate*<nint>)&AppThreads.DefaultStackSize,
+            "RhSetThreadExitCallback" => (delegate*<delegate* unmanaged<void>, void>)&AppThreads.SetExitCallback,
+            _ => null,
+        };
+
         /// <summary>Whether calls to <paramref name="method"/> go to a bound address instead of compiled IL.</summary>
         public static bool IsNative(MethodDesc method)
             => method.IsPInvoke || (method.IsInternalCall && RuntimeImportName(method) != null);
@@ -31,7 +47,9 @@ namespace OsNet.Kernel.Execution
             {
                 PInvokeMetadata metadata = method.GetPInvokeMethodMetadata();
                 string entryPoint = metadata.Name ?? method.GetName();
-                void* export = KernelExports.Find(entryPoint);
+                void* export = AppDomainImplementation(entryPoint);
+                if (export == null)
+                    export = KernelExports.Find(entryPoint);
                 if (export == null)
                     throw new EntryPointNotFoundException("no os.net export for P/Invoke " + metadata.Module + "!" + entryPoint);
                 return export;
@@ -41,11 +59,15 @@ namespace OsNet.Kernel.Execution
                 ?? throw new InvalidOperationException("internal call without a RuntimeImport: " + method.ToString());
             if (RuntimeExports().TryGetValue(name, out MethodDesc managed))
                 return MethodEntryPoints.EntryPoint(managed);
-            void* kernel = KernelExports.Find(name);
+            void* kernel = AppDomainImplementation(name);
+            if (kernel == null)
+                kernel = KernelExports.Find(name);
             if (kernel == null)
                 throw new EntryPointNotFoundException("no runtime export " + name + " for " + method.ToString());
             return kernel;
         }
+
+        private static void IgnoreEvent() { }
 
         /// <summary>The app CoreLib's method exported as <paramref name="name"/>, or null.</summary>
         public static MethodDesc FindRuntimeExport(string name) => RuntimeExports().TryGetValue(name, out MethodDesc method) ? method : null;

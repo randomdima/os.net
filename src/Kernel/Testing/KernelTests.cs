@@ -13,6 +13,7 @@ namespace OsNet.Kernel.Testing
         public static bool RunAll()
         {
             var run = new TestRun();
+            TestWatchdog.Start();
 
             run.Run("interrupts.breakpoint_resumes", &BreakpointResumes);
             run.Run("interrupts.handler_can_redirect_rip", &InvalidOpcodeHandlerCanSkipInstruction);

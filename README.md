@@ -32,9 +32,9 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
-**M4 — execution engine: hello.dll runs.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke` and `run objects` exercise the engine further. All three apps are ordinary IL `.dll`s in the ramdisk.
+**M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects` and `run threads` exercise the engine further. All four apps are ordinary IL `.dll`s in the ramdisk.
 
-- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, `System.Runtime`, and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside.
+- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, a curated set of facades and libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside. The module list is generated from the staged files.
 - **Type system and compiler pieces.** Upstream ILC sources, compiled unmodified into the kernel as two assemblies, as upstream splits them:
   - `src/TypeSystem`: `Internal.TypeSystem`.
   - `src/Compiler`: NativeAOT field layout, MethodTable encoding, JIT-EE types, and ILC's IL provider (intrinsic IL, delegate and array methods).
@@ -61,6 +61,13 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export.
   - P/Invokes bind to kernel exports by entry point.
   - The export table is generated at build time (`tools/gen-export-table.sh`). It includes musl's libm, which the JIT also uses.
+- **Threads.**
+  - `System.Threading.Thread` runs on kernel scheduler threads. Thread creation, the entry point, the stack size and the exit callback bind per domain, so the app cannot replace the kernel's callbacks.
+  - `[UnmanagedCallersOnly]` methods compile with reverse P/Invoke frames.
+  - Thread statics are keyed by thread id.
+  - `Interlocked`, `lock`/Monitor under contention, and `Join` work.
+- **SIMD.** Hardware-intrinsic classes are recognised as ILC recognises them, including nested `X64` classes. Vectorised CoreLib text and number code runs.
+- **Diagnostics.** In test mode a watchdog dumps every thread's stack after 60 s, naming JIT-compiled frames.
 - **App domain setup.** At domain creation the app CoreLib's AppContext switches are set as a runtimeconfig would set them: resource keys, invariant globalization, no EventSource.
 - **Delegates.**
   - Construction goes through NativeAOT's `Delegate.Initialize*` methods, chosen as ILC's DelegateCreationInfo chooses them. The JIT calls these as alternate constructors.

@@ -33,6 +33,12 @@ namespace OsNet.Kernel.Execution
         private static extern void StackProbe();
         [RuntimeImport("RhpInterfaceDispatch"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void InterfaceDispatch();
+        [RuntimeImport("RhpReversePInvoke"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ReversePInvoke();
+        [RuntimeImport("RhpReversePInvokeReturn"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ReversePInvokeReturn();
+        [RuntimeImport("RhpFallbackFailFast"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void FallbackFailFast();
         [RuntimeImport("RhpGcPoll"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void GcPoll();
         [RuntimeImport("memset"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -408,6 +414,9 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
                 CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
                 CorInfoHelpFunc.CORINFO_HELP_VIRTUAL_FUNC_PTR => (delegate*<void*, MethodTable*, CORINFO_METHOD_STRUCT_*, void*>)&VirtualFunctionPointer,
+                CorInfoHelpFunc.CORINFO_HELP_JIT_REVERSE_PINVOKE_ENTER => (delegate*<void>)&ReversePInvoke,
+                CorInfoHelpFunc.CORINFO_HELP_JIT_REVERSE_PINVOKE_EXIT => (delegate*<void>)&ReversePInvokeReturn,
+                CorInfoHelpFunc.CORINFO_HELP_FAIL_FAST => (delegate*<void>)&FallbackFailFast,
                 CorInfoHelpFunc.CORINFO_HELP_POLL_GC => (delegate*<void>)&GcPoll,
                 CorInfoHelpFunc.CORINFO_HELP_STACK_PROBE => (delegate*<void>)&StackProbe,
                 CorInfoHelpFunc.CORINFO_HELP_NATIVE_MEMSET => (delegate*<void>)&NativeMemset,
@@ -422,6 +431,10 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_OVERFLOW => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowOverflowException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROWDIVZERO => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowDivideByZeroException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROWNULLREF => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowNullReferenceException"),
+                CorInfoHelpFunc.CORINFO_HELP_THROW_ARGUMENTEXCEPTION => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowArgumentException"),
+                CorInfoHelpFunc.CORINFO_HELP_THROW_ARGUMENTOUTOFRANGEEXCEPTION => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowArgumentOutOfRangeException"),
+                CorInfoHelpFunc.CORINFO_HELP_THROW_NOT_IMPLEMENTED => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowNotImplementedException"),
+                CorInfoHelpFunc.CORINFO_HELP_THROW_PLATFORM_NOT_SUPPORTED => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowPlatformNotSupportedException"),
                 CorInfoHelpFunc.CORINFO_HELP_ARRADDR_ST => CoreLibEntryPoint("System.Runtime", "TypeCast", "StelemRef"),
                 CorInfoHelpFunc.CORINFO_HELP_LDELEMA_REF => CoreLibEntryPoint("System.Runtime", "TypeCast", "LdelemaRef"),
                 CorInfoHelpFunc.CORINFO_HELP_MEMSET => CoreLibEntryPoint("System", "SpanHelpers", "Fill"),

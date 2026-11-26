@@ -25,6 +25,7 @@ STEPS = [
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
+    ("run threads", ["threads exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
 ]
 

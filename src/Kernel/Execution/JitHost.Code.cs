@@ -30,6 +30,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.recordCallSite, (delegate*<IntPtr, IntPtr*, uint, CORINFO_SIG_INFO*, CORINFO_METHOD_STRUCT_*, void>)&RecordCallSite);
             Set(JitCallback.recordRelocation, (delegate*<IntPtr, IntPtr*, void*, void*, void*, CorInfoReloc, int, void>)&RecordRelocation);
             Set(JitCallback.getAddrOfCaptureThreadGlobal, (delegate*<IntPtr, IntPtr*, void**, int*>)&GetAddrOfCaptureThreadGlobal);
+            Set(JitCallback.getGSCookie, (delegate*<IntPtr, IntPtr*, IntPtr*, IntPtr**, void>)&GetGSCookie);
             Set(JitCallback.getRelocTypeHint, (delegate*<IntPtr, IntPtr*, void*, CorInfoReloc>)&GetRelocTypeHint);
             Set(JitCallback.reportFatalError, (delegate*<IntPtr, IntPtr*, CorJitResult, void>)&ReportFatalError);
         }
@@ -50,6 +51,8 @@ namespace OsNet.Kernel.Execution
             instructionSets.Set64BitInstructionSetVariants(TargetArchitecture.X64);
             instructionSets.ExpandInstructionSetByImplication(TargetArchitecture.X64);
             flags->InstructionSetFlags = instructionSets;
+            if (s_methodBeingCompiled.IsUnmanagedCallersOnly)
+                flags->Set(CorJitFlag.CORJIT_FLAG_REVERSE_PINVOKE);    // native callers: RhpReversePInvoke in prolog and epilog
             return (uint)sizeof(CORJIT_FLAGS);
         }
 
@@ -71,12 +74,16 @@ namespace OsNet.Kernel.Execution
         /// <summary>CORINFO_ARCH_X64 (the CorInfoArch enum, not the PE machine type).</summary>
         private static uint GetExpectedTargetArchitecture(IntPtr self, IntPtr* exception) => (uint)CorInfoArch.CORINFO_ARCH_X64;
 
+        /// <remarks>
+        /// At least 16-byte aligned: a code address with bit 1 set reads as a NativeAOT fat function pointer
+        /// (generic-dictionary pointer) to ILC-compiled kernel code that calls it through a <c>delegate*</c>.
+        /// </remarks>
         private static void AllocMem(IntPtr self, IntPtr* exception, AllocMemArgs* arguments)
         {
             for (uint i = 0; i < arguments->chunksCount; i++)
             {
                 AllocMemChunk* chunk = &arguments->chunks[i];
-                chunk->blockRW = CodeHeap.Allocate(chunk->size, chunk->alignment, out byte* block);
+                chunk->blockRW = CodeHeap.Allocate(chunk->size, Math.Max(chunk->alignment, 16u), out byte* block);
                 chunk->block = block;
             }
         }
@@ -133,6 +140,18 @@ namespace OsNet.Kernel.Execution
                     Panic.Halt("unsupported JIT relocation type");
                     break;
             }
+        }
+
+        /// <summary>
+        /// The stack-buffer guard value methods with unsafe buffers check on return (failure calls CORINFO_HELP_FAIL_FAST).
+        /// A constant: it guards against accidental overruns, not attackers (apps are trusted, OS-Plan.md §4.5).
+        /// </summary>
+        private static void GetGSCookie(IntPtr self, IntPtr* exception, IntPtr* cookieValue, IntPtr** cookieAddress)
+        {
+            if (cookieValue != null)
+                *cookieValue = unchecked((IntPtr)0x2B992DDFA23249D6);
+            if (cookieAddress != null)
+                *cookieAddress = null;
         }
 
         [System.Runtime.RuntimeImport("RhpTrapThreads"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]

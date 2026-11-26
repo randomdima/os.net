@@ -36,7 +36,7 @@ namespace OsNet.Kernel.Execution
             public byte* NonGCBase;
             public byte* GCBase;
             public InitState State;
-            public ThreadControlBlock* RunningThread;
+            public ulong RunningThread;
         }
 
         private static readonly Dictionary<TypeDesc, TypeStatics> s_types = new Dictionary<TypeDesc, TypeStatics>();
@@ -66,7 +66,7 @@ namespace OsNet.Kernel.Execution
             if (!type.HasStaticConstructor)
                 return;
             TypeStatics statics = Get((MetadataType)type);
-            ThreadControlBlock* thread = Scheduler.Current;
+            ulong thread = Scheduler.Current->Id;
             while (true)
             {
                 lock (s_lock)
@@ -150,7 +150,8 @@ namespace OsNet.Kernel.Execution
             public byte* GCBase;
         }
 
-        private static readonly Dictionary<(nint Thread, TypeDesc Type), ThreadStatics> s_threadStatics = new Dictionary<(nint, TypeDesc), ThreadStatics>();
+        /// <summary>Keyed by thread id, never by TCB address: control blocks of exited threads are reused.</summary>
+        private static readonly Dictionary<(ulong Thread, TypeDesc Type), ThreadStatics> s_threadStatics = new Dictionary<(ulong, TypeDesc), ThreadStatics>();
 
         public static byte* NonGCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type).NonGCBase;
 
@@ -161,7 +162,7 @@ namespace OsNet.Kernel.Execution
         {
             var type = (MetadataType)RuntimeTypes.TypeOf(methodTable);
             EnsureInitialized(type);
-            var key = ((nint)Scheduler.Current, (TypeDesc)type);
+            var key = (Scheduler.Current->Id, (TypeDesc)type);
             lock (s_lock)
             {
                 if (s_threadStatics.TryGetValue(key, out ThreadStatics statics))

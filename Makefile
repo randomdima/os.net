@@ -67,7 +67,8 @@ $(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(LIBM_LIB) 
 SMOKE_DLL   := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
 OBJECTS_DLL := $(BUILD)/bin/Objects/$(CONFIG)/net11.0/objects.dll
 HELLO_DLL   := $(BUILD)/bin/Hello/$(CONFIG)/net11.0/hello.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL)
+THREADS_DLL := $(BUILD)/bin/Threads/$(CONFIG)/net11.0/threads.dll
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
@@ -76,7 +77,13 @@ OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Consol
 # (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
 NUGET_PACKAGES  ?= $(HOME)/.nuget/packages
 FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64
-FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(FRAMEWORK_PACK)/lib/net11.0/System.Runtime.dll
+# Framework assemblies apps commonly reference: facades into CoreLib, plus a few implementation assemblies.
+FRAMEWORK_LIBS  := System.Runtime System.Threading System.Threading.Thread System.Threading.Tasks \
+                   System.Threading.ThreadPool System.Collections System.Collections.Concurrent System.Linq \
+                   System.Memory System.Runtime.InteropServices System.Runtime.Intrinsics \
+                   System.Text.Encoding.Extensions System.Diagnostics.Debug System.Runtime.Extensions \
+                   Microsoft.Win32.Primitives System.ComponentModel.Primitives
+FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -86,6 +93,9 @@ $(OBJECTS_DLL): $(wildcard apps/Objects/*.cs apps/Objects/*.csproj)
 
 $(HELLO_DLL): $(wildcard apps/Hello/*.cs apps/Hello/*.csproj)
 	dotnet build apps/Hello -c $(CONFIG) --nologo -v q
+
+$(THREADS_DLL): $(wildcard apps/Threads/*.cs apps/Threads/*.csproj)
+	dotnet build apps/Threads -c $(CONFIG) --nologo -v q
 
 $(OSNET_CONSOLE_DLL): $(wildcard framework/System.Console/*.cs framework/System.Console/*.csproj)
 	dotnet build framework/System.Console -c $(CONFIG) --nologo -v q
@@ -101,6 +111,7 @@ define make-iso
 	cp $(APP_DLLS) $(3)/apps/
 	cp $(FRAMEWORK_DLLS) $(OSNET_CONSOLE_DLL) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
+	for f in $(3)/system/*.dll $(3)/apps/*.dll; do echo "    module_path: boot():/$${f#$(3)/}"; done >> $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(3)/EFI/BOOT/
 	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin \

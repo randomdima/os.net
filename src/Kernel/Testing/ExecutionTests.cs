@@ -34,8 +34,14 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.app_runtime_exception", &AppRuntimeException);
             run.Run("ee.objects_exceptions", &ObjectsExceptions);
             run.Run("ee.objects_delegates", &ObjectsDelegates);
+            run.Run("ee.objects_simd", &ObjectsSimd);
+            run.Run("ee.objects_encoding", &ObjectsEncoding);
             run.Run("ee.run_objects", &RunsObjects);
             run.Run("ee.run_hello", &RunsHello);
+            run.Run("ee.threads_start_join", &ThreadsStartAndJoin);
+            run.Run("ee.threads_lock", &ThreadsLock);
+            run.Run("ee.threads_identity", &ThreadsIdentity);
+            run.Run("ee.run_threads", &RunsThreads);
         }
 
         private static void RamdiskHasSmoke()
@@ -180,6 +186,20 @@ namespace OsNet.Kernel.Testing
 
         private static void ObjectsDelegates()
             => Assert.Equal(63, (ulong)CallObjects("Delegates"), "lambdas, captures, static and virtual method groups, generic and multicast delegates");
+
+        private static int CallThreads(string method) => ((delegate*<int>)ExecutionEngine.Compile("threads", "OsNet.Apps.Threads", "Program", method))();
+
+        private static void ThreadsStartAndJoin() => Assert.Equal(4000, (ulong)CallThreads("StartAndJoin"), "four threads, Interlocked.Increment, Join");
+
+        private static void ThreadsLock() => Assert.Equal(2000, (ulong)CallThreads("Locked"), "lock (Monitor) with Thread.Yield inside");
+
+        private static void ThreadsIdentity() => Assert.Equal(1, (ulong)CallThreads("ThreadIdentity"), "Thread.CurrentThread on a started thread");
+
+        private static void RunsThreads() => Assert.Equal(0, (ulong)ExecutionEngine.Run("threads"), "threads.dll exit code");
+
+        private static void ObjectsSimd() => Assert.Equal(127, (ulong)CallObjects("Simd"), "Vector128 load, narrow, mask, compare, TestZ, store");
+
+        private static void ObjectsEncoding() => Assert.Equal(1225, (ulong)CallObjects("Encoding"), "UTF-8 byte counts of ASCII prefixes");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }
