@@ -18,6 +18,9 @@ namespace OsNet.Kernel.Time
         private const ushort DataPort = 0x71;
         private const long TicksPerSecond = 10_000_000;
 
+        /// <summary>DateTime ticks at 1970-01-01.</summary>
+        public const long UnixEpochTicks = 621_355_968_000_000_000;
+
         private static long s_bootTicks;
 
         /// <summary>DateTime ticks (100 ns since 0001-01-01) at boot.</summary>

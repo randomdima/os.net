@@ -46,23 +46,37 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// Runs the entry point of <paramref name="appName"/><c>.dll</c>: <c>Main()</c> or <c>Main(string[])</c>
-        /// (given no arguments), returning <c>int</c> or <c>void</c>.
+        /// (given no arguments), returning <c>int</c> or <c>void</c>. The entry point runs inside os.net's
+        /// <c>OsNet.Runtime.AppHost</c> when the ramdisk has it, so an exception the app does not handle ends the
+        /// app (exit code 255) rather than the kernel.
         /// </summary>
-        /// <returns>The exit code: Main's result, or 0 for a void Main.</returns>
+        /// <returns>The exit code (0 for a void Main); -1 if there is no such app.</returns>
         public static int Run(string appName)
         {
-            EcmaModule module = Context.LoadModule(appName, throwIfNotFound: true);
+            EcmaModule module = Context.LoadModule(appName, throwIfNotFound: false);
+            if (module == null)
+                return -1;
             MethodDesc main = module.EntryPoint ?? throw new BadImageFormatException(appName + " has no entry point");
             MethodSignature signature = main.Signature;
             if (signature.Length > 1)
                 throw new BadImageFormatException(appName + ": unsupported entry point signature");
             void* code = MethodEntryPoints.Code(main);
             bool returnsInt = !signature.ReturnType.IsVoid;
-            if (signature.Length == 1)
+            bool takesArguments = signature.Length == 1;
+            void* arguments = takesArguments ? NewStringArray(0) : null;
+
+            MetadataType host = Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
+            if (host != null)
             {
-                void* arguments = NewStringArray(0);
-                return returnsInt ? ((delegate*<void*, int>)code)(arguments) : CallVoid((delegate*<void*, void>)code, arguments);
+                string hostMethod = (returnsInt ? "Run" : "RunVoid") + (takesArguments ? "WithArguments" : "");
+                void* hostCode = MethodEntryPoints.Code(host.GetMethod(System.Text.Encoding.UTF8.GetBytes(hostMethod), null));
+                return takesArguments
+                    ? ((delegate*<void*, void*, int>)hostCode)(code, arguments)
+                    : ((delegate*<void*, int>)hostCode)(code);
             }
+
+            if (takesArguments)
+                return returnsInt ? ((delegate*<void*, int>)code)(arguments) : CallVoid((delegate*<void*, void>)code, arguments);
             return returnsInt ? ((delegate*<int>)code)() : CallVoid((delegate*<void>)code);
         }
 
@@ -76,6 +90,58 @@ namespace OsNet.Kernel.Execution
         {
             main(arguments);
             return 0;
+        }
+
+        /// <summary>OsNetApps_Run: runs another app from app code (same domain, same thread).</summary>
+        public static int RunFromApp(char* name, int length) => Run(new string(name, 0, length));
+
+        /// <summary>OsNetApps_TypeName: the full name of an app object's type, into <paramref name="buffer"/>.</summary>
+        public static int TypeName(void* obj, char* buffer, int capacity)
+        {
+            TypeDesc type = RuntimeTypes.TypeOf(*(Runtime.MethodTable**)obj);
+            string name = type is MetadataType metadataType
+                ? (metadataType.Namespace.IsEmpty ? "" : metadataType.GetNamespace() + ".") + metadataType.GetName()
+                : type.ToString();
+            int length = name.Length < capacity ? name.Length : capacity;
+            for (int i = 0; i < length; i++)
+                buffer[i] = name[i];
+            return length;
+        }
+
+        /// <summary>OsNetApps_List: the ramdisk's app names, newline-separated, into <paramref name="buffer"/>.</summary>
+        public static int ListApps(char* buffer, int capacity)
+        {
+            int written = 0;
+            for (int i = 0; i < Boot.BootModules.Count; i++)
+            {
+                Boot.LimineFile* file = Boot.BootModules.Get(i);
+                if (!IsApp(file->Path))
+                    continue;
+                string name = Boot.BootModules.FileName(file);
+                int nameLength = name.Length - ".dll".Length;
+                if (written + nameLength + 1 > capacity)
+                    break;
+                if (written != 0)
+                    buffer[written++] = '\n';
+                for (int c = 0; c < nameLength; c++)
+                    buffer[written++] = name[c];
+            }
+            return written;
+        }
+
+        /// <summary>Apps live under /apps/ in the ramdisk; framework assemblies under /system/.</summary>
+        private static bool IsApp(byte* path)
+        {
+            byte* apps = stackalloc byte[] { (byte)'/', (byte)'a', (byte)'p', (byte)'p', (byte)'s', (byte)'/' };
+            for (int start = 0; path[start] != 0; start++)
+            {
+                int i = 0;
+                while (i < 6 && path[start + i] == apps[i])
+                    i++;
+                if (i == 6)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>An app-world <c>string[]</c>, kept alive by a handle while app code may hold it only in registers.</summary>

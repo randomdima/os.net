@@ -67,7 +67,11 @@ namespace OsNet.Kernel.Execution
                 EnsureCallbacks();
                 MethodIL il = GetMethodIL(method);
                 if (il == null)
+                {
+                    Log.Write("jit: no IL body to compile: ");
+                    Log.WriteLine(method.ToString());
                     throw new NotSupportedException("no IL body: " + method.ToString());
+                }
 
                 CORINFO_METHOD_INFO info;
                 FillMethodInfo(method, il, &info);

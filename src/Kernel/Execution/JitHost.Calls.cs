@@ -97,9 +97,14 @@ namespace OsNet.Kernel.Execution
         private static void GetFunctionEntryPoint(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_CONST_LOOKUP* result, CORINFO_ACCESS_FLAGS flags)
             => *result = DirectCallTarget(HandleToObject(method));
 
-        /// <summary>Calls to IL methods go through their entry cell; calls to bound native code go straight to it.</summary>
+        /// <summary>
+        /// Calls to IL methods go through their entry cell; calls to bound native code go straight to it; string
+        /// constructors go to their allocator.
+        /// </summary>
         private static CORINFO_CONST_LOOKUP DirectCallTarget(MethodDesc method)
         {
+            if (method.IsConstructor && method.OwningType.IsString)
+                method = StringAllocator(method);
             CORINFO_CONST_LOOKUP lookup = default;
             if (NativeBinding.IsNative(method))
             {
@@ -201,6 +206,19 @@ namespace OsNet.Kernel.Execution
             result->nullInstanceCheck = virtualCall && !method.Signature.IsStatic;
             result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
             result->codePointerOrStubLookup.constLookup = DirectCallTarget(method);
+        }
+
+        /// <summary>
+        /// A string "constructor" call goes to the static <c>String.Ctor</c> with the same parameters, which allocates
+        /// and returns the string (ILC's StringAllocatorMethodNode).
+        /// </summary>
+        private static MethodDesc StringAllocator(MethodDesc constructor)
+        {
+            var signature = new MethodSignatureBuilder(constructor.Signature);
+            signature.Flags = MethodSignatureFlags.Static;
+            signature.ReturnType = constructor.OwningType;
+            return constructor.OwningType.GetMethod("Ctor"u8, signature.ToSignature())
+                ?? throw new MissingMethodException("String.Ctor matching " + constructor.ToString());
         }
     }
 }

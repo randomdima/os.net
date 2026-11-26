@@ -71,9 +71,9 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_GetCpuUtilization")]
         private static int GetCpuUtilization(void* previous) => 0;
 
-        /// <summary>UTC wall-clock time in DateTime ticks (100 ns since 0001-01-01).</summary>
+        /// <summary>UTC wall-clock time in 100 ns ticks since 1970-01-01 (CoreLib adds DateTime.UnixEpochTicks).</summary>
         [RuntimeExport("SystemNative_GetSystemTimeAsTicks")]
-        private static long GetSystemTimeAsTicks() => RealTimeClock.UtcNowTicks;
+        private static long GetSystemTimeAsTicks() => RealTimeClock.UtcNowTicks - RealTimeClock.UnixEpochTicks;
 
         [RuntimeExport("SystemNative_GetLowResolutionTimestamp")]
         private static long GetLowResolutionTimestamp() => (long)(Tsc.NanosecondsSinceBoot / 1_000_000);

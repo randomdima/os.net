@@ -47,6 +47,9 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.tasks_async_await", &TasksAsyncAwait);
             run.Run("ee.tasks_delay", &TasksDelay);
             run.Run("ee.run_tasks", &RunsTasks);
+            run.Run("ee.app_not_found", &AppNotFound);
+            run.Run("ee.app_unhandled_exception", &AppUnhandledException);
+            run.Run("ee.shell_scripted", &ShellScripted);
         }
 
         private static void RamdiskHasSmoke()
@@ -217,6 +220,23 @@ namespace OsNet.Kernel.Testing
         private static void TasksDelay() => Assert.Equal(1, (ulong)CallTasks("Delay"), "Task.Delay(50) through the timer queue");
 
         private static void RunsTasks() => Assert.Equal(0, (ulong)ExecutionEngine.Run("tasks"), "tasks.dll exit code");
+
+        private static void AppNotFound() => Assert.Equal(unchecked((ulong)-1), (ulong)(long)ExecutionEngine.Run("no-such-app"), "missing app");
+
+        /// <summary>An exception the app does not handle ends the app with 255; the kernel carries on.</summary>
+        private static void AppUnhandledException()
+        {
+            Assert.Equal(255, (ulong)ExecutionEngine.Run("fault"), "fault.dll exit code");
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
+        }
+
+        /// <summary>The IL shell reads commands from the console: here a script queued as keyboard input.</summary>
+        private static void ShellScripted()
+        {
+            foreach (char c in "apps\necho from the IL shell\nrun hello\nrun fault\ntime\nexit\n")
+                Console.ConsoleInput.Push(c);
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("shell"), "shell.dll exit code after 'exit'");
+        }
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

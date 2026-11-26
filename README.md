@@ -32,7 +32,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
-**M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further. All five apps are ordinary IL `.dll`s in the ramdisk.
+**M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further, and `run shell` starts an IL shell that launches them. All the apps are ordinary IL `.dll`s in the ramdisk.
 
 - **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, a curated set of facades and libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside. The module list is generated from the staged files.
 - **Type system and compiler pieces.** Upstream ILC sources, compiled unmodified into the kernel as two assemblies, as upstream splits them:
@@ -67,6 +67,12 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - Thread statics are keyed by thread id.
   - `Interlocked`, `lock`/Monitor under contention, and `Join` work.
 - **Tasks.** The thread pool, `Task.Run`, `WaitAll`, `async`/`await` and `Task.Delay` (the timer queue) work. Timed futex waits and the CMOS real-time clock back them; the clock gives `DateTime.UtcNow`.
+- **Console input and the IL shell.**
+  - os.net's `System.Console` reads lines and keys through the kernel's line editor.
+  - `run shell` starts `apps/Shell`, an ordinary IL app. It lists and runs the other apps through `OsNet.Runtime.AppLauncher` and prints the time.
+- **Fault containment.**
+  - App entry points run inside `OsNet.Runtime.AppHost`. An exception the app does not handle is reported, the app exits with 255, and the kernel and the shell carry on.
+  - A P/Invoke with no os.net export binds to a stub that throws `EntryPointNotFoundException` only if called.
 - **SIMD.** Hardware-intrinsic classes are recognised as ILC recognises them, including nested `X64` classes. Vectorised CoreLib text and number code runs.
 - **Diagnostics.** In test mode a watchdog dumps every thread's stack after 60 s, naming JIT-compiled frames.
 - **App domain setup.** At domain creation the app CoreLib's AppContext switches are set as a runtimeconfig would set them: resource keys, invariant globalization, no EventSource.
@@ -76,7 +82,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [ ] Not yet:
   - reflection; runtime-async methods; default interface methods; generic virtual methods; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
-  - unwinding the domain on an unhandled exception;
+  - separate app domains (all apps share one);
   - the real `System.Console`.
 
 ## Prerequisites

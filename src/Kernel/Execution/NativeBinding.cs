@@ -19,6 +19,7 @@ namespace OsNet.Kernel.Execution
     internal static unsafe class NativeBinding
     {
         private static Dictionary<string, MethodDesc> s_runtimeExports;
+        private static readonly HashSet<string> s_reportedMissing = new HashSet<string>();
 
         /// <summary>
         /// Entry points the app world gets from the engine instead of the kernel's exports: per-domain state that
@@ -30,6 +31,9 @@ namespace OsNet.Kernel.Execution
             // ignores its arguments). os.net has no event tracing.
             _ when name.StartsWith("NativeRuntimeEventSource_", StringComparison.Ordinal) => (delegate*<void>)&Ignore,
             "RhSetCurrentThreadName" => (delegate*<void>)&Ignore,     // thread names live in the Thread object only
+            "OsNetApps_Run" => (delegate*<char*, int, int>)&ExecutionEngine.RunFromApp,
+            "OsNetApps_List" => (delegate*<char*, int, int>)&ExecutionEngine.ListApps,
+            "OsNetApps_TypeName" => (delegate*<void*, char*, int, int>)&ExecutionEngine.TypeName,
             "SystemNative_CreateThread" => (delegate*<nint, delegate* unmanaged<nint, nint>, nint, bool>)&AppThreads.Create,
             "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddress,
             "RhGetDefaultStackSize" => (delegate*<nint>)&AppThreads.DefaultStackSize,
@@ -52,7 +56,22 @@ namespace OsNet.Kernel.Execution
                 if (export == null)
                     export = KernelExports.Find(entryPoint);
                 if (export == null)
-                    throw new EntryPointNotFoundException("no os.net export for P/Invoke " + metadata.Module + "!" + entryPoint);
+                {
+                    // Bound now, failing only if called: compiled code often holds P/Invokes on paths os.net never
+                    // takes (ICU loading under invariant globalization, for one).
+                    bool first;
+                    lock (s_reportedMissing)
+                        first = s_reportedMissing.Add(entryPoint);
+                    if (first)
+                    {
+                        Diagnostics.Log.Write("os.net: no export for P/Invoke ");
+                        Diagnostics.Log.Write(metadata.Module);
+                        Diagnostics.Log.Write("!");
+                        Diagnostics.Log.Write(entryPoint);
+                        Diagnostics.Log.WriteLine("; calling it throws EntryPointNotFoundException");
+                    }
+                    export = (delegate*<void>)&ThrowEntryPointNotFound;
+                }
                 return export;
             }
 
@@ -67,6 +86,12 @@ namespace OsNet.Kernel.Execution
                 throw new EntryPointNotFoundException("no runtime export " + name + " for " + method.ToString());
             return kernel;
         }
+
+        [System.Runtime.RuntimeImport("RhpThrowEx"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void Throw(void* exception);
+
+        /// <summary>Stands in for a P/Invoke with no os.net export: throws the app domain's EntryPointNotFoundException.</summary>
+        private static void ThrowEntryPointNotFound() => Throw(AppClassLibrary.CreateRuntimeException(11));
 
         /// <summary>For void entry points whose effect os.net does not need.</summary>
         private static void Ignore() { }

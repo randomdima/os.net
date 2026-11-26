@@ -14,7 +14,9 @@ import time
 
 PROMPT = b"os.net> "
 
-# (command, substrings that must appear in its output)
+IL_PROMPT = b"il> "
+
+# (command, substrings that must appear in its output[, prompt that follows])
 STEPS = [
     ("help", ["poweroff", "threads"]),
     ("echo system test 123", ["system test 123"]),
@@ -27,6 +29,12 @@ STEPS = [
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
     ("run threads", ["threads exited with 0"]),
     ("run tasks", ["tasks exited with 0"]),
+    ("run shell", ["os.net IL shell"], IL_PROMPT),
+    ("apps", ["hello", "shell", "tasks"], IL_PROMPT),
+    ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], IL_PROMPT),
+    ("run fault", ["Unhandled exception: System.InvalidOperationException: deliberate failure", "fault exited with 255"], IL_PROMPT),
+    ("time", [" UTC"], IL_PROMPT),
+    ("exit", ["shell exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
 ]
 
@@ -78,9 +86,9 @@ def main():
     if read_until(PROMPT) is None:
         failures.append("no shell prompt after boot")
     else:
-        for step, expected in STEPS:
+        for step, expected, *prompt in STEPS:
             send(step)
-            output = read_until(PROMPT)
+            output = read_until(prompt[0] if prompt else PROMPT)
             if output is None:
                 failures.append(f"{step!r}: no prompt after the command")
                 break

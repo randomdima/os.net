@@ -8,6 +8,33 @@ namespace System
         [DllImport("osnet", EntryPoint = "OsNetConsole_Write")]
         private static extern void WriteChars(char* text, int length);
 
+        [DllImport("osnet", EntryPoint = "OsNetConsole_ReadLine")]
+        private static extern int ReadLineChars(char* buffer, int capacity);
+
+        [DllImport("osnet", EntryPoint = "OsNetConsole_ReadKey")]
+        private static extern int ReadKeyChar();
+
+        private const int MaxLineLength = 256;
+
+        /// <summary>One line typed at the console (edited with backspace, echoed).</summary>
+        public static string ReadLine()
+        {
+            char* buffer = stackalloc char[MaxLineLength];
+            int length = ReadLineChars(buffer, MaxLineLength);
+            return new string(buffer, 0, length);
+        }
+
+        /// <summary>One key, echoed unless <paramref name="intercept"/>.</summary>
+        public static ConsoleKeyInfo ReadKey(bool intercept)
+        {
+            char key = (char)ReadKeyChar();
+            if (!intercept)
+                Write(key);
+            return new ConsoleKeyInfo(key, ConsoleKeyInfo.KeyFromChar(key), false, false, false);
+        }
+
+        public static ConsoleKeyInfo ReadKey() => ReadKey(false);
+
         public static void Write(string value)
         {
             if (string.IsNullOrEmpty(value))

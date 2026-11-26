@@ -69,10 +69,14 @@ OBJECTS_DLL := $(BUILD)/bin/Objects/$(CONFIG)/net11.0/objects.dll
 HELLO_DLL   := $(BUILD)/bin/Hello/$(CONFIG)/net11.0/hello.dll
 THREADS_DLL := $(BUILD)/bin/Threads/$(CONFIG)/net11.0/threads.dll
 TASKS_DLL   := $(BUILD)/bin/Tasks/$(CONFIG)/net11.0/tasks.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL)
+SHELL_DLL   := $(BUILD)/bin/Shell/$(CONFIG)/net11.0/shell.dll
+FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
+OSNET_RUNTIME_DLL := $(BUILD)/bin/OsNet.Runtime/$(CONFIG)/net11.0/OsNet.Runtime.dll
+OSNET_FRAMEWORK   := $(OSNET_CONSOLE_DLL) $(OSNET_RUNTIME_DLL)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
@@ -101,6 +105,15 @@ $(THREADS_DLL): $(wildcard apps/Threads/*.cs apps/Threads/*.csproj)
 $(TASKS_DLL): $(wildcard apps/Tasks/*.cs apps/Tasks/*.csproj)
 	dotnet build apps/Tasks -c $(CONFIG) --nologo -v q
 
+$(SHELL_DLL): $(wildcard apps/Shell/*.cs apps/Shell/*.csproj framework/OsNet.Runtime/*.cs)
+	dotnet build apps/Shell -c $(CONFIG) --nologo -v q
+
+$(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
+	dotnet build apps/Fault -c $(CONFIG) --nologo -v q
+
+$(OSNET_RUNTIME_DLL): $(wildcard framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
+	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
+
 $(OSNET_CONSOLE_DLL): $(wildcard framework/System.Console/*.cs framework/System.Console/*.csproj)
 	dotnet build framework/System.Console -c $(CONFIG) --nologo -v q
 
@@ -113,7 +126,7 @@ define make-iso
 	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
 	cp $(APP_DLLS) $(3)/apps/
-	cp $(FRAMEWORK_DLLS) $(OSNET_CONSOLE_DLL) $(3)/system/
+	cp $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
 	for f in $(3)/system/*.dll $(3)/apps/*.dll; do echo "    module_path: boot():/$${f#$(3)/}"; done >> $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
@@ -132,14 +145,14 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_CONSOLE_DLL) $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 $(BUILD)/limine-test.conf: boot/limine.conf
 	sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test|' $< > $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_CONSOLE_DLL) $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO)
@@ -161,7 +174,7 @@ host-test:
 	dotnet test tests/HostTests --nologo -v q
 
 # The normal image (no kernel command line), driven through the kernel shell over serial.
-$(BUILD)/osnet-system.iso: $(KERNEL_ELF) boot/limine.conf $(LIMINE)/limine
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) boot/limine.conf $(LIMINE)/limine
 	$(call make-iso,$@,boot/limine.conf,$(ISO_ROOT)-system)
 
 system-test: $(BUILD)/osnet-system.iso

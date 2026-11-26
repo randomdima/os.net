@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- os.net's own API for apps: hosting entry points, launching other apps. Calls into the os.net ABI. -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Runtime</AssemblyName>
+    <RootNamespace>OsNet.Runtime</RootNamespace>
+    <OutputType>Library</OutputType>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

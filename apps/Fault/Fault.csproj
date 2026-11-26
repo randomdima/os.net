@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- An app that dies of an unhandled exception: the engine must end the app, not the kernel. -->
+  <PropertyGroup>
+    <AssemblyName>fault</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>
