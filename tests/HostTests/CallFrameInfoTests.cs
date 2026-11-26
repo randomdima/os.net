@@ -121,4 +121,37 @@ public sealed unsafe class CallFrameInfoTests
             Assert.False(CallFrameInfo.ComputeRow(&description, 0x1000, &row));
         }
     }
+
+    /// <summary>
+    /// RyuJIT CFI for <c>push rbp; mov rbp, rsp; push rbx</c> at offsets 0, 1, 4: as ILC's DwarfFde translates it,
+    /// CFI_REL_OFFSET counts from the CFA's base, and each code applies from its own offset on.
+    /// </summary>
+    [Fact]
+    public void InterpretsJitCfiCodes()
+    {
+        JitCfiCode* codes = stackalloc JitCfiCode[]
+        {
+            new JitCfiCode { CodeOffset = 1, Opcode = JitCfiCode.AdjustCfaOffset, DwarfRegister = -1, Offset = 8 },
+            new JitCfiCode { CodeOffset = 1, Opcode = JitCfiCode.RelOffset, DwarfRegister = DwarfRegister.Rbp, Offset = 0 },
+            new JitCfiCode { CodeOffset = 4, Opcode = JitCfiCode.DefCfaRegister, DwarfRegister = DwarfRegister.Rbp, Offset = 0 },
+            new JitCfiCode { CodeOffset = 5, Opcode = JitCfiCode.RelOffset, DwarfRegister = DwarfRegister.Rbx, Offset = -8 },
+        };
+        var description = new FrameDescription { PcBegin = 0x1000, PcEnd = 0x1040, JitCfi = codes, JitCfiCount = 4 };
+        UnwindRow row;
+
+        Assert.True(CallFrameInfo.ComputeRow(&description, 0x1000, &row));
+        Assert.Equal(DwarfRegister.Rsp, row.CfaRegister);
+        Assert.Equal(8, row.CfaOffset);
+        Assert.Equal(-8, row.SavedOffsets[DwarfRegister.ReturnAddress]);
+        Assert.False(row.IsSaved(DwarfRegister.Rbp));
+
+        Assert.True(CallFrameInfo.ComputeRow(&description, 0x1001, &row));
+        Assert.Equal(16, row.CfaOffset);
+        Assert.Equal(-16, row.SavedOffsets[DwarfRegister.Rbp]);
+
+        Assert.True(CallFrameInfo.ComputeRow(&description, 0x1020, &row));
+        Assert.Equal(DwarfRegister.Rbp, row.CfaRegister);
+        Assert.Equal(16, row.CfaOffset);
+        Assert.Equal(-24, row.SavedOffsets[DwarfRegister.Rbx]);
+    }
 }
