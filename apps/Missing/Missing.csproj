@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Calls into missinglib.dll, which the image lacks: the call fails to compile and the app catches the failure. -->
+  <PropertyGroup>
+    <AssemblyName>missing</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Lib/**" />
+    <ProjectReference Include="Lib/MissingLib.csproj" />
+  </ItemGroup>
+</Project>

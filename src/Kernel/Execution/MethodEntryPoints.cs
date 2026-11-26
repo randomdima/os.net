@@ -128,7 +128,24 @@ namespace OsNet.Kernel.Execution
             Entry entry;
             lock (s_lock)
                 entry = s_byIndex[(int)index];
-            return EnsureCompiled(entry);
+            JitFailure failure;
+            try
+            {
+                return EnsureCompiled(entry);
+            }
+            catch (JitFailure e)
+            {
+                failure = e;
+            }
+            // Thrown from here, outside the kernel's own dispatch, it unwinds through the prestub into the caller:
+            // the app sees the failure as its own exception type, which it can catch.
+            void* exception = AppObjects.NewException(failure.AppExceptionNamespace, failure.AppExceptionName, failure.Message);
+            AppClassLibrary.ThrowingFromKernel(exception);
+            ThrowInApp(exception);
+            return null;
         }
+
+        [RuntimeImport("RhpThrowEx"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ThrowInApp(void* exception);
     }
 }

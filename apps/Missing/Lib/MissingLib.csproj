@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Built but never put in the image: apps/Missing depends on it to provoke a load failure. -->
+  <PropertyGroup>
+    <AssemblyName>missinglib</AssemblyName>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

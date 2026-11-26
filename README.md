@@ -90,6 +90,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - Each JIT-compiled function and funclet gets a frame description with the JIT's CFI unwind codes, plus an LSDA in ILC's format. The kernel's dispatcher therefore handles app frames like AOT frames.
   - Typed catch, filters, finally and fault all work. Hardware faults in app code (#DE, null #PF) become app-world exceptions.
   - Exception-object callbacks follow the exception's domain.
+  - A method that cannot be compiled (its assembly, type or member does not load, or the JIT fails) throws the matching app exception (`FileNotFoundException`, `TypeLoadException`, `MissingMethodException`, ...) at the call; the kernel carries on. `apps/Missing` calls into an assembly left out of the image and catches it.
 - **Binding without IL.**
   - `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export.
   - P/Invokes bind to kernel exports by entry point.

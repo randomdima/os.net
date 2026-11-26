@@ -89,23 +89,20 @@ namespace OsNet.Kernel.Execution
                 }
                 catch (Exception e)
                 {
-                    // Thrown by a callback and unwound through the JIT's C++ frames without running their
-                    // destructors: the JIT's state is not trustworthy afterwards.
-                    Log.Write("jit: ");
-                    Log.Write(e.GetType().ToString());
-                    Log.Write(": ");
-                    Log.WriteLine(e.Message);
-                    Log.Write("jit: while compiling ");
-                    Log.WriteLine(method.ToString());
-                    Panic.Halt("JIT-EE callback failed");
-                    throw;
+                    // Thrown by a callback and unwound through the JIT's C++ frames without their destructors.
+                    // RyuJIT keeps per-compilation state in its arena (leaked here); what it keeps globally (the
+                    // thread's current compiler, the pooled arena) is reset by the next compilation.
+                    s_methodBeingCompiled = null;
+                    var failure = new JitFailure(method, e);
+                    Log.WriteLine("jit: " + failure.Message);
+                    throw failure;
                 }
                 s_methodBeingCompiled = null;
                 if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
                 {
-                    Log.Write("jit: compiling ");
-                    Log.WriteLine(method.ToString());
-                    Panic.Halt("RyuJIT reported failure");
+                    var failure = new JitFailure(method, null);
+                    Log.WriteLine("jit: " + failure.Message);
+                    throw failure;
                 }
                 JitFrames.Register(il, entry, s_unwindRegions, s_ehClauses);
                 CompiledMethods++;

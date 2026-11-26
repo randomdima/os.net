@@ -49,6 +49,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.tasks_runtime_async", &TasksRuntimeAsync);
             run.Run("ee.run_tasks", &RunsTasks);
             run.Run("ee.app_not_found", &AppNotFound);
+            run.Run("ee.app_catches_jit_failure", &AppCatchesJitFailure);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.shell_scripted", &ShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
@@ -227,6 +228,13 @@ namespace OsNet.Kernel.Testing
         private static void TasksRuntimeAsync() => Assert.Equal(0, (ulong)CallTasks("AsyncShapes"), "runtime-async awaits, ValueTask, generic, exceptions, deep chain");
 
         private static void RunsTasks() => Assert.Equal(0, (ulong)ExecutionEngine.Run("tasks"), "tasks.dll exit code");
+
+        /// <summary>A method that cannot compile (its assembly is absent) throws FileNotFoundException in the app, which carries on.</summary>
+        private static void AppCatchesJitFailure()
+        {
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("missing"), "missing.dll caught the failure");
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
+        }
 
         private static void AppNotFound() => Assert.Equal(unchecked((ulong)-1), (ulong)(long)ExecutionEngine.Run("no-such-app"), "missing app");
 

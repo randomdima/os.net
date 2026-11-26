@@ -32,6 +32,9 @@ namespace OsNet.Kernel.Execution
 
         private static void* s_lastReported;
 
+        /// <summary>Marks an app exception the kernel throws on purpose from its own frame, so it is not reported as escaping.</summary>
+        public static void ThrowingFromKernel(void* exception) => s_lastReported = exception;
+
         /// <summary>Logs, once per exception, an app exception that app code did not handle and that is now unwinding kernel frames.</summary>
         private static void ReportEscape(void* exception)
         {

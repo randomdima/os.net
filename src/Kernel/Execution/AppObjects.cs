@@ -20,6 +20,20 @@ namespace OsNet.Kernel.Execution
             return str;
         }
 
+        /// <summary>A new app-world exception of CoreLib type <paramref name="typeNamespace"/>.<paramref name="typeName"/>, made with its (string message) constructor.</summary>
+        public static void* NewException(string typeNamespace, string typeName, string message)
+        {
+            MetadataType type = CoreLib.Type(typeNamespace, typeName);
+            TypeSystemContext context = type.Context;
+            var signature = new MethodSignature(MethodSignatureFlags.None, 0, context.GetWellKnownType(WellKnownType.Void),
+                [context.GetWellKnownType(WellKnownType.String)]);
+            MethodDesc constructor = type.GetMethod(".ctor"u8, signature)
+                ?? throw new System.MissingMethodException(type.ToString(), ".ctor(string)");
+            void* obj = GcHeap.AllocatePinned(RuntimeTypes.Get(type));
+            ((delegate*<void*, void*, void>)MethodEntryPoints.Code(constructor))(obj, NewString(message));
+            return obj;
+        }
+
         /// <summary>A new <paramref name="type"/>, run through its parameterless constructor (JIT-compiled app code).</summary>
         public static void* New(MetadataType type)
         {
