@@ -17,7 +17,24 @@ namespace OsNet.Apps.Objects
                 return 5;
             if (Linked(100) != 5050)
                 return 6;
+            if (Statics() != 81)
+                return 7;
             return 0;
+        }
+
+        private static int s_counter;
+        private static readonly int[] s_primes = { 2, 3, 5, 7, 11 };
+        private static readonly string s_name = "os.net";
+
+        /// <summary>Static fields, an array initialized from RVA data, and lazy and precise class constructors.</summary>
+        public static int Statics()
+        {
+            int before = s_counter;
+            s_counter += 2;
+            int sum = 0;
+            foreach (int prime in s_primes)
+                sum += prime;
+            return s_counter - before + sum + Registry.Count + s_name.Length + Precise.Get();
         }
 
         public static int Points() => new Point(10, 20).Sum();
@@ -63,6 +80,25 @@ namespace OsNet.Apps.Objects
         }
 
         private static int Add(Pair pair) => pair.First + pair.Second;
+    }
+
+    public static class Registry
+    {
+        public static readonly int Count = Seed();
+
+        private static int Seed() => 40;
+    }
+
+    public static class Precise
+    {
+        private static readonly int s_value;
+
+        static Precise()
+        {
+            s_value = 5;
+        }
+
+        public static int Get() => s_value;
     }
 
     public sealed class Point

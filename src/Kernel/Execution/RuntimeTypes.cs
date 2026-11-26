@@ -19,13 +19,14 @@ namespace OsNet.Kernel.Execution
     /// (<c>MethodTable.GetFieldOffset</c> in nativeaot/Common/src/Internal/Runtime/MethodTable.cs).</para>
     /// <para>MethodTables are immortal. A type is registered before its references are filled in, so cycles
     /// (String implements IEquatable&lt;String&gt;) resolve to the table under construction.</para>
-    /// <para>Not yet: interface dispatch maps, sealed vtables, generic dictionaries, statics.</para>
+    /// <para>Not yet: interface dispatch maps, sealed vtables, generic dictionaries.</para>
     /// </remarks>
     internal static unsafe class RuntimeTypes
     {
         private const int HeaderBytes = 24;
 
         private static readonly Dictionary<TypeDesc, nint> s_methodTables = new Dictionary<TypeDesc, nint>();
+        private static readonly Dictionary<nint, TypeDesc> s_types = new Dictionary<nint, TypeDesc>();
         private static readonly Dictionary<TypeDesc, MethodDesc[]> s_vtableSlots = new Dictionary<TypeDesc, MethodDesc[]>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
 
@@ -36,6 +37,44 @@ namespace OsNet.Kernel.Execution
         {
             lock (s_lock)
                 return GetLocked(type);
+        }
+
+        /// <summary>The type a MethodTable built here describes.</summary>
+        public static TypeDesc TypeOf(MethodTable* methodTable)
+        {
+            lock (s_lock)
+                return s_types[(nint)methodTable];
+        }
+
+        /// <summary>
+        /// MethodTable of the object holding <paramref name="type"/>'s GC statics: no slots, a GCDesc over the
+        /// static reference fields (ILC's GC static EEType). Field offsets already count the MethodTable pointer.
+        /// </summary>
+        public static MethodTable* GCStaticsHolder(MetadataType type)
+        {
+            lock (s_lock)
+            {
+                GCPointerMap map = GCPointerMap.FromStaticLayout(type);
+                int baseSize = Math.Max(3 * sizeof(void*), (sizeof(void*) + type.GCStaticFieldSize.AsInt + 7) & ~7);
+                bool hasPointers = map.NumSeries != 0;
+                int gcDescBytes = hasPointers ? (map.NumSeries * 2 + 1) * sizeof(void*) : 0;
+                int bytes = gcDescBytes + HeaderBytes + 4 * sizeof(void*);
+                byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
+                byte* mt = block + gcDescBytes;
+                if (hasPointers)
+                {
+                    var writer = new GCDescWriter(block, gcDescBytes);
+                    GCDescEncoder.EncodeStandardGCDesc(ref writer, map, baseSize, 0);
+                }
+                *(uint*)mt = ((uint)EETypeElementType.Class << (int)EETypeFlags.ElementTypeShift)
+                    | (hasPointers ? (uint)EETypeFlags.HasPointersFlag : 0)
+                    | (uint)EETypeFlags.IsDynamicTypeFlag;
+                *(uint*)(mt + 4) = (uint)baseSize;
+                void** cursor = (void**)(mt + HeaderBytes);
+                *cursor++ = TypeManagerIndirection();
+                *cursor++ = NativeHeap.AllocateZeroed(16);
+                return (MethodTable*)mt;
+            }
         }
 
         /// <summary>Byte offset of <paramref name="method"/>'s vtable slot from the start of the MethodTable.</summary>
@@ -75,6 +114,7 @@ namespace OsNet.Kernel.Execution
             byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
             byte* mt = block + gcDescBytes;
             s_methodTables.Add(type, (nint)mt);
+            s_types.Add((nint)mt, type);
 
             if (gcDescBytes != 0)
             {
@@ -129,6 +169,7 @@ namespace OsNet.Kernel.Execution
             int bytes = HeaderBytes + (2 + (variance ? 1 : 0) + 2) * sizeof(void*);
             byte* mt = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
             s_methodTables.Add(type, (nint)mt);
+            s_types.Add((nint)mt, type);
 
             *(uint*)mt = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
             *(uint*)(mt + 4) = (uint)type.Instantiation.Length;

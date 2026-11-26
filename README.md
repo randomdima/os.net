@@ -42,7 +42,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - Allocation, write barriers and string literals work.
   - Virtual calls go through the vtable. Value types get unboxing stubs.
   - JIT-compiled code sits within rel32 reach of the kernel image.
-- [ ] Statics and class constructors. Interface dispatch. Generics: shared code and dictionaries.
+- [x] Statics and class constructors: non-GC statics in unmanaged memory, GC statics in pinned holder objects, RVA data in place, lazy and precise `.cctor` semantics through static-base helpers.
+- [ ] Interface dispatch. Generics: shared code and dictionaries.
 - [ ] Exceptions, which need unwind and GC info for JIT-compiled code. P/Invoke to the os.net ABI.
 - [ ] Unmodified `hello.dll` prints through `System.Console`.
 

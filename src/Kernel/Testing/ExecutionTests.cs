@@ -27,6 +27,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_structs", &ObjectsStructs);
             run.Run("ee.objects_strings", &ObjectsStrings);
             run.Run("ee.objects_linked_list", &ObjectsLinkedList);
+            run.Run("ee.objects_statics", &ObjectsStatics);
             run.Run("ee.run_objects", &RunsObjects);
         }
 
@@ -136,6 +137,12 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(5050, (ulong)linked(100), "linked list of 100 nodes");
             Runtime.GarbageCollector.Collect();
             Assert.Equal(500500, (ulong)linked(1000), "after a collection, a list of 1000 nodes");
+        }
+
+        private static void ObjectsStatics()
+        {
+            Assert.Equal(81, (ulong)CallObjects("Statics"), "statics and class constructors");
+            Assert.Equal(81, (ulong)CallObjects("Statics"), "class constructors run once; static state persists");
         }
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");

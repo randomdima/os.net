@@ -153,16 +153,29 @@ namespace OsNet.Kernel.Execution
         private static CorInfoIsAccessAllowedResult CanAccessClass(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, CORINFO_METHOD_STRUCT_* caller, CORINFO_HELPER_DESC* helper)
             => CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
 
-        /// <remarks>Static constructors are not run yet: only types without one count as initialised.</remarks>
+        /// <summary>
+        /// Whether code must make sure a class constructor ran before it proceeds. At method entry (no field)
+        /// only precise-init types need it, and only for static methods and constructors; a field access needs
+        /// it unless the type is already initialized. A type's own class constructor never waits for itself.
+        /// </summary>
         private static CorInfoInitClassResult InitClass(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field, CORINFO_METHOD_STRUCT_* method, CORINFO_CONTEXT_STRUCT* context)
         {
+            MethodDesc accessor = method != null ? HandleToObject(method) : s_methodBeingCompiled;
             TypeDesc type = field != null ? HandleToObject(field).OwningType
-                : method != null ? HandleToObject(method).OwningType
                 : EntityFromContext(context) is MethodDesc contextMethod ? contextMethod.OwningType
                 : (TypeDesc)EntityFromContext(context);
-            if (!type.HasStaticConstructor)
+            if (!Statics.NeedsInitialization(type))
                 return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;
-            throw new NotSupportedException("static constructors are not supported yet: " + type.ToString());
+            if (accessor != null && accessor.IsStaticConstructor && accessor.OwningType == type)
+                return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;
+            if (field == null)
+            {
+                bool precise = type is MetadataType { IsBeforeFieldInit: false };
+                bool triggers = accessor == null || accessor.Signature.IsStatic || accessor.IsConstructor;
+                if (!precise || !triggers)
+                    return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;
+            }
+            return CorInfoInitClassResult.CORINFO_INITCLASS_USE_HELPER;
         }
     }
 }

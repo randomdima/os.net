@@ -47,6 +47,13 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getTypeLayout, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_TYPE_LAYOUT_NODE*, nuint*, GetTypeLayoutResult>)&GetTypeLayout);
             Set(JitCallback.getSystemVAmd64PassStructInRegisterDescriptor, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR*, byte>)&GetSystemVAmd64PassStructInRegisterDescriptor);
             Set(JitCallback.getFieldInfo, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, CORINFO_METHOD_STRUCT_*, CORINFO_ACCESS_FLAGS, CORINFO_FIELD_INFO*, void>)&GetFieldInfo);
+            Set(JitCallback.isFieldStatic, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, byte>)&IsFieldStatic);
+            Set(JitCallback.getStaticFieldContent, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, byte*, int, int, byte, byte>)&GetStaticFieldContent);
+            Set(JitCallback.getStaticFieldCurrentClass, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, byte*, CORINFO_CLASS_STRUCT_*>)&GetStaticFieldCurrentClass);
+            Set(JitCallback.getIsClassInitedFlagAddress, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CONST_LOOKUP*, int*, byte>)&GetIsClassInitedFlagAddress);
+            Set(JitCallback.getStaticBaseAddress, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte, CORINFO_CONST_LOOKUP*, byte>)&GetStaticBaseAddress);
+            Set(JitCallback.getArrayInitializationData, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, uint, void*>)&GetArrayInitializationData);
+            Set(JitCallback.getSharedCCtorHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetSharedCCtorHelper);
             Set(JitCallback.getFieldOffset, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, uint>)&GetFieldOffset);
             Set(JitCallback.getFieldType, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, CORINFO_CLASS_STRUCT_**, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetFieldType);
             Set(JitCallback.getFieldClass, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetFieldClass);
@@ -55,6 +62,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getChildType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_**, CorInfoType>)&GetChildType);
             Set(JitCallback.getParentType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetParentType);
             Set(JitCallback.embedClassHandle, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, void**, CORINFO_CLASS_STRUCT_*>)&EmbedClassHandle);
+            Set(JitCallback.getTokenTypeAsHandle, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, CORINFO_CLASS_STRUCT_*>)&GetTokenTypeAsHandle);
             Set(JitCallback.embedGenericHandle, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, byte, CORINFO_METHOD_STRUCT_*, CORINFO_GENERICHANDLE_RESULT*, void>)&EmbedGenericHandle);
             Set(JitCallback.getNewHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, bool*, CorInfoHelpFunc>)&GetNewHelper);
             Set(JitCallback.getNewArrHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetNewArrHelper);
@@ -149,14 +157,61 @@ namespace OsNet.Kernel.Execution
             CORINFO_ACCESS_FLAGS flags, CORINFO_FIELD_INFO* result)
         {
             FieldDesc field = HandleToObject(token->hField);
-            if (field.IsStatic)
-                throw new NotSupportedException("static fields are not supported yet: " + field.ToString());
             *result = default;
-            result->fieldAccessor = CORINFO_FIELD_ACCESSOR.CORINFO_FIELD_INSTANCE;
-            result->offset = (uint)field.Offset.AsInt;
             result->fieldType = AsCorInfoType(field.FieldType, &result->structType);
             result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
+            if (!field.IsStatic)
+            {
+                result->fieldAccessor = CORINFO_FIELD_ACCESSOR.CORINFO_FIELD_INSTANCE;
+                result->offset = (uint)field.Offset.AsInt;
+                return;
+            }
+            if (field.IsThreadStatic)
+                throw new NotSupportedException("thread statics are not supported yet: " + field.ToString());
+
+            // Statics live at fixed addresses (allocated now); a type still needing its class constructor makes
+            // the JIT call initClass and, if told to, the static-base helper first.
+            result->fieldAccessor = CORINFO_FIELD_ACCESSOR.CORINFO_FIELD_STATIC_ADDRESS;
+            result->fieldFlags = CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_STATIC;
+            if (field.HasRva)
+                result->fieldFlags |= CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_UNMANAGED;
+            else if (Statics.NeedsInitialization(field.OwningType))
+                result->fieldFlags |= CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_INITCLASS;
+            if (field.IsInitOnly)
+                result->fieldFlags |= CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_FINAL;
+            result->fieldLookup.accessType = InfoAccessType.IAT_VALUE;
+            result->fieldLookup.addr = Statics.FieldAddress(field);
         }
+
+        private static byte IsFieldStatic(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field)
+            => HandleToObject(field).IsStatic ? (byte)1 : (byte)0;
+
+        /// <remarks>No folding of static readonly values yet: the JIT reads them at run time.</remarks>
+        private static byte GetStaticFieldContent(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field, byte* buffer, int bufferSize, int valueOffset, byte ignoreMovableObjects) => 0;
+
+        /// <remarks>Unknown: no devirtualization from the current value of static readonly fields.</remarks>
+        private static CORINFO_CLASS_STRUCT_* GetStaticFieldCurrentClass(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field, byte* isSpeculative)
+        {
+            if (isSpeculative != null)
+                *isSpeculative = 0;
+            return null;
+        }
+
+        /// <remarks>No inline "already initialized?" check: the JIT calls the static-base helper, which checks.</remarks>
+        private static byte GetIsClassInitedFlagAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, CORINFO_CONST_LOOKUP* address, int* offset) => 0;
+
+        /// <remarks>Static bases are not exposed for direct addressing; fields are given by address (getFieldInfo).</remarks>
+        private static byte GetStaticBaseAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, byte isGC, CORINFO_CONST_LOOKUP* address) => 0;
+
+        /// <summary><c>RuntimeHelpers.InitializeArray</c>: the RVA data the JIT copies into a new array.</summary>
+        private static void* GetArrayInitializationData(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* handle, uint size)
+        {
+            FieldDesc field = HandleToObject(handle);
+            return field.HasRva ? Statics.FieldAddress(field) : null;
+        }
+
+        private static CorInfoHelpFunc GetSharedCCtorHelper(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => CorInfoHelpFunc.CORINFO_HELP_GET_NONGCSTATIC_BASE;
 
         private static uint GetFieldOffset(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field)
             => (uint)HandleToObject(field).Offset.AsInt;
@@ -206,15 +261,40 @@ namespace OsNet.Kernel.Execution
             return (CORINFO_CLASS_STRUCT_*)RuntimeTypes.Get(HandleToObject(type));
         }
 
-        /// <remarks>No shared generics yet, so every handle is a compile-time constant.</remarks>
+        /// <summary>The handle type <c>ldtoken</c> pushes: RuntimeTypeHandle, RuntimeMethodHandle or RuntimeFieldHandle.</summary>
+        private static CORINFO_CLASS_STRUCT_* GetTokenTypeAsHandle(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token)
+        {
+            WellKnownType type = token->hMethod != null ? WellKnownType.RuntimeMethodHandle
+                : token->hField != null ? WellKnownType.RuntimeFieldHandle
+                : WellKnownType.RuntimeTypeHandle;
+            return ObjectToHandle(ExecutionEngine.Context.GetWellKnownType(type));
+        }
+
+        /// <remarks>
+        /// No shared generics yet, so every handle is a compile-time constant. Method and field handles are the
+        /// JIT-EE handles themselves: enough for <c>RuntimeHelpers.InitializeArray</c>, which the JIT expands
+        /// inline, but not yet for reflection over them.
+        /// </remarks>
         private static void EmbedGenericHandle(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, byte embedParent,
             CORINFO_METHOD_STRUCT_* caller, CORINFO_GENERICHANDLE_RESULT* result)
         {
             *result = default;
+            result->lookup.lookupKind.needsRuntimeLookup = false;
+            result->lookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
             if (embedParent == 0 && token->hMethod != null)
-                throw new NotSupportedException("method handles are not supported yet");
+            {
+                result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_METHOD;
+                result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hMethod;
+                result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)token->hMethod;
+                return;
+            }
             if (embedParent == 0 && token->hField != null)
-                throw new NotSupportedException("field handles are not supported yet");
+            {
+                result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_FIELD;
+                result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hField;
+                result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)token->hField;
+                return;
+            }
             result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_CLASS;
             result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hClass;
             result->lookup.lookupKind.needsRuntimeLookup = false;
@@ -256,6 +336,11 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
                 CorInfoHelpFunc.CORINFO_HELP_STACK_PROBE => (delegate*<void>)&StackProbe,
                 CorInfoHelpFunc.CORINFO_HELP_NATIVE_MEMSET => (delegate*<void>)&NativeMemset,
+                CorInfoHelpFunc.CORINFO_HELP_GET_NONGCSTATIC_BASE => (delegate*<MethodTable*, byte*>)&Statics.NonGCStaticBase,
+                CorInfoHelpFunc.CORINFO_HELP_GET_NONGCSTATIC_BASE_NOCTOR => (delegate*<MethodTable*, byte*>)&Statics.NonGCStaticBase,
+                CorInfoHelpFunc.CORINFO_HELP_GET_GCSTATIC_BASE => (delegate*<MethodTable*, byte*>)&Statics.GCStaticBase,
+                CorInfoHelpFunc.CORINFO_HELP_GET_GCSTATIC_BASE_NOCTOR => (delegate*<MethodTable*, byte*>)&Statics.GCStaticBase,
+                CorInfoHelpFunc.CORINFO_HELP_INITCLASS => (delegate*<MethodTable*, void>)&Statics.InitClass,
                 CorInfoHelpFunc.CORINFO_HELP_RNGCHKFAIL => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowIndexOutOfRangeException"),
                 CorInfoHelpFunc.CORINFO_HELP_OVERFLOW => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowOverflowException"),
                 CorInfoHelpFunc.CORINFO_HELP_THROWDIVZERO => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowDivideByZeroException"),
