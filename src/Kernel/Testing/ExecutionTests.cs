@@ -21,6 +21,13 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.jit_calls_and_inlining", &JitCompilesCallsAndInlining);
             run.Run("ee.jit_long_arithmetic", &JitCompilesLongArithmetic);
             run.Run("ee.run_smoke", &RunsSmoke);
+            run.Run("ee.objects_classes", &ObjectsClasses);
+            run.Run("ee.objects_virtual_calls", &ObjectsVirtualCalls);
+            run.Run("ee.objects_arrays", &ObjectsArrays);
+            run.Run("ee.objects_structs", &ObjectsStructs);
+            run.Run("ee.objects_strings", &ObjectsStrings);
+            run.Run("ee.objects_linked_list", &ObjectsLinkedList);
+            run.Run("ee.run_objects", &RunsObjects);
         }
 
         private static void RamdiskHasSmoke()
@@ -110,5 +117,27 @@ namespace OsNet.Kernel.Testing
         }
 
         private static void RunsSmoke() => Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "smoke.dll exit code");
+    
+        private static int CallObjects(string method) => ((delegate*<int>)ExecutionEngine.Compile("objects", "OsNet.Apps.Objects", "Program", method))();
+
+        private static void ObjectsClasses() => Assert.Equal(30, (ulong)CallObjects("Points"), "new Point(10, 20).Sum()");
+
+        private static void ObjectsVirtualCalls() => Assert.Equal(7, (ulong)CallObjects("Shapes"), "Triangle.Sides() + Square.Sides() through Shape");
+
+        private static void ObjectsArrays() => Assert.Equal(4950, (ulong)CallObjects("Arrays"), "sum of int[100]");
+
+        private static void ObjectsStructs() => Assert.Equal(7, (ulong)CallObjects("Structs"), "struct passed by value");
+
+        private static void ObjectsStrings() => Assert.Equal(11, (ulong)CallObjects("Strings"), "string literal lengths");
+
+        private static void ObjectsLinkedList()
+        {
+            var linked = (delegate*<int, int>)ExecutionEngine.Compile("objects", "OsNet.Apps.Objects", "Program", "Linked");
+            Assert.Equal(5050, (ulong)linked(100), "linked list of 100 nodes");
+            Runtime.GarbageCollector.Collect();
+            Assert.Equal(500500, (ulong)linked(1000), "after a collection, a list of 1000 nodes");
+        }
+
+        private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }
 }

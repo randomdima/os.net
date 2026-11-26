@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Second IL app (OS-Plan.md M4): classes, virtual calls, structs, arrays and string literals. -->
+  <PropertyGroup>
+    <AssemblyName>objects</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

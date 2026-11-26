@@ -32,13 +32,18 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
-**M4 — execution engine: in progress.** `run smoke` in the shell runs `apps/Smoke` (an ordinary IL `.dll`) from the ramdisk.
+**M4 — execution engine: in progress.** The shell's `run smoke` and `run objects` commands run `apps/Smoke` and `apps/Objects` from the ramdisk. Both are ordinary IL `.dll`s.
 - [x] Ramdisk: Limine modules carry the app world's framework as IL (NativeAOT's `System.Private.CoreLib`, `System.Runtime`) and the apps.
 - [x] Type system: upstream ILC's `Internal.TypeSystem`, compiled unmodified into the kernel (`src/TypeSystem`), with ILC's NativeAOT field-layout rules. It loads ramdisk assemblies in place and follows type forwarders.
 - [x] JIT-EE host in C# (`src/Kernel/Execution`). It covers methods, signatures, tokens, inlining and direct calls. Code goes to a double-mapped code heap (W^X).
 - [x] Lazy compilation: each method has an entry cell that starts at a precode stub. The first call compiles the method and patches the cell.
-- [ ] Objects: runtime-built MethodTables for app types, allocation and casting helpers, statics and class constructors, strings.
-- [ ] Virtual and interface calls, generics, exceptions (unwind and GC info for JIT-compiled code), P/Invoke to the os.net ABI.
+- [x] Objects:
+  - MethodTables for app types are built at run time in NativeAOT's dynamic-type format: vtable, interface list, GCDesc and generic composition.
+  - Allocation, write barriers and string literals work.
+  - Virtual calls go through the vtable. Value types get unboxing stubs.
+  - JIT-compiled code sits within rel32 reach of the kernel image.
+- [ ] Statics and class constructors. Interface dispatch. Generics: shared code and dictionaries.
+- [ ] Exceptions, which need unwind and GC info for JIT-compiled code. P/Invoke to the os.net ABI.
 - [ ] Unmodified `hello.dll` prints through `System.Console`.
 
 ## Prerequisites

@@ -72,7 +72,24 @@ namespace OsNet.Kernel.Execution
                 IntPtr exception = IntPtr.Zero;
                 byte* entry = null;
                 uint size = 0;
-                CorJitResult result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &entry, &size);
+                CorJitResult result;
+                try
+                {
+                    result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &entry, &size);
+                }
+                catch (Exception e)
+                {
+                    // Thrown by a callback and unwound through the JIT's C++ frames without running their
+                    // destructors: the JIT's state is not trustworthy afterwards.
+                    Log.Write("jit: ");
+                    Log.Write(e.GetType().ToString());
+                    Log.Write(": ");
+                    Log.WriteLine(e.Message);
+                    Log.Write("jit: while compiling ");
+                    Log.WriteLine(method.ToString());
+                    Panic.Halt("JIT-EE callback failed");
+                    throw;
+                }
                 s_methodBeingCompiled = null;
                 if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
                 {
@@ -106,6 +123,8 @@ namespace OsNet.Kernel.Execution
             RegisterTypeCallbacks();
             RegisterCallCallbacks();
             RegisterCodeCallbacks();
+            RegisterObjectCallbacks();
+            RegisterCastingCallbacks();
         }
 
         private static void Set(JitCallback slot, void* implementation) => s_callbacks[(int)slot] = implementation;

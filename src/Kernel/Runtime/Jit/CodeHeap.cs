@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Runtime.Jit
     /// <summary>
     /// Memory for JIT-generated code and its read-only data. Every frame is mapped twice: read+execute where
     /// code runs, and read+write where the JIT writes it (its <c>blockRW</c>), so no page is ever both writable
-    /// and executable.
+    /// and executable. The executable range lies within rel32 reach of the kernel image.
     /// </summary>
     internal static unsafe class CodeHeap
     {
@@ -30,7 +30,7 @@ namespace OsNet.Kernel.Runtime.Jit
             InterruptGuard guard = InterruptGuard.Enter();
             if (s_executableBase == 0)
             {
-                s_executableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
+                s_executableBase = KernelAddressSpace.ReserveNearKernel(ReservedBytes);
                 s_writableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
             }
             ulong offset = (s_used + alignment - 1) & ~(alignment - 1);

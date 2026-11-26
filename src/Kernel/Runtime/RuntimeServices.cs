@@ -73,6 +73,9 @@ namespace OsNet.Kernel.Runtime
 
         // ---- handles ----
 
+        /// <summary>A strong handle: a GC root slot holding <paramref name="obj"/>, never freed.</summary>
+        public static void** AllocateHandle(void* obj) => HandleAlloc(obj, 2);
+
         /// <remarks>Every handle type is treated as strong; slots are never freed (no RhHandleFree import yet).</remarks>
         [RuntimeExport("RhpHandleAlloc")]
         private static void** HandleAlloc(void* obj, int type)

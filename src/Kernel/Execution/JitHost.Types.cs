@@ -1,4 +1,5 @@
 using System;
+using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
 using OsNet.Kernel.Runtime.Jit;
@@ -13,6 +14,8 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getClassAttribs, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetClassAttribs);
             Set(JitCallback.asCorInfoType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&AsCorInfoTypeCallback);
             Set(JitCallback.getTypeForPrimitiveValueClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetTypeForPrimitiveValueClass);
+            Set(JitCallback.getBuiltinClass, (delegate*<IntPtr, IntPtr*, CorInfoClassId, CORINFO_CLASS_STRUCT_*>)&GetBuiltinClass);
+            Set(JitCallback.isIntrinsicType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsIntrinsicType);
             Set(JitCallback.isValueClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsValueClass);
             Set(JitCallback.getClassNameFromMetadata, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte**, byte*>)&GetClassNameFromMetadata);
             Set(JitCallback.printClassName, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte*, nuint, nuint*, nuint>)&PrintClassName);
@@ -58,6 +61,26 @@ namespace OsNet.Kernel.Execution
             TypeDesc type = HandleToObject(handle);
             return type.IsPrimitive || type.IsEnum ? AsCorInfoType(type, out _) : CorInfoType.CORINFO_TYPE_UNDEF;
         }
+
+        private static CORINFO_CLASS_STRUCT_* GetBuiltinClass(IntPtr self, IntPtr* exception, CorInfoClassId id)
+        {
+            if (id == CorInfoClassId.CLASSID_RUNTIME_TYPE)
+                return ObjectToHandle(ExecutionEngine.Context.SystemModule.GetKnownType("System"u8, "RuntimeType"u8));
+            WellKnownType type = id switch
+            {
+                CorInfoClassId.CLASSID_SYSTEM_OBJECT => WellKnownType.Object,
+                CorInfoClassId.CLASSID_TYPED_BYREF => WellKnownType.TypedReference,
+                CorInfoClassId.CLASSID_TYPE_HANDLE => WellKnownType.RuntimeTypeHandle,
+                CorInfoClassId.CLASSID_FIELD_HANDLE => WellKnownType.RuntimeFieldHandle,
+                CorInfoClassId.CLASSID_METHOD_HANDLE => WellKnownType.RuntimeMethodHandle,
+                CorInfoClassId.CLASSID_STRING => WellKnownType.String,
+                _ => throw new NotSupportedException("builtin class not supported: " + id.ToString()),
+            };
+            return ObjectToHandle(ExecutionEngine.Context.GetWellKnownType(type));
+        }
+
+        private static byte IsIntrinsicType(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => HandleToObject(type).IsIntrinsic ? (byte)1 : (byte)0;
 
         private static byte IsValueClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
             => HandleToObject(type).IsValueType ? (byte)1 : (byte)0;

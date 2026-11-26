@@ -13,6 +13,7 @@ namespace OsNet.Kernel.Memory
     /// <list type="bullet">
     /// <item>HHDM at the Limine offset: every non-reserved physical range, RW, NX.</item>
     /// <item><see cref="DynamicBase"/> (PML4 slot 510): stacks, MMIO, and later heaps; reserved by bump allocation.</item>
+    /// <item><see cref="NearKernelBase"/> (PML4 slot 511): code that must reach the kernel image with rel32 (JIT-compiled code).</item>
     /// <item>0xFFFFFFFF80000000 (PML4 slot 511): kernel image with W^X per section.</item>
     /// </list>
     /// </remarks>
@@ -21,8 +22,13 @@ namespace OsNet.Kernel.Memory
         public const ulong DynamicBase = 0xFFFF_FF00_0000_0000;
         public const ulong DynamicSize = 512UL * 1024 * 1024 * 1024;
 
+        /// <summary>1 GiB below the kernel image: every address here is within ±2 GiB of all of the image.</summary>
+        public const ulong NearKernelBase = 0xFFFF_FFFF_4000_0000;
+        public const ulong NearKernelSize = 1UL * 1024 * 1024 * 1024;
+
         private static PageTables s_tables;
         private static ulong s_nextDynamic;
+        private static ulong s_nextNearKernel = NearKernelBase;
 
         public static PageTables* Tables
         {
@@ -58,6 +64,22 @@ namespace OsNet.Kernel.Memory
             guard.Exit();
             if (exhausted)
                 Panic.Halt("kernel dynamic virtual range exhausted");
+            return start;
+        }
+
+        /// <summary>
+        /// Reserves a range within rel32 reach of the kernel image, for code that calls kernel functions and is
+        /// called from them directly (RyuJIT emits <c>call rel32</c> to runtime helpers).
+        /// </summary>
+        public static ulong ReserveNearKernel(ulong bytes)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            ulong start = s_nextNearKernel;
+            s_nextNearKernel += PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
+            bool exhausted = s_nextNearKernel > NearKernelBase + NearKernelSize;
+            guard.Exit();
+            if (exhausted)
+                Panic.Halt("near-kernel virtual range exhausted");
             return start;
         }
 

@@ -1,0 +1,353 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime;
+using System.Runtime.CompilerServices;
+using Internal.IL;
+using Internal.JitInterface;
+using Internal.TypeSystem;
+using OsNet.Kernel.Runtime;
+using OsNet.Kernel.Runtime.Jit;
+
+namespace OsNet.Kernel.Execution
+{
+    /// <summary>Objects: class layout, fields, allocation, string literals and runtime helpers.</summary>
+    internal static unsafe partial class JitHost
+    {
+        [RuntimeImport("RhpNewFast"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void NewFast();
+        [RuntimeImport("RhpNewFinalizable"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void NewFinalizable();
+        [RuntimeImport("RhpNewArrayFast"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void NewArrayFast();
+        [RuntimeImport("RhpNewPtrArrayFast"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void NewPtrArrayFast();
+        [RuntimeImport("RhpAssignRef"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void AssignRef();
+        [RuntimeImport("RhpCheckedAssignRef"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void CheckedAssignRef();
+        [RuntimeImport("RhpThrowEx"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void ThrowEx();
+        [RuntimeImport("RhpRethrow"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void Rethrow();
+        [RuntimeImport("RhpStackProbe"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void StackProbe();
+        [RuntimeImport("memset"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void NativeMemset();
+
+        /// <summary>Interned string literals: each value maps to a GC handle holding one app-world string.</summary>
+        private static readonly Dictionary<string, nint> s_stringLiterals = new Dictionary<string, nint>();
+
+        private static void RegisterObjectCallbacks()
+        {
+            Set(JitCallback.getClassSize, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetClassSize);
+            Set(JitCallback.getHeapClassSize, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetHeapClassSize);
+            Set(JitCallback.getClassAlignmentRequirement, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte, uint>)&GetClassAlignmentRequirement);
+            Set(JitCallback.getClassGClayout, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte*, uint>)&GetClassGCLayout);
+            Set(JitCallback.getClassNumInstanceFields, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetClassNumInstanceFields);
+            Set(JitCallback.getTypeLayout, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_TYPE_LAYOUT_NODE*, nuint*, GetTypeLayoutResult>)&GetTypeLayout);
+            Set(JitCallback.getSystemVAmd64PassStructInRegisterDescriptor, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR*, byte>)&GetSystemVAmd64PassStructInRegisterDescriptor);
+            Set(JitCallback.getFieldInfo, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, CORINFO_METHOD_STRUCT_*, CORINFO_ACCESS_FLAGS, CORINFO_FIELD_INFO*, void>)&GetFieldInfo);
+            Set(JitCallback.getFieldOffset, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, uint>)&GetFieldOffset);
+            Set(JitCallback.getFieldType, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, CORINFO_CLASS_STRUCT_**, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetFieldType);
+            Set(JitCallback.getFieldClass, (delegate*<IntPtr, IntPtr*, CORINFO_FIELD_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetFieldClass);
+            Set(JitCallback.isSDArray, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsSDArray);
+            Set(JitCallback.getArrayRank, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetArrayRank);
+            Set(JitCallback.getChildType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_**, CorInfoType>)&GetChildType);
+            Set(JitCallback.getParentType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetParentType);
+            Set(JitCallback.embedClassHandle, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, void**, CORINFO_CLASS_STRUCT_*>)&EmbedClassHandle);
+            Set(JitCallback.embedGenericHandle, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, byte, CORINFO_METHOD_STRUCT_*, CORINFO_GENERICHANDLE_RESULT*, void>)&EmbedGenericHandle);
+            Set(JitCallback.getNewHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, bool*, CorInfoHelpFunc>)&GetNewHelper);
+            Set(JitCallback.getNewArrHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetNewArrHelper);
+            Set(JitCallback.canAllocateOnStack, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&CanAllocateOnStack);
+            Set(JitCallback.getHelperFtn, (delegate*<IntPtr, IntPtr*, CorInfoHelpFunc, CORINFO_CONST_LOOKUP*, CORINFO_METHOD_STRUCT_**, void>)&GetHelperFtn);
+            Set(JitCallback.getStringLiteral, (delegate*<IntPtr, IntPtr*, CORINFO_MODULE_STRUCT_*, uint, char*, int, int, int>)&GetStringLiteral);
+            Set(JitCallback.constructStringLiteral, (delegate*<IntPtr, IntPtr*, CORINFO_MODULE_STRUCT_*, uint, void**, InfoAccessType>)&ConstructStringLiteral);
+            Set(JitCallback.getMethodVTableOffset, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, uint*, uint*, bool*, void>)&GetMethodVTableOffset);
+            Set(JitCallback.getExactClasses, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, int, CORINFO_CLASS_STRUCT_**, int>)&GetExactClasses);
+            Set(JitCallback.resolveVirtualMethod, (delegate*<IntPtr, IntPtr*, CORINFO_DEVIRTUALIZATION_INFO*, byte>)&ResolveVirtualMethod);
+        }
+
+        // ---- class layout ----
+
+        private static uint GetClassSize(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => (uint)HandleToObject(type).GetElementSize().AsInt;
+
+        private static uint GetHeapClassSize(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => (uint)((DefType)HandleToObject(type)).InstanceByteCount.AsInt;
+
+        private static uint GetClassAlignmentRequirement(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, byte doubleAlignHint)
+            => (uint)((DefType)HandleToObject(type)).InstanceFieldAlignment.AsInt;
+
+        private static uint GetClassGCLayout(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* handle, byte* gcPointers)
+        {
+            var type = (MetadataType)HandleToObject(handle);
+            int size = type.IsValueType ? type.GetElementSize().AsInt : type.InstanceByteCount.AsInt;
+            new Span<byte>(gcPointers, (size + sizeof(void*) - 1) / sizeof(void*)).Clear();
+            return type.ContainsGCPointers || type.IsByRefLike ? (uint)GatherClassGCLayout(type, gcPointers) : 0;
+        }
+
+        /// <summary>Marks each pointer-sized slot of <paramref name="type"/>'s instance data (upstream GatherClassGCLayout).</summary>
+        private static int GatherClassGCLayout(MetadataType type, byte* gcPointers)
+        {
+            int count = 0;
+            if (type.BaseType is { ContainsGCPointers: true } baseType)
+                count += GatherClassGCLayout(baseType, gcPointers);
+            if (type.IsInlineArray)
+                throw new NotSupportedException("inline arrays are not supported yet: " + type.ToString());
+
+            foreach (FieldDesc field in type.GetFields())
+            {
+                if (field.IsStatic)
+                    continue;
+                TypeDesc fieldType = field.FieldType;
+                byte* slot = gcPointers + field.Offset.AsInt / sizeof(void*);
+                if (fieldType.IsValueType)
+                {
+                    var fieldDefType = (MetadataType)fieldType;
+                    if (fieldDefType.ContainsGCPointers || fieldDefType.IsByRefLike)
+                        count += GatherClassGCLayout(fieldDefType, slot);
+                }
+                else if (fieldType.IsGCPointer)
+                {
+                    *slot = (byte)CorInfoGCType.TYPE_GC_REF;
+                    count++;
+                }
+                else if (fieldType.IsByRef)
+                {
+                    *slot = (byte)CorInfoGCType.TYPE_GC_BYREF;
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static uint GetClassNumInstanceFields(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+        {
+            uint count = 0;
+            foreach (FieldDesc field in HandleToObject(type).GetFields())
+            {
+                if (!field.IsStatic)
+                    count++;
+            }
+            return count;
+        }
+
+        /// <remarks>Not described: the JIT then does not promote the struct's fields independently (physical promotion).</remarks>
+        private static GetTypeLayoutResult GetTypeLayout(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, CORINFO_TYPE_LAYOUT_NODE* nodes, nuint* nodeCount)
+            => GetTypeLayoutResult.Failure;
+
+        private static byte GetSystemVAmd64PassStructInRegisterDescriptor(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type,
+            SYSTEMV_AMD64_CORINFO_STRUCT_REG_PASSING_DESCRIPTOR* descriptor)
+        {
+            SystemVStructClassificator.GetSystemVAmd64PassStructInRegisterDescriptor(HandleToObject(type), out *descriptor);
+            return 1;
+        }
+
+        // ---- fields ----
+
+        private static void GetFieldInfo(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, CORINFO_METHOD_STRUCT_* caller,
+            CORINFO_ACCESS_FLAGS flags, CORINFO_FIELD_INFO* result)
+        {
+            FieldDesc field = HandleToObject(token->hField);
+            if (field.IsStatic)
+                throw new NotSupportedException("static fields are not supported yet: " + field.ToString());
+            *result = default;
+            result->fieldAccessor = CORINFO_FIELD_ACCESSOR.CORINFO_FIELD_INSTANCE;
+            result->offset = (uint)field.Offset.AsInt;
+            result->fieldType = AsCorInfoType(field.FieldType, &result->structType);
+            result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
+        }
+
+        private static uint GetFieldOffset(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field)
+            => (uint)HandleToObject(field).Offset.AsInt;
+
+        private static CorInfoType GetFieldType(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field, CORINFO_CLASS_STRUCT_** structType, CORINFO_CLASS_STRUCT_* owner)
+        {
+            CORINFO_CLASS_STRUCT_* ignored;
+            return AsCorInfoType(HandleToObject(field).FieldType, structType != null ? structType : &ignored);
+        }
+
+        private static CORINFO_CLASS_STRUCT_* GetFieldClass(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field)
+            => ObjectToHandle(HandleToObject(field).OwningType);
+
+        // ---- arrays and type relationships ----
+
+        private static byte IsSDArray(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => HandleToObject(type).IsSzArray ? (byte)1 : (byte)0;
+
+        private static uint GetArrayRank(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => HandleToObject(type) is ArrayType array ? (uint)array.Rank : 0;
+
+        private static CorInfoType GetChildType(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* handle, CORINFO_CLASS_STRUCT_** childClass)
+        {
+            *childClass = null;
+            TypeDesc type = HandleToObject(handle);
+            if (!type.IsParameterizedType)
+                return CorInfoType.CORINFO_TYPE_UNDEF;
+            TypeDesc element = ((ParameterizedType)type).ParameterType;
+            CorInfoType result = AsCorInfoType(element, out TypeDesc nonPrimitive);
+            if (result == CorInfoType.CORINFO_TYPE_VALUECLASS || result == CorInfoType.CORINFO_TYPE_CLASS)
+                *childClass = ObjectToHandle(nonPrimitive);
+            return result;
+        }
+
+        private static CORINFO_CLASS_STRUCT_* GetParentType(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+        {
+            TypeDesc parent = HandleToObject(type).BaseType;
+            return parent == null ? null : ObjectToHandle(parent);
+        }
+
+        // ---- runtime handles and allocation ----
+
+        /// <summary>Code embeds a class as its runtime MethodTable.</summary>
+        private static CORINFO_CLASS_STRUCT_* EmbedClassHandle(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, void** indirection)
+        {
+            *indirection = null;
+            return (CORINFO_CLASS_STRUCT_*)RuntimeTypes.Get(HandleToObject(type));
+        }
+
+        /// <remarks>No shared generics yet, so every handle is a compile-time constant.</remarks>
+        private static void EmbedGenericHandle(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, byte embedParent,
+            CORINFO_METHOD_STRUCT_* caller, CORINFO_GENERICHANDLE_RESULT* result)
+        {
+            *result = default;
+            if (embedParent == 0 && token->hMethod != null)
+                throw new NotSupportedException("method handles are not supported yet");
+            if (embedParent == 0 && token->hField != null)
+                throw new NotSupportedException("field handles are not supported yet");
+            result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_CLASS;
+            result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hClass;
+            result->lookup.lookupKind.needsRuntimeLookup = false;
+            result->lookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
+            result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)RuntimeTypes.Get(HandleToObject(token->hClass));
+        }
+
+        private static CorInfoHelpFunc GetNewHelper(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, bool* hasSideEffects)
+        {
+            bool finalizable = HandleToObject(type).HasFinalizer;
+            *hasSideEffects = finalizable;
+            return finalizable ? CorInfoHelpFunc.CORINFO_HELP_NEWSFAST_FINALIZE : CorInfoHelpFunc.CORINFO_HELP_NEWSFAST;
+        }
+
+        private static CorInfoHelpFunc GetNewArrHelper(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => ((ArrayType)HandleToObject(type)).ElementType.IsGCPointer
+                ? CorInfoHelpFunc.CORINFO_HELP_NEWARR_1_PTR
+                : CorInfoHelpFunc.CORINFO_HELP_NEWARR_1_VC;
+
+        /// <remarks>Stack allocation would need precise GC info for the frame; the GC scans stacks conservatively and does not trace through them.</remarks>
+        private static byte CanAllocateOnStack(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type) => 0;
+
+        /// <summary>
+        /// Runtime helpers: the kernel's runtime exports where ILC binds to them by name, and methods of the app
+        /// domain's own CoreLib where ILC binds to managed code (JitHelper.GetEntryPoint).
+        /// </summary>
+        private static void GetHelperFtn(IntPtr self, IntPtr* exception, CorInfoHelpFunc helper, CORINFO_CONST_LOOKUP* entryPoint, CORINFO_METHOD_STRUCT_** method)
+        {
+            void* target = helper switch
+            {
+                CorInfoHelpFunc.CORINFO_HELP_NEWSFAST => (delegate*<void>)&NewFast,
+                CorInfoHelpFunc.CORINFO_HELP_NEWSFAST_FINALIZE => (delegate*<void>)&NewFinalizable,
+                CorInfoHelpFunc.CORINFO_HELP_NEWARR_1_VC => (delegate*<void>)&NewArrayFast,
+                CorInfoHelpFunc.CORINFO_HELP_NEWARR_1_DIRECT => (delegate*<void>)&NewArrayFast,
+                CorInfoHelpFunc.CORINFO_HELP_NEWARR_1_PTR => (delegate*<void>)&NewPtrArrayFast,
+                CorInfoHelpFunc.CORINFO_HELP_ASSIGN_REF => (delegate*<void>)&AssignRef,
+                CorInfoHelpFunc.CORINFO_HELP_CHECKED_ASSIGN_REF => (delegate*<void>)&CheckedAssignRef,
+                CorInfoHelpFunc.CORINFO_HELP_THROW => (delegate*<void>)&ThrowEx,
+                CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
+                CorInfoHelpFunc.CORINFO_HELP_STACK_PROBE => (delegate*<void>)&StackProbe,
+                CorInfoHelpFunc.CORINFO_HELP_NATIVE_MEMSET => (delegate*<void>)&NativeMemset,
+                CorInfoHelpFunc.CORINFO_HELP_RNGCHKFAIL => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowIndexOutOfRangeException"),
+                CorInfoHelpFunc.CORINFO_HELP_OVERFLOW => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowOverflowException"),
+                CorInfoHelpFunc.CORINFO_HELP_THROWDIVZERO => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowDivideByZeroException"),
+                CorInfoHelpFunc.CORINFO_HELP_THROWNULLREF => CoreLibEntryPoint("Internal.Runtime.CompilerHelpers", "ThrowHelpers", "ThrowNullReferenceException"),
+                CorInfoHelpFunc.CORINFO_HELP_ARRADDR_ST => CoreLibEntryPoint("System.Runtime", "TypeCast", "StelemRef"),
+                CorInfoHelpFunc.CORINFO_HELP_LDELEMA_REF => CoreLibEntryPoint("System.Runtime", "TypeCast", "LdelemaRef"),
+                CorInfoHelpFunc.CORINFO_HELP_MEMSET => CoreLibEntryPoint("System", "SpanHelpers", "Fill"),
+                CorInfoHelpFunc.CORINFO_HELP_MEMZERO => CoreLibEntryPoint("System", "SpanHelpers", "ClearWithoutReferences"),
+                CorInfoHelpFunc.CORINFO_HELP_MEMCPY => CoreLibEntryPoint("System", "SpanHelpers", "Memmove"),
+                CorInfoHelpFunc.CORINFO_HELP_ISINSTANCEOFINTERFACE => CoreLibEntryPoint("System.Runtime", "TypeCast", "IsInstanceOfInterface"),
+                CorInfoHelpFunc.CORINFO_HELP_ISINSTANCEOFCLASS => CoreLibEntryPoint("System.Runtime", "TypeCast", "IsInstanceOfClass"),
+                CorInfoHelpFunc.CORINFO_HELP_ISINSTANCEOFANY => CoreLibEntryPoint("System.Runtime", "TypeCast", "IsInstanceOfAny"),
+                CorInfoHelpFunc.CORINFO_HELP_ISINSTANCEOFARRAY => CoreLibEntryPoint("System.Runtime", "TypeCast", "IsInstanceOfAny"),
+                CorInfoHelpFunc.CORINFO_HELP_CHKCASTINTERFACE => CoreLibEntryPoint("System.Runtime", "TypeCast", "ChkCastInterface"),
+                CorInfoHelpFunc.CORINFO_HELP_CHKCASTCLASS => CoreLibEntryPoint("System.Runtime", "TypeCast", "ChkCastClass"),
+                CorInfoHelpFunc.CORINFO_HELP_CHKCASTCLASS_SPECIAL => CoreLibEntryPoint("System.Runtime", "TypeCast", "ChkCastClassSpecial"),
+                CorInfoHelpFunc.CORINFO_HELP_CHKCASTANY => CoreLibEntryPoint("System.Runtime", "TypeCast", "ChkCastAny"),
+                CorInfoHelpFunc.CORINFO_HELP_CHKCASTARRAY => CoreLibEntryPoint("System.Runtime", "TypeCast", "ChkCastAny"),
+                CorInfoHelpFunc.CORINFO_HELP_ISINSTANCEOF_EXCEPTION => CoreLibEntryPoint("System.Runtime", "TypeCast", "IsInstanceOfException"),
+                CorInfoHelpFunc.CORINFO_HELP_BOX => CoreLibEntryPoint("System.Runtime", "RuntimeExports", "RhBox"),
+                CorInfoHelpFunc.CORINFO_HELP_BOX_NULLABLE => CoreLibEntryPoint("System.Runtime", "RuntimeExports", "RhBox"),
+                CorInfoHelpFunc.CORINFO_HELP_UNBOX => CoreLibEntryPoint("System.Runtime", "RuntimeExports", "RhUnbox2"),
+                CorInfoHelpFunc.CORINFO_HELP_UNBOX_NULLABLE => CoreLibEntryPoint("System.Runtime", "RuntimeExports", "RhUnboxNullable"),
+                CorInfoHelpFunc.CORINFO_HELP_UNBOX_TYPETEST => CoreLibEntryPoint("System.Runtime", "RuntimeExports", "RhUnboxTypeTest"),
+                CorInfoHelpFunc.CORINFO_HELP_BULK_WRITEBARRIER => CoreLibEntryPoint("System", "Buffer", "BulkMoveWithWriteBarrier"),
+                _ => throw new NotSupportedException("JIT helper not supported yet: " + helper.ToString()),
+            };
+            entryPoint->accessType = InfoAccessType.IAT_VALUE;
+            entryPoint->addr = target;
+            if (method != null)
+                *method = null;
+        }
+
+        private static void* CoreLibEntryPoint(string typeNamespace, string typeName, string methodName)
+        {
+            MetadataType type = ExecutionEngine.Context.SystemModule.GetKnownType(
+                System.Text.Encoding.UTF8.GetBytes(typeNamespace), System.Text.Encoding.UTF8.GetBytes(typeName));
+            MethodDesc method = type.GetKnownMethod(System.Text.Encoding.UTF8.GetBytes(methodName), null);
+            return MethodEntryPoints.EntryPoint(method);
+        }
+
+        /// <summary>The literal's characters from <paramref name="startIndex"/>, for constant folding; returns the remaining length.</summary>
+        private static int GetStringLiteral(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, char* buffer, int size, int startIndex)
+        {
+            var text = (string)HandleToObject(scope).GetObject((int)token);
+            int remaining = text.Length >= startIndex ? text.Length - startIndex : 0;
+            if (buffer != null && remaining != 0)
+                text.AsSpan(startIndex, Math.Min(size, remaining)).CopyTo(new Span<char>(buffer, size));
+            return remaining;
+        }
+
+        /// <summary><c>ldstr</c>: the address of a GC handle that holds the interned app-world string.</summary>
+        private static InfoAccessType ConstructStringLiteral(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, void** value)
+        {
+            var text = (string)HandleToObject(scope).GetObject((int)token);
+            if (!s_stringLiterals.TryGetValue(text, out nint handle))
+            {
+                MethodTable* stringType = RuntimeTypes.Get(ExecutionEngine.Context.GetWellKnownType(WellKnownType.String));
+                byte* str = (byte*)GcHeap.NewArrayUnchecked(stringType, text.Length);
+                char* chars = (char*)(str + sizeof(void*) + sizeof(int));     // after MethodTable* and Length
+                for (int i = 0; i < text.Length; i++)
+                    chars[i] = text[i];
+                handle = (nint)RuntimeServices.AllocateHandle(str);
+                s_stringLiterals.Add(text, handle);
+            }
+            *value = (void*)handle;
+            return InfoAccessType.IAT_PVALUE;
+        }
+
+        // ---- virtual calls ----
+
+        private static void GetMethodVTableOffset(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method,
+            uint* offsetOfIndirection, uint* offsetAfterIndirection, bool* isRelative)
+        {
+            // No vtable chunks: the slot is read straight from the MethodTable at offsetAfterIndirection.
+            *offsetOfIndirection = (uint)CORINFO_VIRTUALCALL_NO_CHUNK.Value;
+            *offsetAfterIndirection = (uint)RuntimeTypes.VTableSlotOffset(HandleToObject(method));
+            *isRelative = false;
+        }
+
+        /// <remarks>
+        /// -1: unknown. A JIT cannot know every subclass (more code may load later); 0 would claim the type
+        /// has no instances at all.
+        /// </remarks>
+        private static int GetExactClasses(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* baseType, int maxExactClasses, CORINFO_CLASS_STRUCT_** exactClasses) => -1;
+
+        /// <remarks>No devirtualization yet.</remarks>
+        private static byte ResolveVirtualMethod(IntPtr self, IntPtr* exception, CORINFO_DEVIRTUALIZATION_INFO* info)
+        {
+            info->devirtualizedMethod = null;
+            info->detail = CORINFO_DEVIRTUALIZATION_DETAIL.CORINFO_DEVIRTUALIZATION_UNKNOWN;
+            return 0;
+        }
+    }
+}

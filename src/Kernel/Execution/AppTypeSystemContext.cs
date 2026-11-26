@@ -13,7 +13,7 @@ namespace OsNet.Kernel.Execution
     /// One app domain's type universe (OS-Plan.md §4.4 A): its own System.Private.CoreLib and assemblies, loaded
     /// as IL from the ramdisk and described by ILC's type system.
     /// </summary>
-    internal sealed unsafe class AppTypeSystemContext : MetadataTypeSystemContext
+    internal sealed unsafe class AppTypeSystemContext : CompilerTypeSystemContext
     {
         public const string SystemModuleName = "System.Private.CoreLib";
 

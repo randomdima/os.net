@@ -65,8 +65,10 @@ namespace OsNet.Kernel.Execution
             if (constrainedToken != null)
                 throw new NotSupportedException("constrained calls are not supported yet: " + method.ToString());
             bool virtualCall = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_CALLVIRT) != 0;
-            if (virtualCall && method.IsVirtual && !method.IsFinal)
-                throw new NotSupportedException("virtual calls are not supported yet: " + method.ToString());
+            bool sealedTarget = method.IsFinal || method.OwningType is MetadataType { IsSealed: true };
+            bool vtableCall = virtualCall && method.IsVirtual && !sealedTarget;
+            if (vtableCall && method.OwningType.IsInterface)
+                throw new NotSupportedException("interface calls are not supported yet: " + method.ToString());
             if ((flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_LDFTN) != 0)
                 throw new NotSupportedException("ldftn is not supported yet: " + method.ToString());
 
@@ -77,9 +79,15 @@ namespace OsNet.Kernel.Execution
             FillSignature(method, &result->sig);
             result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
             result->thisTransform = CORINFO_THIS_TRANSFORM.CORINFO_NO_THIS_TRANSFORM;
+            result->contextHandle = ContextFromType(method.OwningType);
+            if (vtableCall)
+            {
+                // The JIT loads the target from the object's MethodTable (getMethodVTableOffset).
+                result->kind = CORINFO_CALL_KIND.CORINFO_VIRTUALCALL_VTABLE;
+                return;
+            }
             result->kind = CORINFO_CALL_KIND.CORINFO_CALL;
             result->nullInstanceCheck = virtualCall && !method.Signature.IsStatic;
-            result->contextHandle = ContextFromType(method.OwningType);
             result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
             result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_PVALUE;
             result->codePointerOrStubLookup.constLookup.addr = MethodEntryPoints.Cell(method);

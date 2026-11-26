@@ -23,6 +23,8 @@
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoHelpFunc.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoInstructionSet.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Pgo/PgoFormat.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/SystemVStructClassificator.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/TypeExtensions.cs" />
   </ItemGroup>
   <!-- ILC's field layout rules for NativeAOT (the layout the app world's runtime shares with the kernel). -->
   <ItemGroup>
@@ -31,6 +33,13 @@
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/VectorFieldLayoutAlgorithm.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/Int128FieldLayoutAlgorithm.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/DecimalFieldLayoutAlgorithm.cs" />
+  </ItemGroup>
+  <!-- NativeAOT MethodTable encoding (flags, base size, GCDesc), shared with ILC's EETypeNode. -->
+  <ItemGroup>
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MethodTable.Constants.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/EETypeBuilderHelpers.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/GCDescEncoder.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/ITargetBinaryWriter.cs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.Kernel" />

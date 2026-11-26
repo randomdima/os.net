@@ -86,7 +86,10 @@ namespace OsNet.Kernel.Execution
                     *(ulong*)locationRW = (ulong)((byte*)target + addend);
                     break;
                 case CorInfoReloc.RELATIVE32:
-                    *(int*)locationRW = (int)((long)target + addend - ((long)location + sizeof(int)));
+                    long delta = (long)target + addend - ((long)location + sizeof(int));
+                    if (delta != (int)delta)
+                        Panic.Halt("JIT rel32 relocation out of range");
+                    *(int*)locationRW = (int)delta;
                     break;
                 default:
                     Panic.Halt("unsupported JIT relocation type");

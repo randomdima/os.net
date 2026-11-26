@@ -23,6 +23,7 @@ STEPS = [
     ("threads", ["threads,", "context switches"]),
     ("uptime", ["up ", " s"]),
     ("run smoke", ["smoke exited with 0"]),
+    ("run objects", ["objects exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
 ]
 

@@ -1,0 +1,251 @@
+using System;
+using System.Collections.Generic;
+using ILCompiler;
+using Internal.Runtime;
+using Internal.TypeSystem;
+using OsNet.Kernel.Memory;
+using MethodTable = OsNet.Kernel.Runtime.MethodTable;
+
+namespace OsNet.Kernel.Execution
+{
+    /// <summary>
+    /// MethodTables for app types, built on first use in NativeAOT's format: the layout ILC emits
+    /// (<c>EETypeNode</c>), in the dynamic-type variant NativeAOT's type loader uses, with absolute pointers.
+    /// The kernel's runtime (allocator, GC, casting, dispatch) then handles app objects like its own.
+    /// </summary>
+    /// <remarks>
+    /// <para>Layout: [GCDesc] header(24) vtable[] interfaces[] typeManager writableData [finalizer]
+    /// [genericDefinition genericComposition] dynamicTemplate dynamicFlags
+    /// (<c>MethodTable.GetFieldOffset</c> in nativeaot/Common/src/Internal/Runtime/MethodTable.cs).</para>
+    /// <para>MethodTables are immortal. A type is registered before its references are filled in, so cycles
+    /// (String implements IEquatable&lt;String&gt;) resolve to the table under construction.</para>
+    /// <para>Not yet: interface dispatch maps, sealed vtables, generic dictionaries, statics.</para>
+    /// </remarks>
+    internal static unsafe class RuntimeTypes
+    {
+        private const int HeaderBytes = 24;
+
+        private static readonly Dictionary<TypeDesc, nint> s_methodTables = new Dictionary<TypeDesc, nint>();
+        private static readonly Dictionary<TypeDesc, MethodDesc[]> s_vtableSlots = new Dictionary<TypeDesc, MethodDesc[]>();
+        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
+
+        /// <summary>Shared TypeManagerHandle slot for app types: they have no ILC module (null handle).</summary>
+        private static void** s_typeManagerIndirection;
+
+        public static MethodTable* Get(TypeDesc type)
+        {
+            lock (s_lock)
+                return GetLocked(type);
+        }
+
+        /// <summary>Byte offset of <paramref name="method"/>'s vtable slot from the start of the MethodTable.</summary>
+        public static int VTableSlotOffset(MethodDesc method)
+        {
+            lock (s_lock)
+            {
+                MethodDesc slotDefinition = MetadataVirtualMethodAlgorithm.FindSlotDefiningMethodForVirtualMethod(method);
+                MethodDesc[] slots = VirtualSlots(slotDefinition.OwningType.GetClosestDefType());
+                int index = Array.IndexOf(slots, slotDefinition);
+                if (index < 0)
+                    throw new InvalidOperationException("no vtable slot for " + method.ToString());
+                return HeaderBytes + index * sizeof(void*);
+            }
+        }
+
+        private static MethodTable* GetLocked(TypeDesc type)
+        {
+            if (s_methodTables.TryGetValue(type, out nint existing))
+                return (MethodTable*)existing;
+            if (type.IsCanonicalSubtype(CanonicalFormKind.Any) || type.IsRuntimeDeterminedSubtype)
+                throw new NotSupportedException("shared generic types have no MethodTable: " + type.ToString());
+            return type.IsGenericDefinition ? BuildGenericDefinition(type) : Build(type);
+        }
+
+        private static MethodTable* Build(TypeDesc type)
+        {
+            bool hasInstances = !type.IsInterface && (type.IsDefType || type.IsArray);
+            int gcDescBytes = hasInstances ? GCDescEncoder.GetGCDescSize(type) : 0;
+            MethodDesc[] slots = type.IsDefType || type.IsArray ? VirtualSlots(type.GetClosestDefType()) : Array.Empty<MethodDesc>();
+            DefType[] interfaces = type.IsDefType || type.IsArray ? type.RuntimeInterfaces : Array.Empty<DefType>();
+            bool generic = type.HasInstantiation;
+            bool finalizable = type.HasFinalizer;
+
+            int optionalSlots = 2 + (finalizable ? 1 : 0) + (generic ? 2 : 0) + 2;
+            int bytes = gcDescBytes + HeaderBytes + (slots.Length + interfaces.Length + optionalSlots) * sizeof(void*);
+            byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
+            byte* mt = block + gcDescBytes;
+            s_methodTables.Add(type, (nint)mt);
+
+            if (gcDescBytes != 0)
+            {
+                var writer = new GCDescWriter(block, gcDescBytes);
+                GCDescEncoder.EncodeGCDesc(ref writer, type);
+            }
+
+            uint flags = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
+            if (type.IsArray)
+                flags |= (ushort)((ArrayType)type).ElementType.GetElementSize().AsInt;
+            else if (type.IsString)
+                flags |= sizeof(char);
+            else
+                flags |= EETypeBuilderHelpers.ComputeFlagsEx(type);
+
+            *(uint*)mt = flags;
+            *(uint*)(mt + 4) = (uint)EETypeBuilderHelpers.ComputeBaseSize(type);
+            TypeDesc related = type.IsParameterizedType ? ((ParameterizedType)type).ParameterType : type.BaseType;
+            *(MethodTable**)(mt + 8) = related == null ? null : GetLocked(related);
+            *(ushort*)(mt + 16) = checked((ushort)slots.Length);
+            *(ushort*)(mt + 18) = checked((ushort)interfaces.Length);
+            *(int*)(mt + 20) = type.GetHashCode();
+
+            void** cursor = (void**)(mt + HeaderBytes);
+            DefType implementation = type.IsDefType || type.IsArray ? type.GetClosestDefType() : null;
+            for (int i = 0; i < slots.Length; i++)
+                *cursor++ = slots[i] == null || type.IsInterface ? null : SlotTarget(implementation, slots[i]);
+            for (int i = 0; i < interfaces.Length; i++)
+                *cursor++ = GetLocked(interfaces[i]);
+
+            *cursor++ = TypeManagerIndirection();
+            *cursor++ = NativeHeap.AllocateZeroed(16);                   // writable data
+            if (finalizable)
+                *cursor++ = MethodEntryPoints.EntryPoint(type.GetFinalizer());
+            if (generic)
+            {
+                *cursor++ = GetLocked(type.GetTypeDefinition());
+                *cursor++ = GenericComposition(type.Instantiation);
+            }
+            *cursor++ = null;                                           // dynamic template type
+            *cursor++ = null;                                           // dynamic type flags
+            return (MethodTable*)mt;
+        }
+
+        /// <summary>
+        /// The MethodTable of an open generic type: kind GenericTypeDefEEType, the parameter count in the base
+        /// size field, no slots.
+        /// </summary>
+        private static MethodTable* BuildGenericDefinition(TypeDesc type)
+        {
+            bool variance = type.HasVariance;
+            int bytes = HeaderBytes + (2 + (variance ? 1 : 0) + 2) * sizeof(void*);
+            byte* mt = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
+            s_methodTables.Add(type, (nint)mt);
+
+            *(uint*)mt = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
+            *(uint*)(mt + 4) = (uint)type.Instantiation.Length;
+            *(int*)(mt + 20) = type.GetHashCode();
+            void** cursor = (void**)(mt + HeaderBytes);
+            *cursor++ = TypeManagerIndirection();
+            *cursor++ = NativeHeap.AllocateZeroed(16);
+            if (variance)
+            {
+                Instantiation parameters = type.Instantiation;
+                byte* varianceInfo = (byte*)NativeHeap.AllocateZeroed((ulong)parameters.Length);
+                for (int i = 0; i < parameters.Length; i++)
+                    varianceInfo[i] = (byte)((GenericParameterDesc)parameters[i]).Variance;
+                *cursor++ = varianceInfo;
+            }
+            return (MethodTable*)mt;
+        }
+
+        /// <summary>One argument: the argument's MethodTable itself; more: a pointer to a list of them.</summary>
+        private static void* GenericComposition(Instantiation instantiation)
+        {
+            if (instantiation.Length == 1)
+                return GetLocked(instantiation[0]);
+            var list = (MethodTable**)NativeHeap.AllocateZeroed((ulong)(instantiation.Length * sizeof(void*)));
+            for (int i = 0; i < instantiation.Length; i++)
+                list[i] = GetLocked(instantiation[i]);
+            return list;
+        }
+
+        private static void* SlotTarget(DefType implementationType, MethodDesc slot)
+        {
+            MethodDesc implementation = implementationType.FindVirtualFunctionTargetMethodOnObjectType(slot);
+            if (implementation == null || implementation.IsAbstract)
+                return null;
+            return implementation.OwningType.IsValueType
+                ? MethodEntryPoints.UnboxingStub(implementation)
+                : MethodEntryPoints.EntryPoint(implementation);
+        }
+
+        /// <summary>
+        /// The vtable of <paramref name="type"/> as ILC lays it out (EETypeNode.OutputVirtualSlots, VTableSliceNode):
+        /// the base type's slots, then a generic dictionary slot if the type has one (null entry), then the slots
+        /// the type itself introduces. Generic virtual methods and Object.Finalize get no slot.
+        /// </summary>
+        private static MethodDesc[] VirtualSlots(DefType type)
+        {
+            if (s_vtableSlots.TryGetValue(type, out MethodDesc[] cached))
+                return cached;
+            var slots = new List<MethodDesc>();
+            if (type.BaseType != null)
+                slots.AddRange(VirtualSlots(type.BaseType));
+            if (HasGenericDictionarySlot(type))
+                slots.Add(null);
+            if (!type.IsInterface)
+            {
+                foreach (MethodDesc method in type.EnumAllVirtualSlots())
+                {
+                    if (method.HasInstantiation || method.OwningType != type)
+                        continue;
+                    if (type.IsObject && method.Name.StringEquals("Finalize"))
+                        continue;
+                    slots.Add(method);
+                }
+            }
+            MethodDesc[] result = slots.ToArray();
+            s_vtableSlots.Add(type, result);
+            return result;
+        }
+
+        /// <summary>As ILC (VirtualMethodCallHelper.HasGenericDictionarySlot): generic interfaces always, classes when shared.</summary>
+        private static bool HasGenericDictionarySlot(TypeDesc type)
+        {
+            if (type.IsInterface)
+                return type.HasInstantiation;
+            return type.HasInstantiation
+                && (type.ConvertToCanonForm(CanonicalFormKind.Specific) != type || type.IsCanonicalSubtype(CanonicalFormKind.Any));
+        }
+
+        private static void** TypeManagerIndirection()
+        {
+            if (s_typeManagerIndirection == null)
+                s_typeManagerIndirection = (void**)NativeHeap.AllocateZeroed((ulong)sizeof(void*));
+            return s_typeManagerIndirection;
+        }
+
+        /// <summary>Writes GCDescEncoder output into the bytes just before the MethodTable.</summary>
+        private struct GCDescWriter : ITargetBinaryWriter
+        {
+            private readonly byte* _start;
+            private readonly int _capacity;
+            private int _count;
+
+            public GCDescWriter(byte* start, int capacity)
+            {
+                _start = start;
+                _capacity = capacity;
+                _count = 0;
+            }
+
+            public int CountBytes => _count;
+            public int TargetPointerSize => sizeof(void*);
+
+            public void EmitNaturalInt(int value)
+            {
+                if (_count + sizeof(long) > _capacity)
+                    throw new InvalidOperationException("GCDesc larger than computed");
+                *(long*)(_start + _count) = value;
+                _count += sizeof(long);
+            }
+
+            public void EmitHalfNaturalInt(short value)
+            {
+                if (_count + sizeof(int) > _capacity)
+                    throw new InvalidOperationException("GCDesc larger than computed");
+                *(int*)(_start + _count) = value;
+                _count += sizeof(int);
+            }
+        }
+    }
+}

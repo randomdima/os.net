@@ -47,8 +47,9 @@ $(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB) boot/linker.ld
 	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB)
 
 # IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK.
-SMOKE_DLL := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
-APP_DLLS  := $(SMOKE_DLL)
+SMOKE_DLL   := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
+OBJECTS_DLL := $(BUILD)/bin/Objects/$(CONFIG)/net11.0/objects.dll
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
@@ -58,6 +59,9 @@ FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(FRAMEWO
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
+
+$(OBJECTS_DLL): $(wildcard apps/Objects/*.cs apps/Objects/*.csproj)
+	dotnet build apps/Objects -c $(CONFIG) --nologo -v q
 
 $(LIMINE)/limine: tools/fetch-limine.sh
 	tools/fetch-limine.sh $(LIMINE)
