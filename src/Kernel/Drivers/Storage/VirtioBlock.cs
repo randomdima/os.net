@@ -8,8 +8,9 @@ using OsNet.Kernel.Memory;
 namespace OsNet.Kernel.Drivers.Storage
 {
     /// <summary>
-    /// virtio-blk (virtio spec 5.2) over the modern PCI transport: one request queue, one request in flight. Data goes
-    /// through a bounce page, so callers' buffers need not be physically contiguous.
+    /// virtio-blk (virtio spec 5.2) over the modern PCI transport: one request queue, one request in flight, the
+    /// requesting thread sleeping until the completion interrupt. Data goes through a bounce page, so callers'
+    /// buffers need not be physically contiguous.
     /// </summary>
     internal sealed unsafe class VirtioBlock : IBlockDevice
     {
@@ -32,7 +33,9 @@ namespace OsNet.Kernel.Drivers.Storage
         {
             var transport = new VirtioPciTransport(pci);
             transport.Negotiate(0);
-            _queue = transport.CreateQueue(0, 16);
+            var completion = new Threading.KernelEvent(autoReset: true);
+            _queue = transport.CreateQueue(0, 16, completion.Set);
+            _queue.Completion = completion;
             SectorCount = *(ulong*)transport.DeviceConfig;          // capacity, in 512-byte sectors
             _requestPhysical = PhysicalMemory.AllocateZeroedFrame();
             _request = (byte*)PhysicalMemory.ToVirtual(_requestPhysical);
@@ -59,6 +62,9 @@ namespace OsNet.Kernel.Drivers.Storage
                 Log.WriteLine(" MiB");
             }
         }
+
+        /// <summary>Whether completions arrive by interrupt (else the requester spins on the used ring).</summary>
+        public bool UsesInterrupts => _queue.HasInterrupt;
 
         public int SectorSize => 512;
         public ulong SectorCount { get; }

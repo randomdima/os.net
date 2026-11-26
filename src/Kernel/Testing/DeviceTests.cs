@@ -12,6 +12,7 @@ namespace OsNet.Kernel.Testing
         {
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
             run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
+            run.Run("virtio.msix_interrupts", &VirtioUsesMsiX);
             run.Run("net.dhcp", &DhcpConfiguresAddress);
             run.Run("net.ping_gateway", &PingsGateway);
             run.Run("net.ping_after_idle", &PingsAfterIdle);
@@ -83,6 +84,21 @@ namespace OsNet.Kernel.Testing
         /// The test disk (make test attaches build/osnet-disk.img, writes discarded): the FAT boot sector's signature
         /// and OEM name, then a write and read-back of the last sector, across a multi-page transfer.
         /// </summary>
+        /// <summary>Both devices route their queues to MSI-X vectors, and a disk read is completed by one.</summary>
+        private static void VirtioUsesMsiX()
+        {
+            if (VirtioBlock.Devices.Count == 0 || Drivers.Network.VirtioNet.Device == null)
+            {
+                Assert.True(false, "virtio-blk and virtio-net present");
+                return;
+            }
+            Assert.True(VirtioBlock.Devices[0].UsesInterrupts, "virtio-blk request queue has an MSI-X vector");
+            Assert.True(Drivers.Network.VirtioNet.Device.ReceiveInterrupts, "virtio-net receive queue has an MSI-X vector");
+            long before = Arch.X64.DeviceInterrupts.Delivered;
+            VirtioBlock.Devices[0].Read(0, new byte[512]);
+            Assert.True(Arch.X64.DeviceInterrupts.Delivered > before, "the read completed through an interrupt");
+        }
+
         private static void VirtioBlockReadsAndWrites()
         {
             Assert.Equal(1, (ulong)VirtioBlock.Devices.Count, "one virtio-blk disk");

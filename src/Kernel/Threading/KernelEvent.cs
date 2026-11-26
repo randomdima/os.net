@@ -27,6 +27,22 @@ namespace OsNet.Kernel.Threading
             guard.Exit();
         }
 
+        /// <summary>Waits up to <paramref name="milliseconds"/>; true if the event was set.</summary>
+        public bool Wait(ulong milliseconds)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            fixed (WaitQueue* waiters = &_waiters)
+            {
+                if (!_signaled)
+                    Scheduler.BlockWithTimeout(waiters, milliseconds);
+            }
+            bool signaled = _signaled;
+            if (signaled && _autoReset)
+                _signaled = false;
+            guard.Exit();
+            return signaled;
+        }
+
         public void Set()
         {
             InterruptGuard guard = InterruptGuard.Enter();

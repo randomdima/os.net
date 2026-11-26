@@ -33,6 +33,9 @@ namespace OsNet.Kernel.Drivers.Virtio
         private readonly byte* _common;
         private readonly byte* _notify;
         private readonly uint _notifyMultiplier;
+        private MsiX _msix;
+        private bool _msixUnavailable;
+        private int _nextMsixEntry;
 
         public VirtioPciTransport(PciDevice pci)
         {
@@ -75,6 +78,8 @@ namespace OsNet.Kernel.Drivers.Virtio
         private const int DeviceStatus = 20;
         private const int QueueSelect = 22;
         private const int QueueSize = 24;
+        private const int QueueMsixVector = 26;
+        private const ushort NoVector = 0xFFFF;
         private const int QueueEnable = 28;
         private const int QueueNotifyOffset = 30;
         private const int QueueDescriptors = 32;
@@ -123,8 +128,12 @@ namespace OsNet.Kernel.Drivers.Virtio
             return accepted;
         }
 
-        /// <summary>Sets up queue <paramref name="index"/> with at most <paramref name="maxSize"/> entries.</summary>
-        public Virtqueue CreateQueue(ushort index, ushort maxSize)
+        /// <summary>
+        /// Sets up queue <paramref name="index"/> with at most <paramref name="maxSize"/> entries. With
+        /// <paramref name="onInterrupt"/>, the device signals used buffers through an MSI-X vector that runs it (in
+        /// interrupt context), if the device and the table allow; <see cref="Virtqueue.HasInterrupt"/> tells.
+        /// </summary>
+        public Virtqueue CreateQueue(ushort index, ushort maxSize, Action onInterrupt = null)
         {
             Write16(QueueSelect, index);
             ushort size = Read16(QueueSize);
@@ -137,8 +146,32 @@ namespace OsNet.Kernel.Drivers.Virtio
             Write64(QueueDescriptors, queue.DescriptorsPhysical);
             Write64(QueueDriverArea, queue.AvailablePhysical);
             Write64(QueueDeviceArea, queue.UsedPhysical);
+            if (onInterrupt != null)
+                queue.HasInterrupt = RouteInterrupt(onInterrupt);
             Write16(QueueEnable, 1);
             return queue;
+        }
+
+        /// <summary>Gives the selected queue its own MSI-X entry and vector; false if that is not possible.</summary>
+        private bool RouteInterrupt(Action onInterrupt)
+        {
+            if (_msix == null && !_msixUnavailable)
+            {
+                _msix = MsiX.TryEnable(_pci);
+                _msixUnavailable = _msix == null;
+            }
+            if (_msix == null || _nextMsixEntry >= _msix.TableSize)
+                return false;
+            byte vector = Arch.X64.DeviceInterrupts.Allocate(onInterrupt);
+            if (vector == 0)
+                return false;
+            ushort entry = (ushort)_nextMsixEntry++;
+            _msix.Route(entry, vector);
+            Write16(QueueMsixVector, entry);
+            if (Read16(QueueMsixVector) == entry)
+                return true;
+            Write16(QueueMsixVector, NoVector);          // the device could not allocate it
+            return false;
         }
 
         /// <summary>Initialisation is complete: the device may start using its queues.</summary>

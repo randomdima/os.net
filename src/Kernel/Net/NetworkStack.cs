@@ -32,6 +32,10 @@ namespace OsNet.Kernel.Net
         /// <summary>Frames sent to our own address, delivered by the next <see cref="Poll"/>.</summary>
         private static readonly Queue<byte[]> s_loopback = new Queue<byte[]>();
 
+        /// <summary>Counts polls that handled frames; waiters sleep until it moves (<see cref="WaitForActivity"/>).</summary>
+        private static int s_activity;
+        private static readonly unsafe WaitQueue* s_activityWaiters = (WaitQueue*)Memory.NativeHeap.AllocateZeroed((ulong)sizeof(WaitQueue));
+
         private static ushort s_nextIdentification = 1;
         private const ushort EchoIdentifier = 0x05E7;
         private static ushort s_echoReplySequence;
@@ -74,11 +78,39 @@ namespace OsNet.Kernel.Net
                 Diagnostics.Log.WriteLine("net: " + Format(Address) + " via DHCP, gateway " + Format(Gateway));
             else
                 Diagnostics.Log.WriteLine("net: no DHCP answer");
+            // The receiver: handles frames as they arrive, answering ARP requests and pings, and drives TCP's timers.
             while (true)
             {
-                Poll();                 // answers ARP requests and pings while nobody else is waiting for frames
-                Scheduler.Sleep(10);
+                Poll();
+                if (VirtioNet.Device.ReceiveInterrupts)
+                    VirtioNet.Device.Received.Wait(10);
+                else
+                    Scheduler.Sleep(10);
             }
+        }
+
+        /// <summary>Changes whenever a poll handles frames: read it before checking a condition, then wait on it.</summary>
+        public static int Activity => System.Threading.Volatile.Read(ref s_activity);
+
+        /// <summary>
+        /// Sleeps until frames have been handled since <paramref name="seen"/> (an earlier <see cref="Activity"/>)
+        /// or <paramref name="milliseconds"/> pass. A waiter that checked its condition after reading
+        /// <see cref="Activity"/> cannot miss the change that satisfies it.
+        /// </summary>
+        public static unsafe void WaitForActivity(int seen, ulong milliseconds)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (s_activity == seen)
+                Scheduler.BlockWithTimeout(s_activityWaiters, milliseconds);
+            guard.Exit();
+        }
+
+        private static unsafe void SignalActivity()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            s_activity++;
+            Scheduler.WakeAll(s_activityWaiters);
+            guard.Exit();
         }
 
         /// <summary>A dotted-quad IPv4 address, or false.</summary>
@@ -162,6 +194,7 @@ namespace OsNet.Kernel.Net
             ulong deadline = Tsc.NanosecondsSinceBoot + timeoutMilliseconds * 1_000_000;
             while (Tsc.NanosecondsSinceBoot < deadline)
             {
+                int seen = Activity;
                 Poll();
                 byte[] reply;
                 lock (s_lock)
@@ -169,7 +202,7 @@ namespace OsNet.Kernel.Net
                 if (reply != null && reply.Length >= 240 && BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(4)) == transaction
                     && DhcpMessageType(reply) == expectedType)
                     return reply;
-                Scheduler.Sleep(10);
+                WaitForActivity(seen, 10);
             }
             return null;
         }
@@ -229,13 +262,14 @@ namespace OsNet.Kernel.Net
             ulong deadline = started + timeoutMilliseconds * 1_000_000;
             while (Tsc.NanosecondsSinceBoot < deadline)
             {
+                int seen = Activity;
                 Poll();
                 lock (s_lock)
                 {
                     if (s_echoReplied && s_echoReplySequence == sequence)
                         return (long)((Tsc.NanosecondsSinceBoot - started) / 1_000_000);
                 }
-                Scheduler.Yield();
+                WaitForActivity(seen, 10);
             }
             return -1;
         }
@@ -260,6 +294,7 @@ namespace OsNet.Kernel.Net
                 byte[] frame = BuildIPv4Frame(VirtioNet.Device.Mac, Address, destination, protocol, payload);
                 lock (s_lock)
                     s_loopback.Enqueue(frame);
+                VirtioNet.Device.Received.Set();            // the receiver delivers it
                 return true;
             }
             uint nextHop = (destination & SubnetMask) == (Address & SubnetMask) ? destination : Gateway;
@@ -368,32 +403,50 @@ namespace OsNet.Kernel.Net
         private static void PollLocked()
         {
             Tcp.Tick();
-            while (true)
+            int handled = 0;
+            try
             {
-                byte[] frame;
-                int length;
-                lock (s_lock)
+                while (true)
                 {
-                    if (s_loopback.TryDequeue(out frame))
-                    {
-                        length = frame.Length;
-                    }
-                    else
-                    {
-                        length = VirtioNet.Device.TryReceive(s_frame);
-                        if (length == 0)
-                            return;
-                        frame = s_frame.AsSpan(0, length).ToArray();
-                    }
+                    if (!HandleNextFrame())
+                        return;
+                    handled++;
                 }
-                if (length < EthernetHeader)
-                    continue;
-                ushort etherType = BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(12));
-                if (etherType == EtherTypeArp && length >= EthernetHeader + 28)
-                    HandleArp(frame.AsSpan(EthernetHeader, 28));
-                else if (etherType == EtherTypeIPv4 && length >= EthernetHeader + IPv4Header)
-                    HandleIPv4(frame.AsSpan(EthernetHeader, length - EthernetHeader));
             }
+            finally
+            {
+                if (handled != 0)
+                    SignalActivity();
+            }
+        }
+
+        /// <summary>Handles one waiting frame (loopback first); false if there was none.</summary>
+        private static bool HandleNextFrame()
+        {
+            byte[] frame;
+            int length;
+            lock (s_lock)
+            {
+                if (s_loopback.TryDequeue(out frame))
+                {
+                    length = frame.Length;
+                }
+                else
+                {
+                    length = VirtioNet.Device.TryReceive(s_frame);
+                    if (length == 0)
+                        return false;
+                    frame = s_frame.AsSpan(0, length).ToArray();
+                }
+            }
+            if (length < EthernetHeader)
+                return true;
+            ushort etherType = BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(12));
+            if (etherType == EtherTypeArp && length >= EthernetHeader + 28)
+                HandleArp(frame.AsSpan(EthernetHeader, 28));
+            else if (etherType == EtherTypeIPv4 && length >= EthernetHeader + IPv4Header)
+                HandleIPv4(frame.AsSpan(EthernetHeader, length - EthernetHeader));
+            return true;
         }
 
         private static void HandleArp(ReadOnlySpan<byte> arp)
@@ -512,6 +565,8 @@ namespace OsNet.Kernel.Net
                 ulong deadline = timeoutMilliseconds < 0 ? ulong.MaxValue : Tsc.NanosecondsSinceBoot + (ulong)timeoutMilliseconds * 1_000_000;
                 while (true)
                 {
+                    int seen = Activity;
+                    Poll();
                     lock (_received)
                     {
                         if (_received.Count != 0)
@@ -525,8 +580,7 @@ namespace OsNet.Kernel.Net
                         (address, port, data) = (0, 0, null);
                         return false;
                     }
-                    Poll();                     // do not wait for the receive thread's next round
-                    Scheduler.Sleep(1);
+                    WaitForActivity(seen, Math.Min(10, (deadline - Tsc.NanosecondsSinceBoot) / 1_000_000 + 1));
                 }
             }
         }

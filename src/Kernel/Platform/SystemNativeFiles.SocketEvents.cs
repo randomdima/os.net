@@ -12,12 +12,15 @@ namespace OsNet.Kernel.Platform
     /// stream, error) and writable once per change that leaves it writable (UDP: once after registering; TCP: connected,
     /// acknowledgments that free buffer space, or an error).
     /// </summary>
-    /// <remarks>Waiting polls every few milliseconds: there is no wake-up from the network stack yet.</remarks>
+    /// <remarks>
+    /// Waiters sleep until the network stack handles frames (<see cref="Net.NetworkStack.WaitForActivity"/>), with
+    /// a short timeout for state that changes without frames (TCP timeouts, a socket closed by another thread).
+    /// </remarks>
     internal static unsafe partial class SystemNativeFiles
     {
         private const int EventRead = 0x01;
         private const int EventWrite = 0x02;
-        private const int WaitPollMilliseconds = 5;
+        private const int WaitPollMilliseconds = 10;
 
         /// <summary>System.Native's 16-byte entry: data, events, padding.</summary>
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
@@ -130,6 +133,7 @@ namespace OsNet.Kernel.Platform
             int capacity = *count;
             while (true)
             {
+                int seen = Net.NetworkStack.Activity;
                 int found = 0;
                 lock (s_lock)
                 {
@@ -169,7 +173,7 @@ namespace OsNet.Kernel.Platform
                     return 0;
                 }
                 Net.NetworkStack.Poll();
-                Scheduler.Sleep(WaitPollMilliseconds);
+                Net.NetworkStack.WaitForActivity(seen, WaitPollMilliseconds);
             }
         }
     }

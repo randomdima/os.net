@@ -40,7 +40,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] TCP servers: passive open with a backlog, `SystemNative_Listen/Accept`, listener readiness for `AcceptAsync`, and local delivery for our own address and 127/8. `apps/Net` serves itself over loopback; `apps/Httpd` is a small HTTP server on port 8080 that the system test queries from the host through a QEMU port forward (`make run` forwards host port 8080, or `$OSNET_HTTP_PORT`: `run httpd`, then `curl localhost:8080/`).
 - [x] DNS (`Net/Dns.cs`): a stub resolver for A records (CNAMEs followed, answers cached for their TTL) against the DHCP-supplied server, behind `SystemNative_GetHostEntryForName`, so `Dns.GetHostEntry` and connecting by name work. The tests use a fixed zone served next to the echo server; the shell has `host NAME`.
 - [x] `HttpClient` (SocketsHttpHandler, HTTP/1.1): `apps/Net` GETs and POSTs against a test web server next to the echo server, by name. This needed `read`/`write` on socket descriptors (System.Net.Sockets uses them for flag-less stream I/O) and Linux's zero-byte-read semantics. The first request JIT-compiles the HTTP stack: about 3.5 s under TCG.
-- [ ] Interrupt-driven receive; TLS (needs a managed or ported crypto provider: System.Security.Cryptography's Unix PAL is OpenSSL).
+- [x] Interrupt-driven receive: virtio-net's receive queue has an MSI-X vector that wakes the receiver thread; socket waits and the event ports sleep until the stack handles frames (`NetworkStack.WaitForActivity`) instead of polling every millisecond.
+- [ ] TLS (needs a managed or ported crypto provider: System.Security.Cryptography's Unix PAL is OpenSSL).
 
 **M6 — SMP: threads run on every CPU.**
 - [x] Application processors start through Limine's MP request. Each gets its own stack, GDT, TSS and IST stacks, the shared IDT, its local APIC and timer, and the BSP's CPU state (SSE, write protection, XSAVE). It then adopts its start stack as its idle thread.
@@ -53,14 +54,14 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Apps see every CPU (`Environment.ProcessorCount`), so the thread pool and `Parallel` use them. `apps/Primes` counts primes sequentially and with `Parallel.For`: on 4 TCG vCPUs the parallel count runs about 2x faster.
 - [ ] TLB shootdown (no kernel range is reused or re-protected yet), finer locks than the one kernel lock, per-CPU run queues.
 
-**M7 — storage: done (polling, no MSI-X yet).**
+**M7 — storage: done.**
 - [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the shell lists the devices.
-- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues polled for completion) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 64 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
+- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues, MSI-X: a request's thread sleeps until the completion interrupt) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 64 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
 - [x] FAT16/FAT32 (`FileSystems/FatVolume*.cs`): BPB, cluster chains, long file names, NT lower-case short names. Writing: files and directories are created (long names with unique `~N` aliases), written, truncated, extended and deleted; clusters are allocated in every FAT copy; directories grow. Changes are written through immediately. `make test` runs on a copy of the data disk and checks it with `fsck.fat` afterwards.
 - [x] VFS (`FileSystems/Vfs.cs`): `/system` and `/apps` are the boot ramdisk (read-only), `/disk` the FAT volume on the first virtio-blk disk. The BCL's file ABI (`SystemNative_Open/Read/Write/PRead/PWrite/LSeek/FTruncate/FStat/Stat/Unlink/MkDir/RmDir/OpenDir/ReadDir`, …) runs over it, so `File`, `FileStream`, `FileInfo` and `Directory` work unchanged in apps, for reading and writing. os.net's errno values are the PAL error codes. The IL shell has `ls` and `cat`.
 - [x] Apps load from disk: the engine looks for `NAME.dll` in the ramdisk, then in `/disk/apps` (copied into memory once). `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
 - [x] Rename: `File.Move` and `Directory.Move` (POSIX rename within FAT, replacing a target file; `EXDEV` across file systems). Stat reports a distinct device and inode per file.
-- [ ] Timestamps set by apps; MSI-X interrupts instead of polling; a block cache.
+- [ ] Timestamps set by apps; a block cache.
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 

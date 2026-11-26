@@ -8,7 +8,7 @@ namespace OsNet.Kernel.Drivers.Network
 {
     /// <summary>
     /// virtio-net (virtio spec 5.1) over the modern PCI transport: receive queue 0 with a ring of posted buffers,
-    /// transmit queue 1 with one frame in flight. Both are polled. Each buffer starts with the 12-byte virtio-net
+    /// whose interrupt sets <see cref="Received"/>; transmit queue 1 with one frame in flight, polled. Each buffer starts with the 12-byte virtio-net
     /// header (VERSION_1 layout), all zero here: no checksum offload, no segmentation.
     /// </summary>
     internal sealed unsafe class VirtioNet
@@ -32,6 +32,12 @@ namespace OsNet.Kernel.Drivers.Network
         /// <summary>The station address.</summary>
         public byte[] Mac { get; } = new byte[6];
 
+        /// <summary>Set when frames arrive (by the receive interrupt), and by anyone queueing work for the receiver.</summary>
+        public Threading.KernelEvent Received { get; } = new Threading.KernelEvent(autoReset: true);
+
+        /// <summary>Whether <see cref="Received"/> is driven by the device's interrupt; if not, receivers must poll.</summary>
+        public bool ReceiveInterrupts => _receive.HasInterrupt;
+
         private VirtioNet(PciDevice pci)
         {
             var transport = new VirtioPciTransport(pci);
@@ -45,7 +51,7 @@ namespace OsNet.Kernel.Drivers.Network
             {
                 Mac = new byte[] { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };      // locally administered
             }
-            _receive = transport.CreateQueue(0, ReceiveBuffers);
+            _receive = transport.CreateQueue(0, ReceiveBuffers, Received.Set);
             _transmit = transport.CreateQueue(1, 16);
 
             ulong frames = (ulong)_receive.Size * BufferBytes / PhysicalMemory.FrameSize;

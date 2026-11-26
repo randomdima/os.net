@@ -99,18 +99,23 @@ namespace OsNet.Kernel.Platform
             return true;
         }
 
-        /// <summary>Waits (polling the network) until <paramref name="done"/> holds or the time is up; false on timeout.</summary>
+        /// <summary>Waits until <paramref name="done"/> holds or the time is up (false); rechecked whenever the network handles frames.</summary>
         private static bool WaitUntil(Func<bool> done, int timeoutMilliseconds)
         {
             ulong deadline = timeoutMilliseconds < 0 ? ulong.MaxValue : Time.Tsc.NanosecondsSinceBoot + (ulong)timeoutMilliseconds * 1_000_000;
-            while (!done())
+            while (true)
             {
-                if (Time.Tsc.NanosecondsSinceBoot >= deadline)
+                int seen = NetworkStack.Activity;
+                if (done())
+                    return true;
+                ulong now = Time.Tsc.NanosecondsSinceBoot;
+                if (now >= deadline)
                     return false;
                 NetworkStack.Poll();
-                Threading.Scheduler.Sleep(1);
+                if (done())
+                    return true;
+                NetworkStack.WaitForActivity(seen, Math.Min(10, (deadline - now) / 1_000_000 + 1));
             }
-            return true;
         }
 
         [RuntimeExport("SystemNative_Socket")]
@@ -283,8 +288,9 @@ namespace OsNet.Kernel.Platform
                 done += accepted;
                 if (done == data.Length || socket.NonBlocking)
                     break;
-                NetworkStack.Poll();                // the send buffer is full: wait for acknowledgments
-                Threading.Scheduler.Sleep(1);
+                int seen = NetworkStack.Activity;      // the send buffer is full: wait for acknowledgments
+                NetworkStack.Poll();
+                NetworkStack.WaitForActivity(seen, 10);
             }
             if (done == 0 && data.Length != 0)
                 return EAGAIN;

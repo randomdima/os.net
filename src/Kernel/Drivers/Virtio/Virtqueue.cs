@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Drivers.Virtio
     /// <summary>
     /// A split virtqueue (virtio spec 2.7): descriptor table, available ring (driver to device), used ring (device to
     /// driver), in physically contiguous memory the device reads by DMA. Requests are descriptor chains; completion
-    /// is detected by polling the used ring.
+    /// is detected through the queue's interrupt when it has one (<see cref="Completion"/>), else by polling.
     /// </summary>
     /// <remarks>
     /// Two ways to use a queue, not mixed on one queue: <see cref="Submit"/> (one request chain in flight, waited for),
@@ -61,6 +61,12 @@ namespace OsNet.Kernel.Drivers.Virtio
         public ulong AvailablePhysical { get; }
         public ulong UsedPhysical { get; }
 
+        /// <summary>Whether the device interrupts when it uses buffers (an MSI-X vector is routed to this queue).</summary>
+        public bool HasInterrupt { get; set; }
+
+        /// <summary>Set by the queue's interrupt handler; <see cref="Submit"/> sleeps on it instead of spinning.</summary>
+        public Threading.KernelEvent Completion { get; set; }
+
         /// <summary>One buffer of a request: physical address, length, and whether the device writes it.</summary>
         public struct Buffer
         {
@@ -92,8 +98,14 @@ namespace OsNet.Kernel.Drivers.Virtio
             Interlocked.MemoryBarrier();                                 // the index is visible before the notify
             Volatile.Write(ref *_notify, _index);
 
+            Threading.KernelEvent completion = HasInterrupt ? Completion : null;
             while (Volatile.Read(ref _used[1]) == _lastUsed)
-                Arch.X64.Cpu.Pause();
+            {
+                if (completion != null)
+                    completion.Wait();
+                else
+                    Arch.X64.Cpu.Pause();
+            }
             uint written = Volatile.Read(ref *(uint*)(_used + 2 + (_lastUsed % _size) * 4 + 2));
             _lastUsed++;
             return written;
