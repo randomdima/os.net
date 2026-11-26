@@ -171,6 +171,18 @@ namespace OsNet.Kernel.Execution
             result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
             result->thisTransform = thisTransform;
             result->contextHandle = ContextFromType(method.OwningType);
+            if (vtableCall && method.HasInstantiation)
+            {
+                // Generic virtual methods have no slot: CORINFO_HELP_GVMLOOKUP_FOR_SLOT resolves them on the object
+                // through this cell (it names the method), then the code calls indirectly.
+                result->kind = CORINFO_CALL_KIND.CORINFO_VIRTUALCALL_LDVIRTFTN;
+                result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
+                result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
+                var cell = (CORINFO_METHOD_STRUCT_**)OsNet.Kernel.Memory.NativeHeap.Allocate((ulong)sizeof(void*));
+                *cell = ObjectToHandle(method);
+                result->codePointerOrStubLookup.constLookup.addr = cell;
+                return;
+            }
             if (loadFunction)
             {
                 if (vtableCall)

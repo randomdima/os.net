@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
+using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Runtime.Jit;
 using MethodTable = OsNet.Kernel.Runtime.MethodTable;
 
@@ -67,24 +68,61 @@ namespace OsNet.Kernel.Execution
             sig->token = (mdToken)token;
         }
 
+        [System.Runtime.RuntimeImport("RhpThrowEx"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void ThrowApp(void* exception);
+
+        [System.Runtime.RuntimeImport("RhResolveDispatch"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void* ResolveDispatch(void* obj, MethodTable* interfaceType, ushort slot);
+
         /// <summary>
-        /// CORINFO_HELP_VIRTUAL_FUNC_PTR, for <c>ldvirtftn</c>: the code the virtual or interface method
-        /// <paramref name="method"/> (a JIT-EE handle embedded in the caller) dispatches to on <paramref name="obj"/>.
+        /// The implementation of an interface generic virtual method on <paramref name="type"/>: implicit or explicit
+        /// (MethodImpl), on the type or a base type, exact or through a variant interface; then its final override.
+        /// </summary>
+        private static MethodDesc ResolveInterfaceGenericVirtual(TypeDesc type, MethodDesc declaration)
+        {
+            MethodDesc slot = type.ResolveInterfaceMethodTarget(declaration) ?? type.ResolveInterfaceMethodTargetWithVariance(declaration);
+            return slot == null ? null : type.FindVirtualFunctionTargetMethodOnObjectType(slot) ?? slot;
+        }
+
+        /// <summary>CORINFO_HELP_GVMLOOKUP_FOR_SLOT: a generic virtual method's target on <paramref name="obj"/>, named by its cell.</summary>
+        public static void* GenericVirtualLookup(void* obj, CORINFO_METHOD_STRUCT_** cell) => VirtualFunctionPointer(obj, null, *cell);
+
+        /// <summary>
+        /// CORINFO_HELP_VIRTUAL_FUNC_PTR, for <c>ldvirtftn</c>: the code a call of <paramref name="method"/> (a JIT-EE
+        /// handle embedded in the caller) reaches on <paramref name="obj"/>. Resolved the way the call itself would
+        /// be: interface methods through the kernel's dispatch resolver, class virtuals through the vtable, generic
+        /// virtual methods through the type system.
         /// </summary>
         public static void* VirtualFunctionPointer(void* obj, MethodTable* declaringType, CORINFO_METHOD_STRUCT_* method)
         {
+            if (obj == null)
+                ThrowApp(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
             MethodDesc target;
             lock (s_lock)
                 target = HandleToObject(method);
+            if (!target.HasInstantiation)
+            {
+                if (target.OwningType.IsInterface)
+                    return ResolveDispatch(obj, RuntimeTypes.Get(target.OwningType), (ushort)RuntimeTypes.InterfaceSlot(target));
+                return *(void**)((byte*)*(MethodTable**)obj + RuntimeTypes.VTableSlotOffset(target));
+            }
+
             TypeDesc objectType = RuntimeTypes.TypeOf(*(MethodTable**)obj);
             MethodDesc declaration = target.GetMethodDefinition();
             MethodDesc implementation = target.OwningType.IsInterface
-                ? objectType.ResolveInterfaceMethodToVirtualMethodOnType(declaration)
+                ? ResolveInterfaceGenericVirtual(objectType, declaration)
                 : objectType.FindVirtualFunctionTargetMethodOnObjectType(declaration);
+            if (implementation != null && !target.OwningType.IsInterface)
+                implementation = objectType.FindVirtualFunctionTargetMethodOnObjectType(implementation);
             if (implementation == null)
+            {
+                Log.Write("jit: no implementation of ");
+                Log.Write(target.ToString());
+                Log.Write(" on ");
+                Log.WriteLine(objectType.ToString());
                 throw new EntryPointNotFoundException(objectType.ToString() + " does not implement " + target.ToString());
-            if (target.HasInstantiation)
-                implementation = implementation.MakeInstantiatedMethod(target.Instantiation);
+            }
+            implementation = implementation.MakeInstantiatedMethod(target.Instantiation);
             return implementation.OwningType.IsValueType
                 ? MethodEntryPoints.UnboxingStub(implementation)
                 : MethodEntryPoints.EntryPoint(implementation);

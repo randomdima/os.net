@@ -413,6 +413,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_THROW => (delegate*<void>)&ThrowEx,
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
                 CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
+                CorInfoHelpFunc.CORINFO_HELP_GVMLOOKUP_FOR_SLOT => (delegate*<void*, CORINFO_METHOD_STRUCT_**, void*>)&GenericVirtualLookup,
                 CorInfoHelpFunc.CORINFO_HELP_VIRTUAL_FUNC_PTR => (delegate*<void*, MethodTable*, CORINFO_METHOD_STRUCT_*, void*>)&VirtualFunctionPointer,
                 CorInfoHelpFunc.CORINFO_HELP_JIT_REVERSE_PINVOKE_ENTER => (delegate*<void>)&ReversePInvoke,
                 CorInfoHelpFunc.CORINFO_HELP_JIT_REVERSE_PINVOKE_EXIT => (delegate*<void>)&ReversePInvokeReturn,

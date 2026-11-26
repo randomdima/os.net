@@ -9,7 +9,8 @@ namespace OsNet.Kernel.Testing
     /// <summary>Fails the run with a thread dump when one test runs longer than <see cref="LimitSeconds"/>.</summary>
     internal static unsafe class TestWatchdog
     {
-        public const ulong LimitSeconds = 60;
+        /// <remarks>Generous: under TCG, JIT-compiling a few hundred CoreLib methods takes tens of seconds.</remarks>
+        public const ulong LimitSeconds = 300;
 
         private static string s_current;
         private static ulong s_startedAt;

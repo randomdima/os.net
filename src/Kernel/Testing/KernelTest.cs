@@ -22,14 +22,18 @@ namespace OsNet.Kernel.Testing
             Log.Write(name);
             Log.WriteLine(" ...");
             TestWatchdog.Enter(name);
+            ulong started = Time.Tsc.NanosecondsSinceBoot;
             test();
+            ulong milliseconds = (Time.Tsc.NanosecondsSinceBoot - started) / 1_000_000;
             TestWatchdog.Leave();
             if (Assert.FailureCount == failuresBefore)
             {
                 Passed++;
                 Log.Write("[test] ");
                 Log.Write(name);
-                Log.WriteLine(" ok");
+                Log.Write(" ok (");
+                Log.WriteDecimal(milliseconds);
+                Log.WriteLine(" ms)");
             }
             else
             {

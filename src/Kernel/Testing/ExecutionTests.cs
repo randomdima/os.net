@@ -50,6 +50,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.shell_scripted", &ShellScripted);
+            run.Run("ee.run_bcl", &RunsBcl);
         }
 
         private static void RamdiskHasSmoke()
@@ -237,6 +238,9 @@ namespace OsNet.Kernel.Testing
                 Console.ConsoleInput.Push(c);
             Assert.Equal(0, (ulong)ExecutionEngine.Run("shell"), "shell.dll exit code after 'exit'");
         }
+
+        /// <summary>The conformance subset: bcl.dll returns its number of failing checks.</summary>
+        private static void RunsBcl() => Assert.Equal(0, (ulong)ExecutionEngine.Run("bcl"), "bcl.dll failures");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

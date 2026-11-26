@@ -17,7 +17,7 @@ TEST_ISO   := $(BUILD)/osnet-test.iso
 RUNTIME_SRC := $(BUILD)/deps/runtime
 CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
 
-QEMU_TIMEOUT ?= 180
+QEMU_TIMEOUT ?= 900
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
 
@@ -71,7 +71,8 @@ THREADS_DLL := $(BUILD)/bin/Threads/$(CONFIG)/net11.0/threads.dll
 TASKS_DLL   := $(BUILD)/bin/Tasks/$(CONFIG)/net11.0/tasks.dll
 SHELL_DLL   := $(BUILD)/bin/Shell/$(CONFIG)/net11.0/shell.dll
 FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL)
+BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
@@ -82,13 +83,13 @@ OSNET_FRAMEWORK   := $(OSNET_CONSOLE_DLL) $(OSNET_RUNTIME_DLL)
 # (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
 NUGET_PACKAGES  ?= $(HOME)/.nuget/packages
 FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64
-# Framework assemblies apps commonly reference: facades into CoreLib, plus a few implementation assemblies.
-FRAMEWORK_LIBS  := System.Runtime System.Threading System.Threading.Thread System.Threading.Tasks \
-                   System.Threading.ThreadPool System.Collections System.Collections.Concurrent System.Linq \
-                   System.Memory System.Runtime.InteropServices System.Runtime.Intrinsics \
-                   System.Text.Encoding.Extensions System.Diagnostics.Debug System.Runtime.Extensions \
-                   Microsoft.Win32.Primitives System.ComponentModel.Primitives
-FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll)
+# Framework assemblies for apps: every small one (facades into CoreLib, about 3 MiB in all), plus larger
+# implementation assemblies apps commonly use. os.net's own replacements (OSNET_FRAMEWORK) override by name.
+FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq System.Runtime.InteropServices \
+                   System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions
+FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
+FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(FRAMEWORK_SMALL) \
+                   $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -110,6 +111,9 @@ $(SHELL_DLL): $(wildcard apps/Shell/*.cs apps/Shell/*.csproj framework/OsNet.Run
 
 $(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
 	dotnet build apps/Fault -c $(CONFIG) --nologo -v q
+
+$(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
+	dotnet build apps/Bcl -c $(CONFIG) --nologo -v q
 
 $(OSNET_RUNTIME_DLL): $(wildcard framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
 	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
@@ -145,14 +149,14 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 $(BUILD)/limine-test.conf: boot/limine.conf
 	sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test|' $< > $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO)
@@ -174,7 +178,7 @@ host-test:
 	dotnet test tests/HostTests --nologo -v q
 
 # The normal image (no kernel command line), driven through the kernel shell over serial.
-$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) boot/limine.conf $(LIMINE)/limine
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile boot/limine.conf $(LIMINE)/limine
 	$(call make-iso,$@,boot/limine.conf,$(ISO_ROOT)-system)
 
 system-test: $(BUILD)/osnet-system.iso

@@ -34,7 +34,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further, and `run shell` starts an IL shell that launches them. All the apps are ordinary IL `.dll`s in the ramdisk.
 
-- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, a curated set of facades and libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside. The module list is generated from the staged files.
+- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, every small framework assembly (facades) plus selected larger libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside. The module list is generated from the staged files.
 - **Type system and compiler pieces.** Upstream ILC sources, compiled unmodified into the kernel as two assemblies, as upstream splits them:
   - `src/TypeSystem`: `Internal.TypeSystem`.
   - `src/Compiler`: NativeAOT field layout, MethodTable encoding, JIT-EE types, and ILC's IL provider (intrinsic IL, delegate and array methods).
@@ -74,13 +74,15 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - App entry points run inside `OsNet.Runtime.AppHost`. An exception the app does not handle is reported, the app exits with 255, and the kernel and the shell carry on.
   - A P/Invoke with no os.net export binds to a stub that throws `EntryPointNotFoundException` only if called.
 - **SIMD.** Hardware-intrinsic classes are recognised as ILC recognises them, including nested `X64` classes. Vectorised CoreLib text and number code runs.
-- **Diagnostics.** In test mode a watchdog dumps every thread's stack after 60 s, naming JIT-compiled frames.
+- **Diagnostics.** In test mode a watchdog dumps every thread's stack after 300 s, naming JIT-compiled frames. Each test logs its duration.
 - **App domain setup.** At domain creation the app CoreLib's AppContext switches are set as a runtimeconfig would set them: resource keys, invariant globalization, no EventSource.
 - **Delegates.**
   - Construction goes through NativeAOT's `Delegate.Initialize*` methods, chosen as ILC's DelegateCreationInfo chooses them. The JIT calls these as alternate constructors.
   - Delegate types carry ILC's synthetic methods (invoke thunks, the `GetThunk` override), so open static, closed instance, virtual (`ldvirtftn`) and multicast delegates all work.
+- **Generic virtual methods.** Calls go through `CORINFO_HELP_GVMLOOKUP_FOR_SLOT` with a cell naming the method. The kernel resolves the override (class, interface, explicit, variant) on the object's type and returns the exact instantiation's entry point.
+- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) checks collections, LINQ, `StringBuilder`, formatting, string APIs, spans, sorting with comparers, `Queue`/`Stack`, parsing and generic constraints.
 - [ ] Not yet:
-  - reflection; runtime-async methods; default interface methods; generic virtual methods; open instance delegates;
+  - reflection; runtime-async methods; default interface methods; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.
