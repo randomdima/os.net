@@ -9,7 +9,7 @@ namespace OsNet.Kernel.Threading
 {
     /// <summary>
     /// Preemptive round-robin scheduler (OS-Plan.md §5.5) over one run queue shared by all CPUs. Every CPU's timer
-    /// tick preempts its running thread when another is ready; idle CPUs pick up work at their next tick.
+    /// tick preempts its running thread when another is ready; a halted CPU is woken by IPI when a thread becomes ready.
     /// </summary>
     /// <remarks>
     /// All state changes happen inside an <see cref="InterruptGuard"/> (interrupts off, kernel lock held), never allocate, and
@@ -57,6 +57,7 @@ namespace OsNet.Kernel.Threading
             SetCurrentThreadPointer(boot);
 
             PerCpu.This->IdleThread = CreateCore(&IdleLoop, null, joinable: false, enqueue: false);
+            Interrupts.SetHandler(WakeVector, &OnWakeInterrupt);
         }
 
         /// <summary>
@@ -312,7 +313,16 @@ namespace OsNet.Kernel.Threading
             thread->WaitingOn = null;
             thread->State = ThreadState.Ready;
             s_ready.Enqueue(thread);
+            if (System.Threading.Volatile.Read(ref s_idleCpus) != 0 && Smp.OnlineCount > 1)
+                LocalApic.SendToOthers(WakeVector);     // a halted CPU takes it now rather than at its next tick
         }
+
+        /// <summary>IPI that wakes halted CPUs when a thread becomes ready.</summary>
+        public const byte WakeVector = 0xF2;
+
+        private static int s_idleCpus;
+
+        private static void OnWakeInterrupt(InterruptFrame* frame) => LocalApic.EndOfInterrupt();
 
         private static void RemoveSleeper(ThreadControlBlock* thread)
         {
@@ -341,12 +351,19 @@ namespace OsNet.Kernel.Threading
             thread->Sleeping = true;
         }
 
+        /// <summary>Runs ready threads when there are any; otherwise halts until an interrupt (a tick or a wake IPI).</summary>
         private static void IdleLoop(void* argument)
         {
             while (true)
             {
                 ReapZombies();
+                InterruptGuard guard = InterruptGuard.Enter();
+                if (!s_ready.IsEmpty)
+                    Schedule();                         // the idle thread is never queued; it resumes here later
+                guard.Exit();
+                System.Threading.Interlocked.Increment(ref s_idleCpus);
                 Cpu.EnableInterruptsAndHalt();
+                System.Threading.Interlocked.Decrement(ref s_idleCpus);
             }
         }
 

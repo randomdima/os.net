@@ -37,7 +37,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] One shared run queue. Every CPU's tick preempts; only the BSP's advances time.
 - [x] Stop-the-world across CPUs. A collection sends a stop IPI; every other CPU parks in the kernel lock's spin loop with its registers spilled and its stack pointer recorded, and the collector scans from there.
 - Tests run with `-smp 4`: busy threads spread over CPUs, and lists stay intact while four threads allocate and collections run.
-- [ ] TLB shootdown, IPI wake-up of idle CPUs (they take work at their next tick today), finer locks than the one kernel lock.
+- [x] Halted CPUs are woken by IPI when a thread becomes ready, and the idle loop runs ready threads before halting.
+- [ ] TLB shootdown (no kernel range is reused or re-protected yet), finer locks than the one kernel lock, per-CPU run queues.
 
 **M7 — storage: done (polling, no MSI-X yet).**
 - [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the shell lists the devices.
