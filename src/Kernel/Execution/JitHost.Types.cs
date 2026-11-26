@@ -18,6 +18,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getBuiltinClass, (delegate*<IntPtr, IntPtr*, CorInfoClassId, CORINFO_CLASS_STRUCT_*>)&GetBuiltinClass);
             Set(JitCallback.isIntrinsicType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsIntrinsicType);
             Set(JitCallback.getTypeForPrimitiveNumericClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetTypeForPrimitiveNumericClass);
+            Set(JitCallback.getTypeDefinition, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetTypeDefinition);
             Set(JitCallback.isValueClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsValueClass);
             Set(JitCallback.getClassNameFromMetadata, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte**, byte*>)&GetClassNameFromMetadata);
             Set(JitCallback.printClassName, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte*, nuint, nuint*, nuint>)&PrintClassName);
@@ -26,6 +27,10 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.classMustBeLoadedBeforeCodeIsRun, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, void>)&ClassMustBeLoadedBeforeCodeIsRun);
             Set(JitCallback.canAccessClass, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, CORINFO_METHOD_STRUCT_*, CORINFO_HELPER_DESC*, CorInfoIsAccessAllowedResult>)&CanAccessClass);
         }
+
+        /// <summary>The open generic definition of a type (<c>typeof(List&lt;int&gt;).GetGenericTypeDefinition()</c> folding).</summary>
+        private static CORINFO_CLASS_STRUCT_* GetTypeDefinition(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
+            => ObjectToHandle(HandleToObject(type).GetTypeDefinition());
 
         private static CorInfoType AsCorInfoType(TypeDesc type, CORINFO_CLASS_STRUCT_** structType)
         {

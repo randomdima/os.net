@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Build-time reflection metadata for the boot image (what ILC's MetadataManager does at compile time): upstream
+    MetadataTransform over every assembly in the ramdisk, run on the host with the same type system sources the
+    kernel uses. The kernel serves the result to the app world's reflection stack (Execution/AppReflection.cs).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>metadata-gen</AssemblyName>
+    <RootNamespace>OsNet.Tools.MetadataGen</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/TypeSystem/OsNet.TypeSystem.csproj" />
+    <ProjectReference Include="../../src/MetadataTransform/OsNet.MetadataTransform.csproj" />
+  </ItemGroup>
+</Project>

@@ -37,6 +37,7 @@
   <!-- NativeAOT MethodTable encoding (flags, base size, GCDesc), shared with ILC's EETypeNode. -->
   <ItemGroup>
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MethodTable.Constants.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MetadataBlob.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/EETypeBuilderHelpers.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/GCDescEncoder.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/ITargetBinaryWriter.cs" />

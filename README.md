@@ -82,10 +82,16 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **Generic virtual methods.** Calls go through `CORINFO_HELP_GVMLOOKUP_FOR_SLOT` with a cell naming the method. The kernel resolves the override (class, interface, explicit, variant) on the object's type and returns the exact instantiation's entry point.
 - **Default interface methods.** Dispatch maps carry ILC's default entries; the implementations sit in a sealed vtable (relative pointers, in the code heap). Reabstracted and diamond cases throw as in NativeAOT.
 - **Multi-dimensional arrays.** Allocation goes through CoreLib's `Array.Ctor`; `Get`/`Set`/`Address` are JIT intrinsics, with ILC's array method IL as the fallback.
+- **Reflection.**
+  - The app world runs NativeAOT's own reflection stack (`System.Private.TypeLoader`, `System.Private.Reflection.Execution`), initialised at domain creation as ILC's startup code does.
+  - Its data comes in ILC's format. `tools/MetadataGen` runs upstream's `MetadataTransform` on the host over every assembly in the image (complete metadata, about 4.4 MiB). The kernel serves the blob, plus a type map and fixups table built from the MethodTables created so far, through the blobs of one run-time type manager.
+  - Working: `GetType()`, `Type.Name`/`Namespace`, `Enum.ToString`/`Parse`, `[Flags]`, `IsDefined`, generic type definitions, member listing.
+  - Not yet: invoking members (`Object_NotInvokable`: ILC's invoke map is not produced).
+- **Interface dispatch cache.** `RhpInterfaceDispatch` probes CoreLib's dispatch cache before resolving, as upstream's stub does, so polymorphic interface calls stay off the slow resolver. `RhpDispatchResolve` does the same for generic virtual methods in kernel code.
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
-- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 40 checks: collections, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri` and `Regex`. Checks of known gaps (reflection) are reported as `gap`.
+- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 40 checks: collections, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri` and `Regex`. Checks of known gaps (reflection invoke) are reported as `gap`.
 - [ ] Not yet:
-  - reflection (`Enum.ToString`, `Type.Name`); runtime-async methods; open instance delegates;
+  - reflection invoke; runtime-async methods; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.
@@ -130,9 +136,10 @@ spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Execution, Diagnostics, Testing
 src/TypeSystem/  upstream ILC type system (ILCompiler.TypeSystem), built from the pinned runtime sources
 src/Compiler/    upstream ILC compiler-side pieces: field layout, MethodTable encoding, JIT-EE types, IL provider
+src/MetadataTransform/  upstream ILC reflection metadata generator and NativeFormat writer
 framework/    os.net's own framework assemblies, substituted by name (System.Console)
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
-tools/        build, run and symbolisation helpers
+tools/        build, run and symbolisation helpers; MetadataGen (host-side reflection metadata for the image)
 ```
 
 ## Pipeline

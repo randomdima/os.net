@@ -30,7 +30,7 @@ namespace OsNet.Kernel.Execution
         private static readonly Dictionary<TypeDesc, MethodDesc[]> s_vtableSlots = new Dictionary<TypeDesc, MethodDesc[]>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
 
-        /// <summary>Shared TypeManagerHandle slot for app types: they have no ILC module (null handle).</summary>
+        /// <summary>Shared TypeManagerHandle slot for app types: the app domain's run-time type manager (<see cref="AppReflection"/>).</summary>
         private static void** s_typeManagerIndirection;
 
         public static MethodTable* Get(TypeDesc type)
@@ -358,8 +358,36 @@ namespace OsNet.Kernel.Execution
         private static void** TypeManagerIndirection()
         {
             if (s_typeManagerIndirection == null)
+            {
                 s_typeManagerIndirection = (void**)NativeHeap.AllocateZeroed((ulong)sizeof(void*));
+                *s_typeManagerIndirection = AppReflection.TypeManager;
+            }
             return s_typeManagerIndirection;
+        }
+
+        /// <summary>Number of MethodTables built so far; grows only.</summary>
+        public static int Count
+        {
+            get
+            {
+                lock (s_lock)
+                    return s_types.Count;
+            }
+        }
+
+        /// <summary>Every type definition (non-generic, or an open generic definition) with a MethodTable so far.</summary>
+        public static List<(MetadataType Type, nint MethodTable)> TypeDefinitions()
+        {
+            var result = new List<(MetadataType, nint)>();
+            lock (s_lock)
+            {
+                foreach (KeyValuePair<TypeDesc, nint> entry in s_methodTables)
+                {
+                    if (entry.Key.IsTypeDefinition && entry.Key is MetadataType definition)
+                        result.Add((definition, entry.Value));
+                }
+            }
+            return result;
         }
 
         /// <summary>Writes GCDescEncoder output into the bytes just before the MethodTable.</summary>

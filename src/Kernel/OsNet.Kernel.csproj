@@ -33,5 +33,6 @@
   <ItemGroup>
     <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
     <ProjectReference Include="../Compiler/OsNet.Compiler.csproj" />
+    <ProjectReference Include="../MetadataTransform/OsNet.MetadataTransform.csproj" />
   </ItemGroup>
 </Project>

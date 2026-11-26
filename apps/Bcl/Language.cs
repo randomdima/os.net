@@ -9,7 +9,7 @@ namespace OsNet.Apps.Bcl
     {
         private static void LanguageChecks()
         {
-            KnownGap("enum ToString and Parse", Enums);            // reflection metadata
+            Check("enum ToString and Parse", Enums);
             Check("struct default Equals/GetHashCode", StructEquality);
             Check("record class equality and ToString", Records);
             Check("tuples and deconstruction", Tuples);
@@ -19,7 +19,9 @@ namespace OsNet.Apps.Bcl
             Check("static abstract interface members", StaticAbstract);
             Check("multi-dimensional arrays", MultiDimensionalArrays);
             Check("checked arithmetic and custom exceptions", Exceptions);
-            KnownGap("object.ToString and GetType().Name", TypeNames);
+            Check("object.ToString and GetType().Name", TypeNames);
+            Check("attributes and type properties", TypeReflection);
+            KnownGap("members via reflection", MemberReflection);
             Check("nullable value types", Nullables);
             Check("closures and local functions", Closures);
         }
@@ -224,6 +226,19 @@ namespace OsNet.Apps.Bcl
         public static bool TypeNames()
             => new object().ToString() == "System.Object" && new Person("a", 1).GetType().Name == "Person"
                && typeof(List<int>).Name == "List`1" && 42.GetType() == typeof(int);
+
+        public static bool TypeReflection()
+            => typeof(Access).IsDefined(typeof(FlagsAttribute), false) && !typeof(Color).IsDefined(typeof(FlagsAttribute), false)
+               && typeof(Person).Namespace == "OsNet.Apps.Bcl" && typeof(Person).IsSealed && typeof(Point).IsValueType
+               && typeof(List<string>).GetGenericTypeDefinition() == typeof(List<>) && typeof(IGreeter).IsInterface;
+
+        public static bool MemberReflection()
+        {
+            Type person = typeof(Person);
+            return person.GetProperties().Length == 2 && person.GetProperty("Name") != null
+                && (string)person.GetProperty("Name").GetValue(new Person("Ada", 36)) == "Ada"
+                && Activator.CreateInstance(typeof(List<int>)) is List<int>;
+        }
 
         public static bool Nullables()
         {

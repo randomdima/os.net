@@ -19,6 +19,7 @@ namespace OsNet.Kernel.Execution
                     s_context = new AppTypeSystemContext();
                     AppClassLibrary.Install();
                     ConfigureAppContext();
+                    InitializeLibraries();
                 }
                 return s_context;
             }
@@ -42,6 +43,32 @@ namespace OsNet.Kernel.Execution
             var call = (delegate*<void*, bool, void>)MethodEntryPoints.Code(setSwitch);
             foreach ((string name, bool value) in s_switches)
                 call(AppObjects.NewString(name), value);
+        }
+
+        /// <summary>Framework libraries whose initializers ILC's startup code runs, after CoreLib's, in this order.</summary>
+        private static readonly string[] s_initializedLibraries = { "System.Private.TypeLoader", "System.Private.Reflection.Execution" };
+
+        /// <summary>
+        /// What NativeAOT's startup does for an app, given that its types come from the kernel: CoreLib's module list
+        /// (StartupCodeHelpers, filled from ILC's module headers there) holds the domain's run-time type manager, and
+        /// the reflection libraries' initializers run. Reflection data is produced only when first read.
+        /// </summary>
+        private static void InitializeLibraries()
+        {
+            MetadataType startup = CoreLib.Type("Internal.Runtime.CompilerHelpers", "StartupCodeHelpers");
+            TypeDesc handleArray = CoreLib.Type("Internal.Runtime", "TypeManagerHandle").MakeArrayType();
+            void* modules = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(handleArray), 1);
+            *(void**)((byte*)modules + 2 * sizeof(void*)) = AppReflection.TypeManager;      // element 0, after MethodTable and length
+            *(void**)Statics.FieldAddress(startup.GetField("s_modules"u8)) = modules;
+            *(int*)Statics.FieldAddress(startup.GetField("s_moduleCount"u8)) = 1;
+
+            foreach (string library in s_initializedLibraries)
+            {
+                MethodDesc initializer = Context.LoadModule(library, throwIfNotFound: true)
+                    .GetType("Internal.Runtime.CompilerHelpers"u8, "LibraryInitializer"u8)
+                    .GetMethod("InitializeLibrary"u8, null);
+                ((delegate*<void>)MethodEntryPoints.Code(initializer))();
+            }
         }
 
         /// <summary>

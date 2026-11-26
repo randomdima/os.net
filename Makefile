@@ -88,8 +88,21 @@ FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.lin
 FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq System.Runtime.InteropServices \
                    System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions
 FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
-FRAMEWORK_DLLS  := $(FRAMEWORK_PACK)/native/System.Private.CoreLib.dll $(FRAMEWORK_SMALL) \
-                   $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll)
+# NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
+FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
+FRAMEWORK_DLLS  := $(foreach lib,$(FRAMEWORK_PRIVATE),$(FRAMEWORK_PACK)/native/$(lib).dll) \
+                   $(sort $(FRAMEWORK_SMALL) $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll))
+
+# Reflection metadata for every assembly in the image, built on the host as ILC builds it into a NativeAOT app
+# (tools/MetadataGen); the kernel serves it to the app world (src/Kernel/Execution/AppReflection.cs).
+METADATA_GEN   := $(BUILD)/bin/MetadataGen/$(CONFIG)/net11.0/metadata-gen.dll
+IMAGE_METADATA := $(BUILD)/osnet.metadata
+
+$(METADATA_GEN): $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
+	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
+
+$(IMAGE_METADATA): $(METADATA_GEN) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(APP_DLLS)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -130,9 +143,9 @@ define make-iso
 	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
 	cp $(APP_DLLS) $(3)/apps/
-	cp $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(3)/system/
+	cp $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
-	for f in $(3)/system/*.dll $(3)/apps/*.dll; do echo "    module_path: boot():/$${f#$(3)/}"; done >> $(3)/boot/limine/limine.conf
+	for f in $(3)/system/*.dll $(3)/system/*.metadata $(3)/apps/*.dll; do echo "    module_path: boot():/$${f#$(3)/}"; done >> $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(3)/EFI/BOOT/
 	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin \
@@ -149,7 +162,7 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
@@ -159,7 +172,7 @@ $(BUILD)/limine-test.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test$(if $(TESTS), tests=$(TESTS))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO)
@@ -181,7 +194,7 @@ host-test:
 	dotnet test tests/HostTests --nologo -v q
 
 # The normal image (no kernel command line), driven through the kernel shell over serial.
-$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile boot/limine.conf $(LIMINE)/limine
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile boot/limine.conf $(LIMINE)/limine
 	$(call make-iso,$@,boot/limine.conf,$(ISO_ROOT)-system)
 
 system-test: $(BUILD)/osnet-system.iso

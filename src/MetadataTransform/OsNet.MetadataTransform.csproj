@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    ILC's reflection metadata generator (upstream ILCompiler.MetadataTransform, MIT): ECMA metadata, through the type
+    system, to NativeAOT's native-format metadata that the app world's reflection stack reads. Compiled unmodified from
+    the pinned dotnet/runtime sources, with upstream's file list and NATIVEFORMAT_PUBLICWRITER.
+  -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.MetadataTransform</AssemblyName>
+    <RootNamespace>ILCompiler.Metadata</RootNamespace>
+    <OutputType>Library</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RuntimeSources Condition="'$(RuntimeSources)' == ''">$(MSBuildThisFileDirectory)../../build/deps/runtime</RuntimeSources>
+    <TransformSources>$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.MetadataTransform</TransformSources>
+    <DefineConstants>$(DefineConstants);NATIVEFORMAT_PUBLICWRITER</DefineConstants>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;CS8632;CA1859;IL2026;IL2070;IL2075;IL3050</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/LowLevelLinq/LowLevelEnumerable.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormat.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatReader.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatReader.Primitives.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatReader.String.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatWriter.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatWriter.Primitives.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatWriterExtensions.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Metadata/NativeFormat/NativeFormatReaderCommonGen.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Metadata/NativeFormat/MdBinaryReader.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Metadata/NativeFormat/MdBinaryReaderGen.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Metadata/NativeFormat/NativeMetadataReader.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Metadata/NativeFormat/NativeFormatReaderGen.cs" />
+    <Compile Include="$(TransformSources)/Internal/Metadata/NativeFormat/Writer/ConstantValues.cs" />
+    <Compile Include="$(TransformSources)/Internal/Metadata/NativeFormat/Writer/MdBinaryWriter.cs" />
+    <Compile Include="$(TransformSources)/Internal/Metadata/NativeFormat/Writer/MdBinaryWriterGen.cs" />
+    <Compile Include="$(TransformSources)/Internal/Metadata/NativeFormat/Writer/NativeFormatWriterGen.cs" />
+    <Compile Include="$(TransformSources)/Internal/Metadata/NativeFormat/Writer/NativeMetadataWriter.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/EntityMap.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/IMetadataPolicy.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/MetadataTransform.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/MetadataTransformResult.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Constant.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.CustomAttribute.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Event.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Field.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Method.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Namespace.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Parameter.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Property.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Scope.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.String.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.Type.cs" />
+    <Compile Include="$(TransformSources)/ILCompiler/Metadata/Transform.TypeForwarders.cs" />
+  </ItemGroup>
+</Project>

@@ -935,18 +935,103 @@ osnet_managed_code_bounds:
     mov [rsi], rax
     ret
 
+/* Probe of the kernel's interface dispatch cache (CoreLib's CachedInterfaceDispatch.s_cache, a
+   GenericCache<(cell, MethodTable), target>), ported from dotnet/runtime nativeaot/Runtime/amd64/DispatchResolve.S
+   (v11.0.0, MIT). In: r10 = the object's MethodTable, \cell = dispatch cell. Hit: rax = target, continues at
+   \hit. Miss: continues at \miss. rcx, rdx, r8, r9 are preserved; r10 and rax are not. Upstream spills to the
+   red zone; the kernel has none (interrupts use the same stack), so this pushes. */
+.macro DISPATCH_CACHE_PROBE cell, hit, miss
+    push rcx
+    push rdx
+    push r8
+    push r9
+    mov r8, [rip + osnet_dispatch_cache]
+    test r8, r8
+    jz .Lmiss\@
+    mov r8, [r8]                        /* the cache's Entry[] */
+    mov rcx, \cell                      /* hash = IntPtr.GetHashCode(RotateLeft(cell, 16) ^ type) */
+    rol rcx, 16
+    xor rcx, r10
+    mov r9, rcx
+    sar r9, 32
+    xor r9d, ecx
+    movsxd r9, r9d
+    mov rax, 0x9E3779B97F4A7C15         /* bucket = (hash * golden ratio) >> hashShift */
+    imul r9, rax
+    movzx ecx, byte ptr [r8 + 0x10]
+    shr r9, cl
+    xor ecx, ecx
+.Lprobe\@:
+    lea eax, [r9 + 1]                   /* entry = table + 0x10 + (index + 1) * 0x20 */
+    movsxd rax, eax
+    shl rax, 5
+    lea rax, [r8 + rax + 0x10]
+    mov edx, dword ptr [rax]            /* version (seqlock): odd while being written */
+    test edx, 1
+    jne .Lnext\@
+    cmp \cell, qword ptr [rax + 8]
+    jne .Lnext\@
+    cmp r10, qword ptr [rax + 0x10]
+    jne .Lnext\@
+    mov r10, qword ptr [rax + 0x18]
+    cmp edx, dword ptr [rax]
+    jne .Lmiss\@
+    mov rax, r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    jmp \hit
+.Lnext\@:
+    test edx, edx                       /* version 0: the rest of the bucket is unclaimed */
+    je .Lmiss\@
+    inc ecx                             /* quadratic reprobe, at most 8 */
+    add r9d, ecx
+    mov eax, dword ptr [r8 + 8]
+    add eax, 0xFFFFFFFE
+    and r9d, eax
+    cmp ecx, 8
+    jl .Lprobe\@
+.Lmiss\@:
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    jmp \miss
+.endm
+
+/* void osnet_set_dispatch_cache(GenericCache* cache) */
+    .global osnet_set_dispatch_cache
+osnet_set_dispatch_cache:
+    mov [rip + osnet_dispatch_cache], rdi
+    ret
+
+/* Generic virtual method lookup in ILC-compiled code (ReadyToRunHelper.GVMLookupForSlot; rdi = this, rsi = cell):
+   returns the target instead of calling it. Same caches and resolver as RhpInterfaceDispatch. */
+    .global RhpDispatchResolve
+RhpDispatchResolve:
+    mov r10, [rdi]
+    cmp [rsi], r10
+    jne 1f
+    mov rax, [rsi + 8]
+    ret
+1:  DISPATCH_CACHE_PROBE rsi, 2f, RhpCidResolve_Worker
+2:  ret
+
 /* Interface call through a dispatch cell (r11 = cell, rdi = this).
-   Fast path: the cell's monomorphic cache (MethodTable at [cell], target at [cell + 8], see
-   Internal.Runtime.DispatchCell). Otherwise the managed resolver RhpCidResolve_Worker(this, cell) finds and
-   caches the target. All argument registers are preserved across it; upstream's lock-free hashtable probe
-   in front of the resolver is a later optimisation. A null `this` faults on the first load. */
+   Fast paths: the cell's monomorphic cache (MethodTable at [cell], target at [cell + 8], see
+   Internal.Runtime.DispatchCell), then the shared dispatch cache. Otherwise the managed resolver
+   RhpCidResolve_Worker(this, cell) finds the target and caches it. All argument registers are preserved.
+   A null `this` faults on the first load. */
     .global RhpInterfaceDispatch
 RhpInterfaceDispatch:
     mov r10, [rdi]
     cmp [r11], r10
     jne 1f
     jmp qword ptr [r11 + 8]
-1:  push rdi
+1:  DISPATCH_CACHE_PROBE r11, 3f, 2f
+3:  jmp rax
+2:  push rdi
     push rsi
     push rdx
     push rcx
@@ -1172,3 +1257,8 @@ osnet_tls_bounds:
     ret
 
     .section .note.GNU-stack, "", @progbits
+
+    .section .bss
+    .balign 8
+osnet_dispatch_cache:
+    .quad 0

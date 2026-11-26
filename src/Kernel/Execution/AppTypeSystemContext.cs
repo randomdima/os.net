@@ -44,6 +44,9 @@ namespace OsNet.Kernel.Execution
             SetSystemModule(LoadModule(SystemModuleName, throwIfNotFound: true));
         }
 
+        /// <summary>The modules loaded so far.</summary>
+        public IEnumerable<EcmaModule> LoadedModules => _modules.Values;
+
         /// <summary>The ramdisk assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
         public EcmaModule LoadModule(string simpleName, bool throwIfNotFound)
         {

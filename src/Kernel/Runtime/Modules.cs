@@ -113,10 +113,34 @@ namespace OsNet.Kernel.Runtime
         private static byte* GetModuleSection(TypeManager** module, int sectionId, int* length) =>
             Section((*module)->Header, sectionId, out *length);
 
+        /// <summary>
+        /// Blobs of a type manager created by <see cref="CreateDynamic"/>, by blob id (ReflectionMapBlob); null if
+        /// there is no such blob.
+        /// </summary>
+        public static delegate*<TypeManager*, uint, uint*, byte*> DynamicBlobs;
+
+        /// <summary>
+        /// A type manager for types built at run time: no ILC module header; its reflection blobs come from
+        /// <see cref="DynamicBlobs"/>.
+        /// </summary>
+        public static TypeManager* CreateDynamic()
+        {
+            var typeManager = (TypeManager*)NativeHeap.AllocateZeroed((ulong)sizeof(TypeManager));
+            typeManager->OsHandle = OsModule;
+            return typeManager;
+        }
+
         /// <remarks>Returns int, not bool: correct for both managed (byte) and marshalled (4-byte BOOL) callers.</remarks>
         [RuntimeExport("RhFindBlob")]
         private static int FindBlob(TypeManager** module, uint blobId, byte** blob, uint* length)
         {
+            if ((*module)->Header == null)
+            {
+                uint dynamicLength = 0;
+                *blob = DynamicBlobs != null ? DynamicBlobs(*module, blobId, &dynamicLength) : null;
+                *length = dynamicLength;
+                return *blob != null ? 1 : 0;
+            }
             *blob = Section((*module)->Header, ReadonlyBlobRegionStart + (int)blobId, out int size);
             *length = (uint)size;
             return *blob != null ? 1 : 0;
@@ -145,6 +169,9 @@ namespace OsNet.Kernel.Runtime
 
         private static byte* Section(ReadyToRunHeader* header, int sectionId, out int length)
         {
+            length = 0;
+            if (header == null)
+                return null;
             var rows = (ModuleInfoRow*)(header + 1);
             for (int i = 0; i < header->SectionCount; i++)
             {

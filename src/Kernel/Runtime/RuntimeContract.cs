@@ -1,4 +1,5 @@
 using System.Runtime;
+using System.Runtime.CompilerServices;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Runtime.Unwinding;
 using OsNet.Kernel.Threading;
@@ -96,9 +97,24 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhRegisterInlinedThreadStaticRoot")]
         private static void RegisterInlinedThreadStaticRoot(void** root, void* typeManager) { }
 
-        /// <remarks>RhpInterfaceDispatch resolves misses in managed code directly; the shared cache is not probed from asm.</remarks>
+        [RuntimeImport("osnet_set_dispatch_cache"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void SetDispatchCache(byte* cache);
+
+        private static bool s_dispatchCacheRegistered;
+
+        /// <remarks>
+        /// The first registration is the kernel CoreLib's cache, which RhpInterfaceDispatch probes and the kernel's
+        /// RhpCidResolve_Worker fills, for app objects too. App CoreLibs register their own caches later; nothing
+        /// uses those.
+        /// </remarks>
         [RuntimeExport("RhpRegisterDispatchCache")]
-        private static void RegisterDispatchCache(byte* cache) { }
+        private static void RegisterDispatchCache(byte* cache)
+        {
+            if (s_dispatchCacheRegistered)
+                return;
+            s_dispatchCacheRegistered = true;
+            SetDispatchCache(cache);
+        }
 
         [RuntimeExport("RhUpdateFrozenSegment")]
         private static void UpdateFrozenSegment(nint segment, void* allocated, void* committed) { }
