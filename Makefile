@@ -72,10 +72,11 @@ TASKS_DLL   := $(BUILD)/bin/Tasks/$(CONFIG)/net11.0/tasks.dll
 SHELL_DLL   := $(BUILD)/bin/Shell/$(CONFIG)/net11.0/shell.dll
 FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
 BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
+PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
 OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
@@ -147,6 +148,9 @@ $(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
 
 $(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
 	dotnet build apps/Bcl -c $(CONFIG) --nologo -v q
+
+$(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
+	dotnet build apps/Primes -c $(CONFIG) --nologo -v q
 
 $(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
 	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q

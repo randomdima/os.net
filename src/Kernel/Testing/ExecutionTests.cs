@@ -52,6 +52,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.shell_scripted", &ShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
             run.Run("ee.run_from_disk", &RunsAppFromDisk);
+            run.Run("ee.run_primes", &RunsPrimes);
         }
 
         private static void RamdiskHasSmoke()
@@ -179,7 +180,7 @@ namespace OsNet.Kernel.Testing
             Assert.True(KernelExports.Find("no_such_export") == null, "unknown names");
         }
 
-        private static void ObjectsRuntime() => Assert.Equal(1, (ulong)CallObjects("Runtime"), "GC.Collect(), Environment.ProcessorCount");
+        private static void ObjectsRuntime() => Assert.Equal((ulong)Arch.X64.Smp.OnlineCount, (ulong)CallObjects("Runtime"), "GC.Collect(), Environment.ProcessorCount");
 
         /// <summary>An unmodified top-level-statements hello world, against os.net's System.Console.</summary>
         private static void RunsHello() => Assert.Equal(0, (ulong)ExecutionEngine.Run("hello"), "hello.dll exit code");
@@ -245,6 +246,9 @@ namespace OsNet.Kernel.Testing
 
         /// <summary>diskhello.dll is only on the FAT data disk (/disk/apps); it returns 7.</summary>
         private static void RunsAppFromDisk() => Assert.Equal(7, (ulong)ExecutionEngine.Run("diskhello"), "diskhello.dll exit code");
+
+        /// <summary>primes.dll counts primes sequentially and with Parallel.For; it returns 0 when both agree.</summary>
+        private static void RunsPrimes() => Assert.Equal(0, (ulong)ExecutionEngine.Run("primes"), "primes.dll exit code");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

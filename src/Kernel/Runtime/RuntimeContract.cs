@@ -29,8 +29,9 @@ namespace OsNet.Kernel.Runtime
             *high = (nint)thread->StackTop;
         }
 
+        /// <summary>Environment.ProcessorCount: every online CPU runs threads.</summary>
         [RuntimeExport("RhGetProcessCpuCount")]
-        private static int ProcessCpuCount() => 1;
+        private static int ProcessCpuCount() => Smp.OnlineCount;
 
         [RuntimeExport("RhCurrentOSThreadId")]
         private static ulong CurrentThreadId() => Scheduler.Current->Id;

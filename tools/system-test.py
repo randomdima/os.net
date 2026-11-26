@@ -39,6 +39,7 @@ STEPS = [
     ("ls /disk", ["docs/", "readme.txt", "52 B"], IL_PROMPT),
     ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."], IL_PROMPT),
     ("cat /disk/missing.txt", ["cat: "], IL_PROMPT),
+    ("run primes", ["on 4 CPUs", "parallel:", "primes exited with 0"], IL_PROMPT),
     ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello exited with 7"], IL_PROMPT),
     ("exit", ["shell exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),

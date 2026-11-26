@@ -38,6 +38,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Stop-the-world across CPUs. A collection sends a stop IPI; every other CPU parks in the kernel lock's spin loop with its registers spilled and its stack pointer recorded, and the collector scans from there.
 - Tests run with `-smp 4`: busy threads spread over CPUs, and lists stay intact while four threads allocate and collections run.
 - [x] Halted CPUs are woken by IPI when a thread becomes ready, and the idle loop runs ready threads before halting.
+- [x] Apps see every CPU (`Environment.ProcessorCount`), so the thread pool and `Parallel` use them. `apps/Primes` counts primes sequentially and with `Parallel.For`: on 4 TCG vCPUs the parallel count runs about 2x faster.
 - [ ] TLB shootdown (no kernel range is reused or re-protected yet), finer locks than the one kernel lock, per-CPU run queues.
 
 **M7 — storage: done (polling, no MSI-X yet).**

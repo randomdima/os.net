@@ -23,7 +23,7 @@ namespace OsNet.Apps.Objects
                 return 7;
             if (Interfaces() != 70)
                 return 8;
-            if (Runtime() != 1)
+            if (Runtime() < 1)
                 return 9;
             if (Exceptions() != 127)
                 return 10;
