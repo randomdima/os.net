@@ -28,16 +28,14 @@ namespace OsNet.Kernel.Arch.X64
         private static HandlerTable s_handlers;
 #pragma warning restore CS0169
 
-        private static int s_nesting;
-
         /// <summary>True while an interrupt or exception handler runs; code that must not run there (allocation) checks it.</summary>
-        public static bool InHandler => s_nesting != 0;
+        public static bool InHandler => PerCpu.This->InterruptNesting != 0;
 
-        /// <summary>Handler nesting depth of the running thread; the scheduler saves and restores it across switches.</summary>
+        /// <summary>Handler nesting depth of the running thread on this CPU; the scheduler saves and restores it across switches.</summary>
         public static int Nesting
         {
-            get => s_nesting;
-            set => s_nesting = value;
+            get => PerCpu.This->InterruptNesting;
+            set => PerCpu.This->InterruptNesting = value;
         }
 
         public static void Initialize()
@@ -102,9 +100,9 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeExport("osnet_interrupt_dispatch")]
         private static void Dispatch(InterruptFrame* frame)
         {
-            s_nesting++;
+            PerCpu.This->InterruptNesting++;
             DispatchCore(frame);
-            s_nesting--;
+            PerCpu.This->InterruptNesting--;
         }
 
         private static void DispatchCore(InterruptFrame* frame)
@@ -124,7 +122,7 @@ namespace OsNet.Kernel.Arch.X64
             if (vector < ExceptionVector.Count && FaultProbe.TryRecover(frame))
                 return;
 
-            if (vector < ExceptionVector.Count && Runtime.HardwareExceptions.TryRaise(frame, s_nesting - 1))
+            if (vector < ExceptionVector.Count && Runtime.HardwareExceptions.TryRaise(frame, PerCpu.This->InterruptNesting - 1))
                 return;
 
             if (vector == SpuriousVector)

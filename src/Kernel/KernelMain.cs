@@ -28,6 +28,7 @@ namespace OsNet.Kernel
         [RuntimeExport("osnet_kmain")]
         private static void Main()
         {
+            PerCpu.InitializeBootstrap();
             Serial16550.Initialize();
             Log.WriteLine("os.net: kernel entered");
 

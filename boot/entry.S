@@ -188,7 +188,23 @@ osnet_call_on_stack:
 
     .global osnet_set_current_thread
 osnet_set_current_thread:
-    mov [rip + osnet_current_thread], rdi
+    mov gs:[8], rdi                     /* PerCpu.CurrentThread */
+    ret
+
+/* void osnet_set_gs_base(PerCpu* block): IA32_GS_BASE (the kernel never uses swapgs: no user mode). */
+    .global osnet_set_gs_base
+osnet_set_gs_base:
+    mov ecx, 0xC0000101
+    mov eax, edi
+    mov rdx, rdi
+    shr rdx, 32
+    wrmsr
+    ret
+
+/* PerCpu* osnet_this_cpu(void) */
+    .global osnet_this_cpu
+osnet_this_cpu:
+    mov rax, gs:[0]
     ret
 
 /* void osnet_switch_context(ulong* saveRsp, ulong loadRsp) — saves the callee-saved registers of the
@@ -460,9 +476,8 @@ osnet_load_gdt:
     mov ds, dx
     mov es, dx
     mov ss, dx
-    xor eax, eax
-    mov fs, ax
-    mov gs, ax
+    /* FS and GS keep their selectors: loading one would reset its base, which the TLS (FS) and per-CPU
+       (GS) MSRs hold. */
     ltr cx
     /* reload CS with a far return */
     pop rax
@@ -704,17 +719,10 @@ RhpFallbackFailFast:
 #define EXKIND_THROW 1
 #define EXKIND_HARDWARE_FAULT 2
 
-/* Current thread's control block (OsNet.Kernel.Threading.ThreadControlBlock); the ExInfo chain head is a
-   field of it. Set by the scheduler; before threading starts it points at the boot thread's block. */
+/* The current thread's control block (OsNet.Kernel.Threading.ThreadControlBlock) is at gs:[8]
+   (OsNet.Kernel.Arch.X64.PerCpu.CurrentThread); the ExInfo chain head is a field of it. */
 #define TCB_ExInfoHead 0x8
 
-    .section .data
-    .balign 8
-    .global osnet_current_thread
-osnet_current_thread:
-    .quad 0
-
-    .section .text
 
 /* Builds a PAL_LIMITED_CONTEXT for the throw site (the caller of the RhpThrow* entry) and an ExInfo below
    it, links the ExInfo into the chain, and leaves: rsi = ExInfo*, rdx = 0, rax = old chain head.
@@ -740,7 +748,7 @@ osnet_current_thread:
     mov byte ptr [rsi + ExInfo_m_passNumber], 1
     mov dword ptr [rsi + ExInfo_m_idxCurClause], 0xFFFFFFFF
     mov byte ptr [rsi + ExInfo_m_kind], \kind
-    mov rcx, [rip + osnet_current_thread]
+    mov rcx, gs:[8]
     mov rax, [rcx + TCB_ExInfoHead]
     mov [rsi + ExInfo_m_pPrevExInfo], rax
     mov [rcx + TCB_ExInfoHead], rsi
@@ -806,7 +814,7 @@ RhpCallCatchFunclet2:
     jz 2f
     cmp rdi, rdx
     jb 1b                           /* below the resume SP: that ExInfo's frame is gone */
-2:  mov rcx, [rip + osnet_current_thread]
+2:  mov rcx, gs:[8]
     mov [rcx + TCB_ExInfoHead], rdi
     mov rsp, rdx
     jmp rax
@@ -924,7 +932,7 @@ RhpThrowHwEx:
     mov byte ptr [rsi + ExInfo_m_passNumber], 1
     mov dword ptr [rsi + ExInfo_m_idxCurClause], 0xFFFFFFFF
     mov byte ptr [rsi + ExInfo_m_kind], EXKIND_HARDWARE_FAULT
-    mov rcx, [rip + osnet_current_thread]
+    mov rcx, gs:[8]
     mov rax, [rcx + TCB_ExInfoHead]
     mov [rsi + ExInfo_m_pPrevExInfo], rax
     mov [rcx + TCB_ExInfoHead], rsi

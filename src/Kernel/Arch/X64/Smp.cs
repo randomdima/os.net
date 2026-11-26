@@ -23,7 +23,9 @@ namespace OsNet.Kernel.Arch.X64
             public ulong Cr3;
             public ulong StackTop;
             public delegate*<ApStart*, void> Entry;
-            public byte* PerCpu;          // GDT, TSS and IST stacks (Gdt.LoadPerCpu)
+            public byte* Descriptors;     // GDT, TSS and IST stacks (Gdt.LoadPerCpu)
+            public PerCpu* Cpu;
+            public int Index;
         }
 
         [System.Runtime.RuntimeImport("osnet_ap_entry"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -54,7 +56,9 @@ namespace OsNet.Kernel.Arch.X64
                 start->Cr3 = Cpu.ReadCr3();
                 start->StackTop = KernelAddressSpace.AllocateStack(ApStackBytes, out _);
                 start->Entry = &ApMain;
-                start->PerCpu = (byte*)NativeHeap.AllocateZeroed((ulong)Gdt.PerCpuBytes);
+                start->Descriptors = (byte*)NativeHeap.AllocateZeroed((ulong)Gdt.PerCpuBytes);
+                start->Cpu = (PerCpu*)NativeHeap.AllocateZeroed((ulong)sizeof(PerCpu));
+                start->Index = (int)i;
                 cpu->ExtraArgument = (ulong)start;
                 Volatile.Write(ref cpu->GotoAddress, (ulong)(delegate*<void>)&ApEntryTrampoline);
             }
@@ -75,7 +79,8 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>An AP's first managed code: no thread, so no allocation and nothing thread-local.</summary>
         private static void ApMain(ApStart* start)
         {
-            Gdt.LoadPerCpu(start->PerCpu);
+            PerCpu.Install(start->Cpu, start->Index);
+            Gdt.LoadPerCpu(start->Descriptors);
             Interrupts.LoadOnThisCpu();
             LocalApic.EnableOnThisCpu();
             Interlocked.Increment(ref s_online);

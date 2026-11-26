@@ -31,8 +31,6 @@ namespace OsNet.Kernel.Threading
         [RuntimeImport("osnet_set_current_thread"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetCurrentThreadPointer(ThreadControlBlock* thread);
 
-        private static ThreadControlBlock* s_current;
-        private static ThreadControlBlock* s_idle;
         private static WaitQueue s_ready;
         /// <summary>Sleeping threads ordered by wake tick.</summary>
         private static ThreadControlBlock* s_sleepers;
@@ -42,9 +40,10 @@ namespace OsNet.Kernel.Threading
         private static ulong s_nextId;
         private static ulong s_switches;
 
-        public static ThreadControlBlock* Current => s_current;
+        /// <summary>The thread running on the calling CPU.</summary>
+        public static ThreadControlBlock* Current => PerCpu.This->CurrentThread;
         public static ulong ContextSwitches => s_switches;
-        public static bool IsRunning => s_idle != null;
+        public static bool IsRunning => PerCpu.This->IdleThread != null;
 
         /// <summary>Adopts the running boot code as the first thread and creates the idle thread.</summary>
         public static void Initialize()
@@ -55,17 +54,16 @@ namespace OsNet.Kernel.Threading
             boot->ThreadPointer = ThreadLocalStorage.Create(out boot->TlsBlock);
             ThreadLocalStorage.Activate(boot->ThreadPointer);
             AddLive(boot);
-            s_current = boot;
             SetCurrentThreadPointer(boot);
 
-            s_idle = CreateCore(&IdleLoop, null, joinable: false, enqueue: false);
+            PerCpu.This->IdleThread = CreateCore(&IdleLoop, null, joinable: false, enqueue: false);
         }
 
         /// <summary>Records the kernel stack the boot thread moved to (it started on the bootloader's).</summary>
         public static void AdoptBootStack(ulong bottom, ulong top)
         {
-            s_current->StackBottom = bottom;
-            s_current->StackTop = top;
+            Current->StackBottom = bottom;
+            Current->StackTop = top;
         }
 
         /// <summary>Creates a ready thread running <paramref name="entry"/>(<paramref name="argument"/>).</summary>
@@ -119,8 +117,8 @@ namespace OsNet.Kernel.Threading
             InterruptGuard guard = InterruptGuard.Enter();
             if (!s_ready.IsEmpty)
             {
-                s_current->State = ThreadState.Ready;
-                s_ready.Enqueue(s_current);
+                Current->State = ThreadState.Ready;
+                s_ready.Enqueue(Current);
                 Schedule();
             }
             guard.Exit();
@@ -130,7 +128,7 @@ namespace OsNet.Kernel.Threading
         public static void Sleep(ulong milliseconds)
         {
             InterruptGuard guard = InterruptGuard.Enter();
-            ThreadControlBlock* self = s_current;
+            ThreadControlBlock* self = Current;
             self->WakeTick = WakeTickAfter(milliseconds);
             self->State = ThreadState.Sleeping;
             InsertSleeper(self);
@@ -160,7 +158,7 @@ namespace OsNet.Kernel.Threading
         public static void Exit()
         {
             InterruptGuard.Enter();
-            ThreadControlBlock* self = s_current;
+            ThreadControlBlock* self = Current;
             self->State = ThreadState.Exited;
             WakeAll(&self->Joiners);
             if (!self->Joinable)
@@ -172,8 +170,8 @@ namespace OsNet.Kernel.Threading
         /// <summary>Puts the current thread on <paramref name="queue"/> and runs another. Requires an InterruptGuard.</summary>
         public static void Block(WaitQueue* queue)
         {
-            s_current->State = ThreadState.Blocked;
-            queue->Enqueue(s_current);
+            Current->State = ThreadState.Blocked;
+            queue->Enqueue(Current);
             Schedule();
         }
 
@@ -183,7 +181,7 @@ namespace OsNet.Kernel.Threading
         /// <returns>True if woken through the queue, false on timeout.</returns>
         public static bool BlockWithTimeout(WaitQueue* queue, ulong milliseconds)
         {
-            ThreadControlBlock* self = s_current;
+            ThreadControlBlock* self = Current;
             self->State = ThreadState.Blocked;
             self->TimedOut = false;
             self->WaitingOn = queue;
@@ -235,10 +233,10 @@ namespace OsNet.Kernel.Threading
 
             if (s_ready.IsEmpty)
                 return;
-            if (s_current != s_idle)
+            if (Current != PerCpu.This->IdleThread)
             {
-                s_current->State = ThreadState.Ready;
-                s_ready.Enqueue(s_current);
+                Current->State = ThreadState.Ready;
+                s_ready.Enqueue(Current);
             }
             Schedule();
         }
@@ -253,21 +251,21 @@ namespace OsNet.Kernel.Threading
         /// <summary>Switches to the next ready thread, or idle. The caller has set the current thread's state and queued it as needed.</summary>
         private static void Schedule()
         {
-            ThreadControlBlock* previous = s_current;
+            PerCpu* cpu = PerCpu.This;
+            ThreadControlBlock* previous = cpu->CurrentThread;
             ThreadControlBlock* next = s_ready.Dequeue();
             if (next == null)
-                next = s_idle;
+                next = cpu->IdleThread;
             if (next == previous)
             {
                 previous->State = ThreadState.Running;
                 return;
             }
 
-            previous->InterruptNesting = Interrupts.Nesting;
+            previous->InterruptNesting = cpu->InterruptNesting;
             next->State = ThreadState.Running;
-            s_current = next;
             SetCurrentThreadPointer(next);
-            Interrupts.Nesting = next->InterruptNesting;
+            cpu->InterruptNesting = next->InterruptNesting;
             ThreadLocalStorage.Activate(next->ThreadPointer);
             s_switches++;
             SwitchContext(&previous->SavedRsp, next->SavedRsp);
