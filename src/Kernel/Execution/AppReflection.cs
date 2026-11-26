@@ -157,6 +157,43 @@ namespace OsNet.Kernel.Execution
 
         private static uint Lookup(Blob table, int row) => row >= 1 && row <= table.Length ? ((uint*)table.Start)[row - 1] : 0;
 
+        /// <summary>Each type definition's metadata handle to its assembly and TypeDef row; built on first use.</summary>
+        private static Dictionary<uint, (string Assembly, int Row)> s_typesByHandle;
+
+        /// <summary>
+        /// The MethodTable of the type definition with metadata handle <paramref name="handle"/>, built now if no code
+        /// has needed it yet; null if the handle names no type. Reflection asks this for types it meets in metadata
+        /// (custom attribute types, <c>Type.GetType</c>), which ILC would have compiled into the image.
+        /// </summary>
+        public static MethodTable* TypeForMetadata(uint handle)
+        {
+            (string Assembly, int Row) location;
+            lock (s_lock)
+            {
+                EnsureLoaded();
+                if (s_typesByHandle == null)
+                {
+                    s_typesByHandle = new Dictionary<uint, (string, int)>();
+                    foreach (KeyValuePair<string, (Blob Types, Blob Methods)> assembly in s_handlesByAssembly)
+                    {
+                        for (int row = 1; row <= assembly.Value.Types.Length; row++)
+                        {
+                            uint typeHandle = Lookup(assembly.Value.Types, row);
+                            if (typeHandle != 0)
+                                s_typesByHandle.TryAdd(typeHandle, (assembly.Key, row));
+                        }
+                    }
+                }
+                if (!s_typesByHandle.TryGetValue(handle, out location))
+                    return null;
+            }
+            EcmaModule module = ExecutionEngine.Context.LoadModule(location.Assembly, throwIfNotFound: false);
+            if (module == null)
+                return null;
+            var type = (MetadataType)module.GetType(MetadataTokens.TypeDefinitionHandle(location.Row));
+            return RuntimeTypes.Get(type);
+        }
+
         /// <summary>Metadata handle of a type definition, or 0.</summary>
         private static uint HandleOf(MetadataType type)
             => type is EcmaType ecmaType ? Lookup(HandleTables((EcmaModule)ecmaType.Module).Types, MetadataTokens.GetRowNumber(ecmaType.Handle)) : 0;

@@ -52,6 +52,9 @@ namespace OsNet.Kernel.Execution
 
         private static MethodDesc s_methodBeingCompiled;
 
+        /// <summary>The method the JIT is compiling now, or null.</summary>
+        public static MethodDesc MethodBeingCompiled => s_methodBeingCompiled;
+
         // What the JIT reports about the method being compiled, registered with the frame iterator afterwards.
         private static readonly List<JitFrames.Region> s_unwindRegions = new List<JitFrames.Region>();
         private static CORINFO_EH_CLAUSE[] s_ehClauses;
@@ -136,7 +139,8 @@ namespace OsNet.Kernel.Execution
         {
             if (s_methodIL.TryGetValue(method, out MethodIL cached))
                 return cached;
-            MethodIL il = NativeBinding.IsNative(method) || method.IsAbstract ? null : s_ilProvider.GetMethodIL(method);
+            MethodIL il = NativeBinding.IsNative(method) || method.IsAbstract ? null
+                : AppTypeLoader.TryGetRedirectedIL(method) ?? s_ilProvider.GetMethodIL(method);
             s_methodIL.Add(method, il);
             return il;
         }

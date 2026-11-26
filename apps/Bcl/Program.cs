@@ -40,6 +40,29 @@ namespace OsNet.Apps.Bcl
             Check("struct Equals: 0.0 and -0.0 fields", () => new Measured { Value = 0.0 }.Equals(new Measured { Value = -0.0 }));
             Check("struct as a Dictionary key", () => new Dictionary<Named, int> { [new Named { Name = "k", Id = 2 }] = 5 }[new Named { Name = new string('k', 1), Id = 2 }] == 5);
             Check("attribute Equals compares fields", () => new ObsoleteAttribute(new string('x', 2)).Equals(new ObsoleteAttribute("xx")));
+            KnownGap("generic method through reflection", () => (int)typeof(Program).GetMethod(nameof(Twice), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                .MakeGenericMethod(typeof(int)).Invoke(null, new object[] { 21 }) == 42);
+            Check("Type.MakeArrayType at run time", () => typeof(Version).MakeArrayType() == typeof(Version[]));
+            Check("Type.MakeGenericType at run time", () => typeof(List<>).MakeGenericType(typeof(Version)) == typeof(List<Version>));
+            Check("Type.MakePointerType at run time", () => typeof(Program).MakePointerType().ToString() == "OsNet.Apps.Bcl.Program*");
+            Check("Type.MakeByRefType at run time", () => typeof(Program).MakeByRefType().IsByRef);
+            Check("instance of a constructed generic type via reflection", () =>
+            {
+                Type listType = typeof(List<>).MakeGenericType(typeof(Version));
+                object list = Activator.CreateInstance(listType);
+                listType.GetMethod("Add").Invoke(list, new object[] { new Version(1, 2) });
+                return (int)listType.GetProperty("Count").GetValue(list) == 1;
+            });
+            Check("constructed type casts to its base", () => Activator.CreateInstance(typeof(Derived<,>).MakeGenericType(typeof(List<string>), typeof(string))) is Base<List<string>>);
+            Check("constructed type equals its typeof", () => typeof(Derived<,>).MakeGenericType(typeof(List<string>), typeof(string)) == typeof(Derived<List<string>, string>));
+            Check("constructed type's base type", () => typeof(Derived<,>).MakeGenericType(typeof(List<string>), typeof(string)).BaseType == typeof(Base<List<string>>));
+            Check("System.Text.Json round trip (reflection)", () =>
+            {
+                string json = System.Text.Json.JsonSerializer.Serialize(new Release { Name = "os.net", Version = 11, Tags = new List<string> { "kernel", "il" } });
+                Release back = System.Text.Json.JsonSerializer.Deserialize<Release>(json);
+                return json == "{\"Name\":\"os.net\",\"Version\":11,\"Tags\":[\"kernel\",\"il\"]}" && back.Name == "os.net" && back.Tags[1] == "il";
+            });
+            Check("open instance delegate", () => typeof(string).GetProperty(nameof(string.Length)).GetMethod.CreateDelegate<Func<string, int>>()("os.net") == 6);
             Check("ImmutableArray.CreateRange over an array", () => System.Collections.Immutable.ImmutableArray.CreateRange((IEnumerable<byte>)s_bytes).Length == 3);
             Check("Queue and Stack", QueueStack);
             Check("int/double parsing", Parsing);
@@ -54,6 +77,8 @@ namespace OsNet.Apps.Bcl
         /// <summary>Runs one check; an exception it throws fails it and is reported by message.</summary>
         private static readonly object s_bytes = new byte[] { 1, 2, 3 };
 
+        private static T Twice<T>(T value) where T : System.Numerics.INumber<T> => value + value;
+
         private struct Named
         {
             public string Name;
@@ -63,6 +88,17 @@ namespace OsNet.Apps.Bcl
         private struct Measured
         {
             public double Value;
+        }
+
+        public class Base<T> { }
+
+        public sealed class Derived<T, TElement> : Base<T> { }
+
+        public sealed class Release
+        {
+            public string Name { get; set; }
+            public int Version { get; set; }
+            public List<string> Tags { get; set; }
         }
 
         private static string Hex(byte[] bytes, int count) => Convert.ToHexStringLower(bytes, 0, count);

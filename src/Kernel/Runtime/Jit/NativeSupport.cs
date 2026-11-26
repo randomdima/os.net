@@ -40,12 +40,19 @@ namespace OsNet.Kernel.Runtime.Jit
                 Log.WriteChar((char)text[i]);
         }
 
+        /// <summary>
+        /// The JIT gave up (bad IL, an implementation limit, an internal assertion). During a compilation this throws
+        /// into <see cref="Execution.JitHost.Compile(Internal.TypeSystem.MethodDesc)"/>, which fails that method only;
+        /// anywhere else it is fatal.
+        /// </summary>
         [RuntimeExport("osnet_native_fatal")]
         private static void Fatal(byte* reason)
         {
             Log.Write("os.net: native code failed: ");
             Log.WriteAscii(reason);
             Log.WriteChar('\n');
+            if (Execution.JitHost.MethodBeingCompiled != null)
+                throw new System.InvalidProgramException("RyuJIT: " + new string((sbyte*)reason));
             Panic.Halt("fatal error in native code");
         }
 

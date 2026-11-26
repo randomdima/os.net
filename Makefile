@@ -106,7 +106,7 @@ FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq 
                    System.Net.Http System.Net.Security System.Threading.Channels System.Net.NetworkInformation \
                    System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic \
                    System.Reflection.Metadata System.Text.Encoding.CodePages System.Linq.Expressions System.Reflection.Emit \
-                   System.Private.Xml System.Private.Xml.Linq
+                   System.Private.Xml System.Private.Xml.Linq System.Text.Json System.Text.Encodings.Web System.IO.Pipelines
 FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
