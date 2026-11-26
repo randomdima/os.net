@@ -34,6 +34,12 @@ namespace OsNet.Apps.Bcl
             Check("MD5/SHA-1/SHA-2 of \"abc\"", HashesOfAbc);
             Check("hashes across blocks, incremental", HashesAcrossBlocks);
             Check("HMAC-SHA256 (RFC 4231) and HMAC-SHA512 with a long key", Hmacs);
+            Check("struct Equals compares reference fields by value", () => new Named { Name = new string('a', 3), Id = 1 }.Equals(new Named { Name = "aaa", Id = 1 })
+                && !new Named { Name = "aaa", Id = 1 }.Equals(new Named { Name = "aab", Id = 1 }));
+            Check("struct GetHashCode agrees with Equals", () => new Named { Name = new string('b', 2), Id = 7 }.GetHashCode() == new Named { Name = "bb", Id = 7 }.GetHashCode());
+            Check("struct Equals: 0.0 and -0.0 fields", () => new Measured { Value = 0.0 }.Equals(new Measured { Value = -0.0 }));
+            Check("struct as a Dictionary key", () => new Dictionary<Named, int> { [new Named { Name = "k", Id = 2 }] = 5 }[new Named { Name = new string('k', 1), Id = 2 }] == 5);
+            Check("attribute Equals compares fields", () => new ObsoleteAttribute(new string('x', 2)).Equals(new ObsoleteAttribute("xx")));
             Check("ImmutableArray.CreateRange over an array", () => System.Collections.Immutable.ImmutableArray.CreateRange((IEnumerable<byte>)s_bytes).Length == 3);
             Check("Queue and Stack", QueueStack);
             Check("int/double parsing", Parsing);
@@ -47,6 +53,17 @@ namespace OsNet.Apps.Bcl
 
         /// <summary>Runs one check; an exception it throws fails it and is reported by message.</summary>
         private static readonly object s_bytes = new byte[] { 1, 2, 3 };
+
+        private struct Named
+        {
+            public string Name;
+            public int Id;
+        }
+
+        private struct Measured
+        {
+            public double Value;
+        }
 
         private static string Hex(byte[] bytes, int count) => Convert.ToHexStringLower(bytes, 0, count);
 

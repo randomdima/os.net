@@ -167,15 +167,28 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <remarks>
-        /// As ILC (CompilerTypeSystemContext.GetAllMethodsForDelegate): delegate types also have the synthetic
-        /// methods NativeAOT's Delegate relies on, such as the <c>GetThunk</c> override that multicast and static
-        /// delegates use.
+        /// As ILC (CompilerTypeSystemContext.GetAllMethods): delegate types also have the synthetic methods
+        /// NativeAOT's Delegate relies on, such as the <c>GetThunk</c> override that multicast and static delegates
+        /// use; value types and attributes get a <c>__GetFieldHelper</c> override when their fields cannot be
+        /// compared bitwise, which <c>ValueType.Equals</c>/<c>GetHashCode</c> and <c>Attribute.Equals</c> use.
         /// </remarks>
-        protected internal override IEnumerable<MethodDesc> GetAllMethods(TypeDesc type)
-            => type.IsDelegate ? WithDelegateMethods(type, type.GetMethods(), virtualOnly: false) : type.GetMethods();
+        protected internal override IEnumerable<MethodDesc> GetAllMethods(TypeDesc type) => GetAllMethods(type, virtualOnly: false);
 
-        protected internal override IEnumerable<MethodDesc> GetAllVirtualMethods(TypeDesc type)
-            => type.IsDelegate ? WithDelegateMethods(type, type.GetVirtualMethods(), virtualOnly: true) : type.GetVirtualMethods();
+        protected internal override IEnumerable<MethodDesc> GetAllVirtualMethods(TypeDesc type) => GetAllMethods(type, virtualOnly: true);
+
+        private MetadataType _attributeType;
+
+        private IEnumerable<MethodDesc> GetAllMethods(TypeDesc type, bool virtualOnly)
+        {
+            if (type.IsDelegate)
+                return WithDelegateMethods(type, virtualOnly ? type.GetVirtualMethods() : type.GetMethods(), virtualOnly);
+            if (type.IsValueType)
+                return GetAllMethodsForValueType(type, virtualOnly);
+            _attributeType ??= SystemModule.GetType("System"u8, "Attribute"u8, throwIfNotFound: false) as MetadataType;
+            if (_attributeType != null && type.CanCastTo(_attributeType) && type != _attributeType)
+                return GetAllMethodsForAttribute(type, virtualOnly);
+            return virtualOnly ? type.GetVirtualMethods() : type.GetMethods();
+        }
 
         private IEnumerable<MethodDesc> WithDelegateMethods(TypeDesc type, IEnumerable<MethodDesc> metadataMethods, bool virtualOnly)
         {

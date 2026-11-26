@@ -76,6 +76,9 @@
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.GeneratedAssembly.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.GeneratedAssembly.Sorting.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.DynamicInvoke.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/GetFieldHelperMethodOverride.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/GetFieldHelperMethodOverride.Sorting.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerTypeSystemContext.GetFieldMethodOverrides.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DynamicInvokeMethodThunk.cs" />
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DynamicInvokeMethodThunk.Sorting.cs" />
   </ItemGroup>

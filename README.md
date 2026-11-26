@@ -87,6 +87,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - x86-64-v2 instruction sets.
 - **Lazy compilation.** Each method has a precode, a stable entry point. The precode jumps through a cell that the first call patches to the compiled code. Code goes to a double-mapped code heap (W^X) within rel32 reach of the kernel image.
 - **Tiered compilation.** Methods are first compiled at tier 0 (quick JIT, unoptimized); the JIT still optimizes methods with loops at once, since there is no on-stack replacement. A tier-0 method's cell points at a call-counting stub; after 30 calls a background thread recompiles it optimized and repoints the cell. Cold Roslyn compiles in 54 s instead of 75 s under TCG. `notiering` on the kernel command line compiles everything optimized.
+- **Value-type and attribute equality.** As ILC does, structs whose fields cannot be compared bitwise (references, floating point) and attributes with fields get a synthetic `__GetFieldHelper` override, so the default `Equals`/`GetHashCode` compare field by field: strings by value, `0.0` equal to `-0.0`, structs usable as dictionary keys.
 - **App types.**
   - MethodTables are built at run time in NativeAOT's dynamic-type format: vtable, interface list, dispatch map, GCDesc and generic composition. The kernel's allocator, GC, casting and interface resolver handle app objects unchanged.
   - Generic code is never shared: every exact instantiation is compiled, so there are no dictionaries or runtime lookups.
@@ -135,7 +136,6 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 60 checks: collections, arrays through their collection interfaces, hashes and HMAC, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 512 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
 - [ ] Not yet:
   - on-stack replacement; generic methods through reflection; open instance delegates;
-  - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.
 
