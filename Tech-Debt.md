@@ -100,7 +100,6 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 | B7 | `Makefile:149-202` | 16 copy-paste `dotnet build` rules run one after another. Rules ignore `Directory.Build.props`, and `wildcard *.cs` misses subdirectories. | One traversal project, or a `foreach` generator. | M | Any |
 | B8 | `Makefile:233,244,276` | Three 50 MB ISOs; the system-test ISO equals the run ISO. `make` builds both run and test ISOs. | Reuse `$(ISO)` for system tests; build only what the target needs. | M | Any |
 | B9 | `Makefile:126,146,233` | The Makefile itself is a prerequisite of the disk, metadata and ISOs, so a comment edit regenerates 15 MB of metadata. | A stamp of the variables that matter. | S | Any |
-| B10 | `Makefile:146` | Metadata is generated for the whole ASP.NET shared framework (134 files) on every build. | Keep while P1 is active; after P2, generate only for what the image and disk carry. | S | P2 |
 | B13 | `tools/system-test.py:96-109` | Duplicates `qemu.sh`'s command line (machine, memory, SMP, network, KVM detection, OVMF). | A headless mode in `qemu.sh` that the test spawns. | M | Any |
 | B14 | `tools/symbolize.sh:16` | One `llvm-symbolizer` process per frame. | Batch, as `profile-report.py` does. | S | Any |
 | B15 | `tools/jit-layout/`, `spikes/s1-clrjit/build.sh` | Dead: superseded by upstream `CorInfoTypes.cs` and `tools/build-native-jit.sh`, and already drifted. | Delete. Archive `spikes/s1-clrjit/README.md` under `docs/` with an "archived" note and fix its five links. | S | Any |

@@ -84,8 +84,9 @@ SDK_VERSION := $(shell dotnet --version)
 ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Roslyn/bincore/
 CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
 CSI_DLL     := $(BUILD)/bin/Csi/$(CONFIG)/net11.0/csi.dll
-# ASP.NET Core: the shared framework from the SDK installation, a Kestrel app and a Generic Host app; on the data disk
-# too, except what the system host needs to start (HOST_FRAMEWORK): the disk is mounted by the host.
+# ASP.NET Core: a Kestrel app and a Generic Host app on the data disk, with what they reference of the shared framework
+# from the SDK installation (DISK_ASPNET_LIST), except what the system host needs to start (HOST_FRAMEWORK, in the
+# ramdisk): the disk is mounted by the host.
 ASPNET_DIR  := $(dir $(realpath $(shell command -v dotnet)))shared/Microsoft.AspNetCore.App/11.0.0/
 # What the system host needs from the shared framework: the closure of Microsoft.Extensions.Hosting beyond the core
 # framework, which has only the abstractions. It goes in the ramdisk.
@@ -100,7 +101,7 @@ HOST_ASPNET_LIBS := Microsoft.Extensions.Configuration Microsoft.Extensions.Conf
 HOST_FRAMEWORK := $(addprefix $(ASPNET_DIR),$(addsuffix .dll,$(HOST_ASPNET_LIBS)))
 WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
-DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(filter-out $(HOST_FRAMEWORK),$(wildcard $(ASPNET_DIR)*.dll))
+DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
 
@@ -146,17 +147,21 @@ $(FRAMEWORK_LIST): $(KERNEL_OBJ) Makefile
 	     for lib in $(FRAMEWORK_LIBS); do echo $(FRAMEWORK_PACK)/lib/net11.0/$$lib.dll; done; } | LC_ALL=C sort -u; } > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
+# What the disk's ASP.NET Core apps reference of the shared framework, directly or not, beyond the ramdisk's; rewritten
+# only when it changes. Static references only: an assembly an app loads by name alone would need adding.
+DISK_ASPNET_LIST := $(BUILD)/disk-aspnet.list
+
 # Data disk (virtio-blk): a FAT32 file system with files the storage tests read.
 DISK_IMG := $(BUILD)/osnet-disk.img
 DISK_FILES := $(wildcard disk/*)
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) Makefile
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
 	mmd -i $@ ::/docs ::/apps
-	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) ::/apps/
+	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST)) ::/apps/
 	mcopy -i $@ $(DISK_FILES) ::/
 	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
 	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
@@ -170,8 +175,12 @@ IMAGE_METADATA := $(BUILD)/osnet.metadata
 $(METADATA_GEN): $(RUNTIME_SRC)/.complete $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
 	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS)
+$(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) Makefile
+	@dotnet $(METADATA_GEN) --closure-in=$(ASPNET_DIR) $(DISK_ASPNET_DLLS) | grep -vxF $(addprefix -e ,$(HOST_FRAMEWORK)) > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q

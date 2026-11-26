@@ -18,6 +18,8 @@ namespace OsNet.Tools.MetadataGen
     /// assemblies (references they need that are not in the image resolve from DIR, without metadata), as ILC's
     /// MetadataManager.ComputeMetadata produces it, plus the map from each assembly's type definitions to their
     /// metadata handles that the kernel needs to build the type map for MethodTables it creates at run time.
+    /// <c>metadata-gen --closure-in=DIR ASSEMBLY...</c> instead lists the assemblies in DIR that the given ones
+    /// reference, directly or through each other: what of a shared framework a set of apps needs.
     /// </summary>
     /// <remarks>
     /// Output (little endian): "OSNETRM3"; uint32 module count; per module: uint16 name length, UTF-8 simple name,
@@ -31,6 +33,7 @@ namespace OsNet.Tools.MetadataGen
         {
             string output = null;
             string references = null;
+            string closureDirectory = null;
             var inputs = new List<string>();
             foreach (string arg in args)
             {
@@ -38,12 +41,20 @@ namespace OsNet.Tools.MetadataGen
                     output = arg.Substring("--out=".Length);
                 else if (arg.StartsWith("--references=", StringComparison.Ordinal))
                     references = arg.Substring("--references=".Length);
+                else if (arg.StartsWith("--closure-in=", StringComparison.Ordinal))
+                    closureDirectory = arg.Substring("--closure-in=".Length);
                 else
                     inputs.Add(arg);
             }
+            if (closureDirectory != null && inputs.Count != 0)
+            {
+                foreach (string path in Closure(inputs, closureDirectory))
+                    Console.WriteLine(path);
+                return 0;
+            }
             if (output == null || inputs.Count == 0)
             {
-                Console.Error.WriteLine("usage: metadata-gen --out=FILE ASSEMBLY...");
+                Console.Error.WriteLine("usage: metadata-gen --out=FILE [--references=DIR] ASSEMBLY... | --closure-in=DIR ASSEMBLY...");
                 return 2;
             }
 
@@ -91,6 +102,25 @@ namespace OsNet.Tools.MetadataGen
             file.Write(metadata.GetBuffer(), 0, (int)metadata.Length);
             Console.WriteLine($"metadata-gen: {modules.Count} assemblies, {metadata.Length / 1024} KiB of metadata");
             return 0;
+        }
+
+        /// <summary>The assemblies in <paramref name="directory"/> that <paramref name="roots"/> reference, transitively, sorted.</summary>
+        private static SortedSet<string> Closure(IEnumerable<string> roots, string directory)
+        {
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            var pending = new Stack<string>(roots);
+            while (pending.Count != 0)
+            {
+                using var image = new PEReader(File.OpenRead(pending.Pop()));
+                MetadataReader reader = image.GetMetadataReader();
+                foreach (AssemblyReferenceHandle handle in reader.AssemblyReferences)
+                {
+                    string path = Path.Combine(directory, reader.GetString(reader.GetAssemblyReference(handle).Name) + ".dll");
+                    if (File.Exists(path) && found.Add(path))
+                        pending.Push(path);
+                }
+            }
+            return found;
         }
 
         /// <summary>Everything, as ILC's complete-metadata mode: every type, member, parameter and attribute.</summary>
