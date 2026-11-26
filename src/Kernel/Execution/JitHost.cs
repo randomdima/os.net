@@ -103,11 +103,13 @@ namespace OsNet.Kernel.Execution
             }
         }
 
+        /// <summary>The IL of <paramref name="method"/>; for an exact generic instantiation, the definition's IL instantiated over it.</summary>
         private static MethodIL GetMethodIL(MethodDesc method)
         {
-            if (method is EcmaMethod ecma)
-                return ecma.IsPInvoke || ecma.IsInternalCall || ecma.IsAbstract ? null : EcmaMethodIL.Create(ecma);
-            return null;
+            if (method.GetTypicalMethodDefinition() is not EcmaMethod ecma || ecma.IsPInvoke || ecma.IsInternalCall || ecma.IsAbstract)
+                return null;
+            MethodIL il = EcmaMethodIL.Create(ecma);
+            return method == ecma ? il : new InstantiatedMethodIL(method, il);
         }
 
         private static void EnsureCallbacks()

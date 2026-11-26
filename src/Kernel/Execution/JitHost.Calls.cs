@@ -48,6 +48,18 @@ namespace OsNet.Kernel.Execution
             token->cbMethodSpec = 0;
         }
 
+        /// <summary>
+        /// A DynamicInterfaceDispatchCell (Internal.Runtime.DispatchCell): { cached MethodTable, cached target,
+        /// interface MethodTable, slot }. One per call site; never freed.
+        /// </summary>
+        private static void* NewInterfaceDispatchCell(MethodDesc interfaceMethod)
+        {
+            var cell = (nint*)OsNet.Kernel.Memory.NativeHeap.AllocateZeroed((ulong)(4 * sizeof(nint)));
+            cell[2] = (nint)RuntimeTypes.Get(interfaceMethod.OwningType);
+            cell[3] = RuntimeTypes.InterfaceSlot(interfaceMethod);
+            return cell;
+        }
+
         private static void GetFunctionEntryPoint(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_CONST_LOOKUP* result, CORINFO_ACCESS_FLAGS flags)
         {
             result->accessType = InfoAccessType.IAT_PVALUE;
@@ -67,8 +79,6 @@ namespace OsNet.Kernel.Execution
             bool virtualCall = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_CALLVIRT) != 0;
             bool sealedTarget = method.IsFinal || method.OwningType is MetadataType { IsSealed: true };
             bool vtableCall = virtualCall && method.IsVirtual && !sealedTarget;
-            if (vtableCall && method.OwningType.IsInterface)
-                throw new NotSupportedException("interface calls are not supported yet: " + method.ToString());
             if ((flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_LDFTN) != 0)
                 throw new NotSupportedException("ldftn is not supported yet: " + method.ToString());
 
@@ -80,6 +90,16 @@ namespace OsNet.Kernel.Execution
             result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
             result->thisTransform = CORINFO_THIS_TRANSFORM.CORINFO_NO_THIS_TRANSFORM;
             result->contextHandle = ContextFromType(method.OwningType);
+            if (vtableCall && method.OwningType.IsInterface)
+            {
+                // RhpInterfaceDispatch (CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT) with the cell in r11; the
+                // kernel's resolver reads a dynamic cell's interface and slot and caches the target in it.
+                result->kind = CORINFO_CALL_KIND.CORINFO_VIRTUALCALL_STUB;
+                result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
+                result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_PVALUE;
+                result->codePointerOrStubLookup.constLookup.addr = NewInterfaceDispatchCell(method);
+                return;
+            }
             if (vtableCall)
             {
                 // The JIT loads the target from the object's MethodTable (getMethodVTableOffset).

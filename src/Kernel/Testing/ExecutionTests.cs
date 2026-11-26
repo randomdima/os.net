@@ -28,6 +28,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_strings", &ObjectsStrings);
             run.Run("ee.objects_linked_list", &ObjectsLinkedList);
             run.Run("ee.objects_statics", &ObjectsStatics);
+            run.Run("ee.objects_interfaces", &ObjectsInterfaces);
             run.Run("ee.run_objects", &RunsObjects);
         }
 
@@ -144,6 +145,9 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(81, (ulong)CallObjects("Statics"), "statics and class constructors");
             Assert.Equal(81, (ulong)CallObjects("Statics"), "class constructors run once; static state persists");
         }
+
+        private static void ObjectsInterfaces()
+            => Assert.Equal(70, (ulong)CallObjects("Interfaces"), "12 + 12 + 25 + 14 (boxed struct) + 2 + 5 (generic interface)");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

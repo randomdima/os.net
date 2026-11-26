@@ -19,8 +19,28 @@ namespace OsNet.Apps.Objects
                 return 6;
             if (Statics() != 81)
                 return 7;
+            if (Interfaces() != 70)
+                return 8;
             return 0;
         }
+
+        /// <summary>Interface calls: on classes, through an inherited implementation, on a boxed struct, and on a generic interface.</summary>
+        public static int Interfaces()
+        {
+            IArea rectangle = new Rectangle(3, 4);
+            IArea circle = new Circle(2);
+            IArea square = new SquareArea(5);
+            IArea tile = new Tile(7);
+            ICounter counter = new Rectangle(1, 1);
+            counter.Increment();
+            counter.Increment();
+            IValue<int> value = new Holder(5);
+            return Area(rectangle) + Area(circle) + Area(square) + Area(tile) + counter.Count + value.Get();
+        }
+
+        /// <remarks>Not inlined, so the call stays an interface call rather than being devirtualized.</remarks>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int Area(IArea shape) => shape.Area();
 
         private static int s_counter;
         private static readonly int[] s_primes = { 2, 3, 5, 7, 11 };
@@ -99,6 +119,77 @@ namespace OsNet.Apps.Objects
         }
 
         public static int Get() => s_value;
+    }
+
+    public interface IArea
+    {
+        int Area();
+    }
+
+    public interface ICounter
+    {
+        int Count { get; }
+
+        void Increment();
+    }
+
+    public interface IValue<T>
+    {
+        T Get();
+    }
+
+    public class Rectangle : IArea, ICounter
+    {
+        private readonly int _width;
+        private readonly int _height;
+
+        public Rectangle(int width, int height)
+        {
+            _width = width;
+            _height = height;
+        }
+
+        public int Count { get; private set; }
+
+        public int Area() => _width * _height;
+
+        public void Increment() => Count++;
+    }
+
+    public sealed class SquareArea : Rectangle
+    {
+        public SquareArea(int side)
+            : base(side, side)
+        {
+        }
+    }
+
+    public sealed class Circle : IArea
+    {
+        private readonly int _radius;
+
+        public Circle(int radius) => _radius = radius;
+
+        /// <remarks>Integer arithmetic, pi taken as 3.</remarks>
+        public int Area() => 3 * _radius * _radius;
+    }
+
+    public struct Tile : IArea
+    {
+        private readonly int _size;
+
+        public Tile(int size) => _size = size;
+
+        public int Area() => _size * 2;
+    }
+
+    public sealed class Holder : IValue<int>
+    {
+        private readonly int _value;
+
+        public Holder(int value) => _value = value;
+
+        public int Get() => _value;
     }
 
     public sealed class Point

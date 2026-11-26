@@ -29,10 +29,14 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.reportFatalError, (delegate*<IntPtr, IntPtr*, CorJitResult, void>)&ReportFatalError);
         }
 
-        /// <remarks>No flags: full optimization, baseline x64 instruction set (SSE2) until the kernel passes x86-64-v2 flags.</remarks>
+        /// <remarks>
+        /// Full optimization; interface calls through the dispatch helper, as NativeAOT does; baseline x64
+        /// instruction set (SSE2) until the kernel passes x86-64-v2 flags.
+        /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
             *flags = default;
+            flags->Set(CorJitFlag.CORJIT_FLAG_USE_DISPATCH_HELPERS);
             return (uint)sizeof(CORJIT_FLAGS);
         }
 

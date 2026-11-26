@@ -14,12 +14,12 @@ namespace OsNet.Kernel.Execution
     /// The kernel's runtime (allocator, GC, casting, dispatch) then handles app objects like its own.
     /// </summary>
     /// <remarks>
-    /// <para>Layout: [GCDesc] header(24) vtable[] interfaces[] typeManager writableData [finalizer]
+    /// <para>Layout: [GCDesc] header(24) vtable[] interfaces[] typeManager writableData [dispatchMap] [finalizer]
     /// [genericDefinition genericComposition] dynamicTemplate dynamicFlags
     /// (<c>MethodTable.GetFieldOffset</c> in nativeaot/Common/src/Internal/Runtime/MethodTable.cs).</para>
     /// <para>MethodTables are immortal. A type is registered before its references are filled in, so cycles
     /// (String implements IEquatable&lt;String&gt;) resolve to the table under construction.</para>
-    /// <para>Not yet: interface dispatch maps, sealed vtables, generic dictionaries.</para>
+    /// <para>Not yet: default interface methods, sealed vtables, generic dictionaries.</para>
     /// </remarks>
     internal static unsafe class RuntimeTypes
     {
@@ -105,12 +105,14 @@ namespace OsNet.Kernel.Execution
             bool hasInstances = !type.IsInterface && (type.IsDefType || type.IsArray);
             int gcDescBytes = hasInstances ? GCDescEncoder.GetGCDescSize(type) : 0;
             MethodDesc[] slots = type.IsDefType || type.IsArray ? VirtualSlots(type.GetClosestDefType()) : Array.Empty<MethodDesc>();
+            int emittedSlots = type.IsInterface ? (HasGenericDictionarySlot(type) ? 1 : 0) : slots.Length;
             DefType[] interfaces = type.IsDefType || type.IsArray ? type.RuntimeInterfaces : Array.Empty<DefType>();
             bool generic = type.HasInstantiation;
             bool finalizable = type.HasFinalizer;
+            bool hasDispatchMap = !type.IsInterface && interfaces.Length != 0;
 
-            int optionalSlots = 2 + (finalizable ? 1 : 0) + (generic ? 2 : 0) + 2;
-            int bytes = gcDescBytes + HeaderBytes + (slots.Length + interfaces.Length + optionalSlots) * sizeof(void*);
+            int optionalSlots = 2 + (hasDispatchMap ? 1 : 0) + (finalizable ? 1 : 0) + (generic ? 2 : 0) + 2;
+            int bytes = gcDescBytes + HeaderBytes + (emittedSlots + interfaces.Length + optionalSlots) * sizeof(void*);
             byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
             byte* mt = block + gcDescBytes;
             s_methodTables.Add(type, (nint)mt);
@@ -123,6 +125,8 @@ namespace OsNet.Kernel.Execution
             }
 
             uint flags = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
+            if (hasDispatchMap)
+                flags |= (uint)EETypeFlags.HasDispatchMap;
             if (type.IsArray)
                 flags |= (ushort)((ArrayType)type).ElementType.GetElementSize().AsInt;
             else if (type.IsString)
@@ -134,19 +138,21 @@ namespace OsNet.Kernel.Execution
             *(uint*)(mt + 4) = (uint)EETypeBuilderHelpers.ComputeBaseSize(type);
             TypeDesc related = type.IsParameterizedType ? ((ParameterizedType)type).ParameterType : type.BaseType;
             *(MethodTable**)(mt + 8) = related == null ? null : GetLocked(related);
-            *(ushort*)(mt + 16) = checked((ushort)slots.Length);
+            *(ushort*)(mt + 16) = checked((ushort)emittedSlots);
             *(ushort*)(mt + 18) = checked((ushort)interfaces.Length);
             *(int*)(mt + 20) = type.GetHashCode();
 
             void** cursor = (void**)(mt + HeaderBytes);
             DefType implementation = type.IsDefType || type.IsArray ? type.GetClosestDefType() : null;
-            for (int i = 0; i < slots.Length; i++)
+            for (int i = 0; i < emittedSlots; i++)
                 *cursor++ = slots[i] == null || type.IsInterface ? null : SlotTarget(implementation, slots[i]);
             for (int i = 0; i < interfaces.Length; i++)
                 *cursor++ = GetLocked(interfaces[i]);
 
             *cursor++ = TypeManagerIndirection();
             *cursor++ = NativeHeap.AllocateZeroed(16);                   // writable data
+            if (hasDispatchMap)
+                *cursor++ = BuildDispatchMap(implementation, interfaces, slots);
             if (finalizable)
                 *cursor++ = MethodEntryPoints.EntryPoint(type.GetFinalizer());
             if (generic)
@@ -188,6 +194,52 @@ namespace OsNet.Kernel.Execution
             return (MethodTable*)mt;
         }
 
+        /// <summary>Index of <paramref name="interfaceMethod"/> among its interface's slots: the slot a dispatch cell names.</summary>
+        public static int InterfaceSlot(MethodDesc interfaceMethod)
+        {
+            lock (s_lock)
+            {
+                int slot = Array.IndexOf(VirtualSlots((DefType)interfaceMethod.OwningType), interfaceMethod);
+                if (slot < 0)
+                    throw new InvalidOperationException("no interface slot for " + interfaceMethod.ToString());
+                return slot;
+            }
+        }
+
+        /// <summary>
+        /// The map from (interface index, interface slot) to vtable slot that interface dispatch searches, as ILC's
+        /// InterfaceDispatchMapNode emits it: { standard, default, static, static default counts } then
+        /// { ushort interfaceIndex, interfaceSlot, implSlot } entries. Default interface methods are not mapped yet.
+        /// </summary>
+        private static void* BuildDispatchMap(DefType type, DefType[] interfaces, MethodDesc[] vtable)
+        {
+            var entries = new List<ushort>();
+            for (int interfaceIndex = 0; interfaceIndex < interfaces.Length; interfaceIndex++)
+            {
+                MethodDesc[] interfaceSlots = VirtualSlots(interfaces[interfaceIndex]);
+                for (int interfaceSlot = 0; interfaceSlot < interfaceSlots.Length; interfaceSlot++)
+                {
+                    MethodDesc declaration = interfaceSlots[interfaceSlot];
+                    if (declaration == null || declaration.Signature.IsStatic)
+                        continue;
+                    MethodDesc implementation = type.ResolveInterfaceMethodToVirtualMethodOnType(declaration);
+                    if (implementation == null || !implementation.IsVirtual)
+                        continue;
+                    int implSlot = Array.IndexOf(vtable, MetadataVirtualMethodAlgorithm.FindSlotDefiningMethodForVirtualMethod(implementation));
+                    if (implSlot < 0)
+                        continue;
+                    entries.Add((ushort)interfaceIndex);
+                    entries.Add((ushort)interfaceSlot);
+                    entries.Add((ushort)implSlot);
+                }
+            }
+            var map = (ushort*)NativeHeap.AllocateZeroed((ulong)((4 + Math.Max(entries.Count, 3)) * sizeof(ushort)));
+            map[0] = (ushort)(entries.Count / 3);
+            for (int i = 0; i < entries.Count; i++)
+                map[4 + i] = entries[i];
+            return map;
+        }
+
         /// <summary>One argument: the argument's MethodTable itself; more: a pointer to a list of them.</summary>
         private static void* GenericComposition(Instantiation instantiation)
         {
@@ -212,7 +264,8 @@ namespace OsNet.Kernel.Execution
         /// <summary>
         /// The vtable of <paramref name="type"/> as ILC lays it out (EETypeNode.OutputVirtualSlots, VTableSliceNode):
         /// the base type's slots, then a generic dictionary slot if the type has one (null entry), then the slots
-        /// the type itself introduces. Generic virtual methods and Object.Finalize get no slot.
+        /// the type itself introduces. Generic virtual methods and Object.Finalize get no slot. For an interface
+        /// this numbers its methods for dispatch; its MethodTable holds only the dictionary slot.
         /// </summary>
         private static MethodDesc[] VirtualSlots(DefType type)
         {
@@ -223,16 +276,13 @@ namespace OsNet.Kernel.Execution
                 slots.AddRange(VirtualSlots(type.BaseType));
             if (HasGenericDictionarySlot(type))
                 slots.Add(null);
-            if (!type.IsInterface)
+            foreach (MethodDesc method in type.EnumAllVirtualSlots())
             {
-                foreach (MethodDesc method in type.EnumAllVirtualSlots())
-                {
-                    if (method.HasInstantiation || method.OwningType != type)
-                        continue;
-                    if (type.IsObject && method.Name.StringEquals("Finalize"))
-                        continue;
-                    slots.Add(method);
-                }
+                if (method.HasInstantiation || method.OwningType != type)
+                    continue;
+                if (type.IsObject && method.Name.StringEquals("Finalize"))
+                    continue;
+                slots.Add(method);
             }
             MethodDesc[] result = slots.ToArray();
             s_vtableSlots.Add(type, result);

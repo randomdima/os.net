@@ -53,11 +53,27 @@ namespace OsNet.Kernel.Execution
             FillLocalsSignature(il.GetLocals(), &info->locals);
         }
 
+        /// <remarks>Exact generic instantiations only: shared canonical code would need a hidden instantiation argument.</remarks>
         private static void FillSignature(MethodDesc method, CORINFO_SIG_INFO* sig)
         {
-            if (method.HasInstantiation || method.OwningType.HasInstantiation)
-                throw new NotSupportedException("generic methods are not supported yet: " + method.ToString());
+            if (method.IsSharedByGenericInstantiations)
+                throw new NotSupportedException("shared generic code is not supported yet: " + method.ToString());
             FillSignature(method.Signature, sig);
+            Instantiation typeInstantiation = method.OwningType.Instantiation;
+            sig->sigInst.classInstCount = (uint)typeInstantiation.Length;
+            if (typeInstantiation.Length != 0)
+                sig->sigInst.classInst = JitInstantiation(typeInstantiation);
+            sig->sigInst.methInstCount = (uint)method.Instantiation.Length;
+            if (method.Instantiation.Length != 0)
+                sig->sigInst.methInst = JitInstantiation(method.Instantiation);
+        }
+
+        private static CORINFO_CLASS_STRUCT_** JitInstantiation(Instantiation instantiation)
+        {
+            var handles = new IntPtr[instantiation.Length];
+            for (int i = 0; i < handles.Length; i++)
+                handles[i] = (IntPtr)ObjectToHandle(instantiation[i]);
+            return (CORINFO_CLASS_STRUCT_**)Pin(handles);
         }
 
         private static void FillSignature(MethodSignature signature, CORINFO_SIG_INFO* sig)
@@ -153,8 +169,7 @@ namespace OsNet.Kernel.Execution
         private static CorInfoInline CanInline(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* caller, CORINFO_METHOD_STRUCT_* callee)
         {
             MethodDesc method = HandleToObject(callee);
-            bool generic = method.HasInstantiation || method.OwningType.HasInstantiation;
-            return !generic && GetMethodIL(method) != null ? CorInfoInline.INLINE_PASS : CorInfoInline.INLINE_NEVER;
+            return !method.IsSharedByGenericInstantiations && GetMethodIL(method) != null ? CorInfoInline.INLINE_PASS : CorInfoInline.INLINE_NEVER;
         }
 
         private static void BeginInlining(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* inliner, CORINFO_METHOD_STRUCT_* inlinee) { }

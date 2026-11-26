@@ -31,6 +31,8 @@ namespace OsNet.Kernel.Execution
         private static extern void Rethrow();
         [RuntimeImport("RhpStackProbe"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void StackProbe();
+        [RuntimeImport("RhpInterfaceDispatch"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void InterfaceDispatch();
         [RuntimeImport("memset"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void NativeMemset();
 
@@ -334,6 +336,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_CHECKED_ASSIGN_REF => (delegate*<void>)&CheckedAssignRef,
                 CorInfoHelpFunc.CORINFO_HELP_THROW => (delegate*<void>)&ThrowEx,
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
+                CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
                 CorInfoHelpFunc.CORINFO_HELP_STACK_PROBE => (delegate*<void>)&StackProbe,
                 CorInfoHelpFunc.CORINFO_HELP_NATIVE_MEMSET => (delegate*<void>)&NativeMemset,
                 CorInfoHelpFunc.CORINFO_HELP_GET_NONGCSTATIC_BASE => (delegate*<MethodTable*, byte*>)&Statics.NonGCStaticBase,
