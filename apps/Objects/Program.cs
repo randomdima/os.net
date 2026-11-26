@@ -23,6 +23,8 @@ namespace OsNet.Apps.Objects
                 return 8;
             if (Runtime() != 1)
                 return 9;
+            if (Exceptions() != 127)
+                return 10;
             return 0;
         }
 
@@ -50,6 +52,82 @@ namespace OsNet.Apps.Objects
             System.GC.Collect();
             return System.Environment.ProcessorCount;
         }
+
+        /// <summary>Each handled case adds its own bit: typed catches, finally, and faults raised by the hardware.</summary>
+        public static int Exceptions()
+        {
+            int result = 0;
+            try
+            {
+                Throw(1);
+            }
+            catch (System.InvalidOperationException e)
+            {
+                result += e.Message == "boom" ? 1 : 100;
+            }
+
+            try
+            {
+                Throw(2);
+            }
+            catch (System.ArgumentException)
+            {
+                result += 2;
+            }
+            finally
+            {
+                result += 4;
+            }
+
+            try
+            {
+                result += Divide(1, 0);
+            }
+            catch (System.DivideByZeroException)
+            {
+                result += 8;
+            }
+
+            try
+            {
+                result += HashOf(null);
+            }
+            catch (System.NullReferenceException)
+            {
+                result += 16;
+            }
+
+            try
+            {
+                try
+                {
+                    Throw(1);
+                }
+                finally
+                {
+                    result += 32;
+                }
+            }
+            catch (System.Exception)
+            {
+                result += 64;
+            }
+            return result;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void Throw(int kind)
+        {
+            if (kind == 1)
+                throw new System.InvalidOperationException("boom");
+            throw new System.ArgumentException("bad");
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int Divide(int dividend, int divisor) => dividend / divisor;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int HashOf(object value) => value.GetHashCode();
 
         private static int s_counter;
         private static readonly int[] s_primes = { 2, 3, 5, 7, 11 };

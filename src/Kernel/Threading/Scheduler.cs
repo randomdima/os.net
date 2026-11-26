@@ -19,7 +19,8 @@ namespace OsNet.Kernel.Threading
     /// </remarks>
     internal static unsafe class Scheduler
     {
-        public const ulong DefaultStackBytes = 64 * 1024;
+        /// <remarks>Large enough for RyuJIT, which any thread entering not-yet-compiled app code runs on.</remarks>
+        public const ulong DefaultStackBytes = 256 * 1024;
 
         [RuntimeImport("osnet_switch_context"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SwitchContext(ulong* saveRsp, ulong loadRsp);

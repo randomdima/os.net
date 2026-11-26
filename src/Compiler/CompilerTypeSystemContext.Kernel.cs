@@ -15,6 +15,15 @@ namespace ILCompiler
         {
         }
 
+        // Runtime-async method variants (upstream CompilerTypeSystemContext.Async.cs) are not supported by the
+        // kernel's execution engine yet.
+        public MethodDesc GetAsyncVariantMethod(MethodDesc method) => throw NotSupported(method);
+        public MethodDesc GetTargetOfAsyncVariantMethod(MethodDesc method) => throw NotSupported(method);
+        public MethodDesc GetTargetOfReturnDroppingThunk(MethodDesc method) => throw NotSupported(method);
+
+        private static System.NotSupportedException NotSupported(MethodDesc method)
+            => new System.NotSupportedException("runtime-async methods are not supported yet: " + method.ToString());
+
         /// <summary>The type whose vtable an array uses: <c>Array&lt;T&gt;</c> when the array implements generic interfaces.</summary>
         internal DefType GetClosestDefType(TypeDesc type)
         {

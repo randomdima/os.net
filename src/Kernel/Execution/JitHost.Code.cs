@@ -1,8 +1,10 @@
 using System;
 using Internal.JitInterface;
+using Internal.TypeSystem;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Runtime.Jit;
+using OsNet.Kernel.Runtime.Unwinding;
 
 namespace OsNet.Kernel.Execution
 {
@@ -18,6 +20,8 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.allocMem, (delegate*<IntPtr, IntPtr*, AllocMemArgs*, void>)&AllocMem);
             Set(JitCallback.reserveUnwindInfo, (delegate*<IntPtr, IntPtr*, byte, byte, uint, void>)&ReserveUnwindInfo);
             Set(JitCallback.allocUnwindInfo, (delegate*<IntPtr, IntPtr*, byte*, byte*, uint, uint, uint, byte*, CorJitFuncKind, void>)&AllocUnwindInfo);
+            Set(JitCallback.setEHcount, (delegate*<IntPtr, IntPtr*, uint, void>)&SetEHCount);
+            Set(JitCallback.setEHinfo, (delegate*<IntPtr, IntPtr*, uint, CORINFO_EH_CLAUSE*, void>)&SetEHInfo);
             Set(JitCallback.allocGCInfo, (delegate*<IntPtr, IntPtr*, nuint, void*>)&AllocGCInfo);
             Set(JitCallback.allocateArray, (delegate*<IntPtr, IntPtr*, nuint, void*>)&AllocateArray);
             Set(JitCallback.freeArray, (delegate*<IntPtr, IntPtr*, void*, void>)&FreeArray);
@@ -25,18 +29,27 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.setVars, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, uint, void*, void>)&SetVars);
             Set(JitCallback.recordCallSite, (delegate*<IntPtr, IntPtr*, uint, CORINFO_SIG_INFO*, CORINFO_METHOD_STRUCT_*, void>)&RecordCallSite);
             Set(JitCallback.recordRelocation, (delegate*<IntPtr, IntPtr*, void*, void*, void*, CorInfoReloc, int, void>)&RecordRelocation);
+            Set(JitCallback.getAddrOfCaptureThreadGlobal, (delegate*<IntPtr, IntPtr*, void**, int*>)&GetAddrOfCaptureThreadGlobal);
             Set(JitCallback.getRelocTypeHint, (delegate*<IntPtr, IntPtr*, void*, CorInfoReloc>)&GetRelocTypeHint);
             Set(JitCallback.reportFatalError, (delegate*<IntPtr, IntPtr*, CorJitResult, void>)&ReportFatalError);
         }
 
         /// <remarks>
-        /// Full optimization; interface calls through the dispatch helper, as NativeAOT does; baseline x64
-        /// instruction set (SSE2) until the kernel passes x86-64-v2 flags.
+        /// Full optimization; interface calls through the dispatch helper, as NativeAOT does; the kernel's ISA
+        /// floor, x86-64-v2 (X86Base, 128-bit vectors and Vector&lt;T&gt;): no AVX until context switches save
+        /// AVX state (OS-Plan.md §5.3).
         /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
             *flags = default;
             flags->Set(CorJitFlag.CORJIT_FLAG_USE_DISPATCH_HELPERS);
+            InstructionSetFlags instructionSets = default;
+            instructionSets.AddInstructionSet(InstructionSet.X64_X86Base);
+            instructionSets.AddInstructionSet(InstructionSet.X64_Vector128);
+            instructionSets.AddInstructionSet(InstructionSet.X64_VectorT128);
+            instructionSets.Set64BitInstructionSetVariants(TargetArchitecture.X64);
+            instructionSets.ExpandInstructionSetByImplication(TargetArchitecture.X64);
+            flags->InstructionSetFlags = instructionSets;
             return (uint)sizeof(CORJIT_FLAGS);
         }
 
@@ -45,6 +58,9 @@ namespace OsNet.Kernel.Execution
         private static void GetEEInfo(IntPtr self, IntPtr* exception, CORINFO_EE_INFO* info)
         {
             *info = default;
+            // NativeAOT Delegate: the target object, then the function pointer (upstream CorInfoImpl.getEEInfo).
+            info->offsetOfDelegateInstance = 2 * (uint)sizeof(void*);
+            info->offsetOfDelegateFirstTarget = 3 * (uint)sizeof(void*);
             info->sizeOfReversePInvokeFrame = 16;
             info->osPageSize = (nuint)PhysicalMemory.FrameSize;
             info->maxUncheckedOffsetForNullObject = (nuint)PhysicalMemory.FrameSize - 1;   // inside the unmapped null page
@@ -67,7 +83,25 @@ namespace OsNet.Kernel.Execution
 
         private static void ReserveUnwindInfo(IntPtr self, IntPtr* exception, byte isFunclet, byte isColdCode, uint unwindSize) { }
 
-        private static void AllocUnwindInfo(IntPtr self, IntPtr* exception, byte* hotCode, byte* coldCode, uint startOffset, uint endOffset, uint unwindSize, byte* unwindBlock, CorJitFuncKind kind) { }
+        /// <summary>One function or funclet: its range in the method's code and its CFI unwind codes (copied: the JIT frees its buffer).</summary>
+        private static void AllocUnwindInfo(IntPtr self, IntPtr* exception, byte* hotCode, byte* coldCode, uint startOffset, uint endOffset, uint unwindSize, byte* unwindBlock, CorJitFuncKind kind)
+        {
+            var cfi = (JitCfiCode*)NativeHeap.Allocate(unwindSize == 0 ? 1 : unwindSize);
+            Buffer.MemoryCopy(unwindBlock, cfi, unwindSize, unwindSize);
+            s_unwindRegions.Add(new JitFrames.Region
+            {
+                StartOffset = startOffset,
+                EndOffset = endOffset,
+                Kind = kind,
+                Cfi = cfi,
+                CfiCount = (int)(unwindSize / (uint)sizeof(JitCfiCode)),
+            });
+        }
+
+        private static void SetEHCount(IntPtr self, IntPtr* exception, uint count) => s_ehClauses = new CORINFO_EH_CLAUSE[count];
+
+        /// <summary>A clause with native offsets from the start of the method (funclets included).</summary>
+        private static void SetEHInfo(IntPtr self, IntPtr* exception, uint index, CORINFO_EH_CLAUSE* clause) => s_ehClauses[index] = *clause;
 
         private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size) => NativeHeap.Allocate(size);
 
@@ -99,6 +133,16 @@ namespace OsNet.Kernel.Execution
                     Panic.Halt("unsupported JIT relocation type");
                     break;
             }
+        }
+
+        [System.Runtime.RuntimeImport("RhpTrapThreads"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void TrapThreads();
+
+        /// <summary>The flag inlined GC polls test: the kernel's RhpTrapThreads, which is never set.</summary>
+        private static int* GetAddrOfCaptureThreadGlobal(IntPtr self, IntPtr* exception, void** indirection)
+        {
+            *indirection = null;
+            return (int*)(delegate*<void>)&TrapThreads;
         }
 
         /// <remarks>Code heap, kernel image and heaps are more than 2 GiB apart: absolute addresses, no RIP-relative hint.</remarks>

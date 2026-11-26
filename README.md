@@ -32,22 +32,37 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
-**M4 — execution engine: in progress.** The shell's `run smoke` and `run objects` commands run `apps/Smoke` and `apps/Objects` from the ramdisk. Both are ordinary IL `.dll`s.
-- [x] Ramdisk: Limine modules carry the app world's framework as IL (NativeAOT's `System.Private.CoreLib`, `System.Runtime`) and the apps.
-- [x] Type system: upstream ILC's `Internal.TypeSystem`, compiled unmodified into the kernel (`src/TypeSystem`), with ILC's NativeAOT field-layout rules. It loads ramdisk assemblies in place and follows type forwarders.
-- [x] JIT-EE host in C# (`src/Kernel/Execution`). It covers methods, signatures, tokens, inlining and direct calls. Code goes to a double-mapped code heap (W^X).
-- [x] Lazy compilation: each method has an entry cell that starts at a precode stub. The first call compiles the method and patches the cell.
-- [x] Objects:
-  - MethodTables for app types are built at run time in NativeAOT's dynamic-type format: vtable, interface list, GCDesc and generic composition.
-  - Allocation, write barriers and string literals work.
-  - Virtual calls go through the vtable. Value types get unboxing stubs.
-  - JIT-compiled code sits within rel32 reach of the kernel image.
-- [x] Statics and class constructors: non-GC statics in unmanaged memory, GC statics in pinned holder objects, RVA data in place, lazy and precise `.cctor` semantics through static-base helpers.
-- [x] Interface dispatch: dispatch maps in app MethodTables, dynamic dispatch cells, and the kernel's `RhpInterfaceDispatch` and resolver (`CORJIT_FLAG_USE_DISPATCH_HELPERS`). Exact generic instantiations compile.
-- [ ] Generics: shared canonical code and dictionaries; default interface methods.
-- [x] Binding without IL: `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export. P/Invokes bind to kernel exports by entry point (OS-Plan.md §4.6 A). The table is generated at build time (`tools/gen-export-table.sh`). App code already runs CoreLib (`GC.Collect`, `Environment.ProcessorCount`).
-- [ ] Exceptions, which need unwind and EH info for JIT-compiled code.
-- [ ] Unmodified `hello.dll` prints through `System.Console`.
+**M4 — execution engine: hello.dll runs.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke` and `run objects` exercise the engine further. All three apps are ordinary IL `.dll`s in the ramdisk.
+
+- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, `System.Runtime`, and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside.
+- **Type system and compiler pieces.** Upstream ILC sources, compiled unmodified into the kernel as two assemblies, as upstream splits them:
+  - `src/TypeSystem`: `Internal.TypeSystem`.
+  - `src/Compiler`: NativeAOT field layout, MethodTable encoding, JIT-EE types, and ILC's IL provider (intrinsic IL, delegate and array methods).
+- **JIT-EE host in C#** (`src/Kernel/Execution`):
+  - methods, signatures, tokens, inlining;
+  - direct, virtual, interface and constrained calls;
+  - fields, statics and thread statics;
+  - casting, boxing and allocation helpers;
+  - string literals, raw-handle intrinsics;
+  - x86-64-v2 instruction sets.
+- **Lazy compilation.** Each method has a precode, a stable entry point. The precode jumps through a cell that the first call patches to the compiled code. Code goes to a double-mapped code heap (W^X) within rel32 reach of the kernel image.
+- **App types.**
+  - MethodTables are built at run time in NativeAOT's dynamic-type format: vtable, interface list, dispatch map, GCDesc and generic composition. The kernel's allocator, GC, casting and interface resolver handle app objects unchanged.
+  - Generic code is never shared: every exact instantiation is compiled, so there are no dictionaries or runtime lookups.
+- **Statics.**
+  - Non-GC statics live in unmanaged memory. GC statics live in pinned, rooted holder objects. Thread statics are per thread.
+  - RVA data is read in place.
+  - Lazy and precise `.cctor` semantics run through static-base helpers.
+- **Exceptions.**
+  - Each JIT-compiled function and funclet gets a frame description with the JIT's CFI unwind codes, plus an LSDA in ILC's format. The kernel's dispatcher therefore handles app frames like AOT frames.
+  - Typed catch, filters, finally and fault all work. Hardware faults in app code (#DE, null #PF) become app-world exceptions.
+  - Exception-object callbacks follow the exception's domain.
+- **Binding without IL.**
+  - `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export.
+  - P/Invokes bind to kernel exports by entry point.
+  - The export table is generated at build time (`tools/gen-export-table.sh`). It includes musl's libm, which the JIT also uses.
+- **App domain setup.** At domain creation the app CoreLib's AppContext switches are set as a runtimeconfig would set them: resource keys, invariant globalization, no EventSource.
+- [ ] Not yet: delegates (construction), reflection, runtime-async methods, default interface methods, generic virtual methods, unwinding the domain on an unhandled exception, the real `System.Console`.
 
 ## Prerequisites
 
@@ -87,7 +102,9 @@ native/jit/   C/C++ glue that lets RyuJIT run in the kernel
 third_party/  vendored data: Terminus font (OFL-1.1)
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Execution, Diagnostics, Testing
-src/TypeSystem/  upstream ILC type system and JIT-EE types, built from the pinned runtime sources
+src/TypeSystem/  upstream ILC type system (ILCompiler.TypeSystem), built from the pinned runtime sources
+src/Compiler/    upstream ILC compiler-side pieces: field layout, MethodTable encoding, JIT-EE types, IL provider
+framework/    os.net's own framework assemblies, substituted by name (System.Console)
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers
 ```

@@ -15,10 +15,12 @@ out=${2:?usage: build-native-jit.sh <runtime-sources> <out-dir>}
 here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out/obj"
 
-codegen=(-O2 -fno-pic -mcmodel=kernel -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -ffunction-sections)
+# -fstack-clash-protection: frames larger than a page probe each page, so overflow hits the stack's guard
+# page instead of skipping over it into neighbouring memory (RyuJIT has multi-KiB frames).
+codegen=(-O2 -fno-pic -mcmodel=kernel -mno-red-zone -fno-stack-protector -fstack-clash-protection -fno-omit-frame-pointer -ffunction-sections)
 defines=(-DTARGET_AMD64 -DTARGET_64BIT -DTARGET_UNIX -DUNIX_AMD64_ABI -DHOST_AMD64 -DHOST_64BIT -DHOST_UNIX
          -DFEATURE_NO_HOST -DSELF_NO_HOST -DFEATURE_SIMD -DFEATURE_HW_INTRINSICS -DFEATURE_MASKED_HW_INTRINSICS
-         -DFEATURE_READYTORUN -DJIT_BUILD -DNDEBUG -D_FILE_OFFSET_BITS=64 -D__STDC_FORMAT_MACROS -DPAL_STDCPP_COMPAT)
+         -DFEATURE_READYTORUN -DFEATURE_CFI_SUPPORT -DJIT_BUILD -DNDEBUG -D_FILE_OFFSET_BITS=64 -D__STDC_FORMAT_MACROS -DPAL_STDCPP_COMPAT)
 includes=(-I"$src/coreclr/jit" -I"$src/coreclr/jit/jitstd" -I"$src/coreclr/inc" -I"$src/coreclr/jitshared"
           -I"$src/coreclr/pal/inc" -I"$src/coreclr/pal/inc/rt" -I"$src/native" -I"$src/coreclr"
           -I"$src/coreclr/pal/prebuilt/inc" -I"$src/coreclr/minipal" -I"$src/coreclr/tools/aot/jitinterface"
@@ -50,6 +52,16 @@ for f in jitwrapper.cpp jitinterface.cpp corinfoexception.cpp; do add "$src/core
 for f in "$here"/native/jit/*.cpp; do add "$f" cxx; done
 for f in "$here"/native/jit/*.c; do add "$f" cc; done
 
+# Objects are reused only when built with the same command lines.
+signature=$(printf '%s\n' "${cxx[@]}" "${shim[@]}" "${cc[@]}" | sha256sum | cut -d' ' -f1)
+if [[ "$(cat "$out/obj/.flags" 2>/dev/null)" != "$signature" ]]; then
+    rm -rf "$out/obj"
+    mkdir -p "$out/obj"
+    echo "$signature" > "$out/obj/.flags"
+fi
+
+object_of() { echo "$out/obj/$(echo "${1#"$src/"}" | sed "s|^$here/||; s|/|_|g").o"; }
+
 export src out here
 # Compiler command lines are spliced into the parallel workers.
 printf '%s\0' "${jobs[@]}" | xargs -0 -P "$(nproc)" -I{} bash -c '
@@ -65,5 +77,8 @@ printf '%s\0' "${jobs[@]}" | xargs -0 -P "$(nproc)" -I{} bash -c '
     "${compiler[@]}" -c "$source" -o "$object" 2>"$object.err" || { cat "$object.err"; exit 1; }
 ' _ {}
 
+# Exactly the current sources' objects: a removed source must not linger in the archive.
+objects=()
+for job in "${jobs[@]}"; do objects+=("$(object_of "${job%%|*}")"); done
 rm -f "$out/libosnet-jit.a"
-llvm-ar rcs "$out/libosnet-jit.a" "$out"/obj/*.o
+llvm-ar rcs "$out/libosnet-jit.a" "${objects[@]}"

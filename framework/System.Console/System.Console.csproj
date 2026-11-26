@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    os.net's System.Console (OS-Plan.md §4.6 B): the same assembly name and public surface subset as the
+    framework's, substituted by the execution engine's binder. Output goes to the kernel console through one
+    os.net ABI export instead of the Unix terminal stack (terminfo, termios, file descriptors).
+    Compiled against System.Runtime only, so its own Console type does not collide with the framework's.
+  -->
+  <PropertyGroup>
+    <AssemblyName>System.Console</AssemblyName>
+    <RootNamespace>System</RootNamespace>
+    <OutputType>Library</OutputType>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref/$(BundledNETCoreAppPackageVersion)/ref/net11.0/System.Runtime.dll" Private="false" />
+    <Reference Include="$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref/$(BundledNETCoreAppPackageVersion)/ref/net11.0/System.Runtime.InteropServices.dll" Private="false" />
+  </ItemGroup>
+</Project>

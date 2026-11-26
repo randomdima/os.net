@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    The execution engine's type system: upstream ILC's Internal.TypeSystem, JIT-EE interface types and field
-    layout algorithms (MIT), compiled unmodified from the pinned dotnet/runtime sources
-    (tools/fetch-runtime-sources.sh) into the kernel image (OS-Plan.md §4.3 A).
+    The execution engine's type system: upstream ILC's Internal.TypeSystem (ILCompiler.TypeSystem.csproj, MIT),
+    compiled unmodified from the pinned dotnet/runtime sources (tools/fetch-runtime-sources.sh) into the kernel
+    image (OS-Plan.md §4.3 A). Compiler-side pieces live in src/Compiler, a separate assembly as upstream.
   -->
   <PropertyGroup>
     <AssemblyName>OsNet.TypeSystem</AssemblyName>
@@ -16,31 +16,6 @@
     <NoWarn>$(NoWarn);CS1591;CS8632;CA1859;IL2026;IL2070;IL2075;IL3050</NoWarn>
   </PropertyGroup>
   <Import Project="TypeSystemSources.props" />
-  <!-- C# mirrors of the JIT-EE interface types (corinfo.h, corjit.h), from upstream's shared JitInterface sources. -->
-  <ItemGroup>
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoTypes.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoTypes.VarInfo.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoHelpFunc.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoInstructionSet.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Pgo/PgoFormat.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/SystemVStructClassificator.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/TypeExtensions.cs" />
-  </ItemGroup>
-  <!-- ILC's field layout rules for NativeAOT (the layout the app world's runtime shares with the kernel). -->
-  <ItemGroup>
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerMetadataFieldLayoutAlgorithm.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/VectorOfTFieldLayoutAlgorithm.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/VectorFieldLayoutAlgorithm.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/Int128FieldLayoutAlgorithm.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/DecimalFieldLayoutAlgorithm.cs" />
-  </ItemGroup>
-  <!-- NativeAOT MethodTable encoding (flags, base size, GCDesc), shared with ILC's EETypeNode. -->
-  <ItemGroup>
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MethodTable.Constants.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/EETypeBuilderHelpers.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/GCDescEncoder.cs" />
-    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/ITargetBinaryWriter.cs" />
-  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.Kernel" />
   </ItemGroup>

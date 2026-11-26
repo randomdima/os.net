@@ -15,6 +15,7 @@ namespace OsNet.Kernel.Execution
     /// holder object whose MethodTable describes them to the GC.
     /// </summary>
     /// <remarks>
+    /// Generic code is never shared, so each exact instantiation simply has its own statics.
     /// Class constructors run on first use through the static-base helpers (<see cref="NonGCStaticBase"/>,
     /// <see cref="GCStaticBase"/>, <see cref="InitClass"/>), which JIT-compiled code calls when
     /// <see cref="JitHost"/> reports that a type still needs initialization. A thread that re-enters a
@@ -96,8 +97,6 @@ namespace OsNet.Kernel.Execution
             {
                 if (s_types.TryGetValue(type, out TypeStatics statics))
                     return statics;
-                if (type.HasInstantiation)
-                    throw new NotSupportedException("statics of generic types are not supported yet: " + type.ToString());
                 statics = new TypeStatics { Type = type };
                 int nonGCSize = type.NonGCStaticFieldSize.AsInt;
                 if (nonGCSize != 0)
@@ -107,7 +106,7 @@ namespace OsNet.Kernel.Execution
                 }
                 if (type.GCStaticFieldSize.AsInt != 0)
                 {
-                    void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type));
+                    void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: false));
                     RuntimeServices.AllocateHandle(holder);
                     statics.GCBase = (byte*)holder;
                 }
@@ -142,5 +141,47 @@ namespace OsNet.Kernel.Execution
         }
 
         public static void InitClass(MethodTable* type) => EnsureInitialized(RuntimeTypes.TypeOf(type));
+
+        // ---- thread statics: per thread and type, allocated on the thread's first access ----
+
+        private sealed unsafe class ThreadStatics
+        {
+            public byte* NonGCBase;
+            public byte* GCBase;
+        }
+
+        private static readonly Dictionary<(nint Thread, TypeDesc Type), ThreadStatics> s_threadStatics = new Dictionary<(nint, TypeDesc), ThreadStatics>();
+
+        public static byte* NonGCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type).NonGCBase;
+
+        public static byte* GCThreadStaticBase(MethodTable* type) => CurrentThreadStatics(type).GCBase;
+
+        /// <remarks>Storage is never reclaimed when a thread exits (no thread-exit hook into the engine yet).</remarks>
+        private static ThreadStatics CurrentThreadStatics(MethodTable* methodTable)
+        {
+            var type = (MetadataType)RuntimeTypes.TypeOf(methodTable);
+            EnsureInitialized(type);
+            var key = ((nint)Scheduler.Current, (TypeDesc)type);
+            lock (s_lock)
+            {
+                if (s_threadStatics.TryGetValue(key, out ThreadStatics statics))
+                    return statics;
+                statics = new ThreadStatics();
+                int nonGCSize = type.ThreadNonGcStaticFieldSize.AsInt;
+                if (nonGCSize != 0)
+                {
+                    statics.NonGCBase = (byte*)NativeHeap.AllocateAligned((ulong)type.ThreadNonGcStaticFieldAlignment.AsInt, (ulong)nonGCSize);
+                    new Span<byte>(statics.NonGCBase, nonGCSize).Clear();
+                }
+                if (type.ThreadGcStaticFieldSize.AsInt != 0)
+                {
+                    void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: true));
+                    RuntimeServices.AllocateHandle(holder);
+                    statics.GCBase = (byte*)holder;
+                }
+                s_threadStatics.Add(key, statics);
+                return statics;
+            }
+        }
     }
 }

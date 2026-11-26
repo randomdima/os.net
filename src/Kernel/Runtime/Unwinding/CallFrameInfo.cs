@@ -26,7 +26,10 @@ namespace OsNet.Kernel.Runtime.Unwinding
         public bool IsSaved(int register) => (SavedMask & (1u << register)) != 0;
     }
 
-    /// <summary>A parsed FDE: the code range it covers, its LSDA, and where its CFI programs are.</summary>
+    /// <summary>
+    /// A parsed FDE: the code range it covers, its LSDA, and where its CFI programs are. For JIT-compiled code
+    /// the unwind program is the JIT's own CFI codes (<see cref="JitCfi"/>) instead of DWARF instructions.
+    /// </summary>
     internal unsafe struct FrameDescription
     {
         public ulong PcBegin;
@@ -40,6 +43,23 @@ namespace OsNet.Kernel.Runtime.Unwinding
         public ulong CodeAlignment;
         public long DataAlignment;
         public int ReturnAddressRegister;
+        /// <summary>RyuJIT CFI_CODE records (cfi.h) when not null; then the DWARF fields are unused.</summary>
+        public JitCfiCode* JitCfi;
+        public int JitCfiCount;
+    }
+
+    /// <summary>RyuJIT's CFI_CODE (src/coreclr/inc/cfi.h): one unwind step at a code offset of its function or funclet.</summary>
+    internal struct JitCfiCode
+    {
+        public const byte AdjustCfaOffset = 0;
+        public const byte DefCfaRegister = 1;
+        public const byte RelOffset = 2;
+        public const byte DefCfa = 3;
+
+        public byte CodeOffset;
+        public byte Opcode;
+        public short DwarfRegister;
+        public int Offset;
     }
 
     /// <summary>
@@ -167,6 +187,8 @@ namespace OsNet.Kernel.Runtime.Unwinding
         public static bool ComputeRow(FrameDescription* fde, ulong pc, UnwindRow* row)
         {
             *row = default;
+            if (fde->JitCfi != null)
+                return ComputeJitRow(fde, pc, row);
             row->CfaRegister = DwarfRegister.Rsp;
             UnwindRow initial;
             ulong location = fde->PcBegin;
@@ -175,6 +197,49 @@ namespace OsNet.Kernel.Runtime.Unwinding
             initial = *row;
             location = fde->PcBegin;
             return Execute(fde, fde->Instructions, fde->InstructionsEnd, pc, ref location, row, &initial);
+        }
+
+        /// <summary>
+        /// Interprets RyuJIT CFI codes as ILC's DwarfFde.CfiCodeToInstructions translates them: entry state CFA =
+        /// RSP + 8 with the return address at CFA - 8; a code applies from its code offset on; CFI_REL_OFFSET
+        /// offsets count from the CFA's base, so the slot is at CFA + (offset - CFA offset).
+        /// </summary>
+        private static bool ComputeJitRow(FrameDescription* fde, ulong pc, UnwindRow* row)
+        {
+            row->CfaRegister = DwarfRegister.Rsp;
+            row->CfaOffset = 8;
+            if (!Save(row, DwarfRegister.ReturnAddress, -8))
+                return false;
+            ulong offset = pc - fde->PcBegin;
+            byte codeOffset = 0;
+            for (int i = 0; i < fde->JitCfiCount; i++)
+            {
+                JitCfiCode* code = &fde->JitCfi[i];
+                if (code->CodeOffset > codeOffset)
+                    codeOffset = code->CodeOffset;
+                if (codeOffset > offset)
+                    break;
+                switch (code->Opcode)
+                {
+                    case JitCfiCode.AdjustCfaOffset:
+                        row->CfaOffset += code->Offset;
+                        break;
+                    case JitCfiCode.DefCfaRegister:
+                        row->CfaRegister = code->DwarfRegister;
+                        break;
+                    case JitCfiCode.RelOffset:
+                        if (!Save(row, code->DwarfRegister, code->Offset - row->CfaOffset))
+                            return false;
+                        break;
+                    case JitCfiCode.DefCfa:
+                        row->CfaRegister = code->DwarfRegister;
+                        row->CfaOffset = code->Offset;
+                        break;
+                    default:
+                        return false;
+                }
+            }
+            return true;
         }
 
         private static bool Execute(FrameDescription* fde, byte* p, byte* end, ulong pc, ref ulong location, UnwindRow* row, UnwindRow* initial)

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Fetches the pinned musl release source (MIT) into $1, for its libm (tools/build-libm.sh).
+set -euo pipefail
+
+MUSL_VERSION=1.2.5
+MUSL_SHA256=a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
+
+dest=${1:?usage: fetch-musl.sh <dest-dir>}
+if [[ -f "$dest/.complete" ]]; then
+    exit 0
+fi
+
+download=$(mktemp -d)
+trap 'rm -rf "$download"' EXIT
+
+curl -sSfL -o "$download/musl.tar.gz" "https://musl.libc.org/releases/musl-${MUSL_VERSION}.tar.gz"
+echo "${MUSL_SHA256}  $download/musl.tar.gz" | sha256sum --check --quiet
+
+rm -rf "$dest"
+mkdir -p "$dest"
+tar -xzf "$download/musl.tar.gz" -C "$dest" --strip-components=1
+touch "$dest/.complete"

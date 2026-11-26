@@ -26,8 +26,9 @@ namespace OsNet.Kernel.Runtime
     /// NativeAOT's C++ bootstrapper normally registers as <c>c_classlibFunctions</c>.
     /// </summary>
     /// <remarks>
-    /// Indexed by <c>System.Runtime.ClassLibFunctionId</c>. The kernel world has exactly one class library, so the
-    /// type or code address passed in does not select between tables.
+    /// Indexed by <c>System.Runtime.ClassLibFunctionId</c>. The kernel world has one class library; app domains
+    /// have their own (OS-Plan.md §4.4 A), which the execution engine supplies through <see cref="AppDomainHooks"/>
+    /// for app types and app code.
     /// </remarks>
     internal static unsafe class ClasslibFunctions
     {
@@ -78,10 +79,46 @@ namespace OsNet.Kernel.Runtime
             }
         }
 
+        /// <summary>The app domain's class library, when the type or code is the domain's; null otherwise.</summary>
+        public struct AppDomainHooks
+        {
+            public delegate*<void*, ClassLibFunctionId, void*> ForType;
+            public delegate*<nint, ClassLibFunctionId, void*> ForCode;
+            /// <summary>Told when an app exception is being dispatched through kernel frames.</summary>
+            public delegate*<void*, void> ExceptionInKernelFrame;
+        }
+
+        public static AppDomainHooks AppDomain;
+
+        /// <summary>
+        /// The dispatcher asks for this callback by the frame's code address, but the callback works on the
+        /// exception object: the exception's own class library records the frame.
+        /// </summary>
+        private static void AppendExceptionStackFrameForDomain(void* exception, nint ip, int flags)
+        {
+            void* function = AppDomain.ForType != null ? AppDomain.ForType(*(void**)exception, ClassLibFunctionId.AppendExceptionStackFrame) : null;
+            if (function != null && AppDomain.ForCode != null && AppDomain.ForCode(ip, ClassLibFunctionId.AppendExceptionStackFrame) == null
+                && AppDomain.ExceptionInKernelFrame != null)
+                AppDomain.ExceptionInKernelFrame(exception);
+            if (function == null)
+                function = Lookup(ClassLibFunctionId.AppendExceptionStackFrame);
+            ((delegate*<void*, nint, int, void>)function)(exception, ip, flags);
+        }
+
         [RuntimeExport("RhpGetClasslibFunctionFromEEType")]
-        private static void* FromType(void* type, ClassLibFunctionId id) => Lookup(id);
+        private static void* FromType(void* type, ClassLibFunctionId id)
+        {
+            void* app = AppDomain.ForType != null ? AppDomain.ForType(type, id) : null;
+            return app != null ? app : Lookup(id);
+        }
 
         [RuntimeExport("RhpGetClasslibFunctionFromCodeAddress")]
-        private static void* FromCodeAddress(nint address, ClassLibFunctionId id) => Lookup(id);
+        private static void* FromCodeAddress(nint address, ClassLibFunctionId id)
+        {
+            if (id == ClassLibFunctionId.AppendExceptionStackFrame)
+                return (delegate*<void*, nint, int, void>)&AppendExceptionStackFrameForDomain;
+            void* app = AppDomain.ForCode != null ? AppDomain.ForCode(address, id) : null;
+            return app != null ? app : Lookup(id);
+        }
     }
 }

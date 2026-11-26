@@ -32,5 +32,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
+    <ProjectReference Include="../Compiler/OsNet.Compiler.csproj" />
   </ItemGroup>
 </Project>

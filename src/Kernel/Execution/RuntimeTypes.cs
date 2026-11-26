@@ -47,15 +47,17 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
-        /// MethodTable of the object holding <paramref name="type"/>'s GC statics: no slots, a GCDesc over the
-        /// static reference fields (ILC's GC static EEType). Field offsets already count the MethodTable pointer.
+        /// MethodTable of the object holding <paramref name="type"/>'s GC statics (or one thread's GC thread statics):
+        /// no slots, a GCDesc over the static reference fields (ILC's GC static EEType). Field offsets already count
+        /// the MethodTable pointer.
         /// </summary>
-        public static MethodTable* GCStaticsHolder(MetadataType type)
+        public static MethodTable* GCStaticsHolder(MetadataType type, bool threadStatics)
         {
             lock (s_lock)
             {
-                GCPointerMap map = GCPointerMap.FromStaticLayout(type);
-                int baseSize = Math.Max(3 * sizeof(void*), (sizeof(void*) + type.GCStaticFieldSize.AsInt + 7) & ~7);
+                GCPointerMap map = threadStatics ? GCPointerMap.FromThreadStaticLayout(type) : GCPointerMap.FromStaticLayout(type);
+                int fieldBytes = threadStatics ? type.ThreadGcStaticFieldSize.AsInt : type.GCStaticFieldSize.AsInt;
+                int baseSize = Math.Max(3 * sizeof(void*), (sizeof(void*) + fieldBytes + 7) & ~7);
                 bool hasPointers = map.NumSeries != 0;
                 int gcDescBytes = hasPointers ? (map.NumSeries * 2 + 1) * sizeof(void*) : 0;
                 int bytes = gcDescBytes + HeaderBytes + 4 * sizeof(void*);

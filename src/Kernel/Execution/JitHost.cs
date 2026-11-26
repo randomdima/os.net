@@ -25,8 +25,8 @@ namespace OsNet.Kernel.Execution
     /// in boot/entry.S that panic with the callback's name.</para>
     /// <para>One compilation runs at a time (<see cref="s_lock"/>). Handles given to the JIT index
     /// <see cref="s_handleToObject"/> and stay valid for the life of the engine.</para>
-    /// <para>Unwind and GC info are accepted but not registered yet, so generated code must not throw, and it
-    /// is only scanned conservatively by the GC.</para>
+    /// <para>Unwind and EH info are registered with the kernel's frame iterator (<see cref="JitFrames"/>). GC
+    /// info is not used: the GC scans stacks conservatively.</para>
     /// </remarks>
     internal static unsafe partial class JitHost
     {
@@ -52,6 +52,10 @@ namespace OsNet.Kernel.Execution
 
         private static MethodDesc s_methodBeingCompiled;
 
+        // What the JIT reports about the method being compiled, registered with the frame iterator afterwards.
+        private static readonly List<JitFrames.Region> s_unwindRegions = new List<JitFrames.Region>();
+        private static CORINFO_EH_CLAUSE[] s_ehClauses;
+
         public static ulong CompiledMethods { get; private set; }
         public static ulong CompiledBytes { get; private set; }
 
@@ -69,6 +73,8 @@ namespace OsNet.Kernel.Execution
                 FillMethodInfo(method, il, &info);
 
                 s_methodBeingCompiled = method;
+                s_unwindRegions.Clear();
+                s_ehClauses = null;
                 IntPtr exception = IntPtr.Zero;
                 byte* entry = null;
                 uint size = 0;
@@ -97,19 +103,28 @@ namespace OsNet.Kernel.Execution
                     Log.WriteLine(method.ToString());
                     Panic.Halt("RyuJIT reported failure");
                 }
+                JitFrames.Register(il, entry, s_unwindRegions, s_ehClauses);
                 CompiledMethods++;
                 CompiledBytes += size;
                 return entry;
             }
         }
 
-        /// <summary>The IL of <paramref name="method"/>; for an exact generic instantiation, the definition's IL instantiated over it.</summary>
+        /// <summary>
+        /// ILC's own IL provider: metadata IL, instantiated for exact generic instantiations, with real IL for
+        /// intrinsics whose CoreLib bodies are placeholders (Unsafe, Interlocked, RuntimeHelpers, comparers) and
+        /// for delegate and array methods. Cached, so a method keeps one MethodIL (and one JIT scope handle).
+        /// </summary>
+        private static readonly ILProvider s_ilProvider = new NativeAotILProvider();
+        private static readonly Dictionary<MethodDesc, MethodIL> s_methodIL = new Dictionary<MethodDesc, MethodIL>();
+
         private static MethodIL GetMethodIL(MethodDesc method)
         {
-            if (method.GetTypicalMethodDefinition() is not EcmaMethod ecma || ecma.IsPInvoke || ecma.IsInternalCall || ecma.IsAbstract)
-                return null;
-            MethodIL il = EcmaMethodIL.Create(ecma);
-            return method == ecma ? il : new InstantiatedMethodIL(method, il);
+            if (s_methodIL.TryGetValue(method, out MethodIL cached))
+                return cached;
+            MethodIL il = NativeBinding.IsNative(method) || method.IsAbstract ? null : s_ilProvider.GetMethodIL(method);
+            s_methodIL.Add(method, il);
+            return il;
         }
 
         private static void EnsureCallbacks()
@@ -157,7 +172,13 @@ namespace OsNet.Kernel.Execution
             return handle;
         }
 
-        private static object HandleToObject(void* handle) => s_handleToObject[((int)(nint)handle - HandleBase) / HandleMultiplier];
+        private static object HandleToObject(void* handle)
+        {
+            nint index = ((nint)handle - HandleBase) / HandleMultiplier;
+            if ((nint)handle < HandleBase || index >= s_handleToObject.Count || ((nint)handle - HandleBase) % HandleMultiplier != 0)
+                throw new ArgumentException("not a JIT-EE handle: 0x" + ((ulong)(nint)handle).ToString("x"));
+            return s_handleToObject[(int)index];
+        }
 
         private static MethodDesc HandleToObject(CORINFO_METHOD_STRUCT_* method) => (MethodDesc)HandleToObject((void*)method);
         private static CORINFO_METHOD_STRUCT_* ObjectToHandle(MethodDesc method) => (CORINFO_METHOD_STRUCT_*)ObjectToHandle((object)method);

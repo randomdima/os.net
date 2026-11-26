@@ -47,6 +47,9 @@ namespace OsNet.Kernel.Execution
             return kernel;
         }
 
+        /// <summary>The app CoreLib's method exported as <paramref name="name"/>, or null.</summary>
+        public static MethodDesc FindRuntimeExport(string name) => RuntimeExports().TryGetValue(name, out MethodDesc method) ? method : null;
+
         /// <summary>The entry point named by <c>[RuntimeImport(entry)]</c> or <c>[RuntimeImport(library, entry)]</c>.</summary>
         private static string RuntimeImportName(MethodDesc method)
         {

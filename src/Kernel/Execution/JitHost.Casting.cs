@@ -19,6 +19,8 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getTypeForBox, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetTypeForBox);
             Set(JitCallback.getBoxHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetBoxHelper);
             Set(JitCallback.getUnBoxHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetUnBoxHelper);
+            Set(JitCallback.getDefaultComparerClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetDefaultComparerClass);
+            Set(JitCallback.getDefaultEqualityComparerClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetDefaultComparerClass);
             Set(JitCallback.getCastingHelper, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, byte, CorInfoHelpFunc>)&GetCastingHelper);
         }
 
@@ -90,6 +92,9 @@ namespace OsNet.Kernel.Execution
 
         private static CorInfoHelpFunc GetUnBoxHelper(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
             => HandleToObject(type).IsNullable ? CorInfoHelpFunc.CORINFO_HELP_UNBOX_NULLABLE : CorInfoHelpFunc.CORINFO_HELP_UNBOX;
+
+        /// <remarks>Unknown: no devirtualization of <c>Comparer&lt;T&gt;.Default</c> / <c>EqualityComparer&lt;T&gt;.Default</c>.</remarks>
+        private static CORINFO_CLASS_STRUCT_* GetDefaultComparerClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* elementType) => null;
 
         /// <remarks>The specialized helpers ILC picks (CorInfoImpl.RyuJit getCastingHelper); all are CoreLib's TypeCast.</remarks>
         private static CorInfoHelpFunc GetCastingHelper(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, byte throwing)

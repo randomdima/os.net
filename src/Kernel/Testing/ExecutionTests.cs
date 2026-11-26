@@ -31,7 +31,10 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_interfaces", &ObjectsInterfaces);
             run.Run("ee.kernel_exports", &KernelExportTable);
             run.Run("ee.objects_runtime", &ObjectsRuntime);
+            run.Run("ee.app_runtime_exception", &AppRuntimeException);
+            run.Run("ee.objects_exceptions", &ObjectsExceptions);
             run.Run("ee.run_objects", &RunsObjects);
+            run.Run("ee.run_hello", &RunsHello);
         }
 
         private static void RamdiskHasSmoke()
@@ -160,6 +163,19 @@ namespace OsNet.Kernel.Testing
         }
 
         private static void ObjectsRuntime() => Assert.Equal(1, (ulong)CallObjects("Runtime"), "GC.Collect(), Environment.ProcessorCount");
+
+        /// <summary>An unmodified top-level-statements hello world, against os.net's System.Console.</summary>
+        private static void RunsHello() => Assert.Equal(0, (ulong)ExecutionEngine.Run("hello"), "hello.dll exit code");
+
+        /// <summary>The app domain's exception objects for runtime-detected errors (hardware faults in app code).</summary>
+        private static void AppRuntimeException()
+        {
+            Assert.True(AppClassLibrary.CreateRuntimeException(4) != null, "DivideByZeroException created");
+            Assert.True(AppClassLibrary.CreateRuntimeException(8) != null, "NullReferenceException created");
+        }
+
+        private static void ObjectsExceptions()
+            => Assert.Equal(127, (ulong)CallObjects("Exceptions"), "typed catch, finally, #DE and #PF as exceptions, finally before an outer catch");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

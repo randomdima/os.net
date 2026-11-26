@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The ILC compiler-side pieces the execution engine reuses (from upstream's ILCompiler.Compiler and shared
+    JitInterface sources, MIT), compiled unmodified from the pinned dotnet/runtime sources. A separate assembly
+    from OsNet.TypeSystem, as upstream: these files override type-system members across that boundary.
+  -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Compiler</AssemblyName>
+    <RootNamespace>ILCompiler</RootNamespace>
+    <OutputType>Library</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RuntimeSources Condition="'$(RuntimeSources)' == ''">$(MSBuildThisFileDirectory)../../build/deps/runtime</RuntimeSources>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;CS8632;CA1859;IL2026;IL2070;IL2075;IL3050</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
+  </ItemGroup>
+  <!-- C# mirrors of the JIT-EE interface types (corinfo.h, corjit.h), from upstream's shared JitInterface sources. -->
+  <ItemGroup>
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoTypes.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoTypes.VarInfo.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoHelpFunc.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/CorInfoInstructionSet.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Pgo/PgoFormat.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/JitInterface/SystemVStructClassificator.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/TypeExtensions.cs" />
+  </ItemGroup>
+  <!-- ILC's field layout rules for NativeAOT (the layout the app world's runtime shares with the kernel). -->
+  <ItemGroup>
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/CompilerMetadataFieldLayoutAlgorithm.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/VectorOfTFieldLayoutAlgorithm.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/VectorFieldLayoutAlgorithm.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/Int128FieldLayoutAlgorithm.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/DecimalFieldLayoutAlgorithm.cs" />
+  </ItemGroup>
+  <!-- NativeAOT MethodTable encoding (flags, base size, GCDesc), shared with ILC's EETypeNode. -->
+  <ItemGroup>
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/MethodTable.Constants.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/EETypeBuilderHelpers.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/GCDescEncoder.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/Runtime/ITargetBinaryWriter.cs" />
+  </ItemGroup>
+  <!-- ILC's IL emitters for intrinsics whose CoreLib bodies are placeholders (src/Kernel/Execution/AppILProvider.cs). -->
+  <ItemGroup>
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/UnsafeIntrinsics.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/InterlockedIntrinsics.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/RuntimeHelpersIntrinsics.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/ComparerIntrinsics.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/HelperExtensions.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/System/Collections/Generic/ArrayBuilder.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/ILProvider.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/NativeAotILProvider.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/DelegateInfo.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/StreamIntrinsics.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/GetCanonTypeIntrinsic.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DelegateMethodILEmitter.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/ArrayMethodILEmitter.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncThunks.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DelegateThunks.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/DelegateThunks.Sorting.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Compiler/AsyncMethodVariant.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncResumptionStub.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/TypeSystem/IL/Stubs/AsyncResumptionStub.Sorting.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OsNet.Kernel" />
+  </ItemGroup>
+</Project>

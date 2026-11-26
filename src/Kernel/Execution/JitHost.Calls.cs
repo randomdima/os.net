@@ -62,6 +62,38 @@ namespace OsNet.Kernel.Execution
             return cell;
         }
 
+        /// <summary>
+        /// The method a <c>constrained. T</c> call reaches when T is known exactly, or null when the call stays
+        /// virtual on a boxed or dereferenced <c>this</c>.
+        /// </summary>
+        private static MethodDesc ResolveConstrained(TypeDesc constrainedType, MethodDesc method)
+        {
+            MethodDesc implementation;
+            if (method.Signature.IsStatic)
+            {
+                implementation = constrainedType.ResolveInterfaceMethodToStaticVirtualMethodOnType(method.GetMethodDefinition());
+                if (implementation == null)
+                {
+                    constrainedType.ResolveInterfaceMethodToDefaultImplementationOnType(method.GetMethodDefinition(), out implementation);
+                }
+                if (implementation == null)
+                    throw new NotSupportedException("unresolved static virtual: " + constrainedType.ToString() + " " + method.ToString());
+            }
+            else if (!constrainedType.IsValueType)
+            {
+                return null;
+            }
+            else
+            {
+                implementation = method.OwningType.IsInterface
+                    ? constrainedType.ResolveInterfaceMethodToVirtualMethodOnType(method.GetMethodDefinition())
+                    : constrainedType.FindVirtualFunctionTargetMethodOnObjectType(method.GetMethodDefinition());
+                if (implementation == null || implementation.OwningType != constrainedType)
+                    return null;                    // inherited from ValueType/Object: box and call virtually
+            }
+            return method.HasInstantiation ? implementation.MakeInstantiatedMethod(method.Instantiation) : implementation;
+        }
+
         private static void GetFunctionEntryPoint(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_CONST_LOOKUP* result, CORINFO_ACCESS_FLAGS flags)
             => *result = DirectCallTarget(HandleToObject(method));
 
@@ -96,28 +128,44 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <remarks>
-        /// Direct calls only so far: every target is called through its entry cell (<see cref="MethodEntryPoints"/>),
-        /// which starts at the method's precode and is patched to the compiled code on first call.
+        /// <para>Direct calls go through the target's entry cell (<see cref="MethodEntryPoints"/>), virtual calls
+        /// through the vtable, interface calls through a dispatch cell.</para>
+        /// <para>Code is never shared between generic instantiations, so a <c>constrained.</c> call always
+        /// resolves now: a static virtual to its implementation; a value type's method to its own implementation
+        /// (called with the byref <c>this</c>) or else boxed; a reference type's by dereferencing <c>this</c>.</para>
         /// </remarks>
         private static void GetCallInfo(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, CORINFO_RESOLVED_TOKEN* constrainedToken,
             CORINFO_METHOD_STRUCT_* caller, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* result)
         {
             MethodDesc method = HandleToObject(token->hMethod);
-            if (constrainedToken != null)
-                throw new NotSupportedException("constrained calls are not supported yet: " + method.ToString());
-            bool virtualCall = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_CALLVIRT) != 0;
-            bool sealedTarget = method.IsFinal || method.OwningType is MetadataType { IsSealed: true };
-            bool vtableCall = virtualCall && method.IsVirtual && !sealedTarget;
             if ((flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_LDFTN) != 0)
                 throw new NotSupportedException("ldftn is not supported yet: " + method.ToString());
+            bool virtualCall = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_CALLVIRT) != 0;
+            CORINFO_THIS_TRANSFORM thisTransform = CORINFO_THIS_TRANSFORM.CORINFO_NO_THIS_TRANSFORM;
+            if (constrainedToken != null)
+            {
+                TypeDesc constrainedType = HandleToObject(constrainedToken->hClass);
+                MethodDesc resolved = ResolveConstrained(constrainedType, method);
+                if (resolved != null)
+                {
+                    method = resolved;
+                    virtualCall = false;
+                }
+                else
+                {
+                    thisTransform = constrainedType.IsValueType ? CORINFO_THIS_TRANSFORM.CORINFO_BOX_THIS : CORINFO_THIS_TRANSFORM.CORINFO_DEREF_THIS;
+                }
+            }
+            bool sealedTarget = method.IsFinal || method.OwningType is MetadataType { IsSealed: true };
+            bool vtableCall = virtualCall && method.IsVirtual && !sealedTarget;
 
             *result = default;
-            result->hMethod = token->hMethod;
-            result->methodFlags = GetMethodAttribs(self, exception, token->hMethod);
-            result->classFlags = GetClassAttribs(self, exception, token->hClass);
+            result->hMethod = ObjectToHandle(method);
+            result->methodFlags = GetMethodAttribs(self, exception, result->hMethod);
+            result->classFlags = GetClassAttribs(self, exception, ObjectToHandle(method.OwningType));
             FillSignature(method, &result->sig);
             result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
-            result->thisTransform = CORINFO_THIS_TRANSFORM.CORINFO_NO_THIS_TRANSFORM;
+            result->thisTransform = thisTransform;
             result->contextHandle = ContextFromType(method.OwningType);
             if (vtableCall && method.OwningType.IsInterface)
             {

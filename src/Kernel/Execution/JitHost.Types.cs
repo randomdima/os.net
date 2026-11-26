@@ -16,6 +16,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getTypeForPrimitiveValueClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetTypeForPrimitiveValueClass);
             Set(JitCallback.getBuiltinClass, (delegate*<IntPtr, IntPtr*, CorInfoClassId, CORINFO_CLASS_STRUCT_*>)&GetBuiltinClass);
             Set(JitCallback.isIntrinsicType, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsIntrinsicType);
+            Set(JitCallback.getTypeForPrimitiveNumericClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoType>)&GetTypeForPrimitiveNumericClass);
             Set(JitCallback.isValueClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte>)&IsValueClass);
             Set(JitCallback.getClassNameFromMetadata, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte**, byte*>)&GetClassNameFromMetadata);
             Set(JitCallback.printClassName, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, byte*, nuint, nuint*, nuint>)&PrintClassName);
@@ -65,7 +66,7 @@ namespace OsNet.Kernel.Execution
         private static CORINFO_CLASS_STRUCT_* GetBuiltinClass(IntPtr self, IntPtr* exception, CorInfoClassId id)
         {
             if (id == CorInfoClassId.CLASSID_RUNTIME_TYPE)
-                return ObjectToHandle(ExecutionEngine.Context.SystemModule.GetKnownType("System"u8, "RuntimeType"u8));
+                return ObjectToHandle(CoreLib.Type("System", "RuntimeType"));
             WellKnownType type = id switch
             {
                 CorInfoClassId.CLASSID_SYSTEM_OBJECT => WellKnownType.Object,
@@ -81,6 +82,13 @@ namespace OsNet.Kernel.Execution
 
         private static byte IsIntrinsicType(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
             => HandleToObject(type).IsIntrinsic ? (byte)1 : (byte)0;
+
+        /// <summary>The numeric primitive (for vector and hardware intrinsics), or UNDEF.</summary>
+        private static CorInfoType GetTypeForPrimitiveNumericClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* handle)
+        {
+            TypeDesc type = HandleToObject(handle);
+            return type.IsPrimitiveNumeric ? AsCorInfoType(type, out _) : CorInfoType.CORINFO_TYPE_UNDEF;
+        }
 
         private static byte IsValueClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
             => HandleToObject(type).IsValueType ? (byte)1 : (byte)0;

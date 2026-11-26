@@ -14,7 +14,8 @@ namespace OsNet.Kernel
 {
     internal static unsafe class KernelMain
     {
-        private const ulong BootStackBytes = 64 * 1024;
+        /// <remarks>The shell and tests run app code here, and app code enters RyuJIT, whose recursion is deep.</remarks>
+        private const ulong BootStackBytes = 1024 * 1024;
 
         private static BootRequests* s_boot;
         private static ulong s_bootStackBottom;

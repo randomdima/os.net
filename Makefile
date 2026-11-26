@@ -42,21 +42,35 @@ $(RUNTIME_SRC)/.complete: tools/fetch-runtime-sources.sh
 $(JIT_LIB): $(RUNTIME_SRC)/.complete tools/build-native-jit.sh $(wildcard native/jit/*)
 	tools/build-native-jit.sh $(RUNTIME_SRC) $(BUILD)/native
 
+# musl's libm (MIT): the C math functions for RyuJIT's constant folding and app CoreLib's Math imports.
+MUSL_SRC := $(BUILD)/deps/musl
+LIBM_LIB := $(BUILD)/native/libosnet-m.a
+
+$(MUSL_SRC)/.complete: tools/fetch-musl.sh
+	tools/fetch-musl.sh $(MUSL_SRC)
+
+$(LIBM_LIB): $(MUSL_SRC)/.complete tools/build-libm.sh
+	tools/build-libm.sh $(MUSL_SRC) $(BUILD)/native
+
 # The kernel's exported functions by name, for binding JIT-compiled app code to the kernel.
 EXPORTS_OBJ := $(OUT)/exports.o
 
-$(EXPORTS_OBJ): $(ENTRY_OBJ) $(KERNEL_OBJ) tools/gen-export-table.sh
-	tools/gen-export-table.sh $(OUT)/exports.S $(ENTRY_OBJ) $(KERNEL_OBJ)
+$(EXPORTS_OBJ): $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB) tools/gen-export-table.sh
+	tools/gen-export-table.sh $(OUT)/exports.S $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB)
 	clang --target=x86_64-elf -c $(OUT)/exports.S -o $@
 
-$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) boot/linker.ld
+$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(LIBM_LIB) boot/linker.ld
 	ld.lld -T boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 \
-	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB)
+	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(LIBM_LIB)
 
 # IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK.
 SMOKE_DLL   := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
 OBJECTS_DLL := $(BUILD)/bin/Objects/$(CONFIG)/net11.0/objects.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL)
+HELLO_DLL   := $(BUILD)/bin/Hello/$(CONFIG)/net11.0/hello.dll
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL)
+
+# os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
+OSNET_CONSOLE_DLL := $(BUILD)/bin/System.Console/$(CONFIG)/net11.0/System.Console.dll
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
@@ -70,6 +84,12 @@ $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 $(OBJECTS_DLL): $(wildcard apps/Objects/*.cs apps/Objects/*.csproj)
 	dotnet build apps/Objects -c $(CONFIG) --nologo -v q
 
+$(HELLO_DLL): $(wildcard apps/Hello/*.cs apps/Hello/*.csproj)
+	dotnet build apps/Hello -c $(CONFIG) --nologo -v q
+
+$(OSNET_CONSOLE_DLL): $(wildcard framework/System.Console/*.cs framework/System.Console/*.csproj)
+	dotnet build framework/System.Console -c $(CONFIG) --nologo -v q
+
 $(LIMINE)/limine: tools/fetch-limine.sh
 	tools/fetch-limine.sh $(LIMINE)
 
@@ -79,7 +99,7 @@ define make-iso
 	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
 	cp $(APP_DLLS) $(3)/apps/
-	cp $(FRAMEWORK_DLLS) $(3)/system/
+	cp $(FRAMEWORK_DLLS) $(OSNET_CONSOLE_DLL) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(3)/EFI/BOOT/
@@ -97,14 +117,14 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_CONSOLE_DLL) $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 $(BUILD)/limine-test.conf: boot/limine.conf
 	sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test|' $< > $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_CONSOLE_DLL) $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO)

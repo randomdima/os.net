@@ -139,6 +139,11 @@ namespace OsNet.Kernel.Execution
                 result |= CorInfoFlag.CORINFO_FLG_FORCEINLINE;
             if (method.IsInternalCall)
                 result |= CorInfoFlag.CORINFO_FLG_NOGCCHECK;
+            if (method.OwningType.IsDelegate && method.Name.StringEquals("Invoke"))
+            {
+                // The JIT calls through the delegate's fields itself (offsets in getEEInfo).
+                result |= CorInfoFlag.CORINFO_FLG_DELEGATE_INVOKE | CorInfoFlag.CORINFO_FLG_FINAL;
+            }
             return (uint)result;
         }
 

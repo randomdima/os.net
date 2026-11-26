@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Runtime.Unwinding
 {
@@ -128,6 +129,11 @@ namespace OsNet.Kernel.Runtime.Unwinding
 
         private static FrameDescription* s_table;
         private static int s_count;
+
+        /// <summary>Frames of JIT-compiled code, sorted by address; grown by <see cref="RegisterDynamic"/>.</summary>
+        private static FrameDescription* s_dynamic;
+        private static int s_dynamicCount;
+        private static int s_dynamicCapacity;
         private static ulong s_managedCodeStart;
         private static ulong s_managedCodeEnd;
 
@@ -173,14 +179,50 @@ namespace OsNet.Kernel.Runtime.Unwinding
         private static void CountFde(FrameDescription* fde, void* context) => (*(int*)context)++;
         private static void AppendFde(FrameDescription* fde, void* context) => s_table[s_count++] = *fde;
 
+        /// <summary>
+        /// Adds the frame description of a JIT-compiled function or funclet. Its LSDA, when present, is in ILC's
+        /// format, so the frame is treated like ILC-compiled code.
+        /// </summary>
+        public static void RegisterDynamic(FrameDescription* description)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (s_dynamicCount == s_dynamicCapacity)
+            {
+                int capacity = s_dynamicCapacity == 0 ? 256 : s_dynamicCapacity * 2;
+                var grown = (FrameDescription*)NativeHeap.Allocate((ulong)(capacity * sizeof(FrameDescription)));
+                for (int i = 0; i < s_dynamicCount; i++)
+                    grown[i] = s_dynamic[i];
+                FrameDescription* old = s_dynamic;
+                s_dynamic = grown;
+                s_dynamicCapacity = capacity;
+                if (old != null)
+                    NativeHeap.Free(old);
+            }
+            int index = s_dynamicCount;
+            while (index > 0 && s_dynamic[index - 1].PcBegin > description->PcBegin)
+            {
+                s_dynamic[index] = s_dynamic[index - 1];
+                index--;
+            }
+            s_dynamic[index] = *description;
+            s_dynamicCount++;
+            guard.Exit();
+        }
+
         /// <summary>The FDE covering <paramref name="pc"/>, or null.</summary>
         public static FrameDescription* Find(ulong pc)
         {
-            int low = 0, high = s_count - 1;
+            FrameDescription* found = Search(s_table, s_count, pc);
+            return found != null ? found : Search(s_dynamic, s_dynamicCount, pc);
+        }
+
+        private static FrameDescription* Search(FrameDescription* table, int count, ulong pc)
+        {
+            int low = 0, high = count - 1;
             while (low <= high)
             {
                 int mid = (low + high) / 2;
-                FrameDescription* fde = &s_table[mid];
+                FrameDescription* fde = &table[mid];
                 if (pc < fde->PcBegin)
                     high = mid - 1;
                 else if (pc >= fde->PcEnd)
@@ -275,8 +317,12 @@ namespace OsNet.Kernel.Runtime.Unwinding
             }
         }
 
-        /// <summary>Whether <paramref name="pc"/> is in code ILC compiled; only that code's LSDAs are in ILC's format.</summary>
-        private static bool IsManagedCode(ulong pc) => pc >= s_managedCodeStart && pc < s_managedCodeEnd;
+        /// <summary>
+        /// Whether <paramref name="pc"/> is in code ILC compiled or the JIT produced; only those LSDAs are in ILC's
+        /// format (C++ frames carry the C++ runtime's).
+        /// </summary>
+        private static bool IsManagedCode(ulong pc)
+            => (pc >= s_managedCodeStart && pc < s_managedCodeEnd) || Search(s_dynamic, s_dynamicCount, pc) != null;
 
         private static ulong LookupPc(Iterator* it) =>
             (it->Flags & FlagFaultingFrame) != 0 ? it->Registers.IP : it->Registers.IP - 1;
