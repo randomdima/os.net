@@ -44,7 +44,7 @@ namespace OsNet.Kernel.Console
             else if (Is(chars, nameLength, "echo"))
                 WriteChars(chars + argumentStart, line.Length - argumentStart, newLine: true);
             else if (Is(chars, nameLength, "clear"))
-                FramebufferConsole.Clear();
+                Log.ClearScreen();
             else if (Is(chars, nameLength, "mem"))
                 Memory();
             else if (Is(chars, nameLength, "gc"))

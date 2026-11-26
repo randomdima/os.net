@@ -9,7 +9,7 @@ namespace OsNet.Kernel.Platform
 {
     /// <summary>
     /// The socket part of the BCL's OS ABI (<c>SystemNative_*</c> in System.Native's pal_networking.c), over
-    /// <see cref="NetworkStack"/>: IPv4 UDP sockets for now. Socket calls return a PAL error code (0: success)
+    /// <see cref="NetworkStack"/> and <see cref="Tcp"/>: IPv4 UDP and TCP client sockets. Socket calls return a PAL error code (0: success)
     /// rather than -1 and errno. Socket addresses use Linux's <c>sockaddr_in</c> layout, which only these functions
     /// read and write (CoreLib's SocketAddressPal goes through them).
     /// </summary>
@@ -18,8 +18,11 @@ namespace OsNet.Kernel.Platform
         // System.Net.Sockets values, which the PAL passes through.
         private const int AddressFamilyInterNetwork = 2;
         private const int AddressFamilyInterNetworkV6 = 23;
+        private const int SocketTypeStream = 1;
         private const int SocketTypeDgram = 2;
+        private const int ProtocolTcp = 6;
         private const int ProtocolUdp = 17;
+        private const int ConnectTimeoutMilliseconds = 75_000;
         private const int SocketFlagsPeek = 0x2;
 
         // PAL error codes (Interop.Error).
@@ -28,6 +31,10 @@ namespace OsNet.Kernel.Platform
         private const int EADDRINUSE = 0x10003;
         private const int EHOSTUNREACH = 0x10017;
         private const int ENOTCONN = 0x10038;
+        private const int EINPROGRESS = 0x1001A;
+        private const int EISCONN = 0x1001E;
+        private const int EPIPE = 0x10043;
+        private const int EOPNOTSUPP = 0x1003D;
         private const int EPROTONOSUPPORT = 0x10045;
 
         // Linux sockaddr_in: family (AF_INET = 2), port (big-endian), address, 8 bytes of zero.
@@ -38,6 +45,8 @@ namespace OsNet.Kernel.Platform
 
         private sealed class Socket
         {
+            public bool Stream;
+            public Tcp.Connection Connection;
             public NetworkStack.UdpEndpoint Endpoint;
             public uint PeerAddress;
             public ushort PeerPort;
@@ -80,6 +89,22 @@ namespace OsNet.Kernel.Platform
             }
             if (socket.Endpoint != null)
                 NetworkStack.UnbindUdp(socket.Endpoint);
+            if (socket.Connection != null)
+                Tcp.Close(socket.Connection);
+            return true;
+        }
+
+        /// <summary>Waits (polling the network) until <paramref name="done"/> holds or the time is up; false on timeout.</summary>
+        private static bool WaitUntil(Func<bool> done, int timeoutMilliseconds)
+        {
+            ulong deadline = timeoutMilliseconds < 0 ? ulong.MaxValue : Time.Tsc.NanosecondsSinceBoot + (ulong)timeoutMilliseconds * 1_000_000;
+            while (!done())
+            {
+                if (Time.Tsc.NanosecondsSinceBoot >= deadline)
+                    return false;
+                NetworkStack.Poll();
+                Threading.Scheduler.Sleep(1);
+            }
             return true;
         }
 
@@ -88,12 +113,14 @@ namespace OsNet.Kernel.Platform
         {
             if (addressFamily != AddressFamilyInterNetwork)
                 return EAFNOSUPPORT;
-            if (socketType != SocketTypeDgram || (protocolType != ProtocolUdp && protocolType != 0))
+            bool stream = socketType == SocketTypeStream && protocolType is ProtocolTcp or 0;
+            bool datagram = socketType == SocketTypeDgram && protocolType is ProtocolUdp or 0;
+            if (!stream && !datagram)
                 return EPROTONOSUPPORT;
             lock (s_lock)
             {
                 long descriptor = s_nextDescriptor++;
-                s_sockets.Add(descriptor, new Socket());
+                s_sockets.Add(descriptor, new Socket { Stream = stream });
                 *fd = (nint)descriptor;
             }
             return 0;
@@ -104,9 +131,10 @@ namespace OsNet.Kernel.Platform
         {
             if (SocketOf(fd) == null)
                 return Errno.EBADF;
+            Socket socket = SocketOf(fd);
             *addressFamily = AddressFamilyInterNetwork;
-            *socketType = SocketTypeDgram;
-            *protocolType = ProtocolUdp;
+            *socketType = socket.Stream ? SocketTypeStream : SocketTypeDgram;
+            *protocolType = socket.Stream ? ProtocolTcp : ProtocolUdp;
             *isListening = 0;
             return 0;
         }
@@ -128,6 +156,8 @@ namespace OsNet.Kernel.Platform
                 return Errno.EBADF;
             if (!ReadSockaddr(address, addressLength, out _, out ushort port))
                 return Errno.EINVAL;
+            if (socket.Stream)
+                return port == 0 ? 0 : EOPNOTSUPP;          // TCP picks its port at connect; no listening yet
             return EnsureBound(socket, port);
         }
 
@@ -139,7 +169,19 @@ namespace OsNet.Kernel.Platform
                 return Errno.EBADF;
             if (!ReadSockaddr(address, addressLength, out socket.PeerAddress, out socket.PeerPort))
                 return Errno.EINVAL;
-            return EnsureBound(socket, 0);
+            if (!socket.Stream)
+                return EnsureBound(socket, 0);
+            if (socket.Connection != null)
+                return socket.Connection.State == Tcp.TcpState.SynSent ? Errno.EALREADY : EISCONN;
+            if (!NetworkStack.IsAvailable || NetworkStack.Address == 0)
+                return EHOSTUNREACH;
+            Tcp.Connection connection = Tcp.Connect(socket.PeerAddress, socket.PeerPort);
+            socket.Connection = connection;
+            if (socket.NonBlocking)
+                return EINPROGRESS;                 // completion shows as write readiness, then GetSocketErrorOption
+            if (!WaitUntil(() => connection.State != Tcp.TcpState.SynSent, ConnectTimeoutMilliseconds))
+                return Tcp.ETIMEDOUT;
+            return connection.Error;
         }
 
         [RuntimeExport("SystemNative_SendMessage")]
@@ -148,6 +190,8 @@ namespace OsNet.Kernel.Platform
             Socket socket = SocketOf(fd);
             if (socket == null)
                 return Errno.EBADF;
+            if (socket.Stream)
+                return SendStream(socket, Gather(header), sent);
             uint address = socket.PeerAddress;
             ushort port = socket.PeerPort;
             if (header->SocketAddress != null && header->SocketAddressLen != 0
@@ -184,6 +228,8 @@ namespace OsNet.Kernel.Platform
             Socket socket = SocketOf(fd);
             if (socket == null)
                 return Errno.EBADF;
+            if (socket.Stream)
+                return ReceiveStream(socket, header, received);
             int error = EnsureBound(socket, 0);
             if (error != 0)
                 return error;
@@ -213,6 +259,142 @@ namespace OsNet.Kernel.Platform
             int error = ReceiveMessage(fd, &header, flags, &count);
             *received = (int)count;
             return error;
+        }
+
+        private static int SendStream(Socket socket, byte[] data, long* sent)
+        {
+            Tcp.Connection connection = socket.Connection;
+            if (connection == null)
+                return ENOTCONN;
+            int done = 0;
+            while (true)
+            {
+                int accepted = Tcp.Send(connection, data.AsSpan(done));
+                if (accepted < 0)
+                    return connection.Error != 0 ? connection.Error : EPIPE;
+                done += accepted;
+                if (done == data.Length || socket.NonBlocking)
+                    break;
+                NetworkStack.Poll();                // the send buffer is full: wait for acknowledgments
+                Threading.Scheduler.Sleep(1);
+            }
+            if (done == 0 && data.Length != 0)
+                return EAGAIN;
+            *sent = done;
+            return 0;
+        }
+
+        /// <summary>Received bytes; 0 at end of stream; EAGAIN when none and non-blocking or timed out.</summary>
+        private static int ReceiveStream(Socket socket, MessageHeader* header, long* received)
+        {
+            Tcp.Connection connection = socket.Connection;
+            if (connection == null)
+                return ENOTCONN;
+            int timeout = socket.NonBlocking ? 0 : socket.ReceiveTimeoutMilliseconds;
+            WaitUntil(() => connection.IsReadable, timeout);
+            long total = 0;
+            for (int i = 0; i < header->IOVectorCount; i++)
+            {
+                IOVector vector = header->IOVectors[i];
+                int count = Tcp.Receive(connection, new Span<byte>(vector.Base, (int)vector.Count));
+                total += count;
+                if (count < (int)vector.Count)
+                    break;
+            }
+            if (total == 0 && !connection.FinReceived)
+            {
+                if (connection.Error != 0)
+                    return connection.Error;
+                return EAGAIN;
+            }
+            header->Flags = 0;
+            header->SocketAddressLen = 0;
+            *received = total;
+            return 0;
+        }
+
+        [RuntimeExport("SystemNative_GetSocketErrorOption")]
+        private static int GetSocketErrorOption(nint fd, int* error)
+        {
+            Socket socket = SocketOf(fd);
+            if (socket == null)
+                return Errno.EBADF;
+            *error = socket.Connection?.Error ?? 0;
+            return 0;
+        }
+
+        [RuntimeExport("SystemNative_SetLingerOption")]
+        private static int SetLingerOption(nint fd, void* option) => SocketOf(fd) != null ? 0 : Errno.EBADF;
+
+        [RuntimeExport("SystemNative_GetLingerOption")]
+        private static int GetLingerOption(nint fd, int* option)
+        {
+            if (SocketOf(fd) == null)
+                return Errno.EBADF;
+            option[0] = 0;
+            option[1] = 0;
+            return 0;
+        }
+
+        [RuntimeExport("SystemNative_Listen")]
+        private static int Listen(nint fd, int backlog) => EOPNOTSUPP;
+
+#pragma warning disable CS0649 // written by the caller (Interop.Sys.PollEvent)
+        private struct PollEvent
+        {
+            public int FileDescriptor;
+            public short Events;
+            public short TriggeredEvents;
+        }
+#pragma warning restore CS0649
+
+        private const short PollIn = 0x1;
+        private const short PollOut = 0x4;
+        private const short PollErr = 0x8;
+        private const short PollHup = 0x10;
+        private const short PollNval = 0x20;
+
+        /// <summary>poll(2) over sockets: which of the requested events hold now, waiting up to <paramref name="timeout"/> ms (-1: forever).</summary>
+        [RuntimeExport("SystemNative_Poll")]
+        private static int Poll(PollEvent* events, uint count, int timeout, uint* triggered)
+        {
+            uint ready = 0;
+            WaitUntil(() =>
+            {
+                ready = 0;
+                for (uint i = 0; i < count; i++)
+                {
+                    short now = SocketPollState(events[i].FileDescriptor);
+                    events[i].TriggeredEvents = (short)(now & (events[i].Events | PollErr | PollHup | PollNval));
+                    if (events[i].TriggeredEvents != 0)
+                        ready++;
+                }
+                return ready != 0;
+            }, timeout);
+            *triggered = ready;
+            return 0;
+        }
+
+        private static short SocketPollState(int fd)
+        {
+            Socket socket = SocketOf(fd);
+            if (socket == null)
+                return PollNval;
+            if (!socket.Stream)
+                return (short)(PollOut | (socket.Endpoint != null && socket.Endpoint.NextLength != 0 ? PollIn : 0));
+            Tcp.Connection connection = socket.Connection;
+            if (connection == null)
+                return PollOut;
+            short state = 0;
+            if (connection.IsReadable)
+                state |= PollIn;
+            if (connection.IsWritable)
+                state |= PollOut;
+            if (connection.Error != 0)
+                state |= PollErr;
+            if (connection.FinReceived || connection.State == Tcp.TcpState.Closed)
+                state |= PollHup;
+            return state;
         }
 
         private static byte[] Gather(MessageHeader* header)
@@ -252,7 +434,7 @@ namespace OsNet.Kernel.Platform
                 return Errno.EBADF;
             if (*addressLength < SockaddrInBytes)
                 return Errno.EINVAL;
-            WriteSockaddr(address, NetworkStack.Address, socket.Endpoint?.Port ?? 0);
+            WriteSockaddr(address, NetworkStack.Address, socket.Connection?.LocalPort ?? socket.Endpoint?.Port ?? 0);
             *addressLength = SockaddrInBytes;
             return 0;
         }
@@ -304,12 +486,21 @@ namespace OsNet.Kernel.Platform
             Socket socket = SocketOf(fd);
             if (socket == null)
                 return Errno.EBADF;
-            *available = socket.Endpoint?.NextLength ?? 0;
+            *available = socket.Connection != null ? Tcp.Available(socket.Connection) : socket.Endpoint?.NextLength ?? 0;
             return 0;
         }
 
+        /// <summary>Shutting down sending (1) or both (2) sends TCP's FIN; receiving needs no action.</summary>
         [RuntimeExport("SystemNative_Shutdown")]
-        private static int Shutdown(nint fd, int how) => SocketOf(fd) != null ? 0 : Errno.EBADF;
+        private static int Shutdown(nint fd, int how)
+        {
+            Socket socket = SocketOf(fd);
+            if (socket == null)
+                return Errno.EBADF;
+            if (socket.Connection != null && how != 0)
+                Tcp.Close(socket.Connection);
+            return 0;
+        }
 
         [RuntimeExport("SystemNative_FcntlSetIsNonBlocking")]
         private static int SetIsNonBlocking(nint fd, int isNonBlocking)

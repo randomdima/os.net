@@ -93,7 +93,7 @@ FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.lin
 # implementation assemblies apps commonly use. os.net's own replacements (OSNET_FRAMEWORK) override by name.
 FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq System.Runtime.InteropServices \
                    System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions \
-                   System.Net.Primitives System.Net.Sockets System.Diagnostics.DiagnosticSource
+                   System.Net.Primitives System.Net.Sockets System.Diagnostics.DiagnosticSource System.Net.NameResolution
 FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
@@ -221,9 +221,9 @@ debug: $(ISO)
 
 # The BIOS run writes to a copy of the data disk, which fsck.fat then checks: the FAT driver must leave a
 # consistent file system behind.
-# The network tests talk to a UDP echo server on the host (the guest reaches it as 10.0.2.2:$(ECHO_PORT)).
+# The network tests talk to a UDP and TCP echo server on the host (the guest reaches it as 10.0.2.2:$(ECHO_PORT)).
 ECHO_PORT ?= 5555
-WITH_ECHO = python3 -I tools/udp-echo.py $(ECHO_PORT) & echo_server=$$!;
+WITH_ECHO = python3 -I tools/echo-server.py $(ECHO_PORT) & echo_server=$$!;
 
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img

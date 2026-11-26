@@ -8,8 +8,9 @@ namespace OsNet.Kernel.Platform
 {
     /// <summary>
     /// Socket event ports, System.Native's epoll stand-in, which System.Net.Sockets' SocketAsyncEngine waits on.
-    /// Edge-triggered as the engine expects (EPOLLET): a socket is reported readable once per new arrival, and writable
-    /// once after it registers for writing (UDP sends never block).
+    /// Edge-triggered as the engine expects (EPOLLET): a socket is reported readable once per change (data, end of
+    /// stream, error) and writable once per change that leaves it writable (UDP: once after registering; TCP: connected,
+    /// acknowledgments that free buffer space, or an error).
     /// </summary>
     /// <remarks>Waiting polls every few milliseconds: there is no wake-up from the network stack yet.</remarks>
     internal static unsafe partial class SystemNativeFiles
@@ -30,8 +31,8 @@ namespace OsNet.Kernel.Platform
         {
             public int Events;
             public nint Data;
-            public int ReportedArrivals;
-            public bool WriteReported;
+            public int ReportedRead;
+            public int ReportedWrite = int.MinValue;
         }
 
         private sealed class EventPort
@@ -41,6 +42,21 @@ namespace OsNet.Kernel.Platform
 
         private static readonly Dictionary<long, EventPort> s_eventPorts = new Dictionary<long, EventPort>();
         private static long s_nextEventPort = 1;
+
+        /// <summary>Change counters for edge-triggered readiness, and whether the socket can be written now.</summary>
+        private static void Readiness(Socket socket, out int readSequence, out int writeSequence, out bool writable)
+        {
+            if (socket.Connection != null)
+            {
+                readSequence = socket.Connection.ReadEvents;
+                writeSequence = socket.Connection.WriteEvents;
+                writable = socket.Connection.IsWritable;
+                return;
+            }
+            readSequence = socket.Endpoint?.Arrivals ?? 0;
+            writeSequence = 0;
+            writable = !socket.Stream;              // an unconnected stream socket has nothing to write to
+        }
 
         [RuntimeExport("SystemNative_CreateSocketEventPort")]
         private static int CreateSocketEventPort(nint* port)
@@ -93,7 +109,7 @@ namespace OsNet.Kernel.Platform
                     eventPort.Registrations.Add(socket, registration);
                 }
                 if ((newEvents & EventWrite) != 0 && (registration.Events & EventWrite) == 0)
-                    registration.WriteReported = false;
+                    registration.ReportedWrite = int.MinValue;
                 registration.Events = newEvents;
                 registration.Data = data;
             }
@@ -118,16 +134,19 @@ namespace OsNet.Kernel.Platform
                             break;
                         Registration registration = entry.Value;
                         int events = 0;
-                        if (s_sockets.TryGetValue(entry.Key, out Socket socket) && socket.Endpoint != null
-                            && (registration.Events & EventRead) != 0 && socket.Endpoint.Arrivals != registration.ReportedArrivals)
+                        if (s_sockets.TryGetValue(entry.Key, out Socket socket))
                         {
-                            registration.ReportedArrivals = socket.Endpoint.Arrivals;
-                            events |= EventRead;
-                        }
-                        if ((registration.Events & EventWrite) != 0 && !registration.WriteReported)
-                        {
-                            registration.WriteReported = true;
-                            events |= EventWrite;
+                            Readiness(socket, out int readSequence, out int writeSequence, out bool writable);
+                            if ((registration.Events & EventRead) != 0 && readSequence != registration.ReportedRead)
+                            {
+                                registration.ReportedRead = readSequence;
+                                events |= EventRead;
+                            }
+                            if ((registration.Events & EventWrite) != 0 && writable && writeSequence != registration.ReportedWrite)
+                            {
+                                registration.ReportedWrite = writeSequence;
+                                events |= EventWrite;
+                            }
                         }
                         if (events != 0)
                         {

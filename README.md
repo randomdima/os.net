@@ -35,7 +35,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] A small IPv4 stack (`Net/NetworkStack.cs`): Ethernet, ARP (answered and cached), IPv4, ICMP echo (answered and sent), UDP, and a DHCP client run at boot in the background. QEMU's user-mode network gives 10.0.2.15 with gateway 10.0.2.2. The kernel shell has `net` and `ping`.
 - [x] A receive thread processes frames every 10 ms, so ARP requests and pings are answered while nothing waits for the network.
 - [x] UDP sockets for apps: the BCL's socket ABI (`SystemNative_Socket/Bind/Connect/SendMessage/ReceiveMessage/...`, socket addresses, and event ports for SocketAsyncEngine, edge-triggered as epoll) over kernel UDP endpoints. `apps/Net` uses `UdpClient` against a host echo server that `make test` starts (the guest reaches the host as 10.0.2.2).
-- [ ] TCP, DNS, interrupt-driven receive.
+- [x] TCP clients (`Net/Tcp.cs`): active open, in-order receive with immediate ACKs and window updates, segmentation by MSS within the peer's window, go-back-N retransmission with back-off, FIN and RST. `TcpClient`/`NetworkStream` (synchronous) work: `apps/Net` round-trips 100 KB through the host echo server.
+- [ ] Async socket calls (.NET 11 compiles System.Net.Sockets as runtime-async, which the engine lacks), listening sockets, DNS, interrupt-driven receive.
 
 **M6 — SMP: threads run on every CPU.**
 - [x] Application processors start through Limine's MP request. Each gets its own stack, GDT, TSS and IST stacks, the shared IDT, its local APIC and timer, and the BSP's CPU state (SSE, write protection, XSAVE). It then adopts its start stack as its idle thread.

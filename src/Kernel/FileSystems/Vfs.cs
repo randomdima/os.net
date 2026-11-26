@@ -335,6 +335,7 @@ namespace OsNet.Kernel.FileSystems
         public const int ENOSPC = 0x10034;
         public const int ENOTEMPTY = 0x1003A;
         public const int EXDEV = 0x1004F;
+        public const int EALREADY = 0x10007;
         public const int EBADF = 0x10008;
         public const int EINVAL = 0x1001C;
         public const int EISDIR = 0x1001F;

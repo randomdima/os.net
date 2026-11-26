@@ -61,23 +61,22 @@ namespace OsNet.Kernel.Console
             Clear();
         }
 
+        /// <remarks>Callers serialise through the log's lock (<see cref="Diagnostics.Log.ClearScreen"/>), not the kernel lock: logging happens under the kernel lock too.</remarks>
         public static void Clear()
         {
             if (s_screen == null)
                 return;
-            InterruptGuard guard = InterruptGuard.Enter();
             Fill32((uint*)s_shadow, s_background, s_pitch * s_height / 4);
             Copy64((ulong*)s_screen, (ulong*)s_shadow, s_pitch * s_height / 8);
             s_column = 0;
             s_row = 0;
-            guard.Exit();
         }
 
+        /// <remarks>Only <see cref="Diagnostics.Log"/> calls this, inside its lock.</remarks>
         public static void Write(char c)
         {
             if (s_screen == null)
                 return;
-            InterruptGuard guard = InterruptGuard.Enter();
             switch (c)
             {
                 case '\n':
@@ -104,7 +103,6 @@ namespace OsNet.Kernel.Console
                         Put(c);
                     break;
             }
-            guard.Exit();
         }
 
         private static void Put(char c)

@@ -2,30 +2,58 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-// Usage: net [port]. Sends three datagrams to 10.0.2.2 (the host, through QEMU's user-mode network) and expects
-// each echoed back. Returns 0 when all three come back.
+// Usage: net [port]. Talks to the echo server on 10.0.2.2 (the host, through QEMU's user-mode network):
+// UDP datagrams and a 100 KB TCP round trip. Returns 0 when everything came back intact.
+// (Async socket calls need runtime-async support in the engine: .NET 11 compiles System.Net.Sockets that way.)
 int port = args.Length > 0 ? int.Parse(args[0]) : 5555;
 var server = new IPEndPoint(IPAddress.Parse("10.0.2.2"), port);
-using var client = new UdpClient();
-client.Client.ReceiveTimeout = 3000;
-int echoed = 0;
-for (int i = 1; i <= 3; i++)
+int failures = 0;
+
+using (var client = new UdpClient())
 {
-    byte[] message = Encoding.UTF8.GetBytes($"datagram {i} from os.net");
-    client.Send(message, message.Length, server);
-    try
+    client.Client.ReceiveTimeout = 3000;
+    int echoed = 0;
+    for (int i = 1; i <= 3; i++)
     {
-        IPEndPoint from = null;
-        byte[] reply = client.Receive(ref from);
-        string text = Encoding.UTF8.GetString(reply);
-        Console.WriteLine($"  {from} echoed \"{text}\"");
-        if (text == Encoding.UTF8.GetString(message))
-            echoed++;
+        byte[] message = Encoding.UTF8.GetBytes($"datagram {i} from os.net");
+        client.Send(message, message.Length, server);
+        try
+        {
+            IPEndPoint from = null;
+            if (Encoding.UTF8.GetString(client.Receive(ref from)) == Encoding.UTF8.GetString(message))
+                echoed++;
+        }
+        catch (SocketException e)
+        {
+            Console.WriteLine($"  udp: no echo: {e.SocketErrorCode}");
+        }
     }
-    catch (SocketException e)
-    {
-        Console.WriteLine($"  no echo: {e.SocketErrorCode}");
-    }
+    Console.WriteLine($"udp: {echoed} of 3 datagrams echoed");
+    failures += echoed == 3 ? 0 : 1;
 }
-Console.WriteLine($"udp: {echoed} of 3 echoed (local {client.Client.LocalEndPoint})");
-return echoed == 3 ? 0 : 1;
+
+using (var tcp = new TcpClient())
+{
+    tcp.ReceiveTimeout = 10000;
+    tcp.Connect(server);
+    NetworkStream stream = tcp.GetStream();
+    var payload = new byte[100_000];
+    for (int i = 0; i < payload.Length; i++)
+        payload[i] = (byte)(i * 31 + 7);
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    stream.Write(payload);
+    var echo = new byte[payload.Length];
+    int total = 0;
+    while (total < echo.Length)
+    {
+        int read = stream.Read(echo, total, echo.Length - total);
+        if (read == 0)
+            break;
+        total += read;
+    }
+    bool same = total == payload.Length && echo.AsSpan().SequenceEqual(payload);
+    Console.WriteLine($"tcp: {total:N0} of {payload.Length:N0} bytes echoed {(same ? "intact" : "CORRUPT")} in {watch.ElapsedMilliseconds} ms ({tcp.Client.LocalEndPoint} -> {tcp.Client.RemoteEndPoint})");
+    failures += same ? 0 : 1;
+}
+
+return failures;

@@ -250,7 +250,7 @@ namespace OsNet.Kernel.Net
             SendIPv4Frame(destinationMac, source, destination, ProtocolUdp, datagram);
         }
 
-        private static bool SendIPv4(uint destination, byte protocol, ReadOnlySpan<byte> payload)
+        internal static bool SendIPv4(uint destination, byte protocol, ReadOnlySpan<byte> payload)
         {
             uint nextHop = (destination & SubnetMask) == (Address & SubnetMask) ? destination : Gateway;
             byte[] mac = Resolve(nextHop);
@@ -336,6 +336,25 @@ namespace OsNet.Kernel.Net
         {
             if (!IsAvailable)
                 return;
+            // One consumer at a time: frames handled concurrently on several CPUs would reach TCP out of order.
+            // A caller that finds another poller at work leaves the frames to it.
+            if (!s_pollLock.TryEnter())
+                return;
+            try
+            {
+                PollLocked();
+            }
+            finally
+            {
+                s_pollLock.Exit();
+            }
+        }
+
+        private static readonly System.Threading.Lock s_pollLock = new System.Threading.Lock();
+
+        private static void PollLocked()
+        {
+            Tcp.Tick();
             while (true)
             {
                 byte[] frame;
@@ -382,6 +401,8 @@ namespace OsNet.Kernel.Net
                 HandleIcmp(source, payload);
             else if (protocol == ProtocolUdp && payload.Length >= UdpHeader)
                 HandleUdp(source, payload);
+            else if (protocol == Tcp.Protocol && payload.Length >= Tcp.HeaderBytes)
+                Tcp.OnSegment(source, BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(16)), payload);
         }
 
         private static void HandleIcmp(uint source, ReadOnlySpan<byte> icmp)
@@ -530,10 +551,9 @@ namespace OsNet.Kernel.Net
             return SendIPv4(destination, ProtocolUdp, datagram);
         }
 
-        /// <summary>The Internet checksum (RFC 1071) of <paramref name="data"/>.</summary>
-        private static ushort Checksum(ReadOnlySpan<byte> data)
+        /// <summary>The Internet checksum (RFC 1071) of <paramref name="data"/>, continuing from <paramref name="sum"/>.</summary>
+        internal static ushort Checksum(ReadOnlySpan<byte> data, uint sum = 0)
         {
-            uint sum = 0;
             for (int i = 0; i + 1 < data.Length; i += 2)
                 sum += (uint)(data[i] << 8 | data[i + 1]);
             if ((data.Length & 1) != 0)
