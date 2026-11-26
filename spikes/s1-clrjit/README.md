@@ -1,6 +1,6 @@
 # Spike S1: freestanding RyuJIT
 
-**Question** (OS-Plan.md §6): can clrjit be built to run inside the os.net kernel, and what must the kernel provide?
+**Question** (OS-Plan.md D3): can clrjit be built to run inside the os.net kernel, and what must the kernel provide?
 
 **Result (2026-11-26): feasible, with a bounded and permissively licensed import surface.**
 

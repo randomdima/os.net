@@ -39,7 +39,7 @@ namespace OsNet.Kernel.Execution
         /// <remarks>
         /// Full optimization, or tier 0 when asked (<see cref="MethodEntryPoints"/>); interface calls through the
         /// dispatch helper, as NativeAOT does; the kernel's ISA floor, x86-64-v2 (X86Base, 128-bit vectors and
-        /// Vector&lt;T&gt;): no AVX until context switches save AVX state (OS-Plan.md §5.3).
+        /// Vector&lt;T&gt;): no AVX until context switches save AVX state (OS-Plan.md D10).
         /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
@@ -149,7 +149,7 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// The stack-buffer guard value methods with unsafe buffers check on return (failure calls CORINFO_HELP_FAIL_FAST).
-        /// A constant: it guards against accidental overruns, not attackers (apps are trusted, OS-Plan.md §4.5).
+        /// A constant: it guards against accidental overruns, not attackers (apps are trusted, OS-Plan.md D5).
         /// </summary>
         private static void GetGSCookie(IntPtr self, IntPtr* exception, IntPtr* cookieValue, IntPtr** cookieAddress)
         {

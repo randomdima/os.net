@@ -1,363 +1,592 @@
 # os.net — Plan
 
-A minimal x86_64 operating system where .NET is the native platform. The core is written in C#, so IL takes the place of assembly. The kernel hosts the VM runtime, and applications are plain IL assemblies that the kernel loads, JIT-compiles and runs. The first target is a console on QEMU, and nothing else matters yet.
+os.net is an x86-64 operating system built the way a clean ASP.NET Core application is built. A small ahead-of-time compiled **nucleus** brings up the machine and hosts the .NET runtime and JIT. Everything else runs as ordinary JIT-compiled .NET code wired together by dependency injection, including drivers, file systems, networking, the shell and apps. IL is the executable format. There are no processes, no POSIX ABI and no native user code.
 
-Research, sources and verification status: [OS-Research.md](OS-Research.md). Paths cited below are in dotnet/runtime unless stated otherwise.
+- What is built and working: [README.md](README.md).
+- Known defects and cleanups, with the phase each belongs to: [Tech-Debt.md](Tech-Debt.md).
+- Threads, the thread pool and async, analysis and design: [Scheduling-Plan.md](Scheduling-Plan.md).
+- Background research and measurements (a dated snapshot): [OS-Research.md](OS-Research.md).
+
+Paths cited below are in this repository unless they name dotnet/runtime.
 
 ---
 
-## 1. Problem and context
+## 1. Principles
 
-- **Today .NET is always a guest.** The runtime sits on a host OS through a PAL (`pthread`, `mmap`, signals, `/proc`), and the BCL reaches the OS through `libSystem.Native`. Running it on a new OS normally means rebuilding a near-POSIX surface. The Haiku port took thousands of lines plus about 20 kernel patches. That is the opposite of a minimal OS.
-- **We want the inverse.** The OS exists *for* .NET:
-  - IL is the executable format. There is no ELF/PE loading of user programs and no POSIX or Linux/Windows ABI.
-  - Kernel services, drivers and the scheduler are C#.
-  - The execution engine (type loader, JIT, GC, exception handling) is part of the kernel.
-- **Per-app NativeAOT is rejected as the app model.** It was considered and dropped, because it turns every app into a native binary with its own runtime copy. MOOS took that route and it gave no type sharing and no safety.
-- **One constraint is unavoidable.** Before the first instruction runs, something must translate the kernel's own IL into machine code. Every runtime-as-OS precedent does this with a host-side *boot-image writer*: Jikes RVM, JNode, Singularity's Bartok, Cosmos, Tysos. We use stock ILC (the NativeAOT compiler) **only in that role**, as the "assembler" for the boot image. Applications never go through it.
+These are the goals the design answers to. Each is followed by the refinement that makes it buildable.
 
-## 2. Goal and success criteria
+1. **Minimal bootstrap; everything else is regular .NET.** Only what cannot be JIT-compiled, or must run before the JIT exists, is compiled into the boot image. That means memory, the GC, trap handling, CPU bring-up, the scheduler core and the execution engine itself. Drivers, services and apps are IL, loaded and compiled at run time.
+2. **Official sources first; author glue in C#.** We take components from dotnet/runtime wherever one fits, unmodified and pinned to one release. That covers RyuJIT, ILC's type system, NativeAOT's managed runtime layer, CoreLib and the BCL, and later the standalone GC (§3.13). We write only what binds them to bare metal: the JIT-EE host, the OS ABI, the unwinder, and the allocator and GC until upstream's GC replaces ours. Upstream C/C++ is acceptable inside the nucleus, as RyuJIT already is. We don't author new native code beyond thin glue.
+3. **The runtime owns the machine.** It gets all RAM and all cores, since nothing else on the system needs them. Memory management and scheduling are therefore simpler than on a general-purpose OS, though not absent:
+   - paging stays for the null page, guard pages and W^X;
+   - collection and compaction stay because garbage and fragmentation still accumulate;
+   - a small preemptive scheduler stays because BCL code blocks.
+4. **Async where it pays; blocking where it is simpler.**
+   - **Use async** where waits fan in: many concurrent requests, sockets, timers, and app-facing APIs. There, async saves threads and composes.
+   - **Block** where a thread has nothing else to do while it waits. Examples: a driver's receive loop waiting on its one interrupt line, the tier-up compiler, the finalizer, nucleus internals. A blocking wait there is simpler and no slower.
+   - **The rule** is the sane level, not async everywhere. An API that apps call is async when the operation can take long. Its implementation may still block a dedicated thread underneath.
+   - **Threads.** Kernel threads stay cheap enough that a dedicated thread per driver loop is fine. The thread pool runs everything else.
+5. **Interrupts are .NET waits.** A device interrupt does the minimum in interrupt context: acknowledge, then signal. Managed code sees the signal as an ordinary wait: a blocking `Wait()` for a dedicated driver thread, or a `WaitAsync()` awaitable where completions fan into async callers. CPU exceptions (page faults, divide errors) remain the hardware mechanism behind .NET's own exceptions.
+6. **Composition by dependency injection.** The OS boots as a Generic Host. Drivers are services: singletons per device, with scoped handlers where a per-request lifetime fits. OS services (files, terminal, network) are services layered over drivers. A component receives exactly the services it asks for, which makes DI double as capability passing.
+7. **Apps are hosted components, not processes, in one shared runtime.** An app runs in its own DI scope, with its own load context, its own scheduler context and its own cancellation token.
+   - Apps can pass each other ordinary managed objects (services, data, delegates), not only messages. That is the benefit of a shared runtime and is kept on purpose.
+   - The app unit is the seed of isolation: lifetime, ownership and fault containment. It is not a memory boundary.
+   - How objects cross between apps without breaking unload or stop is a design question still to be settled (§3.11).
+8. **Hexagonal structure.** Ports are interfaces in a contracts assembly that depends on nothing os.net-specific. Adapters are drivers, platform code and the BCL ABI. OS service logic (FAT, TCP/IP) depends only on ports, so it is testable on stock .NET.
 
-**The demo is done when, on QEMU (`q35`, 1–4 vCPUs, 256 MiB RAM, KVM and TCG):**
-
-1. It boots to an os.net console prompt in under 3 s (KVM). Output goes to the framebuffer and serial, and input comes from the PS/2 keyboard and serial.
-2. `run hello.dll` executes an assembly produced by an **unmodified `dotnet build`** (`net11.0`, no special SDK) and loaded from the boot ramdisk.
-3. Apps can use the following, with reasonable behaviour:
-   - `Console` write, `ReadLine` and `ReadKey`;
-   - strings and formatting, collections, LINQ;
-   - generics and interface/virtual dispatch;
-   - exceptions, including `NullReferenceException` raised from hardware faults;
-   - `Thread`, `Monitor`, `Task`/`async`, `Timer`;
-   - `Stopwatch`, `DateTime` (UTC), `Math`, `Span`;
-   - GC under sustained allocation pressure.
-4. An unhandled exception or crash in an app ends that app. The shell reports it and keeps running.
-5. The agreed conformance subset passes at or above an agreed threshold (proposed: 90% of the selected `src/tests` JIT/GC/EH/threading tests). The subset is defined in M5.
-6. CI boots the image and runs all test layers headless on every change.
-
-**Non-goals for the demo:**
-- networking and files on disk (persistent storage is M7);
-- globalization (`InvariantGlobalization` semantics);
+**Non-goals for now:**
+- POSIX or Linux compatibility, and native (non-IL) user code;
+- multiple users, a GUI, globalization (invariant mode);
 - `Reflection.Emit`;
-- security isolation between apps;
-- real hardware, multiple users, GUI.
+- memory or security isolation between apps (see §3.11).
 
-## 3. Architecture overview
+## 2. Where we are
+
+Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json` and a small HTTP server. ASP.NET Core does not start yet.
+
+**The gap to the principles is structural.** All kernel services are compiled into the boot image as static classes, and the boot code calls them directly (`src/Kernel/KernelMain.cs`). Only apps are JIT-compiled.
+
+| Area | Today | Target |
+|---|---|---|
+| Boot image | Kernel, drivers, FAT, VFS, TCP/IP, shell, all AOT | Nucleus only |
+| Services | Static classes (`NetworkStack`, `Tcp`, `Vfs`, `VirtioNet.Device`) | DI services in the host world behind ports |
+| BCL ABI (`SystemNative_*`) | Kernel exports with global descriptor tables | Thin adapters onto host services; descriptor tables per app scope |
+| Interrupts | MSI-X handler wakes a dedicated kernel thread (nucleus code) | The same shape behind an interrupt-line capability, with blocking and awaitable waits, used by host drivers |
+| Scheduling | One shared run queue under one kernel lock | Per-CPU run queues; finer locks |
+| Apps | Share one domain; `AppHost` catches crashes | Scoped components with load context and cancellation, sharing managed objects under ownership rules |
+| GC | Non-moving mark-sweep, conservative stacks, 1 GiB on-demand heap | Whole-RAM heap; precise roots; generational and compacting |
+| Boot cost | Kernel code precompiled; apps JIT-compiled | Host and drivers JIT-compiled; persistent code cache |
+
+The reviews behind this plan also found correctness defects. Examples are an idle wake-up race, unsynchronised JIT frame tables, FAT nodes going stale after unlink, and a DHCP parser that can panic the kernel. They are listed in [Tech-Debt.md](Tech-Debt.md) and scheduled into phase P0 or into the phase that rewrites the affected code.
+
+## 3. Target architecture
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│ App domains (IL): app.dll + BCL IL + System.Private.CoreLib IL   │
-│   (NativeAOT flavour), loaded from ramdisk/disk, JIT-compiled    │
-├──────────── os.net ABI: P/Invoke surface implemented in C# ──────┤
-│ Execution Engine (C#): metadata loader · type builder ·          │
-│   JIT host (CorInfoImpl-based) · code manager · domain manager   │
-│ Kernel services (C#): scheduler · memory · console · VFS ·       │
-│   driver framework · drivers                                     │
-│ Kernel world: kernel C# + CoreLib, compiled into the boot image  │
-│   by ILC; NativeAOT runtime (GC, EH, stackwalk, thread store)    │
-│   running on a kernel PAL implemented in C#                      │
-│ Vendored native, reused not authored: clrjit, NativeAOT runtime  │
-│   C++, LLVM libunwind + libc++abi, small freestanding libc       │
-│ asm shim (small): entry, ISR/IPI stubs, context switch,          │
-│   privileged instructions                                        │
-├──────────────────────────────────────────────────────────────────┤
-│ Limine (BIOS+UEFI) · x86_64 (QEMU q35 → real hardware later)     │
-└──────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│ Apps: IL assemblies, each a hosted component in its own scope         │
+│   own load context · TaskScheduler · CancellationToken · descriptors  │
+├──── cross-app contracts: shared types · objects by reference (§3.11) ─┤
+│ Host world (JIT): Generic Host = composition root, "init"             │
+│   OS services: VFS + FAT · TCP/IP + DNS · terminal · app manager      │
+│   drivers: virtio-blk · virtio-net · PCI enumerator · (later NVMe…)   │
+│   BCL ABI adapters: SystemNative_* / CryptoNative_* → services        │
+│   own copy of CoreLib + BCL + Microsoft.Extensions.*                  │
+├────────────── ports: OsNet contracts assembly (interfaces only) ──────┤
+│ Nucleus (AOT boot image, C#)                                          │
+│   memory: frames, paging, kernel VA · GC heap and collector           │
+│   CPUs: GDT/IDT, traps, APIC, SMP, scheduler core, timers             │
+│   execution engine: type system, JIT-EE host, RyuJIT, code heap       │
+│   capabilities: MMIO · DMA · interrupt lines · port I/O · PCI config  │
+│   boot log (serial) · recovery shell                                  │
+├──────────────────────────────────────────────────────────────────────┤
+│ asm shim (entry, ISR stubs, context switch, Rhp* stubs) · RyuJIT C++  │
+│ Limine (BIOS + UEFI) · x86-64                                         │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Authored code is C#**, apart from the asm shim and thin glue. The native components are reused upstream code, the same way firmware is reused.
+### 3.1 Nucleus
 
-## 4. Options considered
+**What stays ahead-of-time compiled:**
+- what the JIT needs in order to run: memory, the GC, the execution engine, the native heap and RyuJIT;
+- what runs before any managed world exists: CPU bring-up and boot-module parsing;
+- what runs in interrupt context or under the scheduler lock: trap dispatch, context switch and stop-the-world.
 
-### 4.1 How the IL core becomes machine code (bootstrap)
+Everything else is a candidate to leave the boot image. The test for each piece is: *does it need to run before the host world exists, or in interrupt context?*
 
-| Option | Verdict |
-|---|---|
-| **A. Stock ILC as boot-image writer** (Cosmos gen3 pattern): kernel C# → ILC → ELF object → `ld.lld` with a linker script → Limine | **Recommended.** Proven and maintained, with optimising RyuJIT codegen and the real CoreLib. It is a pure build tool: apps never see it. |
-| B. Write our own IL→x64 compiler (IL2CPU, I3L, tysila, MOSA style) | Rejected. Every precedent stalled on compiler quality and completeness (Cosmos dropped IL2CPU for this reason). |
-| C. Make the kernel C++ (port the CoreCLR VM) and run IL on top | Rejected. The core would not be IL, and the CoreCLR VM needs a large Win32-like PAL. |
+**What the nucleus provides:**
+- **Capabilities.** It exposes hardware as capability objects rather than raw addresses (§3.4), and it grants them to the host's driver framework. It enumerates no devices on the host's behalf beyond what boot needs. It keeps ACPI table discovery and the PCI configuration window, which serve both early boot and the host enumerator.
+- **Boot log and recovery shell.** It keeps a serial log and a recovery shell. If the host world fails to start or dies, the machine still answers on serial. The framebuffer console becomes a host service once the host is up. Until then, early output is serial only, or a minimal framebuffer writer.
+- **Kernel-world rules (§5.1).** The nucleus is the only place they apply. Host code is ordinary .NET.
 
-**Long-term closure:** ILC is itself a .NET program. Once the EE can run large apps, ILC can run *on os.net* and rebuild os.net's boot image. This is the Jikes-style metacircular end state and an optional milestone (M9).
+**Size goal.** The nucleus shrinks as phases P3–P5 move code out. Execution, Runtime, Memory, Arch and Threading are about 11k lines today and stay. Net, FileSystems, Drivers, most of Platform and the shell, about 6k lines, leave.
 
-### 4.2 Runtime substrate for the kernel world (GC, EH, stackwalk)
+### 3.2 Host world and boot sequence
 
-| Option | Verdict |
-|---|---|
-| A. Reuse the NativeAOT C++ runtime (`src/coreclr/nativeaot/Runtime` + `src/coreclr/gc`), either prebuilt against a kernel "runtime libc" or rebuilt with an os.net PAL | **Rejected (2026-11-25).** Measured in OS-Research.md §9: the prebuilt runtime needs about 110 libc/pthread functions and Linux signal/`ucontext_t` semantics for GC suspension. A source build avoids the Linux shape but leaves the system's core in C++ beside the kernel, as a dotnet/runtime fork. Neither fits a pure .NET system. |
-| **B. Managed runtime in C#.** Reuse NativeAOT's C# runtime layer (`Runtime.Base`: casting, interface dispatch, two-pass exception dispatch; MIT). Write in C#: the allocator, the GC, the stack-frame iterator (unwind info plus GC info decoding) and the thread store. | **Recommended (chosen 2026-11-25).** One language from the scheduler to the JIT host. **The kernel owns thread suspension:** the GC asks the scheduler to stop threads and reads their saved contexts, with no signals or hijack emulation. The unwinder and GC-info decoding are verifiable on the host against ILC output. Cosmos gen3 demonstrates the route. **Cost:** GC quality starts low (non-moving mark-sweep, conservative stack roots), and precision and compaction are later work. |
-| C. Minimal corelib without GC (zerolib/MOOS) | Rejected. No GC, no EH, and it cannot host apps. |
+The host world is an app world like the one apps use today: its own CoreLib and BCL compiled from IL, plus `Microsoft.Extensions.*`. Apps share this world and its runtime by design (§3.11).
 
-### 4.3 Execution engine for IL apps
+**Boot sequence:**
+1. Limine loads the nucleus, then the nucleus initialises memory, CPUs, the GC and the execution engine. This is today's boot up to `Modules.Initialize` plus SMP.
+2. The nucleus creates the host domain and runs the host entry point (`OsNet.Host`, an IL assembly in the boot ramdisk), as it runs an app today.
+3. The host builds a Generic Host:
+   - configuration comes from the kernel command line;
+   - logging goes to the nucleus log;
+   - the driver framework enumerates devices through nucleus capabilities and registers driver services;
+   - OS services register on top of the drivers;
+   - the shell and auto-started apps are hosted services.
+4. `IHostApplicationLifetime` maps to shutdown and reboot.
 
-| Option | Verdict |
-|---|---|
-| **A. In-kernel RyuJIT driven by a managed EE built on ILC's own `CorInfoImpl` + TypeSystem.** This is CoreRT's "JIT mode" revived on current code. | **Recommended.** Reuses the exact compiler and object model the boot image already uses, so JIT-ed and AOT code interoperate under one runtime. The host contract is small (`ICorJitHost`) and the EE side already exists in C# (`tools/Common/JitInterface`). Main risk: building clrjit freestanding (C++ exceptions, PAL stub). Gated by spike S1. |
-| B. IL interpreter written in C# | Fallback, or an optional tier-0. Simple and fully managed, but slow, and it is a second execution model to keep correct. The CoreCLR interpreter *compiler* (`src/coreclr/interpreter`) speaks the same JIT-EE interface, so a C# executor could reuse it. |
-| C. Port the CoreCLR VM + JIT | Rejected (see 4.1 C). |
-| D. Install-time AOT on device (Singularity style, ILC running in the OS) | Later optimisation, not the base model. It needs A working first, and per-app images bring back the duplicated-runtime problem unless the type universe is shared. |
+**The boot ramdisk must carry the host's closure.** That means CoreLib, the BCL subset, `Microsoft.Extensions.DependencyInjection`/`Hosting`/`Logging`/`Options`/`Configuration`, the host, and every driver and service needed to reach the data disk. The disk is mounted *by* the host, so nothing on the disk can be needed to start it. Today the DI container and Hosting implementations are in the ASP.NET Core shared framework, which is on the data disk. They move to the ramdisk.
 
-### 4.4 Type-universe model (key early decision; spike S2 decides)
+### 3.3 The nucleus–host boundary
+
+There are two directions:
+- **Host to nucleus.** The host calls capability operations: map an MMIO region, allocate DMA memory, bind an interrupt line, read PCI configuration. These are P/Invokes bound to nucleus exports, which is today's mechanism for `SystemNative_*`. They are wrapped in host-side classes implementing the port interfaces, so no driver sees a P/Invoke.
+- **BCL to host services.** Unmodified BCL code calls `SystemNative_Read`, `SystemNative_Socket` and so on. These calls must reach host services.
+
+**Options for the BCL-to-host path:**
 
 | Option | Trade-off |
 |---|---|
-| **A. Per-domain universe.** Each app domain loads its own CoreLib/BCL from IL. Its types are distinct from the kernel's and from other domains'. All universes share one runtime and one GC heap. | **Recommended target.** No mapping between AOT boot-image types and ECMA metadata. Matches the Singularity, JX and KaffeOS lesson (no shared objects, independent teardown). Cost: CoreLib startup code is JIT-ed per domain. A hello world is probably hundreds to low thousands of methods; measure it in S2. Relies on the NativeAOT runtime handling multiple class libraries (`GetRuntimeException`-style classlib callbacks). That support needs verification. |
-| B. Shared universe. Apps bind to the kernel's precompiled CoreLib types. | Faster startup and less memory. Needs the boot image to keep full metadata, untrimmed framework code, and a robust AOT-type ↔ ECMA-token mapping. That mapping is the part CoreRT never finished. Kernel and app objects can mix, which weakens isolation. |
+| A. The nucleus keeps the exports and calls the host through function pointers the host registers at start | Works with today's binder. Each call crosses from app code to the nucleus and back into app code: two transitions plus a dispatch table. The ABI stays split between two places. |
+| **B. The engine binds BCL P/Invokes directly to host methods** that declare which entry point they implement | **Recommended.** One managed-to-managed call, so the ABI lives next to the service it adapts. The binder (`Execution/NativeBinding.cs`) already resolves P/Invokes per entry point; it gains a source. The target methods need a calling convention compatible with the P/Invoke call site. The implementer decides between `UnmanagedCallersOnly` targets and a direct managed binding that skips the transition. |
 
-### 4.5 Protection model
+Whichever is chosen, an entry point that nothing implements keeps today's behaviour: it binds to a stub that throws `EntryPointNotFoundException` when called.
 
-| Option | Verdict |
-|---|---|
-| **A. Ring 0, single address space, trusted apps** | **Recommended for the demo.** No mode switches and the simplest kernel. Honest limitation: CoreLib and ordinary apps use `unsafe`/`Unsafe`, and Spectre defeats in-process confidentiality, so this is **not** a security boundary. Fault containment (crash ⇒ domain teardown) is still a goal. |
-| B. Ring 3 per domain with its own page table | Later, behind the same ABI. Keep every app→kernel transition behind one boundary so this move stays local. |
-| C. Verified-IL software isolation (Singularity) | Later research. Needs load-time IL verification and a sealed app model. |
+### 3.4 Ports and capabilities
 
-### 4.6 os.net ABI (how BCL IL reaches the kernel)
+**Ports** live in a contracts assembly (name to decide). It contains interfaces and data types only, and depends only on the BCL and `Microsoft.Extensions.*.Abstractions`. Initial set, grounded in today's code:
 
-| Option | Verdict |
-|---|---|
-| **A. Implement the subset of `libSystem.Native`-shaped exports that the BCL actually reaches, in C#**, and resolve app P/Invokes to kernel implementations | **Recommended.** BCL IL is used unmodified. The surface is curated and discovered incrementally: an unresolved P/Invoke fails loudly with its name. This borrows *function shapes*, not Linux: there are no syscall numbers, no ELF and no POSIX semantics beyond what each function's contract needs. |
-| B. Substitute whole assemblies, e.g. an os.net `System.Console` with the same public surface, through the EE's binder | Complementary. Use it where the Unix implementation drags in too much, for example terminfo/termios in `ConsolePal.Unix`, or `/usr/share/zoneinfo` in `TimeZoneInfo`. |
-| C. Fork dotnet/runtime with a new `TargetOS` | Not for the demo. Heavy maintenance, though it is the clean path if os.net outgrows A and B. |
-
-App-supplied native libraries are refused: there is no native code in os.net apps.
-
-### 4.7 Boot
-
-**Limine** (BSD-2) is recommended. It provides higher-half ELF loading, HHDM, memory map, framebuffer, AP start, modules for the ramdisk, RSDP and TSC frequency, and it boots BIOS and UEFI from one hybrid ISO.
-
-The alternatives are rejected:
-- **Multiboot2/GRUB** needs our own long-mode trampoline and SMP start.
-- **A raw UEFI app** works for a spike only. It is UEFI-only and needs our own ExitBootServices and AP start.
-
-## 5. Key design decisions and constraints
-
-### 5.1 Two worlds, one runtime
-- **Kernel world.** C# compiled into the boot image. It can use CoreLib and the BCL subset that ILC compiles in.
-- **App world.** Domains of JIT-ed IL.
-- **Both run on one NativeAOT runtime instance and one GC heap** for the demo.
-- **The ABI between them copies data.** Kernel code never stores references to app objects, and apps never receive kernel objects. This keeps domain teardown and the later move to ring 3 or per-domain heaps tractable.
-
-### 5.2 Kernel-world coding rules (enforced, not advisory)
-- **Interrupt handlers, the scheduler core, the allocator slow path, the PAL suspension path and the panic path:**
-  - **no GC allocation**, no lazy static constructors, no exceptions, no locks that GC-suspendable code can hold;
-  - enforced by a Roslyn analyzer on marked types/methods, plus debug asserts in the runtime allocation helpers keyed on per-CPU state.
-- **Hardware access goes through a narrow C# facade over the asm shim** (port I/O, MSRs, CR registers, `cpuid`, `invlpg`, `hlt`, XSAVE). The same facade is the seam for host unit tests.
-- **MMIO** uses `Volatile` accesses at the register's native width. Register structs are never copied.
-- **DMA memory comes from the physical frame allocator.** It is never on the GC heap.
-- **Interrupt entry:**
-  - full register and XSAVE state is saved;
-  - RSP stays 16-byte aligned;
-  - stacks switch away from the interrupted stack (IST or the stub switches), because interrupts do not move the red zone in ring 0;
-  - native code is built `-mno-red-zone`.
-
-### 5.3 CPU feature and SIMD policy
-- Enable SSE/XSAVE in the asm shim before any managed code runs.
-- XSAVE/XRSTOR eagerly on context switch, sized from CPUID.
-- **The JIT ISA level and the boot-image ILC target must never exceed the state the kernel saves.** Start at x86-64-v2 (no AVX). Raise to v3 only once AVX state save is tested.
-
-### 5.4 Memory
-- Higher-half kernel. Keep Limine's HHDM for physical access.
-- Kernel page tables are our own, with NX, guard pages under every thread stack, and PAT (UC for MMIO, WC for the framebuffer).
-- Three allocators with separate responsibilities:
-  - **physical frame allocator** for DMA, page tables and stacks;
-  - **kernel virtual-range allocator**;
-  - **the GC heap**, which asks the PAL for large ranges. Its reserve/commit can be backed eagerly, as in the WASM `gcenv`. Real decommit is an optimisation.
-- Out-of-memory is fatal only for the requesting domain when possible.
-
-### 5.5 Scheduler (C#)
-- **Thread model.** Kernel threads map 1:1 to runtime threads. App, finalizer, threadpool and timer threads are all ordinary kernel threads tagged with their domain.
-- **Preemption.** Preemptive with a timer tick: TSC-deadline one-shot, programmed to the earlier of quantum end and the next sleeper. Preemption may land anywhere in managed code; GC correctness comes from suspension (5.6), not from cooperative-only switching.
-- **Phases:**
-  1. uniprocessor round-robin;
-  2. priority classes (deferred interrupt work > GC/finalizer > app);
-  3. per-CPU run queues with IPI wake-up and simple work stealing.
-- **Idle** is `hlt` with interrupts enabled.
-- **Wait primitives.** The runtime's PAL needs mutexes, condition variables/events, sleeps and thread exit. These are implemented directly on kernel wait queues; there is no futex syscall, because this is the kernel.
-- **Pluggability.** Scheduling policy sits behind an interface so it can be swapped and host-tested. The context-switch mechanism is in the asm shim.
-- **Stack overflow.** Detected through the guard page. It terminates the domain and never panics the kernel.
-- **SMP step (M6), as built so far and next.** Done: APs start through Limine's MP request with their own GDT, TSS and IST stacks, and per-CPU state is reached through the GS base (current thread, idle thread, handler nesting). Next, in order, each kept green on `-smp 4`:
-  1. *Kernel lock.* `InterruptGuard` is today's mutual exclusion: interrupts off on one CPU. It becomes interrupts off plus one global spinlock, owned by a CPU with a per-CPU recursion depth. The interrupt dispatcher takes it for the whole handler. A context switch happens with the lock held: it stays with the CPU, and each thread's own depth is saved and restored with its context. This is coarse but correct; finer locks come later where contention shows.
-  2. *Scheduling on APs.* Each AP adopts its start stack as its idle thread, starts its LAPIC timer, and takes threads from the shared run queue. Only the BSP's tick advances time and wakes sleepers. An idle CPU is woken by IPI when a thread becomes ready.
-  3. *Stopping CPUs for collections.* The collecting CPU holds the lock and sends a stop IPI. Every other CPU, whether in the IPI handler or spinning for the lock, records its current stack pointer in its running thread and acknowledges. The collector waits for all acknowledgements, then scans those stacks from the recorded pointers, as it already scans the stacks of threads that are not running.
-  4. *TLB shootdown.* Unmapping kernel ranges (stack and code-heap frees) broadcasts an invalidation IPI.
-
-### 5.6 GC suspension and hardware faults
-- **Suspension (managed runtime, §4.2 B).** The GC asks the scheduler to stop every other thread. Threads that are not running already have saved contexts. On SMP, running threads are stopped by IPI, and the handler saves the interrupted context into the thread object. No signals and no return-address hijacking are needed while stack roots are conservative. Precise roots later require stopping at GC safe points, via GC poll or hijack driven directly by the scheduler.
-- **`FlushProcessWriteBuffers`** becomes an IPI broadcast.
-- **Bring-up order:**
-  1. conservative stack reporting (`FEATURE_CONSERVATIVE_GC`, supported by NativeAOT);
-  2. precise reporting.
-  
-  Cooperative-polling-only mode (as WASM uses) is the fallback if IPI hijack proves unstable.
-- **Hardware faults inside managed code** go to the runtime's hardware-exception path:
-  - `#PF` at a low address → `NullReferenceException`;
-  - `#DE` → `DivideByZeroException`.
-  
-  Faults elsewhere are kernel panics, with a managed and native stack dump over serial.
-
-### 5.7 Execution engine
-- **Pipeline.**
-  - Metadata: `System.Reflection.Metadata` plus ILC's `TypeSystem/Ecma`.
-  - Type building: field layout, vtables, interface maps and generic dictionaries, using NativeAOT's `MethodTable` format.
-  - JIT: RyuJIT through a `CorInfoImpl`-derived host.
-  - Code manager: publishes code with unwind info, GC info and EH info so the runtime's stackwalker, GC and EH treat JIT-ed frames like AOT frames.
-  - Lazy compilation: methods compile on first call through stubs.
-- **Corelib for apps** is the NativeAOT flavour of `System.Private.CoreLib` IL, which ships in the ILCompiler package's `framework/` folder. It is the one designed for this runtime's `RuntimeImport`s and ILC intrinsics. The rest of the BCL is the standard `linux-x64` runtime-pack IL, carried on the ramdisk.
-- **Version pinning.** Pin one dotnet/runtime release tag (.NET 11.0.x) for every vendored piece. The JIT-EE GUID, the `MethodTable` layout and CoreLib internals must match exactly. Upgrading .NET is an explicit project task, never incidental.
-- **Debug support.** Register JIT-ed code with GDB's JIT interface, and keep a symbol map for the boot image.
-
-### 5.8 Console
-- **Output.** Serial (16550) first, used for logs and the test transport. Then a C# framebuffer text renderer with a PSF2 font and a minimal ANSI subset.
-- **Input.** PS/2 keyboard (scancode set 1) and serial, decoded into key events with modifiers, which back `ReadKey`. Line editing (echo, backspace, history later) lives in the kernel console, which backs `ReadLine`.
-- **Shell.** The shell is itself an IL app. Kernel-built-in commands exist only for recovery.
-
-### 5.9 Licensing
-- Use **MIT** for os.net, matching dotnet/runtime.
-- Allowed vendored components: Limine (BSD-2), uACPI (MIT), LLVM libunwind/libc++abi (Apache-2.0 with LLVM exception), and a permissive libc (picolibc or mlibc; see open decisions).
-- **No GPL code is copied or linked.** Linux source may be read for device behaviour only.
-- Ship a `THIRD_PARTY_NOTICES` file from the first vendored component onward.
-
-## 6. De-risking spikes (before committing to M4)
-
-Run these in parallel with M0–M2. Each ends in a written go/no-go.
-
-- **S1 — freestanding clrjit.** *Status (2026-11-26): go.* The JIT builds with kernel flags and needs 125 symbols from known, permissively licensed sources. It runs inside the QEMU kernel, driven by a C# `ICorJitInfo`, and compiles IL methods that the kernel tests then execute (`spikes/s1-clrjit/README.md`). C++ exceptions are not needed yet: JIT failures panic. Build clrjit (pinned tag) as a static library against a stub PAL/CRT plus LLVM libc++abi and libunwind, with no host OS. Prove it compiles a method when driven through the JIT interface, first in a host harness with no libc dependencies, then inside the QEMU kernel. **No-go triggers:** C++ runtime size or unwinding in ring 0 proves intractable. In that case the fallback is a C# interpreter executor (4.3 B) and the JIT is revisited later.
-- **S2 — EE on host.** On ordinary Linux, as a NativeAOT-compiled host process, load an IL assembly, build its types, JIT its methods with in-process RyuJIT, and run them. This validates the CoreRT-JIT-mode design on current code, without any kernel complexity. It also decides 4.4 (per-domain vs shared universe) and measures per-domain CoreLib JIT cost. **This harness becomes a permanent test layer** (section 9).
-- **S3 — NativeAOT runtime on a kernel PAL.** Boot image with the real runtime and GC on stub PAL functions. GC initialises, allocates and collects on one CPU in QEMU.
-
-## 7. Milestones
-
-Sizing is a rough range for one experienced engineer, in person-weeks, and is intentionally wide. The demo (M0–M5) is roughly 7–13 person-months.
-
-| # | Milestone | Exit criteria | Size |
-|---|---|---|---|
-| M0 | **Toolchain and first light** | Reproducible build container. Kernel C# → ILC → `ld.lld` → Limine ISO. Prints over serial in QEMU and exits through `isa-debug-exit`. CI runs it. | 1–2 |
-| M1 | **CPU and memory** | Own GDT/TSS/IDT. CPU exceptions reach a managed panic with register dump and symbolised stack. Frame allocator, page tables, kernel VA allocator. LAPIC + TSC-deadline timer. XSAVE enabled. | 2–4 |
-| M2 | **Runtime in the kernel** (S3 grows into this) | NativeAOT runtime and the real CoreLib on the kernel PAL. GC (conservative first), `try/catch/finally`, kernel threads, uniprocessor preemptive scheduler, wait primitives, IPI/self suspension. 10-minute kernel-world stress with no failure. | 6–12 |
-| M3 | **Console** | Framebuffer text plus serial mirror, PS/2 and serial input, key events, kernel line editing, kernel log levels. | 1–2 |
-| M4 | **EE I: hello.dll** (needs S1 + S2 go). *Exit criterion met (2026-11-26): an unmodified hello.dll prints through os.net's System.Console; see README for what the engine covers and what is still missing.* | Ramdisk with IL assemblies. Metadata loading, type building, RyuJIT in kernel, lazy compilation, os.net ABI for console output. Unmodified `hello.dll` prints. | 8–16 |
-| M5 | **EE II: the demo**. *Status (2026-11-26): met except as noted. GC through JIT-compiled frames is conservative rather than precise; apps share one domain, and an app's crash ends the app (AppHost), not a domain; the conformance subset is os.net's own `apps/Bcl` (about 50 checks: collections, LINQ, generics, reflection, GC, finalizers, files), not yet the `src/tests` selection.* | Generics, interfaces, statics/cctors, EH across JIT-ed frames, precise GC through JIT-ed frames, threads/`Monitor`/`Task`/`async`/timers, `ReadLine`/`ReadKey`, domain teardown on crash. IL shell launching apps. Conformance subset defined and at threshold. | 8–16 |
-| M6 | **SMP**. *Status (2026-11-26): threads run on all CPUs under one kernel lock; collections stop every CPU by IPI; tests green at -smp 4. TLB shootdown and per-CPU run queues remain.* | APs online, per-CPU run queues, IPIs, TLB shootdown, GC suspension across CPUs, precise suspension with hijack. Tests green at `-smp 1/2/4/8`. | 4–8 |
-| M7 | **Storage**. *Status (2026-11-26): met, with polling instead of MSI-X. PCI over ECAM, virtio-pci, virtio-blk, FAT16/FAT32 read and write, a VFS behind `SystemNative_*`, so `System.IO.File` works; apps load from `/disk/apps`.* | PCI/ECAM, MSI-X, virtio-pci transport, virtio-blk, FAT (C# port, or FatFs behind the ABI), VFS → `System.IO.File`. Apps load from disk. | 3–6 |
-| M8 | **Real hardware** | uACPI (shutdown/reset, `_PRT`), NVMe or AHCI, xHCI + HID boot keyboard. Boots on 1–2 lab machines from USB. | 6–12+ |
-| M9 | **Optional** | virtio-net + a TCP/IP stack; persistent JIT code cache; ring-3 domains; per-domain heaps; ILC self-hosting on os.net. | open |
-
-Dependency notes:
-- M3 can overlap M2.
-- S1/S2 run during M0–M2.
-- M6 can start after M2 if staffing allows, but it doubles the debugging surface. Prefer to finish M5 on one CPU first.
-
-## 8. Drivers
-
-### 8.1 Driver framework
-- **Manifests.** Drivers are C# classes with a declarative manifest (Singularity idea): matching PCI vendor/class IDs, required BARs, interrupt count, DMA needs.
-- **Capabilities.** The framework enumerates buses, matches manifests and hands the driver capability objects rather than raw addresses:
-  - an MMIO region;
-  - an interrupt line (MSI-X vector);
-  - a DMA pool;
-  - a port range.
-- **Why.** This keeps drivers testable, and it keeps a later move to isolated or user-mode drivers a refactor rather than a rewrite.
-- **Interrupt work.** Handlers only acknowledge the device and signal a deferred-work thread, which does the real work with normal allocation rules.
-- **Polling.** Polling mode is a first-class option for bring-up.
-
-### 8.2 Priority
-- **Console demo:** serial, framebuffer, PS/2, RTC, LAPIC/TSC timer, static ACPI tables (MADT, MCFG, HPET). Then PCI/ECAM and MSI-X (M7).
-- **QEMU I/O:** virtio-pci modern transport, then virtio-blk, then virtio-net.
-- **Real hardware:** NVMe → AHCI → e1000e → xHCI + HID.
-
-### 8.3 Process for porting an open-source driver
-1. **Confirm a QEMU device model exists** and decide the reference set.
-2. **License gate.** Prefer specs plus permissive sources: Redox and the rcore `virtio-drivers` crate (MIT), Haiku (MIT), FreeBSD, OpenBSD and NetBSD (BSD/ISC), SerenityOS (BSD-2), Cosmos (BSD-3), MOOS (Unlicense). Linux (GPLv2) is for reading device behaviour and quirks only; do not translate its structure or code. Record the sources used.
-3. **Write a short device note:** register map, initialisation state machine, queue/descriptor formats, interrupt and error semantics, known errata.
-4. **Implement in C# against the driver framework.**
-   - Translating code is acceptable from permissive sources only. Keep the original copyright notices in the file and in `THIRD_PARTY_NOTICES`.
-   - Mechanical tools (ClangSharp/CppSharp/c2cs) are for generating struct and constant definitions, not logic.
-   - LLM-assisted translation of small units needs line-by-line review against the spec.
-5. **Bring up in QEMU with that device's trace events on.**
-   - Polling first, then MSI-X.
-   - Compare the trace against a reference OS running the same QEMU command line.
-6. **Test** with fault injection (`blkdebug`, packet filters), stress and soak, and multiple queue depths.
-7. **Validate on real hardware** and add a quirk table where needed.
-
-**Linking C libraries.** This is allowed only where rewriting returns little: uACPI for AML, optionally FatFs and lwIP. They sit behind a narrow C# interface, compiled freestanding with the same flags as the other vendored native code.
-
-**Rejected for now:**
-- compatibility shims such as DDE, LinuxKPI or rump (large, and against the "core in IL" goal);
-- user-space driver processes (they need ring-3 domains first).
-
-## 9. Test strategy
-
-What must be proven, layer by layer:
-
-1. **Host unit tests (xUnit on stock .NET).** Pure-logic kernel components run on the host through the hardware facade seam:
-   - frame and VA allocators, page-table builders;
-   - scheduler policy, timer wheel/heap, ring buffers;
-   - key decoding and line editing;
-   - ACPI table parsing, FAT parsing.
-
-   **Must prove:** logic correctness with fast feedback.
-2. **EE-on-host harness (from S2).** The execution engine runs as a NativeAOT Linux process and executes IL test assemblies. Results are compared **differentially against stock CoreCLR** for the same assembly. This is where most EE bugs should be caught, with normal debuggers and sanitizers on the native parts.
-3. **In-kernel test suites.**
-   - Test-mode boot images run registered suites (discovered at build time by a source generator, not reflection).
-   - Results go over serial in a framed format to a host runner that emits JUnit XML.
-   - Pass/fail is reported through `isa-debug-exit`.
-
-   **Must prove:** subsystems work on real (emulated) hardware semantics: interrupts, timers, paging, suspension.
-4. **System tests.** Boot to the shell, drive it with scripted serial input (and QEMU `sendkey` for the PS/2 path), and compare output with golden files. Covers the demo criteria in section 2.
-5. **Conformance.**
-   - The selected subset of dotnet/runtime `src/tests` (JIT, GC, EH, threading) runs as IL apps on os.net, with the pass rate tracked over time.
-   - Libraries tests come later; they need heavy reflection and xUnit hosting.
-6. **Differential fuzzing.** Fuzzlyn-generated programs run on host CoreCLR and on os.net, and the outputs are compared. This catches JIT-host, GC-info and EH-registration bugs.
-7. **Stress modes.**
-   - GC stress: collect at every Nth allocation, and at safe points when supported.
-   - Scheduler chaos: randomised quantum and preemption points.
-   - Allocation pressure, long soak runs.
-   - SMP variants (`-smp 1/2/4/8`).
-8. **Determinism and diagnosis.**
-   - QEMU icount record/replay for any flaky failure, so it can be replayed, debugged in reverse with GDB, and kept as a CI artifact.
-   - Panic output always includes registers, the native stack and the managed stack.
-9. **CI matrix.**
-   - TCG and KVM; Debug and Release; 1 and 4 vCPUs.
-   - Artifacts: ISO, serial logs, and replay files on failure.
-10. **Real-hardware lab (M8).** Two or three machines with serial output where possible, USB/iPXE boot, and switchable power.
-
-## 10. Risks and failure modes
-
-| Risk | Impact | Mitigation |
+| Port | Today | Notes |
 |---|---|---|
-| clrjit cannot be built freestanding at acceptable cost (C++ EH, PAL, CRT) | Blocks 4.3 A | Spike S1 first. Fallback: C# interpreter executor; revisit JIT later. |
-| Reviving CoreRT JIT mode on current ILC code is larger than expected (type building, dictionaries, dispatch cells, statics, code manager) | M4/M5 slip | S2 on host first, with differential tests. Build incrementally behind the EE-on-host harness. |
-| NativeAOT runtime does not support multiple class libraries / type universes cleanly | 4.4 A fails | S2 decides early. Fallback is 4.4 B (shared universe) with full metadata kept in the boot image. |
-| JIT-EE interface and CoreLib internals change between .NET versions | Silent breakage on upgrades | Pin one release tag for every vendored piece. Upgrades are dedicated tasks gated by the full test matrix. |
-| GC holes: wrong GC info or unwind registration for JIT-ed frames, or suspension at unsafe kernel points | Random memory corruption, hard to debug | Conservative mode first. GC stress. Differential fuzzing. No-GC regions enforced by analyzer and asserts. icount replay. |
-| SIMD state corruption (AVX code with only SSE state saved) | Data corruption across context switches | ISA cap tied to saved state (5.3). Context-switch tests that check vector registers. |
-| Red-zone or stack corruption on ring-0 interrupts | Sporadic crashes | IST or stub-switched stacks for all vectors. `-mno-red-zone` for native code. Verify RyuJIT behaviour in S1. |
-| BCL Unix-isms (terminfo, termios, `/proc`, zoneinfo, environment) | Missing P/Invokes or wrong behaviour | Unresolved P/Invoke fails loudly with its name. Implement minimal semantics or substitute the assembly (4.6 B). Keep an inventory of the ABI surface. |
-| Per-domain CoreLib JIT cost makes startup slow | Poor demo feel | Measure in S2. MinOpts for cold code. Later: persistent code cache or a shared-universe hybrid. |
-| No real isolation in ring 0 / single address space | An app can corrupt the kernel | Documented demo limitation (trusted apps). ABI designed for a later move to ring 3. |
-| Scope creep into drivers/networking | Demo never lands | Console-first criteria (section 2) are the gate. Drivers beyond Tier 0 start after M5. |
-| Debuggability of JIT-ed code under QEMU | Slow bug fixing | GDB JIT interface, boot-image symbol map, managed stack traces in panics, EE-on-host harness for most EE work. |
-| Single-maintainer bus factor (common failure of prior art) | Project stalls | Keep layers independently testable and documented. Prefer reuse over invention at every layer. |
+| Block device | `Drivers/Storage/IBlockDevice.cs` (exists) | Becomes async, with multiple requests in flight |
+| Network interface | `VirtioNet.Device` static (`Mac`, `Send`, `TryReceive`, `Received`) | Send and receive batches; awaitable receive |
+| File system / VFS node | `FileSystems/Vfs.cs` `VfsNode` | Needs a `Lookup(name)`; today path resolution enumerates whole directories |
+| Terminal | `Console/ConsoleInput`, `FramebufferConsole`, `ConsoleDevice` | Line-mode and key-mode input; output with dirty-row flushing |
+| Clock and timers | `Time/*` | Use `TimeProvider` rather than inventing a port |
+| Logging, configuration | Nucleus `Log`, `Boot/CommandLine` | Use `ILogger` and `IConfiguration` |
 
-## 11. Open decisions (deferred to implementation)
+**Capabilities** are the nucleus-granted resources a driver needs, as in Singularity and Fuchsia:
+- an MMIO region (mapped uncached, accessed with volatile reads and writes at register width);
+- a DMA buffer pool (physical frames, never the GC heap);
+- an interrupt line (an MSI-X vector or legacy IRQ);
+- a port-I/O range;
+- a PCI function's configuration space.
 
-1. **Type-universe model.** Per-domain (recommended) or shared. Decided by S2 measurements.
-2. **Freestanding C/C++ base for vendored native code.** picolibc, mlibc or a minimal in-house libc; how libm/printf are provided for clrjit; and whether C++ exceptions stay or the JIT's error trap is reworked.
-3. **Kernel PAL implementation language.** C# `UnmanagedCallersOnly` exports (preferred), or a thin C layer forwarding to C#.
-4. **Initial ISA level** for the boot image and JIT (x86-64-v2 proposed) and when to enable AVX.
-5. **Boot-image CoreLib.** *Resolved 2026-11-26: the real CoreLib, through the stock NativeAOT pipeline (`NativeLib=Static`). The kernel implements its runtime contract and OS ABI.* Earlier note: *Narrowed 2026-11-26 (OS-Research.md §11).* Steps 1–6 of M2 run on NativeAOT's Test.CoreLib layer. The real CoreLib is reachable unchanged: its contract is 74 `Rh*` + 57 `SystemNative_*` + TLS. The remaining choice is how the kernel build consumes it; recommendation: the stock NativeAOT MSBuild pipeline producing a static object.
-6. **Scope of the os.net ABI** and which BCL assemblies get substituted rather than served through it. Decide per failure, keeping an inventory.
-7. **Interpreter.** Whether to build one at all (S1 fallback only, or a tier-0 for startup).
-8. **Console rendering.** Own PSF renderer (proposed) or vendored Flanterm.
-9. **GC long-term.** Stay on the reused GC or move to a C# GC behind `IGCHeap`. Revisit after M5.
-10. **Ramdisk format** (tar/cpio-like) and **the image builder's form:** a standalone tool or `qq` tooling.
-11. **Ring 3 and per-domain heaps.** Whether and when, after M5.
-12. **Self-hosting (ILC on os.net).** Stretch goal; timing open.
+Today all of these already sit behind three types (`Drivers/Virtio/VirtioPciTransport.cs`, `Virtqueue.cs`, `Drivers/Pci/MsiX.cs`), so wrapping them is mechanical. A driver receives its capabilities through DI, from the enumerator that matched it, and cannot reach others. That keeps a later move of drivers out of ring 0, or out of the shared domain, a refactor rather than a rewrite.
 
-13. ~~How the NativeAOT runtime meets the kernel (M2).~~ **Resolved 2026-11-25:** the managed runtime in C# (§4.2 B). The C++ runtime is not used.
+### 3.5 Drivers
 
-## 12. Environment notes (observed 2026-11-25 on the dev host)
+- **Matching.** A driver declares what it binds to (PCI vendor, device or class) and what it needs (BARs, interrupt count, DMA). The host's PCI enumerator matches devices to drivers and creates one driver instance per device. Keyed services address instances, for example `disk0` and `net0`. Consumers that want all devices of a kind inject the collection, or subscribe to a device registry that also covers hotplug later.
+- **Lifetimes.** Driver instances are singletons per device. Request-scoped handlers are allowed but not required. A per-packet or per-block DI scope is too expensive (§3.10).
+- **Interrupts.**
+  - **In interrupt context** the nucleus acknowledges or masks the device, records the event and wakes the waiter. It never allocates and never runs managed code there.
+  - **In thread context**, the interrupt-line capability offers both a blocking wait and an awaitable wait. The driver picks whichever is simpler for its shape.
+  - **Default shape:** one completion thread per device queue blocks on its line and drains the queue until empty before re-arming, as Linux NAPI does. It then completes per-request waiters, which are awaitable for callers that benefit, such as block requests in flight or socket reads. That thread has nothing else to do while it waits, so blocking costs nothing. Today's virtio-net receive thread already has this shape.
+  - **A purely awaitable path** (no dedicated thread) is worth it only if many lines wait at once and threads become the cost. It stays an option, not the default.
+- **Existing drivers to move:** virtio-blk, then virtio-net. Serial and PS/2 stay in the nucleus at first, because they serve the boot log and the recovery shell, and the host terminal service consumes them through a port.
 
-- **Present:** .NET SDK 11.0.100, gcc.
-- **Missing:** qemu-system-x86_64, clang, ld.lld, xorriso, gdb, strace.
-- The host looks like an immutable Fedora variant, so M0 should define a dev container or toolbox image with the full toolchain. CI should use that same image, so local and CI builds match.
-- Native dependencies come from the default package sources and upstream release tags. Pin versions and record checksums.
+### 3.6 OS services
+
+- **Storage.**
+  - The VFS and FAT become host services over block-device ports. `FatVolume` is already per-instance over `IBlockDevice` (`FileSystems/FatVolume*.cs`); its only kernel dependency is the real-time clock.
+  - The ramdisk stays a read-only file system that the nucleus exposes to the host.
+  - Mounts come from configuration instead of being hard-coded.
+  - Open files share one node per directory entry, which fixes the stale-entry defect in [Tech-Debt.md](Tech-Debt.md).
+- **Network.** The Ethernet, ARP, IPv4, UDP, TCP, DHCP and DNS stack becomes a host service over network-interface ports. Its receive path is one NAPI-style receive thread per interface, which completes per-socket waiters. Today any frame wakes every waiter, and app threads run the protocol (`Net/NetworkStack.cs`, `WaitForActivity`).
+- **Terminal.** A host service owns line editing, the framebuffer renderer and key decoding over nucleus input. A real key mode lets `Console.ReadKey` and colours work.
+- **BCL ABI adapters.** The `SystemNative_*` and `CryptoNative_*` implementations move next to the services they adapt (§3.3).
+  - Descriptors become one table of descriptor objects (file, socket, console, event port), each with its own read, write, poll and close. Today files and sockets use separate tables and are routed per call.
+  - The table belongs to the calling app's scope, so an app's exit closes what it opened.
+  - Digest and HMAC code (`Security/`) moves as is.
+
+### 3.7 Apps
+
+- **App model.** An app is an IL assembly. Two entry shapes are supported:
+  - a classic `Main` (today's apps, Roslyn, `dotnet build` output), run by a generic hosted-service adapter;
+  - a host-aware component that registers its own services and hosted services.
+
+  Both run inside a per-app scope.
+- **What the per-app unit owns:**
+  - a DI scope (its descriptors, its service facades, its configuration view);
+  - a load context (its assemblies, statics and compiled code);
+  - a scheduler context (a `TaskScheduler`/`SynchronizationContext` its work runs on, for accounting and for stopping);
+  - a `CancellationToken` signalled on stop.
+- **Stopping an app.** Stop means cancel, then dispose the scope (which closes descriptors), then unload the load context once no code of the app is on any stack.
+- **Unloading is engine work.** The NativeAOT CoreLib has no collectible `AssemblyLoadContext`. Its prerequisites appear in [Tech-Debt.md](Tech-Debt.md): JIT handles and cells per load context, recorded relocations, and freeing compiled code.
+- **What apps may inject.** Apps inject app-facing services: facades scoped to the app, so that the app's resources are tracked and released with it. Injecting a driver directly is reserved for system components.
+- **Apps share managed objects.** An app can export services and pass objects, delegates and data to other apps by reference. There is no copying and no serialization; that is the point of a shared runtime. The rules that keep stop and unload working are §3.11's to settle.
+- **Contract shape.** Cross-app contracts are interfaces and types from shared assemblies (the BCL, contract assemblies), not from an app's private assemblies. Operations that can take long are async; quick ones need not be.
+- **The shell** is a host component that starts, lists and stops apps through an app-manager service. Today it is `apps/Shell` plus `OsNet.Runtime.AppLauncher`.
+
+### 3.8 Concurrency and scheduling
+
+**The model.** Use async where it pays and block where that is simpler (principle 4).
+- **The BCL thread pool** runs async work and short tasks, with its own sizing and work stealing. We do not force one worker per core. The pool's starvation logic injects workers when code blocks, and that is wanted: Roslyn, `lock`, `.Result` and synchronous file I/O all block.
+- **Dedicated threads** run loops that wait on one thing: driver completion threads, the tier-up compiler, the finalizer.
+- **Apps choose freely.** A blocking `Main` is as valid as an async one.
+
+**Two layers, unified by information, not merged** ([Scheduling-Plan.md](Scheduling-Plan.md)).
+- **What stays:** kernel threads, scheduled 1:1 and preemptively. They already cost what green threads cost (a stack swap, no mode or address-space change), so M:N would add a second mechanism for nothing.
+- **Async stays stackless**, as upstream built it. Running async on stack-switching threads either breaks `Task` semantics or costs about 40× the memory per pending operation.
+- **The pool keeps its own queues; the kernel feeds it exact signals.** The kernel learns each thread's role and wait kind, tells the pool the moment a worker blocks or unblocks in *any* wait (today only `Task.Wait` does, and everything else waits up to 500 ms for starvation detection), and owns the pool's idle parking, so it picks which worker runs where.
+- **Blocked threads become cheap:** demand-committed, pooled stacks of about 10 KiB instead of 256 KiB.
+- **A merged queue holding both work items and ready threads** stays an end state behind a measurement gate.
+
+**The scheduler stays, small and preemptive.**
+- **Per-CPU run queues** with simple stealing, an IPI to wake *one* idle CPU, and a one-shot timer for preemption and sleeps.
+- **Wake bias:** a woken thread runs before preempted ones and inherits the waker's quantum, so interrupt → driver → socket → app chains flow without waiting for a tick.
+- **Preemption is kept for three reasons:**
+  - a runaway loop must not own a core;
+  - stop-the-world must reach threads in loops without GC polls;
+  - timeouts must fire.
+- **Threads stay cheap:** a demand-committed, guard-paged stack and a small control block. A dedicated thread per driver queue or per blocking job is affordable.
+- **Locks.** The single kernel lock (`Threading/InterruptGuard.cs`, `KernelLock.cs`) splits as contention shows. The first candidates the reviews identified:
+  - the allocator (per-CPU allocation contexts);
+  - the scheduler (per-CPU queues);
+  - the JIT (per-compilation context instead of one global compile lock);
+  - the runtime-type and statics lookups that compiled code reaches on hot paths.
+- **TLB shootdown** comes before any kernel range is reused or re-protected.
+
+### 3.9 Memory and GC
+
+- **Whole-RAM heap.** At boot the nucleus carves physical memory into:
+  - fixed reserves: page tables, stacks, the native heap (JIT arenas, metadata), the code heap, DMA pools;
+  - one contiguous GC heap with everything else.
+
+  There is no on-demand commit, decommit or heap growth, so the low-memory heuristics in `Runtime/GcHeap.cs` go away. Reserve sizes are configuration.
+- **Paging stays.** It provides the null page that turns null dereferences into `NullReferenceException`, guard pages for stack overflow, W^X for JIT code, NX and uncached MMIO.
+- **GC: adopt upstream's standalone GC** (`src/coreclr/gc`), the same collector CoreCLR and NativeAOT use. It is generational and compacting.
+  - **Integration.** The nucleus implements its two interfaces:
+    - `GCToOSInterface`: virtual memory over the whole-RAM range, threads, events;
+    - `IGCToCLR`: suspend and restart, root scanning through our stack walker, and the thread and allocation-context enumeration.
+  - **References for the glue.** NativeAOT's own glue (`src/coreclr/nativeaot/Runtime`: `gcenv.ee.cpp`, the card-marking write barriers in `amd64/WriteBarriers.S`, thread suspension and return-address hijack) is the reference to copy or port.
+  - **Conservative mode first.** The GC has a conservative-stack mode (`gcConservative`): objects found conservatively are pinned, and everything else can move. It can therefore replace our mark-sweep before precise roots exist.
+  - **Then precise roots.** Keep the JIT's GC info (today it is allocated and dropped), decode it, link P/Invoke transition frames to threads, and stop threads at safe points (GC polls or hijack driven by the scheduler). The decoder is upstream's too. A managed one exists in `src/coreclr/tools/aot/ILCompiler.Reflection.ReadyToRun` (R2RDump), and a C++ one in `vm/gcinfodecoder.cpp`.
+  - **Cost.** More upstream C++ in the nucleus, beside RyuJIT. The alternative, growing our own C# GC to generational and compacting, was rejected: reaching production quality is a long project, and principle 2 prefers official sources.
+  - **Our mark-sweep until then.** `Runtime/GarbageCollector.cs` stays until the switch and is then deleted.
+
+- **DMA buffers and pinned objects.** DMA buffers stay outside the GC heap. Any pinned GC object handed to a device must be honoured by compaction.
+
+### 3.10 Performance considerations
+
+- **Boot JIT cost.** Moving services to the host world moves their compilation to boot time. Today the first app costs about 0.26 s under TCG (`ee.run_hello`); a network stack and a file system will cost seconds under TCG and much less under KVM. Mitigations, in order:
+  1. tiering, which exists;
+  2. keep cold paths cold;
+  3. a persistent code cache (P8).
+- **DI.** The NativeAOT CoreLib reports no dynamic code, so `Microsoft.Extensions.DependencyInjection` activates services through reflection. That is slower to start but fine. Resolve services when a component is constructed, never per operation. A source-generated container is an option if startup shows it.
+- **Hot paths.**
+  - Interface calls on hot paths are cheap once tier-1 code runs. Porting the JIT's devirtualisation callbacks (stubbed today in `Execution/JitHost.*.cs`) makes them cheaper.
+  - Per-I/O allocation must stay near zero: pooled `IValueTaskSource`s, spans, ring buffers instead of `List<byte>`, one copy from the DMA buffer.
+  - No DI scope per packet or per block.
+- **Engine hot paths the host will hit hard** (DI, logging, async state machines):
+  - generic virtual method dispatch, which today takes the compile lock and has no cache;
+  - static-base and thread-static access, which today take locks and dictionary lookups;
+  - reflection map rebuilds, which today are O(n²) during startup.
+
+  These are scheduled with P1 in [Tech-Debt.md](Tech-Debt.md).
+- **JIT strategy:** §3.12.
+
+### 3.11 Sharing objects between apps (open design)
+
+**The goal.** Apps in one runtime pass managed objects to each other directly: services, data, delegates. Channels are one tool among several, not the only path. Even so, stopping an app must release its resources, and unloading it must free its code and statics.
+
+**The problem.** A reference from app B into an object of app A creates three issues:
+- **Unload.** The object's type, and therefore A's code, is pinned for as long as B holds the reference.
+- **Stopped owner.** B can keep calling into A after A has stopped.
+- **Crashes.** A crash in A while B is mid-call, or mid-mutation of shared state, leaves that state as A left it.
+
+There is no memory boundary: any app can reach anything through `unsafe`. The design manages lifetime and ownership; it does not enforce security.
+
+**Candidate building blocks.** These are to be combined and settled in P6:
+
+| Mechanism | What it gives | Cost |
+|---|---|---|
+| **Shared-type rule.** Only types from shared load contexts (the BCL, contract assemblies, libraries loaded once for all apps) cross between apps; app-private types never do. | Unload stays possible: other apps hold no instance of A's private types. | A check where services are exported. Libraries used across apps must be loaded shared. |
+| **Immutable data by reference.** Strings, records and structs of shared types, frozen and immutable collections. | Zero-copy, no lifetime issue. | Discipline, or an analyzer. |
+| **Revocable service references.** An exported service, or a delegate, reaches other apps through a forwarding proxy for its contract interface. The engine can generate it at JIT time, or a source generator can. A stopped owner cuts the proxy, and later calls throw. | B never references A's private class, so A can unload; calls after stop fail cleanly. | One indirection per call, which tier-1 code can mostly inline. |
+| **Ownership transfer** (Singularity's exchange heap, `Channel<T>`): a mutable object is handed over and the sender gives it up. | Clear ownership for mutable data. | A convention, unless the engine enforces it. |
+| **Plain shared mutable objects of shared types** | Full shared-runtime convenience. | No guarantees: consistency after a crash is the apps' problem. Allowed and documented, as for trusted code. |
+
+**Path:**
+1. **Soft isolation (P6).** Per-app scope, load context, cancellation and descriptor ownership, plus the chosen sharing rules. A crash ends the app, its resources are released, its proxies are cut, and the system continues.
+2. **Optional hard isolation (P9).** For untrusted code: a separate type universe (its own CoreLib), where only proxies that *copy* or transfer data work. If contracts are proxy-shaped from P6 on, the same contracts serve both modes; only the proxy implementation changes.
+3. **Hardware isolation (later).** Ring 3 or per-domain page tables, behind the same contracts.
+
+An AsyncContext (`ExecutionContext`/`AsyncLocal`) alone is not an isolation unit. Work escapes it through unsafe queueing, timers, new threads and suppressed flow. It is not a resource owner, and it cannot stop running code. It is useful only *inside* the per-app unit, to tag work for accounting.
+
+### 3.12 JIT strategy
+
+**RyuJIT and CoreCLR.** RyuJIT (`src/coreclr/jit`, shipped as `libclrjit.so`) is the official .NET JIT, the one CoreCLR loads. It is only the compiler:
+- **In:** one method's IL.
+- **Out:** machine code, GC info, unwind info and exception clauses.
+- **Everything else it asks its host** through the JIT-EE interface (`ICorJitInfo`).
+
+CoreCLR is a runtime around it: type loader, GC, exception handling, stubs, interop. ILC (NativeAOT) and crossgen2 (ReadyToRun) are build-time hosts of the same compiler. os.net is a fourth host (`Execution/JitHost.*.cs`), modelled on ILC's `CorInfoImpl`, that compiles at run time inside the kernel. The object model is NativeAOT's, which is why kernel and app code share one runtime, and why CoreCLR's ReadyToRun code cannot run here.
+
+**Today:**
+- Every method starts as a precode; the first call compiles it at tier 0.
+- Methods with loops compile optimised at once, because there is no on-stack replacement.
+- After 30 calls a background thread recompiles at tier 1 (`notiering` turns tiering off).
+- Generics are never shared.
+- One global lock serialises compilations.
+- Costs under TCG: `hello` takes 0.26 s; the first `HttpClient` request 3.5 s; cold Roslyn 54 s (75 s without tiering).
+
+**Options:**
+
+| Option | Gain | Cost | When |
+|---|---|---|---|
+| Engine hot paths (generic-virtual-method cache, statics fast path, incremental reflection maps) | Less time in the host and in lookups; DI-heavy code benefits most | Small | P1 |
+| Concurrent compilation (per-compilation context) | Several CPUs compile at once | Real locks in the native glue | P4 |
+| Optimisation callbacks (devirtualisation, static-readonly folding, type layout) | Faster tier-1 code | Port upstream `CorInfoImpl` logic one callback at a time | P4 |
+| **Persistent code cache**, pre-filled by one boot at image build time | Warm starts skip the JIT. This is the main answer to the boot cost of a JIT-compiled host. | Code must be relocatable: relocations recorded symbolically, handles not baked in | P8 |
+| On-stack replacement | Methods with loops can start at tier 0 too | Patchpoints and frame transitions in the engine; RyuJIT's side exists | Later |
+| Dynamic PGO | Guarded devirtualisation of interface-heavy code | Instrumentation support in the host | After the optimisation callbacks |
+| Shared generics (canonical code plus dictionaries) | Fewer compilations when instantiations multiply | Large engine work; slower lookups at run time | Only if measurement shows a blow-up |
+| CoreCLR interpreter compiler (`src/coreclr/interpreter`) for cold code | Code that runs once is never compiled | Its executor is bound to the CoreCLR VM and must be written in C#; a second execution model | Unlikely |
+
+**Alternatives to RyuJIT that were considered:**
+- **An IL interpreter in C#:** too slow (roughly 10–50x), and a second execution model to keep correct.
+- **Mono** (mini JIT, interpreter, LLVM): a different VM and object model, so no shared runtime with the kernel; maintained only for mobile and WASM.
+- **Our own IL-to-x64 compiler** (Cosmos IL2CPU, MOSA, tysila, I3L style): every precedent stalled on code quality.
+- **Porting CoreCLR with its JIT:** needs a near-POSIX OS.
+- **LLVM- or Cranelift-based backends:** large native dependencies, and the IL frontend would be ours.
+- **WebAssembly as the app format:** IL would no longer be native.
+- **ReadyToRun images and ILC-compiling the host into the boot image:** see decisions D3 and D11.
+
+### 3.13 Reuse from upstream
+
+What dotnet/runtime provides and where it lands. Each item is verified against the pinned `v11.0.0` sources when its phase starts. The GC, the ReadyToRun reader and EventPipe are not in today's sparse checkout.
+
+| Piece | Upstream location | Use | Phase |
+|---|---|---|---|
+| RyuJIT, `gcinfo` encoder | `src/coreclr/jit`, `src/coreclr/gcinfo` | The JIT | In use |
+| ILC type system, compiler pieces, `MetadataTransform` | `src/coreclr/tools/Common`, `tools/aot` | Type building, JIT-EE types, reflection metadata | In use |
+| NativeAOT managed runtime, CoreLib, BCL, TypeLoader, Reflection.Execution | `src/coreclr/nativeaot`, `src/libraries` | Both worlds | In use |
+| `Microsoft.Extensions.*` (DI, Hosting, Logging, Options, Configuration) | `src/libraries` | The host as init | P1–P2 |
+| `src/tests` (JIT, GC, exceptions, threading), library tests | `src/tests`, `src/libraries/*/tests` | Conformance: they are IL apps | From P1 |
+| `Microsoft.Extensions.DependencyModel`, `deps.json` and `runtimeconfig.json` formats | `src/libraries` | App dependency resolution and per-app runtime config for load contexts | P6 |
+| Standalone GC | `src/coreclr/gc` | Replaces our mark-sweep (§3.9) | P7 |
+| NativeAOT GC glue, write barriers, suspension and hijack | `src/coreclr/nativeaot/Runtime` | Reference for connecting the GC | P7 |
+| GC info decoder (managed) | `src/coreclr/tools/aot/ILCompiler.Reflection.ReadyToRun` | Precise roots in JIT-compiled frames | P7 |
+| ILC object writer | `ILCompiler.Compiler` (`ObjectWriter`, managed, ELF with relocations) | Container format for the code cache | P8 |
+| EventPipe and the diagnostics server | `src/native/eventpipe` | `dotnet-trace`/`dotnet-counters` from the host over TCP | Later |
+| minipal | `src/native/minipal` | Replace parts of our JIT platform layer (`native/jit/osnet_pal.cpp`) | Any (Tech-Debt B19) |
+| OSR and tiering logic | `vm/jithelpers.cpp`, `tieredcompilation.cpp`, `callcounting.cpp` | Port the logic; the code is tied to the VM | Later |
+
+Not reused, by design:
+- **CoreCLR's type loader, binder, stubs and interop:** they build CoreCLR's object model, not NativeAOT's.
+- **CoreCLR's unwinder and libunwind:** our C# DWARF unwinder works.
+- **`libSystem.Native` and the OpenSSL shims:** the C# ABI replaces them (D6).
+- **The debugger stack (DAC, ICorDebug):** too heavy for now.
+- **ReadyToRun code:** it is built for CoreCLR's ABI.
+
+## 4. Decisions record
+
+The decisions taken so far, kept so they are not reopened by accident:
+
+| # | Decision | Status | Why |
+|---|---|---|---|
+| D1 | Stock ILC as the boot-image writer | Done | Proven route (Cosmos gen3); optimising codegen; real CoreLib. Writing our own IL compiler (IL2CPU style) stalled every precedent. Porting the C++ CoreCLR VM needs a Win32-like layer. |
+| D2 | Managed runtime in C# | Done | The NativeAOT C++ runtime needs about 110 libc/pthread functions and Linux signal semantics (OS-Research §9). The managed layer (`Runtime.Base`) is reused; we wrote the allocator, GC, unwinder and thread store. |
+| D3 | In-kernel RyuJIT (the official .NET JIT) driven by a C# JIT-EE host on ILC's type system | Done | Same compiler and object model as the boot image, so JIT-compiled and AOT code interoperate. Spike S1 proved a freestanding RyuJIT. Alternatives (interpreter, Mono, our own compiler, LLVM, WASM) are in §3.12. |
+| D4 | The app world has its own type universe, separate from the nucleus's (its own CoreLib from IL) | Done | No mapping from AOT types to metadata. The host and the apps share this one universe so they can share objects. Extra universes are only for optional hard isolation (P9, §3.11). |
+| D5 | Ring 0, single address space, trusted apps | Current | Simplest. Isolation is a roadmap (§3.11). |
+| D6 | The BCL's `SystemNative_*` function shapes as the OS ABI, implemented in C#; app-supplied native libraries refused | Done | Unmodified BCL. We borrow function shapes, not Linux semantics. Where the Unix implementation drags in too much, an os.net assembly of the same name replaces the framework's (`framework/`). |
+| D7 | Limine | Done | BIOS and UEFI from one ISO, SMP start, modules, framebuffer. |
+| D8 | The real CoreLib and BCL in the nucleus through the stock NativeAOT pipeline (`NativeLib=Static`) | Done | Contract measured at 74 `Rh*` + 57 `SystemNative_*` + TLS (OS-Research §11). |
+| D9 | Own freestanding C runtime pieces (`native/jit/*`) and musl libm; no libunwind or libc++abi | Done | The JIT throws only on fatal errors. Those are caught by the C# side and fail one method. |
+| D10 | x86-64-v2 ISA floor for the boot image and the JIT; AVX only once AVX state is saved and tested | Current | Context switches save XSAVE state sized from CPUID. |
+| D11 | **Nucleus plus a JIT-compiled host built as a Generic Host** | **New** | Principles 1, 6 and 8. |
+| D12 | **Async where it pays, blocking where simpler: the BCL thread pool plus dedicated threads, over a small preemptive 1:1 scheduler; the two layers are unified by information (kernel-aware blocking compensation, kernel-owned pool parking), not merged** | **New** | Principle 4 (§3.8, [Scheduling-Plan.md](Scheduling-Plan.md)). Rejected: a scheduler-free thread-per-core design (BCL code blocks; stop-the-world needs preemption); green threads / M:N (our threads already cost the same); async on green threads (breaks `Task` semantics or costs about 40× the memory); async everywhere (needs a rewritten BCL). A merged queue is deferred behind measurement. |
+| D13 | **Device interrupts are ordinary .NET waits (blocking or awaitable) behind an interrupt-line capability; CPU exceptions stay hardware traps** | **New** | Principle 5 (§3.5). Pure polling wastes a core per device, and badly so under QEMU. NAPI-style draining under load. |
+| D14 | **App = scope + load context + scheduler context + cancellation, in one shared runtime; apps share managed objects** | **New**; the sharing rules are open (§3.11) | Principle 7. Messages only would give up the shared runtime's benefit. An AsyncContext alone was rejected as the isolation unit. |
+| D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | **New** | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
+
+Rejected for now, kept for reference:
+- an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
+- ReadyToRun images (built for CoreCLR's object model and helper ABI);
+- install-time AOT per app (it brings back per-app runtimes);
+- a fork of dotnet/runtime with a new target OS (heavy; reconsider only if the function-shape ABI stops scaling);
+- running .NET on a Linux-compatible unikernel or a minimal Linux (fast, but then the kernel is not .NET).
+
+## 5. Constraints carried forward
+
+### 5.1 Nucleus coding rules
+- **No GC allocation, lazy class constructors, exceptions, or locks that GC-suspendable code can hold** in:
+  - interrupt handlers;
+  - the scheduler core;
+  - the allocator slow path;
+  - stop-the-world;
+  - the panic path.
+- **No managed code before `Modules.Initialize`** may touch reference-type statics.
+- **GC roots.** An object referenced only from unmanaged memory must also be reachable from a root: stacks, saved registers, TLS, statics, handles.
+- **Interrupt entry** saves full register and XSAVE state and keeps RSP 16-byte aligned. #DF, NMI and #MC use IST stacks. Native code is built `-mno-red-zone`.
+- **A null dereference while the kernel lock is held must panic**, not unwind. Today it unwinds; see [Tech-Debt.md](Tech-Debt.md).
+
+These rules apply only to the nucleus. Host code is ordinary .NET.
+
+### 5.2 Hardware access
+- **MMIO** uses volatile accesses at the register's native width.
+- **DMA memory** comes from the frame allocator.
+- **Privileged instructions** go through the asm shim's small C# facade, which is also the seam for host unit tests.
+
+### 5.3 Version pinning
+All vendored and compiled-in upstream pieces come from one dotnet/runtime release (11.0.x): RyuJIT, the type system and compiler sources, the NativeAOT CoreLib, and the runtime pack. The JIT-EE GUID, the MethodTable layout and CoreLib internals must match exactly. Upgrading .NET is an explicit task gated by the full test matrix.
+
+### 5.4 Licensing
+- os.net is MIT, like dotnet/runtime.
+- Vendored or compiled-in code:
+  - Limine (BSD-2);
+  - the Terminus font (OFL-1.1);
+  - musl libm (MIT);
+  - dotnet/runtime pieces (MIT).
+- No GPL code is copied or linked. Linux sources may be read for device behaviour only.
+- `LICENSE` and `THIRD_PARTY_NOTICES` are missing and owed ([Tech-Debt.md](Tech-Debt.md)).
+
+### 5.5 Porting a driver
+1. Confirm a QEMU device model exists.
+2. Pass the license gate: specs and permissive sources (Redox, rcore `virtio-drivers`, Haiku, BSDs, SerenityOS); Linux for behaviour only.
+3. Write a short device note: registers, initialisation, queues, interrupts, errata.
+4. Implement in C# against the ports and capabilities of §3.4.
+5. Bring up with QEMU trace events: polling first, then interrupts.
+6. Test with fault injection and stress.
+
+C libraries are linked only where rewriting returns little, uACPI for AML being the likely one, behind a narrow C# interface.
+
+## 6. Phases
+
+Each phase ends with `make check` green on BIOS and UEFI. A phase also closes the [Tech-Debt.md](Tech-Debt.md) items tagged with it. Code that a phase rewrites is fixed in the rewrite rather than patched first.
+
+### P0 — Stabilise
+- **Scope:**
+  - fix the correctness defects tagged P0: SMP races in the scheduler, frame tables, thread ids and kernel lock; a fault under the kernel lock; FAT stale nodes; DHCP bounds; class constructor failure; duplicate compiles; compile exceptions escaping;
+  - make the build reproducible from a clean NuGet cache;
+  - fix stale comments in code.
+- **Exit criteria:**
+  - the P0 items are closed;
+  - a repeated `make check` loop (at least 5 runs) has no flakes;
+  - a clean-clone build works.
+
+### P1 — Generic Host in the app world
+- **Scope:**
+  - ASP.NET Core starts, beginning with `SystemNative_GetProcessPath` and continuing through the missing exports;
+  - DI, Hosting, Logging, Options and Configuration work in the app world;
+  - restore the `run web` system-test step: the host fetches `/`, `/json` and `/quit` through the port forward.
+- **Fold-in** (the engine hot paths DI exercises): generic virtual method dispatch cache; static-base and thread-static fast paths; incremental reflection maps; stack-trace name truncation.
+- **Exit criteria:** `apps/Web` serves requests. A minimal Generic Host app with a hosted service starts and stops cleanly. Startup time is recorded.
+
+### P2 — System host as init
+- **Scope:**
+  - the nucleus starts `OsNet.Host` from the ramdisk at boot;
+  - the shell becomes a hosted service, and the app manager replaces `AppLauncher`;
+  - `ILogger` writes to the nucleus log, and `IConfiguration` reads the kernel command line;
+  - the kernel shell remains as the recovery shell, reachable on serial when the host fails;
+  - the ramdisk carries the host closure (§3.2);
+  - the ports (contracts) assembly is created.
+- **Exit criteria:**
+  - boot reaches the shell through the host;
+  - killing the host's shell restarts it or falls back to recovery;
+  - boot time under KVM and TCG is recorded against the P0 baseline.
+
+### P3 — Capabilities, interrupt lines, storage in the host
+- **Scope:**
+  - the nucleus capability API (MMIO, DMA, interrupt line, port I/O, PCI config) and the host PCI enumerator with driver matching;
+  - interrupt-line capability with blocking and awaitable waits; the driver completion-thread shape (§3.5);
+  - virtio-blk moves to the host with an async block port and several requests in flight;
+  - FAT and VFS move to the host, with one node per entry, cluster-position caching and `Lookup`;
+  - the file part of `SystemNative_*` becomes adapters, with one descriptor table of descriptor objects.
+- **Exit criteria:**
+  - file tests and `fsck.fat` pass;
+  - no storage code remains in the nucleus;
+  - sequential read throughput is recorded and is no worse than today.
+
+### P4 — Scheduling and locks
+- **Scope:**
+  - the scheduling stages S2–S6 of [Scheduling-Plan.md](Scheduling-Plan.md): thread roles and wait kinds, kernel-aware blocking compensation, kernel-owned pool parking, the scheduler core (per-CPU queues, stealing, targeted wake IPIs, wake bias, one-shot timer), and cheap demand-committed stacks. S1 is P0;
+  - per-CPU allocation contexts;
+  - a per-compilation JIT context instead of the global compile lock;
+  - TLB shootdown;
+  - vectorised memory primitives;
+  - lock splits where measurement shows contention.
+- **Exit criteria:**
+  - `-smp 1/2/4/8` runs are green;
+  - `apps/Primes` and a parallel allocation test scale better than today's 2x on 4 CPUs;
+  - pool work items blocked in `lock`, `Monitor`, `Sleep` or synchronous I/O no longer delay other queued work by hundreds of milliseconds;
+  - a blocked thread costs about 10 KiB.
+
+### P5 — Network in the host
+- **Scope:**
+  - virtio-net moves to the host with a TX ring and NAPI-style receive;
+  - the IPv4, TCP, UDP, DHCP and DNS stack becomes a service with per-socket waiters (awaitable for async callers);
+  - the socket part of `SystemNative_*` becomes adapters.
+- **Fold-in:** ring buffers instead of `List<byte>`, checksum verification, persist and FIN-WAIT-2 timers, connection lookup by dictionary, non-blocking ARP.
+- **Exit criteria:**
+  - network tests and `run web` pass;
+  - throughput and latency (`apps/Net` 100 KB round trip, HTTP requests per second) are recorded and are no worse than today.
+
+### P6 — Apps as scoped components
+- **Scope:**
+  - the app model (§3.7) and descriptor ownership per scope;
+  - stop through cancellation, then scope disposal;
+  - engine support for unloading a load context (handles, cells and relocations per context; freeing compiled code);
+  - app dependency resolution and runtime config from `deps.json`/`runtimeconfig.json` via `Microsoft.Extensions.DependencyModel`;
+  - settle the object-sharing rules of §3.11 and build the chosen mechanisms, at least the shared-type rule and revocable service references;
+  - shell commands to list and stop running apps.
+- **Exit criteria:**
+  - an app that leaks sockets and files releases them on stop;
+  - two apps exchange services and objects by reference, and when the exporting app stops, the other app's calls fail cleanly while it keeps running;
+  - a stopped app's code and statics are reclaimed;
+  - a crashing app never affects the host.
+
+### P7 — Memory and GC
+- **Scope:**
+  - the whole-RAM heap with fixed reserves;
+  - upstream's standalone GC behind `GCToOSInterface`/`IGCToCLR`, with NativeAOT's card-marking write barriers, in conservative mode first (§3.9);
+  - precise roots through JIT-compiled frames: keep GC info, decode it with upstream's decoder, transition frames, safe points or hijack;
+  - delete our mark-sweep collector.
+- **Exit criteria:**
+  - GC stress (collect every N allocations) passes;
+  - pause times and heap fragmentation under the Roslyn and HTTP workloads are recorded and improved.
+
+### P8 — Boot and startup speed
+- **Scope:**
+  - a persistent JIT code cache on disk, keyed by assembly identity and engine version, with ILC's object writer as the candidate container (§3.13);
+  - relocations recorded symbolically so code can be reloaded;
+  - reclaiming tier-0 code;
+  - optionally, the host's boot set precompiled at image build time.
+- **Exit criteria:** a warm boot to the shell is measurably faster than a cold one under TCG and KVM.
+
+### P9 — Optional hard isolation
+- **Scope:**
+  - for untrusted apps only, a separate type universe;
+  - the same contracts through proxies that copy or transfer data instead of forwarding;
+  - domain teardown.
+
+  Trusted apps keep sharing objects.
+- **Exit criteria:** an isolated app talks to shared services through the same contracts; its crash or leaks cannot affect the other apps or the host.
+
+### Later
+- **Real hardware:** uACPI, NVMe or AHCI, xHCI and HID, booting from USB on lab machines.
+- **TLS:** managed ciphers and keys.
+- **AVX:** once AVX state save is tested.
+- **Ring 3 domains.**
+- **Self-hosting:** ILC running on os.net and rebuilding its own boot image.
+- **Diagnostics:** EventPipe and the diagnostics server, so `dotnet-trace`/`dotnet-counters` attach from the host (§3.13).
+- **JIT:** on-stack replacement and dynamic PGO (§3.12).
+
+## 7. Test strategy
+
+- **Host unit tests on stock .NET** (`tests/HostTests`). The hexagonal split pays off here. Service logic tests against in-memory port fakes:
+  - FAT over an in-memory block device;
+  - TCP over a fake interface with loss and reordering;
+  - DNS parsing;
+  - command-line parsing;
+  - digests compared differentially against the BCL.
+
+  Today only `FrameBitmap` and `CallFrameInfo` are covered.
+- **In-kernel suites** (`src/Kernel/Testing`). These cover the nucleus and the engine against real (emulated) hardware semantics. Every test is isolated: an exception fails the test, not the run, and a filter that matches nothing fails the run.
+- **System tests** (`tools/system-test.py`). Boot to the shell and drive it over serial, plus host-side HTTP checks through the port forward. They focus on shell and service behaviour, not on re-running in-kernel tests.
+- **Conformance.** `apps/Bcl` (about 80 checks) grows with each phase. dotnet/runtime's own tests are IL apps and the official yardstick. Selected `src/tests` (JIT, GC, exceptions, threading) start running from P1, with the pass rate tracked; library tests follow once xUnit hosting works.
+- **Stress modes:**
+  - GC stress;
+  - SMP variants (`-smp 1/2/4/8`);
+  - allocation pressure;
+  - long soak runs before closing P4 and P7.
+- **Performance baselines.** Record boot time, first-app time, Roslyn compile time, the network round trip and HTTP requests per second at the end of each phase, so moving code into the host world is measured, not assumed.
+- **CI.** One configuration today. Add `-smp 1`, a firmware smoke subset for UEFI instead of the full suite twice, and KVM where the runner has it.
+
+## 8. Open decisions
+
+Handed to implementation; each is decided when its phase starts.
+
+1. **BCL ABI binding** (§3.3): exactly how the binder targets host methods (option B), and the calling-convention mechanics.
+2. **Interrupt-line API** (§3.5): the shape of the blocking and awaitable waits; one completion thread per queue (default) versus a shared waiter for many lines.
+3. **Names and boundaries** of the contracts assembly and the host assembly, and whether drivers live in one assembly or one per driver.
+4. **DI container:** `Microsoft.Extensions.DependencyInjection` (default) or a source-generated container, if P1 or P2 measurements call for it.
+5. **Ramdisk format and builder:** today Limine modules with a generated list. Decide whether the host closure warrants an archive format.
+6. **Terminal split:** what stays in the nucleus for recovery, and what the host terminal owns.
+7. **GC integration details** (§3.9): the C++ or ported-C# split of the `IGCToCLR` glue, and whether conservative mode ships before precise roots or only bridges the switch.
+8. **Code cache format and invalidation** (P8).
+9. **Object sharing between apps** (§3.11, P6): which building blocks to adopt; how the shared-type rule is checked; how proxies are generated (by the engine at JIT time, or a source generator); what a call into a stopped app throws.
+10. **Hard-isolation proxies** (P9): copying or transferring proxies for the same contracts.
+11. **Whether the framebuffer console** survives in the nucleus once the host owns the terminal.

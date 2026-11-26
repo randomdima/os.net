@@ -3,12 +3,11 @@ using OsNet.Kernel.Diagnostics;
 namespace OsNet.Kernel.Testing
 {
     /// <summary>
-    /// In-kernel test runner: each test is a static method; assertions record failures and let the test
-    /// continue, because the kernel world has no exceptions yet.
+    /// In-kernel test runner: each test is a static method; assertions record failures and let the test continue.
     /// </summary>
     /// <remarks>
-    /// Output lines (<c>[test] name ... ok|FAILED</c> and the summary) are parsed by nothing but humans for
-    /// now; the framed serial protocol of OS-Plan.md §9 replaces them once tests outgrow a log.
+    /// Output lines (<c>[test] name ... ok|FAILED</c> and the summary) are for humans; the host learns the
+    /// verdict from the QEMU exit code.
     /// </remarks>
     internal unsafe struct TestRun
     {

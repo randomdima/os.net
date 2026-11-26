@@ -92,13 +92,13 @@ DISK_ASPNET_DLLS := $(WEB_DLL) $(wildcard $(ASPNET_DIR)*.dll)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
 
-# os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
+# os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md D6).
 OSNET_RUNTIME_DLL := $(BUILD)/bin/OsNet.Runtime/$(CONFIG)/net11.0/OsNet.Runtime.dll
 OSNET_STACKTRACE_DLL := $(BUILD)/bin/System.Private.StackTraceMetadata/$(CONFIG)/net11.0/System.Private.StackTraceMetadata.dll
 OSNET_FRAMEWORK   := $(OSNET_RUNTIME_DLL) $(OSNET_STACKTRACE_DLL)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
-# (OS-Plan.md §4.4 A: each app domain loads its own CoreLib).
+# (OS-Plan.md D4: each app domain loads its own CoreLib).
 NUGET_PACKAGES  ?= $(HOME)/.nuget/packages
 FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64
 # Framework assemblies for apps: every small one (facades into CoreLib, about 3 MiB in all), plus larger

@@ -5,6 +5,12 @@ Claims marked **UNVERIFIED** come from memory or secondary sources and must be r
 
 Companion document: [OS-Plan.md](OS-Plan.md).
 
+> **This is a dated snapshot (2026-11-25/26), kept for its sources and measurements.** Decisions live in [OS-Plan.md](OS-Plan.md) §4. Some forward-looking statements here have since been settled:
+> - The freestanding RyuJIT risk (§2) was resolved by spike S1.
+> - The NativeAOT C++ runtime as GC host (§2, §4.5–4.6) was rejected for a managed runtime in C# (decision D2).
+> - The VFS that §11 anticipates exists.
+> - The target architecture is now a nucleus plus a JIT-compiled Generic Host (decision D11).
+
 ---
 
 ## 1. Question

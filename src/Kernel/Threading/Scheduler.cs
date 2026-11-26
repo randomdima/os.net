@@ -8,7 +8,7 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Threading
 {
     /// <summary>
-    /// Preemptive round-robin scheduler (OS-Plan.md §5.5) over one run queue shared by all CPUs. Every CPU's timer
+    /// Preemptive round-robin scheduler (OS-Plan.md §3.8) over one run queue shared by all CPUs. Every CPU's timer
     /// tick preempts its running thread when another is ready; a halted CPU is woken by IPI when a thread becomes ready.
     /// </summary>
     /// <remarks>

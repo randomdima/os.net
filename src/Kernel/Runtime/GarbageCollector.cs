@@ -8,7 +8,7 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Runtime
 {
     /// <summary>
-    /// Stop-the-world, non-moving mark-sweep collector for <see cref="GcHeap"/> (OS-Plan.md §5.6, first stage).
+    /// Stop-the-world, non-moving mark-sweep collector for <see cref="GcHeap"/> (OS-Plan.md §3.9, first stage).
     /// </summary>
     /// <remarks>
     /// <para>Roots: every thread's stack and saved registers, scanned conservatively (any word that points

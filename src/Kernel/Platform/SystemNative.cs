@@ -9,7 +9,7 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Platform
 {
     /// <summary>
-    /// The BCL's OS ABI (<c>libSystem.Native</c> exports, OS-Plan.md §4.6 A) as far as the kernel world reaches it,
+    /// The BCL's OS ABI (<c>libSystem.Native</c> exports, OS-Plan.md D6) as far as the kernel world reaches it,
     /// implemented directly on kernel services. These are <c>SystemNative_*</c> function shapes, not Linux system
     /// calls; anything without a kernel counterpart fails cleanly instead of pretending.
     /// </summary>

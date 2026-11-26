@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Arch.X64
     /// </summary>
     /// <remarks>
     /// Only x87 and SSE are enabled in XCR0: the kernel is compiled for x86-64-v2 and the JIT ISA must never
-    /// exceed the state the kernel saves (OS-Plan.md §5.3). AVX is enabled together with a raised ISA level.
+    /// exceed the state the kernel saves (OS-Plan.md D10). AVX is enabled together with a raised ISA level.
     /// </remarks>
     internal static class ExtendedState
     {

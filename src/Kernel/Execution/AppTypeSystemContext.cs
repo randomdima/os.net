@@ -11,7 +11,7 @@ using OsNet.Kernel.Boot;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// One app domain's type universe (OS-Plan.md §4.4 A): its own System.Private.CoreLib and assemblies, loaded
+    /// One app domain's type universe (OS-Plan.md D4): its own System.Private.CoreLib and assemblies, loaded
     /// as IL from the ramdisk and described by ILC's type system.
     /// </summary>
     internal sealed unsafe class AppTypeSystemContext : CompilerTypeSystemContext

@@ -27,7 +27,7 @@ namespace OsNet.Kernel.Runtime
     /// </summary>
     /// <remarks>
     /// Indexed by <c>System.Runtime.ClassLibFunctionId</c>. The kernel world has one class library; app domains
-    /// have their own (OS-Plan.md §4.4 A), which the execution engine supplies through <see cref="AppDomainHooks"/>
+    /// have their own (OS-Plan.md D4), which the execution engine supplies through <see cref="AppDomainHooks"/>
     /// for app types and app code.
     /// </remarks>
     internal static unsafe class ClasslibFunctions

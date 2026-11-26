@@ -1,6 +1,21 @@
 # os.net
 
-A minimal x86_64 operating system where .NET is the native platform: the kernel is C#, IL is the executable format, and the kernel hosts the runtime. See [OS-Plan.md](OS-Plan.md) and [OS-Research.md](OS-Research.md).
+A minimal x86_64 operating system where .NET is the native platform: the kernel is C#, IL is the executable format, and the kernel hosts the runtime.
+
+- [OS-Plan.md](OS-Plan.md): principles, target architecture and phases.
+- [Tech-Debt.md](Tech-Debt.md): known defects and cleanups, each tagged with the phase that closes it.
+- [Scheduling-Plan.md](Scheduling-Plan.md): threads, the thread pool and async.
+- [OS-Research.md](OS-Research.md): background research and measurements.
+
+## Direction
+
+The target is an OS built like a clean ASP.NET Core application:
+- A small ahead-of-time compiled **nucleus** hosts the runtime and JIT. It covers memory, the GC, traps, CPUs, the scheduler core and the execution engine.
+- Everything else is JIT-compiled .NET, composed by dependency injection in a Generic Host. Drivers are services that receive hardware capabilities. File systems, networking and the terminal are services over drivers. Apps are hosted components, each in its own scope.
+- Official dotnet/runtime components wherever they fit: RyuJIT (the official .NET JIT) today, and upstream's standalone GC next (OS-Plan.md §3.13). We write only the glue.
+- Async where it pays, blocking where simpler: device interrupts are ordinary .NET waits, usually a driver thread blocked on its line. Apps share one runtime and can pass managed objects to each other.
+
+Today the services are still compiled into the boot image as static classes. Phases P0–P9 in [OS-Plan.md](OS-Plan.md) §6 move them out, starting with stabilisation (P0) and Generic Host and ASP.NET Core in the app world (P1).
 
 ## Status
 
@@ -13,7 +28,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - A bitmap frame allocator, the kernel's own 4-level page tables (W^X kernel image, NX direct map), a kernel virtual-range allocator, and guard-paged stacks.
 - TSC and a periodic LAPIC timer at 100 Hz.
 
-**Deviation from plan:** the timer is periodic. TSC-deadline one-shot mode moves to the scheduler work in M2.
+**Deviation from plan:** the timer is periodic on every CPU. TSC-deadline one-shot mode is still open (Tech-Debt R21).
 
 **M3 — console: done.**
 - A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) mirrors all kernel output, alongside serial.
@@ -21,19 +36,19 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `net`, `ping`, `host`, `pci`, `run APP ARGS...`, `crash`, `poweroff`.
 - `make run` opens the VM window at the shell.
 
-**M2 — runtime in the kernel: done.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
+**M2 — runtime in the kernel: done.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md D2).
 - [x] Object, array and boxing allocation on a walkable, on-demand-committed heap, plus asm write barriers.
 - [x] Module initialisation: GC static bases (including pre-initialised data), eager and lazy class constructors, module initializers.
-- [x] Casting, type tests, virtual and interface dispatch. The kernel world now builds on NativeAOT's managed runtime layer (`Runtime.Base` + `Test.CoreLib`, vendored unmodified in `third_party/dotnet-runtime`), whose native imports the kernel implements in C#.
+- [x] Casting, type tests, virtual and interface dispatch. These come from NativeAOT's managed runtime layer (`Runtime.Base`, now part of the real CoreLib below), whose native imports the kernel implements in C#.
 - [x] Stack walking and exception dispatch. A C# DWARF CFI unwinder over ILC's `.eh_frame` and an EH clause decoder for ILC's unwind blocks support upstream's managed two-pass dispatcher: catch, filter, finally, rethrow, and exceptions thrown inside catch/finally/filter. `eh-trace` on the kernel command line logs the walk.
-- [x] Threads and a preemptive round-robin scheduler (single CPU): kernel threads with guard-paged stacks, timer preemption, yield/sleep/join, events, and per-thread exception chains.
+- [x] Threads and a preemptive round-robin scheduler (all CPUs since M6): kernel threads with guard-paged stacks, timer preemption, yield/sleep/join, events, and per-thread exception chains.
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. GC handles have their kinds: weak handles clear when the target dies, dependent handles are ephemerons, and freed slots are reused. App objects are finalized with NativeAOT's protocol: the collector queues unreachable finalizable objects (resurrecting what they reference), and the app CoreLib's finalizer loop runs them on its own thread. The kernel world runs no finalizers.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
 **M9 — networking: started.**
-- [x] virtio-net: a receive ring of posted buffers and one transmit frame in flight, both polled.
+- [x] virtio-net: a receive ring of posted buffers and one transmit frame in flight. Receive is interrupt-driven (see below); transmit waits for the device.
 - [x] A small IPv4 stack (`Net/NetworkStack.cs`): Ethernet, ARP (answered and cached), IPv4, ICMP echo (answered and sent), UDP, and a DHCP client run at boot in the background. QEMU's user-mode network gives 10.0.2.15 with gateway 10.0.2.2. The kernel shell has `net` and `ping`.
-- [x] A receive thread processes frames every 10 ms, so ARP requests and pings are answered while nothing waits for the network.
+- [x] A receive thread processes frames when the receive interrupt fires, with a 10 ms fallback, so ARP requests and pings are answered while nothing waits for the network.
 - [x] UDP sockets for apps: the BCL's socket ABI (`SystemNative_Socket/Bind/Connect/SendMessage/ReceiveMessage/...`, socket addresses, and event ports for SocketAsyncEngine, edge-triggered as epoll) over kernel UDP endpoints. `apps/Net` uses `UdpClient` against a host echo server that `make test` starts (the guest reaches the host as 10.0.2.2).
 - [x] TCP clients (`Net/Tcp.cs`): active open, in-order receive with immediate ACKs and window updates, segmentation by MSS within the peer's window, go-back-N retransmission with back-off, FIN and RST. `TcpClient`/`NetworkStream` (synchronous) work: `apps/Net` round-trips 100 KB through the host echo server.
 - [x] Async socket calls: `ConnectAsync`/`WriteAsync`/`ReadAsync` through SocketAsyncEngine on the event ports (System.Net.Sockets is runtime-async in .NET 11; see Tasks below).
@@ -72,7 +87,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
-**M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further, and `run shell` starts an IL shell that launches them. All the apps are ordinary IL `.dll`s in the ramdisk.
+**M4/M5 — execution engine: done.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further, and `run shell` starts an IL shell that launches them. All the apps are ordinary IL `.dll`s in the ramdisk.
 
 - **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, every small framework assembly (facades) plus selected larger libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own framework pieces (`framework/`). The apps ride alongside. The module list is generated from the staged files.
 - **Type system and compiler pieces.** Upstream ILC sources, compiled unmodified into the kernel as two assemblies, as upstream splits them:
@@ -129,14 +144,14 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **Multi-dimensional arrays.** Allocation goes through CoreLib's `Array.Ctor`; `Get`/`Set`/`Address` are JIT intrinsics, with ILC's array method IL as the fallback.
 - **Reflection.**
   - The app world runs NativeAOT's own reflection stack (`System.Private.TypeLoader`, `System.Private.Reflection.Execution`), initialised at domain creation as ILC's startup code does.
-  - Its data comes in ILC's format. `tools/MetadataGen` runs upstream's `MetadataTransform` on the host over every assembly in the image (complete metadata, about 4.4 MiB, with type and method handle maps). The kernel serves it through the blobs of one run-time type manager, together with tables it builds from the MethodTables created so far: the type map, the invoke map (methods of every type the app holds a `System.Type` for, and of its base types, with ILC's dynamic-invoke thunks) and the fixups table they index.
+  - Its data comes in ILC's format. `tools/MetadataGen` runs upstream's `MetadataTransform` on the host over every assembly in the image (complete metadata with type and method handle maps; about 15 MiB now that it covers the disk apps, Roslyn and ASP.NET Core). The kernel serves it through the blobs of one run-time type manager, together with tables it builds from the MethodTables created so far: the type map, the invoke map (methods of every type the app holds a `System.Type` for, and of its base types, with ILC's dynamic-invoke thunks) and the fixups table they index.
   - Working: `GetType()`, `Type.Name`/`Namespace`, `Enum.ToString`/`Parse`, `[Flags]`, `IsDefined`, generic type definitions, member listing, `PropertyInfo.GetValue`, `MethodInfo.Invoke`, `Activator.CreateInstance`.
-  - Not yet: generic methods through reflection; virtual invoke through a base `MethodInfo` calls the declared implementation.
+  - Not yet: virtual invoke through a base `MethodInfo` calls the declared implementation.
 - **Stack traces.** `Exception.ToString()` and `StackTrace` name JIT-compiled frames (`at Namespace.Type.Method(ParameterTypes)`). os.net's own `System.Private.StackTraceMetadata` (`framework/`) replaces NativeAOT's: instead of ILC's tables, it asks the engine, which records what it compiled where. There are no line numbers yet. Unhandled app exceptions are reported with their stack trace.
 - **Interface dispatch cache.** `RhpInterfaceDispatch` probes CoreLib's dispatch cache before resolving, as upstream's stub does, so polymorphic interface calls stay off the slow resolver. `RhpDispatchResolve` does the same for generic virtual methods in kernel code.
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
-- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 60 checks: collections, arrays through their collection interfaces, hashes and HMAC, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 512 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
-- [ ] Not yet:
+- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 80 checks: collections, arrays through their collection interfaces, hashes and HMAC, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 512 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
+- [ ] Not yet (scheduled in [OS-Plan.md](OS-Plan.md) §6):
   - on-stack replacement;
   - separate app domains (all apps share one);
   - `Console.ReadKey` and colours (a terminal mode for the console).
@@ -148,12 +163,14 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - Fedora packages:
 
   ```
-  qemu-system-x86-core edk2-ovmf xorriso clang lld llvm
+  qemu-system-x86-core edk2-ovmf xorriso clang lld llvm mtools dosfstools python3 git curl
   ```
 
-  Optional: `gdb`, `qemu-img`, `mtools`, `dosfstools`, `cmake`, `ninja-build`.
+  Optional: `gdb`.
 - Fetched automatically on first build:
-  - the ILCompiler package, pinned in `Makefile`;
+  - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;
+  - dotnet/runtime sources `v11.0.0`, pinned by commit in `tools/fetch-runtime-sources.sh`. RyuJIT, the type system and the metadata generator are built from them;
+  - musl 1.2.5 (libm), `tools/fetch-musl.sh`;
   - Limine 12.11.1, pinned with SHA-256 in `tools/fetch-limine.sh`.
 
 ## Build and run
@@ -181,7 +198,8 @@ boot/         asm shim (entry, privileged instructions), linker script, Limine c
 native/jit/   C/C++ glue that lets RyuJIT run in the kernel
 third_party/  vendored data: Terminus font (OFL-1.1)
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
-src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, Drivers, Platform, Execution, Diagnostics, Testing
+src/Kernel/   kernel (C#): Arch/X64, Boot, Memory, Runtime, Threading, Time, Console, Drivers, FileSystems, Net, Security,
+              Platform (the BCL's OS ABI), Execution (the engine), Diagnostics, Testing
 src/TypeSystem/  upstream ILC type system (ILCompiler.TypeSystem), built from the pinned runtime sources
 src/Compiler/    upstream ILC compiler-side pieces: field layout, MethodTable encoding, JIT-EE types, IL provider
 src/MetadataTransform/  upstream ILC reflection metadata generator and NativeFormat writer
@@ -196,13 +214,14 @@ C# → IL → x86_64 object (`dotnet publish`: stock NativeAOT, `NativeLib=Stati
 
 ## Kernel-world rules (current)
 
-The kernel world runs the real System.Private.CoreLib and BCL on its own runtime.
+The kernel world runs the real System.Private.CoreLib and BCL on its own runtime. These rules apply to code compiled into the boot image. In the target architecture that is only the nucleus (OS-Plan.md §5.1); app and host code is ordinary .NET.
 - **Garbage collection.** Allocation works and garbage is collected (stop-the-world mark-sweep, non-moving). Kernel-world finalizers do not run.
 - **GC roots.** Only thread stacks, saved registers, TLS blocks, statics, GC handles and thread arguments are roots. An object referenced only from unmanaged memory must also be reachable from one of these.
 - **Exceptions.** They work in thread context, including `NullReferenceException` and `DivideByZeroException` raised by CPU faults. An unhandled exception panics the kernel.
 - **No managed code before module start.** Code that runs before `Modules.Initialize` must not touch reference-type statics; CoreLib's `InitializeModules` sets them up.
-- **Threads.** `System.Threading.Thread` is not wired to kernel threads yet (`SystemNative_CreateThread`). Use `Scheduler.Create`. `lock`, `Monitor` and `[ThreadStatic]` work.
-- **Globalization** is invariant. There is no file system.
+- **Faults under the kernel lock.** A null dereference inside an `InterruptGuard` section must not happen. Today it unwinds past the guard and deadlocks the machine (Tech-Debt C5).
+- **Threads.** In the kernel world, `System.Threading.Thread` is not wired to kernel threads (`SystemNative_CreateThread` is bound for apps only). Use `Scheduler.Create`. `lock`, `Monitor` and `[ThreadStatic]` work.
+- **Globalization** is invariant. `System.IO` works over the VFS once `Vfs.Initialize` has run.
 
 Interrupt handlers have further constraints:
 - They run with interrupts disabled, on the interrupted thread's stack (#DF, NMI and #MC use IST stacks).

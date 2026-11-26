@@ -2,7 +2,7 @@
   <!--
     The execution engine's type system: upstream ILC's Internal.TypeSystem (ILCompiler.TypeSystem.csproj, MIT),
     compiled unmodified from the pinned dotnet/runtime sources (tools/fetch-runtime-sources.sh) into the kernel
-    image (OS-Plan.md §4.3 A). Compiler-side pieces live in src/Compiler, a separate assembly as upstream.
+    image (OS-Plan.md D3). Compiler-side pieces live in src/Compiler, a separate assembly as upstream.
   -->
   <PropertyGroup>
     <AssemblyName>OsNet.TypeSystem</AssemblyName>

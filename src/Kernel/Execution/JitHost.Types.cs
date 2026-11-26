@@ -166,7 +166,7 @@ namespace OsNet.Kernel.Execution
         /// <remarks>Types are built when code first needs them, so there is nothing to load ahead of time.</remarks>
         private static void ClassMustBeLoadedBeforeCodeIsRun(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type) { }
 
-        /// <remarks>Apps are trusted (OS-Plan.md §4.5): no access checks.</remarks>
+        /// <remarks>Apps are trusted (OS-Plan.md D5): no access checks.</remarks>
         private static CorInfoIsAccessAllowedResult CanAccessClass(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, CORINFO_METHOD_STRUCT_* caller, CORINFO_HELPER_DESC* helper)
             => CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
 

@@ -4,7 +4,7 @@ using OsNet.Kernel.Arch.X64;
 namespace OsNet.Kernel.Threading
 {
     /// <summary>
-    /// The kernel's one big lock (OS-Plan.md §5.5, SMP step 1): what <see cref="InterruptGuard"/> sections and
+    /// The kernel's one big lock (OS-Plan.md §3.8): what <see cref="InterruptGuard"/> sections and
     /// interrupt handlers exclude each other with across CPUs. A CPU owns it, recursively; callers have interrupts
     /// disabled, so the owner is never preempted while holding it.
     /// </summary>

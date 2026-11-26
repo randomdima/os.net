@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Arch.X64
     /// <summary>IDT setup and the managed side of interrupt dispatch.</summary>
     /// <remarks>
     /// Handlers run with interrupts disabled on an IST stack and must not allocate, block, or take locks
-    /// that interrupted code may hold (OS-Plan.md §5.2).
+    /// that interrupted code may hold (OS-Plan.md §5.1).
     /// </remarks>
     internal static unsafe class Interrupts
     {

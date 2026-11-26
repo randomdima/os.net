@@ -8,7 +8,7 @@ namespace OsNet.Kernel.Execution
 {
     /// <summary>
     /// Binds app methods that have no IL body to code: CoreLib's <c>[RuntimeImport]</c> internal calls, and
-    /// P/Invokes into the os.net ABI (OS-Plan.md §4.6 A).
+    /// P/Invokes into the os.net ABI (OS-Plan.md D6).
     /// </summary>
     /// <remarks>
     /// A RuntimeImport binds first to the app domain's own CoreLib method exported under that name
