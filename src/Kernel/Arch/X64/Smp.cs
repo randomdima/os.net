@@ -8,9 +8,9 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
-    /// Application processors (M6, first step): started through Limine's MP request, each moves onto the kernel's page
-    /// tables, its own stack, GDT and TSS, the shared IDT and its local APIC, then parks with interrupts off. They run
-    /// no threads yet: the scheduler, its locks and the collector's stop-the-world still assume one CPU.
+    /// Application processors (M6): started through Limine's MP request, each moves onto the kernel's page tables, its
+    /// own stack, GDT and TSS, the shared IDT and its local APIC, then adopts its start stack as its idle thread and
+    /// runs threads from the shared run queue. Collections stop every other CPU (<see cref="StopOthers"/>).
     /// </summary>
     internal static unsafe class Smp
     {
@@ -26,7 +26,18 @@ namespace OsNet.Kernel.Arch.X64
             public byte* Descriptors;     // GDT, TSS and IST stacks (Gdt.LoadPerCpu)
             public PerCpu* Cpu;
             public int Index;
+            public Threading.ThreadControlBlock* Thread;
         }
+
+        /// <summary>IPI that makes other CPUs enter the kernel lock (where they park while a collection runs).</summary>
+        public const byte StopVector = 0xF1;
+
+        [System.Runtime.RuntimeImport("osnet_spill_registers_and_call"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void SpillRegistersAndCall(delegate*<ulong, void> continuation);
+
+        private static int s_stopRequested;
+        private static int s_stopGeneration;
+        private static int s_parked;
 
         [System.Runtime.RuntimeImport("osnet_ap_entry"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ApEntryTrampoline();
@@ -41,6 +52,7 @@ namespace OsNet.Kernel.Arch.X64
 
         public static void StartApplicationProcessors(BootRequests* boot)
         {
+            Interrupts.SetHandler(StopVector, &OnStopInterrupt);
             var response = (MpResponse*)boot->Mp.Response;
             if (response == null)
                 return;
@@ -54,7 +66,8 @@ namespace OsNet.Kernel.Arch.X64
                 // kernel's own ranges (the native heap): one frame, addressed through the HHDM.
                 var start = (ApStart*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
                 start->Cr3 = Cpu.ReadCr3();
-                start->StackTop = KernelAddressSpace.AllocateStack(ApStackBytes, out _);
+                start->StackTop = KernelAddressSpace.AllocateStack(ApStackBytes, out ulong stackBottom);
+                start->Thread = Threading.Scheduler.PrepareApplicationProcessorThread(stackBottom, start->StackTop);
                 start->Entry = &ApMain;
                 start->Descriptors = (byte*)NativeHeap.AllocateZeroed((ulong)Gdt.PerCpuBytes);
                 start->Cpu = (PerCpu*)NativeHeap.AllocateZeroed((ulong)sizeof(PerCpu));
@@ -76,15 +89,66 @@ namespace OsNet.Kernel.Arch.X64
             }
         }
 
-        /// <summary>An AP's first managed code: no thread, so no allocation and nothing thread-local.</summary>
+        /// <summary>An AP's first managed code: no thread until it adopts one, so no allocation and nothing thread-local.</summary>
         private static void ApMain(ApStart* start)
         {
             PerCpu.Install(start->Cpu, start->Index);
+            ExtendedState.EnableOnThisCpu();
             Gdt.LoadPerCpu(start->Descriptors);
             Interrupts.LoadOnThisCpu();
             LocalApic.EnableOnThisCpu();
+            Time.Timer.StartOnThisCpu();
             Interlocked.Increment(ref s_online);
-            // Returning parks the CPU (osnet_ap_entry halts with interrupts off).
+            Threading.Scheduler.AdoptApplicationProcessor(start->Thread);
+        }
+
+        private static void OnStopInterrupt(InterruptFrame* frame) => LocalApic.EndOfInterrupt();
+
+        /// <summary>Whether a collection wants every other CPU parked.</summary>
+        public static bool StopRequested => Volatile.Read(ref s_stopRequested) != 0;
+
+        /// <summary>
+        /// With the kernel lock held: stops every other online CPU and waits until each is parked (its registers
+        /// spilled and its stack pointer recorded in its running thread). They stay parked until <see cref="ResumeOthers"/>.
+        /// </summary>
+        /// <remarks>
+        /// A CPU parks where it spins for the kernel lock. The IPI brings in those running without it (in managed code,
+        /// or halted), since their interrupt handler must take the lock first. Every CPU without the lock either has
+        /// interrupts enabled or is spinning for it.
+        /// </remarks>
+        public static void StopOthers()
+        {
+            if (OnlineCount <= 1)
+                return;
+            Volatile.Write(ref s_parked, 0);
+            Volatile.Write(ref s_stopRequested, 1);
+            LocalApic.SendToOthers(StopVector);
+            while (Volatile.Read(ref s_parked) < OnlineCount - 1)
+                Cpu.Pause();
+        }
+
+        public static void ResumeOthers()
+        {
+            if (OnlineCount <= 1)
+                return;
+            Volatile.Write(ref s_stopRequested, 0);
+            Interlocked.Increment(ref s_stopGeneration);
+        }
+
+        /// <summary>From the kernel lock's spin loop, when <see cref="StopRequested"/>.</summary>
+        public static void Park() => SpillRegistersAndCall(&Parked);
+
+        private static void Parked(ulong stackPointer)
+        {
+            Threading.ThreadControlBlock* thread = PerCpu.ReadCurrentThread();     // null on an AP still starting
+            int generation = Volatile.Read(ref s_stopGeneration);
+            if (thread != null)
+                thread->SuspendedRsp = stackPointer;
+            Interlocked.Increment(ref s_parked);
+            while (StopRequested && Volatile.Read(ref s_stopGeneration) == generation)
+                Cpu.Pause();
+            if (thread != null)
+                thread->SuspendedRsp = 0;
         }
     }
 }

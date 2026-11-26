@@ -36,5 +36,14 @@ namespace OsNet.Kernel.Arch.X64
 
             Cpu.SetInterruptXsaveMode(1);
         }
+
+        /// <summary>The same XSAVE setup on an application processor (CR4 and XCR0 are per CPU; allocation-free).</summary>
+        public static void EnableOnThisCpu()
+        {
+            if (!CpuFeatures.Xsave)
+                return;
+            Cpu.WriteCr4(Cpu.ReadCr4() | ControlRegisters.Cr4OsXsave);
+            Cpu.WriteExtendedControlRegister(0, Xcr0X87 | Xcr0Sse);
+        }
     }
 }

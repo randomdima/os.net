@@ -7,7 +7,8 @@ namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
     /// State that belongs to one CPU, reached through the GS base (<c>gs:[0]</c> holds the block's own address).
-    /// Assembly reads the current thread at <c>gs:[8]</c> (boot/entry.S), so the first fields' offsets are fixed.
+    /// Assembly reads the current thread at <c>gs:[8]</c> and the interrupt nesting at <c>gs:[24]</c> (boot/entry.S),
+    /// so those offsets are fixed.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe struct PerCpu
@@ -27,9 +28,17 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeImport("osnet_this_cpu"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern PerCpu* ReadThis();
 
+        /// <summary>The calling CPU's current thread, read in one instruction (safe with interrupts enabled).</summary>
+        [RuntimeImport("osnet_current_thread"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern ThreadControlBlock* ReadCurrentThread();
+
+        /// <summary>The calling CPU's handler nesting, read in one instruction (safe with interrupts enabled).</summary>
+        [RuntimeImport("osnet_interrupt_nesting"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern int ReadInterruptNesting();
+
         private static PerCpu s_bootstrap;
 
-        /// <summary>The calling CPU's block.</summary>
+        /// <summary>The calling CPU's block. With interrupts enabled the thread may move to another CPU right after: use the atomic reads.</summary>
         public static PerCpu* This
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]

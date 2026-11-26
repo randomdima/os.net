@@ -139,7 +139,7 @@ namespace OsNet.Kernel
             Log.WriteDecimal((ulong)Smp.OnlineCount);
             Log.Write(" of ");
             Log.WriteDecimal((ulong)Smp.CpuCount);
-            Log.WriteLine(" online (application processors parked)");
+            Log.WriteLine(" online");
 
             for (int i = 0; i < BootModules.Count; i++)
             {

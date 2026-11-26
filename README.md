@@ -30,9 +30,14 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. GC handles have their kinds: weak handles clear when the target dies, dependent handles are ephemerons, and freed slots are reused. App objects are finalized with NativeAOT's protocol: the collector queues unreachable finalizable objects (resurrecting what they reference), and the app CoreLib's finalizer loop runs them on its own thread. The kernel world runs no finalizers.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
-**M6 — SMP: started.**
-- [x] Application processors start through Limine's MP request and move onto the kernel's page tables, their own stack, GDT, TSS and IST stacks, the shared IDT and their local APIC. They then park with interrupts off. QEMU runs with `-smp 4`, and `smp.application_processors_online` checks that every CPU reports in.
-- [ ] Running threads on them: per-CPU scheduler state, spinlocks where interrupt masking serves as the lock today, IPIs, TLB shootdown, and stopping every CPU for collections.
+**M6 — SMP: threads run on every CPU.**
+- [x] Application processors start through Limine's MP request. Each gets its own stack, GDT, TSS and IST stacks, the shared IDT, its local APIC and timer, and the BSP's CPU state (SSE, write protection, XSAVE). It then adopts its start stack as its idle thread.
+- [x] Per-CPU state through the GS base: current and idle thread, handler nesting, and kernel lock depth. The current thread is read in one gs-relative instruction, so it stays correct when a thread moves between CPUs.
+- [x] One kernel lock: `InterruptGuard` masks interrupts and takes a recursive, CPU-owned spinlock, and interrupt handlers hold it too. Context switches pass it along with each thread's saved depth.
+- [x] One shared run queue. Every CPU's tick preempts; only the BSP's advances time.
+- [x] Stop-the-world across CPUs. A collection sends a stop IPI; every other CPU parks in the kernel lock's spin loop with its registers spilled and its stack pointer recorded, and the collector scans from there.
+- Tests run with `-smp 4`: busy threads spread over CPUs, and lists stay intact while four threads allocate and collections run.
+- [ ] TLB shootdown, IPI wake-up of idle CPUs (they take work at their next tick today), finer locks than the one kernel lock.
 
 **M7 — storage: done (polling, no MSI-X yet).**
 - [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the shell lists the devices.

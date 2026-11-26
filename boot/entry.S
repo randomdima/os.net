@@ -207,6 +207,18 @@ osnet_this_cpu:
     mov rax, gs:[0]
     ret
 
+/* One gs-relative load each: atomic with respect to the thread moving to another CPU, unlike reading
+   osnet_this_cpu and then the field. */
+    .global osnet_current_thread
+osnet_current_thread:
+    mov rax, gs:[8]                     /* PerCpu.CurrentThread */
+    ret
+
+    .global osnet_interrupt_nesting
+osnet_interrupt_nesting:
+    mov eax, gs:[24]                    /* PerCpu.InterruptNesting */
+    ret
+
 /* void osnet_switch_context(ulong* saveRsp, ulong loadRsp) — saves the callee-saved registers of the
    current thread on its stack, stores its RSP, and resumes the thread whose RSP is loadRsp. Caller-saved
    and vector registers need no saving at a call boundary (SysV); interrupted threads have their full state
@@ -329,6 +341,16 @@ osnet_halt_forever:
    tables and stack at once, then calls the entry with the ApStart pointer. */
     .global osnet_ap_entry
 osnet_ap_entry:
+    /* The CPU state the kernel assumes, as the BSP has it: SSE usable (CR0.EM clear, MP set; CR4.OSFXSR and
+       OSXMMEXCPT), and write protection honoured in ring 0 (CR0.WP). Compiled code uses SSE anywhere. */
+    mov rax, cr0
+    and rax, ~(1 << 2)
+    or rax, (1 << 1) | (1 << 16)
+    mov cr0, rax
+    mov rax, cr4
+    or rax, (1 << 9) | (1 << 10)
+    mov cr4, rax
+    fninit
     mov rsi, [rdi + 24]
     mov rax, [rsi]
     mov cr3, rax

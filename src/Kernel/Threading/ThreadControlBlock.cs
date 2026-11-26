@@ -61,6 +61,11 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0xA0)] public void* ThreadStaticStorage;
         /// <summary>The thread's <see cref="KernelLock"/> depth while it is switched out (restored on its CPU when it runs).</summary>
         [FieldOffset(0xA8)] public int KernelLockDepth;
+        /// <summary>
+        /// While a collection has this thread's CPU parked: the stack pointer its registers were spilled below (the
+        /// collector scans from here instead of <see cref="SavedRsp"/>, which is stale for a running thread). 0 otherwise.
+        /// </summary>
+        [FieldOffset(0xB0)] public ulong SuspendedRsp;
     }
 
     /// <summary>FIFO of threads blocked on something; manipulated only inside an <see cref="InterruptGuard"/>.</summary>

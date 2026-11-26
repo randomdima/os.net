@@ -70,6 +70,7 @@ namespace OsNet.Kernel.Runtime
 
         private static void CollectFromStackPointer(ulong currentStackPointer)
         {
+            Smp.StopOthers();
             s_markCount = 0;
             s_markOverflow = false;
 
@@ -88,6 +89,7 @@ namespace OsNet.Kernel.Runtime
             RuntimeServices.ClearDeadWeakHandles(&IsLive, trackResurrection: true);
 
             Sweep();
+            Smp.ResumeOthers();
             Finalization.SignalReady();
             s_collections++;
         }
@@ -131,7 +133,8 @@ namespace OsNet.Kernel.Runtime
             }
             if (thread == Scheduler.Current || thread->State == ThreadState.Exited || thread->StackTop == 0)
                 return;
-            ScanRange(thread->SavedRsp, thread->StackTop);
+            // A thread running on a parked CPU: its registers are spilled below SuspendedRsp; SavedRsp is stale.
+            ScanRange(thread->SuspendedRsp != 0 ? thread->SuspendedRsp : thread->SavedRsp, thread->StackTop);
         }
 
         private static void ScanRange(ulong low, ulong high)

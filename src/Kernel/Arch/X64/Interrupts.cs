@@ -29,7 +29,7 @@ namespace OsNet.Kernel.Arch.X64
 #pragma warning restore CS0169
 
         /// <summary>True while an interrupt or exception handler runs; code that must not run there (allocation) checks it.</summary>
-        public static bool InHandler => PerCpu.This->InterruptNesting != 0;
+        public static bool InHandler => PerCpu.ReadInterruptNesting() != 0;
 
         /// <summary>Handler nesting depth of the running thread on this CPU; the scheduler saves and restores it across switches.</summary>
         public static int Nesting

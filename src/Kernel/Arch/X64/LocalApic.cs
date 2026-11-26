@@ -19,6 +19,10 @@ namespace OsNet.Kernel.Arch.X64
         private const uint RegisterTimerInitialCount = 0x380;
         private const uint RegisterTimerCurrentCount = 0x390;
         private const uint RegisterTimerDivide = 0x3E0;
+        private const uint RegisterInterruptCommandLow = 0x300;
+        private const uint RegisterInterruptCommandHigh = 0x310;
+        private const uint IcrAllExcludingSelf = 3u << 18;
+        private const uint IcrDeliveryPending = 1u << 12;
 
         private const uint SpuriousSoftwareEnable = 1u << 8;
         private const uint LvtMasked = 1u << 16;
@@ -29,6 +33,7 @@ namespace OsNet.Kernel.Arch.X64
 
         private static ulong s_registers;
         private static ulong s_timerTicksPerSecond;
+        private static uint s_timerPeriod;
 
         public static uint Id => Read(RegisterId) >> 24;
         public static ulong TimerFrequency => s_timerTicksPerSecond;
@@ -72,8 +77,26 @@ namespace OsNet.Kernel.Arch.X64
             if (period == 0 || period > uint.MaxValue)
                 Panic.Halt("local APIC timer period out of range");
 
+            s_timerPeriod = (uint)period;
             Write(RegisterLvtTimer, LvtTimerPeriodic | vector);
             Write(RegisterTimerInitialCount, (uint)period);
+        }
+
+        /// <summary>Starts the calling CPU's timer with the period the bootstrap CPU calibrated (APs; allocation-free).</summary>
+        public static void StartPeriodicTimerOnThisCpu(byte vector)
+        {
+            Write(RegisterTimerDivide, TimerDivideBy16);
+            Write(RegisterLvtTimer, LvtTimerPeriodic | vector);
+            Write(RegisterTimerInitialCount, s_timerPeriod);
+        }
+
+        /// <summary>Sends a fixed interrupt with <paramref name="vector"/> to every other CPU.</summary>
+        public static void SendToOthers(byte vector)
+        {
+            while ((Read(RegisterInterruptCommandLow) & IcrDeliveryPending) != 0)
+                Cpu.Pause();
+            Write(RegisterInterruptCommandHigh, 0);
+            Write(RegisterInterruptCommandLow, IcrAllExcludingSelf | vector);
         }
 
         public static void EndOfInterrupt() => Write(RegisterEndOfInterrupt, 0);

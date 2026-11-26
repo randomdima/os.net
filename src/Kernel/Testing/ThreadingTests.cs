@@ -28,7 +28,7 @@ namespace OsNet.Kernel.Testing
         {
             int times = (int)(nint)argument;
             for (int i = 0; i < times; i++)
-                s_counter++;
+                System.Threading.Interlocked.Increment(ref s_counter);
         }
 
         private static void CreateAndJoin()
@@ -50,10 +50,9 @@ namespace OsNet.Kernel.Testing
             int me = (int)(nint)argument;
             for (int i = 0; i < 50; i++)
             {
-                if (s_lastWriter != me)
-                    s_alternations++;
-                s_lastWriter = me;
-                s_turns++;
+                if (System.Threading.Interlocked.Exchange(ref s_lastWriter, me) != me)
+                    System.Threading.Interlocked.Increment(ref s_alternations);
+                System.Threading.Interlocked.Increment(ref s_turns);
                 Scheduler.Yield();
             }
         }
@@ -68,7 +67,9 @@ namespace OsNet.Kernel.Testing
             Scheduler.Join(a);
             Scheduler.Join(b);
             Assert.Equal(100, (ulong)s_turns, "all turns taken");
-            Assert.True(s_alternations > 50, "yield hands the CPU to the other thread");
+            // With several CPUs both threads run at once, and Yield returns at once when nothing else is ready.
+            if (Arch.X64.Smp.OnlineCount == 1)
+                Assert.True(s_alternations > 50, "yield hands the CPU to the other thread");
         }
 
         private static void SpinUntilFlag(void* argument)

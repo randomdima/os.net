@@ -8,8 +8,8 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Threading
 {
     /// <summary>
-    /// Preemptive round-robin scheduler for one CPU (OS-Plan.md §5.5, phase 1). Every timer tick preempts the
-    /// running thread when another is ready.
+    /// Preemptive round-robin scheduler (OS-Plan.md §5.5) over one run queue shared by all CPUs. Every CPU's timer
+    /// tick preempts its running thread when another is ready; idle CPUs pick up work at their next tick.
     /// </summary>
     /// <remarks>
     /// All state changes happen inside an <see cref="InterruptGuard"/> (interrupts off, kernel lock held), never allocate, and
@@ -41,7 +41,7 @@ namespace OsNet.Kernel.Threading
         private static ulong s_switches;
 
         /// <summary>The thread running on the calling CPU.</summary>
-        public static ThreadControlBlock* Current => PerCpu.This->CurrentThread;
+        public static ThreadControlBlock* Current => PerCpu.ReadCurrentThread();
         public static ulong ContextSwitches => s_switches;
         public static bool IsRunning => PerCpu.This->IdleThread != null;
 
@@ -57,6 +57,36 @@ namespace OsNet.Kernel.Threading
             SetCurrentThreadPointer(boot);
 
             PerCpu.This->IdleThread = CreateCore(&IdleLoop, null, joinable: false, enqueue: false);
+        }
+
+        /// <summary>
+        /// A control block for an application processor's start stack, prepared on the bootstrap CPU (the AP cannot
+        /// allocate before it has a thread). <see cref="AdoptApplicationProcessor"/> makes it the AP's idle thread.
+        /// </summary>
+        public static ThreadControlBlock* PrepareApplicationProcessorThread(ulong stackBottom, ulong stackTop)
+        {
+            ThreadControlBlock* thread = AllocateBlock();
+            thread->State = ThreadState.Running;
+            thread->BorrowedStack = true;
+            thread->StackBottom = stackBottom;
+            thread->StackTop = stackTop;
+            thread->ThreadPointer = ThreadLocalStorage.Create(out thread->TlsBlock);
+            return thread;
+        }
+
+        /// <summary>
+        /// On an application processor: the prepared thread becomes its current and idle thread, then the CPU idles,
+        /// taking ready threads at its timer ticks. Never returns.
+        /// </summary>
+        public static void AdoptApplicationProcessor(ThreadControlBlock* thread)
+        {
+            ThreadLocalStorage.Activate(thread->ThreadPointer);
+            SetCurrentThreadPointer(thread);
+            PerCpu.This->IdleThread = thread;
+            InterruptGuard guard = InterruptGuard.Enter();
+            AddLive(thread);
+            guard.Exit();
+            IdleLoop(null);
         }
 
         /// <summary>Records the kernel stack the boot thread moved to (it started on the bootloader's).</summary>
@@ -218,7 +248,7 @@ namespace OsNet.Kernel.Threading
             if (!IsRunning)
                 return;
             ulong now = Timer.Ticks;
-            while (s_sleepers != null && s_sleepers->WakeTick <= now)
+            while (PerCpu.This->Index == 0 && s_sleepers != null && s_sleepers->WakeTick <= now)
             {
                 ThreadControlBlock* thread = s_sleepers;
                 s_sleepers = thread->NextSleeper;

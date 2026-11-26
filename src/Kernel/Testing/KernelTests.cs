@@ -32,6 +32,7 @@ namespace OsNet.Kernel.Testing
             TypeSystemTests.Register(ref run);
             ExceptionTests.Register(ref run);
             ThreadingTests.Register(ref run);
+            SmpTests.Register(ref run);
             GcTests.Register(ref run);
             BclTests.Register(ref run);
             DeviceTests.Register(ref run);

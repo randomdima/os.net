@@ -27,7 +27,11 @@ namespace OsNet.Kernel.Threading
             while (Interlocked.CompareExchange(ref s_owner, me, Free) != Free)
             {
                 while (Volatile.Read(ref s_owner) != Free)
+                {
+                    if (Smp.StopRequested)
+                        Smp.Park();             // the owner is collecting: stay out until it is done
                     Cpu.Pause();
+                }
             }
         }
 
