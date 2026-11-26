@@ -14,6 +14,7 @@ namespace OsNet.Kernel.Testing
             run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
             run.Run("net.dhcp", &DhcpConfiguresAddress);
             run.Run("net.ping_gateway", &PingsGateway);
+            run.Run("net.ping_after_idle", &PingsAfterIdle);
             run.Run("fat.reads_files", &FatReadsFiles);
             run.Run("fat.writes_files", &FatWritesFiles);
         }
@@ -32,6 +33,16 @@ namespace OsNet.Kernel.Testing
         {
             long milliseconds = Net.NetworkStack.Ping(0x0A00_0202, 1, timeoutMilliseconds: 2000);
             Assert.True(milliseconds >= 0, "echo reply from the gateway (ARP resolved, ICMP answered)");
+        }
+
+        /// <summary>
+        /// A ping after the receive thread has been processing frames on its own: the two pollers share the device.
+        /// (Inbound pings are answered too, but QEMU's user-mode network never sends any, so that is not tested here.)
+        /// </summary>
+        private static void PingsAfterIdle()
+        {
+            Threading.Scheduler.Sleep(200);
+            Assert.True(Net.NetworkStack.Ping(0x0A00_0202, 2, timeoutMilliseconds: 2000) >= 0, "echo reply after idling");
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>

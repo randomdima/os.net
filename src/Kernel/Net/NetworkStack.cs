@@ -10,7 +10,8 @@ namespace OsNet.Kernel.Net
     /// <summary>
     /// A small IPv4 stack over <see cref="VirtioNet"/>: Ethernet II, ARP (RFC 826), IPv4 (RFC 791, no fragments, no
     /// options), ICMP echo (RFC 792, answered and sent), UDP (RFC 768), and a DHCP client (RFC 2131) for the address.
-    /// Frames are processed when someone waits for one (<see cref="Poll"/>): there is no receive thread yet.
+    /// Frames are processed by a receive thread every 10 ms, and at once by callers waiting for a reply
+    /// (<see cref="Poll"/>).
     /// </summary>
     internal static class NetworkStack
     {
@@ -71,6 +72,11 @@ namespace OsNet.Kernel.Net
                 Diagnostics.Log.WriteLine("net: " + Format(Address) + " via DHCP, gateway " + Format(Gateway));
             else
                 Diagnostics.Log.WriteLine("net: no DHCP answer");
+            while (true)
+            {
+                Poll();                 // answers ARP requests and pings while nobody else is waiting for frames
+                Scheduler.Sleep(10);
+            }
         }
 
         /// <summary>A dotted-quad IPv4 address, or false.</summary>

@@ -33,7 +33,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 **M9 — networking: started.**
 - [x] virtio-net: a receive ring of posted buffers and one transmit frame in flight, both polled.
 - [x] A small IPv4 stack (`Net/NetworkStack.cs`): Ethernet, ARP (answered and cached), IPv4, ICMP echo (answered and sent), UDP, and a DHCP client run at boot in the background. QEMU's user-mode network gives 10.0.2.15 with gateway 10.0.2.2. The kernel shell has `net` and `ping`.
-- [ ] TCP, DNS, sockets for apps (`System.Net.Sockets`), a receive thread instead of polling.
+- [x] A receive thread processes frames every 10 ms, so ARP requests and pings are answered while nothing waits for the network.
+- [ ] TCP, DNS, sockets for apps (`System.Net.Sockets`), interrupt-driven receive.
 
 **M6 — SMP: threads run on every CPU.**
 - [x] Application processors start through Limine's MP request. Each gets its own stack, GDT, TSS and IST stacks, the shared IDT, its local APIC and timer, and the BSP's CPU state (SSE, write protection, XSAVE). It then adopts its start stack as its idle thread.
