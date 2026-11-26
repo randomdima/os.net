@@ -15,6 +15,7 @@ namespace OsNet.Apps.Bcl
             Check("ramdisk files", RamdiskFiles);
             Check("writing, appending and deleting files", WriteFiles);
             Check("directories: create, enumerate, delete", MakeDirectories);
+            Check("File.Move and Directory.Move", MoveFiles);
             Check("the ramdisk is read-only", RamdiskReadOnly);
         }
 
@@ -70,6 +71,30 @@ namespace OsNet.Apps.Bcl
             bool listed = Directory.GetFiles("/disk/projects/os.net").Length == 1 && Directory.Exists("/disk/projects");
             Directory.Delete("/disk/projects", recursive: true);
             return listed && !Directory.Exists("/disk/projects");
+        }
+
+        public static bool MoveFiles()
+        {
+            File.WriteAllText("/disk/before.txt", "moved");
+            File.WriteAllText("/disk/other.txt", "other");
+            bool refused = false;
+            try
+            {
+                File.Move("/disk/before.txt", "/disk/other.txt");        // exists: no overwrite
+            }
+            catch (IOException)
+            {
+                refused = true;
+            }
+            Directory.CreateDirectory("/disk/inbox");
+            File.Move("/disk/before.txt", "/disk/inbox/After a move.txt");
+            File.Move("/disk/inbox/After a move.txt", "/disk/inbox/after a move.TXT");    // case only
+            File.Move("/disk/other.txt", "/disk/inbox/after a move.TXT", overwrite: true);
+            Directory.Move("/disk/inbox", "/disk/archive");
+            bool moved = File.ReadAllText("/disk/archive/after a move.TXT") == "other" && !File.Exists("/disk/before.txt")
+                && !Directory.Exists("/disk/inbox") && Directory.GetFiles("/disk/archive").Length == 1;
+            Directory.Delete("/disk/archive", recursive: true);
+            return refused && moved;
         }
 
         public static bool RamdiskReadOnly()

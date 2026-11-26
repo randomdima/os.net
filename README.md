@@ -36,7 +36,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] FAT16/FAT32 (`FileSystems/FatVolume*.cs`): BPB, cluster chains, long file names, NT lower-case short names. Writing: files and directories are created (long names with unique `~N` aliases), written, truncated, extended and deleted; clusters are allocated in every FAT copy; directories grow. Changes are written through immediately. `make test` runs on a copy of the data disk and checks it with `fsck.fat` afterwards.
 - [x] VFS (`FileSystems/Vfs.cs`): `/system` and `/apps` are the boot ramdisk (read-only), `/disk` the FAT volume on the first virtio-blk disk. The BCL's file ABI (`SystemNative_Open/Read/Write/PRead/PWrite/LSeek/FTruncate/FStat/Stat/Unlink/MkDir/RmDir/OpenDir/ReadDir`, …) runs over it, so `File`, `FileStream`, `FileInfo` and `Directory` work unchanged in apps, for reading and writing. os.net's errno values are the PAL error codes. The IL shell has `ls` and `cat`.
 - [x] Apps load from disk: the engine looks for `NAME.dll` in the ramdisk, then in `/disk/apps` (copied into memory once). `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
-- [ ] Rename (`File.Move`), timestamps set by apps; MSI-X interrupts instead of polling; a block cache.
+- [x] Rename: `File.Move` and `Directory.Move` (POSIX rename within FAT, replacing a target file; `EXDEV` across file systems). Stat reports a distinct device and inode per file.
+- [ ] Timestamps set by apps; MSI-X interrupts instead of polling; a block cache.
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 

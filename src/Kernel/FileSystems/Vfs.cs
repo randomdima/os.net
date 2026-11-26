@@ -14,6 +14,13 @@ namespace OsNet.Kernel.FileSystems
         public abstract long Length { get; }
         public abstract long ModifiedUnixSeconds { get; }
 
+        /// <summary>
+        /// File identity for stat's (Dev, Ino): the same file through any path gives the same pair, different files
+        /// different pairs. CoreLib's File.Move relies on it to tell "rename onto itself" from "would overwrite".
+        /// </summary>
+        public abstract long Device { get; }
+        public abstract long Inode { get; }
+
         /// <summary>Whether children are looked up ignoring ASCII case (FAT).</summary>
         public virtual bool CaseInsensitiveNames => false;
 
@@ -36,6 +43,9 @@ namespace OsNet.Kernel.FileSystems
 
         /// <summary>Removes the child <paramref name="name"/> (a file, or an empty directory).</summary>
         public virtual int Remove(string name) => Errno.EROFS;
+
+        /// <summary>Moves this node into <paramref name="directory"/> as <paramref name="name"/>; EXDEV across file systems.</summary>
+        public virtual int MoveTo(VfsNode directory, string name) => Errno.EROFS;
     }
 
     /// <summary>
@@ -133,6 +143,8 @@ namespace OsNet.Kernel.FileSystems
         private sealed class MountRoot : VfsNode
         {
             public override string Name => "";
+            public override long Device => 0;
+            public override long Inode => 1;
             public override bool IsDirectory => true;
             public override long Length => 0;
             public override long ModifiedUnixSeconds => 0;
@@ -148,6 +160,8 @@ namespace OsNet.Kernel.FileSystems
             public RamdiskDirectory(string name) => _name = name;
 
             public override string Name => _name;
+            public override long Device => 1;
+            public override long Inode => _name.GetHashCode() & 0x7FFF_FFFF;
             public override bool IsDirectory => true;
             public override long Length => 0;
             public override long ModifiedUnixSeconds => 0;
@@ -181,6 +195,8 @@ namespace OsNet.Kernel.FileSystems
             }
 
             public override string Name => _name;
+            public override long Device => 1;
+            public override long Inode => (long)_file->Address;
             public override bool IsDirectory => false;
             public override long Length => (long)_file->Size;
             public override long ModifiedUnixSeconds => 0;
@@ -214,6 +230,9 @@ namespace OsNet.Kernel.FileSystems
             }
 
             public override string Name => _name;
+            public override long Device => 2;
+            /// <summary>Where the entry's slots are; the root has none.</summary>
+            public override long Inode => _entry.IsRoot ? 1 : ((long)_entry.DirectoryCluster << 24 | (uint)_entry.SlotOffset) + 2;
             public override bool CaseInsensitiveNames => true;
             public override bool IsWritable => !_entry.IsReadOnly;
             public override bool IsDirectory => _entry.IsDirectory;
@@ -270,6 +289,21 @@ namespace OsNet.Kernel.FileSystems
                 }
             }
 
+            public override int MoveTo(VfsNode directory, string name)
+            {
+                if (directory is not FatNode target || target._volume != _volume)
+                    return Errno.EXDEV;
+                try
+                {
+                    _entry = _volume.Move(_entry, target._entry, name);
+                    return 0;
+                }
+                catch (FatVolume.FatException e)
+                {
+                    return e.Errno;
+                }
+            }
+
             public override int Remove(string name)
             {
                 foreach (FatVolume.Entry entry in _volume.List(_entry))
@@ -300,6 +334,7 @@ namespace OsNet.Kernel.FileSystems
         public const int ENAMETOOLONG = 0x10025;
         public const int ENOSPC = 0x10034;
         public const int ENOTEMPTY = 0x1003A;
+        public const int EXDEV = 0x1004F;
         public const int EBADF = 0x10008;
         public const int EINVAL = 0x1001C;
         public const int EISDIR = 0x1001F;

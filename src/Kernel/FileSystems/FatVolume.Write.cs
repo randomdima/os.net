@@ -123,6 +123,86 @@ namespace OsNet.Kernel.FileSystems
             }
         }
 
+        /// <summary>
+        /// Moves <paramref name="entry"/> into <paramref name="directory"/> as <paramref name="name"/> (POSIX rename): an
+        /// existing file of that name is replaced, as is an empty directory when moving a directory. The data stays where
+        /// it is; only directory slots change (and a moved directory's "..").
+        /// </summary>
+        public Entry Move(Entry entry, Entry directory, string name)
+        {
+            lock (_lock)
+            {
+                ValidateName(name);
+                if (entry.IsRoot)
+                    throw new FatException(FileSystems.Errno.EINVAL, "FAT: the root cannot be moved");
+                if (entry.IsDirectory && IsSameOrInside(directory, entry))
+                    throw new FatException(FileSystems.Errno.EINVAL, "FAT: a directory cannot move into itself");
+
+                (ulong sector, int offset) = Locate(entry.DirectoryCluster, entry.ShortSlotOffset);
+                var original = new byte[_bytesPerSector];
+                _device.Read(sector, original);
+                byte attributes = original[offset + 11];
+
+                // An existing target is replaced, unless it is the entry itself (a change of case only).
+                Entry? existing = FindChild(directory, name);
+                if (existing.HasValue && !(existing.Value.DirectoryCluster == entry.DirectoryCluster && existing.Value.SlotOffset == entry.SlotOffset))
+                {
+                    Entry target = existing.Value;
+                    if (target.IsDirectory != entry.IsDirectory)
+                        throw new FatException(entry.IsDirectory ? FileSystems.Errno.ENOTDIR : FileSystems.Errno.EISDIR, "FAT: type mismatch");
+                    if (target.IsDirectory && ListLocked(target).Count != 0)
+                        throw new FatException(FileSystems.Errno.ENOTEMPTY, "FAT: directory not empty");
+                    FreeChain(target.FirstCluster);
+                    FreeSlots(target);
+                }
+                FreeSlots(entry);
+
+                byte[] shortName = ShortNameFor(directory, name, out byte caseFlags, out bool needsLongName);
+                int longSlots = needsLongName ? (name.Length + 12) / 13 : 0;
+                int slotOffset = FindFreeSlots(directory.FirstCluster, longSlots + 1);
+                var slots = new byte[(longSlots + 1) * SlotBytes];
+                byte checksum = ShortNameChecksum(shortName);
+                for (int i = 0; i < longSlots; i++)
+                    WriteLongNameSlot(slots, i * SlotBytes, name, longSlots - i, last: i == 0, checksum);
+                WriteShortEntry(slots, longSlots * SlotBytes, shortName, attributes, caseFlags, entry.FirstCluster, entry.IsDirectory ? 0 : entry.Size);
+                WriteDirectoryBytes(directory.FirstCluster, slotOffset, slots);
+
+                if (entry.IsDirectory && directory.FirstCluster != entry.DirectoryCluster)
+                {
+                    var dotDot = new byte[SlotBytes];
+                    WriteShortEntry(dotDot, 0, Encoding.ASCII.GetBytes("..         "), AttributeDirectory, 0, directory.IsRoot ? 0 : directory.FirstCluster, 0);
+                    WriteDirectoryBytes(entry.FirstCluster, SlotBytes, dotDot);
+                }
+                return new Entry(name, entry.IsDirectory, entry.IsReadOnly, entry.FirstCluster, entry.Size, UnixNow(), directory.FirstCluster,
+                    slotOffset, longSlots + 1);
+            }
+        }
+
+        /// <summary>Whether <paramref name="directory"/> is <paramref name="ancestor"/> or inside it (walking "..").</summary>
+        private bool IsSameOrInside(Entry directory, Entry ancestor)
+        {
+            uint cluster = directory.IsRoot && !_fat32 ? 0 : directory.FirstCluster;
+            for (int depth = 0; depth < 256; depth++)
+            {
+                if (cluster == ancestor.FirstCluster)
+                    return true;
+                if (cluster == 0 || cluster == _rootCluster)
+                    return false;
+                byte[] data = ReadDirectory(cluster);
+                cluster = (uint)BitConverter.ToUInt16(data, SlotBytes + 26) | (uint)BitConverter.ToUInt16(data, SlotBytes + 20) << 16;
+                if (cluster == 0)
+                    cluster = _fat32 ? _rootCluster : 0;
+            }
+            return false;
+        }
+
+        private void FreeSlots(Entry entry)
+        {
+            var freed = new byte[1] { EntryFree };
+            for (int slot = 0; slot < entry.SlotCount; slot++)
+                WriteDirectoryBytes(entry.DirectoryCluster, entry.SlotOffset + slot * SlotBytes, freed);
+        }
+
         /// <summary>Removes a file, or an empty directory, and frees its clusters.</summary>
         public void Delete(Entry entry)
         {
@@ -133,9 +213,7 @@ namespace OsNet.Kernel.FileSystems
                 if (entry.IsDirectory && ListLocked(entry).Count != 0)
                     throw new FatException(FileSystems.Errno.ENOTEMPTY, "FAT: directory not empty");
                 FreeChain(entry.FirstCluster);
-                var freed = new byte[1] { EntryFree };
-                for (int slot = 0; slot < entry.SlotCount; slot++)
-                    WriteDirectoryBytes(entry.DirectoryCluster, entry.SlotOffset + slot * SlotBytes, freed);
+                FreeSlots(entry);
             }
         }
 

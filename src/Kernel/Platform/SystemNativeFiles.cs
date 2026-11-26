@@ -183,6 +183,8 @@ namespace OsNet.Kernel.Platform
             status->Size = node.Length;
             status->MTime = status->ATime = status->CTime = node.ModifiedUnixSeconds;
             status->HardLinkCount = 1;
+            status->Dev = node.Device;
+            status->Ino = node.Inode;
         }
 
         [RuntimeExport("SystemNative_Read")]
@@ -278,6 +280,24 @@ namespace OsNet.Kernel.Platform
             error = parent.Remove(name);
             return error != 0 ? Fail(error) : 0;
         }
+
+        /// <summary>POSIX rename: replaces an existing file (or empty directory) at <paramref name="newPath"/>.</summary>
+        [RuntimeExport("SystemNative_Rename")]
+        private static int Rename(byte* oldPath, byte* newPath)
+        {
+            VfsNode node = Vfs.Resolve(Utf8(oldPath), out int error);
+            if (node == null)
+                return Fail(error);
+            VfsNode directory = Vfs.ResolveParent(Utf8(newPath), out string name, out error);
+            if (directory == null)
+                return Fail(error);
+            error = node.MoveTo(directory, name);
+            return error != 0 ? Fail(error) : 0;
+        }
+
+        /// <summary>FAT has no hard links; CoreLib then copies (File.Move without overwrite) or reports the error.</summary>
+        [RuntimeExport("SystemNative_Link")]
+        private static int Link(byte* source, byte* linkTarget) => Fail(Errno.ENOTSUP);
 
         [RuntimeExport("SystemNative_MkDir")]
         private static int MkDir(byte* path, int mode)
@@ -432,6 +452,7 @@ namespace OsNet.Kernel.Platform
                 Errno.ENAMETOOLONG => "File name too long",
                 Errno.ENOSPC => "No space left on device",
                 Errno.ENOTEMPTY => "Directory not empty",
+                Errno.EXDEV => "Invalid cross-device link",
                 _ => "Unknown error",
             };
             if (size <= 0)
