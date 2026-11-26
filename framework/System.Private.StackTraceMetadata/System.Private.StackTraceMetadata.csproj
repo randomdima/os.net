@@ -13,9 +13,12 @@
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <NativeAotPack>$(NuGetPackageRoot)microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64</NativeAotPack>
+    <!-- NuGetPackageRoot lacks the trailing slash when it comes from a NUGET_PACKAGES without one. -->
+    <NativeAotPack>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64</NativeAotPack>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Restored here too, so this builds before (or without) the kernel publish that also restores it. -->
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.NativeAOT.linux-x64" Version="[11.0.0]" />
     <Reference Include="$(NativeAotPack)/native/System.Private.CoreLib.dll" Private="false" />
   </ItemGroup>
 </Project>
