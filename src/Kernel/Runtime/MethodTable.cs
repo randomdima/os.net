@@ -16,6 +16,7 @@ namespace OsNet.Kernel.Runtime
     {
         private const uint HasComponentSizeFlag = 0x8000_0000;
         private const uint HasFinalizerFlag = 0x0010_0000;
+        private const uint IsDynamicTypeFlag = 0x0008_0000;
         private const uint HasPointersFlag = 0x0100_0000;
         private const uint KindMask = 0x0003_0000;
         private const uint ParameterizedKind = 0x0002_0000;
@@ -47,6 +48,9 @@ namespace OsNet.Kernel.Runtime
         public ushort ComponentSize => HasComponentSize ? (ushort)_flags : (ushort)0;
 
         public bool HasFinalizer => (_flags & HasFinalizerFlag) != 0;
+
+        /// <summary>Built at run time (app types), not emitted by ILC.</summary>
+        public bool IsDynamicType => (_flags & IsDynamicTypeFlag) != 0;
         public bool ContainsGCPointers => (_flags & HasPointersFlag) != 0;
         public uint ElementType => (_flags & ElementTypeMask) >> ElementTypeShift;
         public bool IsValueType => ElementType < FirstNonValueElementType;

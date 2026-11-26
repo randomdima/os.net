@@ -6,8 +6,8 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Runtime
 {
     /// <summary>
-    /// The remaining native imports of the system module: allocation variants, memory helpers, GC handles,
-    /// GC queries and the finalizer protocol. Signatures follow <c>InternalCalls.cs</c>/<c>RuntimeImports.cs</c>
+    /// The remaining native imports of the system module: allocation variants, memory helpers, GC handles and
+    /// GC queries (the finalizer protocol is in <see cref="Finalization"/>). Signatures follow <c>InternalCalls.cs</c>/<c>RuntimeImports.cs</c>
     /// in third_party/dotnet-runtime.
     /// </summary>
     internal static unsafe class RuntimeServices
@@ -73,26 +73,24 @@ namespace OsNet.Kernel.Runtime
             return marked;
         }
 
-        /// <summary>After marking: clears weak handles, and dependent handles, whose target is not live.</summary>
-        public static void ClearDeadWeakHandles(delegate*<void*, bool> isLive)
+        /// <summary>
+        /// After marking: clears handles whose target is not live. Short weak handles first
+        /// (<paramref name="trackResurrection"/> false); then, once finalizable objects are resurrected, long weak and
+        /// dependent handles.
+        /// </summary>
+        public static void ClearDeadWeakHandles(delegate*<void*, bool> isLive, bool trackResurrection)
         {
             for (int i = 0; i < s_handleCount; i++)
             {
-                switch (s_handleKinds[i])
-                {
-                    case HandleKind.Weak:
-                    case HandleKind.WeakTrackResurrection:
-                        if (s_handles[i] != null && !isLive(s_handles[i]))
-                            s_handles[i] = null;
-                        break;
-                    case HandleKind.DependentPrimary:
-                        if (s_handles[i] != null && !isLive(s_handles[i]))
-                        {
-                            s_handles[i] = null;
-                            s_handles[i + 1] = null;
-                        }
-                        break;
-                }
+                HandleKind kind = s_handleKinds[i];
+                bool applies = trackResurrection
+                    ? kind is HandleKind.WeakTrackResurrection or HandleKind.DependentPrimary
+                    : kind == HandleKind.Weak;
+                if (!applies || s_handles[i] == null || isLive(s_handles[i]))
+                    continue;
+                s_handles[i] = null;
+                if (kind == HandleKind.DependentPrimary)
+                    s_handles[i + 1] = null;
             }
         }
 
@@ -113,9 +111,13 @@ namespace OsNet.Kernel.Runtime
             *result = GcHeap.NewArrayUnchecked(arrayType, (int)length);
         }
 
-        /// <remarks>Finalizers are not run yet: the object is allocated like any other (finalization arrives with the GC).</remarks>
         [RuntimeExport("RhpNewFinalizable")]
-        private static void* NewFinalizable(MethodTable* type) => GcHeap.AllocatePinned(type);
+        private static void* NewFinalizable(MethodTable* type)
+        {
+            void* obj = GcHeap.AllocatePinned(type);
+            Finalization.Register(obj);
+            return obj;
+        }
 
         [RuntimeExport("RhRegisterFrozenSegment")]
         private static nint RegisterFrozenSegment(void* start, nuint allocSize, nuint commitSize, nuint reservedSize) =>
@@ -213,21 +215,6 @@ namespace OsNet.Kernel.Runtime
 
         [RuntimeExport("RhpSetThreadDoNotTriggerGC")]
         private static void SetThreadDoNotTriggerGC() { }
-
-        // ---- finalizer thread protocol (no finalizer thread yet) ----
-
-        [RuntimeExport("RhpGetNextFinalizableObject")]
-        private static void* GetNextFinalizableObject() => null;
-
-        [RuntimeExport("RhpWaitForFinalizerRequest")]
-        private static uint WaitForFinalizerRequest()
-        {
-            Panic.Halt("RhpWaitForFinalizerRequest: no finalizer thread exists yet");
-            return 0;
-        }
-
-        [RuntimeExport("RhpSignalFinalizationComplete")]
-        private static void SignalFinalizationComplete(uint fCount, int observedFullGcCount) { }
 
         // ---- stack traces (managed exception dispatch step) ----
 

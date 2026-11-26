@@ -27,6 +27,7 @@ namespace OsNet.Apps.Bcl
             Check("Regex", Regexes);
             Check("GC under allocation pressure", AllocationPressure);
             Check("GC.Collect and WeakReference", WeakReferences);
+            Check("finalizers", Finalizers);
         }
 
         public static bool MathFunctions()
@@ -157,6 +158,43 @@ namespace OsNet.Apps.Bcl
             GC.WaitForPendingFinalizers();
             bool collected = !toGarbage.IsAlive;
             return toStrong.IsAlive && toStrong.Target == strong && collected && GC.GetTotalMemory(false) > 0;
+        }
+
+        private sealed class Finalizable
+        {
+            public static int Finalized;
+            ~Finalizable() => System.Threading.Interlocked.Increment(ref Finalized);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void MakeFinalizable(int count)
+        {
+            for (int i = 0; i < count; i++)
+                _ = new Finalizable();
+        }
+
+        private sealed class Suppressed
+        {
+            public static int Finalized;
+            public Suppressed() => GC.SuppressFinalize(this);
+            ~Suppressed() => Finalized++;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void MakeSuppressed(int count)
+        {
+            for (int i = 0; i < count; i++)
+                _ = new Suppressed();
+        }
+
+        /// <summary>Most of 100 unreachable objects are finalized (conservative stack scanning may keep a few); suppressed ones never.</summary>
+        public static bool Finalizers()
+        {
+            MakeFinalizable(100);
+            MakeSuppressed(100);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            return Finalizable.Finalized >= 90 && Suppressed.Finalized == 0;
         }
 
         public static bool Regexes()

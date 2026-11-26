@@ -51,8 +51,9 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// What NativeAOT's startup does for an app, given that its types come from the kernel: CoreLib's module list
-        /// (StartupCodeHelpers, filled from ILC's module headers there) holds the domain's run-time type manager, and
-        /// the reflection libraries' initializers run. Reflection data is produced only when first read.
+        /// (StartupCodeHelpers, filled from ILC's module headers there) holds the domain's run-time type manager, the
+        /// framework libraries' initializers run, and the finalizer thread starts. Reflection data is produced only
+        /// when first read.
         /// </summary>
         private static void InitializeLibraries()
         {
@@ -70,7 +71,14 @@ namespace OsNet.Kernel.Execution
                     .GetMethod("InitializeLibrary"u8, null);
                 ((delegate*<void>)MethodEntryPoints.Code(initializer))();
             }
+
+            // NativeAOT's runtime starts the finalizer thread at startup; it runs CoreLib's finalizer loop.
+            Runtime.Finalization.EnableRequests();
+            void* finalizerLoop = MethodEntryPoints.Code(CoreLib.Method("System.Runtime", "__Finalizer", "ProcessFinalizers"));
+            Threading.Scheduler.Create(&RunFinalizerLoop, finalizerLoop, joinable: false);
         }
+
+        private static void RunFinalizerLoop(void* loop) => ((delegate* unmanaged<void>)loop)();
 
         /// <summary>
         /// Runs the entry point of <paramref name="appName"/><c>.dll</c>: <c>Main()</c> or <c>Main(string[])</c>

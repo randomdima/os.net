@@ -77,14 +77,27 @@ namespace OsNet.Kernel.Runtime
             Scheduler.ForEachThread(&ScanThread);
             Modules.ForEachStaticBaseSlot(&MarkSlot);
             RuntimeServices.ForEachStrongHandleSlot(&MarkSlot);
+            Finalization.ForEachReadyObject(&MarkObject);
+            MarkReachable();
 
+            // As the CLR orders it: short weak handles die with their target; finalizable objects are then
+            // resurrected for their finalizer; long weak and dependent handles see the resurrected graph.
+            RuntimeServices.ClearDeadWeakHandles(&IsLive, trackResurrection: false);
+            if (Finalization.QueueUnreachable(&IsLive, &MarkObject))
+                MarkReachable();
+            RuntimeServices.ClearDeadWeakHandles(&IsLive, trackResurrection: true);
+
+            Sweep();
+            Finalization.SignalReady();
+            s_collections++;
+        }
+
+        /// <summary>Traces from everything marked so far, dependent handles included, to a fixed point.</summary>
+        private static void MarkReachable()
+        {
             DrainAll();
             while (RuntimeServices.MarkDependentSecondaries(&IsLive, &MarkObject))
                 DrainAll();
-            RuntimeServices.ClearDeadWeakHandles(&IsLive);
-
-            Sweep();
-            s_collections++;
         }
 
         private static void DrainAll()
