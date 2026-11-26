@@ -195,6 +195,12 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_Read")]
         private static int Read(nint fd, byte* buffer, int count)
         {
+            if (SocketOf(fd) != null)
+            {
+                int received;
+                int error = Receive(fd, buffer, count, 0, &received);   // System.Net.Sockets reads sockets with read(2)
+                return error == 0 ? received : Fail(error);
+            }
             OpenFile file = Descriptor(fd);
             if (file == null || !file.Readable)
                 return Fail(Errno.EBADF);
@@ -219,6 +225,12 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_Write")]
         private static int Write(nint fd, byte* buffer, int count)
         {
+            if (SocketOf(fd) != null)
+            {
+                int sent;
+                int sendError = Send(fd, buffer, count, 0, &sent);      // and writes them with write(2)
+                return sendError == 0 ? sent : Fail(sendError);
+            }
             OpenFile file = Descriptor(fd);
             if (file == null || !file.Writable)
                 return Fail(Errno.EBADF);

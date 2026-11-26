@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Echo server for the os.net network tests: echo-server.py PORT. Echoes UDP datagrams and TCP streams on
 127.0.0.1:PORT (QEMU's user-mode network maps the guest's 10.0.2.2 to the host's loopback), and answers DNS
-queries on UDP PORT+1 from a fixed zone. Runs until killed."""
+queries on UDP PORT+1 from a fixed zone, and HTTP on TCP PORT+2 (GET: a greeting naming the path; POST: the body
+back, reversed). Runs until killed."""
+import http.server
 import socket
 import struct
 import sys
@@ -86,6 +88,32 @@ def dns():
             pass
 
 
+class HttpHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def reply(self, body, content_type="text/plain; charset=utf-8"):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply(f"hello from the host: {self.path}".encode())
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.reply(body[::-1], "application/octet-stream")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def http_serve():
+    http.server.ThreadingHTTPServer(("127.0.0.1", PORT + 2), HttpHandler).serve_forever()
+
+
 threading.Thread(target=udp, daemon=True).start()
+threading.Thread(target=http_serve, daemon=True).start()
 threading.Thread(target=dns, daemon=True).start()
 tcp()

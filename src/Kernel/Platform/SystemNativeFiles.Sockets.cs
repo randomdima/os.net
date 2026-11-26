@@ -300,6 +300,22 @@ namespace OsNet.Kernel.Platform
                 return ENOTCONN;
             int timeout = socket.NonBlocking ? 0 : socket.ReceiveTimeoutMilliseconds;
             WaitUntil(() => connection.IsReadable, timeout);
+            long requested = 0;
+            for (int i = 0; i < header->IOVectorCount; i++)
+                requested += (long)header->IOVectors[i].Count;
+            if (requested == 0)
+            {
+                // A zero-byte read waits for data without taking any (SocketsHttpHandler, SslStream): as on Linux it
+                // succeeds once the socket is readable, and the edge already reported must not be waited for again.
+                if (!connection.IsReadable)
+                    return EAGAIN;
+                if (connection.Received.Count == 0 && !connection.FinReceived && connection.Error != 0)
+                    return connection.Error;
+                header->Flags = 0;
+                header->SocketAddressLen = 0;
+                *received = 0;
+                return 0;
+            }
             long total = 0;
             for (int i = 0; i < header->IOVectorCount; i++)
             {

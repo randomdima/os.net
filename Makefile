@@ -94,7 +94,9 @@ FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.lin
 # implementation assemblies apps commonly use. os.net's own replacements (OSNET_FRAMEWORK) override by name.
 FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq System.Runtime.InteropServices \
                    System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions \
-                   System.Net.Primitives System.Net.Sockets System.Diagnostics.DiagnosticSource System.Net.NameResolution
+                   System.Net.Primitives System.Net.Sockets System.Diagnostics.DiagnosticSource System.Net.NameResolution \
+                   System.Net.Http System.Net.Security System.Threading.Channels System.Net.NetworkInformation \
+                   System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic
 FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution

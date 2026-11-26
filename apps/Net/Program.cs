@@ -3,7 +3,8 @@ using System.Net.Sockets;
 using System.Text;
 
 // Usage: net [port]. Talks to the echo server on 10.0.2.2 (the host, through QEMU's user-mode network):
-// UDP datagrams, a 100 KB TCP round trip and an async TCP exchange; then a TCP server of its own over loopback.
+// UDP datagrams, a 100 KB TCP round trip and an async TCP exchange; a TCP server of its own over loopback; DNS
+// names; HttpClient GET and POST against the host's test web server.
 // Returns 0 when everything came back intact.
 int port = args.Length > 0 ? int.Parse(args[0]) : 5555;
 var server = new IPEndPoint(IPAddress.Parse("10.0.2.2"), port);
@@ -78,6 +79,26 @@ catch (SocketException e)
 {
     Console.WriteLine($"dns: {e.SocketErrorCode}: {e.Message}");
     failures++;
+}
+
+// HttpClient (SocketsHttpHandler, HTTP/1.1) against the host's test web server, by name. The timeout covers
+// JIT-compiling the HTTP stack on first use, which takes tens of seconds under TCG.
+using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+{
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    string baseAddress = $"http://echo.osnet.test:{port + 2}";
+    string page = await http.GetStringAsync($"{baseAddress}/from-os.net");
+    long firstMilliseconds = watch.ElapsedMilliseconds;
+    watch.Restart();
+    var upload = new byte[20_000];
+    for (int i = 0; i < upload.Length; i++)
+        upload[i] = (byte)(i % 251);
+    using HttpResponseMessage response = await http.PostAsync($"{baseAddress}/echo", new ByteArrayContent(upload));
+    byte[] reversed = await response.Content.ReadAsByteArrayAsync();
+    Array.Reverse(reversed);
+    bool ok = page == "hello from the host: /from-os.net" && response.IsSuccessStatusCode && reversed.AsSpan().SequenceEqual(upload);
+    Console.WriteLine($"http: GET \"{page}\"; POST {upload.Length:N0} bytes -> {(int)response.StatusCode} {(ok ? "intact" : "WRONG")} ({firstMilliseconds} ms with JIT, then {watch.ElapsedMilliseconds} ms)");
+    failures += ok ? 0 : 1;
 }
 
 return failures;
