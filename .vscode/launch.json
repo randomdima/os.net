@@ -1,0 +1,49 @@
+{
+    // Boots os.net in QEMU from the integrated terminal (serial console there, the screen in QEMU's window).
+    // "node-terminal" only runs the command; it needs no extension. Stop with `poweroff` in the shell, or Ctrl+C in the terminal.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "os.net: boot (BIOS)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "os.net: boot (UEFI)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run-uefi",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "os.net: boot with kernel options",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run CMDLINE='${input:cmdline}'",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "os.net: kernel tests",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make test TESTS='${input:tests}'",
+            "cwd": "${workspaceFolder}"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "cmdline",
+            "type": "promptString",
+            "description": "Kernel command line, e.g. app.System.Threading.ThreadPool.MinThreads=8 or notiering",
+            "default": ""
+        },
+        {
+            "id": "tests",
+            "type": "promptString",
+            "description": "Test-name prefix (empty runs all), e.g. ee. or fat.",
+            "default": ""
+        }
+    ]
+}

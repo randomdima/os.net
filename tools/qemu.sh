@@ -75,6 +75,11 @@ else
 fi
 
 if (( ! test_mode )); then
+    # A QEMU without its GUI modules (e.g. Fedora's qemu-system-x86-core alone, as in a Toolbx) falls back to VNC silently.
+    if ! qemu-system-x86_64 -display help 2>/dev/null | grep -qxE 'gtk|sdl'; then
+        echo "qemu.sh: no gtk/sdl display in this QEMU (install qemu-ui-gtk); screen on VNC localhost:5900, serial console here" >&2
+        args+=(-display none -vnc 127.0.0.1:0)
+    fi
     exec qemu-system-x86_64 "${args[@]}"
 fi
 
