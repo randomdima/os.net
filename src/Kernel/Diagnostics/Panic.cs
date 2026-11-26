@@ -150,6 +150,17 @@ namespace OsNet.Kernel.Diagnostics
         {
             Log.Write("    at ");
             Log.WriteHex(ip);
+            // JIT-compiled frames are named here (the host symbolises only kernel ones). Naming allocates, so not
+            // from an interrupt handler, where the panic may be the allocator's own.
+            if (!KernelImage.Current.IsText(ip) && !Interrupts.InHandler && ThreadDump.DescribeCode != null)
+            {
+                string name = ThreadDump.DescribeCode(ip);
+                if (name != null)
+                {
+                    Log.Write("  ");
+                    Log.Write(name);
+                }
+            }
             Log.WriteChar('\n');
         }
     }

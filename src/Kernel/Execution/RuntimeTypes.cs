@@ -118,7 +118,7 @@ namespace OsNet.Kernel.Execution
             bool hasDispatchMap = !type.IsInterface && interfaces.Length != 0;
             DefType implementation = type.IsDefType || type.IsArray ? type.GetClosestDefType() : null;
             var sealedSlots = new List<MethodDesc>();
-            void* dispatchMap = hasDispatchMap ? BuildDispatchMap(implementation, interfaces, slots, sealedSlots) : null;
+            void* dispatchMap = hasDispatchMap ? BuildDispatchMap(implementation, interfaces, slots, sealedSlots, includeBaseImplementations: type.IsArray) : null;
             bool hasSealedSlots = sealedSlots.Count != 0;
 
             int optionalSlots = 2 + (hasDispatchMap ? 1 : 0) + (finalizable ? 1 : 0) + (hasSealedSlots ? 1 : 0) + (generic ? 2 : 0) + 2;
@@ -229,7 +229,11 @@ namespace OsNet.Kernel.Execution
         /// method's implSlot indexes the sealed vtable (after the vtable's slots), into which it is appended to
         /// <paramref name="sealedSlots"/>; reabstracted and ambiguous (diamond) ones get the special slots.
         /// </summary>
-        private static void* BuildDispatchMap(DefType type, DefType[] interfaces, MethodDesc[] vtable, List<MethodDesc> sealedSlots)
+        /// <param name="includeBaseImplementations">
+        /// Also map interfaces a base type implements. Arrays need it: the runtime continues an array's search at
+        /// the kernel's own System.Array (GetArrayEEType in an in-place runtime), not the app's.
+        /// </param>
+        private static void* BuildDispatchMap(DefType type, DefType[] interfaces, MethodDesc[] vtable, List<MethodDesc> sealedSlots, bool includeBaseImplementations)
         {
             var standard = new List<ushort>();
             var defaults = new List<ushort>();
@@ -242,6 +246,8 @@ namespace OsNet.Kernel.Execution
                     if (declaration == null || declaration.Signature.IsStatic)
                         continue;
                     MethodDesc implementation = type.ResolveInterfaceMethodToVirtualMethodOnType(declaration);
+                    for (DefType baseType = type.BaseType; implementation == null && includeBaseImplementations && baseType != null; baseType = baseType.BaseType)
+                        implementation = baseType.ResolveInterfaceMethodToVirtualMethodOnType(declaration);
                     if (implementation != null)
                     {
                         if (!implementation.IsVirtual)

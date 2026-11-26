@@ -33,6 +33,8 @@ namespace OsNet.Kernel.Runtime
 
         /// <summary>Allocation volume between automatic collections, until live data dominates.</summary>
         private const ulong MinCollectionBudget = 16 * 1024 * 1024;
+        private const ulong LowMemoryBytes = 24 * 1024 * 1024;
+        private const ulong LowMemoryMinimumGrowth = 2 * 1024 * 1024;
 
         private static ulong s_start;
         private static ulong s_allocationPointer;
@@ -199,6 +201,14 @@ namespace OsNet.Kernel.Runtime
             return Allocate(arrayType, size, length);
         }
 
+        /// <summary>
+        /// The budget since the last collection is spent, or physical memory runs low with enough allocated since
+        /// to be worth reclaiming (growing the heap would then exhaust memory rather than reuse garbage).
+        /// </summary>
+        private static bool NeedsCollection(ulong size)
+            => s_allocatedSinceCollection + size > s_collectionBudget
+               || (PhysicalMemory.FreeBytes < LowMemoryBytes && s_allocatedSinceCollection > LowMemoryMinimumGrowth);
+
         /// <returns>The object reference: the address of its MethodTable pointer, just after the header.</returns>
         private static void* Allocate(MethodTable* type, ulong size, int length)
         {
@@ -209,7 +219,7 @@ namespace OsNet.Kernel.Runtime
             if (size < MinBlockBytes)
                 size = MinBlockBytes;
 
-            if (s_allocatedSinceCollection + size > s_collectionBudget && !s_collecting && GarbageCollector.CanCollect)
+            if (NeedsCollection(size) && !s_collecting && GarbageCollector.CanCollect)
             {
                 s_collecting = true;
                 GarbageCollector.Collect();

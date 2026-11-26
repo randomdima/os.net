@@ -87,7 +87,7 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  net        network configuration");
             Log.WriteLine("  ping IP    send four ICMP echo requests");
             Log.WriteLine("  host NAME  look up a name's IPv4 addresses (DNS)");
-            Log.WriteLine("  run APP    run an IL app from the ramdisk (JIT-compiled in the kernel)");
+            Log.WriteLine("  run APP .. run an IL app (ramdisk or /disk/apps, JIT-compiled) with arguments");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
         }
@@ -225,10 +225,11 @@ namespace OsNet.Kernel.Console
                 Log.WriteLine("usage: run APP (an IL assembly in the ramdisk, without .dll)");
                 return;
             }
-            string app = new string(name, 0, length);
+            string commandLine = new string(name, 0, length);
+            string app = commandLine.Split(' ', System.StringSplitOptions.RemoveEmptyEntries)[0];
             ulong start = Tsc.Now;
             ulong compiledBefore = Execution.JitHost.CompiledMethods;
-            int exitCode = Execution.ExecutionEngine.Run(app);
+            int exitCode = Execution.ExecutionEngine.RunCommandLine(commandLine);
             ulong milliseconds = Tsc.TicksToNanoseconds(Tsc.Now - start) / 1_000_000;
             Log.Write("  ");
             Log.Write(app);

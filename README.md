@@ -18,7 +18,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 **M3 — console: done.**
 - A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) mirrors all kernel output, alongside serial.
 - Input comes from the PS/2 keyboard and the serial port, routed through the I/O APIC (ACPI MADT, honouring interrupt source overrides).
-- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `run`, `crash`, `poweroff`.
+- Line editing feeds a built-in recovery shell: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `net`, `ping`, `host`, `pci`, `run APP ARGS...`, `crash`, `poweroff`.
 - `make run` opens the VM window at the shell.
 
 **M2 — runtime in the kernel: done.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md §4.2).
@@ -62,6 +62,12 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Apps load from disk: the engine looks for `NAME.dll` in the ramdisk, then in `/disk/apps` (copied into memory once). `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
 - [x] Rename: `File.Move` and `Directory.Move` (POSIX rename within FAT, replacing a target file; `EXDEV` across file systems). Stat reports a distinct device and inode per file.
 - [ ] Timestamps set by apps; a block cache.
+
+**C# compiler on os.net: done.** Roslyn (`Microsoft.CodeAnalysis.CSharp` from the SDK) runs as an ordinary app. `run csc /disk/greet.cs` compiles a top-level-statements program against the framework in `/system` and writes `/disk/apps/greet.dll`; `run greet` then JIT-compiles and runs it. `ee.csc_compiles_and_runs` does both (about 75 s under TCG, almost all of it JIT-compiling Roslyn).
+- `apps/Csc` hosts the compiler; it and Roslyn's two assemblies ship on the data disk. Their reflection metadata is in the image, since Roslyn formats enums and finds resources by type name.
+- Roslyn needed: `System.Reflection.Metadata`, XML and `CodePages` in the framework set; arrays dispatching `System.Array`'s own interfaces (`ICollection.Count`); hashing; `run APP ARGS...` passing arguments to `Main`.
+- Hashing: System.Security.Cryptography's native shim for digests and HMAC (`CryptoNative_Evp*`, `CryptoNative_Hmac*`) is implemented in C# (`Platform/CryptoNative.cs`, `Security/Digests.cs`): MD5, SHA-1, SHA-256, SHA-384, SHA-512, `IncrementalHash`, `HMAC*`. No SHA-3, ciphers or keys.
+- Guests get 512 MiB of RAM; the heap collects early when physical memory runs low.
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
@@ -124,7 +130,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **Stack traces.** `Exception.ToString()` and `StackTrace` name JIT-compiled frames (`at Namespace.Type.Method(ParameterTypes)`). os.net's own `System.Private.StackTraceMetadata` (`framework/`) replaces NativeAOT's: instead of ILC's tables, it asks the engine, which records what it compiled where. There are no line numbers yet. Unhandled app exceptions are reported with their stack trace.
 - **Interface dispatch cache.** `RhpInterfaceDispatch` probes CoreLib's dispatch cache before resolving, as upstream's stub does, so polymorphic interface calls stay off the slow resolver. `RhpDispatchResolve` does the same for generic virtual methods in kernel code.
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
-- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 45 checks: collections, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 256 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
+- **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 60 checks: collections, arrays through their collection interfaces, hashes and HMAC, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 512 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
 - [ ] Not yet:
   - tiered compilation (an experiment showed it needs background tier-up and on-stack replacement to pay off); generic methods through reflection; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);

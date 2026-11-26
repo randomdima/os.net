@@ -1,3 +1,4 @@
+using System;
 using System.Runtime;
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Diagnostics;
@@ -51,6 +52,17 @@ namespace OsNet.Kernel.Platform
         /// <summary>Mappings are always read/write/no-execute; protection changes are accepted and ignored.</summary>
         [RuntimeExport("SystemNative_MProtect")]
         private static int MProtect(void* address, ulong length, int protection) => 0;
+
+        /// <summary>The kernel release (uname -r) for <c>Environment.OSVersion</c>: a heap copy, which the caller frees.</summary>
+        [RuntimeExport("SystemNative_GetUnixRelease")]
+        private static byte* GetUnixRelease()
+        {
+            ReadOnlySpan<byte> release = "0.1.0-os.net"u8;
+            var copy = (byte*)NativeHeap.Allocate((ulong)release.Length + 1);
+            release.CopyTo(new Span<byte>(copy, release.Length));
+            copy[release.Length] = 0;
+            return copy;
+        }
 
         [RuntimeExport("SystemNative_GetEnv")]
         private static byte* GetEnv(byte* name) => null;

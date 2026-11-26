@@ -79,6 +79,12 @@ HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
+# The C# compiler: Roslyn from the SDK (global.json pins it) and its host app, on the data disk. Their reflection
+# metadata goes in the image like everyone's: Roslyn formats enums and finds its resources by type name.
+SDK_VERSION := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' global.json)
+ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Roslyn/bincore/
+CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
+DISK_COMPILER_DLLS := $(CSC_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
@@ -97,7 +103,9 @@ FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq 
                    System.Private.Uri System.Runtime.Numerics System.Collections.Immutable System.Text.RegularExpressions \
                    System.Net.Primitives System.Net.Sockets System.Diagnostics.DiagnosticSource System.Net.NameResolution \
                    System.Net.Http System.Net.Security System.Threading.Channels System.Net.NetworkInformation \
-                   System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic
+                   System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic \
+                   System.Reflection.Metadata System.Text.Encoding.CodePages System.Linq.Expressions System.Reflection.Emit \
+                   System.Private.Xml System.Private.Xml.Linq
 FRAMEWORK_SMALL := $(filter-out %/System.Console.dll,$(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null))
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
@@ -108,13 +116,13 @@ FRAMEWORK_DLLS  := $(foreach lib,$(FRAMEWORK_PRIVATE),$(FRAMEWORK_PACK)/native/$
 DISK_IMG := $(BUILD)/osnet-disk.img
 DISK_FILES := $(wildcard disk/*)
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) Makefile
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) Makefile
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 64M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
 	mmd -i $@ ::/docs ::/apps
-	mcopy -i $@ $(DISK_APP_DLLS) ::/apps/
+	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) ::/apps/
 	mcopy -i $@ $(DISK_FILES) ::/
 	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
 	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
@@ -128,8 +136,8 @@ IMAGE_METADATA := $(BUILD)/osnet.metadata
 $(METADATA_GEN): $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
 	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(APP_DLLS) $(DISK_APP_DLLS) $(OSNET_FRAMEWORK) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(APP_DLLS) $(DISK_APP_DLLS)
+$(IMAGE_METADATA): $(METADATA_GEN) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(OSNET_FRAMEWORK) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -167,6 +175,9 @@ $(HTTPD_DLL): $(wildcard apps/Httpd/*.cs apps/Httpd/*.csproj)
 
 $(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
 	dotnet build apps/Primes -c $(CONFIG) --nologo -v q
+
+$(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
+	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
 $(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
 	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q

@@ -21,6 +21,20 @@ namespace OsNet.Apps.Bcl
             Check("string APIs", Strings);
             Check("Span<T> and stackalloc", Spans);
             Check("Array.Sort with comparer", Sorting);
+            Check("array as ICollection", () => ((System.Collections.ICollection)s_bytes).Count == 3);
+            Check("array as ICollection<T>", () => ((ICollection<byte>)s_bytes).Count == 3);
+            Check("array as IReadOnlyCollection<T>", () => ((IReadOnlyCollection<byte>)s_bytes).Count == 3);
+            Check("array as IList<T>", () => ((IList<byte>)s_bytes)[1] == 2);
+            Check("array as IReadOnlyList<T>", () => ((IReadOnlyList<byte>)s_bytes)[2] == 3);
+            Check("array as IList", () => ((System.Collections.IList)s_bytes)[0] is byte b && b == 1);
+            Check("array CopyTo through ICollection<T>", () => { var copy = new byte[3]; ((ICollection<byte>)s_bytes).CopyTo(copy, 0); return copy[2] == 3; });
+            Check("array through IEnumerable<T>", () => { int sum = 0; foreach (byte item in (IEnumerable<byte>)s_bytes) sum += item; return sum == 6; });
+            Check("array through IEnumerable", () => { int sum = 0; foreach (object item in (System.Collections.IEnumerable)s_bytes) sum += (byte)item; return sum == 6; });
+            Check("array Clone through ICloneable", () => ((byte[])((ICloneable)s_bytes).Clone())[1] == 2);
+            Check("MD5/SHA-1/SHA-2 of \"abc\"", HashesOfAbc);
+            Check("hashes across blocks, incremental", HashesAcrossBlocks);
+            Check("HMAC-SHA256 (RFC 4231) and HMAC-SHA512 with a long key", Hmacs);
+            Check("ImmutableArray.CreateRange over an array", () => System.Collections.Immutable.ImmutableArray.CreateRange((IEnumerable<byte>)s_bytes).Length == 3);
             Check("Queue and Stack", QueueStack);
             Check("int/double parsing", Parsing);
             Check("generic constraints and interfaces", Generics);
@@ -32,6 +46,57 @@ namespace OsNet.Apps.Bcl
         }
 
         /// <summary>Runs one check; an exception it throws fails it and is reported by message.</summary>
+        private static readonly object s_bytes = new byte[] { 1, 2, 3 };
+
+        private static string Hex(byte[] bytes, int count) => Convert.ToHexStringLower(bytes, 0, count);
+
+        private static bool HashesOfAbc()
+        {
+            byte[] abc = System.Text.Encoding.ASCII.GetBytes("abc");
+            return Hex(System.Security.Cryptography.MD5.HashData(abc), 8) == "900150983cd24fb0"
+                && Hex(System.Security.Cryptography.SHA1.HashData(abc), 8) == "a9993e364706816a"
+                && Hex(System.Security.Cryptography.SHA256.HashData(abc), 8) == "ba7816bf8f01cfea"
+                && Hex(System.Security.Cryptography.SHA384.HashData(abc), 8) == "cb00753f45a35e8b"
+                && Hex(System.Security.Cryptography.SHA512.HashData(abc), 8) == "ddaf35a193617aba";
+        }
+
+        /// <summary>1000 bytes, fed to IncrementalHash in uneven pieces, against host-computed digests.</summary>
+        private static bool HashesAcrossBlocks()
+        {
+            var data = new byte[1000];
+            for (int i = 0; i < data.Length; i++)
+                data[i] = (byte)(i * 7 + 3);
+            (System.Security.Cryptography.HashAlgorithmName Name, string Expected)[] cases =
+            {
+                (System.Security.Cryptography.HashAlgorithmName.MD5, "10046f077f2082ac"),
+                (System.Security.Cryptography.HashAlgorithmName.SHA1, "4231a8a50a10fa97"),
+                (System.Security.Cryptography.HashAlgorithmName.SHA256, "1e9bc38cbf860b9e"),
+                (System.Security.Cryptography.HashAlgorithmName.SHA384, "94c38db521ca733b"),
+                (System.Security.Cryptography.HashAlgorithmName.SHA512, "00e36fccf193e596"),
+            };
+            foreach (var (name, expected) in cases)
+            {
+                using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(name);
+                for (int offset = 0; offset < data.Length; offset += 37)
+                    hash.AppendData(data, offset, Math.Min(37, data.Length - offset));
+                if (Hex(hash.GetHashAndReset(), 8) != expected)
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool Hmacs()
+        {
+            byte[] mac = System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.ASCII.GetBytes("Jefe"),
+                System.Text.Encoding.ASCII.GetBytes("what do ya want for nothing?"));
+            var data = new byte[1000];
+            for (int i = 0; i < data.Length; i++)
+                data[i] = (byte)(i * 7 + 3);
+            byte[] longKey = System.Security.Cryptography.HMACSHA512.HashData(new byte[131], data);
+            return Hex(mac, 32) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+                && Hex(longKey, 16) == "ced0ae63256626b68d4b3b17c89894fa";
+        }
+
         private static void Check(string name, Func<bool> check)
         {
             string failure = Failure(check);

@@ -50,6 +50,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.run_tasks", &RunsTasks);
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_catches_jit_failure", &AppCatchesJitFailure);
+            run.Run("ee.csc_compiles_and_runs", &CscCompilesAndRuns);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.shell_scripted", &ShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
@@ -234,6 +235,15 @@ namespace OsNet.Kernel.Testing
         {
             Assert.Equal(0, (ulong)ExecutionEngine.Run("missing"), "missing.dll caught the failure");
             Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
+        }
+
+        /// <summary>Roslyn, on the data disk, compiles /disk/greet.cs to /disk/apps/greet.dll, which then runs (exit code: 385 % 256).</summary>
+        private static void CscCompilesAndRuns()
+        {
+            for (int i = 0; i < 500 && FileSystems.Vfs.Resolve("/disk/apps/csc.dll", out _) == null; i++)
+                Threading.Scheduler.Sleep(10);
+            Assert.Equal(0, (ulong)ExecutionEngine.RunCommandLine("csc /disk/greet.cs"), "csc exit code");
+            Assert.Equal(129, (ulong)ExecutionEngine.Run("greet"), "greet.dll exit code");
         }
 
         private static void AppNotFound() => Assert.Equal(unchecked((ulong)-1), (ulong)(long)ExecutionEngine.Run("no-such-app"), "missing app");

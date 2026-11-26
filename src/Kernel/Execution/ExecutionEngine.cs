@@ -87,7 +87,17 @@ namespace OsNet.Kernel.Execution
         /// app (exit code 255) rather than the kernel.
         /// </summary>
         /// <returns>The exit code (0 for a void Main); -1 if there is no such app.</returns>
-        public static int Run(string appName)
+        public static int Run(string appName) => Run(appName, Array.Empty<string>());
+
+        /// <summary>Runs "APP ARG ARG...": the app's name, then arguments separated by spaces (no quoting).</summary>
+        public static int RunCommandLine(string commandLine)
+        {
+            string[] words = commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return words.Length == 0 ? -1 : Run(words[0], words.AsSpan(1).ToArray());
+        }
+
+        /// <summary>Runs <paramref name="appName"/>'s entry point with <paramref name="arguments"/> as its <c>string[] args</c>.</summary>
+        public static int Run(string appName, string[] arguments)
         {
             EcmaModule module = Context.LoadModule(appName, throwIfNotFound: false);
             if (module == null)
@@ -96,10 +106,19 @@ namespace OsNet.Kernel.Execution
             MethodSignature signature = main.Signature;
             if (signature.Length > 1)
                 throw new BadImageFormatException(appName + ": unsupported entry point signature");
-            void* code = MethodEntryPoints.Code(main);
+            void* code;
+            try
+            {
+                code = MethodEntryPoints.Code(main);
+            }
+            catch (JitFailure failure)
+            {
+                Diagnostics.Log.WriteLine(appName + ": cannot start: " + failure.Message);
+                return 255;
+            }
             bool returnsInt = !signature.ReturnType.IsVoid;
             bool takesArguments = signature.Length == 1;
-            void* arguments = takesArguments ? NewStringArray(0) : null;
+            void* argumentArray = takesArguments ? NewStringArray(arguments) : null;
 
             MetadataType host = Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
             if (host != null)
@@ -107,12 +126,12 @@ namespace OsNet.Kernel.Execution
                 string hostMethod = (returnsInt ? "Run" : "RunVoid") + (takesArguments ? "WithArguments" : "");
                 void* hostCode = MethodEntryPoints.Code(host.GetMethod(System.Text.Encoding.UTF8.GetBytes(hostMethod), null));
                 return takesArguments
-                    ? ((delegate*<void*, void*, int>)hostCode)(code, arguments)
+                    ? ((delegate*<void*, void*, int>)hostCode)(code, argumentArray)
                     : ((delegate*<void*, int>)hostCode)(code);
             }
 
             if (takesArguments)
-                return returnsInt ? ((delegate*<void*, int>)code)(arguments) : CallVoid((delegate*<void*, void>)code, arguments);
+                return returnsInt ? ((delegate*<void*, int>)code)(argumentArray) : CallVoid((delegate*<void*, void>)code, argumentArray);
             return returnsInt ? ((delegate*<int>)code)() : CallVoid((delegate*<void>)code);
         }
 
@@ -129,7 +148,7 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>OsNetApps_Run: runs another app from app code (same domain, same thread).</summary>
-        public static int RunFromApp(char* name, int length) => Run(new string(name, 0, length));
+        public static int RunFromApp(char* name, int length) => RunCommandLine(new string(name, 0, length));
 
         /// <summary>OsNetApps_TypeName: the full name of an app object's type, into <paramref name="buffer"/>.</summary>
         public static int TypeName(void* obj, char* buffer, int capacity)
@@ -173,12 +192,15 @@ namespace OsNet.Kernel.Execution
             return length;
         }
 
-        /// <summary>An app-world <c>string[]</c>, kept alive by a handle while app code may hold it only in registers.</summary>
-        private static void* NewStringArray(int length)
+        /// <summary>An app-world copy of <paramref name="items"/>, kept alive by a handle while app code may hold it only in registers.</summary>
+        private static void* NewStringArray(string[] items)
         {
             TypeDesc arrayType = Context.GetWellKnownType(WellKnownType.String).MakeArrayType();
-            void* array = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(arrayType), length);
+            void* array = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(arrayType), items.Length);
             Runtime.RuntimeServices.AllocateHandle(array);
+            var elements = (void**)((byte*)array + 2 * sizeof(void*));         // after the MethodTable pointer and length
+            for (int i = 0; i < items.Length; i++)
+                elements[i] = AppObjects.NewString(items[i]);              // the array is reachable: its elements are too
             return array;
         }
 

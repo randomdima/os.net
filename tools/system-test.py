@@ -93,7 +93,7 @@ def main():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         host_port = probe.getsockname()[1]
-    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-smp", "4", "-cdrom", args[0], "-boot", "order=d",
+    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", "4", "-cdrom", args[0], "-boot", "order=d",
                "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]

@@ -17,7 +17,7 @@ namespace OsNet.Kernel.Diagnostics
     /// </remarks>
     internal static unsafe class Profiler
     {
-        private const int Capacity = 1 << 19;
+        private const int Capacity = 1 << 18;
         private const int Depth = 3;
         private const int ReportedStacks = 30000;
 
