@@ -21,6 +21,8 @@ namespace OsNet.Apps.Objects
                 return 7;
             if (Interfaces() != 70)
                 return 8;
+            if (Runtime() != 1)
+                return 9;
             return 0;
         }
 
@@ -41,6 +43,13 @@ namespace OsNet.Apps.Objects
         /// <remarks>Not inlined, so the call stays an interface call rather than being devirtualized.</remarks>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static int Area(IArea shape) => shape.Area();
+
+        /// <summary>CoreLib code over the runtime: a collection, and the processor count the kernel reports.</summary>
+        public static int Runtime()
+        {
+            System.GC.Collect();
+            return System.Environment.ProcessorCount;
+        }
 
         private static int s_counter;
         private static readonly int[] s_primes = { 2, 3, 5, 7, 11 };

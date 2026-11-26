@@ -1,0 +1,89 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection.Metadata;
+using Internal.TypeSystem;
+using Internal.TypeSystem.Ecma;
+
+namespace OsNet.Kernel.Execution
+{
+    /// <summary>
+    /// Binds app methods that have no IL body to code: CoreLib's <c>[RuntimeImport]</c> internal calls, and
+    /// P/Invokes into the os.net ABI (OS-Plan.md §4.6 A).
+    /// </summary>
+    /// <remarks>
+    /// A RuntimeImport binds first to the app domain's own CoreLib method exported under that name
+    /// (<c>[RuntimeExport]</c>, as ILC links NativeAOT's Runtime.Base into CoreLib), so each domain keeps its own
+    /// managed runtime layer. Otherwise it binds to a kernel export. A P/Invoke binds to the kernel export
+    /// named by its entry point, whatever library it names: there are no native libraries in os.net apps.
+    /// </remarks>
+    internal static unsafe class NativeBinding
+    {
+        private static Dictionary<string, MethodDesc> s_runtimeExports;
+
+        /// <summary>Whether calls to <paramref name="method"/> go to a bound address instead of compiled IL.</summary>
+        public static bool IsNative(MethodDesc method)
+            => method.IsPInvoke || (method.IsInternalCall && RuntimeImportName(method) != null);
+
+        /// <summary>The address calls to <paramref name="method"/> go to; throws if nothing provides it.</summary>
+        public static void* Target(MethodDesc method)
+        {
+            if (method.IsPInvoke)
+            {
+                PInvokeMetadata metadata = method.GetPInvokeMethodMetadata();
+                string entryPoint = metadata.Name ?? method.GetName();
+                void* export = KernelExports.Find(entryPoint);
+                if (export == null)
+                    throw new EntryPointNotFoundException("no os.net export for P/Invoke " + metadata.Module + "!" + entryPoint);
+                return export;
+            }
+
+            string name = RuntimeImportName(method)
+                ?? throw new InvalidOperationException("internal call without a RuntimeImport: " + method.ToString());
+            if (RuntimeExports().TryGetValue(name, out MethodDesc managed))
+                return MethodEntryPoints.EntryPoint(managed);
+            void* kernel = KernelExports.Find(name);
+            if (kernel == null)
+                throw new EntryPointNotFoundException("no runtime export " + name + " for " + method.ToString());
+            return kernel;
+        }
+
+        /// <summary>The entry point named by <c>[RuntimeImport(entry)]</c> or <c>[RuntimeImport(library, entry)]</c>.</summary>
+        private static string RuntimeImportName(MethodDesc method)
+        {
+            if (method.GetTypicalMethodDefinition() is not EcmaMethod ecma)
+                return null;
+            CustomAttributeValue<TypeDesc>? attribute = ecma.GetDecodedCustomAttribute("System.Runtime", "RuntimeImportAttribute");
+            if (attribute == null)
+                return null;
+            var arguments = attribute.Value.FixedArguments;
+            return (string)arguments[arguments.Length - 1].Value;
+        }
+
+        /// <summary>The app CoreLib's methods marked <c>[RuntimeExport(name)]</c>, read straight from its metadata.</summary>
+        private static Dictionary<string, MethodDesc> RuntimeExports()
+        {
+            if (s_runtimeExports != null)
+                return s_runtimeExports;
+            var exports = new Dictionary<string, MethodDesc>();
+            var coreLib = (EcmaModule)ExecutionEngine.Context.SystemModule;
+            MetadataReader reader = coreLib.MetadataReader;
+            foreach (CustomAttributeHandle handle in reader.CustomAttributes)
+            {
+                CustomAttribute attribute = reader.GetCustomAttribute(handle);
+                if (attribute.Parent.Kind != HandleKind.MethodDefinition || attribute.Constructor.Kind != HandleKind.MethodDefinition)
+                    continue;
+                MethodDefinition constructor = reader.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor);
+                TypeDefinition attributeType = reader.GetTypeDefinition(constructor.GetDeclaringType());
+                if (!reader.StringComparer.Equals(attributeType.Name, "RuntimeExportAttribute")
+                    || !reader.StringComparer.Equals(attributeType.Namespace, "System.Runtime"))
+                    continue;
+                BlobReader value = reader.GetBlobReader(attribute.Value);
+                if (value.ReadUInt16() != 1)
+                    continue;
+                string name = value.ReadSerializedString();
+                exports[name] = coreLib.GetMethod((MethodDefinitionHandle)attribute.Parent);
+            }
+            return s_runtimeExports = exports;
+        }
+    }
+}

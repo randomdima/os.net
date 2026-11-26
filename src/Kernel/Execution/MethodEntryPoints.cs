@@ -44,8 +44,9 @@ namespace OsNet.Kernel.Execution
         private static readonly List<Entry> s_byIndex = new List<Entry>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
 
-        /// <summary>The stable entry point of <paramref name="method"/>.</summary>
-        public static void* EntryPoint(MethodDesc method) => GetEntry(method).Precode;
+        /// <summary>The stable entry point of <paramref name="method"/>: its precode, or the native code it is bound to.</summary>
+        public static void* EntryPoint(MethodDesc method)
+            => NativeBinding.IsNative(method) ? NativeBinding.Target(method) : GetEntry(method).Precode;
 
         /// <summary>The cell that calls to <paramref name="method"/> go through.</summary>
         public static void** Cell(MethodDesc method) => (void**)(GetEntry(method).Precode + CellOffset);
@@ -72,7 +73,8 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>The compiled code of <paramref name="method"/>, compiling it now if needed.</summary>
-        public static void* Code(MethodDesc method) => EnsureCompiled(GetEntry(method));
+        public static void* Code(MethodDesc method)
+            => NativeBinding.IsNative(method) ? NativeBinding.Target(method) : EnsureCompiled(GetEntry(method));
 
         private static Entry GetEntry(MethodDesc method)
         {

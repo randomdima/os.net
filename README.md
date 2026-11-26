@@ -45,7 +45,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Statics and class constructors: non-GC statics in unmanaged memory, GC statics in pinned holder objects, RVA data in place, lazy and precise `.cctor` semantics through static-base helpers.
 - [x] Interface dispatch: dispatch maps in app MethodTables, dynamic dispatch cells, and the kernel's `RhpInterfaceDispatch` and resolver (`CORJIT_FLAG_USE_DISPATCH_HELPERS`). Exact generic instantiations compile.
 - [ ] Generics: shared canonical code and dictionaries; default interface methods.
-- [ ] Exceptions, which need unwind and GC info for JIT-compiled code. P/Invoke to the os.net ABI.
+- [x] Binding without IL: `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export. P/Invokes bind to kernel exports by entry point (OS-Plan.md §4.6 A). The table is generated at build time (`tools/gen-export-table.sh`). App code already runs CoreLib (`GC.Collect`, `Environment.ProcessorCount`).
+- [ ] Exceptions, which need unwind and EH info for JIT-compiled code.
 - [ ] Unmodified `hello.dll` prints through `System.Console`.
 
 ## Prerequisites

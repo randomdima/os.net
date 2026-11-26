@@ -13,6 +13,8 @@ namespace OsNet.Kernel.Execution
         {
             Set(JitCallback.resolveToken, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, void>)&ResolveToken);
             Set(JitCallback.getFunctionEntryPoint, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CORINFO_CONST_LOOKUP*, CORINFO_ACCESS_FLAGS, void>)&GetFunctionEntryPoint);
+            Set(JitCallback.pInvokeMarshalingRequired, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CORINFO_SIG_INFO*, byte>)&PInvokeMarshalingRequired);
+            Set(JitCallback.getUnmanagedCallConv, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CORINFO_SIG_INFO*, bool*, CorInfoCallConvExtension>)&GetUnmanagedCallConv);
             Set(JitCallback.getCallInfo, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, CORINFO_RESOLVED_TOKEN*, CORINFO_METHOD_STRUCT_*, CORINFO_CALLINFO_FLAGS, CORINFO_CALL_INFO*, void>)&GetCallInfo);
         }
 
@@ -61,9 +63,36 @@ namespace OsNet.Kernel.Execution
         }
 
         private static void GetFunctionEntryPoint(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_CONST_LOOKUP* result, CORINFO_ACCESS_FLAGS flags)
+            => *result = DirectCallTarget(HandleToObject(method));
+
+        /// <summary>Calls to IL methods go through their entry cell; calls to bound native code go straight to it.</summary>
+        private static CORINFO_CONST_LOOKUP DirectCallTarget(MethodDesc method)
         {
-            result->accessType = InfoAccessType.IAT_PVALUE;
-            result->addr = MethodEntryPoints.Cell(HandleToObject(method));
+            CORINFO_CONST_LOOKUP lookup = default;
+            if (NativeBinding.IsNative(method))
+            {
+                lookup.accessType = InfoAccessType.IAT_VALUE;
+                lookup.addr = NativeBinding.Target(method);
+            }
+            else
+            {
+                lookup.accessType = InfoAccessType.IAT_PVALUE;
+                lookup.addr = MethodEntryPoints.Cell(method);
+            }
+            return lookup;
+        }
+
+        /// <summary>
+        /// Always "required": the JIT then calls the P/Invoke like a managed method, and the call goes straight to
+        /// the bound kernel export. The os.net ABI is blittable (CoreLib's LibraryImport stubs marshal in IL), and
+        /// a thread never needs a GC transition: the collector stops the world with interrupts off.
+        /// </summary>
+        private static byte PInvokeMarshalingRequired(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_SIG_INFO* signature) => 1;
+
+        private static CorInfoCallConvExtension GetUnmanagedCallConv(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, CORINFO_SIG_INFO* signature, bool* suppressGCTransition)
+        {
+            *suppressGCTransition = true;
+            return CorInfoCallConvExtension.C;
         }
 
         /// <remarks>
@@ -109,8 +138,7 @@ namespace OsNet.Kernel.Execution
             result->kind = CORINFO_CALL_KIND.CORINFO_CALL;
             result->nullInstanceCheck = virtualCall && !method.Signature.IsStatic;
             result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
-            result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_PVALUE;
-            result->codePointerOrStubLookup.constLookup.addr = MethodEntryPoints.Cell(method);
+            result->codePointerOrStubLookup.constLookup = DirectCallTarget(method);
         }
     }
 }

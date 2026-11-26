@@ -29,6 +29,8 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_linked_list", &ObjectsLinkedList);
             run.Run("ee.objects_statics", &ObjectsStatics);
             run.Run("ee.objects_interfaces", &ObjectsInterfaces);
+            run.Run("ee.kernel_exports", &KernelExportTable);
+            run.Run("ee.objects_runtime", &ObjectsRuntime);
             run.Run("ee.run_objects", &RunsObjects);
         }
 
@@ -148,6 +150,16 @@ namespace OsNet.Kernel.Testing
 
         private static void ObjectsInterfaces()
             => Assert.Equal(70, (ulong)CallObjects("Interfaces"), "12 + 12 + 25 + 14 (boxed struct) + 2 + 5 (generic interface)");
+
+        private static void KernelExportTable()
+        {
+            Assert.True(KernelExports.Count > 100, "the build-time export table is linked in");
+            Assert.True(KernelExports.Find("RhpNewFast") != null, "an asm export");
+            Assert.True(KernelExports.Find("SystemNative_GetTimestamp") != null, "an os.net ABI export");
+            Assert.True(KernelExports.Find("no_such_export") == null, "unknown names");
+        }
+
+        private static void ObjectsRuntime() => Assert.Equal(1, (ulong)CallObjects("Runtime"), "GC.Collect(), Environment.ProcessorCount");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }

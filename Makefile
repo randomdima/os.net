@@ -42,9 +42,16 @@ $(RUNTIME_SRC)/.complete: tools/fetch-runtime-sources.sh
 $(JIT_LIB): $(RUNTIME_SRC)/.complete tools/build-native-jit.sh $(wildcard native/jit/*)
 	tools/build-native-jit.sh $(RUNTIME_SRC) $(BUILD)/native
 
-$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB) boot/linker.ld
+# The kernel's exported functions by name, for binding JIT-compiled app code to the kernel.
+EXPORTS_OBJ := $(OUT)/exports.o
+
+$(EXPORTS_OBJ): $(ENTRY_OBJ) $(KERNEL_OBJ) tools/gen-export-table.sh
+	tools/gen-export-table.sh $(OUT)/exports.S $(ENTRY_OBJ) $(KERNEL_OBJ)
+	clang --target=x86_64-elf -c $(OUT)/exports.S -o $@
+
+$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) boot/linker.ld
 	ld.lld -T boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 \
-	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(JIT_LIB)
+	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB)
 
 # IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK.
 SMOKE_DLL   := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll
