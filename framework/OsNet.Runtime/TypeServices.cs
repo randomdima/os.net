@@ -45,6 +45,33 @@ namespace OsNet.Runtime
             return Result(MakeGenericType(definition.Value, handles, arguments.Length), out type);
         }
 
+        [DllImport("osnet", EntryPoint = "OsNetApps_AddGenericMethodInvokeEntry")]
+        private static extern int AddGenericMethodInvokeEntry(IntPtr declaringType, int methodHandle, IntPtr* instantiation, int count);
+
+        /// <summary>Lists a generic method instantiation for reflection invoke (MakeGenericMethod), if it is not yet.</summary>
+        public static void PrepareGenericMethodInvoke(RuntimeTypeHandle declaringType, int methodHandle, RuntimeTypeHandle[] instantiation)
+        {
+            if (instantiation == null || instantiation.Length == 0)
+                return;
+            IntPtr* handles = stackalloc IntPtr[instantiation.Length];
+            for (int i = 0; i < instantiation.Length; i++)
+                handles[i] = instantiation[i].Value;
+            AddGenericMethodInvokeEntry(declaringType.Value, methodHandle, handles, instantiation.Length);
+        }
+
+        /// <summary>Instantiations share code only when identical: every instantiation is compiled on its own.</summary>
+        public static bool CanInstantiationsShareCode(RuntimeTypeHandle[] first, RuntimeTypeHandle[] second)
+        {
+            if (first.Length != second.Length)
+                return false;
+            for (int i = 0; i < first.Length; i++)
+            {
+                if (!first[i].Equals(second[i]))
+                    return false;
+            }
+            return true;
+        }
+
         private static bool Result(IntPtr methodTable, out RuntimeTypeHandle type)
         {
             type = methodTable == IntPtr.Zero ? default : RuntimeTypeHandle.FromIntPtr(methodTable);

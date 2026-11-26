@@ -47,6 +47,8 @@ namespace OsNet.Kernel.Execution
         private static int s_typeMapTypeCount = -1;
         private static Blob s_typeMap;
         private static int s_invokeMapTypeCount = -1;
+        /// <summary>Entries were added outside the type scan (generic method instantiations).</summary>
+        private static bool s_invokeMapHasNewEntries;
         private static Blob s_invokeMap;
         private static readonly Dictionary<TypeDesc, List<InvokeEntry>> s_invokeEntries = new Dictionary<TypeDesc, List<InvokeEntry>>();
 
@@ -157,8 +159,94 @@ namespace OsNet.Kernel.Execution
 
         private static uint Lookup(Blob table, int row) => row >= 1 && row <= table.Length ? ((uint*)table.Start)[row - 1] : 0;
 
-        /// <summary>Each type definition's metadata handle to its assembly and TypeDef row; built on first use.</summary>
+        /// <summary>Each type and method definition's metadata handle to its assembly and row; built on first use.</summary>
         private static Dictionary<uint, (string Assembly, int Row)> s_typesByHandle;
+        private static Dictionary<uint, (string Assembly, int Row)> s_methodsByHandle;
+
+        private static Dictionary<uint, (string, int)> ReverseMap(bool methods)
+        {
+            var map = new Dictionary<uint, (string, int)>();
+            foreach (KeyValuePair<string, (Blob Types, Blob Methods)> assembly in s_handlesByAssembly)
+            {
+                Blob table = methods ? assembly.Value.Methods : assembly.Value.Types;
+                for (int row = 1; row <= table.Length; row++)
+                {
+                    uint handle = Lookup(table, row);
+                    if (handle != 0)
+                        map.TryAdd(handle, (assembly.Key, row));
+                }
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// Lists <paramref name="declaringType"/>'s generic method with metadata handle <paramref name="methodHandle"/>,
+        /// instantiated over <paramref name="instantiation"/>, in the invoke map, so MakeGenericMethod(...).Invoke
+        /// finds it; the instantiation is compiled on first call. False if the method or instantiation is invalid.
+        /// </summary>
+        public static bool AddGenericMethodInvokeEntry(MethodTable* declaringType, uint methodHandle, MethodTable** instantiation, int count)
+        {
+            (string Assembly, int Row) location;
+            lock (s_lock)
+            {
+                EnsureLoaded();
+                s_methodsByHandle ??= ReverseMap(methods: true);
+                if (!s_methodsByHandle.TryGetValue(methodHandle, out location))
+                    return false;
+            }
+            if (RuntimeTypes.TypeOf(declaringType) is not DefType owner)
+                return false;
+            EcmaModule module = ExecutionEngine.Context.LoadModule(location.Assembly, throwIfNotFound: false);
+            if (module == null)
+                return false;
+            MethodDesc definition = module.GetMethod(MetadataTokens.MethodDefinitionHandle(location.Row));
+            if (!definition.HasInstantiation || definition.Instantiation.Length != count)
+                return false;
+            var arguments = new TypeDesc[count];
+            for (int i = 0; i < count; i++)
+            {
+                arguments[i] = RuntimeTypes.TypeOf(instantiation[i]);
+                if (arguments[i] == null)
+                    return false;
+            }
+            MethodDesc onOwner = owner.HasInstantiation ? owner.FindMethodOnTypeWithMatchingTypicalMethod(definition) : definition;
+            MethodDesc method = onOwner.MakeInstantiatedMethod(arguments);
+            if (!IsInvokable(method, instantiated: true))
+                return false;
+
+            lock (s_lock)
+            {
+                if (!s_invokeEntries.TryGetValue(owner, out List<InvokeEntry> entries))
+                {
+                    entries = new List<InvokeEntry>();
+                    s_invokeEntries.Add(owner, entries);
+                }
+                var argumentIndices = new uint[count];
+                for (int i = 0; i < count; i++)
+                    argumentIndices[i] = FixupIndex(instantiation[i]);
+                foreach (InvokeEntry existing in entries)
+                {
+                    if (existing.MethodInstantiation != null && existing.MethodHandleOffset == (methodHandle & MetadataOffsetMask)
+                        && existing.MethodInstantiation.AsSpan().SequenceEqual(argumentIndices))
+                        return true;
+                }
+                bool unboxing = owner.IsValueType && !method.Signature.IsStatic;
+                MethodDesc thunk = ExecutionEngine.Context.GetDynamicInvokeThunk(method.Signature, unboxing);
+                entries.Add(new InvokeEntry
+                {
+                    MethodInstantiation = argumentIndices,
+                    Flags = InvokeTableFlags.HasEntrypoint | InvokeTableFlags.IsGenericMethod,
+                    MethodHandleOffset = methodHandle & MetadataOffsetMask,
+                    DeclaringType = FixupIndex(declaringType),
+                    EntryPoint = FixupIndex(unboxing ? MethodEntryPoints.UnboxingStub(method) : MethodEntryPoints.EntryPoint(method)),
+                    InvokeThunk = FixupIndex(MethodEntryPoints.EntryPoint(thunk)),
+                    Hash = (uint)owner.ConvertToCanonForm(CanonicalFormKind.Specific).GetHashCode(),
+                });
+                s_invokeMapTypeCount = -1;          // rebuilt on the next lookup
+                s_invokeMapHasNewEntries = true;
+            }
+            return true;
+        }
 
         /// <summary>
         /// The MethodTable of the type definition with metadata handle <paramref name="handle"/>, built now if no code
@@ -171,19 +259,7 @@ namespace OsNet.Kernel.Execution
             lock (s_lock)
             {
                 EnsureLoaded();
-                if (s_typesByHandle == null)
-                {
-                    s_typesByHandle = new Dictionary<uint, (string, int)>();
-                    foreach (KeyValuePair<string, (Blob Types, Blob Methods)> assembly in s_handlesByAssembly)
-                    {
-                        for (int row = 1; row <= assembly.Value.Types.Length; row++)
-                        {
-                            uint typeHandle = Lookup(assembly.Value.Types, row);
-                            if (typeHandle != 0)
-                                s_typesByHandle.TryAdd(typeHandle, (assembly.Key, row));
-                        }
-                    }
-                }
+                s_typesByHandle ??= ReverseMap(methods: false);
                 if (!s_typesByHandle.TryGetValue(handle, out location))
                     return null;
             }
@@ -314,8 +390,9 @@ namespace OsNet.Kernel.Execution
                 }
             }
 
-            if (newEntries == 0 && s_invokeMap.Start != null)
+            if (newEntries == 0 && s_invokeMap.Start != null && !s_invokeMapHasNewEntries)
                 return;
+            s_invokeMapHasNewEntries = false;
             var writer = new NativeWriter();
             var hashtable = new VertexHashtable();
             Section section = writer.NewSection();
@@ -329,6 +406,12 @@ namespace OsNet.Kernel.Execution
                     vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.DeclaringType));
                     vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.EntryPoint));
                     vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(e.InvokeThunk));
+                    if (e.MethodInstantiation != null)
+                    {
+                        vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant((uint)e.MethodInstantiation.Length));
+                        foreach (uint argument in e.MethodInstantiation)
+                            vertex = writer.GetTuple(vertex, writer.GetUnsignedConstant(argument));
+                    }
                     hashtable.Append(e.Hash, section.Place(vertex));
                 }
             }
@@ -355,9 +438,10 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>ILC's MetadataManager.IsMethodSupportedInReflectionInvoke, for the kinds of method the map lists.</summary>
-        private static bool IsInvokable(MethodDesc method)
+        /// <param name="instantiated">An exact generic method instantiation, listed on request (<see cref="AddGenericMethodInvokeEntry"/>).</param>
+        private static bool IsInvokable(MethodDesc method, bool instantiated = false)
         {
-            if (method.HasInstantiation || method.IsAbstract || method.IsFinalizer || method.IsStaticConstructor
+            if ((method.HasInstantiation && !instantiated) || method.IsAbstract || method.IsFinalizer || method.IsStaticConstructor
                 || method.IsPInvoke || method.IsUnmanagedCallersOnly || method.IsAsync)
                 return false;
             if (method.IsConstructor && (method.OwningType.IsDelegate || method.OwningType.IsString))
@@ -370,6 +454,8 @@ namespace OsNet.Kernel.Execution
 
         private struct InvokeEntry
         {
+            /// <summary>For a generic method instantiation: its type arguments' fixup indices.</summary>
+            public uint[] MethodInstantiation;
             public InvokeTableFlags Flags;
             public uint MethodHandleOffset;
             public uint DeclaringType;

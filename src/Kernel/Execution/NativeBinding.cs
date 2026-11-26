@@ -36,6 +36,7 @@ namespace OsNet.Kernel.Execution
             "OsNetApps_RunImage" => (delegate*<byte*, int, char*, int, int>)&ExecutionEngine.RunImage,
             "OsNetApps_MakeType" => (delegate*<Runtime.MethodTable*, int, int, Runtime.MethodTable*>)&AppTypeLoader.MakeType,
             "OsNetApps_TypeForMetadata" => (delegate*<int, Runtime.MethodTable*>)&AppTypeLoader.TypeForMetadata,
+            "OsNetApps_AddGenericMethodInvokeEntry" => (delegate*<Runtime.MethodTable*, int, Runtime.MethodTable**, int, int>)&AppTypeLoader.AddGenericMethodInvokeEntry,
             "OsNetApps_MakeGenericType" => (delegate*<Runtime.MethodTable*, Runtime.MethodTable**, int, Runtime.MethodTable*>)&AppTypeLoader.MakeGenericType,
             "OsNetApps_TypeName" => (delegate*<void*, char*, int, int>)&ExecutionEngine.TypeName,
             "OsNetApps_DescribeMethod" => (delegate*<nint, char*, int, int>)&StackTraceNames.Describe,

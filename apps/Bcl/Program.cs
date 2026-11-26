@@ -40,7 +40,18 @@ namespace OsNet.Apps.Bcl
             Check("struct Equals: 0.0 and -0.0 fields", () => new Measured { Value = 0.0 }.Equals(new Measured { Value = -0.0 }));
             Check("struct as a Dictionary key", () => new Dictionary<Named, int> { [new Named { Name = "k", Id = 2 }] = 5 }[new Named { Name = new string('k', 1), Id = 2 }] == 5);
             Check("attribute Equals compares fields", () => new ObsoleteAttribute(new string('x', 2)).Equals(new ObsoleteAttribute("xx")));
-            KnownGap("generic method through reflection", () => (int)typeof(Program).GetMethod(nameof(Twice), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            Check("generic method through reflection, reference type arguments", () =>
+            {
+                System.Reflection.MethodInfo describe = typeof(Program).GetMethod(nameof(NameAndValue), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                return (string)describe.MakeGenericMethod(typeof(string)).Invoke(null, new object[] { "os" }) == "String:os"
+                    && (string)describe.MakeGenericMethod(typeof(Version)).Invoke(null, new object[] { new Version(1, 2) }) == "Version:1.2";
+            });
+            Check("generic instance method of a generic type through reflection", () =>
+            {
+                var box = new Holder<int> { Value = 5 };
+                return (string)typeof(Holder<int>).GetMethod(nameof(Holder<int>.Pair)).MakeGenericMethod(typeof(string)).Invoke(box, new object[] { "x" }) == "5/x";
+            });
+            Check("generic method through reflection", () => (int)typeof(Program).GetMethod(nameof(Twice), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
                 .MakeGenericMethod(typeof(int)).Invoke(null, new object[] { 21 }) == 42);
             Check("Type.MakeArrayType at run time", () => typeof(Version).MakeArrayType() == typeof(Version[]));
             Check("Type.MakeGenericType at run time", () => typeof(List<>).MakeGenericType(typeof(Version)) == typeof(List<Version>));
@@ -78,6 +89,15 @@ namespace OsNet.Apps.Bcl
         private static readonly object s_bytes = new byte[] { 1, 2, 3 };
 
         private static T Twice<T>(T value) where T : System.Numerics.INumber<T> => value + value;
+
+        private static string NameAndValue<T>(T value) => typeof(T).Name + ":" + value;
+
+        public sealed class Holder<T>
+        {
+            public T Value;
+
+            public string Pair<TOther>(TOther other) => Value + "/" + other;
+        }
 
         private struct Named
         {
