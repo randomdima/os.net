@@ -110,11 +110,14 @@ FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq 
                    System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic \
                    System.Reflection.Metadata System.Text.Encoding.CodePages System.Linq.Expressions System.Reflection.Emit \
                    System.Private.Xml System.Private.Xml.Linq System.Text.Json System.Text.Encodings.Web System.IO.Pipelines System.Console
+# Microsoft.Extensions abstractions (dependency injection, options, logging, hosting) are part of the core
+# framework in .NET 11; ASP.NET Core builds on them.
+FRAMEWORK_EXTENSIONS := $(wildcard $(FRAMEWORK_PACK)/lib/net11.0/Microsoft.Extensions.*.dll)
 FRAMEWORK_SMALL := $(shell find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k 2>/dev/null)
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
 FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Private.Reflection.Execution
 FRAMEWORK_DLLS  := $(foreach lib,$(FRAMEWORK_PRIVATE),$(FRAMEWORK_PACK)/native/$(lib).dll) \
-                   $(sort $(FRAMEWORK_SMALL) $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll))
+                   $(sort $(FRAMEWORK_SMALL) $(FRAMEWORK_EXTENSIONS) $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll))
 
 # Data disk (virtio-blk): a FAT32 file system with files the storage tests read.
 DISK_IMG := $(BUILD)/osnet-disk.img

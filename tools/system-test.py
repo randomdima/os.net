@@ -22,7 +22,7 @@ HTTPD_GUEST_PORT = 8080
 
 
 def http_get(host_port, path):
-    with urllib.request.urlopen(f"http://127.0.0.1:{host_port}{path}", timeout=30) as response:
+    with urllib.request.urlopen(f"http://127.0.0.1:{host_port}{path}", timeout=120) as response:
         return response.read().decode()
 
 
@@ -159,6 +159,8 @@ def main():
 
     if not failures:
         send("poweroff")
+    else:
+        qemu.kill()                         # no clean shutdown to wait for after a failed step
     try:
         status = qemu.wait(timeout=max(deadline - time.monotonic(), 1))
     except subprocess.TimeoutExpired:

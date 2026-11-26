@@ -140,6 +140,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - on-stack replacement;
   - separate app domains (all apps share one);
   - `Console.ReadKey` and colours (a terminal mode for the console).
+  - ASP.NET Core: `apps/Web` (Kestrel, minimal API) and the shared framework are on the data disk, and the `Microsoft.Extensions` abstractions are in the image, but the app does not start yet: the first missing piece is `SystemNative_GetProcessPath` (`AppContext.BaseDirectory`).
 
 ## Prerequisites
 
