@@ -47,20 +47,43 @@ namespace OsNet.Kernel.Execution
         /// <summary>The modules loaded so far.</summary>
         public IEnumerable<EcmaModule> LoadedModules => _modules.Values;
 
-        /// <summary>The ramdisk assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
+        /// <summary>Where apps on the data disk live (<see cref="OpenImage"/>).</summary>
+        public const string DiskAppDirectory = "/disk/apps/";
+
+        /// <summary>
+        /// The PE image of <paramref name="simpleName"/><c>.dll</c>: from the ramdisk, else from
+        /// <see cref="DiskAppDirectory"/>; null if neither has it. Images are read in place and never freed (the
+        /// type system keeps pointers into them): ramdisk modules stay where Limine put them, disk files are copied
+        /// to the native heap.
+        /// </summary>
+        private static PEReader OpenImage(string simpleName)
+        {
+            LimineFile* file = BootModules.Find(simpleName + ".dll");
+            if (file != null)
+                return new PEReader(file->Address, (int)file->Size);
+            FileSystems.VfsNode node = FileSystems.Vfs.Resolve(DiskAppDirectory + simpleName + ".dll", out _);
+            if (node == null || node.IsDirectory)
+                return null;
+            var image = (byte*)Memory.NativeHeap.Allocate((ulong)node.Length);
+            if (image == null)
+                throw new System.OutOfMemoryException();
+            node.Read(0, new System.Span<byte>(image, (int)node.Length));
+            return new PEReader(image, (int)node.Length);
+        }
+
+        /// <summary>The assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
         public EcmaModule LoadModule(string simpleName, bool throwIfNotFound)
         {
             if (_modules.TryGetValue(simpleName, out EcmaModule module))
                 return module;
-            LimineFile* file = BootModules.Find(simpleName + ".dll");
-            if (file == null)
+            PEReader image = OpenImage(simpleName);
+            if (image == null)
             {
                 if (throwIfNotFound)
                     ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, simpleName);
                 return null;
             }
-            // The PEReader reads the module in place: boot-module memory is never freed.
-            module = EcmaModule.Create(this, new PEReader(file->Address, (int)file->Size), containingAssembly: null);
+            module = EcmaModule.Create(this, image, containingAssembly: null);
             _modules.Add(simpleName, module);
             return module;
         }

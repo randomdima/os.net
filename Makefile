@@ -72,6 +72,9 @@ TASKS_DLL   := $(BUILD)/bin/Tasks/$(CONFIG)/net11.0/tasks.dll
 SHELL_DLL   := $(BUILD)/bin/Shell/$(CONFIG)/net11.0/shell.dll
 FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
 BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
+# Apps on the data disk (/disk/apps), not in the ramdisk.
+DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
+DISK_APP_DLLS := $(DISKHELLO_DLL)
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
@@ -98,18 +101,19 @@ FRAMEWORK_DLLS  := $(foreach lib,$(FRAMEWORK_PRIVATE),$(FRAMEWORK_PACK)/native/$
 DISK_IMG := $(BUILD)/osnet-disk.img
 DISK_FILES := $(wildcard disk/*)
 
-$(DISK_IMG): $(DISK_FILES) Makefile
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) Makefile
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 64M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
-	mmd -i $@ ::/docs
+	mmd -i $@ ::/docs ::/apps
+	mcopy -i $@ $(DISK_APP_DLLS) ::/apps/
 	mcopy -i $@ $(DISK_FILES) ::/
 	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
 	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
 	mcopy -i $@ $(BUILD)/pattern.bin "::/docs/A long file name.bin"
 
-# Reflection metadata for every assembly in the image, built on the host as ILC builds it into a NativeAOT app
+# Reflection metadata for every assembly in the image (and the data disk's apps), built on the host as ILC builds it into a NativeAOT app
 # (tools/MetadataGen); the kernel serves it to the app world (src/Kernel/Execution/AppReflection.cs).
 METADATA_GEN   := $(BUILD)/bin/MetadataGen/$(CONFIG)/net11.0/metadata-gen.dll
 IMAGE_METADATA := $(BUILD)/osnet.metadata
@@ -117,8 +121,8 @@ IMAGE_METADATA := $(BUILD)/osnet.metadata
 $(METADATA_GEN): $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
 	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(APP_DLLS) $(OSNET_FRAMEWORK) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(APP_DLLS)
+$(IMAGE_METADATA): $(METADATA_GEN) $(APP_DLLS) $(DISK_APP_DLLS) $(OSNET_FRAMEWORK) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $(FRAMEWORK_DLLS) $(OSNET_FRAMEWORK) $(APP_DLLS) $(DISK_APP_DLLS)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -143,6 +147,9 @@ $(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
 
 $(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
 	dotnet build apps/Bcl -c $(CONFIG) --nologo -v q
+
+$(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
+	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q
 
 $(OSNET_RUNTIME_DLL): $(wildcard framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
 	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q

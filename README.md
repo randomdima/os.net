@@ -35,7 +35,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues polled for completion) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 64 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
 - [x] FAT16/FAT32, read-only: BPB, cluster chains, long file names, NT lower-case short names (`FileSystems/FatVolume.cs`).
 - [x] VFS (`FileSystems/Vfs.cs`): `/system` and `/apps` are the boot ramdisk, `/disk` the FAT volume on the first virtio-blk disk. The BCL's file ABI (`SystemNative_Open/Read/PRead/LSeek/FStat/Stat/OpenDir/ReadDir`, …) runs over it, so `File`, `FileStream`, `FileInfo` and `Directory` work unchanged in apps. os.net's errno values are the PAL error codes. The IL shell has `ls` and `cat`.
-- [ ] Writing (opening for write fails with EROFS); loading apps from disk.
+- [x] Apps load from disk: the engine looks for `NAME.dll` in the ramdisk, then in `/disk/apps` (copied into memory once). `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
+- [ ] Writing (opening for write fails with EROFS); MSI-X interrupts instead of polling.
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 

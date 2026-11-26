@@ -144,40 +144,33 @@ namespace OsNet.Kernel.Execution
             return length;
         }
 
-        /// <summary>OsNetApps_List: the ramdisk's app names, newline-separated, into <paramref name="buffer"/>.</summary>
+        /// <summary>
+        /// OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>) and on the data disk (<c>/disk/apps</c>),
+        /// newline-separated, into <paramref name="buffer"/>.
+        /// </summary>
         public static int ListApps(char* buffer, int capacity)
         {
-            int written = 0;
-            for (int i = 0; i < Boot.BootModules.Count; i++)
+            var names = new System.Collections.Generic.List<string>();
+            foreach (string directory in new[] { "/apps", AppTypeSystemContext.DiskAppDirectory })
             {
-                Boot.LimineFile* file = Boot.BootModules.Get(i);
-                if (!IsApp(file->Path))
+                FileSystems.VfsNode node = FileSystems.Vfs.Resolve(directory, out _);
+                if (node == null || !node.IsDirectory)
                     continue;
-                string name = Boot.BootModules.FileName(file);
-                int nameLength = name.Length - ".dll".Length;
-                if (written + nameLength + 1 > capacity)
-                    break;
-                if (written != 0)
-                    buffer[written++] = '\n';
-                for (int c = 0; c < nameLength; c++)
-                    buffer[written++] = name[c];
+                foreach (FileSystems.VfsNode file in node.Children())
+                {
+                    if (!file.IsDirectory && file.Name.EndsWith(".dll", StringComparison.Ordinal))
+                    {
+                        string name = file.Name.Substring(0, file.Name.Length - ".dll".Length);
+                        if (!names.Contains(name))
+                            names.Add(name);
+                    }
+                }
             }
-            return written;
-        }
-
-        /// <summary>Apps live under /apps/ in the ramdisk; framework assemblies under /system/.</summary>
-        private static bool IsApp(byte* path)
-        {
-            byte* apps = stackalloc byte[] { (byte)'/', (byte)'a', (byte)'p', (byte)'p', (byte)'s', (byte)'/' };
-            for (int start = 0; path[start] != 0; start++)
-            {
-                int i = 0;
-                while (i < 6 && path[start + i] == apps[i])
-                    i++;
-                if (i == 6)
-                    return true;
-            }
-            return false;
+            string text = string.Join('\n', names);
+            int length = text.Length < capacity ? text.Length : capacity;
+            for (int i = 0; i < length; i++)
+                buffer[i] = text[i];
+            return length;
         }
 
         /// <summary>An app-world <c>string[]</c>, kept alive by a handle while app code may hold it only in registers.</summary>

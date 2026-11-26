@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- An app that is not in the boot ramdisk: it ships on the FAT data disk (/disk/apps) and loads from there. -->
+  <PropertyGroup>
+    <AssemblyName>diskhello</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

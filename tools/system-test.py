@@ -31,7 +31,7 @@ STEPS = [
     ("run threads", ["threads exited with 0"]),
     ("run tasks", ["tasks exited with 0"]),
     ("run shell", ["os.net IL shell"], IL_PROMPT),
-    ("apps", ["hello", "shell", "tasks"], IL_PROMPT),
+    ("apps", ["hello", "shell", "tasks", "diskhello"], IL_PROMPT),
     ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], IL_PROMPT),
     ("run fault", ["Unhandled exception: System.InvalidOperationException: deliberate failure",
                    "at OsNet.Apps.Fault.Program.Fail(System.Int32)", "fault exited with 255"], IL_PROMPT),
@@ -39,6 +39,7 @@ STEPS = [
     ("ls /disk", ["docs/", "readme.txt", "52 B"], IL_PROMPT),
     ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."], IL_PROMPT),
     ("cat /disk/missing.txt", ["cat: "], IL_PROMPT),
+    ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello exited with 7"], IL_PROMPT),
     ("exit", ["shell exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
 ]

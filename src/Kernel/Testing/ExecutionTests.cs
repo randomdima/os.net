@@ -51,6 +51,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.shell_scripted", &ShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
+            run.Run("ee.run_from_disk", &RunsAppFromDisk);
         }
 
         private static void RamdiskHasSmoke()
@@ -241,6 +242,9 @@ namespace OsNet.Kernel.Testing
 
         /// <summary>The conformance subset: bcl.dll returns its number of failing checks.</summary>
         private static void RunsBcl() => Assert.Equal(0, (ulong)ExecutionEngine.Run("bcl"), "bcl.dll failures");
+
+        /// <summary>diskhello.dll is only on the FAT data disk (/disk/apps); it returns 7.</summary>
+        private static void RunsAppFromDisk() => Assert.Equal(7, (ulong)ExecutionEngine.Run("diskhello"), "diskhello.dll exit code");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }
