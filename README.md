@@ -112,7 +112,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - **Randomness.** `SystemNative_GetCryptographicallySecureRandomBytes` reads RDRAND; without it the call fails, as there is no other entropy source yet.
 - **BCL conformance.** `apps/Bcl` (`ee.run_bcl`) runs about 45 checks: collections, LINQ, formatting, strings, spans, records, tuples, iterators, pattern matching, default and static abstract interface members, multi-dimensional arrays, exceptions, closures, math, dates, GUIDs, encodings, `BigInteger`, concurrent and immutable collections, `Uri`, `Regex`, reflection, GC under allocation pressure (about 400 MB through 256 MiB of RAM), `WeakReference` and finalizers. Checks of known gaps would be reported as `gap`; there are none at present.
 - [ ] Not yet:
-  - generic methods through reflection; runtime-async methods; open instance delegates;
+  - tiered compilation (an experiment showed it needs background tier-up and on-stack replacement to pay off); generic methods through reflection; runtime-async methods; open instance delegates;
   - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
   - separate app domains (all apps share one);
   - the real `System.Console`.
