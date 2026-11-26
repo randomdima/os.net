@@ -94,6 +94,21 @@ FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Pri
 FRAMEWORK_DLLS  := $(foreach lib,$(FRAMEWORK_PRIVATE),$(FRAMEWORK_PACK)/native/$(lib).dll) \
                    $(sort $(FRAMEWORK_SMALL) $(foreach lib,$(FRAMEWORK_LIBS),$(FRAMEWORK_PACK)/lib/net11.0/$(lib).dll))
 
+# Data disk (virtio-blk): a FAT32 file system with files the storage tests read.
+DISK_IMG := $(BUILD)/osnet-disk.img
+DISK_FILES := $(wildcard disk/*)
+
+$(DISK_IMG): $(DISK_FILES) Makefile
+	@mkdir -p $(BUILD)
+	rm -f $@
+	truncate -s 64M $@
+	mkfs.fat -F 32 -n OSNET $@ >/dev/null
+	mmd -i $@ ::/docs
+	mcopy -i $@ $(DISK_FILES) ::/
+	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
+	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
+	mcopy -i $@ $(BUILD)/pattern.bin "::/docs/A long file name.bin"
+
 # Reflection metadata for every assembly in the image, built on the host as ILC builds it into a NativeAOT app
 # (tools/MetadataGen); the kernel serves it to the app world (src/Kernel/Execution/AppReflection.cs).
 METADATA_GEN   := $(BUILD)/bin/MetadataGen/$(CONFIG)/net11.0/metadata-gen.dll
@@ -179,20 +194,20 @@ $(BUILD)/limine-test.conf: boot/limine.conf FORCE
 $(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
-run: $(ISO)
-	tools/qemu.sh $(ISO)
+run: $(ISO) $(DISK_IMG)
+	tools/qemu.sh --disk=$(DISK_IMG) $(ISO)
 
-run-uefi: $(ISO)
-	tools/qemu.sh --uefi $(ISO)
+run-uefi: $(ISO) $(DISK_IMG)
+	tools/qemu.sh --uefi --disk=$(DISK_IMG) $(ISO)
 
 debug: $(ISO)
 	tools/qemu.sh --gdb $(ISO)
 
-test: $(TEST_ISO)
-	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) $(TEST_ISO)
+test: $(TEST_ISO) $(DISK_IMG)
+	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) --disk=$(DISK_IMG) $(TEST_ISO)
 
-test-uefi: $(TEST_ISO)
-	tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) $(TEST_ISO)
+test-uefi: $(TEST_ISO) $(DISK_IMG)
+	tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) --disk=$(DISK_IMG) $(TEST_ISO)
 
 host-test:
 	dotnet test tests/HostTests --nologo -v q

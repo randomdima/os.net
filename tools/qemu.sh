@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Boots an os.net image in QEMU.
 #
-#   qemu.sh [--test] [--uefi] [--gdb] [--timeout=SECONDS] [--log=FILE] <image.iso>
+#   qemu.sh [--test] [--uefi] [--gdb] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] <image.iso>
 #
 #   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
 #   --uefi     boot through OVMF instead of SeaBIOS
 #   --gdb      wait for a debugger on tcp::1234 before the first instruction
 #   --log      also copy serial output to FILE
 #   --symbols  kernel ELF; on a failed test, panic stack frames from the log are symbolised against it
+#   --disk     raw disk image attached as a virtio-blk device (modern transport only); with --test, writes are
+#              discarded (snapshot)
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" symbols="" image=""
+test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" symbols="" disk="" image=""
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
@@ -19,6 +21,7 @@ for arg in "$@"; do
         --timeout=*) timeout_s=${arg#*=} ;;
         --log=*) log=${arg#*=} ;;
         --symbols=*) symbols=${arg#*=} ;;
+        --disk=*) disk=${arg#*=} ;;
         -*) echo "unknown option: $arg" >&2; exit 2 ;;
         *) image=$arg ;;
     esac
@@ -28,7 +31,7 @@ done
 # x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it.
 args=(
     -machine q35 -cpu max -m 256M -smp 1
-    -cdrom "$image"
+    -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04
 )
@@ -36,6 +39,11 @@ if [[ -e /dev/kvm && -w /dev/kvm ]]; then
     args+=(-accel kvm)
 else
     args+=(-accel tcg)
+fi
+if [[ -n "$disk" ]]; then
+    drive="file=$disk,if=none,id=disk0,format=raw"
+    (( test_mode )) && drive+=",snapshot=on"
+    args+=(-drive "$drive" -device virtio-blk-pci,drive=disk0,disable-legacy=on)
 fi
 if (( uefi )); then
     # Stateless (no NVRAM) firmware image; location differs per distro. Override with $OVMF.

@@ -53,6 +53,8 @@ namespace OsNet.Kernel.Console
                 Threads();
             else if (Is(chars, nameLength, "uptime"))
                 Uptime();
+            else if (Is(chars, nameLength, "pci"))
+                ListPci();
             else if (Is(chars, nameLength, "crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
             else if (Is(chars, nameLength, "run"))
@@ -75,9 +77,16 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  gc         run a garbage collection");
             Log.WriteLine("  threads    scheduler statistics");
             Log.WriteLine("  uptime     time since boot");
+            Log.WriteLine("  pci        PCI devices");
             Log.WriteLine("  run APP    run an IL app from the ramdisk (JIT-compiled in the kernel)");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
+        }
+
+        private static void ListPci()
+        {
+            foreach (Drivers.Pci.PciDevice device in Drivers.Pci.PciBus.Devices)
+                Log.WriteLine("  " + device.ToString());
         }
 
         private static void Memory()

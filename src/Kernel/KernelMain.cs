@@ -72,6 +72,8 @@ namespace OsNet.Kernel
             Platform.Acpi.AcpiTables.Initialize(s_boot);
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();
+            Drivers.Pci.PciBus.Initialize();
+            Drivers.Storage.VirtioBlock.Probe();
             Console.ConsoleInput.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();

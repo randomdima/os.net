@@ -34,6 +34,7 @@ namespace OsNet.Kernel.Testing
             ThreadingTests.Register(ref run);
             GcTests.Register(ref run);
             BclTests.Register(ref run);
+            DeviceTests.Register(ref run);
             ExecutionTests.Register(ref run);
 
             run.WriteSummary();

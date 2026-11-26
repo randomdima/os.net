@@ -1,0 +1,98 @@
+using System;
+using System.Threading;
+using OsNet.Kernel.Memory;
+
+namespace OsNet.Kernel.Drivers.Virtio
+{
+    /// <summary>
+    /// A split virtqueue (virtio spec 2.7): descriptor table, available ring (driver to device), used ring (device to
+    /// driver), in physically contiguous memory the device reads by DMA. Requests are descriptor chains; completion
+    /// is detected by polling the used ring.
+    /// </summary>
+    /// <remarks>Not thread-safe: the owning driver serialises requests.</remarks>
+    internal sealed unsafe class Virtqueue
+    {
+        private const ushort DescriptorNext = 1;
+        private const ushort DescriptorWrite = 2;
+
+        private struct Descriptor
+        {
+            public ulong Address;
+            public uint Length;
+            public ushort Flags;
+            public ushort Next;
+        }
+
+        private readonly ushort _size;
+        private readonly ushort _index;
+        private readonly ushort* _notify;
+        private readonly Descriptor* _descriptors;
+        private readonly ushort* _available;      // flags, idx, ring[size], used_event
+        private readonly ushort* _used;           // flags, idx, ring[size] of { uint id, uint len }, avail_event
+        private ushort _lastUsed;
+
+        public Virtqueue(ushort size, ushort* notify, ushort index)
+        {
+            _size = size;
+            _notify = notify;
+            _index = index;
+            ulong descriptorBytes = (ulong)size * 16;
+            ulong availableBytes = 6 + 2UL * size;
+            ulong usedBytes = 6 + 8UL * size;
+            ulong usedOffset = PhysicalMemory.AlignUp(descriptorBytes + availableBytes, 4);
+            ulong frames = PhysicalMemory.AlignUp(usedOffset + usedBytes, PhysicalMemory.FrameSize) / PhysicalMemory.FrameSize;
+            ulong physical = PhysicalMemory.AllocateContiguous(frames, PhysicalMemory.FrameSize);
+            var memory = (byte*)PhysicalMemory.ToVirtual(physical);
+            for (ulong i = 0; i < frames * PhysicalMemory.FrameSize; i++)
+                memory[i] = 0;
+            _descriptors = (Descriptor*)memory;
+            _available = (ushort*)(memory + descriptorBytes);
+            _used = (ushort*)(memory + usedOffset);
+            DescriptorsPhysical = physical;
+            AvailablePhysical = physical + descriptorBytes;
+            UsedPhysical = physical + usedOffset;
+        }
+
+        public ulong DescriptorsPhysical { get; }
+        public ulong AvailablePhysical { get; }
+        public ulong UsedPhysical { get; }
+
+        /// <summary>One buffer of a request: physical address, length, and whether the device writes it.</summary>
+        public struct Buffer
+        {
+            public ulong Physical;
+            public uint Length;
+            public bool DeviceWrites;
+        }
+
+        /// <summary>
+        /// Submits <paramref name="buffers"/> as one chain (descriptors 0..n-1: one request in flight at a time),
+        /// notifies the device and waits for it to complete. Returns the number of bytes the device wrote.
+        /// </summary>
+        public uint Submit(ReadOnlySpan<Buffer> buffers)
+        {
+            if (buffers.Length == 0 || buffers.Length > _size)
+                throw new ArgumentException("virtqueue: bad chain length");
+            for (int i = 0; i < buffers.Length; i++)
+            {
+                Descriptor* descriptor = &_descriptors[i];
+                descriptor->Address = buffers[i].Physical;
+                descriptor->Length = buffers[i].Length;
+                descriptor->Flags = (ushort)((buffers[i].DeviceWrites ? DescriptorWrite : 0) | (i + 1 < buffers.Length ? DescriptorNext : 0));
+                descriptor->Next = (ushort)(i + 1);
+            }
+
+            ushort availableIndex = Volatile.Read(ref _available[1]);
+            _available[2 + availableIndex % _size] = 0;                 // the chain starts at descriptor 0
+            Volatile.Write(ref _available[1], (ushort)(availableIndex + 1));    // publishes the entry (release)
+            Interlocked.MemoryBarrier();                                 // the index is visible before the notify
+            Volatile.Write(ref *_notify, _index);
+
+            while (Volatile.Read(ref _used[1]) == _lastUsed)
+                Arch.X64.Cpu.Pause();
+            uint written = Volatile.Read(ref *(uint*)(_used + 2 + (_lastUsed % _size) * 4 + 2));
+            _lastUsed++;
+            return written;
+        }
+    }
+}

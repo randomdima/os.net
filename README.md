@@ -30,6 +30,11 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. GC handles have their kinds: weak handles clear when the target dies, dependent handles are ephemerons, and freed slots are reused. App objects are finalized with NativeAOT's protocol: the collector queues unreachable finalizable objects (resurrecting what they reference), and the app CoreLib's finalizer loop runs them on its own thread. The kernel world runs no finalizers.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
+**M7 — storage: in progress.**
+- [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the shell lists the devices.
+- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues polled for completion) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 64 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
+- [ ] FAT, VFS, `System.IO.File`; apps from disk.
+
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
 **M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further, and `run shell` starts an IL shell that launches them. All the apps are ordinary IL `.dll`s in the ramdisk.
@@ -130,6 +135,7 @@ KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 
 ```
 apps/         IL apps for the ramdisk (plain SDK projects)
+disk/         files for the FAT32 data disk image
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 native/jit/   C/C++ glue that lets RyuJIT run in the kernel
 third_party/  vendored data: Terminus font (OFL-1.1)
