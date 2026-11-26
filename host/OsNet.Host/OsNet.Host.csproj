@@ -16,5 +16,8 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
     <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" />
+    <ProjectReference Include="../OsNet.Storage/OsNet.Storage.csproj" />
+    <ProjectReference Include="../OsNet.Platform/OsNet.Platform.csproj" />
+    <ProjectReference Include="../OsNet.Drivers/OsNet.Drivers.csproj" />
   </ItemGroup>
 </Project>

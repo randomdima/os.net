@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Runtime;
-using OsNet.Kernel.FileSystems;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Threading;
 
@@ -16,7 +15,7 @@ namespace OsNet.Kernel.Platform
     /// Waiters sleep until the network stack handles frames (<see cref="Net.NetworkStack.WaitForActivity"/>), with
     /// a short timeout for state that changes without frames (TCP timeouts, a socket closed by another thread).
     /// </remarks>
-    internal static unsafe partial class SystemNativeFiles
+    internal static unsafe partial class SystemNativeSockets
     {
         private const int EventRead = 0x01;
         private const int EventWrite = 0x02;
@@ -40,7 +39,7 @@ namespace OsNet.Kernel.Platform
 
         private sealed class EventPort
         {
-            public readonly Dictionary<long, Registration> Registrations = new Dictionary<long, Registration>();
+            public readonly Dictionary<nint, Registration> Registrations = new Dictionary<nint, Registration>();
         }
 
         private static readonly Dictionary<long, EventPort> s_eventPorts = new Dictionary<long, EventPort>();
@@ -139,7 +138,7 @@ namespace OsNet.Kernel.Platform
                 {
                     if (!s_eventPorts.TryGetValue(port, out EventPort eventPort))
                         return Errno.EBADF;
-                    foreach (KeyValuePair<long, Registration> entry in eventPort.Registrations)
+                    foreach (KeyValuePair<nint, Registration> entry in eventPort.Registrations)
                     {
                         if (found == capacity)
                             break;

@@ -225,34 +225,43 @@ namespace OsNet.Kernel.Execution
             return length;
         }
 
-        /// <summary>
-        /// OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>) and on the data disk (<c>/disk/apps</c>),
-        /// newline-separated, into <paramref name="buffer"/>.
-        /// </summary>
+        /// <summary>OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>), newline-separated, into <paramref name="buffer"/>.</summary>
         /// <returns>The list's full length: when over <paramref name="capacity"/>, only a prefix was written.</returns>
+        /// <remarks>Apps on the data disk are the host's to list: the nucleus does not read the disk.</remarks>
         public static int ListApps(char* buffer, int capacity)
         {
             var names = new System.Collections.Generic.List<string>();
-            foreach (string directory in new[] { "/apps", AppTypeSystemContext.DiskAppDirectory })
+            for (int i = 0; i < Boot.BootModules.Count; i++)
             {
-                FileSystems.VfsNode node = FileSystems.Vfs.Resolve(directory, out _);
-                if (node == null || !node.IsDirectory)
-                    continue;
-                foreach (FileSystems.VfsNode file in node.Children())
-                {
-                    if (!file.IsDirectory && file.Name.EndsWith(".dll", StringComparison.Ordinal))
-                    {
-                        string name = file.Name.Substring(0, file.Name.Length - ".dll".Length);
-                        if (!names.Contains(name))
-                            names.Add(name);
-                    }
-                }
+                Boot.LimineFile* file = Boot.BootModules.Get(i);
+                string name = Boot.BootModules.FileName(file);
+                if (Boot.BootModules.IsUnder(file, "/apps/") && name.EndsWith(".dll", StringComparison.Ordinal))
+                    names.Add(name.Substring(0, name.Length - ".dll".Length));
             }
             string text = string.Join('\n', names);
             int length = text.Length < capacity ? text.Length : capacity;
             for (int i = 0; i < length; i++)
                 buffer[i] = text[i];
             return text.Length;
+        }
+
+        /// <summary>
+        /// OsNetApps_ProvideImage: makes the assembly <paramref name="name"/> loadable from <paramref name="image"/>
+        /// (copied), unless the ramdisk has it or it is provided or loaded already. Provided assemblies never bind
+        /// privileged entry points (<see cref="NativeBinding"/>).
+        /// </summary>
+        /// <returns>1 if taken, 0 if not.</returns>
+        public static int ProvideImage(char* name, int nameLength, byte* image, int length)
+        {
+            try
+            {
+                return Context.Provide(new string(name, 0, nameLength), image, length) ? 1 : 0;
+            }
+            catch (Exception e)         // a kernel exception: it must not unwind into the calling app's frames
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot take an image: " + e.Message);
+                return 0;
+            }
         }
 
         /// <summary>An app-world copy of <paramref name="items"/>, kept alive by a handle while app code may hold it only in registers.</summary>

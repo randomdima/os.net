@@ -1,0 +1,84 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
+using OsNet.Devices;
+using OsNet.Drivers.Hardware;
+using OsNet.Drivers.Virtio;
+
+namespace OsNet.Drivers.Pci
+{
+    /// <summary>
+    /// A driver for PCI functions (OS-Plan.md §3.5): what it binds to, the service its instances provide, and how one
+    /// starts on a function it was granted.
+    /// </summary>
+    public interface IPciDriver
+    {
+        string Name { get; }
+
+        /// <summary>Instances are named this plus a number, as keyed services: <c>disk0</c>, <c>disk1</c>.</summary>
+        string DevicePrefix { get; }
+
+        /// <summary>The service an instance provides (keyed by its name, and in the collection of all of them).</summary>
+        Type ServiceType { get; }
+
+        bool Matches(PciFunctionInfo function);
+
+        /// <summary>Starts an instance on <paramref name="function"/>, which it owns from now on (and disposes).</summary>
+        object Start(PciFunction function, IServiceProvider services);
+    }
+
+    /// <summary>A function the enumerator found, and the driver instance it was matched to, if any.</summary>
+    public sealed record PciDevice(PciFunctionInfo Function, string Driver, string Name);
+
+    /// <summary>What the enumerator found at composition time.</summary>
+    public sealed class PciDeviceList(IReadOnlyList<PciDevice> devices)
+    {
+        public IReadOnlyList<PciDevice> Devices => devices;
+    }
+
+    /// <summary>virtio-blk disks as <see cref="IBlockDevice"/>s named <c>disk0</c>, <c>disk1</c>, …</summary>
+    public sealed class VirtioBlockDriver : IPciDriver
+    {
+        public string Name => "virtio-blk";
+        public string DevicePrefix => "disk";
+        public Type ServiceType => typeof(IBlockDevice);
+
+        public bool Matches(PciFunctionInfo function)
+            => function.VendorId == VirtioPciTransport.VendorId && function.DeviceId == VirtioPciTransport.ModernDeviceIdBase + VirtioBlock.DeviceType;
+
+        public object Start(PciFunction function, IServiceProvider services) => new VirtioBlock(function);
+    }
+
+    public static class PciServiceCollectionExtensions
+    {
+        /// <summary>
+        /// Enumerates the PCI bus now and registers, for each function a driver matches, a singleton started on first use:
+        /// keyed by its name (<c>disk0</c>), and in the collection of the driver's service type. The container disposes
+        /// the instances when the host stops, which frees their functions for the next start.
+        /// </summary>
+        public static IServiceCollection AddPciDevices(this IServiceCollection services, params IPciDriver[] drivers)
+        {
+            var devices = new List<PciDevice>();
+            var counts = new Dictionary<string, int>();
+            foreach (PciFunctionInfo function in PciEnumerator.Scan())
+            {
+                IPciDriver driver = Array.Find(drivers, d => d.Matches(function));
+                if (driver == null)
+                {
+                    devices.Add(new PciDevice(function, null, null));
+                    continue;
+                }
+                counts.TryGetValue(driver.DevicePrefix, out int number);
+                counts[driver.DevicePrefix] = number + 1;
+                string name = driver.DevicePrefix + number;
+                devices.Add(new PciDevice(function, driver.Name, name));
+                PciAddress address = function.Address;
+                services.AddKeyedSingleton(driver.ServiceType, name, (provider, _) => driver.Start(
+                    PciFunction.Open(address) ?? throw new InvalidOperationException($"PCI function {address} is held by another driver"), provider));
+                services.AddSingleton(driver.ServiceType, provider => provider.GetRequiredKeyedService(driver.ServiceType, name));
+            }
+            services.AddSingleton(new PciDeviceList(devices));
+            return services;
+        }
+    }
+}

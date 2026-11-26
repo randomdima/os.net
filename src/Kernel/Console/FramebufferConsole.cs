@@ -5,8 +5,9 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Console
 {
     /// <summary>
-    /// Text console on the boot framebuffer: a grid of font cells with a cursor, scrolling, and a minimal
-    /// control set (<c>\n</c>, <c>\r</c>, <c>\b</c>, <c>\t</c>).
+    /// The nucleus's minimal text console on the boot framebuffer, for boot, panics and the recovery shell: a grid of
+    /// font cells with a cursor, scrolling, and a minimal control set (<c>\n</c>, <c>\r</c>, <c>\b</c>, <c>\t</c>).
+    /// While the host's terminal holds the framebuffer (<see cref="Claim"/>), the nucleus log is serial-only.
     /// </summary>
     /// <remarks>
     /// Pixels are drawn into a RAM shadow buffer and mirrored to the framebuffer, which is mapped
@@ -30,6 +31,8 @@ namespace OsNet.Kernel.Console
         private static int s_rows;
         private static int s_column;
         private static int s_row;
+        private static LimineFramebuffer* s_framebuffer;
+        private static bool s_claimed;
 
         public static bool IsAvailable => s_screen != null;
         public static int Columns => s_columns;
@@ -46,6 +49,7 @@ namespace OsNet.Kernel.Console
             if (fb->BitsPerPixel != 32)
                 return;                                         // every UEFI GOP and QEMU mode in use is 32 bpp
 
+            s_framebuffer = fb;
             s_width = fb->Width;
             s_height = fb->Height;
             s_pitch = fb->Pitch;
@@ -64,7 +68,7 @@ namespace OsNet.Kernel.Console
         /// <remarks>Callers serialise through the log's lock (<see cref="Diagnostics.Log.ClearScreen"/>), not the kernel lock: logging happens under the kernel lock too.</remarks>
         public static void Clear()
         {
-            if (s_screen == null)
+            if (s_screen == null || s_claimed)
                 return;
             Fill32((uint*)s_shadow, s_background, s_pitch * s_height / 4);
             Copy64((ulong*)s_screen, (ulong*)s_shadow, s_pitch * s_height / 8);
@@ -72,10 +76,44 @@ namespace OsNet.Kernel.Console
             s_row = 0;
         }
 
+        /// <summary>The framebuffer, for the host's terminal (OsNetCap_FramebufferClaim); the nucleus stops drawing until <see cref="Release"/>.</summary>
+        /// <returns>False if there is none, or it is claimed already.</returns>
+        /// <remarks>Callers serialise through the log's lock (<see cref="Diagnostics.Log.ClaimScreen"/>).</remarks>
+        public static bool Claim(FramebufferInfo* info)
+        {
+            if (s_screen == null || s_claimed)
+                return false;
+            s_claimed = true;
+            info->Address = (ulong)s_screen;
+            info->Width = s_width;
+            info->Height = s_height;
+            info->Pitch = s_pitch;
+            info->BitsPerPixel = s_framebuffer->BitsPerPixel;
+            info->RedSize = s_framebuffer->RedMaskSize;
+            info->RedShift = s_framebuffer->RedMaskShift;
+            info->GreenSize = s_framebuffer->GreenMaskSize;
+            info->GreenShift = s_framebuffer->GreenMaskShift;
+            info->BlueSize = s_framebuffer->BlueMaskSize;
+            info->BlueShift = s_framebuffer->BlueMaskShift;
+            return true;
+        }
+
+        /// <summary>The nucleus draws again, on a cleared screen. Callers serialise as for <see cref="Claim"/>.</summary>
+        public static void Release()
+        {
+            if (!s_claimed)
+                return;
+            s_claimed = false;
+            Clear();
+        }
+
+        /// <summary>Draws even while the host holds the framebuffer: the last words of a panic.</summary>
+        public static void TakeBackForPanic() => s_claimed = false;
+
         /// <remarks>Only <see cref="Diagnostics.Log"/> calls this, inside its lock.</remarks>
         public static void Write(char c)
         {
-            if (s_screen == null)
+            if (s_screen == null || s_claimed)
                 return;
             switch (c)
             {
@@ -177,5 +215,22 @@ namespace OsNet.Kernel.Console
             for (ulong i = 0; i < count; i++)
                 destination[i] = value;
         }
+    }
+
+    /// <summary>The framebuffer as the host's terminal gets it (OsNetCap_FramebufferClaim); the layout is part of the os.net ABI.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct FramebufferInfo
+    {
+        public ulong Address;           // mapped write-combining
+        public ulong Width;
+        public ulong Height;
+        public ulong Pitch;
+        public ushort BitsPerPixel;
+        public byte RedSize;
+        public byte RedShift;
+        public byte GreenSize;
+        public byte GreenShift;
+        public byte BlueSize;
+        public byte BlueShift;
     }
 }

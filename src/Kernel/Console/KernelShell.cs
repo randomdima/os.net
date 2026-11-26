@@ -91,7 +91,7 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  net        network configuration");
             Log.WriteLine("  ping IP    send four ICMP echo requests");
             Log.WriteLine("  host NAME  look up a name's IPv4 addresses (DNS)");
-            Log.WriteLine("  run APP .. run an IL app (ramdisk or /disk/apps, JIT-compiled) with arguments");
+            Log.WriteLine("  run APP .. run an IL app from the ramdisk (JIT-compiled) with arguments; the disk is the host's");
             Log.WriteLine("  init       start the system host (OsNet.Host) again");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
@@ -161,7 +161,7 @@ namespace OsNet.Kernel.Console
         private static void ListPci()
         {
             foreach (Drivers.Pci.PciDevice device in Drivers.Pci.PciBus.Devices)
-                Log.WriteLine("  " + device.ToString());
+                Log.WriteLine("  " + device.ToString() + (device.Owner != null ? " (" + device.Owner + ")" : ""));
         }
 
         private static void Memory()

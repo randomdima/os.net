@@ -1,25 +1,21 @@
 using System;
 using OsNet.Kernel.Drivers.Pci;
-using OsNet.Kernel.Drivers.Storage;
-using OsNet.Kernel.FileSystems;
 
 namespace OsNet.Kernel.Testing
 {
-    /// <summary>Device discovery and drivers on QEMU's q35 machine.</summary>
+    /// <summary>Device discovery, the nucleus's drivers and the hardware capabilities on QEMU's q35 machine.</summary>
     internal static unsafe class DeviceTests
     {
         public static void Register(ref TestRun run)
         {
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
-            run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
-            run.Run("virtio.msix_interrupts", &VirtioUsesMsiX);
+            run.Run("caps.refuse_what_is_taken", &CapabilitiesRefuseWhatIsTaken);
+            run.Run("caps.dma", &CapabilitiesAllocateDma);
+            run.Run("caps.interrupt_lines", &InterruptLinesWait);
             run.Run("net.dhcp", &DhcpConfiguresAddress);
             run.Run("net.ping_gateway", &PingsGateway);
             run.Run("net.ping_after_idle", &PingsAfterIdle);
             run.Run("net.dns_resolves", &DnsResolves);
-            run.Run("fat.reads_files", &FatReadsFiles);
-            run.Run("fat.writes_files", &FatWritesFiles);
-            run.Run("fat.handles_share_a_file", &FatHandlesShareAFile);
         }
 
         /// <summary>QEMU's user-mode network hands out 10.0.2.15 with gateway 10.0.2.2 (DHCP runs from boot, in the background).</summary>
@@ -82,171 +78,76 @@ namespace OsNet.Kernel.Testing
         }
 
         /// <summary>
-        /// The test disk (make test attaches build/osnet-disk.img, writes discarded): the FAT boot sector's signature
-        /// and OEM name, then a write and read-back of the last sector, across a multi-page transfer.
+        /// Capabilities refuse what someone else drives: the nucleus's virtio-net and its own ports; a function opens once
+        /// at a time, and closing it frees it for the next driver.
         /// </summary>
-        /// <summary>Both devices route their queues to MSI-X vectors, and a disk read is completed by one.</summary>
-        private static void VirtioUsesMsiX()
+        private static void CapabilitiesRefuseWhatIsTaken()
         {
-            if (VirtioBlock.Devices.Count == 0 || Drivers.Network.VirtioNet.Device == null)
-            {
-                Assert.True(false, "virtio-blk and virtio-net present");
-                return;
-            }
-            Assert.True(VirtioBlock.Devices[0].UsesInterrupts, "virtio-blk request queue has an MSI-X vector");
-            Assert.True(Drivers.Network.VirtioNet.Device.ReceiveInterrupts, "virtio-net receive queue has an MSI-X vector");
-            long before = Arch.X64.DeviceInterrupts.Delivered;
-            VirtioBlock.Devices[0].Read(0, new byte[512]);
-            Assert.True(Arch.X64.DeviceInterrupts.Delivered > before, "the read completed through an interrupt");
+            PciDevice net = PciBus.Find(0x1AF4, 0x1041);
+            Assert.True(net != null && net.Owner == "virtio-net", "virtio-net belongs to the nucleus");
+            if (net != null)
+                Assert.Equal(0, (ulong)Platform.Capabilities.PciOpen(net.Address), "the host cannot open virtio-net");
+            PciDevice lpc = PciBus.Find(0x8086, 0x2918);
+            nint first = lpc == null ? 0 : Platform.Capabilities.PciOpen(lpc.Address);
+            Assert.True(first != 0, "a free function opens");
+            Assert.Equal(0, (ulong)Platform.Capabilities.PciOpen(lpc.Address), "once at a time");
+            Assert.Equal(0x2918, Platform.Capabilities.PciConfigRead(first, 2, 2), "its configuration space");
+            Platform.Capabilities.PciClose(first);
+            nint second = Platform.Capabilities.PciOpen(lpc.Address);
+            Assert.True(second != 0, "closing frees it");
+            Platform.Capabilities.PciClose(second);
+
+            uint value;
+            Assert.True(Platform.Capabilities.PciRead(0, 0, 4, &value) == 0 && value == 0x29C0_8086, "enumeration reads any function");
+            Assert.Equal(0, (ulong)Platform.Capabilities.PortOpen(0x3F8, 8), "COM1 is the nucleus's");
+            Assert.Equal(0, (ulong)Platform.Capabilities.PortOpen(0x60, 1), "so is PS/2");
+            nint post = Platform.Capabilities.PortOpen(0x80, 1);
+            Assert.True(post != 0, "the POST port is free");
+            Platform.Capabilities.PortWrite(post, 0, 1, 0x42);
+            Platform.Capabilities.PortClose(post);
         }
 
-        private static void VirtioBlockReadsAndWrites()
+        /// <summary>DMA memory: zeroed, page-aligned, physically contiguous, and given back.</summary>
+        private static void CapabilitiesAllocateDma()
         {
-            Assert.Equal(1, (ulong)VirtioBlock.Devices.Count, "one virtio-blk disk");
-            if (VirtioBlock.Devices.Count == 0)
-                return;
-            VirtioBlock disk = VirtioBlock.Devices[0];
-            Assert.Equal(128UL * 1024 * 1024 / 512, disk.SectorCount, "capacity of the 128 MiB test disk");
-
-            var boot = new byte[512];
-            disk.Read(0, boot);
-            Assert.True(boot[510] == 0x55 && boot[511] == 0xAA, "boot sector signature");
-            Assert.True(boot[3] == (byte)'m' && boot[4] == (byte)'k' && boot[5] == (byte)'f', "OEM name of mkfs.fat");
-
-            var pattern = new byte[3 * 4096];
-            for (int i = 0; i < pattern.Length; i++)
-                pattern[i] = (byte)(i * 7);
-            ulong last = disk.SectorCount - (ulong)(pattern.Length / 512);
-            disk.Write(last, pattern);
-            var readBack = new byte[pattern.Length];
-            disk.Read(last, readBack);
-            Assert.True(readBack.AsSpan().SequenceEqual(pattern), "multi-page write reads back");
+            ulong physical;
+            byte* memory = (byte*)Platform.Capabilities.DmaAllocate(3 * 4096 + 1, &physical);
+            Assert.True(memory != null && physical % 4096 == 0, "page-aligned");
+            bool zero = true;
+            for (int i = 0; memory != null && i < 4 * 4096; i++)
+                zero &= memory[i] == 0;
+            Assert.True(zero, "zeroed, four pages");
+            Assert.True(memory != null && (ulong)memory == Memory.PhysicalMemory.ToVirtual(physical), "in the direct map");
+            Platform.Capabilities.DmaFree(memory);
+            Assert.False(Memory.PhysicalMemory.IsAllocated(physical) || Memory.PhysicalMemory.IsAllocated(physical + 3 * 4096), "freed");
         }
-    
-        /// <summary>The FAT32 test disk built from disk/: a root file, a nested one, and a multi-cluster long-named file.</summary>
-        private static void FatReadsFiles()
-        {
-            if (VirtioBlock.Devices.Count == 0)
-            {
-                Assert.True(false, "no disk");
-                return;
-            }
-            FatVolume volume = FatVolume.Mount(VirtioBlock.Devices[0]);
-            Assert.True(volume != null && volume.IsFat32, "FAT32 volume");
-            if (volume == null)
-                return;
 
-            FatVolume.Entry? readme = volume.Find("/README.TXT");
-            Assert.True(readme.HasValue && !readme.Value.IsDirectory && readme.Value.Size == 52, "readme.txt found case-insensitively, 52 bytes");
-            var text = new byte[64];
-            int read = readme.HasValue ? volume.Read(readme.Value, 0, text) : 0;
-            Assert.True(System.Text.Encoding.ASCII.GetString(text, 0, read).StartsWith("os.net data disk\n", StringComparison.Ordinal), "readme.txt content");
-
-            FatVolume.Entry? nested = volume.Find("docs/nested.txt");
-            Assert.True(nested.HasValue && nested.Value.Size == 52, "nested file in a subdirectory");
-
-            FatVolume.Entry? pattern = volume.Find("docs/A long file name.bin");
-            Assert.True(pattern.HasValue && pattern.Value.Size == 20480, "long file name, 20480 bytes");
-            if (pattern.HasValue)
-            {
-                var chunk = new byte[5000];
-                int got = volume.Read(pattern.Value, 12345, chunk);
-                bool matches = got == 5000;
-                for (int i = 0; i < got && matches; i++)
-                    matches = chunk[i] == (byte)"0123456789abcdef"[(12345 + i) % 16];
-                Assert.True(matches, "read across clusters at an offset");
-                Assert.Equal(0, (ulong)volume.Read(pattern.Value, 20480, chunk), "read at end of file");
-            }
-
-            var names = new System.Collections.Generic.List<string>();
-            foreach (FatVolume.Entry entry in volume.List(volume.Find("docs").Value))
-                names.Add(entry.Name);
-            Assert.True(names.Count == 2 && names.Contains("nested.txt") && names.Contains("A long file name.bin"), "docs/ lists both files");
-        }
-    
         /// <summary>
-        /// Create, write across clusters, read back, truncate, extend, delete; a directory that grows past one cluster;
-        /// and the changes seen through a fresh mount (on-disk state, not driver memory).
+        /// An interrupt line through the real vector path: a raised interrupt ends a blocking wait, a quiet line times out,
+        /// a group wakes for its member, and closing ends every wait with -1.
         /// </summary>
-        private static void FatWritesFiles()
+        private static void InterruptLinesWait()
         {
-            if (VirtioBlock.Devices.Count == 0)
-            {
-                Assert.True(false, "no disk");
-                return;
-            }
-            FatVolume volume = FatVolume.Mount(VirtioBlock.Devices[0]);
-            FatVolume.Entry file = volume.Create(volume.Root, "Written by the kernel.txt", isDirectory: false);
-            var data = new byte[3000];
-            for (int i = 0; i < data.Length; i++)
-                data[i] = (byte)('a' + i % 26);
-            file = volume.Write(file, 0, data);
-            file = volume.Write(file, 2990, new byte[] { (byte)'X', (byte)'Y', (byte)'Z', 0, 0, 0, 0, 0, 0, 0, (byte)'!', (byte)'?' });
-            Assert.Equal(3002, file.Size, "size after overlapping append");
+            nint line = Platform.Capabilities.InterruptSoftware();
+            Assert.True(line != 0, "a vector for the line");
+            Platform.Capabilities.InterruptRaise(line);
+            Assert.Equal(1, (ulong)Platform.Capabilities.InterruptWait(line, 1000), "the raised interrupt");
+            Assert.Equal(0, (ulong)Platform.Capabilities.InterruptWait(line, 20), "then a timeout");
+            Platform.Capabilities.InterruptRaise(line);
+            Platform.Capabilities.InterruptRaise(line);
+            Threading.Scheduler.Sleep(20);
+            Assert.Equal(2, (ulong)Platform.Capabilities.InterruptTake(line), "two raised, taken at once");
 
-            FatVolume fresh = FatVolume.Mount(VirtioBlock.Devices[0]);
-            FatVolume.Entry? reread = fresh.Find("written BY the kernel.TXT");
-            Assert.True(reread.HasValue && reread.Value.Size == 3002, "new file found through a fresh mount, case-insensitively");
-            var back = new byte[3002];
-            int read = reread.HasValue ? fresh.Read(reread.Value, 0, back) : 0;
-            Assert.True(read == 3002 && back[0] == (byte)'a' && back[2989] == data[2989] && back[2990] == (byte)'X' && back[3001] == (byte)'?',
-                "contents read back across clusters");
+            nint group = Platform.Capabilities.InterruptGroup();
+            Assert.Equal(0, (ulong)Platform.Capabilities.InterruptGroupAdd(group, line), "joined");
+            Platform.Capabilities.InterruptRaise(line);
+            Assert.Equal(1, (ulong)Platform.Capabilities.InterruptGroupWait(group, 1000), "the group wakes for its line");
+            Assert.Equal(1, (ulong)Platform.Capabilities.InterruptTake(line), "and the line has it");
+            Assert.True(Platform.Capabilities.InterruptDelivered(line) == 4, "four delivered");
 
-            file = volume.SetLength(file, 10);
-            Assert.Equal(10, file.Size, "truncated");
-            file = volume.SetLength(file, 1000);
-            var extended = new byte[1000];
-            volume.Read(file, 0, extended);
-            Assert.True(extended[9] == (byte)'j' && extended[10] == 0 && extended[999] == 0, "extension reads as zeros");
-
-            FatVolume.Entry directory = volume.Create(volume.Root, "many", isDirectory: true);
-            for (int i = 0; i < 40; i++)
-                volume.Create(directory, "file number " + i + " with a long name.dat", isDirectory: false);
-            Assert.Equal(40, (ulong)volume.List(directory).Count, "40 long-named files: the directory grew");
-            Assert.True(volume.Find("many/file number 39 with a long name.dat").HasValue, "the last one is found");
-
-            bool refused = false;
-            try
-            {
-                volume.Delete(directory);
-            }
-            catch (FatVolume.FatException e)
-            {
-                refused = e.Errno == Errno.ENOTEMPTY;
-            }
-            Assert.True(refused, "a non-empty directory is not removed");
-            foreach (FatVolume.Entry entry in volume.List(directory))
-                volume.Delete(entry);
-            volume.Delete(directory);
-            volume.Delete(file);
-            Assert.True(volume.Find("many") == null && volume.Find("Written by the kernel.txt") == null, "removed");
-        }
-
-        /// <summary>Two lookups of one file share its entry: both writers extend one chain, and unlink makes both stale.</summary>
-        private static void FatHandlesShareAFile()
-        {
-            VfsNode disk = Vfs.Resolve("/disk", out _);
-            if (disk == null)
-            {
-                Assert.True(false, "no /disk");
-                return;
-            }
-            Assert.Equal(0, (ulong)disk.Create("shared.txt", directory: false, out _), "created");
-            VfsNode first = Vfs.Resolve("/disk/shared.txt", out _);
-            VfsNode second = Vfs.Resolve("/disk/SHARED.TXT", out _);
-            Assert.True(first != null && first == second, "one node per file");
-
-            Assert.Equal(0, (ulong)first.Write(0, "hello"u8), "first writer");
-            Assert.Equal(0, (ulong)second.Write(5, " world"u8), "second writer, continuing the first's chain");
-            var back = new byte[11];
-            Assert.True(first.Length == 11 && first.Read(0, back) == 11 && back[0] == (byte)'h' && back[10] == (byte)'d', "both writes in one file");
-
-            Assert.Equal(0, (ulong)first.MoveTo(disk, "renamed.txt"), "renamed");
-            Assert.True(second.Name == "renamed.txt" && Vfs.Resolve("/disk/renamed.txt", out _) == first, "the rename is seen through every handle");
-
-            Assert.Equal(0, (ulong)disk.Remove("renamed.txt"), "removed");
-            Assert.Equal((ulong)Errno.ENOENT, (ulong)second.Write(0, "late"u8), "a removed file refuses writes");
-            Assert.Equal(0, (ulong)first.Read(0, back), "and reads as empty");
+            Platform.Capabilities.InterruptClose(line);
+            Assert.Equal(unchecked((ulong)-1), (ulong)(long)Platform.Capabilities.InterruptWait(line, 1000), "closed");
+            Platform.Capabilities.InterruptGroupClose(group);
         }
     }
 }

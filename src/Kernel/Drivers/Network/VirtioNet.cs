@@ -70,7 +70,8 @@ namespace OsNet.Kernel.Drivers.Network
         {
             foreach (PciDevice pci in PciBus.Devices)
             {
-                if (pci.VendorId != VirtioPciTransport.VendorId || pci.DeviceId != VirtioPciTransport.ModernDeviceIdBase + DeviceType)
+                if (pci.VendorId != VirtioPciTransport.VendorId || pci.DeviceId != VirtioPciTransport.ModernDeviceIdBase + DeviceType
+                    || !pci.TryClaim("virtio-net"))
                     continue;
                 Device = new VirtioNet(pci);
                 Log.Write("virtio-net: ");

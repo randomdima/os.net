@@ -21,6 +21,27 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_ReturnConsole")]
         public static extern void ReturnConsole();
 
+        /// <summary>Every hosted service has started: the nucleus's tests wait for this.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_Started")]
+        public static extern void Started();
+
+        /// <summary>1 once the nucleus asks the host to stop; 0 after <paramref name="milliseconds"/>.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_WaitForStop")]
+        public static extern int WaitForStop(int milliseconds);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_TestResult")]
+        private static extern void TestResultNative(char* name, int length, int passed);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_TestsDone")]
+        public static extern void TestsDone();
+
+        /// <summary>Reports one self-test's verdict to the nucleus's test run.</summary>
+        public static void TestResult(string name, bool passed)
+        {
+            fixed (char* chars = name)
+                TestResultNative(chars, name.Length, passed ? 1 : 0);
+        }
+
         /// <summary>The kernel command line, as the bootloader passed it.</summary>
         public static string CommandLine()
         {
@@ -31,7 +52,7 @@ namespace OsNet.Host
             return text;
         }
 
-        /// <summary>Writes <paramref name="text"/> to the nucleus log (serial and screen) in one piece.</summary>
+        /// <summary>Writes <paramref name="text"/> to the nucleus log (serial; the screen only while no terminal holds it) in one piece.</summary>
         public static void Log(string text)
         {
             fixed (char* chars = text)

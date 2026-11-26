@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Drivers.Virtio
     /// <summary>
     /// A split virtqueue (virtio spec 2.7): descriptor table, available ring (driver to device), used ring (device to
     /// driver), in physically contiguous memory the device reads by DMA. Requests are descriptor chains; completion
-    /// is detected through the queue's interrupt when it has one (<see cref="Completion"/>), else by polling.
+    /// of a submitted chain is polled; receive queues signal through their interrupt.
     /// </summary>
     /// <remarks>
     /// Two ways to use a queue, not mixed on one queue: <see cref="Submit"/> (one request chain in flight, waited for),
@@ -63,20 +63,16 @@ namespace OsNet.Kernel.Drivers.Virtio
         /// <summary>Whether the device interrupts when it uses buffers (an MSI-X vector is routed to this queue).</summary>
         public bool HasInterrupt { get; set; }
 
-        /// <summary>Set by the queue's interrupt handler; <see cref="Submit"/> sleeps on it instead of spinning.</summary>
-        public Threading.KernelEvent Completion { get; set; }
-
-        /// <summary>One buffer of a request: physical address, length, and whether the device writes it.</summary>
+        /// <summary>One buffer of a request the device reads: physical address and length.</summary>
         public struct Buffer
         {
             public ulong Physical;
             public uint Length;
-            public bool DeviceWrites;
         }
 
         /// <summary>
         /// Submits <paramref name="buffers"/> as one chain (descriptors 0..n-1: one request in flight at a time),
-        /// notifies the device and waits for it to complete. Returns the number of bytes the device wrote.
+        /// notifies the device and spins until it completes. Returns the number of bytes the device wrote.
         /// </summary>
         public uint Submit(ReadOnlySpan<Buffer> buffers)
         {
@@ -87,7 +83,7 @@ namespace OsNet.Kernel.Drivers.Virtio
                 Descriptor* descriptor = &_descriptors[i];
                 descriptor->Address = buffers[i].Physical;
                 descriptor->Length = buffers[i].Length;
-                descriptor->Flags = (ushort)((buffers[i].DeviceWrites ? DescriptorWrite : 0) | (i + 1 < buffers.Length ? DescriptorNext : 0));
+                descriptor->Flags = i + 1 < buffers.Length ? DescriptorNext : (ushort)0;
                 descriptor->Next = (ushort)(i + 1);
             }
 
@@ -97,14 +93,8 @@ namespace OsNet.Kernel.Drivers.Virtio
             Interlocked.MemoryBarrier();                                 // the index is visible before the notify
             Volatile.Write(ref *_notify, _index);
 
-            Threading.KernelEvent completion = HasInterrupt ? Completion : null;
             while (Volatile.Read(ref _used[1]) == _lastUsed)
-            {
-                if (completion != null)
-                    completion.Wait();
-                else
-                    Arch.X64.Cpu.Pause();
-            }
+                Arch.X64.Cpu.Pause();
             uint written = Volatile.Read(ref *(uint*)(_used + 2 + (_lastUsed % _size) * 4 + 2));
             _lastUsed++;
             return written;

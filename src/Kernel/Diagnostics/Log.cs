@@ -5,7 +5,10 @@ using OsNet.Kernel.Drivers;
 
 namespace OsNet.Kernel.Diagnostics
 {
-    /// <summary>Allocation-free kernel log over serial; safe in any context, including panic.</summary>
+    /// <summary>
+    /// Allocation-free kernel log over serial, and on the framebuffer while the host's terminal does not hold it; safe in
+    /// any context, including panic.
+    /// </summary>
     /// <remarks>
     /// Each call's output stays together across CPUs: a recursive spinlock owned by a CPU, held with interrupts off
     /// for the call. The spin is bounded, so a panic still prints when the holder is wedged.
@@ -123,6 +126,22 @@ namespace OsNet.Kernel.Diagnostics
             Section section = Section.Enter();
             while (count > 0)
                 Put(digits[--count]);
+            section.Exit();
+        }
+
+        /// <summary>Hands the framebuffer to the host's terminal; the log stays on serial until <see cref="ReleaseScreen"/>.</summary>
+        public static bool ClaimScreen(Console.FramebufferInfo* info)
+        {
+            Section section = Section.Enter();
+            bool claimed = Console.FramebufferConsole.Claim(info);
+            section.Exit();
+            return claimed;
+        }
+
+        public static void ReleaseScreen()
+        {
+            Section section = Section.Enter();
+            Console.FramebufferConsole.Release();
             section.Exit();
         }
 

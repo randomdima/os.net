@@ -3,22 +3,42 @@ using System.Collections.Generic;
 using System.Reflection.Metadata;
 using Internal.TypeSystem;
 using Internal.TypeSystem.Ecma;
+using OsNet.Kernel.Platform;
 
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
     /// Binds app methods that have no IL body to code: CoreLib's <c>[RuntimeImport]</c> internal calls, and
-    /// P/Invokes into the os.net ABI (OS-Plan.md D6).
+    /// P/Invokes into the os.net ABI (OS-Plan.md D6, §3.3).
     /// </summary>
     /// <remarks>
-    /// A RuntimeImport binds first to the app domain's own CoreLib method exported under that name
+    /// <para>A RuntimeImport binds first to the app domain's own CoreLib method exported under that name
     /// (<c>[RuntimeExport]</c>, as ILC links NativeAOT's Runtime.Base into CoreLib), so each domain keeps its own
-    /// managed runtime layer. Otherwise it binds to a kernel export. A P/Invoke binds to the kernel export
-    /// named by its entry point, whatever library it names: there are no native libraries in os.net apps.
+    /// managed runtime layer. Otherwise it binds to a kernel export.</para>
+    /// <para>A P/Invoke binds by entry point, whatever library it names (there are no native libraries in os.net apps),
+    /// to the first of: a host method that implements it (<see cref="HostAbiAssembly"/>), the engine's per-domain
+    /// implementation, a privileged nucleus entry point, a kernel export.</para>
+    /// <para>What a method may bind depends on its assembly (Tech-Debt E19): the runtime layer (<c>System.Private.*</c>
+    /// from the ramdisk's <c>/system</c>) binds anything; the system assemblies (<see cref="s_systemAssemblies"/>, from
+    /// <c>/system</c>) also bind the privileged entry points; everything else, apps and the rest of the framework,
+    /// binds the app ABI only: <c>SystemNative_*</c>, <c>CryptoNative_*</c>, <c>OsNetApps_*</c>.</para>
     /// </remarks>
     internal static unsafe class NativeBinding
     {
+        /// <summary>The assembly whose methods implement BCL entry points in the host world, marked <c>[AbiExport(name)]</c>.</summary>
+        public const string HostAbiAssembly = "OsNet.Platform";
+
+        private static readonly string[] s_systemAssemblies = { "OsNet.Host", "OsNet.Platform", "OsNet.Drivers", "OsNet.Storage" };
+
+        private enum Trust
+        {
+            App,
+            System,
+            Runtime,
+        }
+
         private static Dictionary<string, MethodDesc> s_runtimeExports;
+        private static Dictionary<string, MethodDesc> s_hostAbi;
         private static readonly HashSet<string> s_reportedMissing = new HashSet<string>();
 
         /// <summary>
@@ -37,6 +57,7 @@ namespace OsNet.Kernel.Execution
             "OsNetApps_Run" => (delegate*<char*, int, int>)&ExecutionEngine.RunFromApp,
             "OsNetApps_List" => (delegate*<char*, int, int>)&ExecutionEngine.ListApps,
             "OsNetApps_RunImage" => (delegate*<byte*, int, char*, int, int>)&ExecutionEngine.RunImage,
+            "OsNetApps_ProvideImage" => (delegate*<char*, int, byte*, int, int>)&ExecutionEngine.ProvideImage,
             "OsNetApps_MakeType" => (delegate*<Runtime.MethodTable*, int, int, Runtime.MethodTable*>)&AppTypeLoader.MakeType,
             "OsNetApps_TypeForMetadata" => (delegate*<int, Runtime.MethodTable*>)&AppTypeLoader.TypeForMetadata,
             "OsNetApps_MethodForAddress" => (delegate*<void*, int, Runtime.MethodTable**, int*, Runtime.MethodTable**, int, int>)&AppTypeLoader.MethodForAddress,
@@ -48,17 +69,66 @@ namespace OsNet.Kernel.Execution
             "OsNetApps_MakeGenericType" => (delegate*<Runtime.MethodTable*, Runtime.MethodTable**, int, Runtime.MethodTable*>)&AppTypeLoader.MakeGenericType,
             "OsNetApps_TypeName" => (delegate*<void*, char*, int, int>)&ExecutionEngine.TypeName,
             "OsNetApps_DescribeMethod" => (delegate*<nint, char*, int, int>)&StackTraceNames.Describe,
-            "OsNetHost_CommandLine" => (delegate*<char*, int, int>)&SystemHost.CommandLine,
-            "OsNetHost_Log" => (delegate*<char*, int, void>)&SystemHost.WriteLog,
-            "OsNetHost_PowerOff" => (delegate*<void>)&SystemHost.PowerOff,
-            "OsNetHost_Reboot" => (delegate*<void>)&SystemHost.Reboot,
-            "OsNetHost_ReturnConsole" => (delegate*<void>)&SystemHost.ReturnConsole,
             "SystemNative_CreateThread" => (delegate*<nint, delegate* unmanaged<nint, nint>, nint, bool>)&AppThreads.Create,
             "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddress,
             "RhGetDefaultStackSize" => (delegate*<nint>)&AppThreads.DefaultStackSize,
             "RhSetThreadExitCallback" => (delegate*<delegate* unmanaged<void>, void>)&AppThreads.SetExitCallback,
             _ => null,
         };
+
+        /// <summary>The nucleus entry points only system assemblies bind: the host's ABI and the hardware capabilities.</summary>
+        private static void* PrivilegedImplementation(string name) => name switch
+        {
+            "OsNetHost_CommandLine" => (delegate*<char*, int, int>)&SystemHost.CommandLine,
+            "OsNetHost_Log" => (delegate*<char*, int, void>)&SystemHost.WriteLog,
+            "OsNetHost_PowerOff" => (delegate*<void>)&SystemHost.PowerOff,
+            "OsNetHost_Reboot" => (delegate*<void>)&SystemHost.Reboot,
+            "OsNetHost_ReturnConsole" => (delegate*<void>)&SystemHost.ReturnConsole,
+            "OsNetHost_ConsoleRead" => (delegate*<int>)&SystemHost.ConsoleRead,
+            "OsNetHost_Started" => (delegate*<void>)&SystemHost.Started,
+            "OsNetHost_WaitForStop" => (delegate*<int, int>)&SystemHost.WaitForStop,
+            "OsNetHost_TestResult" => (delegate*<char*, int, int, void>)&SystemHost.TestResult,
+            "OsNetHost_TestsDone" => (delegate*<void>)&SystemHost.TestsDone,
+            "OsNetHost_RamdiskCount" => (delegate*<int>)&SystemHost.RamdiskCount,
+            "OsNetHost_RamdiskFile" => (delegate*<int, byte**, byte**, ulong*, int>)&SystemHost.RamdiskFile,
+            "OsNetNet_Socket" => (delegate*<nint, int, int, int, int>)&SystemNativeSockets.Open,
+            "OsNetNet_Accept" => (delegate*<nint, byte*, int*, nint, int>)&SystemNativeSockets.Accept,
+            "OsNetNet_Read" => (delegate*<nint, byte*, int, int>)&SystemNativeSockets.Read,
+            "OsNetNet_Write" => (delegate*<nint, byte*, int, int>)&SystemNativeSockets.Write,
+            "OsNetNet_Close" => (delegate*<nint, int>)&SystemNativeSockets.Close,
+            "OsNetCap_PciRange" => (delegate*<int*, int*, int>)&Capabilities.PciRange,
+            "OsNetCap_PciRead" => (delegate*<uint, int, int, uint*, int>)&Capabilities.PciRead,
+            "OsNetCap_PciOpen" => (delegate*<uint, nint>)&Capabilities.PciOpen,
+            "OsNetCap_PciConfigRead" => (delegate*<nint, int, int, uint>)&Capabilities.PciConfigRead,
+            "OsNetCap_PciConfigWrite" => (delegate*<nint, int, int, uint, int>)&Capabilities.PciConfigWrite,
+            "OsNetCap_PciMapBar" => (delegate*<nint, int, uint, uint, void*>)&Capabilities.PciMapBar,
+            "OsNetCap_PciMsiX" => (delegate*<nint, int, nint>)&Capabilities.PciMsiX,
+            "OsNetCap_PciClose" => (delegate*<nint, void>)&Capabilities.PciClose,
+            "OsNetCap_InterruptWait" => (delegate*<nint, int, int>)&Capabilities.InterruptWait,
+            "OsNetCap_InterruptTake" => (delegate*<nint, int>)&Capabilities.InterruptTake,
+            "OsNetCap_InterruptDelivered" => (delegate*<nint, long>)&Capabilities.InterruptDelivered,
+            "OsNetCap_InterruptSoftware" => (delegate*<nint>)&Capabilities.InterruptSoftware,
+            "OsNetCap_InterruptRaise" => (delegate*<nint, void>)&Capabilities.InterruptRaise,
+            "OsNetCap_InterruptClose" => (delegate*<nint, void>)&Capabilities.InterruptClose,
+            "OsNetCap_InterruptGroup" => (delegate*<nint>)&Capabilities.InterruptGroup,
+            "OsNetCap_InterruptGroupAdd" => (delegate*<nint, nint, int>)&Capabilities.InterruptGroupAdd,
+            "OsNetCap_InterruptGroupWait" => (delegate*<nint, int, int>)&Capabilities.InterruptGroupWait,
+            "OsNetCap_InterruptGroupWake" => (delegate*<nint, void>)&Capabilities.InterruptGroupWake,
+            "OsNetCap_InterruptGroupClose" => (delegate*<nint, void>)&Capabilities.InterruptGroupClose,
+            "OsNetCap_DmaAllocate" => (delegate*<ulong, ulong*, void*>)&Capabilities.DmaAllocate,
+            "OsNetCap_DmaFree" => (delegate*<void*, void>)&Capabilities.DmaFree,
+            "OsNetCap_PortOpen" => (delegate*<int, int, nint>)&Capabilities.PortOpen,
+            "OsNetCap_PortRead" => (delegate*<nint, int, int, uint>)&Capabilities.PortRead,
+            "OsNetCap_PortWrite" => (delegate*<nint, int, int, uint, void>)&Capabilities.PortWrite,
+            "OsNetCap_PortClose" => (delegate*<nint, void>)&Capabilities.PortClose,
+            "OsNetCap_FramebufferClaim" => (delegate*<Console.FramebufferInfo*, int>)&Capabilities.FramebufferClaim,
+            "OsNetCap_FramebufferRelease" => (delegate*<void>)&Capabilities.FramebufferRelease,
+            _ => null,
+        };
+
+        /// <summary>Kernel exports every assembly may bind: the BCL's own OS ABI.</summary>
+        private static bool IsAppAbi(string name)
+            => name.StartsWith("SystemNative_", StringComparison.Ordinal) || name.StartsWith("CryptoNative_", StringComparison.Ordinal);
 
         /// <summary>Whether calls to <paramref name="method"/> go to a bound address instead of compiled IL.</summary>
         public static bool IsNative(MethodDesc method)
@@ -67,35 +137,46 @@ namespace OsNet.Kernel.Execution
         /// <summary>The address calls to <paramref name="method"/> go to; throws if nothing provides it.</summary>
         public static void* Target(MethodDesc method)
         {
+            Trust trust = TrustOf(method);
             if (method.IsPInvoke)
             {
                 PInvokeMetadata metadata = method.GetPInvokeMethodMetadata();
                 string entryPoint = metadata.Name ?? method.GetName();
-                void* export = AppDomainImplementation(entryPoint);
-                if (export == null)
-                    export = KernelExports.Find(entryPoint);
-                if (export == null)
+                void* target = null;
+                // The host's own P/Invokes reach the nucleus: what it implements, it implements over the nucleus.
+                if (HostAbi().TryGetValue(entryPoint, out MethodDesc hostMethod) && ModuleOf(method) != ModuleOf(hostMethod))
+                    target = MethodEntryPoints.EntryPoint(hostMethod);
+                target = target != null ? target : AppDomainImplementation(entryPoint);
+                if (target == null && trust >= Trust.System)
+                    target = PrivilegedImplementation(entryPoint);
+                if (target == null && (trust == Trust.Runtime || IsAppAbi(entryPoint)))
+                    target = KernelExports.Find(entryPoint);
+                if (target == null)
                 {
                     // Bound now, failing only if called: compiled code often holds P/Invokes on paths os.net never
                     // takes (ICU loading under invariant globalization, for one).
+                    bool refused = PrivilegedImplementation(entryPoint) != null || KernelExports.Find(entryPoint) != null;
                     bool first;
                     lock (s_reportedMissing)
-                        first = s_reportedMissing.Add(entryPoint);
+                        first = s_reportedMissing.Add(entryPoint + "/" + trust.ToString());
                     if (first)
                     {
-                        Diagnostics.Log.Write("os.net: no export for P/Invoke ");
+                        Diagnostics.Log.Write(refused ? "os.net: refused P/Invoke " : "os.net: no export for P/Invoke ");
                         Diagnostics.Log.Write(metadata.Module);
                         Diagnostics.Log.Write("!");
                         Diagnostics.Log.Write(entryPoint);
-                        Diagnostics.Log.WriteLine("; calling it throws EntryPointNotFoundException");
+                        Diagnostics.Log.WriteLine(refused ? " from an app assembly; calling it throws EntryPointNotFoundException"
+                            : "; calling it throws EntryPointNotFoundException");
                     }
-                    export = (delegate*<void>)&ThrowEntryPointNotFound;
+                    target = (delegate*<void>)&ThrowEntryPointNotFound;
                 }
-                return export;
+                return target;
             }
 
             string name = RuntimeImportName(method)
                 ?? throw new InvalidOperationException("internal call without a RuntimeImport: " + method.ToString());
+            if (trust != Trust.Runtime)
+                throw new EntryPointNotFoundException("RuntimeImport " + name + " outside the runtime layer: " + method.ToString());
             if (RuntimeExports().TryGetValue(name, out MethodDesc managed))
                 return MethodEntryPoints.EntryPoint(managed);
             void* kernel = AppDomainImplementation(name);
@@ -104,6 +185,20 @@ namespace OsNet.Kernel.Execution
             if (kernel == null)
                 throw new EntryPointNotFoundException("no runtime export " + name + " for " + method.ToString());
             return kernel;
+        }
+
+        private static EcmaModule ModuleOf(MethodDesc method)
+            => method.GetTypicalMethodDefinition().OwningType is MetadataType { Module: EcmaModule module } ? module : null;
+
+        private static Trust TrustOf(MethodDesc method)
+        {
+            EcmaModule module = ModuleOf(method);
+            if (module == null || !ExecutionEngine.Context.IsSystemModule(module))
+                return Trust.App;
+            string name = module.Assembly.GetName().Name;
+            if (name.StartsWith("System.Private.", StringComparison.Ordinal))
+                return Trust.Runtime;
+            return Array.IndexOf(s_systemAssemblies, name) >= 0 ? Trust.System : Trust.App;
         }
 
         /// <summary>Stands in for a P/Invoke with no os.net export: throws the app domain's EntryPointNotFoundException.</summary>
@@ -129,12 +224,28 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>The app CoreLib's methods marked <c>[RuntimeExport(name)]</c>, read straight from its metadata.</summary>
         private static Dictionary<string, MethodDesc> RuntimeExports()
+            => s_runtimeExports ??= MethodsByAttribute((EcmaModule)ExecutionEngine.Context.SystemModule, "System.Runtime", "RuntimeExportAttribute");
+
+        /// <summary>
+        /// The host's implementations of BCL entry points (OS-Plan.md §3.3, option B): static methods of
+        /// <see cref="HostAbiAssembly"/> marked <c>[OsNet.Platform.AbiExport(name)]</c>, with the P/Invoke's signature.
+        /// The P/Invoke call then is a plain managed call: the os.net ABI is blittable and needs no transition.
+        /// </summary>
+        private static Dictionary<string, MethodDesc> HostAbi()
         {
-            if (s_runtimeExports != null)
-                return s_runtimeExports;
-            var exports = new Dictionary<string, MethodDesc>();
-            var coreLib = (EcmaModule)ExecutionEngine.Context.SystemModule;
-            MetadataReader reader = coreLib.MetadataReader;
+            if (s_hostAbi != null)
+                return s_hostAbi;
+            EcmaModule module = ExecutionEngine.Context.LoadModule(HostAbiAssembly, throwIfNotFound: false);
+            return s_hostAbi = module != null && ExecutionEngine.Context.IsSystemModule(module)
+                ? MethodsByAttribute(module, "OsNet.Platform", "AbiExportAttribute")
+                : new Dictionary<string, MethodDesc>();
+        }
+
+        /// <summary>The methods of <paramref name="module"/> marked with a one-string attribute, by that string.</summary>
+        private static Dictionary<string, MethodDesc> MethodsByAttribute(EcmaModule module, string attributeNamespace, string attributeName)
+        {
+            var methods = new Dictionary<string, MethodDesc>();
+            MetadataReader reader = module.MetadataReader;
             foreach (CustomAttributeHandle handle in reader.CustomAttributes)
             {
                 CustomAttribute attribute = reader.GetCustomAttribute(handle);
@@ -142,16 +253,16 @@ namespace OsNet.Kernel.Execution
                     continue;
                 MethodDefinition constructor = reader.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor);
                 TypeDefinition attributeType = reader.GetTypeDefinition(constructor.GetDeclaringType());
-                if (!reader.StringComparer.Equals(attributeType.Name, "RuntimeExportAttribute")
-                    || !reader.StringComparer.Equals(attributeType.Namespace, "System.Runtime"))
+                if (!reader.StringComparer.Equals(attributeType.Name, attributeName)
+                    || !reader.StringComparer.Equals(attributeType.Namespace, attributeNamespace))
                     continue;
                 BlobReader value = reader.GetBlobReader(attribute.Value);
                 if (value.ReadUInt16() != 1)
                     continue;
                 string name = value.ReadSerializedString();
-                exports[name] = coreLib.GetMethod((MethodDefinitionHandle)attribute.Parent);
+                methods[name] = module.GetMethod((MethodDefinitionHandle)attribute.Parent);
             }
-            return s_runtimeExports = exports;
+            return methods;
         }
     }
 }

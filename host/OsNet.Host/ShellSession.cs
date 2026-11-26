@@ -5,12 +5,14 @@ using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using OsNet.Apps;
+using OsNet.Drivers.Pci;
 using OsNet.Power;
 
 namespace OsNet.Host
 {
     /// <summary>One interactive session of the shell: reads commands from the console until <c>exit</c>, end of input or a stop.</summary>
-    internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime)
+    internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
+        PciDeviceList devices)
     {
         public const string Prompt = "os.net> ";
 
@@ -48,6 +50,7 @@ namespace OsNet.Host
                     Console.WriteLine("  time        UTC wall-clock time");
                     Console.WriteLine("  uptime      time since boot");
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
+                    Console.WriteLine("  devices     PCI functions and the drivers bound to them");
                     Console.WriteLine("  exit        end this session (a new one starts)");
                     Console.WriteLine("  crash       fail the shell on purpose (it restarts)");
                     Console.WriteLine("  recovery    stop the host and go to the nucleus's recovery shell");
@@ -78,6 +81,10 @@ namespace OsNet.Host
                     return true;
                 case "config":
                     ShowConfiguration(argument);
+                    return true;
+                case "devices":
+                    foreach (PciDevice device in devices.Devices)
+                        Console.WriteLine($"  {device.Function}{(device.Driver != null ? $"  {device.Driver} {device.Name}" : "")}");
                     return true;
                 case "exit":
                     return false;

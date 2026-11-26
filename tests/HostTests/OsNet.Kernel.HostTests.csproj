@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Host-side unit tests for kernel and system-host logic that has no hardware dependency. Their sources are
+    Host-side unit tests for kernel and system-host logic that has no hardware dependency. Kernel sources are
     compiled in directly (against the real BCL), so anything listed here must stay within the API surface the
-    kernel corelib shares with the BCL (OS-Plan.md §7).
+    kernel corelib shares with the BCL; host-world assemblies are referenced as they are (OS-Plan.md §7).
   -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,6 +16,11 @@
     <Compile Include="../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
     <Compile Include="../../host/OsNet.Host/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
     <Compile Include="../../host/OsNet.Host/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Service logic over ports runs here unchanged (OS-Plan.md §7). -->
+    <ProjectReference Include="../../host/OsNet.Storage/OsNet.Storage.csproj" />
   </ItemGroup>
 
   <ItemGroup>

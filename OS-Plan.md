@@ -42,16 +42,16 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 ## 2. Where we are
 
-Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2).
+Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
-**The gap to the principles is structural.** The drivers, storage and network services are still compiled into the boot image as static classes, started by the boot code before the host (`src/Kernel/KernelMain.cs`). Only the host and apps are JIT-compiled.
+**The remaining gap is the network and the app model.** The network stack and its driver are still compiled into the boot image as static classes, started by the boot code before the host (`src/Kernel/KernelMain.cs`); apps share one domain with no scope of their own.
 
 | Area | Today | Target |
 |---|---|---|
-| Boot image | Kernel, drivers, FAT, VFS, TCP/IP, shell, all AOT | Nucleus only |
-| Services | Static classes (`NetworkStack`, `Tcp`, `Vfs`, `VirtioNet.Device`) | DI services in the host world behind ports |
-| BCL ABI (`SystemNative_*`) | Kernel exports with global descriptor tables | Thin adapters onto host services; descriptor tables per app scope |
-| Interrupts | MSI-X handler wakes a dedicated kernel thread (nucleus code) | The same shape behind an interrupt-line capability, with blocking and awaitable waits, used by host drivers |
+| Boot image | Nucleus, plus virtio-net and TCP/IP; storage and the terminal moved out (P3) | Nucleus only |
+| Services | Storage, drivers and the terminal are DI services in the host; the network is static classes (`NetworkStack`, `Tcp`, `VirtioNet.Device`) | DI services in the host world behind ports |
+| BCL ABI (`SystemNative_*`) | Files and the console: host adapters over one global descriptor table (P3); sockets: kernel exports under the host's descriptor numbers | Thin adapters onto host services; descriptor tables per app scope |
+| Interrupts | Interrupt-line capability with blocking and awaitable waits; virtio-blk's completion thread blocks on its line (P3); virtio-net still uses a nucleus handler | Every driver in the host on its lines |
 | Scheduling | One shared run queue under one kernel lock | Per-CPU run queues; finer locks |
 | Apps | Share one domain; `AppHost` catches crashes | Scoped components with load context and cancellation, sharing managed objects under ownership rules |
 | GC | Non-moving mark-sweep, conservative stacks, 1 GiB on-demand heap | Whole-RAM heap; precise roots; generational and compacting |
@@ -98,7 +98,7 @@ Everything else is a candidate to leave the boot image. The test for each piece 
 - **Boot log and recovery shell.** It keeps a serial log and a recovery shell. If the host world fails to start or dies, the machine still answers on serial. The framebuffer console becomes a host service once the host is up. Until then, early output is serial only, or a minimal framebuffer writer.
 - **Kernel-world rules (§5.1).** The nucleus is the only place they apply. Host code is ordinary .NET.
 
-**Size goal.** The nucleus shrinks as phases P3–P5 move code out. Execution, Runtime, Memory, Arch and Threading are about 11k lines today and stay. Net, FileSystems, Drivers, most of Platform and the shell, about 6k lines, leave.
+**Size goal.** The nucleus shrinks as phases P3–P5 move code out. Execution, Runtime, Memory, Arch and Threading are about 11k lines and stay. P3 moved FileSystems, virtio-blk and the file ABI out (about 1.8k lines) and added the capabilities (about 0.5k); Net, the virtio-net driver and the socket ABI, about 3k lines, leave in P5.
 
 ### 3.2 Host world and boot sequence
 
@@ -127,8 +127,8 @@ There are two directions:
 
 | Option | Trade-off |
 |---|---|
-| A. The nucleus keeps the exports and calls the host through function pointers the host registers at start | Works with today's binder. Each call crosses from app code to the nucleus and back into app code: two transitions plus a dispatch table. The ABI stays split between two places. |
-| **B. The engine binds BCL P/Invokes directly to host methods** that declare which entry point they implement | **Recommended.** One managed-to-managed call, so the ABI lives next to the service it adapts. The binder (`Execution/NativeBinding.cs`) already resolves P/Invokes per entry point; it gains a source. The target methods need a calling convention compatible with the P/Invoke call site. The implementer decides between `UnmanagedCallersOnly` targets and a direct managed binding that skips the transition. |
+| A. The nucleus keeps the exports and calls the host through function pointers the host registers at start | Works with the P2 binder. Each call crosses from app code to the nucleus and back into app code: two transitions plus a dispatch table. The ABI stays split between two places. |
+| **B. The engine binds BCL P/Invokes directly to host methods** that declare which entry point they implement | **Chosen (D18).** One managed-to-managed call, so the ABI lives next to the service it adapts. The binder (`Execution/NativeBinding.cs`) already resolves P/Invokes per entry point; it gains a source. The target methods need a calling convention compatible with the P/Invoke call site. The implementer decides between `UnmanagedCallersOnly` targets and a direct managed binding that skips the transition. |
 
 Whichever is chosen, an entry point that nothing implements keeps today's behaviour: it binds to a stub that throws `EntryPointNotFoundException` when called.
 
@@ -152,7 +152,7 @@ Whichever is chosen, an entry point that nothing implements keeps today's behavi
 - a port-I/O range;
 - a PCI function's configuration space.
 
-Today all of these already sit behind three types (`Drivers/Virtio/VirtioPciTransport.cs`, `Virtqueue.cs`, `Drivers/Pci/MsiX.cs`), so wrapping them is mechanical. A driver receives its capabilities through DI, from the enumerator that matched it, and cannot reach others. That keeps a later move of drivers out of ring 0, or out of the shared domain, a refactor rather than a rewrite.
+Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `OsNetCap_*` entry points) behind host classes (`host/OsNet.Drivers/Hardware`: `PciFunction`, `MmioRegion`, `DmaBuffer`, `InterruptLine`, `PortRange`), plus the framebuffer for the terminal. A driver receives its capabilities through DI, from the enumerator that matched it, and cannot reach others. That keeps a later move of drivers out of ring 0, or out of the shared domain, a refactor rather than a rewrite.
 
 ### 3.5 Drivers
 
@@ -387,6 +387,12 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | **New** | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
 | D16 | **The host (`OsNet.Host`, in the ramdisk's `/system`) runs on the boot thread; when it returns, for any reason, the nucleus takes the console back and runs the recovery shell. The ports assembly is `OsNet.Abstractions`.** | Done (P2) | The boot thread has nothing else to do, and its return is the one signal that the host is gone. The shell's restarts are the host's business (a getty-like hosted service), so the nucleus needs no supervisor. The ports name follows `Microsoft.Extensions.*.Abstractions`. |
 | D17 | **Until P6, an unhandled exception on an app thread other than its main thread ends that thread only** | Done (P2) | With the host as init, upstream's fail-fast would take the machine down for one failed work item (Tech-Debt C28). Ending the owning app needs P6's per-app scope. |
+| D18 | **BCL entry points bind to static methods of `OsNet.Platform` marked `[AbiExport(name)]`, called as ordinary managed methods** | Done (P3) | Option B of §3.3. The os.net ABI is blittable and P/Invokes are already compiled as plain calls, so a managed target with the P/Invoke's signature needs no transition and no stub. The engine indexes the attribute in one fixed system assembly; an entry point nobody implements still binds to the throwing stub. |
+| D19 | **What a P/Invoke may bind depends on its assembly: `System.Private.*` from `/system` binds anything, the system assemblies (`OsNet.Host`, `.Platform`, `.Drivers`, `.Storage`, from `/system`) also bind the privileged `OsNetHost_*`/`OsNetCap_*`/`OsNetNet_*`, everything else binds `SystemNative_*`, `CryptoNative_*` and `OsNetApps_*` only** | Done (P3) | Closes Tech-Debt E19. Trust follows where the module was loaded from, so an image from the disk or from memory never gains it by its name. Privileged entry points are not in the export table at all; `RuntimeImport` is the runtime layer's alone. |
+| D20 | **Interrupt lines are nucleus handles: an interrupt counts and signals; `Wait` blocks (count, timeout, -1 when closed); awaitable waits go through one host dispatcher thread on a nucleus interrupt group** | Done (P3) | §3.5. The completion thread per queue stays the default shape (virtio-blk's); the awaitable path costs one thread for all awaited lines, not one per line. |
+| D21 | **Host-world assemblies by layer: `OsNet.Drivers` (capabilities, PCI enumerator, all drivers), `OsNet.Storage` (VFS, FAT; ports only), `OsNet.Platform` (BCL ABI adapters, descriptor table, terminal)** | Done (P3) | One drivers assembly until there are enough drivers to load selectively. Storage depends on ports only, so it is tested on stock .NET. |
+| D22 | **The host's terminal draws on the framebuffer it claims as a capability; the nucleus log is serial-only while it holds it. The nucleus keeps its minimal framebuffer console for boot, panics and the recovery shell, and gets the screen back when the host stops** | Done (P3) | Recovery must not depend on the host. A panic takes the screen back unconditionally. |
+| D23 | **The nucleus does not read the disk: the host's app manager hands the engine an app from `/disk/apps` with the assemblies it references from there** | Done (P3) | A callback from the engine into host code during a compilation would re-enter the JIT, whose state is global until P4 (E15). Assemblies loaded by name alone wait for P6's load contexts (Tech-Debt S26). |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -409,7 +415,7 @@ Rejected for now, kept for reference:
 - **Interrupt entry** saves full register and XSAVE state and keeps RSP 16-byte aligned. #DF, NMI and #MC use IST stacks. Native code is built `-mno-red-zone`.
 - **A null dereference while the kernel lock is held must panic**, not unwind. Today it unwinds; see [Tech-Debt.md](Tech-Debt.md).
 - **Interrupts are off only for microseconds:** inside IRQ-safe locks (§3.8), the context switch, the idle loop's `sti; hlt`, and interrupt handlers, which only acknowledge and signal. Everything else runs with interrupts on. IF=0 time is measured per call site (Tech-Debt R24).
-- **Apps reach the nucleus only through the app ABI exports**, never through privileged entry points (Tech-Debt E19).
+- **Apps reach the nucleus only through the app ABI exports**, never through privileged entry points: the binder decides by the calling assembly (D19).
 
 These rules apply only to the nucleus. Host code is ordinary .NET.
 
@@ -482,7 +488,15 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - killing the host's shell restarts it or falls back to recovery;
   - boot time under KVM and TCG is recorded against the P0 baseline.
 
-### P3 — Capabilities, interrupt lines, storage in the host
+### P3 — Capabilities, interrupt lines, storage in the host (done)
+- **Result:** the host enumerates PCI through the nucleus's capabilities, starts virtio-blk on the disk it finds, mounts FAT at `/disk` and serves the file and console part of the BCL ABI; no storage code is left in the nucleus. `make test` (with `fsck.fat` on its disk), the FAT host tests and the system test pass. Sequential reads through `FileStream` of a 4 MiB file under TCG (`run diskbench`), before → after, BIOS: 4 KiB reads 2.8–3.1 → 54–64 MiB/s, 64 KiB reads 12.3–13.2 → 272–308 MiB/s, 1 MiB reads 15.5–16.3 → 341–376 MiB/s (UEFI: 2.9/12.2/15.4 → 49/263/287 MiB/s). The gain is the cluster cursor and requests of adjacent clusters (one 512-byte request per cluster before, with a 4 MiB file on 512-byte clusters) and up to 16 requests of 64 KiB in flight. Boot to the host's shell under TCG: 13.5–15.0 s from QEMU start under BIOS (12.1–13.7 s before) and 16.6 s under UEFI (14.2 s): the host now JIT-compiles the PCI enumerator, virtio-blk, FAT and the terminal before its shell. `ee.csc_compiles_and_runs` takes 76 s against 84 s before.
+- **Calls made:**
+  - The BCL ABI binds to host methods as plain managed calls (D18); privilege follows the calling assembly's origin (D19, closing E19).
+  - Sockets stay in the nucleus until P5, but are created, read, written and closed through the host's one descriptor table, under its numbers (`OsNetNet_*`); poll and the event ports still see sockets only (Tech-Debt S25).
+  - The nucleus does not read the disk: the host's app manager provides a disk app and its static references to the engine (D23). Assemblies loaded by name alone, and disk apps from the recovery shell, wait for P6 (Tech-Debt S26).
+  - The terminal fold-in (R12) is line mode on the framebuffer with dirty-row redraws; a key mode and colours are left open (Tech-Debt S27). The nucleus keeps its framebuffer console for boot, panics and recovery (D22).
+  - Descriptor tables stay global; ownership per app scope is P6's (S1). The dispatch path still takes the kernel lock (R13, P4).
+  - `make test` runs the host in the background without its shell for the tests that need the disk, collects the host's self-tests, then stops it on request and starts one with its shell for the scripted shell test.
 - **Fold-in:** the terminal becomes a host service over a framebuffer capability and nucleus input, and the nucleus log goes serial-only once it is up (§3.6, Tech-Debt R12).
 - **Scope:**
   - the nucleus capability API (MMIO, DMA, interrupt line, port I/O, PCI config) and the host PCI enumerator with driver matching;
@@ -578,8 +592,8 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - command-line parsing;
   - digests compared differentially against the BCL.
 
-  Today `FrameBitmap`, `CallFrameInfo`, `AddressMap`, the host's command-line parsing and its restart policy are covered.
-- **In-kernel suites** (`src/Kernel/Testing`). These cover the nucleus and the engine against real (emulated) hardware semantics. Every test is isolated: an exception fails the test, not the run, and a filter that matches nothing fails the run.
+  Today `FrameBitmap`, `CallFrameInfo`, `AddressMap`, the host's command-line parsing and its restart policy are covered, and FAT and the VFS over in-memory disks that mkfs.fat and mtools build, checked with fsck.fat (P3).
+- **In-kernel suites** (`src/Kernel/Testing`). These cover the nucleus and the engine against real (emulated) hardware semantics. Every test is isolated: an exception fails the test, not the run, and a filter that matches nothing fails the run. Tests that need host services start the system host in the background; the host's self-tests of its drivers report into the same run (P3).
 - **System tests** (`tools/system-test.py`). Boot to the shell and drive it over serial, plus host-side HTTP checks through the port forward. They focus on shell and service behaviour, not on re-running in-kernel tests.
 - **Conformance.** `apps/Bcl` (about 80 checks) grows with each phase. dotnet/runtime's own tests are IL apps and the official yardstick. Selected `src/tests` (JIT, GC, exceptions, threading) start running from P1, with the pass rate tracked; library tests follow once xUnit hosting works.
 - **Stress modes:**
@@ -594,14 +608,14 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 
 Handed to implementation; each is decided when its phase starts.
 
-1. **BCL ABI binding** (§3.3): exactly how the binder targets host methods (option B), and the calling-convention mechanics.
-2. **Interrupt-line API** (§3.5): the shape of the blocking and awaitable waits; one completion thread per queue (default) versus a shared waiter for many lines.
-3. **Driver assembly boundaries:** one assembly for all drivers, or one per driver (P3). The contracts and host assemblies are named (D16).
+1. ~~BCL ABI binding~~: settled in P3 (D18).
+2. ~~Interrupt-line API~~: settled in P3 (D20).
+3. ~~Driver assembly boundaries~~: settled in P3 (D21).
 4. **DI container:** `Microsoft.Extensions.DependencyInjection` (default) or a source-generated container, if P1 or P2 measurements call for it.
 5. **Ramdisk format and builder:** today Limine modules with a generated list. Decide whether the host closure warrants an archive format.
-6. **Terminal split:** what stays in the nucleus for recovery, and what the host terminal owns.
+6. ~~Terminal split~~: settled in P3 (D22).
 7. **GC integration details** (§3.9): the C++ or ported-C# split of the `IGCToCLR` glue, and whether conservative mode ships before precise roots or only bridges the switch.
 8. **Code cache format and invalidation** (P8).
 9. **Object sharing between apps** (§3.11, P6): which building blocks to adopt; how the shared-type rule is checked; how proxies are generated (by the engine at JIT time, or a source generator); what a call into a stopped app throws.
 10. **Hard-isolation proxies** (P9): copying or transferring proxies for the same contracts.
-11. **Whether the framebuffer console** survives in the nucleus once the host owns the terminal.
+11. ~~Whether the framebuffer console survives in the nucleus~~: it does, for boot, panics and recovery (D22).

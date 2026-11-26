@@ -16,7 +16,6 @@ namespace OsNet.Kernel.Platform
     /// <remarks>Synchronization exports live in <see cref="Futex"/> and <see cref="LowLevelMonitor"/>.</remarks>
     internal static unsafe class SystemNative
     {
-        private const int ErrorNotSupported = 0x10045;      // PAL error code returned for unsupported operations
         private const long MapFailed = -1;
 
         private static ulong s_randomState;
@@ -33,12 +32,15 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_AlignedFree")]
         private static void AlignedFree(void* pointer) => NativeHeap.FreeAligned(pointer);
 
-        /// <summary>Anonymous mappings only: mapping files is not supported.</summary>
+        /// <summary>Anonymous mappings only: mapping files is not supported (ENOTSUP).</summary>
         [RuntimeExport("SystemNative_MMap")]
         private static void* MMap(void* address, ulong length, int protection, int flags, nint fd, long offset)
         {
             if (fd != -1)
+            {
+                Scheduler.Current->Errno = Errno.ENOTSUP;
                 return (void*)MapFailed;
+            }
             return (void*)KernelAddressSpace.AllocateZeroed(length);
         }
 

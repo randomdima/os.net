@@ -15,7 +15,7 @@ The target is an OS built like a clean ASP.NET Core application:
 - Official dotnet/runtime components wherever they fit: RyuJIT (the official .NET JIT) today, and upstream's standalone GC next (OS-Plan.md §3.13). We write only the glue.
 - Async where it pays, blocking where simpler: device interrupts are ordinary .NET waits, usually a driver thread blocked on its line. Apps share one runtime and can pass managed objects to each other.
 
-Boot hands over to the system host, a JIT-compiled Generic Host that runs the shell (P2). Drivers, storage and networking are still compiled into the boot image as static classes; phases P3–P9 in [OS-Plan.md](OS-Plan.md) §6 move them into the host.
+Boot hands over to the system host, a JIT-compiled Generic Host that runs the shell (P2). Storage, its driver and the terminal are host services over hardware capabilities (P3). Networking is still compiled into the boot image as static classes; phases P5–P9 in [OS-Plan.md](OS-Plan.md) §6 move it and the app model forward.
 
 ## Status
 
@@ -31,9 +31,9 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 **Deviation from plan:** the timer is periodic on every CPU. TSC-deadline one-shot mode is still open (Tech-Debt R21).
 
 **M3 — console: done.**
-- A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) mirrors all kernel output, alongside serial.
+- A framebuffer text console (Terminus 8×16, drawn through a RAM shadow buffer) shows the nucleus log during boot, panics and the recovery shell. While the system host runs, its terminal holds the framebuffer and the nucleus log is serial-only (P3, below).
 - Input comes from the PS/2 keyboard and the serial port, routed through the I/O APIC (ACPI MADT, honouring interrupt source overrides).
-- Line editing feeds the shells: the system host's (below), and the nucleus's recovery shell when the host is not running: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `net`, `ping`, `host`, `pci`, `run APP ARGS...`, `init` (start the host again), `crash`, `poweroff`, `reboot`.
+- Line editing feeds the shells: the system host's terminal (below), and the nucleus's recovery shell when the host is not running: `help`, `echo`, `clear`, `mem`, `gc`, `threads`, `uptime`, `net`, `ping`, `host`, `pci`, `run APP ARGS...`, `init` (start the host again), `crash`, `poweroff`, `reboot`.
 - `make run` opens the VM window at the host's shell; `make run CMDLINE=recovery` boots straight into the recovery shell.
 
 **M2 — runtime in the kernel: done.** Decision: a managed runtime written in C#, with no NativeAOT C++ runtime (OS-Plan.md D2).
@@ -69,19 +69,30 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 - [x] Apps see every CPU (`Environment.ProcessorCount`), so the thread pool and `Parallel` use them. `apps/Primes` counts primes sequentially and with `Parallel.For`: on 4 TCG vCPUs the parallel count runs about 2x faster.
 - [ ] TLB shootdown (no kernel range is reused or re-protected yet), finer locks than the one kernel lock, per-CPU run queues.
 
-**M7 — storage: done.**
-- [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the recovery shell lists the devices.
-- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues, MSI-X: a request's thread sleeps until the completion interrupt) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 128 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
-- [x] FAT16/FAT32 (`FileSystems/FatVolume*.cs`): BPB, cluster chains, long file names, NT lower-case short names. Writing: files and directories are created (long names with unique `~N` aliases), written, truncated, extended and deleted; clusters are allocated in every FAT copy; directories grow. Changes are written through immediately. `make test` runs on a copy of the data disk and checks it with `fsck.fat` afterwards.
-- [x] VFS (`FileSystems/Vfs.cs`): `/system` and `/apps` are the boot ramdisk (read-only), `/disk` the FAT volume on the first virtio-blk disk. The BCL's file ABI (`SystemNative_Open/Read/Write/PRead/PWrite/LSeek/FTruncate/FStat/Stat/Unlink/MkDir/RmDir/OpenDir/ReadDir`, …) runs over it, so `File`, `FileStream`, `FileInfo` and `Directory` work unchanged in apps, for reading and writing. os.net's errno values are the PAL error codes. The host's shell has `ls` and `cat`.
-- [x] Apps load from disk: the engine looks for `NAME.dll` in the ramdisk, then in `/disk/apps` (copied into memory once). `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
+**M7 — storage: done; in the host since P3.**
+- [x] PCI(e) through ECAM (ACPI MCFG): the nucleus walks the buses for its own network driver; `pci` in the recovery shell lists the devices and who drives them. The host enumerates through the configuration window too (below).
+- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues, MSI-X) and virtio-blk. `make run` attaches `build/osnet-disk.img`, a 128 MiB FAT32 image built from `disk/` with mtools; test runs boot from copies of it.
+- [x] FAT16/FAT32 (`host/OsNet.Storage/FatVolume*.cs`): BPB, cluster chains, long file names, NT lower-case short names. Writing: files and directories are created (long names with unique `~N` aliases), written, truncated, extended and deleted; clusters are allocated in every FAT copy; directories grow. Changes are written through immediately. `make test` keeps the writes of its disk copy and checks it with `fsck.fat` afterwards; the host unit tests check FAT images with it too.
+- [x] VFS (`host/OsNet.Storage/Vfs.cs`): `/system` and `/apps` are the boot ramdisk (read-only), `/disk` the FAT volume on the first virtio-blk disk (`Storage:Mounts` in the configuration). The BCL's file ABI (`SystemNative_Open/Read/Write/PRead/PWrite/LSeek/FTruncate/FStat/Stat/Unlink/MkDir/RmDir/OpenDir/ReadDir`, …) runs over it, so `File`, `FileStream`, `FileInfo` and `Directory` work unchanged in apps, for reading and writing. os.net's errno values are the PAL error codes. The host's shell has `ls` and `cat`.
+- [x] Apps load from disk: the host's app manager reads `NAME.dll` from `/disk/apps`, with the assemblies it references from there, and hands them to the engine. `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
 - [x] Rename: `File.Move` and `Directory.Move` (POSIX rename within FAT, replacing a target file; `EXDEV` across file systems). Stat reports a distinct device and inode per file.
 - [ ] Timestamps set by apps; a block cache.
 
-**System host as init (OS-Plan P2): done.** Once the nucleus is up (memory, CPUs, the GC, the engine, and the devices, storage and network still built in), it runs `OsNet.Host` from the ramdisk's `/system` on the boot thread, as it runs an app.
+**Capabilities, interrupt lines, storage in the host (OS-Plan P3): done.**
+- The nucleus grants hardware as capabilities (`OsNetCap_*`, `src/Kernel/Platform/Capabilities.cs`): a PCI function's configuration space, its memory BARs and MSI-X interrupt lines, DMA memory, port-I/O ranges (minus the ones the nucleus drives) and the framebuffer. A function has one driver at a time; closing it masks its lines, stops its DMA and frees it. The host's classes over them are in `host/OsNet.Drivers/Hardware`.
+- Interrupt lines are waits: in interrupt context the nucleus only counts and signals. `InterruptLine.Wait` blocks a thread (with a timeout; -1 once closed); `WaitAsync` completes a task through one dispatcher thread for every awaited line.
+- `OsNet.Drivers`: a PCI enumerator walks configuration space and matches drivers to functions; each match becomes a keyed singleton (`disk0`), started on first use and disposed when the host stops. virtio-blk keeps up to 16 requests of 64 KiB in flight, each with its own DMA buffer; a completion thread blocks on the queue's line, drains the used ring and completes blocking or awaiting callers. `devices` in the host's shell lists the functions and their drivers.
+- `OsNet.Storage` (FAT, VFS) depends on the block-device port only: one node per directory entry, `Lookup` instead of listing directories, directory listings cached, and a cursor per open file, so sequential I/O continues where it left off and adjacent clusters go to the disk as one request.
+- `OsNet.Platform` is the host side of the BCL ABI: the engine binds a BCL P/Invoke to the method marked `[AbiExport(name)]` there, as a plain managed call. Files, the console and sockets share one descriptor table of descriptor objects; sockets themselves stay in the nucleus until P5, under the numbers the table gives them.
+- The terminal is a host service: line editing over the nucleus's keyboard and serial input, output to serial and to a text screen on the framebuffer, which redraws only the rows a write changed. The nucleus log is serial-only while the host holds the framebuffer.
+- What an assembly may bind is decided by where it came from: apps and most of the framework get the app ABI (`SystemNative_*`, `CryptoNative_*`, `OsNetApps_*`), the system assemblies in `/system` also the privileged entry points, and `System.Private.*` the whole runtime contract.
+- Sequential reads of a 4 MiB file through `FileStream` (`run diskbench`, under TCG, BIOS): 54–64 MiB/s with 4 KiB reads, 272–308 MiB/s with 64 KiB reads, 341–376 MiB/s with 1 MiB reads, against 2.8–3.1, 12.3–13.2 and 15.5–16.3 MiB/s with the nucleus's driver before. Boot to the host's shell takes 13.5–15.0 s from QEMU start under BIOS and 16.6 s under UEFI: the host JIT-compiles its drivers, FAT and terminal first.
+- `make test` starts the host in the background (without its shell) for the tests that need the disk, collects the host's self-tests of its drivers, and finally stops it on request and runs a new one with its shell.
+
+**System host as init (OS-Plan P2): done.** Once the nucleus is up (memory, CPUs, the GC, the engine, and the network still built in), it runs `OsNet.Host` from the ramdisk's `/system` on the boot thread, as it runs an app.
 - `OsNet.Host` (`host/`) is a Generic Host (`Host.CreateEmptyApplicationBuilder`). `IConfiguration` reads the kernel command line (`Shell.MaxFailures=2` is `Shell:MaxFailures`; a bare flag is `true`); `ILogger` writes to the nucleus log (`info: Category: message`), filtered by the `Logging` section; options bind through the configuration binder's source generator.
 - The shell is a hosted service: sessions run one after another on a dedicated thread, as getty runs them. `help`, `apps`, `run APP ARGS...`, `echo`, `ls`, `cat`, `time`, `uptime`, `config [SECTION]`, `exit` (a new session starts), `crash` (fails the session on purpose), `recovery`, `poweroff`, `reboot`. A failed session is logged and restarted; after `Shell:MaxFailures` failures (3) within `Shell:FailureWindowSeconds` (60) the host stops with exit code 1.
-- When the host returns, for whatever reason, the nucleus takes the console back (a host thread still reading it sees end of input) and runs its recovery shell, whose `init` starts the host again. `poweroff` and `reboot` go through `IPowerControl`: the host stops its services, then the nucleus acts. `IHostApplicationLifetime` is the machine's lifetime: no signals reach init.
+- When the host returns, for whatever reason, the nucleus takes the console and the framebuffer back (a host thread still reading it sees end of input) and runs its recovery shell, whose `init` starts the host again. The disk is the host's, so the recovery shell runs ramdisk apps only. `poweroff` and `reboot` go through `IPowerControl`: the host stops its services, then the nucleus acts. `IHostApplicationLifetime` is the machine's lifetime: no signals reach init.
 - The ports assembly `OsNet.Abstractions` (`framework/`) holds `IAppManager` and `IPowerControl`; `OsNet.Runtime.AppManager` implements the first over the engine and replaces `AppLauncher`.
 - The ramdisk carries the host's closure: `Microsoft.Extensions.Hosting`, the DI container, configuration, logging and options from the ASP.NET Core shared framework (19 assemblies, 1.3 MiB), which the data disk no longer duplicates.
 - Boot to the host's shell under TCG (4 vCPUs, no KVM), cold: 11.9–12.9 s from QEMU start under BIOS (kernel entry at 3.1 s, the shell ready 8.8–9.7 s later) and 14.4 s under UEFI (entry at 5.0 s, ready 9.4 s later), against 3.0 s and 5.1 s to the kernel shell before (0.4 s after kernel entry). KVM was not available on the measuring machine. The extra time is JIT-compiling the Generic Host; the persistent code cache (P8) is the answer.
@@ -133,7 +144,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
   - A method that cannot be compiled (its assembly, type or member does not load, or the JIT fails) throws the matching app exception (`FileNotFoundException`, `TypeLoadException`, `MissingMethodException`, ...) at the call; the kernel carries on. `apps/Missing` calls into an assembly left out of the image and catches it.
 - **Binding without IL.**
   - `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export.
-  - P/Invokes bind to kernel exports by entry point.
+  - P/Invokes bind by entry point: to the host's `[AbiExport]` implementation, the engine's, a privileged nucleus entry point (system assemblies only), or a kernel export (the app ABI).
   - The export table is generated at build time (`tools/gen-export-table.sh`). It includes musl's libm, which the JIT also uses.
 - **Threads.**
   - `System.Threading.Thread` runs on kernel scheduler threads. Thread creation, the entry point, the stack size and the exit callback bind per domain, so the app cannot replace the kernel's callbacks.
@@ -141,7 +152,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
   - `Interlocked`, `lock`/Monitor under contention, and `Join` work.
 - **Tasks.** The thread pool, `Task.Run`, `WaitAll`, `async`/`await` and `Task.Delay` (the timer queue) work. Runtime-async methods (.NET 11's `MethodImpl.Async`, used by the framework and by apps built with `runtime-async=on`) compile through ILC's async variants, Task-returning thunks and resumption stubs; continuation types get MethodTables sized by the JIT's GC map (`Execution/ContinuationLayout.cs`). Timed futex waits and the CMOS real-time clock back them; the clock gives `DateTime.UtcNow`.
 - **Console input.**
-  - Apps use the framework's own `System.Console` (its Unix layer). Descriptors 0, 1 and 2 are the console as a character device (`FileSystems/ConsoleDevice.cs`): reads return a line at a time from the kernel's line editor, which echoes and edits; writes decode UTF-8. It reports itself as no terminal, so System.Console treats input as a stream: `ReadLine` works, `ReadKey` does not. Synchronized methods (`SyncTextWriter`) use the monitor helpers.
+  - Apps use the framework's own `System.Console` (its Unix layer). Descriptors 0, 1 and 2 are the console as a character device (`host/OsNet.Platform/Descriptors.cs`): reads return a line at a time from the terminal's line editor, which echoes and edits; writes decode UTF-8. It reports itself as no terminal, so System.Console treats input as a stream: `ReadLine` works, `ReadKey` does not. Synchronized methods (`SyncTextWriter`) use the monitor helpers.
 - **Fault containment.**
   - App entry points run inside `OsNet.Runtime.AppHost`. An exception the app does not handle is reported, the app exits with 255, and the kernel and the shell carry on.
   - On any other app thread (its own threads, thread-pool workers, timers), an exception nothing catches is reported and ends that thread only (`run fault thread`, `run fault pool`); upstream would end the process, which here would be the machine. Ending the whole app is P6's (Tech-Debt C28).
@@ -193,7 +204,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 | `make` | Build `build/osnet.iso` |
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
 | `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. `TESTS=<prefix>` runs only the tests whose names start with the prefix, e.g. `make test TESTS=ee.run_bcl`. |
-| `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel logic |
+| `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel and host logic, FAT over images mkfs.fat builds |
 | `make system-test` / `make system-test-uefi` | Boots the normal image and drives the host's shell and the recovery shell over serial (`tools/system-test.py`) |
 | `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI |
 | `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
@@ -211,15 +222,16 @@ boot/         asm shim (entry, privileged instructions), linker script, Limine c
 native/jit/   C/C++ glue that lets RyuJIT run in the kernel
 third_party/  vendored data: Terminus font (OFL-1.1)
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
-src/Kernel/   kernel (C#): Arch/X64, Boot, Memory, Runtime, Threading, Time, Console, Drivers, FileSystems, Net, Security,
-              Platform (the BCL's OS ABI), Execution (the engine), Diagnostics, Testing
+src/Kernel/   kernel (C#): Arch/X64, Boot, Memory, Runtime, Threading, Time, Console, Drivers, Net, Security,
+              Platform (the capabilities, and the BCL ABI the nucleus still serves), Execution (the engine), Diagnostics, Testing
 src/TypeSystem/  upstream ILC type system (ILCompiler.TypeSystem), built from the pinned runtime sources
 src/Compiler/    upstream ILC compiler-side pieces: field layout, MethodTable encoding, JIT-EE types, IL provider
 src/MetadataTransform/  upstream ILC reflection metadata generator and NativeFormat writer
 framework/    os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API (OsNet.Runtime), and
               replacements substituted by name (System.Private.StackTraceMetadata)
-host/         the system host (OsNet.Host): the Generic Host the nucleus starts at boot
-tests/        host-side unit tests (kernel sources compiled against the real BCL)
+host/         the system host (OsNet.Host), the Generic Host the nucleus starts at boot, and its system assemblies:
+              OsNet.Drivers (capabilities, PCI, virtio-blk, framebuffer), OsNet.Storage (VFS, FAT), OsNet.Platform (BCL ABI)
+tests/        host-side unit tests (kernel sources compiled against the real BCL; host-world assemblies as they are)
 tools/        build, run and symbolisation helpers; MetadataGen (host-side reflection metadata for the image)
 ```
 
@@ -236,7 +248,7 @@ The kernel world runs the real System.Private.CoreLib and BCL on its own runtime
 - **No managed code before module start.** Code that runs before `Modules.Initialize` must not touch reference-type statics; CoreLib's `InitializeModules` sets them up.
 - **Faults with interrupts off.** A null dereference or division by zero inside an `InterruptGuard` section (or anywhere interrupts are disabled) panics instead of throwing: unwinding past the guard would leave the kernel lock held.
 - **Threads.** In the kernel world, `System.Threading.Thread` is not wired to kernel threads (`SystemNative_CreateThread` is bound for apps only). Use `Scheduler.Create`. `lock`, `Monitor` and `[ThreadStatic]` work.
-- **Globalization** is invariant. `System.IO` works over the VFS once `Vfs.Initialize` has run.
+- **Globalization** is invariant. The kernel world has no files: the file system is the host's.
 
 Interrupt handlers have further constraints:
 - They run with interrupts disabled, on the interrupted thread's stack (#DF, NMI and #MC use IST stacks).

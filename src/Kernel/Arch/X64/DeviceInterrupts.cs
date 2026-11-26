@@ -1,39 +1,171 @@
 using System;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
-    /// Vectors for message-signalled device interrupts, each bound to a handler. Handlers run in interrupt context
-    /// (<see cref="Interrupts"/>): they may wake threads but must not allocate or block.
+    /// Vectors for message-signalled device interrupts, each owned by an <see cref="InterruptLine"/>. Lines are
+    /// allocated and freed at run time: a driver that stops gives its vectors back.
     /// </summary>
     internal static unsafe class DeviceInterrupts
     {
         private const byte FirstVector = 0x40;
         private const byte LastVector = 0xEF;
 
-        private static readonly Action[] s_handlers = new Action[LastVector - FirstVector + 1];
-        private static int s_nextVector = FirstVector;
+        private static readonly InterruptLine[] s_lines = new InterruptLine[LastVector - FirstVector + 1];
         private static long s_delivered;
 
         /// <summary>Device interrupts delivered so far, on every CPU.</summary>
         public static long Delivered => System.Threading.Interlocked.Read(ref s_delivered);
 
-        /// <summary>A fresh vector that runs <paramref name="handler"/>; 0 when none are left.</summary>
-        public static byte Allocate(Action handler)
+        /// <summary>A line on a free vector; null when none are left.</summary>
+        /// <param name="onInterrupt">Also run in interrupt context on each interrupt (nucleus drivers); it must not allocate or block.</param>
+        public static InterruptLine Allocate(Action onInterrupt = null)
         {
-            int vector = System.Threading.Interlocked.Increment(ref s_nextVector) - 1;
-            if (vector > LastVector)
-                return 0;
-            s_handlers[vector - FirstVector] = handler;
-            Interrupts.SetHandler((byte)vector, &Dispatch);
-            return (byte)vector;
+            var line = new InterruptLine(onInterrupt);          // allocated before the guard: no GC under the kernel lock
+            InterruptGuard guard = InterruptGuard.Enter();
+            for (int i = 0; i < s_lines.Length; i++)
+            {
+                if (s_lines[i] != null)
+                    continue;
+                line.Vector = (byte)(FirstVector + i);
+                s_lines[i] = line;
+                Interrupts.SetHandler(line.Vector, &Dispatch);
+                guard.Exit();
+                return line;
+            }
+            guard.Exit();
+            return null;
+        }
+
+        /// <summary>Gives the line's vector back; an interrupt still in flight on it is acknowledged and dropped.</summary>
+        internal static void Free(InterruptLine line)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (s_lines[line.Vector - FirstVector] == line)
+                s_lines[line.Vector - FirstVector] = null;
+            guard.Exit();
         }
 
         private static void Dispatch(InterruptFrame* frame)
         {
             System.Threading.Interlocked.Increment(ref s_delivered);
-            s_handlers[frame->Vector - FirstVector]?.Invoke();
+            s_lines[frame->Vector - FirstVector]?.Deliver();
             LocalApic.EndOfInterrupt();
         }
+    }
+
+    /// <summary>
+    /// One interrupt source as a wait (OS-Plan.md §3.5, D13): the interrupt only counts and signals; threads wait for it,
+    /// blocking (<see cref="Wait"/>), or through a <see cref="InterruptGroup"/> that one thread waits on for many lines.
+    /// </summary>
+    internal sealed class InterruptLine
+    {
+        private readonly Action _onInterrupt;
+        private readonly KernelEvent _signal = new KernelEvent(autoReset: false);
+        private int _pending;
+        private long _delivered;
+        private bool _closed;
+        private KernelEvent _group;
+
+        public InterruptLine(Action onInterrupt) => _onInterrupt = onInterrupt;
+
+        public byte Vector { get; internal set; }
+
+        public long Delivered => System.Threading.Volatile.Read(ref _delivered);
+
+        /// <summary>Interrupt context, under the kernel lock: count, then wake the waiters.</summary>
+        internal void Deliver()
+        {
+            _delivered++;
+            _pending++;
+            _signal.Set();
+            _group?.Set();
+            _onInterrupt?.Invoke();
+        }
+
+        /// <summary>Waits for interrupts that arrived since the last wait or take.</summary>
+        /// <param name="timeoutMilliseconds">-1: no limit.</param>
+        /// <returns>How many arrived (they are consumed); 0 on timeout; -1 once the line is closed.</returns>
+        public int Wait(int timeoutMilliseconds)
+        {
+            ulong deadline = timeoutMilliseconds < 0 ? ulong.MaxValue
+                : Time.Tsc.NanosecondsSinceBoot + (ulong)timeoutMilliseconds * 1_000_000;
+            while (true)
+            {
+                int taken = Take();
+                if (taken != 0)
+                    return taken;
+                if (deadline == ulong.MaxValue)
+                {
+                    _signal.Wait();
+                    continue;
+                }
+                ulong now = Time.Tsc.NanosecondsSinceBoot;
+                if (now >= deadline)
+                    return 0;
+                _signal.Wait((deadline - now) / 1_000_000 + 1);
+            }
+        }
+
+        /// <summary>Consumes the interrupts that arrived since the last wait or take, without waiting.</summary>
+        /// <returns>Their number (0 if none); -1 once the line is closed.</returns>
+        public int Take()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            int result = _closed ? -1 : _pending;
+            _pending = 0;
+            if (!_closed)
+                _signal.Reset();
+            guard.Exit();
+            return result;
+        }
+
+        /// <summary>From now on an interrupt on this line also sets <paramref name="group"/>.</summary>
+        public void JoinGroup(KernelEvent group)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            _group = group;
+            guard.Exit();
+            if (_pending != 0)
+                group.Set();
+        }
+
+        /// <summary>Frees the vector and wakes every waiter, which sees -1. The device must already be told to stop signalling.</summary>
+        public void Close()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (_closed)
+            {
+                guard.Exit();
+                return;
+            }
+            _closed = true;
+            _signal.Set();
+            _group?.Set();
+            guard.Exit();
+            DeviceInterrupts.Free(this);
+        }
+
+        public bool IsClosed => _closed;
+    }
+
+    /// <summary>A set of lines one thread waits on: any line's interrupt (or <see cref="Wake"/>) ends the wait.</summary>
+    internal sealed class InterruptGroup
+    {
+        public KernelEvent Event { get; } = new KernelEvent(autoReset: true);
+
+        /// <returns>True when signalled, false on timeout.</returns>
+        public bool Wait(int timeoutMilliseconds)
+        {
+            if (timeoutMilliseconds < 0)
+            {
+                Event.Wait();
+                return true;
+            }
+            return Event.Wait((ulong)timeoutMilliseconds);
+        }
+
+        public void Wake() => Event.Set();
     }
 }

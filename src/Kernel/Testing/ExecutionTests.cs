@@ -61,11 +61,11 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.csi_runs_lines", &CsiRunsLines);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.app_thread_unhandled_exception", &AppThreadUnhandledException);
-            run.Run("ee.host_shell_scripted", &HostShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
             run.Run("ee.run_from_disk", &RunsAppFromDisk);
             run.Run("ee.run_primes", &RunsPrimes);
             run.Run("ee.run_net", &RunsNet);
+            run.Run("ee.host_shell_scripted", &HostShellScripted);
         }
 
         private static void RamdiskHasSmoke()
@@ -265,10 +265,8 @@ namespace OsNet.Kernel.Testing
         /// <summary>Roslyn, on the data disk, compiles /disk/greet.cs to /disk/apps/greet.dll, which then runs (exit code: 385 % 256).</summary>
         private static void CscCompilesAndRuns()
         {
-            for (int i = 0; i < 500 && FileSystems.Vfs.Resolve("/disk/apps/csc.dll", out _) == null; i++)
-                Threading.Scheduler.Sleep(10);
-            Assert.Equal(0, (ulong)ExecutionEngine.RunCommandLine("csc /disk/greet.cs"), "csc exit code");
-            Assert.Equal(129, (ulong)ExecutionEngine.Run("greet"), "greet.dll exit code");
+            Assert.Equal(0, (ulong)SystemHostTests.RunThroughAppManager("csc /disk/greet.cs"), "csc exit code");
+            Assert.Equal(129, (ulong)SystemHostTests.RunThroughAppManager("greet"), "greet.dll exit code");
         }
 
         /// <summary>Interactive C#: lines typed at csi compile in-process and run from memory; exit code = failed lines.</summary>
@@ -276,7 +274,7 @@ namespace OsNet.Kernel.Testing
         {
             foreach (char c in "Enumerable.Range(1, 10).Sum()\nvar words = new[] { \"os\", \"net\" }; Console.WriteLine(string.Join(\".\", words));\nMath.Sqrt(2)\nexit\n")
                 Console.ConsoleInput.Push(c);
-            Assert.Equal(0, (ulong)ExecutionEngine.Run("csi"), "csi: lines that failed");
+            Assert.Equal(0, (ulong)SystemHostTests.RunThroughAppManager("csi"), "csi: lines that failed");
         }
 
         /// <summary>A loop-free method starts at tier 0; calls through its entry point past the threshold get it recompiled optimized.</summary>
@@ -314,22 +312,28 @@ namespace OsNet.Kernel.Testing
         }
 
         /// <summary>
-        /// The system host starts its shell, which reads commands from the console: here a script queued as keyboard
-        /// input. The shell restarts after <c>crash</c>, and <c>recovery</c> stops the host with exit code 0.
+        /// The background host stops on request; a new one starts its shell, which reads commands from the console: here
+        /// a script queued as keyboard input. Its drivers start again on the same devices, the shell restarts after
+        /// <c>crash</c>, and <c>recovery</c> stops the host with exit code 0.
         /// </summary>
         private static void HostShellScripted()
         {
-            foreach (char c in "apps\necho from the host shell\nrun hello\nrun fault thread\nconfig app\ncrash\ntime\nrecovery\n")
+            SystemHostTests.Stop();
+            foreach (char c in "apps\necho from the host shell\nrun hello\nrun diskhello\nrun fault thread\nconfig app\ncrash\ntime\nrecovery\n")
                 Console.ConsoleInput.Push(c);
             Assert.Equal(0, (ulong)SystemHost.Run(), "OsNet.Host exit code after 'recovery'");
             Console.ConsoleInput.Claim(null);
         }
 
-        /// <summary>The conformance subset: bcl.dll returns its number of failing checks.</summary>
-        private static void RunsBcl() => Assert.Equal(0, (ulong)ExecutionEngine.Run("bcl"), "bcl.dll failures");
+        /// <summary>The conformance subset: bcl.dll returns its number of failing checks; its file checks need the host's disk.</summary>
+        private static void RunsBcl()
+        {
+            SystemHostTests.Ensure();
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("bcl"), "bcl.dll failures");
+        }
 
         /// <summary>diskhello.dll is only on the FAT data disk (/disk/apps); it returns 7.</summary>
-        private static void RunsAppFromDisk() => Assert.Equal(7, (ulong)ExecutionEngine.Run("diskhello"), "diskhello.dll exit code");
+        private static void RunsAppFromDisk() => Assert.Equal(7, (ulong)SystemHostTests.RunThroughAppManager("diskhello"), "diskhello.dll exit code");
 
         /// <summary>primes.dll counts primes sequentially and with Parallel.For; it returns 0 when both agree.</summary>
         private static void RunsPrimes() => Assert.Equal(0, (ulong)ExecutionEngine.Run("primes"), "primes.dll exit code");

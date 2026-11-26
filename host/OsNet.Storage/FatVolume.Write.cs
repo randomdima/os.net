@@ -1,9 +1,10 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
-namespace OsNet.Kernel.FileSystems
+namespace OsNet.Storage
 {
     /// <summary>
     /// Writing: cluster allocation in every FAT copy, file data, directory entries with long names, and directory
@@ -11,9 +12,10 @@ namespace OsNet.Kernel.FileSystems
     /// </summary>
     /// <remarks>
     /// Failures throw <see cref="FatException"/> with the PAL errno the file ABI reports. Writes are not journalled: a
-    /// crash in the middle of one can leave lost clusters, as with any FAT driver.
+    /// crash in the middle of one can leave lost clusters, as with any FAT driver. File clusters are not zeroed when
+    /// allocated: bytes past a file's size are never read, and growing a file writes its gap as zeros.
     /// </remarks>
-    internal sealed partial class FatVolume
+    public sealed partial class FatVolume
     {
         private const byte AttributeArchive = 0x20;
         private const uint FreeCluster = 0;
@@ -38,8 +40,8 @@ namespace OsNet.Kernel.FileSystems
             lock (_lock)
             {
                 ValidateName(name);
-                if (FindChild(directory, name) != null)
-                    throw new FatException(FileSystems.Errno.EEXIST, "FAT: '" + name + "' exists");
+                if (FindChildLocked(directory, name) != null)
+                    throw new FatException(Storage.Errno.EEXIST, "FAT: '" + name + "' exists");
 
                 byte[] shortName = ShortNameFor(directory, name, out byte caseFlags, out bool needsLongName);
                 int longSlots = needsLongName ? (name.Length + 12) / 13 : 0;
@@ -48,21 +50,18 @@ namespace OsNet.Kernel.FileSystems
                 uint firstCluster = 0;
                 if (isDirectory)
                 {
-                    firstCluster = AllocateCluster(0, zero: true);
-                    var dots = new byte[2 * SlotBytes];
-                    WriteShortEntry(dots, 0, Encoding.ASCII.GetBytes(".          "), AttributeDirectory, 0, firstCluster, 0);
+                    firstCluster = AllocateCluster(0, zero: false);
+                    var contents = new byte[ClusterBytes];
+                    WriteShortEntry(contents, 0, Encoding.ASCII.GetBytes(".          "), AttributeDirectory, 0, firstCluster, 0);
                     uint parent = directory.IsRoot ? 0 : directory.FirstCluster;   // ".." of a root child is 0
-                    WriteShortEntry(dots, SlotBytes, Encoding.ASCII.GetBytes("..         "), AttributeDirectory, 0, parent, 0);
-                    _device.Write(ClusterSector(firstCluster), PadToCluster(dots));
+                    WriteShortEntry(contents, SlotBytes, Encoding.ASCII.GetBytes("..         "), AttributeDirectory, 0, parent, 0);
+                    _device.Write(ClusterSector(firstCluster), contents);
                 }
 
                 var slots = new byte[(longSlots + 1) * SlotBytes];
                 byte checksum = ShortNameChecksum(shortName);
                 for (int i = 0; i < longSlots; i++)
-                {
-                    int sequence = longSlots - i;
-                    WriteLongNameSlot(slots, i * SlotBytes, name, sequence, last: i == 0, checksum);
-                }
+                    WriteLongNameSlot(slots, i * SlotBytes, name, longSlots - i, last: i == 0, checksum);
                 WriteShortEntry(slots, longSlots * SlotBytes, shortName, isDirectory ? AttributeDirectory : AttributeArchive,
                     caseFlags, firstCluster, 0);
                 WriteDirectoryBytes(directory.FirstCluster, slotOffset, slots);
@@ -72,37 +71,41 @@ namespace OsNet.Kernel.FileSystems
         }
 
         /// <summary>Writes <paramref name="data"/> at <paramref name="position"/>, growing the file; returns the updated entry.</summary>
-        public Entry Write(Entry file, long position, ReadOnlySpan<byte> data)
+        /// <param name="cursor">The writer's place in the chain, kept across calls; null to walk from the start.</param>
+        public Entry Write(Entry file, long position, ReadOnlySpan<byte> data, ChainCursor cursor = null)
         {
             lock (_lock)
             {
                 if (file.IsDirectory)
-                    throw new FatException(FileSystems.Errno.EISDIR, "FAT: is a directory");
+                    throw new FatException(Storage.Errno.EISDIR, "FAT: is a directory");
                 long end = position + data.Length;
                 if (end > uint.MaxValue)
-                    throw new FatException(FileSystems.Errno.EFBIG, "FAT: files are limited to 4 GiB");
+                    throw new FatException(Storage.Errno.EFBIG, "FAT: files are limited to 4 GiB");
                 if (data.Length == 0)
                     return file;
+                cursor ??= new ChainCursor();
                 if (position > file.Size)
-                    file = WriteLocked(file, file.Size, new byte[position - file.Size]);     // the gap reads as zeros
-                return WriteLocked(file, position, data);
+                    file = ZeroFill(file, position, cursor);        // the gap reads as zeros
+                return WriteLocked(file, position, data, cursor);
             }
         }
 
         /// <summary>Truncates or zero-extends a file to <paramref name="length"/> bytes.</summary>
-        public Entry SetLength(Entry file, long length)
+        /// <param name="cursor">The caller's cursor for this file; it is reset when the chain is cut.</param>
+        public Entry SetLength(Entry file, long length, ChainCursor cursor = null)
         {
             lock (_lock)
             {
                 if (file.IsDirectory)
-                    throw new FatException(FileSystems.Errno.EISDIR, "FAT: is a directory");
+                    throw new FatException(Storage.Errno.EISDIR, "FAT: is a directory");
                 if (length > uint.MaxValue)
-                    throw new FatException(FileSystems.Errno.EFBIG, "FAT: files are limited to 4 GiB");
+                    throw new FatException(Storage.Errno.EFBIG, "FAT: files are limited to 4 GiB");
                 if (length > file.Size)
-                    return WriteLocked(file, file.Size, new byte[length - file.Size]);
+                    return ZeroFill(file, length, cursor ?? new ChainCursor());
                 if (length == file.Size)
                     return file;
 
+                cursor?.Reset();
                 long keep = (length + ClusterBytes - 1) / ClusterBytes;
                 uint first = file.FirstCluster;
                 if (keep == 0)
@@ -123,6 +126,15 @@ namespace OsNet.Kernel.FileSystems
             }
         }
 
+        /// <summary>Extends <paramref name="file"/> to <paramref name="length"/> with zeros, a cluster at a time.</summary>
+        private Entry ZeroFill(Entry file, long length, ChainCursor cursor)
+        {
+            var zeros = new byte[Math.Min(ClusterBytes * 16, length - file.Size)];
+            while (file.Size < length)
+                file = WriteLocked(file, file.Size, zeros.AsSpan(0, (int)Math.Min(zeros.Length, length - file.Size)), cursor);
+            return file;
+        }
+
         /// <summary>
         /// Moves <paramref name="entry"/> into <paramref name="directory"/> as <paramref name="name"/> (POSIX rename): an
         /// existing file of that name is replaced, as is an empty directory when moving a directory. The data stays where
@@ -134,9 +146,9 @@ namespace OsNet.Kernel.FileSystems
             {
                 ValidateName(name);
                 if (entry.IsRoot)
-                    throw new FatException(FileSystems.Errno.EINVAL, "FAT: the root cannot be moved");
+                    throw new FatException(Storage.Errno.EINVAL, "FAT: the root cannot be moved");
                 if (entry.IsDirectory && IsSameOrInside(directory, entry))
-                    throw new FatException(FileSystems.Errno.EINVAL, "FAT: a directory cannot move into itself");
+                    throw new FatException(Storage.Errno.EINVAL, "FAT: a directory cannot move into itself");
 
                 (ulong sector, int offset) = Locate(entry.DirectoryCluster, entry.ShortSlotOffset);
                 var original = new byte[_bytesPerSector];
@@ -144,14 +156,14 @@ namespace OsNet.Kernel.FileSystems
                 byte attributes = original[offset + 11];
 
                 // An existing target is replaced, unless it is the entry itself (a change of case only).
-                Entry? existing = FindChild(directory, name);
+                Entry? existing = FindChildLocked(directory, name);
                 if (existing.HasValue && !(existing.Value.DirectoryCluster == entry.DirectoryCluster && existing.Value.SlotOffset == entry.SlotOffset))
                 {
                     Entry target = existing.Value;
                     if (target.IsDirectory != entry.IsDirectory)
-                        throw new FatException(entry.IsDirectory ? FileSystems.Errno.ENOTDIR : FileSystems.Errno.EISDIR, "FAT: type mismatch");
+                        throw new FatException(entry.IsDirectory ? Storage.Errno.ENOTDIR : Storage.Errno.EISDIR, "FAT: type mismatch");
                     if (target.IsDirectory && ListLocked(target).Count != 0)
-                        throw new FatException(FileSystems.Errno.ENOTEMPTY, "FAT: directory not empty");
+                        throw new FatException(Storage.Errno.ENOTEMPTY, "FAT: directory not empty");
                     FreeChain(target.FirstCluster);
                     FreeSlots(target);
                 }
@@ -188,8 +200,10 @@ namespace OsNet.Kernel.FileSystems
                     return true;
                 if (cluster == 0 || cluster == _rootCluster)
                     return false;
-                byte[] data = ReadDirectory(cluster);
-                cluster = (uint)BitConverter.ToUInt16(data, SlotBytes + 26) | (uint)BitConverter.ToUInt16(data, SlotBytes + 20) << 16;
+                var dotDot = new byte[_bytesPerSector];
+                _device.Read(ClusterSector(cluster), dotDot);
+                cluster = BinaryPrimitives.ReadUInt16LittleEndian(dotDot.AsSpan(SlotBytes + 26))
+                    | (uint)BinaryPrimitives.ReadUInt16LittleEndian(dotDot.AsSpan(SlotBytes + 20)) << 16;
                 if (cluster == 0)
                     cluster = _fat32 ? _rootCluster : 0;
             }
@@ -209,44 +223,77 @@ namespace OsNet.Kernel.FileSystems
             lock (_lock)
             {
                 if (entry.IsRoot)
-                    throw new FatException(FileSystems.Errno.EACCES, "FAT: the root cannot be removed");
+                    throw new FatException(Storage.Errno.EACCES, "FAT: the root cannot be removed");
                 if (entry.IsDirectory && ListLocked(entry).Count != 0)
-                    throw new FatException(FileSystems.Errno.ENOTEMPTY, "FAT: directory not empty");
+                    throw new FatException(Storage.Errno.ENOTEMPTY, "FAT: directory not empty");
                 FreeChain(entry.FirstCluster);
                 FreeSlots(entry);
             }
         }
 
-        private Entry WriteLocked(Entry file, long position, ReadOnlySpan<byte> data)
+        /// <remarks>Whole clusters are written straight from <paramref name="data"/>, one device request per run of adjacent clusters.</remarks>
+        private Entry WriteLocked(Entry file, long position, ReadOnlySpan<byte> data, ChainCursor cursor)
         {
             int clusterBytes = ClusterBytes;
             long end = position + data.Length;
             long needed = (end + clusterBytes - 1) / clusterBytes;
-            var chain = new List<uint>();
-            for (uint cluster = file.FirstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster))
-                chain.Add(cluster);
             uint first = file.FirstCluster;
-            while (chain.Count < needed)
+            if (first == 0)
             {
-                uint added = AllocateCluster(chain.Count == 0 ? 0 : chain[chain.Count - 1], zero: true);
-                if (chain.Count == 0)
-                    first = added;
-                chain.Add(added);
+                first = AllocateCluster(0, zero: false);
+                cursor.Reset();
             }
+            // The chain's end, from the cursor when it is ahead of the start: sequential writes walk only what they add.
+            long index = Math.Max(cursor.FirstCluster == first ? cursor.Index : 0, 0);
+            uint last = Seek(first, index, cursor);
+            if (IsEndOfChain(last))
+            {
+                index = 0;
+                last = first;
+                cursor.Reset();
+            }
+            for (uint next = NextCluster(last); !IsEndOfChain(next); next = NextCluster(next))
+            {
+                last = next;
+                index++;
+            }
+            for (; index + 1 < needed; index++)
+                last = AllocateCluster(last, zero: false);
 
-            byte[] buffer = new byte[clusterBytes];
+            long clusterIndex = position / clusterBytes;
+            uint cluster = Seek(first, clusterIndex, cursor);
+            int offset = (int)(position % clusterBytes);
             int done = 0;
             while (done < data.Length)
             {
-                long at = position + done;
-                uint cluster = chain[(int)(at / clusterBytes)];
-                int offset = (int)(at % clusterBytes);
-                int chunk = Math.Min(clusterBytes - offset, data.Length - done);
-                if (chunk != clusterBytes)
-                    _device.Read(ClusterSector(cluster), buffer);
-                data.Slice(done, chunk).CopyTo(buffer.AsSpan(offset));
-                _device.Write(ClusterSector(cluster), buffer);
-                done += chunk;
+                if (offset == 0 && data.Length - done >= clusterBytes)
+                {
+                    int run = 1;
+                    uint next = NextCluster(cluster);
+                    while (next == cluster + (uint)run && (run + 1) * (long)clusterBytes <= data.Length - done)
+                    {
+                        run++;
+                        next = NextCluster(next);
+                    }
+                    _device.Write(ClusterSector(cluster), data.Slice(done, run * clusterBytes));
+                    done += run * clusterBytes;
+                    clusterIndex += run;
+                    cluster = next;
+                }
+                else
+                {
+                    int chunk = Math.Min(clusterBytes - offset, data.Length - done);
+                    // Bytes of the cluster before the file's end are kept; those after it are never read.
+                    if (clusterIndex * clusterBytes < file.Size)
+                        _device.Read(ClusterSector(cluster), _clusterBuffer);
+                    data.Slice(done, chunk).CopyTo(_clusterBuffer.AsSpan(offset));
+                    _device.Write(ClusterSector(cluster), _clusterBuffer);
+                    done += chunk;
+                    offset = 0;
+                    clusterIndex++;
+                    cluster = NextCluster(cluster);
+                }
+                Remember(cursor, first, clusterIndex, cluster);
             }
             return UpdateEntry(file, first, (uint)Math.Max(file.Size, end));
         }
@@ -258,41 +305,39 @@ namespace OsNet.Kernel.FileSystems
             var bytes = new byte[_bytesPerSector];
             _device.Read(sector, bytes);
             (ushort date, ushort time) = FatNow();
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset + 20), (ushort)(firstCluster >> 16));
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset + 26), (ushort)firstCluster);
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset + 28), size);
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset + 22), time);
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset + 24), date);
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset + 18), date);          // last access date
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 20), (ushort)(firstCluster >> 16));
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 26), (ushort)firstCluster);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 28), size);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 22), time);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 24), date);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 18), date);          // last access date
             _device.Write(sector, bytes);
+            _directories.Remove(file.DirectoryCluster);
             return new Entry(file.Name, file.IsDirectory, file.IsReadOnly, firstCluster, size, UnixNow(), file.DirectoryCluster,
                 file.SlotOffset, file.SlotCount);
         }
 
         // ---- clusters ----
 
+        /// <summary>Sets a FAT entry in every copy: one read of the sector (none when cached), then one write per copy.</summary>
         private void SetFat(uint cluster, uint value)
         {
             InvalidateFsInfo();
             ulong byteOffset = (ulong)cluster * (_fat32 ? 4UL : 2UL);
+            ulong sectorInFat = byteOffset / (ulong)_bytesPerSector;
             int offset = (int)(byteOffset % (ulong)_bytesPerSector);
-            var bytes = new byte[_bytesPerSector];
-            for (int copy = 0; copy < _fats; copy++)
+            LoadFatSector(_fatStart + sectorInFat);
+            if (_fat32)
             {
-                ulong sector = _fatStart + (ulong)copy * _fatSize + byteOffset / (ulong)_bytesPerSector;
-                _device.Read(sector, bytes);
-                if (_fat32)
-                {
-                    uint reserved = BitConverter.ToUInt32(bytes, offset) & 0xF000_0000;     // the top 4 bits are not ours
-                    BitConverter.TryWriteBytes(bytes.AsSpan(offset), reserved | (value & 0x0FFF_FFFF));
-                }
-                else
-                {
-                    BitConverter.TryWriteBytes(bytes.AsSpan(offset), (ushort)value);
-                }
-                _device.Write(sector, bytes);
+                uint reserved = BinaryPrimitives.ReadUInt32LittleEndian(_fatSector.AsSpan(offset)) & 0xF000_0000;     // the top 4 bits are not ours
+                BinaryPrimitives.WriteUInt32LittleEndian(_fatSector.AsSpan(offset), reserved | (value & 0x0FFF_FFFF));
             }
-            _fatSectorCached = ulong.MaxValue;
+            else
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(_fatSector.AsSpan(offset), (ushort)value);
+            }
+            for (int copy = 0; copy < _fats; copy++)
+                _device.Write(_fatStart + (ulong)copy * _fatSize + sectorInFat, _fatSector);
         }
 
         /// <summary>Takes a free cluster, ends the chain there, and links it after <paramref name="previous"/> (0: none).</summary>
@@ -307,11 +352,12 @@ namespace OsNet.Kernel.FileSystems
                 if (previous != 0)
                     SetFat(previous, candidate);
                 _nextFreeHint = candidate + 1;
+                _directories.Remove(candidate);             // a directory that once started here is gone
                 if (zero)
                     _device.Write(ClusterSector(candidate), new byte[ClusterBytes]);
                 return candidate;
             }
-            throw new FatException(FileSystems.Errno.ENOSPC, "FAT: no free clusters");
+            throw new FatException(Storage.Errno.ENOSPC, "FAT: no free clusters");
         }
 
         private void FreeChain(uint first)
@@ -334,10 +380,10 @@ namespace OsNet.Kernel.FileSystems
             _fsInfoInvalidated = true;
             var bytes = new byte[_bytesPerSector];
             _device.Read(_fsInfoSector, bytes);
-            if (BitConverter.ToUInt32(bytes, 0) != 0x4161_5252)          // "RRaA"
+            if (BinaryPrimitives.ReadUInt32LittleEndian(bytes) != 0x4161_5252)          // "RRaA"
                 return;
-            BitConverter.TryWriteBytes(bytes.AsSpan(488), uint.MaxValue);
-            BitConverter.TryWriteBytes(bytes.AsSpan(492), uint.MaxValue);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(488), uint.MaxValue);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(492), uint.MaxValue);
             _device.Write(_fsInfoSector, bytes);
         }
 
@@ -357,6 +403,7 @@ namespace OsNet.Kernel.FileSystems
 
         private void WriteDirectoryBytes(uint directoryCluster, int offset, ReadOnlySpan<byte> bytes)
         {
+            _directories.Remove(directoryCluster);
             var sectorBytes = new byte[_bytesPerSector];
             int done = 0;
             while (done < bytes.Length)
@@ -390,13 +437,14 @@ namespace OsNet.Kernel.FileSystems
                     return offset - (count - 1) * SlotBytes;
             }
             if (!_fat32 && directoryCluster == 0)
-                throw new FatException(FileSystems.Errno.ENOSPC, "FAT: the root directory is full");
+                throw new FatException(Storage.Errno.ENOSPC, "FAT: the root directory is full");
             uint last = directoryCluster;
             for (uint next = NextCluster(last); !IsEndOfChain(next); next = NextCluster(next))
                 last = next;
             int grown = data.Length;
             for (int added = 0; added * ClusterBytes < count * SlotBytes; added++)
                 last = AllocateCluster(last, zero: true);
+            _directories.Remove(directoryCluster);
             // A free run that reached the old end continues into the new clusters.
             int trailingFree = 0;
             for (int offset = data.Length - SlotBytes; offset >= 0 && (data[offset] == EntryFree || data[offset] == 0); offset -= SlotBytes)
@@ -404,20 +452,21 @@ namespace OsNet.Kernel.FileSystems
             return grown - Math.Min(trailingFree, count - 1) * SlotBytes;
         }
 
-        private static void WriteShortEntry(byte[] slots, int offset, byte[] name11, byte attributes, byte caseFlags, uint firstCluster, uint size)
+        private void WriteShortEntry(byte[] slots, int offset, byte[] name11, byte attributes, byte caseFlags, uint firstCluster, uint size)
         {
             name11.AsSpan(0, 11).CopyTo(slots.AsSpan(offset));
             slots[offset + 11] = attributes;
             slots[offset + 12] = caseFlags;
             (ushort date, ushort time) = FatNow();
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 14), time);          // creation
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 16), date);
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 18), date);          // last access
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 20), (ushort)(firstCluster >> 16));
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 22), time);          // modification
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 24), date);
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 26), (ushort)firstCluster);
-            BitConverter.TryWriteBytes(slots.AsSpan(offset + 28), size);
+            Span<byte> slot = slots.AsSpan(offset);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(14), time);          // creation
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(16), date);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(18), date);          // last access
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(20), (ushort)(firstCluster >> 16));
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(22), time);          // modification
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(24), date);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(26), (ushort)firstCluster);
+            BinaryPrimitives.WriteUInt32LittleEndian(slot.Slice(28), size);
         }
 
         /// <summary>One long-name slot: 13 UTF-16 units of the name, then a NUL and 0xFFFF padding.</summary>
@@ -432,7 +481,7 @@ namespace OsNet.Kernel.FileSystems
             {
                 int index = start + i;
                 ushort unit = index < name.Length ? name[index] : index == name.Length ? (ushort)0 : (ushort)0xFFFF;
-                BitConverter.TryWriteBytes(slots.AsSpan(offset + fields[i]), unit);
+                BinaryPrimitives.WriteUInt16LittleEndian(slots.AsSpan(offset + fields[i]), unit);
             }
         }
 
@@ -449,13 +498,13 @@ namespace OsNet.Kernel.FileSystems
         private static void ValidateName(string name)
         {
             if (name.Length == 0 || name == "." || name == "..")
-                throw new FatException(FileSystems.Errno.EINVAL, "FAT: invalid name");
+                throw new FatException(Storage.Errno.EINVAL, "FAT: invalid name");
             if (name.Length > MaxNameLength)
-                throw new FatException(FileSystems.Errno.ENAMETOOLONG, "FAT: name too long");
+                throw new FatException(Storage.Errno.ENAMETOOLONG, "FAT: name too long");
             foreach (char c in name)
             {
                 if (c < 0x20 || "\"*/:<>?\\|".IndexOf(c) >= 0)
-                    throw new FatException(FileSystems.Errno.EINVAL, "FAT: invalid character in name");
+                    throw new FatException(Storage.Errno.EINVAL, "FAT: invalid character in name");
             }
         }
 
@@ -473,7 +522,7 @@ namespace OsNet.Kernel.FileSystems
             {
                 needsLongName = false;
                 caseFlags = (byte)((stemLower ? 0x08 : 0) | (extensionLower ? 0x10 : 0));
-                return Pad83(stem.ToUpperInvariantAscii(), extension.ToUpperInvariantAscii());
+                return Pad83(UpperAscii(stem), UpperAscii(extension));
             }
 
             needsLongName = true;
@@ -488,7 +537,7 @@ namespace OsNet.Kernel.FileSystems
                 if (!taken.Contains(Encoding.ASCII.GetString(candidate)))
                     return candidate;
             }
-            throw new FatException(FileSystems.Errno.EEXIST, "FAT: no free short name");
+            throw new FatException(Storage.Errno.EEXIST, "FAT: no free short name");
         }
 
         private static bool Fits83(string part, int max, out bool lower)
@@ -526,11 +575,18 @@ namespace OsNet.Kernel.FileSystems
             return basis.Length == 0 ? "_" : basis.ToString();
         }
 
+        private static string UpperAscii(string text)
+        {
+            var upper = new char[text.Length];
+            for (int i = 0; i < text.Length; i++)
+                upper[i] = text[i] >= 'a' && text[i] <= 'z' ? (char)(text[i] - 32) : text[i];
+            return new string(upper);
+        }
+
         private static byte[] Pad83(string stem, string extension)
         {
             var name = new byte[11];
-            for (int i = 0; i < 11; i++)
-                name[i] = (byte)' ';
+            name.AsSpan().Fill((byte)' ');
             for (int i = 0; i < stem.Length && i < 8; i++)
                 name[i] = (byte)stem[i];
             for (int i = 0; i < extension.Length && i < 3; i++)
@@ -550,55 +606,19 @@ namespace OsNet.Kernel.FileSystems
             return names;
         }
 
-        private byte[] PadToCluster(byte[] bytes)
-        {
-            var padded = new byte[ClusterBytes];
-            bytes.CopyTo(padded, 0);
-            return padded;
-        }
-
         // ---- time ----
 
-        private static long UnixNow() => (Time.RealTimeClock.UtcNowTicks - Time.RealTimeClock.UnixEpochTicks) / 10_000_000;
+        private long UnixNow() => _clock.GetUtcNow().ToUnixTimeSeconds();
 
         /// <summary>The current UTC time in FAT's date and time fields (FAT has no time zone; os.net keeps UTC).</summary>
-        private static (ushort Date, ushort Time) FatNow()
+        private (ushort Date, ushort Time) FatNow()
         {
-            long seconds = UnixNow();
-            long days = seconds / 86400;
-            int secondOfDay = (int)(seconds % 86400);
-            CivilFromDays(days, out int year, out int month, out int day);
-            if (year < 1980)
+            DateTimeOffset now = _clock.GetUtcNow();
+            if (now.Year < 1980)
                 return (0x21, 0);       // 1980-01-01, FAT's earliest date
-            ushort date = (ushort)(((year - 1980) << 9) | (month << 5) | day);
-            ushort time = (ushort)(((secondOfDay / 3600) << 11) | ((secondOfDay / 60 % 60) << 5) | (secondOfDay % 60 / 2));
+            ushort date = (ushort)(((now.Year - 1980) << 9) | (now.Month << 5) | now.Day);
+            ushort time = (ushort)((now.Hour << 11) | (now.Minute << 5) | (now.Second / 2));
             return (date, time);
-        }
-
-        /// <summary>The proleptic Gregorian date of a day count since 1970-01-01 (H. Hinnant's civil_from_days).</summary>
-        private static void CivilFromDays(long days, out int year, out int month, out int day)
-        {
-            days += 719468;
-            long era = (days >= 0 ? days : days - 146096) / 146097;
-            int dayOfEra = (int)(days - era * 146097);
-            int yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
-            int dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
-            int monthIndex = (5 * dayOfYear + 2) / 153;
-            day = dayOfYear - (153 * monthIndex + 2) / 5 + 1;
-            month = monthIndex < 10 ? monthIndex + 3 : monthIndex - 9;
-            year = (int)(yearOfEra + era * 400) + (month <= 2 ? 1 : 0);
-        }
-    }
-
-    internal static class AsciiCase
-    {
-        /// <summary>ASCII upper case without CoreLib's globalization (see <see cref="FatVolume.NamesEqual"/>).</summary>
-        public static string ToUpperInvariantAscii(this string text)
-        {
-            var upper = new char[text.Length];
-            for (int i = 0; i < text.Length; i++)
-                upper[i] = text[i] >= 'a' && text[i] <= 'z' ? (char)(text[i] - 32) : text[i];
-            return new string(upper);
         }
     }
 }

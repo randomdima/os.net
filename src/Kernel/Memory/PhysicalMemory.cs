@@ -73,12 +73,21 @@ namespace OsNet.Kernel.Memory
         /// <summary>Physically contiguous, zeroed frames (DMA buffers, page-table pools).</summary>
         public static ulong AllocateContiguous(ulong frameCount, ulong alignmentBytes)
         {
+            ulong physical = TryAllocateContiguous(frameCount, alignmentBytes);
+            if (physical == 0)
+                Panic.Halt("out of contiguous physical memory");
+            return physical;
+        }
+
+        /// <summary>As <see cref="AllocateContiguous"/>, but 0 when no such run is free.</summary>
+        public static ulong TryAllocateContiguous(ulong frameCount, ulong alignmentBytes)
+        {
             ulong alignmentFrames = alignmentBytes < FrameSize ? 1 : alignmentBytes / FrameSize;
             InterruptGuard guard = InterruptGuard.Enter();
             bool allocated = s_frames.TryAllocateContiguous(frameCount, alignmentFrames, out ulong first);
             guard.Exit();
             if (!allocated)
-                Panic.Halt("out of contiguous physical memory");
+                return 0;
             ulong physical = first * FrameSize;
             Zero(ToVirtual(physical), frameCount * FrameSize);
             return physical;

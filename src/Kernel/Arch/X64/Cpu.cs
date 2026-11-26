@@ -20,6 +20,15 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeImport("osnet_out32"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern void Out32(ushort port, uint value);
 
+        [RuntimeImport("osnet_in16"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern ushort In16(ushort port);
+
+        [RuntimeImport("osnet_in32"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern uint In32(ushort port);
+
+        [RuntimeImport("osnet_out16"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern void Out16(ushort port, ushort value);
+
         [RuntimeImport("osnet_mmio_read32"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern uint MmioRead32(ulong address);
 

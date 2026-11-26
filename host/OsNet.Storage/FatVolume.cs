@@ -1,16 +1,18 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
-using OsNet.Kernel.Drivers.Storage;
+using System.Threading;
+using OsNet.Devices;
 
-namespace OsNet.Kernel.FileSystems
+namespace OsNet.Storage
 {
     /// <summary>
     /// A FAT16 or FAT32 volume on a block device (Microsoft's FAT specification, "FAT: General Overview of On-Disk
     /// Format"): BPB, cluster chains, and directories with long file names. Reading here; writing in
     /// FatVolume.Write.cs. One lock serialises all operations on the volume.
     /// </summary>
-    internal sealed partial class FatVolume
+    public sealed partial class FatVolume
     {
         private const byte AttributeReadOnly = 0x01;
         private const byte AttributeVolumeId = 0x08;
@@ -19,6 +21,7 @@ namespace OsNet.Kernel.FileSystems
         private const byte EntryFree = 0xE5;
 
         private readonly IBlockDevice _device;
+        private readonly TimeProvider _clock;
         private readonly bool _fat32;
         private readonly int _bytesPerSector;
         private readonly int _sectorsPerCluster;
@@ -33,22 +36,26 @@ namespace OsNet.Kernel.FileSystems
         private readonly ulong _fsInfoSector;       // FAT32: the FSInfo sector, 0 if none
         private readonly byte[] _fatSector;
         private ulong _fatSectorCached = ulong.MaxValue;
-        private readonly System.Threading.Lock _lock = new System.Threading.Lock();
+        private readonly byte[] _clusterBuffer;
+        /// <summary>Parsed directories by first cluster; dropped whenever the directory's bytes change.</summary>
+        private readonly Dictionary<uint, List<Entry>> _directories = new Dictionary<uint, List<Entry>>();
+        private readonly Lock _lock = new Lock();
 
-        private FatVolume(IBlockDevice device, byte[] boot)
+        private FatVolume(IBlockDevice device, byte[] boot, TimeProvider clock)
         {
             _device = device;
-            _bytesPerSector = BitConverter.ToUInt16(boot, 11);
+            _clock = clock;
+            _bytesPerSector = BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(11));
             _sectorsPerCluster = boot[13];
-            int reserved = BitConverter.ToUInt16(boot, 14);
+            int reserved = BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(14));
             int fats = boot[16];
-            int rootEntries = BitConverter.ToUInt16(boot, 17);
-            uint totalSectors = BitConverter.ToUInt16(boot, 19);
+            int rootEntries = BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(17));
+            uint totalSectors = BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(19));
             if (totalSectors == 0)
-                totalSectors = BitConverter.ToUInt32(boot, 32);
-            uint fatSize = BitConverter.ToUInt16(boot, 22);
+                totalSectors = BinaryPrimitives.ReadUInt32LittleEndian(boot.AsSpan(32));
+            uint fatSize = BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(22));
             if (fatSize == 0)
-                fatSize = BitConverter.ToUInt32(boot, 36);
+                fatSize = BinaryPrimitives.ReadUInt32LittleEndian(boot.AsSpan(36));
             if (_bytesPerSector != device.SectorSize || _sectorsPerCluster == 0 || fats == 0)
                 throw new System.IO.InvalidDataException("FAT: unsupported BPB");
 
@@ -60,22 +67,24 @@ namespace OsNet.Kernel.FileSystems
             if (_clusterCount < 4085)
                 throw new System.IO.InvalidDataException("FAT: FAT12 volumes are not supported");
             _fat32 = _clusterCount >= 65525;
-            _rootCluster = _fat32 ? BitConverter.ToUInt32(boot, 44) : 0;
+            _rootCluster = _fat32 ? BinaryPrimitives.ReadUInt32LittleEndian(boot.AsSpan(44)) : 0;
             _fats = fats;
             _fatSize = fatSize;
-            ushort fsInfo = _fat32 ? BitConverter.ToUInt16(boot, 48) : (ushort)0;
+            ushort fsInfo = _fat32 ? BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(48)) : (ushort)0;
             _fsInfoSector = fsInfo is 0 or 0xFFFF ? 0UL : fsInfo;
             _fatSector = new byte[_bytesPerSector];
+            _clusterBuffer = new byte[ClusterBytes];
         }
 
         /// <summary>The FAT volume on <paramref name="device"/> (an unpartitioned disk), or null if it has none.</summary>
-        public static FatVolume Mount(IBlockDevice device)
+        /// <param name="clock">Timestamps for changes; the system clock by default.</param>
+        public static FatVolume Mount(IBlockDevice device, TimeProvider clock = null)
         {
             var boot = new byte[device.SectorSize];
             device.Read(0, boot);
             if (boot[510] != 0x55 || boot[511] != 0xAA || (boot[0] != 0xEB && boot[0] != 0xE9))
                 return null;
-            return new FatVolume(device, boot);
+            return new FatVolume(device, boot, clock ?? TimeProvider.System);
         }
 
         public bool IsFat32 => _fat32;
@@ -103,7 +112,6 @@ namespace OsNet.Kernel.FileSystems
             public bool IsReadOnly { get; }
             public uint FirstCluster { get; }
             public uint Size { get; }
-            /// <remarks>Unix time, not DateTime: a DateTime in kernel data roots CoreLib's time-zone code (tz files).</remarks>
             public long ModifiedUnixSeconds { get; }
             /// <summary>First cluster of the containing directory (0: FAT16's fixed root).</summary>
             public uint DirectoryCluster { get; }
@@ -114,6 +122,19 @@ namespace OsNet.Kernel.FileSystems
 
             public bool IsRoot => SlotCount == 0;
             public int ShortSlotOffset => SlotOffset + (SlotCount - 1) * 32;
+        }
+
+        /// <summary>
+        /// Where a reader or writer last was in a file's cluster chain, so the next sequential access continues from there
+        /// instead of walking the chain from its start. Valid for one chain: reset it when the chain is cut short.
+        /// </summary>
+        public sealed class ChainCursor
+        {
+            internal uint FirstCluster;
+            internal long Index = -1;
+            internal uint Cluster;
+
+            public void Reset() => Index = -1;
         }
 
         /// <summary>The root directory, as an entry.</summary>
@@ -129,7 +150,7 @@ namespace OsNet.Kernel.FileSystems
                 {
                     if (!current.IsDirectory)
                         return null;
-                    Entry? next = FindChild(current, part);
+                    Entry? next = FindChildLocked(current, part);
                     if (next == null)
                         return null;
                     current = next.Value;
@@ -138,7 +159,14 @@ namespace OsNet.Kernel.FileSystems
             }
         }
 
-        private Entry? FindChild(Entry directory, string name)
+        /// <summary>The entry named <paramref name="name"/> (case-insensitive) in <paramref name="directory"/>, or null.</summary>
+        public Entry? FindChild(Entry directory, string name)
+        {
+            lock (_lock)
+                return FindChildLocked(directory, name);
+        }
+
+        private Entry? FindChildLocked(Entry directory, string name)
         {
             foreach (Entry child in ListLocked(directory))
             {
@@ -152,16 +180,20 @@ namespace OsNet.Kernel.FileSystems
         public List<Entry> List(Entry directory)
         {
             lock (_lock)
-                return ListLocked(directory);
+                return new List<Entry>(ListLocked(directory));
         }
 
+        /// <remarks>The list is shared with the cache: callers must not change it.</remarks>
         private List<Entry> ListLocked(Entry directory)
         {
+            if (_directories.TryGetValue(directory.FirstCluster, out List<Entry> cached))
+                return cached;
             var entries = new List<Entry>();
             var longName = new char[260];
             int longNameLength = 0;
             int slotStart = -1;
             byte[] data = ReadDirectory(directory.FirstCluster);
+            ReadOnlySpan<byte> fields = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
             for (int offset = 0; offset + 32 <= data.Length; offset += 32)
             {
                 byte first = data[offset];
@@ -184,10 +216,9 @@ namespace OsNet.Kernel.FileSystems
                         slotStart = offset;
                     }
                     int position = (sequence - 1) * 13;
-                    ReadOnlySpan<byte> fields = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
                     for (int i = 0; i < 13 && position + i < longName.Length; i++)
                     {
-                        char c = (char)BitConverter.ToUInt16(data, offset + fields[i]);
+                        char c = (char)BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset + fields[i]));
                         if (c == 0 && position + i < longNameLength)
                             longNameLength = position + i;
                         longName[position + i] = c;
@@ -207,43 +238,89 @@ namespace OsNet.Kernel.FileSystems
                 slotStart = -1;
                 if (name == "." || name == "..")
                     continue;
-                uint cluster = (uint)BitConverter.ToUInt16(data, offset + 26) | (uint)BitConverter.ToUInt16(data, offset + 20) << 16;
+                uint cluster = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset + 26))
+                    | (uint)BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset + 20)) << 16;
                 entries.Add(new Entry(name, (attributes & AttributeDirectory) != 0, (attributes & AttributeReadOnly) != 0,
-                    cluster, BitConverter.ToUInt32(data, offset + 28), Timestamp(data, offset + 24, offset + 22),
+                    cluster, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 28)), Timestamp(data, offset + 24, offset + 22),
                     directory.FirstCluster, firstSlot, (offset - firstSlot) / 32 + 1));
             }
+            _directories[directory.FirstCluster] = entries;
             return entries;
         }
 
         /// <summary>Reads up to <c>destination.Length</c> bytes of a file from <paramref name="position"/>; returns the count read.</summary>
-        public int Read(Entry file, long position, Span<byte> destination)
+        /// <param name="cursor">The reader's place in the chain, kept across calls; null to walk from the start.</param>
+        public int Read(Entry file, long position, Span<byte> destination, ChainCursor cursor = null)
         {
             lock (_lock)
-                return ReadLocked(file, position, destination);
+                return ReadLocked(file, position, destination, cursor ?? new ChainCursor());
         }
 
-        private int ReadLocked(Entry file, long position, Span<byte> destination)
+        /// <remarks>Whole clusters go straight into <paramref name="destination"/>, one device request per run of adjacent clusters.</remarks>
+        private int ReadLocked(Entry file, long position, Span<byte> destination, ChainCursor cursor)
         {
             if (position >= file.Size)
                 return 0;
             int total = (int)Math.Min(destination.Length, file.Size - position);
             int clusterBytes = ClusterBytes;
-            uint cluster = file.FirstCluster;
-            for (long skip = position / clusterBytes; skip > 0 && !IsEndOfChain(cluster); skip--)
-                cluster = NextCluster(cluster);
+            long index = position / clusterBytes;
+            uint cluster = Seek(file.FirstCluster, index, cursor);
             int offsetInCluster = (int)(position % clusterBytes);
-            byte[] buffer = new byte[clusterBytes];
             int done = 0;
             while (done < total && !IsEndOfChain(cluster))
             {
-                _device.Read(ClusterSector(cluster), buffer);
-                int chunk = Math.Min(clusterBytes - offsetInCluster, total - done);
-                buffer.AsSpan(offsetInCluster, chunk).CopyTo(destination.Slice(done));
-                done += chunk;
-                offsetInCluster = 0;
-                cluster = NextCluster(cluster);
+                if (offsetInCluster == 0 && total - done >= clusterBytes)
+                {
+                    int run = 1;
+                    uint next = NextCluster(cluster);
+                    while (next == cluster + (uint)run && (run + 1) * (long)clusterBytes <= total - done)
+                    {
+                        run++;
+                        next = NextCluster(next);
+                    }
+                    _device.Read(ClusterSector(cluster), destination.Slice(done, run * clusterBytes));
+                    done += run * clusterBytes;
+                    index += run;
+                    cluster = next;
+                }
+                else
+                {
+                    _device.Read(ClusterSector(cluster), _clusterBuffer);
+                    int chunk = Math.Min(clusterBytes - offsetInCluster, total - done);
+                    _clusterBuffer.AsSpan(offsetInCluster, chunk).CopyTo(destination.Slice(done));
+                    done += chunk;
+                    offsetInCluster = 0;
+                    index++;
+                    cluster = NextCluster(cluster);
+                }
+                Remember(cursor, file.FirstCluster, index, cluster);
             }
             return done;
+        }
+
+        /// <summary>The cluster at <paramref name="index"/> in the chain from <paramref name="firstCluster"/>, starting from the cursor when it is not past it.</summary>
+        private uint Seek(uint firstCluster, long index, ChainCursor cursor)
+        {
+            long at = 0;
+            uint cluster = firstCluster;
+            if (cursor.Index >= 0 && cursor.FirstCluster == firstCluster && cursor.Index <= index)
+            {
+                at = cursor.Index;
+                cluster = cursor.Cluster;
+            }
+            for (; at < index && !IsEndOfChain(cluster); at++)
+                cluster = NextCluster(cluster);
+            Remember(cursor, firstCluster, at, cluster);
+            return cluster;
+        }
+
+        private void Remember(ChainCursor cursor, uint firstCluster, long index, uint cluster)
+        {
+            if (IsEndOfChain(cluster))
+                return;
+            cursor.FirstCluster = firstCluster;
+            cursor.Index = index;
+            cursor.Cluster = cluster;
         }
 
         /// <summary>A directory's contents: FAT16's fixed root when <paramref name="firstCluster"/> is 0, else its cluster chain.</summary>
@@ -255,14 +332,14 @@ namespace OsNet.Kernel.FileSystems
                 _device.Read(_rootStart, root);
                 return root;
             }
-            var chain = new List<byte>();
-            byte[] buffer = new byte[ClusterBytes];
+            int clusters = 0;
             for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster))
-            {
-                _device.Read(ClusterSector(cluster), buffer);
-                chain.AddRange(buffer);
-            }
-            return chain.ToArray();
+                clusters++;
+            var data = new byte[clusters * ClusterBytes];
+            int offset = 0;
+            for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster), offset += ClusterBytes)
+                _device.Read(ClusterSector(cluster), data.AsSpan(offset, ClusterBytes));
+            return data;
         }
 
         private ulong ClusterSector(uint cluster) => _dataStart + (ulong)(cluster - 2) * (ulong)_sectorsPerCluster;
@@ -274,18 +351,22 @@ namespace OsNet.Kernel.FileSystems
             ulong byteOffset = (ulong)cluster * (_fat32 ? 4UL : 2UL);
             ulong sector = _fatStart + byteOffset / (ulong)_bytesPerSector;
             int offset = (int)(byteOffset % (ulong)_bytesPerSector);
-            if (sector != _fatSectorCached)
-            {
-                _device.Read(sector, _fatSector);
-                _fatSectorCached = sector;
-            }
-            return _fat32 ? BitConverter.ToUInt32(_fatSector, offset) & 0x0FFF_FFFF : BitConverter.ToUInt16(_fatSector, offset);
+            LoadFatSector(sector);
+            return _fat32 ? BinaryPrimitives.ReadUInt32LittleEndian(_fatSector.AsSpan(offset)) & 0x0FFF_FFFF
+                : BinaryPrimitives.ReadUInt16LittleEndian(_fatSector.AsSpan(offset));
         }
 
-        /// <summary>
-        /// Case-insensitive for ASCII letters, exact otherwise. (CoreLib's OrdinalIgnoreCase would initialise
-        /// globalization, which the kernel world does not carry.)
-        /// </summary>
+        /// <summary>Makes <see cref="_fatSector"/> hold sector <paramref name="sector"/> of the first FAT.</summary>
+        private void LoadFatSector(ulong sector)
+        {
+            if (sector == _fatSectorCached)
+                return;
+            _fatSectorCached = ulong.MaxValue;
+            _device.Read(sector, _fatSector);
+            _fatSectorCached = sector;
+        }
+
+        /// <summary>Case-insensitive for ASCII letters, exact otherwise, as names compare on the disk.</summary>
         public static bool NamesEqual(string a, string b)
         {
             if (a.Length != b.Length)
@@ -323,23 +404,13 @@ namespace OsNet.Kernel.FileSystems
         /// <summary>FAT date and time (local time, 2-second resolution), taken as UTC, in Unix seconds; 0 if invalid.</summary>
         private static long Timestamp(byte[] data, int dateOffset, int timeOffset)
         {
-            ushort date = BitConverter.ToUInt16(data, dateOffset);
-            ushort time = BitConverter.ToUInt16(data, timeOffset);
+            ushort date = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(dateOffset));
+            ushort time = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(timeOffset));
             int year = 1980 + (date >> 9), month = (date >> 5) & 0xF, day = date & 0x1F;
             if (month < 1 || month > 12 || day < 1 || day > 31)
                 return 0;
-            return DaysFromCivil(year, month, day) * 86400L + (time >> 11) * 3600L + ((time >> 5) & 0x3F) * 60L + (time & 0x1F) * 2L;
-        }
-
-        /// <summary>Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's days_from_civil).</summary>
-        private static long DaysFromCivil(int year, int month, int day)
-        {
-            year -= month <= 2 ? 1 : 0;
-            int era = (year >= 0 ? year : year - 399) / 400;
-            int yearOfEra = year - era * 400;
-            int dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-            int dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
-            return era * 146097L + dayOfEra - 719468;
+            return new DateTimeOffset(year, month, Math.Min(day, DateTime.DaysInMonth(year, month)), 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds()
+                + (time >> 11) * 3600L + ((time >> 5) & 0x3F) * 60L + (time & 0x1F) * 2L;
         }
     }
 }

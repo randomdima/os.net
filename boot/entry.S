@@ -311,6 +311,26 @@ osnet_out32:
     out dx, eax
     ret
 
+    .global osnet_in16
+osnet_in16:
+    mov edx, edi
+    in ax, dx
+    movzx eax, ax
+    ret
+
+    .global osnet_in32
+osnet_in32:
+    mov edx, edi
+    in eax, dx
+    ret
+
+    .global osnet_out16
+osnet_out16:
+    mov edx, edi
+    mov eax, esi
+    out dx, ax
+    ret
+
 /* ---- MMIO: one access of exactly the given width, never merged or reordered by the compiler ---- */
 
     .global osnet_mmio_read32

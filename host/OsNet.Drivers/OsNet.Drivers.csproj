@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Drivers in the host world (OS-Plan.md §3.4, §3.5): hardware capabilities from the nucleus, the PCI enumerator with
+       driver matching, virtio, virtio-blk and the framebuffer screen. A system assembly: it binds OsNetCap_*. -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Drivers</AssemblyName>
+    <RootNamespace>OsNet.Drivers</RootNamespace>
+    <OutputType>Library</OutputType>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

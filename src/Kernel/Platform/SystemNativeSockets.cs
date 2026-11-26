@@ -2,18 +2,19 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime;
-using OsNet.Kernel.FileSystems;
 using OsNet.Kernel.Net;
 
 namespace OsNet.Kernel.Platform
 {
     /// <summary>
     /// The socket part of the BCL's OS ABI (<c>SystemNative_*</c> in System.Native's pal_networking.c), over
-    /// <see cref="NetworkStack"/> and <see cref="Tcp"/>: IPv4 UDP and TCP sockets (TCP clients and listeners). Socket calls return a PAL error code (0: success)
+    /// <see cref="NetworkStack"/> and <see cref="Tcp"/>: IPv4 UDP and TCP sockets (TCP clients and listeners). Sockets are
+    /// created, read, written and closed through the host's descriptor table (<c>OsNetNet_*</c>); the calls only sockets
+    /// have bind here directly. Socket calls return a PAL error code (0: success)
     /// rather than -1 and errno. Socket addresses use Linux's <c>sockaddr_in</c> layout, which only these functions
     /// read and write (CoreLib's SocketAddressPal goes through them).
     /// </summary>
-    internal static unsafe partial class SystemNativeFiles
+    internal static unsafe partial class SystemNativeSockets
     {
         // System.Net.Sockets values, which the PAL passes through.
         private const int AddressFamilyInterNetwork = 2;
@@ -25,17 +26,6 @@ namespace OsNet.Kernel.Platform
         private const int ConnectTimeoutMilliseconds = 75_000;
         private const int SocketFlagsPeek = 0x2;
 
-        // PAL error codes (Interop.Error).
-        private const int EAFNOSUPPORT = 0x10005;
-        private const int EAGAIN = 0x10006;
-        private const int EADDRINUSE = 0x10003;
-        private const int EHOSTUNREACH = 0x10017;
-        private const int ENOTCONN = 0x10038;
-        private const int EINPROGRESS = 0x1001A;
-        private const int EISCONN = 0x1001E;
-        private const int EPIPE = 0x10043;
-        private const int EOPNOTSUPP = 0x1003D;
-        private const int EPROTONOSUPPORT = 0x10045;
 
         // Linux sockaddr_in: family (AF_INET = 2), port (big-endian), address, 8 bytes of zero.
         private const int SockaddrInBytes = 16;
@@ -74,7 +64,7 @@ namespace OsNet.Kernel.Platform
             public nuint Count;
         }
 
-        private static readonly Dictionary<long, Socket> s_sockets = new Dictionary<long, Socket>();
+        private static readonly Dictionary<nint, Socket> s_sockets = new Dictionary<nint, Socket>();
 
         private static Socket SocketOf(nint fd)
         {
@@ -118,23 +108,41 @@ namespace OsNet.Kernel.Platform
             }
         }
 
-        [RuntimeExport("SystemNative_Socket")]
-        private static int CreateSocket(int addressFamily, int socketType, int protocolType, nint* fd)
+        /// <summary>OsNetNet_Socket: SystemNative_Socket under descriptor number <paramref name="fd"/>, which the host's table chose.</summary>
+        public static int Open(nint fd, int addressFamily, int socketType, int protocolType)
         {
             if (addressFamily != AddressFamilyInterNetwork)
-                return EAFNOSUPPORT;
+                return Errno.EAFNOSUPPORT;
             bool stream = socketType == SocketTypeStream && protocolType is ProtocolTcp or 0;
             bool datagram = socketType == SocketTypeDgram && protocolType is ProtocolUdp or 0;
             if (!stream && !datagram)
-                return EPROTONOSUPPORT;
+                return Errno.EPROTONOSUPPORT;
             lock (s_lock)
             {
-                long descriptor = s_nextDescriptor++;
-                s_sockets.Add(descriptor, new Socket { Stream = stream });
-                *fd = (nint)descriptor;
+                if (!s_sockets.TryAdd(fd, new Socket { Stream = stream }))
+                    return Errno.EBADF;
             }
             return 0;
         }
+
+        /// <summary>OsNetNet_Read: read(2) on a socket; -1 with errno on failure.</summary>
+        public static int Read(nint fd, byte* buffer, int count)
+        {
+            int received;
+            int error = Receive(fd, buffer, count, 0, &received);
+            return error == 0 ? received : Fail(error);
+        }
+
+        /// <summary>OsNetNet_Write: write(2) on a socket; -1 with errno on failure.</summary>
+        public static int Write(nint fd, byte* buffer, int count)
+        {
+            int sent;
+            int error = Send(fd, buffer, count, 0, &sent);
+            return error == 0 ? sent : Fail(error);
+        }
+
+        /// <summary>OsNetNet_Close: 0, or -1 with EBADF.</summary>
+        public static int Close(nint fd) => CloseSocket(fd) ? 0 : Fail(Errno.EBADF);
 
         [RuntimeExport("SystemNative_GetSocketType")]
         private static int GetSocketType(nint fd, int* addressFamily, int* socketType, int* protocolType, int* isListening)
@@ -155,7 +163,7 @@ namespace OsNet.Kernel.Platform
             if (socket.Endpoint != null)
                 return port == 0 || port == socket.Endpoint.Port ? 0 : Errno.EINVAL;
             socket.Endpoint = NetworkStack.BindUdp(port);
-            return socket.Endpoint == null ? EADDRINUSE : 0;
+            return socket.Endpoint == null ? Errno.EADDRINUSE : 0;
         }
 
         [RuntimeExport("SystemNative_Bind")]
@@ -185,13 +193,13 @@ namespace OsNet.Kernel.Platform
             if (!socket.Stream)
                 return EnsureBound(socket, 0);
             if (socket.Connection != null)
-                return socket.Connection.State == Tcp.TcpState.SynSent ? Errno.EALREADY : EISCONN;
+                return socket.Connection.State == Tcp.TcpState.SynSent ? Errno.EALREADY : Errno.EISCONN;
             if (!NetworkStack.IsAvailable || NetworkStack.Address == 0)
-                return EHOSTUNREACH;
+                return Errno.EHOSTUNREACH;
             Tcp.Connection connection = Tcp.Connect(socket.PeerAddress, socket.PeerPort);
             socket.Connection = connection;
             if (socket.NonBlocking)
-                return EINPROGRESS;                 // completion shows as write readiness, then GetSocketErrorOption
+                return Errno.EINPROGRESS;                 // completion shows as write readiness, then GetSocketErrorOption
             if (!WaitUntil(() => connection.State != Tcp.TcpState.SynSent, ConnectTimeoutMilliseconds))
                 return Tcp.ETIMEDOUT;
             return connection.Error;
@@ -211,13 +219,13 @@ namespace OsNet.Kernel.Platform
                 && !ReadSockaddr(header->SocketAddress, header->SocketAddressLen, out address, out port))
                 return Errno.EINVAL;
             if (port == 0)
-                return ENOTCONN;
+                return Errno.ENOTCONN;
             int error = EnsureBound(socket, 0);
             if (error != 0)
                 return error;
             byte[] payload = Gather(header);
             if (!NetworkStack.SendUdpTo(address, socket.Endpoint.Port, port, payload))
-                return EHOSTUNREACH;
+                return Errno.EHOSTUNREACH;
             *sent = payload.Length;
             return 0;
         }
@@ -247,17 +255,17 @@ namespace OsNet.Kernel.Platform
             if (socket == null)
                 return Errno.EBADF;
             if ((flags & ~(MessagePeek | MessageDontWait)) != 0)
-                return EOPNOTSUPP;
+                return Errno.ENOTSUP;
             if (socket.Stream)
                 return ReceiveStream(socket, header, (flags & MessagePeek) != 0, (flags & MessageDontWait) != 0, received);
             if ((flags & MessagePeek) != 0)
-                return EOPNOTSUPP;                                  // datagram peek: not supported yet
+                return Errno.ENOTSUP;                                  // datagram peek: not supported yet
             int error = EnsureBound(socket, 0);
             if (error != 0)
                 return error;
             int timeout = socket.NonBlocking || (flags & MessageDontWait) != 0 ? 0 : socket.ReceiveTimeoutMilliseconds;
             if (!socket.Endpoint.TryReceive(timeout, out uint address, out ushort port, out byte[] data))
-                return EAGAIN;
+                return Errno.EAGAIN;
             int copied = Scatter(header, data);
             if (header->SocketAddress != null && header->SocketAddressLen >= SockaddrInBytes)
             {
@@ -287,13 +295,13 @@ namespace OsNet.Kernel.Platform
         {
             Tcp.Connection connection = socket.Connection;
             if (connection == null)
-                return ENOTCONN;
+                return Errno.ENOTCONN;
             int done = 0;
             while (true)
             {
                 int accepted = Tcp.Send(connection, data.AsSpan(done));
                 if (accepted < 0)
-                    return connection.Error != 0 ? connection.Error : EPIPE;
+                    return connection.Error != 0 ? connection.Error : Errno.EPIPE;
                 done += accepted;
                 if (done == data.Length || socket.NonBlocking)
                     break;
@@ -302,18 +310,18 @@ namespace OsNet.Kernel.Platform
                 NetworkStack.WaitForActivity(seen, 10);
             }
             if (done == 0 && data.Length != 0)
-                return EAGAIN;
+                return Errno.EAGAIN;
             *sent = done;
             return 0;
         }
 
-        /// <summary>Received bytes; 0 at end of stream; EAGAIN when none and non-blocking or timed out.</summary>
+        /// <summary>Received bytes; 0 at end of stream; Errno.EAGAIN when none and non-blocking or timed out.</summary>
         /// <param name="peek">MSG_PEEK: copy without taking. The BCL turns every zero-byte read into a one-byte peek.</param>
         private static int ReceiveStream(Socket socket, MessageHeader* header, bool peek, bool dontWait, long* received)
         {
             Tcp.Connection connection = socket.Connection;
             if (connection == null)
-                return ENOTCONN;
+                return Errno.ENOTCONN;
             int timeout = socket.NonBlocking || dontWait ? 0 : socket.ReceiveTimeoutMilliseconds;
             WaitUntil(() => connection.IsReadable, timeout);
             long requested = 0;
@@ -324,7 +332,7 @@ namespace OsNet.Kernel.Platform
                 // A zero-byte read waits for data without taking any (SocketsHttpHandler, SslStream): as on Linux it
                 // succeeds once the socket is readable, and the edge already reported must not be waited for again.
                 if (!connection.IsReadable)
-                    return EAGAIN;
+                    return Errno.EAGAIN;
                 if (connection.Received.Count == 0 && !connection.FinReceived && connection.Error != 0)
                     return connection.Error;
                 header->Flags = 0;
@@ -346,7 +354,7 @@ namespace OsNet.Kernel.Platform
             {
                 if (connection.Error != 0)
                     return connection.Error;
-                return EAGAIN;
+                return Errno.EAGAIN;
             }
             header->Flags = 0;
             header->SocketAddressLen = 0;
@@ -384,17 +392,17 @@ namespace OsNet.Kernel.Platform
             if (socket == null)
                 return Errno.EBADF;
             if (!socket.Stream)
-                return EOPNOTSUPP;
+                return Errno.ENOTSUP;
             if (socket.Connection != null)
-                return EISCONN;
+                return Errno.EISCONN;
             if (socket.Listener != null)
                 return 0;
             socket.Listener = Tcp.Listen(socket.BoundPort, backlog);
-            return socket.Listener == null ? EADDRINUSE : 0;
+            return socket.Listener == null ? Errno.EADDRINUSE : 0;
         }
 
-        [RuntimeExport("SystemNative_Accept")]
-        private static int Accept(nint fd, byte* address, int* addressLength, nint* acceptedFd)
+        /// <summary>OsNetNet_Accept: SystemNative_Accept, the new connection under <paramref name="acceptedFd"/>, which the host's table chose.</summary>
+        public static int Accept(nint fd, byte* address, int* addressLength, nint acceptedFd)
         {
             Socket socket = SocketOf(fd);
             if (socket == null)
@@ -405,13 +413,15 @@ namespace OsNet.Kernel.Platform
             Tcp.Connection connection = null;
             WaitUntil(() => (connection = Tcp.Accept(listener)) != null, socket.NonBlocking ? 0 : -1);
             if (connection == null)
-                return EAGAIN;
+                return Errno.EAGAIN;
             var accepted = new Socket { Stream = true, Connection = connection, PeerAddress = connection.RemoteAddress, PeerPort = connection.RemotePort };
             lock (s_lock)
             {
-                long descriptor = s_nextDescriptor++;
-                s_sockets.Add(descriptor, accepted);
-                *acceptedFd = (nint)descriptor;
+                if (!s_sockets.TryAdd(acceptedFd, accepted))
+                {
+                    Tcp.Close(connection);
+                    return Errno.EBADF;
+                }
             }
             if (address != null && addressLength != null && *addressLength >= SockaddrInBytes)
             {
@@ -530,7 +540,7 @@ namespace OsNet.Kernel.Platform
             if (socket == null)
                 return Errno.EBADF;
             if (socket.PeerPort == 0)
-                return ENOTCONN;
+                return Errno.ENOTCONN;
             if (*addressLength < SockaddrInBytes)
                 return Errno.EINVAL;
             WriteSockaddr(address, socket.PeerAddress, socket.PeerPort);
@@ -670,10 +680,10 @@ namespace OsNet.Kernel.Platform
         }
 
         [RuntimeExport("SystemNative_GetIPv6Address")]
-        private static int GetIPv6Address(byte* address, int length, byte* value, int valueLength, uint* scope) => EAFNOSUPPORT;
+        private static int GetIPv6Address(byte* address, int length, byte* value, int valueLength, uint* scope) => Errno.EAFNOSUPPORT;
 
         [RuntimeExport("SystemNative_SetIPv6Address")]
-        private static int SetIPv6Address(byte* address, int length, byte* value, int valueLength, uint scope) => EAFNOSUPPORT;
+        private static int SetIPv6Address(byte* address, int length, byte* value, int valueLength, uint scope) => Errno.EAFNOSUPPORT;
 
         /// <summary>An IPv4 sockaddr's address (host order, as NetworkStack uses it) and port.</summary>
         private static bool ReadSockaddr(byte* address, int length, out uint ipv4, out ushort port)

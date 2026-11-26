@@ -39,6 +39,9 @@ namespace OsNet.Kernel.Drivers.Pci
             return capability == 0 ? null : new MsiX(pci, capability);
         }
 
+        /// <summary>Stops table entry <paramref name="entry"/> from signalling.</summary>
+        public void Mask(int entry) => Volatile.Write(ref *(uint*)(_table + entry * EntryBytes + 12), 1);
+
         /// <summary>Points table entry <paramref name="entry"/> at <paramref name="vector"/> on the bootstrap CPU and unmasks it.</summary>
         public void Route(int entry, byte vector)
         {

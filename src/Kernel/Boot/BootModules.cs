@@ -23,6 +23,27 @@ namespace OsNet.Kernel.Boot
             return null;
         }
 
+        /// <summary>Whether the module's path contains <paramref name="directory"/> (e.g. <c>/system/</c>) right before its file name.</summary>
+        public static bool IsUnder(LimineFile* file, string directory)
+        {
+            byte* path = file->Path;
+            int length = 0, start = 0;
+            for (; path[length] != 0; length++)
+            {
+                if (path[length] == '/')
+                    start = length + 1;
+            }
+            int at = start - directory.Length;
+            if (at < 0)
+                return false;
+            for (int i = 0; i < directory.Length; i++)
+            {
+                if (path[at + i] != directory[i])
+                    return false;
+            }
+            return true;
+        }
+
         /// <summary>The file name part of a Limine path, as a string.</summary>
         public static string FileName(LimineFile* file)
         {

@@ -162,15 +162,17 @@ namespace OsNet.Kernel.Drivers.Virtio
             }
             if (_msix == null || _nextMsixEntry >= _msix.TableSize)
                 return false;
-            byte vector = Arch.X64.DeviceInterrupts.Allocate(onInterrupt);
-            if (vector == 0)
+            Arch.X64.InterruptLine line = Arch.X64.DeviceInterrupts.Allocate(onInterrupt);
+            if (line == null)
                 return false;
             ushort entry = (ushort)_nextMsixEntry++;
-            _msix.Route(entry, vector);
+            _msix.Route(entry, line.Vector);
             Write16(QueueMsixVector, entry);
             if (Read16(QueueMsixVector) == entry)
                 return true;
             Write16(QueueMsixVector, NoVector);          // the device could not allocate it
+            _msix.Mask(entry);
+            line.Close();
             return false;
         }
 

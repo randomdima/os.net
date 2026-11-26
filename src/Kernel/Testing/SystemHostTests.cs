@@ -1,0 +1,58 @@
+using System.Collections.Generic;
+using OsNet.Kernel.Execution;
+
+namespace OsNet.Kernel.Testing
+{
+    /// <summary>
+    /// The system host under test: started in the background on first need, without its shell, so tests that need the
+    /// host's services (the disk) can run apps; its self-tests (drivers, interrupt lines) report here.
+    /// </summary>
+    internal static unsafe class SystemHostTests
+    {
+        /// <summary>The host's self-tests, on the kernel command line's <c>test</c> flag, report through OsNetHost_TestResult.</summary>
+        private const string Options = "Shell.Enabled=false";
+
+        private static bool s_started;
+
+        public static void Register(ref TestRun run) => run.Run("host.self_tests", &SelfTests);
+
+        /// <summary>Starts the host if it is not running; a failure to start fails the calling test.</summary>
+        public static void Ensure()
+        {
+            if (s_started)
+                return;
+            s_started = true;
+            SystemHost.StartInBackground(Options);
+            Assert.True(SystemHost.WaitStarted(180_000), "the system host started");
+        }
+
+        /// <summary>Stops the background host, if one runs.</summary>
+        public static void Stop()
+        {
+            if (!s_started)
+                return;
+            s_started = false;
+            Assert.Equal(0, (ulong)SystemHost.StopBackground(), "the background host stops on request with exit code 0");
+        }
+
+        private static void SelfTests()
+        {
+            Ensure();
+            List<(string Name, bool Passed)> results = SystemHost.WaitTestResults(120_000);
+            Assert.True(results.Count != 0, "the host ran its self-tests");
+            foreach ((string name, bool passed) in results)
+            {
+                Diagnostics.Log.WriteLine("    " + name + (passed ? " ok" : " FAILED"));
+                Assert.True(passed, name);
+            }
+        }
+
+        /// <summary>Runs a command line through <c>OsNet.Runtime.AppManager</c>, which finds apps on the data disk as the host's shell does.</summary>
+        public static int RunThroughAppManager(string commandLine)
+        {
+            Ensure();
+            var run = (delegate*<void*, int>)ExecutionEngine.Compile("OsNet.Runtime", "OsNet.Runtime", "AppManager", "RunCommandLine");
+            return run(AppObjects.NewString(commandLine));
+        }
+    }
+}

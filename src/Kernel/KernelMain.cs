@@ -106,15 +106,13 @@ namespace OsNet.Kernel
         }
 
         /// <summary>
-        /// Devices, storage, network and console input, still compiled into the nucleus: they move into the host as
-        /// services in P3 (storage) and P5 (network). The host needs them running before it starts.
+        /// The PCI configuration window, console input, and the network, which is still compiled into the nucleus until
+        /// it moves into the host in P5. Storage is the host's: it finds its disks through the capabilities.
         /// </summary>
         private static void StartBuiltInServices()
         {
             Drivers.Pci.PciBus.Initialize();
-            Drivers.Storage.VirtioBlock.Probe();
             Drivers.Network.VirtioNet.Probe();
-            FileSystems.Vfs.Initialize();
             Console.ConsoleInput.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();

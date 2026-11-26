@@ -81,6 +81,7 @@ STEPS = [
     ("echo system test 123", ["system test 123"]),
     ("config Shell", ["Shell:MaxFailures = 2"]),
     ("uptime", ["up ", " s"]),
+    ("devices", ["1af4:1042 class 01.00.00  virtio-blk disk0", "1af4:1041"]),
     ("apps", ["hello", "fault", "diskhello"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),

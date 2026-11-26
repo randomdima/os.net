@@ -31,6 +31,20 @@ namespace OsNet.Kernel.Drivers.Pci
             ScanBus(Mcfg.StartBus);
         }
 
+        /// <summary>Whether configuration space exists for <paramref name="bus"/>: ECAM covers it.</summary>
+        public static bool HasBus(int bus) => Mcfg.EcamBase != 0 && bus >= Mcfg.StartBus && bus <= Mcfg.EndBus;
+
+        /// <summary>The function at <paramref name="address"/> (bus &lt;&lt; 8 | device &lt;&lt; 3 | function) found at boot, or null.</summary>
+        public static PciDevice FindAt(uint address)
+        {
+            foreach (PciDevice device in s_devices)
+            {
+                if (device.Address == address)
+                    return device;
+            }
+            return null;
+        }
+
         /// <summary>The configuration space of one function: 4 KiB, uncached MMIO.</summary>
         public static byte* Config(byte bus, byte device, byte function)
         {

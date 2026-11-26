@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- File systems over the block-device port (OS-Plan.md §3.6): the VFS, its nodes and FAT. Depends on the ports
+       only, so it runs on stock .NET too (tests/HostTests). -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Storage</AssemblyName>
+    <RootNamespace>OsNet.Storage</RootNamespace>
+    <OutputType>Library</OutputType>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

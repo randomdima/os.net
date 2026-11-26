@@ -81,7 +81,10 @@ namespace OsNet.Kernel.Diagnostics
             int me = PerCpu.This->Index + 1;
             int owner = System.Threading.Interlocked.CompareExchange(ref s_owner, me, 0);
             if (owner == 0)
+            {
+                Console.FramebufferConsole.TakeBackForPanic();
                 return true;
+            }
             if (owner != me)
                 Cpu.HaltForever();
             return false;

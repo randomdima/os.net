@@ -22,6 +22,7 @@ namespace OsNet.Kernel.Arch.X64
         private const uint RegisterInterruptCommandLow = 0x300;
         private const uint RegisterInterruptCommandHigh = 0x310;
         private const uint IcrAllExcludingSelf = 3u << 18;
+        private const uint IcrSelf = 1u << 18;
         private const uint IcrDeliveryPending = 1u << 12;
         private const uint IcrDeliveryNmi = 4u << 8;
 
@@ -93,6 +94,15 @@ namespace OsNet.Kernel.Arch.X64
 
         /// <summary>Sends a fixed interrupt with <paramref name="vector"/> to every other CPU.</summary>
         public static void SendToOthers(byte vector) => SendCommandToOthers(vector);
+
+        /// <summary>Sends a fixed interrupt with <paramref name="vector"/> to this CPU (it arrives once interrupts are on).</summary>
+        public static void SendToSelf(byte vector)
+        {
+            while ((Read(RegisterInterruptCommandLow) & IcrDeliveryPending) != 0)
+                Cpu.Pause();
+            Write(RegisterInterruptCommandHigh, 0);
+            Write(RegisterInterruptCommandLow, IcrSelf | vector);
+        }
 
         /// <summary>Sends an NMI to every other CPU; it arrives even with their interrupts disabled.</summary>
         public static void SendNmiToOthers() => SendCommandToOthers(IcrDeliveryNmi);

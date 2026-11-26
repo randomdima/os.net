@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using OsNet.Kernel.Boot;
 using OsNet.Kernel.Console;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Threading;
@@ -7,8 +9,8 @@ namespace OsNet.Kernel.Execution
 {
     /// <summary>
     /// The system host (<c>OsNet.Host</c> in the ramdisk, OS-Plan.md §3.2): the Generic Host that boot hands over to,
-    /// and the os.net ABI only it uses (<c>OsNetHost_*</c>): the kernel command line, the nucleus log, power, and
-    /// handing the console back.
+    /// and the os.net ABI only system assemblies use (<c>OsNetHost_*</c>): the kernel command line, the nucleus log,
+    /// the ramdisk, console input, power, start and stop, and handing the console back.
     /// </summary>
     internal static unsafe class SystemHost
     {
@@ -17,14 +19,28 @@ namespace OsNet.Kernel.Execution
         /// <summary>As for an app whose entry point fails (<c>OsNet.Runtime.AppHost</c>).</summary>
         private const int FailedToStart = 255;
 
+        private const ulong StackBytes = 1024 * 1024;
+
         /// <summary>The thread running the host, which gets the console back when the host stops.</summary>
         private static ThreadControlBlock* s_runner;
+        /// <summary>Configuration added to the kernel command line for this run of the host (tests).</summary>
+        private static string s_extraOptions = "";
+        private static readonly KernelEvent s_started = new KernelEvent(autoReset: false);
+        private static readonly KernelEvent s_stopRequested = new KernelEvent(autoReset: false);
+        private static ThreadControlBlock* s_background;
+        private static int s_backgroundExitCode;
+        private static readonly List<(string Name, bool Passed)> s_testResults = new List<(string, bool)>();
+        private static readonly KernelEvent s_testsDone = new KernelEvent(autoReset: false);
 
         /// <summary>Runs the host on this thread until it stops; the caller then falls back to the recovery shell.</summary>
+        /// <param name="extraOptions">Appended to the kernel command line the host configures itself from.</param>
         /// <returns>The host's exit code; -1 if the ramdisk has no host.</returns>
-        public static int Run()
+        public static int Run(string extraOptions = "")
         {
             s_runner = Scheduler.Current;
+            s_extraOptions = extraOptions;
+            s_started.Reset();
+            s_stopRequested.Reset();
             ConsoleInput.Claim(null);
             Log.WriteLine("os.net: starting " + AssemblyName);
             int exitCode;
@@ -43,7 +59,41 @@ namespace OsNet.Kernel.Execution
             return exitCode;
         }
 
-        /// <summary>OsNetHost_CommandLine: the kernel command line into <paramref name="buffer"/>.</summary>
+        /// <summary>Runs the host on a thread of its own (tests); <see cref="StopBackground"/> ends it.</summary>
+        public static void StartInBackground(string extraOptions)
+        {
+            s_extraOptions = extraOptions;
+            s_started.Reset();
+            s_background = Scheduler.Create(&RunInBackground, null, joinable: true, StackBytes);
+        }
+
+        private static void RunInBackground(void* argument) => s_backgroundExitCode = Run(s_extraOptions);
+
+        /// <summary>Waits until the host's services have started (OsNetHost_Started).</summary>
+        /// <returns>False on timeout.</returns>
+        public static bool WaitStarted(ulong milliseconds) => s_started.Wait(milliseconds);
+
+        /// <summary>Asks the background host to stop and waits for it.</summary>
+        /// <returns>Its exit code.</returns>
+        public static int StopBackground()
+        {
+            s_stopRequested.Set();
+            Scheduler.Join(s_background);
+            s_background = null;
+            return s_backgroundExitCode;
+        }
+
+        /// <summary>Self-test results the host reported (OsNetHost_TestResult), once it said it is done or the time is up.</summary>
+        public static List<(string Name, bool Passed)> WaitTestResults(ulong milliseconds)
+        {
+            bool done = s_testsDone.Wait(milliseconds);
+            var results = new List<(string, bool)>(s_testResults);
+            if (!done)
+                results.Add(("host.self_tests_finish", false));
+            return results;
+        }
+
+        /// <summary>OsNetHost_CommandLine: the kernel command line (and this run's extra options) into <paramref name="buffer"/>.</summary>
         /// <returns>Its full length: when over <paramref name="capacity"/>, only a prefix was written.</returns>
         public static int CommandLine(char* buffer, int capacity)
         {
@@ -53,6 +103,17 @@ namespace OsNet.Kernel.Execution
             {
                 if (length < capacity)
                     buffer[length] = (char)text[length];
+            }
+            if (s_extraOptions.Length == 0)
+                return length;
+            if (length < capacity)
+                buffer[length] = ' ';
+            length++;
+            foreach (char c in s_extraOptions)
+            {
+                if (length < capacity)
+                    buffer[length] = c;
+                length++;
             }
             return length;
         }
@@ -71,5 +132,40 @@ namespace OsNet.Kernel.Execution
         /// (the shell's) sees end of input and can stop.
         /// </summary>
         public static void ReturnConsole() => ConsoleInput.Claim(s_runner);
+
+        /// <summary>OsNetHost_ConsoleRead: the next typed character, waiting for it; -1 while another thread owns the console.</summary>
+        public static int ConsoleRead() => ConsoleInput.TryRead(out char c) ? c : -1;
+
+        /// <summary>OsNetHost_Started: every hosted service has started.</summary>
+        public static void Started() => s_started.Set();
+
+        /// <summary>OsNetHost_WaitForStop: 1 once the nucleus asks the host to stop, 0 after <paramref name="milliseconds"/>.</summary>
+        public static int WaitForStop(int milliseconds) => s_stopRequested.Wait((ulong)milliseconds) ? 1 : 0;
+
+        /// <summary>OsNetHost_TestResult: one host self-test's verdict (kernel command line <c>test</c>).</summary>
+        public static void TestResult(char* name, int length, int passed)
+        {
+            lock (s_testResults)
+                s_testResults.Add((new string(name, 0, length), passed != 0));
+        }
+
+        /// <summary>OsNetHost_TestsDone.</summary>
+        public static void TestsDone() => s_testsDone.Set();
+
+        /// <summary>OsNetHost_RamdiskCount: the boot modules (the ramdisk's files).</summary>
+        public static int RamdiskCount() => BootModules.Count;
+
+        /// <summary>OsNetHost_RamdiskFile: module <paramref name="index"/>'s path (NUL-terminated, as Limine gives it) and contents, read-only.</summary>
+        /// <returns>0, or -1 for an index out of range.</returns>
+        public static int RamdiskFile(int index, byte** path, byte** data, ulong* size)
+        {
+            if (index < 0 || index >= BootModules.Count)
+                return -1;
+            LimineFile* file = BootModules.Get(index);
+            *path = file->Path;
+            *data = file->Address;
+            *size = file->Size;
+            return 0;
+        }
     }
 }

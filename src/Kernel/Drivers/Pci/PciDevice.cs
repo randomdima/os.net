@@ -1,3 +1,4 @@
+using System.Threading;
 using OsNet.Kernel.Memory;
 
 namespace OsNet.Kernel.Drivers.Pci
@@ -24,18 +25,32 @@ namespace OsNet.Kernel.Drivers.Pci
         public byte Bus { get; }
         public byte Device { get; }
         public byte Function { get; }
-        public ushort VendorId => *(ushort*)_config;
-        public ushort DeviceId => *(ushort*)(_config + 0x02);
-        public byte ProgIf => _config[0x09];
-        public byte Subclass => _config[0x0A];
-        public byte Class => _config[0x0B];
-        public byte HeaderType => (byte)(_config[0x0E] & 0x7F);
+        public ushort VendorId => ReadWord(0x00);
+        public ushort DeviceId => ReadWord(0x02);
+        public byte ProgIf => ReadByte(0x09);
+        public byte Subclass => ReadByte(0x0A);
+        public byte Class => ReadByte(0x0B);
+        public byte HeaderType => (byte)(ReadByte(0x0E) & 0x7F);
 
-        public byte ReadByte(int offset) => _config[offset];
-        public ushort ReadWord(int offset) => *(ushort*)(_config + offset);
-        public uint ReadDword(int offset) => *(uint*)(_config + offset);
-        public void WriteWord(int offset, ushort value) => *(ushort*)(_config + offset) = value;
-        public void WriteDword(int offset, uint value) => *(uint*)(_config + offset) = value;
+        /// <summary>bus &lt;&lt; 8 | device &lt;&lt; 3 | function, as PCI routing IDs.</summary>
+        public uint Address => (uint)(Bus << 8 | Device << 3 | Function);
+
+        private string _owner;
+
+        /// <summary>Who drives the device: a nucleus driver's name, or the host's PCI capability; null while free.</summary>
+        public string Owner => Volatile.Read(ref _owner);
+
+        /// <returns>False if someone already owns the device.</returns>
+        public bool TryClaim(string owner) => Interlocked.CompareExchange(ref _owner, owner, null) == null;
+
+        public void Release() => Volatile.Write(ref _owner, null);
+
+        public byte ReadByte(int offset) => Volatile.Read(ref _config[offset]);
+        public ushort ReadWord(int offset) => Volatile.Read(ref *(ushort*)(_config + offset));
+        public uint ReadDword(int offset) => Volatile.Read(ref *(uint*)(_config + offset));
+        public void WriteByte(int offset, byte value) => Volatile.Write(ref _config[offset], value);
+        public void WriteWord(int offset, ushort value) => Volatile.Write(ref *(ushort*)(_config + offset), value);
+        public void WriteDword(int offset, uint value) => Volatile.Write(ref *(uint*)(_config + offset), value);
 
         /// <summary>Physical address of memory BAR <paramref name="index"/> (64-bit BARs span two slots); 0 for I/O or unset BARs.</summary>
         public ulong BarAddress(int index)

@@ -49,28 +49,53 @@ namespace OsNet.Kernel.Execution
         }
 
 
-        /// <summary>Where apps on the data disk live (<see cref="OpenImage"/>).</summary>
-        public const string DiskAppDirectory = "/disk/apps/";
+        /// <summary>Images handed to the engine by name (OsNetApps_ProvideImage): apps and libraries from the data disk.</summary>
+        private readonly Dictionary<string, (nint Image, int Length)> _provided = new Dictionary<string, (nint, int)>();
+        /// <summary>Modules loaded from the ramdisk's <c>/system</c>: the framework and the system assemblies.</summary>
+        private readonly HashSet<EcmaModule> _systemModules = new HashSet<EcmaModule>();
 
         /// <summary>
-        /// The PE image of <paramref name="simpleName"/><c>.dll</c>: from the ramdisk, else from
-        /// <see cref="DiskAppDirectory"/>; null if neither has it. Images are read in place and never freed (the
-        /// type system keeps pointers into them): ramdisk modules stay where Limine put them, disk files are copied
-        /// to the native heap.
+        /// The PE image of <paramref name="simpleName"/><c>.dll</c>: from the ramdisk, else one provided by the host
+        /// (<see cref="Provide"/>); null if neither has it. Images are read in place and never freed (the type system
+        /// keeps pointers into them).
         /// </summary>
-        private static PEReader OpenImage(string simpleName)
+        private PEReader OpenImage(string simpleName, out bool fromSystem)
         {
             LimineFile* file = BootModules.Find(simpleName + ".dll");
+            fromSystem = file != null && BootModules.IsUnder(file, "/system/");
             if (file != null)
                 return new PEReader(file->Address, (int)file->Size);
-            FileSystems.VfsNode node = FileSystems.Vfs.Resolve(DiskAppDirectory + simpleName + ".dll", out _);
-            if (node == null || node.IsDirectory)
-                return null;
-            var image = (byte*)Memory.NativeHeap.Allocate((ulong)node.Length);
-            if (image == null)
-                throw new System.OutOfMemoryException();
-            node.Read(0, new System.Span<byte>(image, (int)node.Length));
-            return new PEReader(image, (int)node.Length);
+            return _provided.TryGetValue(simpleName, out (nint Image, int Length) provided)
+                ? new PEReader((byte*)provided.Image, provided.Length) : null;
+        }
+
+        /// <summary>
+        /// Makes <paramref name="simpleName"/> loadable from a copy of <paramref name="image"/>, unless the ramdisk has it
+        /// or it is provided already. The host's app manager provides an app from the data disk with what it references.
+        /// </summary>
+        /// <returns>True if the image was taken.</returns>
+        public bool Provide(string simpleName, byte* image, int length)
+        {
+            if (BootModules.Find(simpleName + ".dll") != null)
+                return false;
+            lock (_modulesLock)
+            {
+                if (_provided.ContainsKey(simpleName) || _modules.ContainsKey(simpleName))
+                    return false;
+                var copy = (byte*)Memory.NativeHeap.Allocate((ulong)length);
+                if (copy == null)
+                    throw new System.OutOfMemoryException();
+                new System.ReadOnlySpan<byte>(image, length).CopyTo(new System.Span<byte>(copy, length));
+                _provided.Add(simpleName, ((nint)copy, length));
+                return true;
+            }
+        }
+
+        /// <summary>Whether <paramref name="module"/> came from the ramdisk's <c>/system</c>, not from an app, the disk or memory.</summary>
+        public bool IsSystemModule(EcmaModule module)
+        {
+            lock (_modulesLock)
+                return _systemModules.Contains(module);
         }
 
         /// <summary>The assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
@@ -80,7 +105,7 @@ namespace OsNet.Kernel.Execution
             {
                 if (_modules.TryGetValue(simpleName, out EcmaModule module))
                     return module;
-                PEReader image = OpenImage(simpleName);
+                PEReader image = OpenImage(simpleName, out bool fromSystem);
                 if (image == null)
                 {
                     if (throwIfNotFound)
@@ -89,6 +114,8 @@ namespace OsNet.Kernel.Execution
                 }
                 module = EcmaModule.Create(this, image, containingAssembly: null);
                 _modules.Add(simpleName, module);
+                if (fromSystem)
+                    _systemModules.Add(module);
                 return module;
             }
         }
