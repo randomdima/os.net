@@ -86,6 +86,8 @@ namespace OsNet.Kernel.Runtime
             public delegate*<nint, ClassLibFunctionId, void*> ForCode;
             /// <summary>Told when an app exception is being dispatched through kernel frames.</summary>
             public delegate*<void*, void> ExceptionInKernelFrame;
+            /// <summary>Given an app exception nothing handles; returns only if the thread cannot be ended.</summary>
+            public delegate*<void*, void> UnhandledException;
         }
 
         public static AppDomainHooks AppDomain;
@@ -112,11 +114,28 @@ namespace OsNet.Kernel.Runtime
             return app != null ? app : Lookup(id);
         }
 
+        private const int UnhandledExceptionReason = 2;         // RhFailFastReason.UnhandledException
+
+        /// <summary>
+        /// The dispatcher picks fail-fast by the outermost frame's code address, which on an app thread is a kernel
+        /// frame; the exception tells which world failed. An unhandled app exception goes to the app domain first,
+        /// which ends the thread when it can (Tech-Debt C28).
+        /// </summary>
+        private static void FailFastForDomain(int reason, void* exception, nint address, void* context)
+        {
+            void* function = exception != null ? FromType(*(void**)exception, ClassLibFunctionId.FailFast) : Lookup(ClassLibFunctionId.FailFast);
+            if (reason == UnhandledExceptionReason && function != Lookup(ClassLibFunctionId.FailFast) && AppDomain.UnhandledException != null)
+                AppDomain.UnhandledException(exception);
+            ((delegate*<int, void*, nint, void*, void>)function)(reason, exception, address, context);
+        }
+
         [RuntimeExport("RhpGetClasslibFunctionFromCodeAddress")]
         private static void* FromCodeAddress(nint address, ClassLibFunctionId id)
         {
             if (id == ClassLibFunctionId.AppendExceptionStackFrame)
                 return (delegate*<void*, nint, int, void>)&AppendExceptionStackFrameForDomain;
+            if (id == ClassLibFunctionId.FailFast)
+                return (delegate*<int, void*, nint, void*, void>)&FailFastForDomain;
             void* app = AppDomain.ForCode != null ? AppDomain.ForCode(address, id) : null;
             return app != null ? app : Lookup(id);
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace OsNet.Runtime
 {
@@ -65,6 +66,22 @@ namespace OsNet.Runtime
         {
             Console.WriteLine("Unhandled exception: " + e.ToString());
             return UnhandledExceptionExitCode;
+        }
+
+        /// <summary>
+        /// The engine reports an exception nothing caught on a thread other than an app's main thread here, before
+        /// it ends that thread alone.
+        /// </summary>
+        public static void ReportUnhandledOnThread(Exception e)
+        {
+            try
+            {
+                Thread thread = Thread.CurrentThread;
+                Console.WriteLine($"Unhandled exception on thread {thread.ManagedThreadId}{(thread.Name is { } name ? " (" + name + ")" : "")}: {e}");
+            }
+            catch
+            {
+            }
         }
     }
 }

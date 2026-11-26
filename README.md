@@ -137,6 +137,7 @@ Today the services are still compiled into the boot image as static classes. Pha
   - `run shell` starts `apps/Shell`, an ordinary IL app. It lists and runs the other apps through `OsNet.Runtime.AppLauncher` and prints the time.
 - **Fault containment.**
   - App entry points run inside `OsNet.Runtime.AppHost`. An exception the app does not handle is reported, the app exits with 255, and the kernel and the shell carry on.
+  - On any other app thread (its own threads, thread-pool workers, timers), an exception nothing catches is reported and ends that thread only (`run fault thread`, `run fault pool`); upstream would end the process, which here would be the machine. Ending the whole app is P6's (Tech-Debt C28).
   - A P/Invoke with no os.net export binds to a stub that throws `EntryPointNotFoundException` only if called.
 - **SIMD.** Hardware-intrinsic classes are recognised as ILC recognises them, including nested `X64` classes. Vectorised CoreLib text and number code runs.
 - **Diagnostics.** In test mode a watchdog dumps every thread's stack after 300 s, naming JIT-compiled frames. Each test logs its duration. Ctrl+\ on the console (serial or keyboard) dumps every thread's stack at any time; the system test sends it when a step fails.

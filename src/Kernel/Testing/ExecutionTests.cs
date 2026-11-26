@@ -60,6 +60,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.csc_compiles_and_runs", &CscCompilesAndRuns);
             run.Run("ee.csi_runs_lines", &CsiRunsLines);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
+            run.Run("ee.app_thread_unhandled_exception", &AppThreadUnhandledException);
             run.Run("ee.shell_scripted", &ShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
             run.Run("ee.run_from_disk", &RunsAppFromDisk);
@@ -301,6 +302,14 @@ namespace OsNet.Kernel.Testing
         private static void AppUnhandledException()
         {
             Assert.Equal(255, (ulong)ExecutionEngine.Run("fault"), "fault.dll exit code");
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
+        }
+
+        /// <summary>An exception nothing catches on an app's own thread or a pool worker ends that thread only.</summary>
+        private static void AppThreadUnhandledException()
+        {
+            Assert.Equal(3, (ulong)ExecutionEngine.Run("fault", new[] { "thread" }), "fault thread: Join returns, main continues");
+            Assert.Equal(4, (ulong)ExecutionEngine.Run("fault", new[] { "pool" }), "fault pool: the pool still runs work");
             Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
         }
 

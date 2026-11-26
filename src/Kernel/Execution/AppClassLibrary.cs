@@ -26,6 +26,7 @@ namespace OsNet.Kernel.Execution
             ClasslibFunctions.AppDomain.ForType = &ForType;
             ClasslibFunctions.AppDomain.ForCode = &ForCode;
             ClasslibFunctions.AppDomain.ExceptionInKernelFrame = &ReportEscape;
+            ClasslibFunctions.AppDomain.UnhandledException = &AppThreads.EndOnUnhandledException;
             Diagnostics.ThreadDump.DescribeCode = &JitFrames.Describe;
             Diagnostics.Profiler.DescribeCode = &JitFrames.Describe;
         }

@@ -40,9 +40,42 @@ namespace OsNet.Kernel.Execution
             Start start = *(Start*)argument;
             NativeHeap.Free(argument);
             start.Entry(start.Parameter);
+            Detach();
+        }
+
+        private static void Detach()
+        {
             if (s_exitCallback != null)
                 s_exitCallback();
             Statics.ReleaseThreadStatics();
+        }
+
+        /// <summary>
+        /// An app exception nothing on this thread handles (dispatch is still in its first pass): reported through
+        /// <c>OsNet.Runtime.AppHost</c>, then only this thread ends, not the machine (Tech-Debt C28). Returns, so the
+        /// caller fails fast, on the boot thread, which nothing would replace.
+        /// </summary>
+        /// <remarks>No <c>finally</c> of the abandoned frames runs: locks they hold stay held.</remarks>
+        public static void EndOnUnhandledException(void* exception)
+        {
+            if (Scheduler.Current->BorrowedStack)
+                return;
+            MetadataType host = ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?
+                .GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
+            MethodDesc report = host?.GetMethod("ReportUnhandledOnThread"u8, null);
+            try
+            {
+                if (report != null)
+                    ((delegate*<void*, void>)MethodEntryPoints.Code(report))(exception);
+            }
+            catch (JitFailure)
+            {
+            }
+            Diagnostics.Log.Write("os.net: app thread ");
+            Diagnostics.Log.WriteDecimal(Scheduler.Current->Id);
+            Diagnostics.Log.WriteLine(" ended by an unhandled exception");
+            Detach();
+            Scheduler.Exit();
         }
 
         /// <summary>RhGetThreadEntryPointAddress: the app CoreLib's [UnmanagedCallersOnly] Thread.ThreadEntryPoint.</summary>

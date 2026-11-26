@@ -20,7 +20,7 @@ Remove an item when it is fixed: git history keeps the record. Line numbers are 
 | C24 | `src/Kernel/Drivers/Ps2Keyboard.cs:101-106` | Caps Lock is applied before Ctrl, so Ctrl+C with Caps Lock yields `'C'`. | Fold case before the control mapping. | S | Any |
 | C26 | `src/Kernel/Net/Dns.cs` | The resolver records a CNAME but never re-queries, although the README says CNAMEs are followed. | Follow the chain (bounded). | S | P5 |
 | C27 | `src/Kernel/Platform/SystemNativeFiles*.cs` | `PRead`/`LSeek`/`FStat` on a socket return `EBADF`; Linux gives `ESPIPE`, or `S_IFSOCK` for fstat. | Fall out of S1's descriptor objects. | S | P3 |
-| C28 | `src/Kernel/Platform/SystemNative.cs` (`Abort`), `framework/OsNet.Runtime/AppHost.cs` | `AppHost` contains exceptions on an app's main thread only. One unhandled on any other app thread (thread pool, timers, Kestrel's connection loops) fails fast through the app CoreLib, and `SystemNative_Abort` panics the kernel. | End only the app that owns the thread (its scope), as P6's fault containment does. | M | P6 |
+| C28 | `src/Kernel/Execution/AppThreads.cs` (`EndOnUnhandledException`), `framework/OsNet.Runtime/AppHost.cs` | Fault containment is per thread, not per app. `AppHost` contains an app's main thread; an exception nothing catches on any other app thread (its own threads, pool workers, timers) is reported and ends that thread alone, from the dispatcher's first pass: the abandoned frames run no `finally`, so locks they hold stay held, and the owning app keeps running, possibly waiting forever for the thread. `Environment.FailFast` still panics the kernel. | End the owning app (its scope) and release what it holds, as P6's fault containment does. | M | P6 |
 
 ## 2. Execution engine
 
