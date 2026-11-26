@@ -103,6 +103,7 @@ STEPS = [
     ("cat /disk/missing.txt", ["cat: "]),
     ("run primes", ["on 4 CPUs", "parallel:", "primes exited with 0"]),
     ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello exited with 7"]),
+    ("run diskbench", ["diskbench: 4096 KiB in 4 KiB reads", "diskbench: 4096 KiB in 1024 KiB reads", "diskbench exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
     ("exit", ["os.net shell. Type 'help' for commands."]),
     ("crash", ["The shell failed; restarting it", "shell crash requested", "os.net shell. Type 'help' for commands."]),
@@ -215,6 +216,8 @@ def main():
                 failures.append(f"{step!r}: no prompt after the command")
                 break
             missing = [e for e in expected if e not in output]
+            for measured in (line for line in output.splitlines() if line.startswith("diskbench: ")):
+                print(f"system-test: {measured}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
             if missing:
                 failures.append(f"{step!r}: missing {missing}")

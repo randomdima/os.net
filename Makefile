@@ -75,6 +75,7 @@ PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
 NET_DLL     := $(BUILD)/bin/Net/$(CONFIG)/net11.0/net.dll
 HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
+DISKBENCH_DLL := $(BUILD)/bin/DiskBench/$(CONFIG)/net11.0/diskbench.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 DISK_APP_DLLS := $(DISKHELLO_DLL)
@@ -103,7 +104,7 @@ WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
 DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL)
 
 # os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the framework's
 # by name (OS-Plan.md D6).
@@ -166,6 +167,8 @@ $(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_
 	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
 	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
 	mcopy -i $@ $(BUILD)/pattern.bin "::/docs/A long file name.bin"
+	for i in $$(seq 256); do cat $(BUILD)/pattern.bin $(BUILD)/pattern.bin $(BUILD)/pattern.bin $(BUILD)/pattern.bin $(BUILD)/pattern.bin; done | head -c 4194304 > $(BUILD)/bench.bin
+	mcopy -i $@ $(BUILD)/bench.bin ::/bench.bin
 
 # Reflection metadata for every assembly in the image (and the data disk's apps), built on the host as ILC builds it into a NativeAOT app
 # (tools/MetadataGen); the kernel serves it to the app world (src/Kernel/Execution/AppReflection.cs).
@@ -215,6 +218,9 @@ $(HTTPD_DLL): $(wildcard apps/Httpd/*.cs apps/Httpd/*.csproj)
 
 $(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
 	dotnet build apps/Primes -c $(CONFIG) --nologo -v q
+
+$(DISKBENCH_DLL): $(wildcard apps/DiskBench/*.cs apps/DiskBench/*.csproj)
+	dotnet build apps/DiskBench -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
@@ -296,8 +302,8 @@ run-uefi: $(ISO) $(DISK_IMG)
 debug: $(ISO) $(DISK_IMG)
 	tools/qemu.sh --gdb --disk=$(DISK_IMG) $(ISO)
 
-# The BIOS run writes to a copy of the data disk, which fsck.fat then checks: the FAT driver must leave a
-# consistent file system behind.
+# Test runs boot from their own copies of the data disk, so they do not contend for QEMU's image lock with `make run`.
+# The BIOS run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind.
 # The network tests talk to a UDP and TCP echo server on the host, which the guest reaches as 10.0.2.2:5555 (DNS on
 # 5556). The port is fixed in the test image, so runs needing it take turns (tools/with-echo-server.sh).
 WITH_ECHO := tools/with-echo-server.sh 5555
@@ -309,8 +315,9 @@ test: $(TEST_ISO) $(DISK_IMG)
 	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/test-disk-uefi.img
 	$(WITH_ECHO) tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) \
-	    --disk=$(DISK_IMG) $(TEST_ISO)
+	    --disk=$(BUILD)/test-disk-uefi.img $(TEST_ISO)
 
 host-test:
 	dotnet test tests/HostTests --nologo -v q
@@ -325,10 +332,12 @@ $(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(IMAGE_META
 	$(call make-iso,$@,$(BUILD)/limine-system.conf,$(ISO_ROOT)-system)
 
 system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
-	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/system-disk.img
+	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(BUILD)/system-disk.img
 
 system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
-	python3 -I tools/system-test.py $< --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/system-disk-uefi.img
+	python3 -I tools/system-test.py $< --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(BUILD)/system-disk-uefi.img
 
 check: host-test test test-uefi system-test system-test-uefi
 
