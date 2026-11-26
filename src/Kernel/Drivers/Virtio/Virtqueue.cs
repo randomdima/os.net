@@ -9,7 +9,11 @@ namespace OsNet.Kernel.Drivers.Virtio
     /// driver), in physically contiguous memory the device reads by DMA. Requests are descriptor chains; completion
     /// is detected by polling the used ring.
     /// </summary>
-    /// <remarks>Not thread-safe: the owning driver serialises requests.</remarks>
+    /// <remarks>
+    /// Two ways to use a queue, not mixed on one queue: <see cref="Submit"/> (one request chain in flight, waited for),
+    /// or <see cref="Post"/>/<see cref="TryTakeUsed"/> (single-descriptor buffers, one per descriptor, many outstanding:
+    /// receive queues). Not thread-safe: the owning driver serialises access.
+    /// </remarks>
     internal sealed unsafe class Virtqueue
     {
         private const ushort DescriptorNext = 1;
@@ -93,6 +97,44 @@ namespace OsNet.Kernel.Drivers.Virtio
             uint written = Volatile.Read(ref *(uint*)(_used + 2 + (_lastUsed % _size) * 4 + 2));
             _lastUsed++;
             return written;
+        }
+    
+        public ushort Size => _size;
+
+        /// <summary>Makes descriptor <paramref name="descriptor"/> (0..Size-1) a single buffer available to the device.</summary>
+        public void Post(ushort descriptor, ulong physical, uint length, bool deviceWrites)
+        {
+            Descriptor* entry = &_descriptors[descriptor];
+            entry->Address = physical;
+            entry->Length = length;
+            entry->Flags = deviceWrites ? DescriptorWrite : (ushort)0;
+            entry->Next = 0;
+            ushort availableIndex = Volatile.Read(ref _available[1]);
+            _available[2 + availableIndex % _size] = descriptor;
+            Volatile.Write(ref _available[1], (ushort)(availableIndex + 1));
+        }
+
+        /// <summary>Tells the device that buffers were posted.</summary>
+        public void Notify()
+        {
+            Interlocked.MemoryBarrier();
+            Volatile.Write(ref *_notify, _index);
+        }
+
+        /// <summary>The next buffer the device has finished with, if any: its descriptor and the bytes it wrote.</summary>
+        public bool TryTakeUsed(out ushort descriptor, out uint written)
+        {
+            if (Volatile.Read(ref _used[1]) == _lastUsed)
+            {
+                descriptor = 0;
+                written = 0;
+                return false;
+            }
+            ushort* entry = _used + 2 + (_lastUsed % _size) * 4;
+            descriptor = (ushort)Volatile.Read(ref *(uint*)entry);
+            written = Volatile.Read(ref *(uint*)(entry + 2));
+            _lastUsed++;
+            return true;
         }
     }
 }

@@ -76,6 +76,7 @@ namespace OsNet.Kernel
             Smp.StartApplicationProcessors(s_boot);
             Drivers.Pci.PciBus.Initialize();
             Drivers.Storage.VirtioBlock.Probe();
+            Drivers.Network.VirtioNet.Probe();
             FileSystems.Vfs.Initialize();
             Console.ConsoleInput.Initialize();
             Ps2Keyboard.Initialize();
@@ -89,11 +90,13 @@ namespace OsNet.Kernel
 
             if (CommandLine.TestMode)
             {
+                Net.NetworkStack.StartConfiguration();
                 bool passed = KernelTests.RunAll();
                 QemuDebugExit.Exit(passed ? QemuDebugExit.Success : QemuDebugExit.Failure);
                 Cpu.HaltForever();
             }
 
+            Net.NetworkStack.StartConfiguration();
             Log.WriteLine("os.net: boot ok");
             Console.KernelShell.Run();
         }

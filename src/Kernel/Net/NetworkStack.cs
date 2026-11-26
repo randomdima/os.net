@@ -1,0 +1,426 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using OsNet.Kernel.Drivers.Network;
+using OsNet.Kernel.Threading;
+using OsNet.Kernel.Time;
+
+namespace OsNet.Kernel.Net
+{
+    /// <summary>
+    /// A small IPv4 stack over <see cref="VirtioNet"/>: Ethernet II, ARP (RFC 826), IPv4 (RFC 791, no fragments, no
+    /// options), ICMP echo (RFC 792, answered and sent), UDP (RFC 768), and a DHCP client (RFC 2131) for the address.
+    /// Frames are processed when someone waits for one (<see cref="Poll"/>): there is no receive thread yet.
+    /// </summary>
+    internal static class NetworkStack
+    {
+        private const ushort EtherTypeIPv4 = 0x0800;
+        private const ushort EtherTypeArp = 0x0806;
+        private const byte ProtocolIcmp = 1;
+        private const byte ProtocolUdp = 17;
+        private const int EthernetHeader = 14;
+        private const int IPv4Header = 20;
+        private const int UdpHeader = 8;
+        private const ushort DhcpClientPort = 68;
+        private const ushort DhcpServerPort = 67;
+
+        private static readonly byte[] Broadcast = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+        private static readonly Dictionary<uint, byte[]> s_arpCache = new Dictionary<uint, byte[]>();
+        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
+        private static readonly byte[] s_frame = new byte[1600];
+
+        private static ushort s_nextIdentification = 1;
+        private const ushort EchoIdentifier = 0x05E7;
+        private static ushort s_echoReplySequence;
+        private static bool s_echoReplied;
+        private static byte[] s_dhcpReply;
+
+        public static bool IsAvailable => VirtioNet.Device != null;
+        public static uint Address { get; private set; }
+        public static uint SubnetMask { get; private set; }
+        public static uint Gateway { get; private set; }
+        public static uint DnsServer { get; private set; }
+
+        public static string Format(uint address)
+        {
+            var text = new System.Text.StringBuilder(15);
+            for (int shift = 24; shift >= 0; shift -= 8)
+            {
+                uint part = (address >> shift) & 0xFF;
+                if (part >= 100)
+                    text.Append((char)('0' + part / 100));
+                if (part >= 10)
+                    text.Append((char)('0' + part / 10 % 10));
+                text.Append((char)('0' + part % 10));
+                if (shift != 0)
+                    text.Append('.');
+            }
+            return text.ToString();
+        }
+
+        /// <summary>Configures the network in the background at boot (DHCP), so boot does not wait for it.</summary>
+        public static unsafe void StartConfiguration()
+        {
+            if (IsAvailable)
+                Scheduler.Create(&Configure, null, joinable: false);
+        }
+
+        private static unsafe void Configure(void* argument)
+        {
+            if (ConfigureByDhcp())
+                Diagnostics.Log.WriteLine("net: " + Format(Address) + " via DHCP, gateway " + Format(Gateway));
+            else
+                Diagnostics.Log.WriteLine("net: no DHCP answer");
+        }
+
+        /// <summary>A dotted-quad IPv4 address, or false.</summary>
+        public static bool TryParse(string text, out uint address)
+        {
+            address = 0;
+            string[] parts = text.Split('.');
+            if (parts.Length != 4)
+                return false;
+            foreach (string part in parts)
+            {
+                if (part.Length == 0 || part.Length > 3)
+                    return false;
+                uint value = 0;
+                foreach (char c in part)
+                {
+                    if (c < '0' || c > '9')
+                        return false;
+                    value = value * 10 + (uint)(c - '0');
+                }
+                if (value > 255)
+                    return false;
+                address = address << 8 | value;
+            }
+            return true;
+        }
+
+        // ---- DHCP ----
+
+        /// <summary>Gets an address by DHCP (DISCOVER, OFFER, REQUEST, ACK). Returns false on timeout.</summary>
+        public static bool ConfigureByDhcp(ulong timeoutMilliseconds = 3000)
+        {
+            if (!IsAvailable)
+                return false;
+            uint transaction = (uint)Tsc.NanosecondsSinceBoot;
+            byte[] offer = DhcpExchange(transaction, messageType: 1, requested: 0, server: 0, expectedType: 2, timeoutMilliseconds);
+            if (offer == null)
+                return false;
+            uint offered = BinaryPrimitives.ReadUInt32BigEndian(offer.AsSpan(16));
+            uint server = DhcpOption(offer, 54);
+            byte[] ack = DhcpExchange(transaction, messageType: 3, requested: offered, server, expectedType: 5, timeoutMilliseconds);
+            if (ack == null)
+                return false;
+            Address = BinaryPrimitives.ReadUInt32BigEndian(ack.AsSpan(16));
+            SubnetMask = DhcpOption(ack, 1);
+            Gateway = DhcpOption(ack, 3);
+            DnsServer = DhcpOption(ack, 6);
+            return true;
+        }
+
+        private static byte[] DhcpExchange(uint transaction, byte messageType, uint requested, uint server, byte expectedType, ulong timeoutMilliseconds)
+        {
+            var message = new byte[300];
+            message[0] = 1;                                     // BOOTREQUEST
+            message[1] = 1;                                     // Ethernet
+            message[2] = 6;
+            BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(4), transaction);
+            BinaryPrimitives.WriteUInt16BigEndian(message.AsSpan(10), 0x8000);     // reply by broadcast
+            VirtioNet.Device.Mac.CopyTo(message, 28);
+            BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(236), 0x6382_5363);   // magic cookie
+            int o = 240;
+            message[o++] = 53; message[o++] = 1; message[o++] = messageType;
+            if (requested != 0)
+            {
+                message[o++] = 50; message[o++] = 4;
+                BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(o), requested);
+                o += 4;
+            }
+            if (server != 0)
+            {
+                message[o++] = 54; message[o++] = 4;
+                BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(o), server);
+                o += 4;
+            }
+            message[o++] = 55; message[o++] = 3; message[o++] = 1; message[o++] = 3; message[o++] = 6;   // mask, router, DNS
+            message[o] = 255;
+
+            lock (s_lock)
+                s_dhcpReply = null;
+            SendUdp(0xFFFF_FFFF, DhcpClientPort, DhcpServerPort, message, source: 0, Broadcast);
+            ulong deadline = Tsc.NanosecondsSinceBoot + timeoutMilliseconds * 1_000_000;
+            while (Tsc.NanosecondsSinceBoot < deadline)
+            {
+                Poll();
+                byte[] reply;
+                lock (s_lock)
+                    reply = s_dhcpReply;
+                if (reply != null && reply.Length >= 240 && BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(4)) == transaction
+                    && DhcpMessageType(reply) == expectedType)
+                    return reply;
+                Scheduler.Sleep(10);
+            }
+            return null;
+        }
+
+        private static byte DhcpMessageType(byte[] message)
+        {
+            for (int o = 240; o + 1 < message.Length && message[o] != 255;)
+            {
+                if (message[o] == 0)
+                {
+                    o++;
+                    continue;
+                }
+                if (message[o] == 53)
+                    return message[o + 2];
+                o += 2 + message[o + 1];
+            }
+            return 0;
+        }
+
+        /// <summary>The first 4 bytes of DHCP option <paramref name="code"/> as an address, or 0.</summary>
+        private static uint DhcpOption(byte[] message, byte code)
+        {
+            for (int o = 240; o + 1 < message.Length && message[o] != 255;)
+            {
+                if (message[o] == 0)
+                {
+                    o++;
+                    continue;
+                }
+                if (message[o] == code && message[o + 1] >= 4 && o + 6 <= message.Length)
+                    return BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(o + 2));
+                o += 2 + message[o + 1];
+            }
+            return 0;
+        }
+
+        // ---- ICMP echo ----
+
+        /// <summary>Sends one echo request; returns the round trip in milliseconds, or -1 on timeout.</summary>
+        public static long Ping(uint destination, ushort sequence, ulong timeoutMilliseconds = 1000)
+        {
+            if (!IsAvailable || Address == 0)
+                return -1;
+            var echo = new byte[8 + 32];
+            echo[0] = 8;                                        // echo request
+            BinaryPrimitives.WriteUInt16BigEndian(echo.AsSpan(4), EchoIdentifier);
+            BinaryPrimitives.WriteUInt16BigEndian(echo.AsSpan(6), sequence);
+            for (int i = 8; i < echo.Length; i++)
+                echo[i] = (byte)('a' + i % 26);
+            BinaryPrimitives.WriteUInt16BigEndian(echo.AsSpan(2), Checksum(echo));
+            lock (s_lock)
+                s_echoReplied = false;
+            ulong started = Tsc.NanosecondsSinceBoot;
+            if (!SendIPv4(destination, ProtocolIcmp, echo))
+                return -1;
+            ulong deadline = started + timeoutMilliseconds * 1_000_000;
+            while (Tsc.NanosecondsSinceBoot < deadline)
+            {
+                Poll();
+                lock (s_lock)
+                {
+                    if (s_echoReplied && s_echoReplySequence == sequence)
+                        return (long)((Tsc.NanosecondsSinceBoot - started) / 1_000_000);
+                }
+                Scheduler.Yield();
+            }
+            return -1;
+        }
+
+        // ---- sending ----
+
+        private static void SendUdp(uint destination, ushort sourcePort, ushort destinationPort, ReadOnlySpan<byte> payload, uint source, byte[] destinationMac)
+        {
+            var datagram = new byte[UdpHeader + payload.Length];
+            BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(0), sourcePort);
+            BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(2), destinationPort);
+            BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(4), (ushort)datagram.Length);
+            payload.CopyTo(datagram.AsSpan(UdpHeader));          // checksum 0: not computed (allowed for IPv4)
+            SendIPv4Frame(destinationMac, source, destination, ProtocolUdp, datagram);
+        }
+
+        private static bool SendIPv4(uint destination, byte protocol, ReadOnlySpan<byte> payload)
+        {
+            uint nextHop = (destination & SubnetMask) == (Address & SubnetMask) ? destination : Gateway;
+            byte[] mac = Resolve(nextHop);
+            if (mac == null)
+                return false;
+            SendIPv4Frame(mac, Address, destination, protocol, payload);
+            return true;
+        }
+
+        private static void SendIPv4Frame(byte[] destinationMac, uint source, uint destination, byte protocol, ReadOnlySpan<byte> payload)
+        {
+            var frame = new byte[EthernetHeader + IPv4Header + payload.Length];
+            WriteEthernet(frame, destinationMac, EtherTypeIPv4);
+            Span<byte> ip = frame.AsSpan(EthernetHeader);
+            ip[0] = 0x45;                                       // version 4, 5-word header
+            BinaryPrimitives.WriteUInt16BigEndian(ip.Slice(2), (ushort)(IPv4Header + payload.Length));
+            BinaryPrimitives.WriteUInt16BigEndian(ip.Slice(4), s_nextIdentification++);
+            ip[8] = 64;                                         // TTL
+            ip[9] = protocol;
+            BinaryPrimitives.WriteUInt32BigEndian(ip.Slice(12), source);
+            BinaryPrimitives.WriteUInt32BigEndian(ip.Slice(16), destination);
+            BinaryPrimitives.WriteUInt16BigEndian(ip.Slice(10), Checksum(ip.Slice(0, IPv4Header)));
+            payload.CopyTo(ip.Slice(IPv4Header));
+            VirtioNet.Device.Send(frame);
+        }
+
+        private static void WriteEthernet(byte[] frame, byte[] destination, ushort etherType)
+        {
+            destination.CopyTo(frame, 0);
+            VirtioNet.Device.Mac.CopyTo(frame, 6);
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(12), etherType);
+        }
+
+        // ---- ARP ----
+
+        /// <summary>The hardware address of <paramref name="address"/> on the local network, asking by ARP if needed.</summary>
+        private static byte[] Resolve(uint address)
+        {
+            lock (s_lock)
+            {
+                if (s_arpCache.TryGetValue(address, out byte[] known))
+                    return known;
+            }
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                SendArp(operation: 1, Broadcast, targetMac: new byte[6], address);
+                ulong deadline = Tsc.NanosecondsSinceBoot + 300_000_000;
+                while (Tsc.NanosecondsSinceBoot < deadline)
+                {
+                    Poll();
+                    lock (s_lock)
+                    {
+                        if (s_arpCache.TryGetValue(address, out byte[] found))
+                            return found;
+                    }
+                    Scheduler.Yield();
+                }
+            }
+            return null;
+        }
+
+        private static void SendArp(ushort operation, byte[] destinationMac, byte[] targetMac, uint targetAddress)
+        {
+            var frame = new byte[EthernetHeader + 28];
+            WriteEthernet(frame, destinationMac, EtherTypeArp);
+            Span<byte> arp = frame.AsSpan(EthernetHeader);
+            BinaryPrimitives.WriteUInt16BigEndian(arp, 1);                      // Ethernet
+            BinaryPrimitives.WriteUInt16BigEndian(arp.Slice(2), EtherTypeIPv4);
+            arp[4] = 6;
+            arp[5] = 4;
+            BinaryPrimitives.WriteUInt16BigEndian(arp.Slice(6), operation);
+            VirtioNet.Device.Mac.CopyTo(arp.Slice(8));
+            BinaryPrimitives.WriteUInt32BigEndian(arp.Slice(14), Address);
+            targetMac.CopyTo(arp.Slice(18));
+            BinaryPrimitives.WriteUInt32BigEndian(arp.Slice(24), targetAddress);
+            VirtioNet.Device.Send(frame);
+        }
+
+        // ---- receiving ----
+
+        /// <summary>Processes every frame that has arrived: answers ARP requests and pings, records replies.</summary>
+        public static void Poll()
+        {
+            if (!IsAvailable)
+                return;
+            while (true)
+            {
+                byte[] frame;
+                int length;
+                lock (s_lock)
+                {
+                    length = VirtioNet.Device.TryReceive(s_frame);
+                    if (length == 0)
+                        return;
+                    frame = s_frame.AsSpan(0, length).ToArray();
+                }
+                if (length < EthernetHeader)
+                    continue;
+                ushort etherType = BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(12));
+                if (etherType == EtherTypeArp && length >= EthernetHeader + 28)
+                    HandleArp(frame.AsSpan(EthernetHeader, 28));
+                else if (etherType == EtherTypeIPv4 && length >= EthernetHeader + IPv4Header)
+                    HandleIPv4(frame.AsSpan(EthernetHeader, length - EthernetHeader));
+            }
+        }
+
+        private static void HandleArp(ReadOnlySpan<byte> arp)
+        {
+            ushort operation = BinaryPrimitives.ReadUInt16BigEndian(arp.Slice(6));
+            byte[] senderMac = arp.Slice(8, 6).ToArray();
+            uint senderAddress = BinaryPrimitives.ReadUInt32BigEndian(arp.Slice(14));
+            uint targetAddress = BinaryPrimitives.ReadUInt32BigEndian(arp.Slice(24));
+            lock (s_lock)
+                s_arpCache[senderAddress] = senderMac;
+            if (operation == 1 && Address != 0 && targetAddress == Address)
+                SendArp(operation: 2, senderMac, senderMac, senderAddress);
+        }
+
+        private static void HandleIPv4(ReadOnlySpan<byte> packet)
+        {
+            int headerLength = (packet[0] & 0xF) * 4;
+            int totalLength = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(2));
+            if ((packet[0] >> 4) != 4 || headerLength < IPv4Header || totalLength > packet.Length || totalLength < headerLength)
+                return;
+            byte protocol = packet[9];
+            uint source = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(12));
+            ReadOnlySpan<byte> payload = packet.Slice(headerLength, totalLength - headerLength);
+            if (protocol == ProtocolIcmp && payload.Length >= 8)
+                HandleIcmp(source, payload);
+            else if (protocol == ProtocolUdp && payload.Length >= UdpHeader)
+                HandleUdp(payload);
+        }
+
+        private static void HandleIcmp(uint source, ReadOnlySpan<byte> icmp)
+        {
+            if (icmp[0] == 0 && BinaryPrimitives.ReadUInt16BigEndian(icmp.Slice(4)) == EchoIdentifier)
+            {
+                lock (s_lock)
+                {
+                    s_echoReplied = true;
+                    s_echoReplySequence = BinaryPrimitives.ReadUInt16BigEndian(icmp.Slice(6));
+                }
+            }
+            else if (icmp[0] == 8 && Address != 0)
+            {
+                byte[] reply = icmp.ToArray();
+                reply[0] = 0;
+                reply[2] = 0;
+                reply[3] = 0;
+                BinaryPrimitives.WriteUInt16BigEndian(reply.AsSpan(2), Checksum(reply));
+                SendIPv4(source, ProtocolIcmp, reply);
+            }
+        }
+
+        private static void HandleUdp(ReadOnlySpan<byte> datagram)
+        {
+            ushort destinationPort = BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(2));
+            int length = Math.Min(BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(4)), datagram.Length);
+            if (destinationPort == DhcpClientPort && length > UdpHeader)
+            {
+                lock (s_lock)
+                    s_dhcpReply = datagram.Slice(UdpHeader, length - UdpHeader).ToArray();
+            }
+        }
+
+        /// <summary>The Internet checksum (RFC 1071) of <paramref name="data"/>.</summary>
+        private static ushort Checksum(ReadOnlySpan<byte> data)
+        {
+            uint sum = 0;
+            for (int i = 0; i + 1 < data.Length; i += 2)
+                sum += (uint)(data[i] << 8 | data[i + 1]);
+            if ((data.Length & 1) != 0)
+                sum += (uint)(data[data.Length - 1] << 8);
+            while (sum >> 16 != 0)
+                sum = (sum & 0xFFFF) + (sum >> 16);
+            return (ushort)~sum;
+        }
+    }
+}

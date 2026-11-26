@@ -24,7 +24,9 @@ STEPS = [
     ("gc", ["freed", "live"]),
     ("threads", ["threads,", "context switches"]),
     ("uptime", ["up ", " s"]),
-    ("pci", ["8086:29c0", "1af4:1042"]),
+    ("pci", ["8086:29c0", "1af4:1042", "1af4:1041"]),
+    ("net", ["address 10.0.2.15", "gateway 10.0.2.2"]),
+    ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
@@ -58,7 +60,8 @@ def main():
 
     command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "256M", "-smp", "4", "-cdrom", args[0], "-boot", "order=d",
                "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
-               "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
+               "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
+               "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
     if "disk" in options:
         command += ["-drive", f"file={options['disk']},if=none,id=disk0,format=raw,snapshot=on",

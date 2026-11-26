@@ -53,6 +53,10 @@ namespace OsNet.Kernel.Console
                 Threads();
             else if (Is(chars, nameLength, "uptime"))
                 Uptime();
+            else if (Is(chars, nameLength, "net"))
+                ShowNetwork();
+            else if (Is(chars, nameLength, "ping"))
+                Ping(new string(chars, argumentStart, line.Length - argumentStart));
             else if (Is(chars, nameLength, "pci"))
                 ListPci();
             else if (Is(chars, nameLength, "crash"))
@@ -78,9 +82,47 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  threads    scheduler statistics");
             Log.WriteLine("  uptime     time since boot");
             Log.WriteLine("  pci        PCI devices");
+            Log.WriteLine("  net        network configuration");
+            Log.WriteLine("  ping IP    send four ICMP echo requests");
             Log.WriteLine("  run APP    run an IL app from the ramdisk (JIT-compiled in the kernel)");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
+        }
+
+        private static void ShowNetwork()
+        {
+            if (!Net.NetworkStack.IsAvailable)
+            {
+                Log.WriteLine("  no network device");
+                return;
+            }
+            Log.WriteLine("  address " + Net.NetworkStack.Format(Net.NetworkStack.Address) + " mask " + Net.NetworkStack.Format(Net.NetworkStack.SubnetMask)
+                + " gateway " + Net.NetworkStack.Format(Net.NetworkStack.Gateway) + " dns " + Net.NetworkStack.Format(Net.NetworkStack.DnsServer));
+        }
+
+        private static void Ping(string target)
+        {
+            if (!Net.NetworkStack.TryParse(target.Trim(), out uint address))
+            {
+                Log.WriteLine("usage: ping A.B.C.D");
+                return;
+            }
+            for (ushort sequence = 1; sequence <= 4; sequence++)
+            {
+                long milliseconds = Net.NetworkStack.Ping(address, sequence);
+                if (milliseconds < 0)
+                {
+                    Log.WriteLine("  no reply");
+                }
+                else
+                {
+                    Log.Write("  reply from " + Net.NetworkStack.Format(address) + ": seq ");
+                    Log.WriteDecimal(sequence);
+                    Log.Write(" time ");
+                    Log.WriteDecimal((ulong)milliseconds);
+                    Log.WriteLine(" ms");
+                }
+            }
         }
 
         private static void ListPci()

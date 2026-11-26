@@ -35,6 +35,7 @@ args=(
     -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04
+    -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on   # QEMU's user-mode network: DHCP, gateway 10.0.2.2
 )
 if [[ -e /dev/kvm && -w /dev/kvm ]]; then
     args+=(-accel kvm)

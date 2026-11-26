@@ -12,8 +12,26 @@ namespace OsNet.Kernel.Testing
         {
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
             run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
+            run.Run("net.dhcp", &DhcpConfiguresAddress);
+            run.Run("net.ping_gateway", &PingsGateway);
             run.Run("fat.reads_files", &FatReadsFiles);
             run.Run("fat.writes_files", &FatWritesFiles);
+        }
+
+        /// <summary>QEMU's user-mode network hands out 10.0.2.15 with gateway 10.0.2.2 (DHCP runs from boot, in the background).</summary>
+        private static void DhcpConfiguresAddress()
+        {
+            for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
+                Threading.Scheduler.Sleep(10);
+            Assert.Equal(0x0A00_020F, Net.NetworkStack.Address, "address 10.0.2.15");
+            Assert.Equal(0x0A00_0202, Net.NetworkStack.Gateway, "gateway 10.0.2.2");
+            Assert.Equal(0xFFFF_FF00, Net.NetworkStack.SubnetMask, "/24");
+        }
+
+        private static void PingsGateway()
+        {
+            long milliseconds = Net.NetworkStack.Ping(0x0A00_0202, 1, timeoutMilliseconds: 2000);
+            Assert.True(milliseconds >= 0, "echo reply from the gateway (ARP resolved, ICMP answered)");
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>
