@@ -18,6 +18,8 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>Interrupt and exception handler nesting of the running thread (saved per thread across switches).</summary>
         public int InterruptNesting;
         public int Index;
+        /// <summary>How many times this CPU holds <see cref="Threading.KernelLock"/> (0: not held).</summary>
+        public int KernelLockDepth;
 
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);

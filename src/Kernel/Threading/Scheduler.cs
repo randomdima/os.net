@@ -12,7 +12,7 @@ namespace OsNet.Kernel.Threading
     /// running thread when another is ready.
     /// </summary>
     /// <remarks>
-    /// All state changes happen with interrupts disabled (<see cref="InterruptGuard"/>), never allocate, and
+    /// All state changes happen inside an <see cref="InterruptGuard"/> (interrupts off, kernel lock held), never allocate, and
     /// may run inside the timer interrupt. A thread interrupted by the timer keeps its full register and
     /// extended state in the interrupt frame on its own stack. Switching is a callee-saved register swap
     /// (osnet_switch_context), done from whichever context called <see cref="Schedule"/>.
@@ -91,6 +91,7 @@ namespace OsNet.Kernel.Threading
             *--sp = 0;                                                  // r14
             *--sp = 0;                                                  // r15
             thread->SavedRsp = (ulong)sp;
+            thread->KernelLockDepth = 1;                                // released by ThreadMain
 
             InterruptGuard guard = InterruptGuard.Enter();
             AddLive(thread);
@@ -103,10 +104,11 @@ namespace OsNet.Kernel.Threading
             return thread;
         }
 
-        /// <summary>Entry of every new thread (from osnet_thread_trampoline), with interrupts still disabled.</summary>
+        /// <summary>Entry of every new thread (from osnet_thread_trampoline): interrupts off, the kernel lock held once.</summary>
         [RuntimeExport("osnet_thread_main")]
         private static void ThreadMain(ThreadControlBlock* thread)
         {
+            KernelLock.Release();
             Cpu.EnableInterrupts();
             thread->Entry(thread->Argument);
             Exit();
@@ -263,9 +265,11 @@ namespace OsNet.Kernel.Threading
             }
 
             previous->InterruptNesting = cpu->InterruptNesting;
+            previous->KernelLockDepth = cpu->KernelLockDepth;
             next->State = ThreadState.Running;
             SetCurrentThreadPointer(next);
             cpu->InterruptNesting = next->InterruptNesting;
+            cpu->KernelLockDepth = next->KernelLockDepth;
             ThreadLocalStorage.Activate(next->ThreadPointer);
             s_switches++;
             SwitchContext(&previous->SavedRsp, next->SavedRsp);

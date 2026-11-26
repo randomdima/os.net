@@ -4,8 +4,8 @@ using System.Runtime.CompilerServices;
 namespace OsNet.Kernel.Threading
 {
     /// <summary>
-    /// Critical section on the (single) CPU: interrupts are disabled until <see cref="Exit"/> restores the
-    /// previous interrupt state. Nests correctly. The scheduler and every allocator use it until SMP brings spinlocks.
+    /// Kernel critical section: interrupts disabled on this CPU and <see cref="KernelLock"/> held, until
+    /// <see cref="Exit"/> releases the lock and restores the previous interrupt state. Nests correctly.
     /// </summary>
     internal readonly struct InterruptGuard
     {
@@ -19,8 +19,17 @@ namespace OsNet.Kernel.Threading
 
         private InterruptGuard(ulong flags) => _flags = flags;
 
-        public static InterruptGuard Enter() => new InterruptGuard(SaveFlagsAndDisable());
+        public static InterruptGuard Enter()
+        {
+            var guard = new InterruptGuard(SaveFlagsAndDisable());
+            KernelLock.Acquire();
+            return guard;
+        }
 
-        public void Exit() => RestoreFlags(_flags);
+        public void Exit()
+        {
+            KernelLock.Release();
+            RestoreFlags(_flags);
+        }
     }
 }

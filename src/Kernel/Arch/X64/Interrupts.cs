@@ -97,12 +97,15 @@ namespace OsNet.Kernel.Arch.X64
             }
         }
 
+        /// <summary>Every handler runs with <see cref="Threading.KernelLock"/> held (interrupts are already off).</summary>
         [RuntimeExport("osnet_interrupt_dispatch")]
         private static void Dispatch(InterruptFrame* frame)
         {
+            Threading.KernelLock.Acquire();
             PerCpu.This->InterruptNesting++;
             DispatchCore(frame);
             PerCpu.This->InterruptNesting--;
+            Threading.KernelLock.Release();
         }
 
         private static void DispatchCore(InterruptFrame* frame)

@@ -59,6 +59,8 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x98)] public ThreadControlBlock* NextSleeper;
         /// <summary>CoreLib's storage for thread statics that are not inlined in TLS (an object[][]; a GC root).</summary>
         [FieldOffset(0xA0)] public void* ThreadStaticStorage;
+        /// <summary>The thread's <see cref="KernelLock"/> depth while it is switched out (restored on its CPU when it runs).</summary>
+        [FieldOffset(0xA8)] public int KernelLockDepth;
     }
 
     /// <summary>FIFO of threads blocked on something; manipulated only inside an <see cref="InterruptGuard"/>.</summary>
