@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- os.net's ports (OS-Plan.md §3.4): interfaces and data types only, depending on the BCL and nothing os.net-specific.
+       Host services implement them; apps and other services consume them. -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Abstractions</AssemblyName>
+    <RootNamespace>OsNet</RootNamespace>
+    <OutputType>Library</OutputType>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

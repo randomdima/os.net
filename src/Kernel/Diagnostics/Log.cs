@@ -68,6 +68,15 @@ namespace OsNet.Kernel.Diagnostics
             section.Exit();
         }
 
+        /// <summary>Writes <paramref name="length"/> characters as one block: no other CPU's output lands inside it.</summary>
+        public static void Write(char* text, int length)
+        {
+            Section section = Section.Enter();
+            for (int i = 0; i < length; i++)
+                Put(text[i]);
+            section.Exit();
+        }
+
         public static void WriteLine(string text)
         {
             Section section = Section.Enter();

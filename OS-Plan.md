@@ -42,9 +42,9 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 ## 2. Where we are
 
-Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1).
+Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2).
 
-**The gap to the principles is structural.** All kernel services are compiled into the boot image as static classes, and the boot code calls them directly (`src/Kernel/KernelMain.cs`). Only apps are JIT-compiled.
+**The gap to the principles is structural.** The drivers, storage and network services are still compiled into the boot image as static classes, started by the boot code before the host (`src/Kernel/KernelMain.cs`). Only the host and apps are JIT-compiled.
 
 | Area | Today | Target |
 |---|---|---|
@@ -196,7 +196,7 @@ Today all of these already sit behind three types (`Drivers/Virtio/VirtioPciTran
 - **What apps may inject.** Apps inject app-facing services: facades scoped to the app, so that the app's resources are tracked and released with it. Injecting a driver directly is reserved for system components.
 - **Apps share managed objects.** An app can export services and pass objects, delegates and data to other apps by reference. There is no copying and no serialization; that is the point of a shared runtime. The rules that keep stop and unload working are §3.11's to settle.
 - **Contract shape.** Cross-app contracts are interfaces and types from shared assemblies (the BCL, contract assemblies), not from an app's private assemblies. Operations that can take long are async; quick ones need not be.
-- **The shell** is a host component that starts, lists and stops apps through an app-manager service. Today it is `apps/Shell` plus `OsNet.Runtime.AppLauncher`.
+- **The shell** is a host component that starts, lists and stops apps through an app-manager service. Since P2 it is the host's `ShellService` over `IAppManager`; stopping apps comes with P6.
 
 ### 3.8 Concurrency and scheduling
 
@@ -258,7 +258,7 @@ Today all of these already sit behind three types (`Drivers/Virtio/VirtioPciTran
 
 ### 3.10 Performance considerations
 
-- **Boot JIT cost.** Moving services to the host world moves their compilation to boot time. Today the first app costs about 0.26 s under TCG (`ee.run_hello`); a network stack and a file system will cost seconds under TCG and much less under KVM. Mitigations, in order:
+- **Boot JIT cost.** Moving services to the host world moves their compilation to boot time. The first app costs about 0.26 s under TCG (`ee.run_hello`); the Generic Host with its shell costs about 9 s (P2), and a network stack and a file system will add seconds under TCG and much less under KVM. Mitigations, in order:
   1. tiering, which exists;
   2. keep cold paths cold;
   3. a persistent code cache (P8).
@@ -385,6 +385,8 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D13 | **Device interrupts are ordinary .NET waits (blocking or awaitable) behind an interrupt-line capability; CPU exceptions stay hardware traps** | **New** | Principle 5 (§3.5). Pure polling wastes a core per device, and badly so under QEMU. NAPI-style draining under load. |
 | D14 | **App = scope + load context + scheduler context + cancellation, in one shared runtime; apps share managed objects** | **New**; the sharing rules are open (§3.11) | Principle 7. Messages only would give up the shared runtime's benefit. An AsyncContext alone was rejected as the isolation unit. |
 | D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | **New** | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
+| D16 | **The host (`OsNet.Host`, in the ramdisk's `/system`) runs on the boot thread; when it returns, for any reason, the nucleus takes the console back and runs the recovery shell. The ports assembly is `OsNet.Abstractions`.** | Done (P2) | The boot thread has nothing else to do, and its return is the one signal that the host is gone. The shell's restarts are the host's business (a getty-like hosted service), so the nucleus needs no supervisor. The ports name follows `Microsoft.Extensions.*.Abstractions`. |
+| D17 | **Until P6, an unhandled exception on an app thread other than its main thread ends that thread only** | Done (P2) | With the host as init, upstream's fail-fast would take the machine down for one failed work item (Tech-Debt C28). Ending the owning app needs P6's per-app scope. |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -462,7 +464,12 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 - **Fold-in** (the engine hot paths DI exercises): generic virtual method dispatch cache; static-base and thread-static fast paths; incremental reflection maps; stack-trace name truncation.
 - **Exit criteria:** `apps/Web` serves requests. A minimal Generic Host app with a hosted service starts and stops cleanly. Startup time is recorded.
 
-### P2 — System host as init
+### P2 — System host as init (done)
+- **Result:** boot reaches the host's shell; the system test crashes the shell until the host gives up, drives the recovery shell, starts the host again with `init` and powers off through the host. Boot to the shell under TCG, cold: 11.9–12.9 s from QEMU start under BIOS, of which 8.8–9.7 s after kernel entry is the host JIT-compiling the Generic Host, and 14.4 s under UEFI (9.4 s after entry), against 3.0 s and 5.1 s (0.4 s after entry) to the kernel shell before (README.md). KVM was not available on the measuring machine, so the KVM figure is still owed; it belongs to P8's baseline in any case.
+- **Calls made:**
+  - R12 (the terminal as a host service) moves to P3: it was not in this scope, and the host's framebuffer renderer needs the capability API P3 brings.
+  - C28 is contained per thread, not per app (D17); the app-level remainder stays with P6.
+  - The host replaces the console lifetime with one tied to the machine, and binds options through the configuration binder's source generator: together about 2 s less boot JIT under TCG.
 - **Scope:**
   - the nucleus starts `OsNet.Host` from the ramdisk at boot;
   - the shell becomes a hosted service, and the app manager replaces `AppLauncher`;
@@ -476,6 +483,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - boot time under KVM and TCG is recorded against the P0 baseline.
 
 ### P3 — Capabilities, interrupt lines, storage in the host
+- **Fold-in:** the terminal becomes a host service over a framebuffer capability and nucleus input, and the nucleus log goes serial-only once it is up (§3.6, Tech-Debt R12).
 - **Scope:**
   - the nucleus capability API (MMIO, DMA, interrupt line, port I/O, PCI config) and the host PCI enumerator with driver matching;
   - interrupt-line capability with blocking and awaitable waits; the driver completion-thread shape (§3.5);
@@ -570,7 +578,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - command-line parsing;
   - digests compared differentially against the BCL.
 
-  Today only `FrameBitmap` and `CallFrameInfo` are covered.
+  Today `FrameBitmap`, `CallFrameInfo`, `AddressMap`, the host's command-line parsing and its restart policy are covered.
 - **In-kernel suites** (`src/Kernel/Testing`). These cover the nucleus and the engine against real (emulated) hardware semantics. Every test is isolated: an exception fails the test, not the run, and a filter that matches nothing fails the run.
 - **System tests** (`tools/system-test.py`). Boot to the shell and drive it over serial, plus host-side HTTP checks through the port forward. They focus on shell and service behaviour, not on re-running in-kernel tests.
 - **Conformance.** `apps/Bcl` (about 80 checks) grows with each phase. dotnet/runtime's own tests are IL apps and the official yardstick. Selected `src/tests` (JIT, GC, exceptions, threading) start running from P1, with the pass rate tracked; library tests follow once xUnit hosting works.
@@ -588,7 +596,7 @@ Handed to implementation; each is decided when its phase starts.
 
 1. **BCL ABI binding** (§3.3): exactly how the binder targets host methods (option B), and the calling-convention mechanics.
 2. **Interrupt-line API** (§3.5): the shape of the blocking and awaitable waits; one completion thread per queue (default) versus a shared waiter for many lines.
-3. **Names and boundaries** of the contracts assembly and the host assembly, and whether drivers live in one assembly or one per driver.
+3. **Driver assembly boundaries:** one assembly for all drivers, or one per driver (P3). The contracts and host assemblies are named (D16).
 4. **DI container:** `Microsoft.Extensions.DependencyInjection` (default) or a source-generated container, if P1 or P2 measurements call for it.
 5. **Ramdisk format and builder:** today Limine modules with a generated list. Decide whether the host closure warrants an archive format.
 6. **Terminal split:** what stays in the nucleus for recovery, and what the host terminal owns.

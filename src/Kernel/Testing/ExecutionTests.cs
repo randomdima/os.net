@@ -61,7 +61,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.csi_runs_lines", &CsiRunsLines);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.app_thread_unhandled_exception", &AppThreadUnhandledException);
-            run.Run("ee.shell_scripted", &ShellScripted);
+            run.Run("ee.host_shell_scripted", &HostShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
             run.Run("ee.run_from_disk", &RunsAppFromDisk);
             run.Run("ee.run_primes", &RunsPrimes);
@@ -313,12 +313,16 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
         }
 
-        /// <summary>The IL shell reads commands from the console: here a script queued as keyboard input.</summary>
-        private static void ShellScripted()
+        /// <summary>
+        /// The system host starts its shell, which reads commands from the console: here a script queued as keyboard
+        /// input. The shell restarts after <c>crash</c>, and <c>recovery</c> stops the host with exit code 0.
+        /// </summary>
+        private static void HostShellScripted()
         {
-            foreach (char c in "apps\necho from the IL shell\nrun hello\nrun fault\ntime\nexit\n")
+            foreach (char c in "apps\necho from the host shell\nrun hello\nrun fault thread\nconfig app\ncrash\ntime\nrecovery\n")
                 Console.ConsoleInput.Push(c);
-            Assert.Equal(0, (ulong)ExecutionEngine.Run("shell"), "shell.dll exit code after 'exit'");
+            Assert.Equal(0, (ulong)SystemHost.Run(), "OsNet.Host exit code after 'recovery'");
+            Console.ConsoleInput.Claim(null);
         }
 
         /// <summary>The conformance subset: bcl.dll returns its number of failing checks.</summary>

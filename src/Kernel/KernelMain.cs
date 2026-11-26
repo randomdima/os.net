@@ -66,6 +66,32 @@ namespace OsNet.Kernel
         private static void MainOnKernelStack()
         {
             Scheduler.AdoptBootStack(s_bootStackBottom, s_bootStackTop);
+            InitializeCpus();
+            StartBuiltInServices();
+            Cpu.EnableInterrupts();
+
+            Report();
+
+            if (CommandLine.HasFlag("crash"))
+                CrashDiagnostics.PageFaultInNestedCalls();
+
+            Net.NetworkStack.StartConfiguration();
+            if (CommandLine.TestMode)
+            {
+                bool passed = KernelTests.RunAll();
+                QemuDebugExit.Exit(passed ? QemuDebugExit.Success : QemuDebugExit.Failure);
+                Cpu.HaltForever();
+            }
+
+            Log.WriteLine("os.net: boot ok");
+            if (!CommandLine.HasFlag("recovery"))
+                Execution.SystemHost.Run();
+            Console.KernelShell.Run();
+        }
+
+        /// <summary>Time, interrupt routing and the application processors: the nucleus proper.</summary>
+        private static void InitializeCpus()
+        {
             Tsc.Initialize(s_boot);
             RealTimeClock.Initialize();
             LocalApic.Initialize();
@@ -77,6 +103,14 @@ namespace OsNet.Kernel
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();
             Smp.StartApplicationProcessors(s_boot);
+        }
+
+        /// <summary>
+        /// Devices, storage, network and console input, still compiled into the nucleus: they move into the host as
+        /// services in P3 (storage) and P5 (network). The host needs them running before it starts.
+        /// </summary>
+        private static void StartBuiltInServices()
+        {
             Drivers.Pci.PciBus.Initialize();
             Drivers.Storage.VirtioBlock.Probe();
             Drivers.Network.VirtioNet.Probe();
@@ -84,24 +118,6 @@ namespace OsNet.Kernel
             Console.ConsoleInput.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();
-            Cpu.EnableInterrupts();
-
-            Report();
-
-            if (CommandLine.HasFlag("crash"))
-                CrashDiagnostics.PageFaultInNestedCalls();
-
-            if (CommandLine.TestMode)
-            {
-                Net.NetworkStack.StartConfiguration();
-                bool passed = KernelTests.RunAll();
-                QemuDebugExit.Exit(passed ? QemuDebugExit.Success : QemuDebugExit.Failure);
-                Cpu.HaltForever();
-            }
-
-            Net.NetworkStack.StartConfiguration();
-            Log.WriteLine("os.net: boot ok");
-            Console.KernelShell.Run();
         }
 
         private static void RequireResponses(BootRequests* boot)

@@ -9,16 +9,16 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Console
 {
     /// <summary>
-    /// Built-in recovery shell: inspects and controls the kernel. Applications and the real shell arrive as IL
-    /// assemblies with the execution engine (OS-Plan.md M4/M5).
+    /// The nucleus's recovery shell: inspects and controls the kernel when the system host (and its shell) is not
+    /// running, because it stopped, failed, or the <c>recovery</c> flag skipped it. Serial and keyboard both reach it.
     /// </summary>
     internal static unsafe class KernelShell
     {
-        private const string Prompt = "os.net> ";
+        private const string Prompt = "recovery> ";
 
         public static void Run()
         {
-            Log.WriteLine("os.net kernel shell. Type 'help' for commands.");
+            Log.WriteLine("os.net recovery shell. Type 'help' for commands.");
             while (true)
             {
                 Log.Write(Prompt);
@@ -65,8 +65,12 @@ namespace OsNet.Kernel.Console
                 CrashDiagnostics.PageFaultInNestedCalls();
             else if (Is(chars, nameLength, "run"))
                 RunApp(chars + argumentStart, line.Length - argumentStart);
+            else if (Is(chars, nameLength, "init"))
+                Execution.SystemHost.Run();
             else if (Is(chars, nameLength, "poweroff"))
-                PowerOff();
+                Machine.PowerOff();
+            else if (Is(chars, nameLength, "reboot"))
+                Machine.Reboot();
             else
             {
                 Log.Write("unknown command: ");
@@ -88,8 +92,10 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  ping IP    send four ICMP echo requests");
             Log.WriteLine("  host NAME  look up a name's IPv4 addresses (DNS)");
             Log.WriteLine("  run APP .. run an IL app (ramdisk or /disk/apps, JIT-compiled) with arguments");
+            Log.WriteLine("  init       start the system host (OsNet.Host) again");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
+            Log.WriteLine("  reboot     restart the machine");
         }
 
         private static void ShowNetwork()
@@ -240,13 +246,6 @@ namespace OsNet.Kernel.Console
             Log.Write(" ms (");
             Log.WriteDecimal(Execution.JitHost.CompiledMethods - compiledBefore);
             Log.WriteLine(" methods JIT-compiled)");
-        }
-
-        private static void PowerOff()
-        {
-            Log.WriteLine("os.net: powering off");
-            QemuDebugExit.Exit(QemuDebugExit.Success);
-            Cpu.HaltForever();     // real hardware: ACPI S5 needs AML (uACPI, M8)
         }
 
         private static bool Is(char* text, int length, string word)

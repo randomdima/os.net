@@ -138,7 +138,15 @@ namespace OsNet.Kernel.Execution
                 return -2;
             }
             string[] arguments = new string(commandLine, 0, commandLineLength).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return RunModule(module, module.Assembly.GetName().Name, arguments);
+            try
+            {
+                return RunModule(module, module.Assembly.GetName().Name, arguments);
+            }
+            catch (BadImageFormatException e)
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot run image: " + e.Message);
+                return -2;
+            }
         }
 
         private static int RunModule(EcmaModule module, string appName, string[] arguments)
@@ -189,7 +197,20 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>OsNetApps_Run: runs another app from app code (same domain, same thread).</summary>
-        public static int RunFromApp(char* name, int length) => RunCommandLine(new string(name, 0, length));
+        /// <returns>The exit code; -1 if there is no such app, -2 if it cannot run (no entry point, say).</returns>
+        public static int RunFromApp(char* name, int length)
+        {
+            string commandLine = new string(name, 0, length);
+            try
+            {
+                return RunCommandLine(commandLine);
+            }
+            catch (Exception e)         // a kernel exception: it must not unwind into the calling app's frames
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot run " + commandLine + ": " + e.Message);
+                return -2;
+            }
+        }
 
         /// <summary>OsNetApps_TypeName: the full name of an app object's type, into <paramref name="buffer"/>.</summary>
         public static int TypeName(void* obj, char* buffer, int capacity)

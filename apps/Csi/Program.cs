@@ -9,6 +9,7 @@ using OsNet.Runtime;
 // that failed to compile or run.
 const string Usings = "using System;\nusing System.Collections.Generic;\nusing System.IO;\nusing System.Linq;\n#line 1\n";
 Console.WriteLine("C# on os.net: enter an expression or statements; 'exit' leaves.");
+var apps = new AppManager();
 int submissions = 0;
 int failures = 0;
 while (true)
@@ -31,7 +32,7 @@ while (true)
         continue;
     }
     long compileMilliseconds = watch.ElapsedMilliseconds;
-    int exitCode = AppLauncher.RunImage(image);
+    int exitCode = apps.RunImage(image);
     if (exitCode != 0)
     {
         Console.WriteLine($"(exit code {exitCode})");

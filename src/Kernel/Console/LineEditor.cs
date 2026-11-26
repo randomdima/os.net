@@ -8,14 +8,15 @@ namespace OsNet.Kernel.Console
     {
         public const int MaxLength = 200;
 
-        /// <returns>The line without its terminator; null when Ctrl+C abandons it.</returns>
+        /// <returns>The line without its terminator; null when Ctrl+C abandons it or the console is another thread's.</returns>
         public static string ReadLine()
         {
             char* buffer = stackalloc char[MaxLength];
             int length = 0;
             while (true)
             {
-                char c = ConsoleInput.Read();
+                if (!ConsoleInput.TryRead(out char c))
+                    return null;
                 if (c == '\n')
                 {
                     Log.WriteChar('\n');

@@ -69,7 +69,6 @@ OBJECTS_DLL := $(BUILD)/bin/Objects/$(CONFIG)/net11.0/objects.dll
 HELLO_DLL   := $(BUILD)/bin/Hello/$(CONFIG)/net11.0/hello.dll
 THREADS_DLL := $(BUILD)/bin/Threads/$(CONFIG)/net11.0/threads.dll
 TASKS_DLL   := $(BUILD)/bin/Tasks/$(CONFIG)/net11.0/tasks.dll
-SHELL_DLL   := $(BUILD)/bin/Shell/$(CONFIG)/net11.0/shell.dll
 FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
 BCL_DLL     := $(BUILD)/bin/Bcl/$(CONFIG)/net11.0/bcl.dll
 PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
@@ -85,19 +84,37 @@ SDK_VERSION := $(shell dotnet --version)
 ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Roslyn/bincore/
 CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
 CSI_DLL     := $(BUILD)/bin/Csi/$(CONFIG)/net11.0/csi.dll
-# ASP.NET Core: the shared framework from the SDK installation (which also carries Microsoft.Extensions.Hosting and
-# the DI container), a Kestrel app and a Generic Host app; on the data disk too.
+# ASP.NET Core: the shared framework from the SDK installation, a Kestrel app and a Generic Host app; on the data disk
+# too, except what the system host needs to start (HOST_FRAMEWORK): the disk is mounted by the host.
 ASPNET_DIR  := $(dir $(realpath $(shell command -v dotnet)))shared/Microsoft.AspNetCore.App/11.0.0/
+# What the system host needs from the shared framework: the closure of Microsoft.Extensions.Hosting beyond the core
+# framework, which has only the abstractions. It goes in the ramdisk.
+HOST_ASPNET_LIBS := Microsoft.Extensions.Configuration Microsoft.Extensions.Configuration.Binder \
+                    Microsoft.Extensions.Configuration.CommandLine Microsoft.Extensions.Configuration.EnvironmentVariables \
+                    Microsoft.Extensions.Configuration.FileExtensions Microsoft.Extensions.Configuration.Json \
+                    Microsoft.Extensions.Configuration.UserSecrets Microsoft.Extensions.DependencyInjection \
+                    Microsoft.Extensions.Diagnostics Microsoft.Extensions.FileProviders.Physical Microsoft.Extensions.FileSystemGlobbing \
+                    Microsoft.Extensions.Hosting Microsoft.Extensions.Logging Microsoft.Extensions.Logging.Configuration \
+                    Microsoft.Extensions.Logging.Console Microsoft.Extensions.Logging.Debug Microsoft.Extensions.Logging.EventLog \
+                    Microsoft.Extensions.Logging.EventSource Microsoft.Extensions.Options.ConfigurationExtensions System.Diagnostics.EventLog
+HOST_FRAMEWORK := $(addprefix $(ASPNET_DIR),$(addsuffix .dll,$(HOST_ASPNET_LIBS)))
 WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
-DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(wildcard $(ASPNET_DIR)*.dll)
+DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(filter-out $(HOST_FRAMEWORK),$(wildcard $(ASPNET_DIR)*.dll))
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
 
-# os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md D6).
+# os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the framework's
+# by name (OS-Plan.md D6).
+OSNET_ABSTRACTIONS_DLL := $(BUILD)/bin/OsNet.Abstractions/$(CONFIG)/net11.0/OsNet.Abstractions.dll
 OSNET_RUNTIME_DLL := $(BUILD)/bin/OsNet.Runtime/$(CONFIG)/net11.0/OsNet.Runtime.dll
 OSNET_STACKTRACE_DLL := $(BUILD)/bin/System.Private.StackTraceMetadata/$(CONFIG)/net11.0/System.Private.StackTraceMetadata.dll
-OSNET_FRAMEWORK   := $(OSNET_RUNTIME_DLL) $(OSNET_STACKTRACE_DLL)
+OSNET_FRAMEWORK   := $(OSNET_ABSTRACTIONS_DLL) $(OSNET_RUNTIME_DLL) $(OSNET_STACKTRACE_DLL)
+OSNET_FRAMEWORK_SOURCES := $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
+
+# The system host the nucleus starts at boot (OS-Plan.md §3.2), with what it needs, in the ramdisk's /system.
+HOST_DLL := $(BUILD)/bin/OsNet.Host/$(CONFIG)/net11.0/OsNet.Host.dll
+SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(HOST_FRAMEWORK)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md D4: each app domain loads its own CoreLib).
@@ -112,7 +129,8 @@ FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq 
                    System.Security.Cryptography System.IO.Compression System.Formats.Asn1 System.Net.Quic \
                    System.Reflection.Metadata System.Text.Encoding.CodePages System.Linq.Expressions System.Reflection.Emit \
                    System.Private.Xml System.Private.Xml.Linq System.Text.Json System.Text.Encodings.Web System.IO.Pipelines System.Console \
-                   System.Net.WebSockets System.ComponentModel.TypeConverter System.ComponentModel.Annotations System.Diagnostics.Process
+                   System.Net.WebSockets System.ComponentModel.TypeConverter System.ComponentModel.Annotations System.Diagnostics.Process \
+                   System.Drawing.Primitives System.Runtime.Serialization.Formatters
 # Microsoft.Extensions abstractions (dependency injection, options, logging, hosting) are part of the core
 # framework in .NET 11; ASP.NET Core builds on them.
 # NativeAOT's private libraries (CoreLib and the reflection stack) come from the pack's native/ directory.
@@ -152,8 +170,8 @@ IMAGE_METADATA := $(BUILD)/osnet.metadata
 $(METADATA_GEN): $(RUNTIME_SRC)/.complete $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
 	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(OSNET_FRAMEWORK) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(OSNET_FRAMEWORK) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS)
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS)
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -169,9 +187,6 @@ $(THREADS_DLL): $(wildcard apps/Threads/*.cs apps/Threads/*.csproj)
 
 $(TASKS_DLL): $(wildcard apps/Tasks/*.cs apps/Tasks/*.csproj)
 	dotnet build apps/Tasks -c $(CONFIG) --nologo -v q
-
-$(SHELL_DLL): $(wildcard apps/Shell/*.cs apps/Shell/*.csproj framework/OsNet.Runtime/*.cs)
-	dotnet build apps/Shell -c $(CONFIG) --nologo -v q
 
 $(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
 	dotnet build apps/Fault -c $(CONFIG) --nologo -v q
@@ -201,14 +216,20 @@ $(WEB_DLL): $(wildcard apps/Web/*.cs apps/Web/*.csproj)
 $(GENERICHOST_DLL): $(wildcard apps/GenericHost/*.cs apps/GenericHost/*.csproj)
 	dotnet build apps/GenericHost -c $(CONFIG) --nologo -v q
 
-$(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.cs framework/OsNet.Runtime/*.cs)
+$(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.cs) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Csi -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
 $(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
 	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q
 
-$(OSNET_RUNTIME_DLL): $(wildcard framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
+$(OSNET_ABSTRACTIONS_DLL): $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj)
+	dotnet build framework/OsNet.Abstractions -c $(CONFIG) --nologo -v q
+
+$(OSNET_RUNTIME_DLL): $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
+
+$(HOST_DLL): $(wildcard host/OsNet.Host/*.cs host/OsNet.Host/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build host/OsNet.Host -c $(CONFIG) --nologo -v q
 
 $(OSNET_STACKTRACE_DLL): $(wildcard framework/System.Private.StackTraceMetadata/*.cs framework/System.Private.StackTraceMetadata/*.csproj)
 	dotnet build framework/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
@@ -223,7 +244,7 @@ define make-iso
 	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
 	cp $(APP_DLLS) $(3)/apps/
-	cp $$(cat $(FRAMEWORK_LIST)) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) $(3)/system/
+	cp $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(IMAGE_METADATA) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
 	for f in $(3)/system/*.dll $(3)/system/*.metadata $(3)/apps/*.dll; do echo "    module_path: boot():/$${f#$(3)/}"; done >> $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
@@ -242,7 +263,7 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(IMAGE_METADATA) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
@@ -254,7 +275,7 @@ $(BUILD)/limine-test.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(IMAGE_METADATA) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test)
 
 run: $(ISO) $(DISK_IMG)
@@ -285,9 +306,14 @@ test-uefi: $(TEST_ISO) $(DISK_IMG)
 host-test:
 	dotnet test tests/HostTests --nologo -v q
 
-# The normal image (no kernel command line), driven through the kernel shell over serial.
-$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(OSNET_FRAMEWORK) $(IMAGE_METADATA) Makefile boot/limine.conf $(LIMINE)/limine
-	$(call make-iso,$@,boot/limine.conf,$(ISO_ROOT)-system)
+# The normal image, driven through the host's shell and the recovery shell over serial. Its one kernel option
+# reaches the host's configuration: the shell gives up after two failures instead of three.
+SYSTEM_TEST_CMDLINE := Shell.MaxFailures=2
+$(BUILD)/limine-system.conf: boot/limine.conf Makefile
+	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)|' $< > $@
+
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(IMAGE_METADATA) Makefile $(BUILD)/limine-system.conf $(LIMINE)/limine
+	$(call make-iso,$@,$(BUILD)/limine-system.conf,$(ISO_ROOT)-system)
 
 system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	python3 -I tools/system-test.py $< --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(DISK_IMG)
@@ -298,7 +324,7 @@ system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 check: host-test test test-uefi system-test system-test-uefi
 
 clean:
-	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
+	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/limine-system.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
 
 distclean:
 	rm -rf $(BUILD)

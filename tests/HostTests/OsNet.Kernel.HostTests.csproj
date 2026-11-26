@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Host-side unit tests for kernel logic that has no hardware dependency. Kernel sources are compiled in
-    directly (against the real BCL), so anything listed here must stay within the API surface the kernel
-    corelib shares with the BCL (OS-Plan.md §9, layer 1).
+    Host-side unit tests for kernel and system-host logic that has no hardware dependency. Their sources are
+    compiled in directly (against the real BCL), so anything listed here must stay within the API surface the
+    kernel corelib shares with the BCL (OS-Plan.md §7).
   -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -14,6 +14,8 @@
     <Compile Include="../../src/Kernel/Memory/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
     <Compile Include="../../src/Kernel/Runtime/Unwinding/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
     <Compile Include="../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
+    <Compile Include="../../host/OsNet.Host/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
+    <Compile Include="../../host/OsNet.Host/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
   </ItemGroup>
 
   <ItemGroup>

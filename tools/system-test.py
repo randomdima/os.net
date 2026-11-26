@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Boots the normal os.net image and drives the kernel shell over serial (OS-Plan.md section 9, layer 4).
+"""Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
 
-Each step waits for the shell prompt, sends a command, and checks the reply. --only runs just the steps whose
-command starts with one of the given prefixes (for iterating on one step). The run passes only if every
-check holds and `poweroff` makes QEMU exit through isa-debug-exit with the success status.
+Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
+crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
+there, and power off through the host. --only runs just the steps whose command starts with one of the given
+prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` makes QEMU exit
+through isa-debug-exit with the success status.
 """
 import os
 import select
@@ -18,7 +20,7 @@ import urllib.request
 
 PROMPT = b"os.net> "
 
-IL_PROMPT = b"il> "
+RECOVERY_PROMPT = b"recovery> "
 
 HTTPD_GUEST_PORT = 8080
 
@@ -75,16 +77,11 @@ def query_web(host_port):
 # (command, substrings that must appear in its output[, prompt that follows[, (output marker, host action)]])
 # A host action runs once the marker is printed and returns a list of failures.
 STEPS = [
-    ("help", ["poweroff", "threads"]),
+    ("help", ["apps", "recovery", "poweroff"]),
     ("echo system test 123", ["system test 123"]),
-    ("mem", ["KiB free of", "collections"]),
-    ("gc", ["freed", "live"]),
-    ("threads", ["threads,", "context switches"]),
+    ("config Shell", ["Shell:MaxFailures = 2"]),
     ("uptime", ["up ", " s"]),
-    ("pci", ["8086:29c0", "1af4:1042", "1af4:1041"]),
-    ("net", ["address 10.0.2.15", "gateway 10.0.2.2"]),
-    ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"]),
-    ("host localhost", ["localhost has address 127.0.0.1"]),
+    ("apps", ["hello", "fault", "diskhello"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
@@ -94,19 +91,37 @@ STEPS = [
     ("run web", ["web: stopped after 3 requests", "web exited with 0"], PROMPT, (b"web: listening on port", query_web)),
     ("run generichost", ["generichost: started in", "Hello, os.net (3 of 3)", "Stopping after 3 greetings",
                          "generichost: stopped", "generichost: 3 greetings", "generichost exited with 3"]),
-    ("run shell", ["os.net IL shell"], IL_PROMPT),
-    ("apps", ["hello", "shell", "tasks", "diskhello"], IL_PROMPT),
-    ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], IL_PROMPT),
     ("run fault", ["Unhandled exception: System.InvalidOperationException: deliberate failure",
-                   "at OsNet.Apps.Fault.Program.Fail(System.Int32)", "fault exited with 255"], IL_PROMPT),
-    ("time", [" UTC"], IL_PROMPT),
-    ("ls /disk", ["docs/", "readme.txt", "52 B"], IL_PROMPT),
-    ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."], IL_PROMPT),
-    ("cat /disk/missing.txt", ["cat: "], IL_PROMPT),
-    ("run primes", ["on 4 CPUs", "parallel:", "primes exited with 0"], IL_PROMPT),
-    ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello exited with 7"], IL_PROMPT),
-    ("exit", ["shell exited with 0"]),
+                   "at OsNet.Apps.Fault.Program.Fail(System.Int32)", "fault exited with 255"]),
+    ("run fault thread", ["Unhandled exception on thread", "(doomed): System.InvalidOperationException: deliberate failure",
+                          "fault: main thread continues after its thread failed", "fault exited with 3"]),
+    ("run fault pool", ["Unhandled exception on thread", "fault: the pool still runs work", "fault exited with 4"]),
+    ("run nosuchapp", ["no app named 'nosuchapp'"]),
+    ("time", [" UTC"]),
+    ("ls /disk", ["docs/", "readme.txt", "52 B"]),
+    ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."]),
+    ("cat /disk/missing.txt", ["cat: "]),
+    ("run primes", ["on 4 CPUs", "parallel:", "primes exited with 0"]),
+    ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello exited with 7"]),
     ("nonsense", ["unknown command: nonsense"]),
+    ("exit", ["os.net shell. Type 'help' for commands."]),
+    ("crash", ["The shell failed; restarting it", "shell crash requested", "os.net shell. Type 'help' for commands."]),
+    ("crash", ["The shell failed 2 times within 60 s", "OsNet.Host exited with 1; recovery shell", "os.net recovery shell"],
+     RECOVERY_PROMPT),
+    ("help", ["poweroff", "threads", "init"], RECOVERY_PROMPT),
+    ("echo system test 123", ["system test 123"], RECOVERY_PROMPT),
+    ("mem", ["KiB free of", "collections"], RECOVERY_PROMPT),
+    ("gc", ["freed", "live"], RECOVERY_PROMPT),
+    ("threads", ["threads,", "context switches"], RECOVERY_PROMPT),
+    ("uptime", ["up ", " s"], RECOVERY_PROMPT),
+    ("pci", ["8086:29c0", "1af4:1042", "1af4:1041"], RECOVERY_PROMPT),
+    ("net", ["address 10.0.2.15", "gateway 10.0.2.2"], RECOVERY_PROMPT),
+    ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"], RECOVERY_PROMPT),
+    ("host localhost", ["localhost has address 127.0.0.1"], RECOVERY_PROMPT),
+    ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], RECOVERY_PROMPT),
+    ("nonsense", ["unknown command: nonsense"], RECOVERY_PROMPT),
+    ("init", ["starting OsNet.Host", "Shell ready", "os.net shell."]),
+    ("echo back in the host", ["back in the host"]),
 ]
 
 OVMF_CANDIDATES = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"]
@@ -138,8 +153,9 @@ def main():
             return 2
         command += ["-bios", firmware]
 
+    started = time.monotonic()
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    deadline = time.monotonic() + timeout
+    deadline = started + timeout
     transcript = bytearray()
     # Written as it arrives, so a hung step can be inspected while the run waits.
     log = open(options["log"], "wb") if "log" in options else None
@@ -174,8 +190,9 @@ def main():
         steps = [s for s in STEPS if s[0].startswith(prefixes)]
     failures = []
     if read_until(PROMPT) is None:
-        failures.append("no shell prompt after boot")
+        failures.append("no host shell prompt after boot")
     else:
+        print(f"system-test: host shell prompt {time.monotonic() - started:.1f} s after QEMU started")
         for step, expected, *rest in steps:
             prompt = rest[0] if rest else PROMPT
             action = rest[1] if len(rest) > 1 else None

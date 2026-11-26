@@ -18,6 +18,7 @@ namespace OsNet.Kernel.Console
         private static ulong s_dropped;
         private static KernelEvent s_available;
         private static KernelEvent s_dumpRequested;
+        private static ThreadControlBlock* s_owner;
         private const char DumpThreads = '\x1C';
 
         public static ulong Dropped => s_dropped;
@@ -61,21 +62,40 @@ namespace OsNet.Kernel.Console
             s_available.Set();
         }
 
-        public static char Read()
+        /// <summary>
+        /// Gives the console to <paramref name="owner"/>, or to every thread when null. Reads on other threads, those
+        /// blocked now included, see end of input: the host's shell thread, once the nucleus takes the console back.
+        /// </summary>
+        public static void Claim(ThreadControlBlock* owner)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            s_owner = owner;
+            s_available.Set();
+            guard.Exit();
+        }
+
+        /// <summary>Waits for the next character.</summary>
+        /// <returns>False if another thread owns the console (<see cref="Claim"/>).</returns>
+        public static bool TryRead(out char c)
         {
             while (true)
             {
                 InterruptGuard guard = InterruptGuard.Enter();
+                if (s_owner != null && s_owner != Scheduler.Current)
+                {
+                    guard.Exit();
+                    c = '\0';
+                    return false;
+                }
                 if (s_count > 0)
                 {
-                    char c = s_buffer[s_head];
+                    c = s_buffer[s_head];
                     s_head = (s_head + 1) % Capacity;
                     s_count--;
-                    if (s_count == 0)
-                        s_available.Reset();
                     guard.Exit();
-                    return c;
+                    return true;
                 }
+                s_available.Reset();
                 guard.Exit();
                 s_available.Wait();
             }

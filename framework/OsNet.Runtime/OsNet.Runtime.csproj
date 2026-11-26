@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- os.net's own API for apps: hosting entry points, launching other apps. Calls into the os.net ABI. -->
+  <!-- os.net's own API for apps: hosting entry points, the app manager. Calls into the os.net ABI. -->
   <PropertyGroup>
     <AssemblyName>OsNet.Runtime</AssemblyName>
     <RootNamespace>OsNet.Runtime</RootNamespace>
@@ -8,4 +8,7 @@
     <DebugType>none</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OsNet.Abstractions/OsNet.Abstractions.csproj" />
+  </ItemGroup>
 </Project>
