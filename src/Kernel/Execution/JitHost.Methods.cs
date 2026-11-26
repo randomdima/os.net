@@ -36,9 +36,14 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getArgNext, (delegate*<IntPtr, IntPtr*, CORINFO_ARG_LIST_STRUCT_*, CORINFO_ARG_LIST_STRUCT_*>)&GetArgNext);
             Set(JitCallback.getArgType, (delegate*<IntPtr, IntPtr*, CORINFO_SIG_INFO*, CORINFO_ARG_LIST_STRUCT_*, CORINFO_CLASS_STRUCT_**, CorInfoTypeWithMod>)&GetArgType);
             Set(JitCallback.getArgClass, (delegate*<IntPtr, IntPtr*, CORINFO_SIG_INFO*, CORINFO_ARG_LIST_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetArgClass);
+            Set(JitCallback.getLocationOfThisType, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CORINFO_LOOKUP_KIND*, void>)&GetLocationOfThisType);
             Set(JitCallback.findCallSiteSig, (delegate*<IntPtr, IntPtr*, CORINFO_MODULE_STRUCT_*, uint, CORINFO_CONTEXT_STRUCT*, CORINFO_SIG_INFO*, void>)&FindCallSiteSig);
             Set(JitCallback.getArrayIntrinsicID, (delegate*<IntPtr, IntPtr*, CORINFO_METHOD_STRUCT_*, CorInfoArrayIntrinsic>)&GetArrayIntrinsicID);
         }
+
+        /// <summary>Where a method's generic context comes from: nowhere, since every instantiation is compiled exactly.</summary>
+        private static void GetLocationOfThisType(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* context, CORINFO_LOOKUP_KIND* result)
+            => *result = default;
 
         /// <summary>The signature of the method a call-site token names, in its method's IL.</summary>
         private static void FindCallSiteSig(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, CORINFO_CONTEXT_STRUCT* context, CORINFO_SIG_INFO* sig)
