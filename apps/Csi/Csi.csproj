@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Interactive C#: each line is compiled by Roslyn in this process and run from memory (OsNetApps_RunImage). -->
+  <PropertyGroup>
+    <AssemblyName>csi</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <RoslynDir Condition="'$(RoslynDir)' == ''">$(NetCoreRoot)sdk/$(NETCoreSdkVersion)/Roslyn/bincore/</RoslynDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Csc/CSharpCompiler.cs" />
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(RoslynDir)Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(RoslynDir)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" />
+  </ItemGroup>
+</Project>

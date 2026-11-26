@@ -64,7 +64,8 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [ ] Timestamps set by apps; a block cache.
 
 **C# compiler on os.net: done.** Roslyn (`Microsoft.CodeAnalysis.CSharp` from the SDK) runs as an ordinary app. `run csc /disk/greet.cs` compiles a top-level-statements program against the framework in `/system` and writes `/disk/apps/greet.dll`; `run greet` then JIT-compiles and runs it. `ee.csc_compiles_and_runs` does both (about 75 s under TCG, almost all of it JIT-compiling Roslyn).
-- `apps/Csc` hosts the compiler; it and Roslyn's two assemblies ship on the data disk. Their reflection metadata is in the image, since Roslyn formats enums and finds resources by type name.
+- `run csi` is interactive C#: each line is compiled in the same process and run from memory (`AppLauncher.RunImage`, the engine's `OsNetApps_RunImage`); an expression's value is printed. Once Roslyn is JIT-compiled, a line takes one to two seconds under TCG.
+- `apps/Csc` and `apps/Csi` host the compiler; they and Roslyn's two assemblies ship on the data disk. Their reflection metadata is in the image, since Roslyn formats enums and finds resources by type name.
 - Roslyn needed: `System.Reflection.Metadata`, XML and `CodePages` in the framework set; arrays dispatching `System.Array`'s own interfaces (`ICollection.Count`); hashing; `run APP ARGS...` passing arguments to `Main`.
 - Hashing: System.Security.Cryptography's native shim for digests and HMAC (`CryptoNative_Evp*`, `CryptoNative_Hmac*`) is implemented in C# (`Platform/CryptoNative.cs`, `Security/Digests.cs`): MD5, SHA-1, SHA-256, SHA-384, SHA-512, `IncrementalHash`, `HMAC*`. No SHA-3, ciphers or keys.
 - Guests get 512 MiB of RAM; the heap collects early when physical memory runs low.

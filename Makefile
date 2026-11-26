@@ -84,7 +84,8 @@ DISK_APP_DLLS := $(DISKHELLO_DLL)
 SDK_VERSION := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' global.json)
 ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Roslyn/bincore/
 CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
-DISK_COMPILER_DLLS := $(CSC_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
+CSI_DLL     := $(BUILD)/bin/Csi/$(CONFIG)/net11.0/csi.dll
+DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(SHELL_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL)
 
 # os.net's own framework assemblies, substituted for the framework's by name (OS-Plan.md §4.6 B).
@@ -178,6 +179,9 @@ $(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
+
+$(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.cs framework/OsNet.Runtime/*.cs)
+	dotnet build apps/Csi -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
 $(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
 	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q

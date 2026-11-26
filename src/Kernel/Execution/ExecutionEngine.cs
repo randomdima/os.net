@@ -100,8 +100,34 @@ namespace OsNet.Kernel.Execution
         public static int Run(string appName, string[] arguments)
         {
             EcmaModule module = Context.LoadModule(appName, throwIfNotFound: false);
-            if (module == null)
-                return -1;
+            return module == null ? -1 : RunModule(module, appName, arguments);
+        }
+
+        /// <summary>
+        /// OsNetApps_RunImage: loads an assembly from <paramref name="image"/> (copied; kept for good, like every
+        /// module) and runs its entry point with the arguments in <paramref name="commandLine"/>. The assembly's
+        /// simple name must be new. Returns the exit code; -2 if the image is invalid or the name already loaded.
+        /// </summary>
+        public static int RunImage(byte* image, int length, char* commandLine, int commandLineLength)
+        {
+            var copy = (byte*)Memory.NativeHeap.Allocate((ulong)length);
+            new ReadOnlySpan<byte>(image, length).CopyTo(new Span<byte>(copy, length));
+            EcmaModule module;
+            try
+            {
+                module = Context.LoadModuleFromImage(copy, length);
+            }
+            catch (Exception e) when (e is BadImageFormatException or InvalidOperationException or TypeSystemException)
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot load image: " + e.Message);
+                return -2;
+            }
+            string[] arguments = new string(commandLine, 0, commandLineLength).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return RunModule(module, module.Assembly.GetName().Name, arguments);
+        }
+
+        private static int RunModule(EcmaModule module, string appName, string[] arguments)
+        {
             MethodDesc main = module.EntryPoint ?? throw new BadImageFormatException(appName + " has no entry point");
             MethodSignature signature = main.Signature;
             if (signature.Length > 1)

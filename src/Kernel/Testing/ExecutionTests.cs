@@ -51,6 +51,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_catches_jit_failure", &AppCatchesJitFailure);
             run.Run("ee.csc_compiles_and_runs", &CscCompilesAndRuns);
+            run.Run("ee.csi_runs_lines", &CsiRunsLines);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.shell_scripted", &ShellScripted);
             run.Run("ee.run_bcl", &RunsBcl);
@@ -244,6 +245,14 @@ namespace OsNet.Kernel.Testing
                 Threading.Scheduler.Sleep(10);
             Assert.Equal(0, (ulong)ExecutionEngine.RunCommandLine("csc /disk/greet.cs"), "csc exit code");
             Assert.Equal(129, (ulong)ExecutionEngine.Run("greet"), "greet.dll exit code");
+        }
+
+        /// <summary>Interactive C#: lines typed at csi compile in-process and run from memory; exit code = failed lines.</summary>
+        private static void CsiRunsLines()
+        {
+            foreach (char c in "Enumerable.Range(1, 10).Sum()\nvar words = new[] { \"os\", \"net\" }; Console.WriteLine(string.Join(\".\", words));\nMath.Sqrt(2)\nexit\n")
+                Console.ConsoleInput.Push(c);
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("csi"), "csi: lines that failed");
         }
 
         private static void AppNotFound() => Assert.Equal(unchecked((ulong)-1), (ulong)(long)ExecutionEngine.Run("no-such-app"), "missing app");

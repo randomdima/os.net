@@ -8,6 +8,9 @@ namespace OsNet.Runtime
         [DllImport("osnet", EntryPoint = "OsNetApps_Run")]
         private static extern int RunNative(char* name, int length);
 
+        [DllImport("osnet", EntryPoint = "OsNetApps_RunImage")]
+        private static extern int RunImageNative(byte* image, int length, char* commandLine, int commandLineLength);
+
         [DllImport("osnet", EntryPoint = "OsNetApps_List")]
         private static extern int ListNative(char* buffer, int capacity);
 
@@ -17,6 +20,18 @@ namespace OsNet.Runtime
         {
             fixed (char* chars = name)
                 return RunNative(chars, name.Length);
+        }
+
+        /// <summary>
+        /// Loads the assembly in <paramref name="image"/> and runs its entry point with <paramref name="arguments"/>
+        /// (separated by spaces). Its simple name must not be loaded yet: assemblies are never unloaded.
+        /// </summary>
+        /// <returns>Its exit code; -2 if the image is invalid or its name is taken.</returns>
+        public static int RunImage(byte[] image, string arguments = "")
+        {
+            fixed (byte* bytes = image)
+            fixed (char* chars = arguments)
+                return RunImageNative(bytes, image.Length, chars, arguments.Length);
         }
 
         /// <summary>The names of the apps in the ramdisk, without ".dll".</summary>

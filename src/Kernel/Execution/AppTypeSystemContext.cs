@@ -90,6 +90,18 @@ namespace OsNet.Kernel.Execution
             return module;
         }
 
+        /// <summary>An assembly from memory (not the ramdisk or disk), registered under its own simple name.</summary>
+        /// <exception cref="System.InvalidOperationException">An assembly of that name is already loaded.</exception>
+        public EcmaModule LoadModuleFromImage(byte* image, int length)
+        {
+            var module = EcmaModule.Create(this, new PEReader(image, length), containingAssembly: null);
+            string name = module.Assembly.GetName().Name;
+            if (_modules.ContainsKey(name))
+                throw new System.InvalidOperationException("an assembly named " + name + " is already loaded");
+            _modules.Add(name, module);
+            return module;
+        }
+
         /// <summary>Shared generics over <c>__Canon</c>, as NativeAOT compiles them; no universal canonical form.</summary>
         public override bool SupportsCanon => true;
         public override bool SupportsUniversalCanon => false;
