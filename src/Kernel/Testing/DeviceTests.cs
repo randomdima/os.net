@@ -105,7 +105,7 @@ namespace OsNet.Kernel.Testing
             if (VirtioBlock.Devices.Count == 0)
                 return;
             VirtioBlock disk = VirtioBlock.Devices[0];
-            Assert.Equal(64UL * 1024 * 1024 / 512, disk.SectorCount, "capacity of the 64 MiB test disk");
+            Assert.Equal(128UL * 1024 * 1024 / 512, disk.SectorCount, "capacity of the 128 MiB test disk");
 
             var boot = new byte[512];
             disk.Read(0, boot);

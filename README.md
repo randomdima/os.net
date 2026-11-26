@@ -56,7 +56,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **M7 — storage: done.**
 - [x] PCI(e) through ECAM (ACPI MCFG): buses walked from bus 0 through bridges, configuration windows mapped on first use. `pci` in the shell lists the devices.
-- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues, MSI-X: a request's thread sleeps until the completion interrupt) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 64 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
+- [x] virtio 1.x PCI transport (capabilities, feature negotiation, split virtqueues, MSI-X: a request's thread sleeps until the completion interrupt) and virtio-blk. `make run`/`make test` attach `build/osnet-disk.img`, a 128 MiB FAT32 image built from `disk/` with mtools (test runs discard writes).
 - [x] FAT16/FAT32 (`FileSystems/FatVolume*.cs`): BPB, cluster chains, long file names, NT lower-case short names. Writing: files and directories are created (long names with unique `~N` aliases), written, truncated, extended and deleted; clusters are allocated in every FAT copy; directories grow. Changes are written through immediately. `make test` runs on a copy of the data disk and checks it with `fsck.fat` afterwards.
 - [x] VFS (`FileSystems/Vfs.cs`): `/system` and `/apps` are the boot ramdisk (read-only), `/disk` the FAT volume on the first virtio-blk disk. The BCL's file ABI (`SystemNative_Open/Read/Write/PRead/PWrite/LSeek/FTruncate/FStat/Stat/Unlink/MkDir/RmDir/OpenDir/ReadDir`, …) runs over it, so `File`, `FileStream`, `FileInfo` and `Directory` work unchanged in apps, for reading and writing. os.net's errno values are the PAL error codes. The IL shell has `ls` and `cat`.
 - [x] Apps load from disk: the engine looks for `NAME.dll` in the ramdisk, then in `/disk/apps` (copied into memory once). `apps/DiskHello` ships only on the data disk; `run diskhello` runs it, and `apps` lists disk apps too. Their reflection metadata is built with the image's.
@@ -74,7 +74,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 
 **M4 — execution engine: hello.dll runs. M5 in progress.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further, and `run shell` starts an IL shell that launches them. All the apps are ordinary IL `.dll`s in the ramdisk.
 
-- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, every small framework assembly (facades) plus selected larger libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own `System.Console` (`framework/`, OS-Plan.md §4.6 B). The apps ride alongside. The module list is generated from the staged files.
+- **Ramdisk.** Limine modules carry the app world's framework as IL: NativeAOT's `System.Private.CoreLib`, every small framework assembly (facades) plus selected larger libraries (`FRAMEWORK_LIBS` in the Makefile), and os.net's own framework pieces (`framework/`). The apps ride alongside. The module list is generated from the staged files.
 - **Type system and compiler pieces.** Upstream ILC sources, compiled unmodified into the kernel as two assemblies, as upstream splits them:
   - `src/TypeSystem`: `Internal.TypeSystem`.
   - `src/Compiler`: NativeAOT field layout, MethodTable encoding, JIT-EE types, and ILC's IL provider (intrinsic IL, delegate and array methods).
@@ -113,7 +113,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - `Interlocked`, `lock`/Monitor under contention, and `Join` work.
 - **Tasks.** The thread pool, `Task.Run`, `WaitAll`, `async`/`await` and `Task.Delay` (the timer queue) work. Runtime-async methods (.NET 11's `MethodImpl.Async`, used by the framework and by apps built with `runtime-async=on`) compile through ILC's async variants, Task-returning thunks and resumption stubs; continuation types get MethodTables sized by the JIT's GC map (`Execution/ContinuationLayout.cs`). Timed futex waits and the CMOS real-time clock back them; the clock gives `DateTime.UtcNow`.
 - **Console input and the IL shell.**
-  - os.net's `System.Console` reads lines and keys through the kernel's line editor.
+  - Apps use the framework's own `System.Console` (its Unix layer). Descriptors 0, 1 and 2 are the console as a character device (`FileSystems/ConsoleDevice.cs`): reads return a line at a time from the kernel's line editor, which echoes and edits; writes decode UTF-8. It reports itself as no terminal, so System.Console treats input as a stream: `ReadLine` works, `ReadKey` does not. Synchronized methods (`SyncTextWriter`) use the monitor helpers.
   - `run shell` starts `apps/Shell`, an ordinary IL app. It lists and runs the other apps through `OsNet.Runtime.AppLauncher` and prints the time.
 - **Fault containment.**
   - App entry points run inside `OsNet.Runtime.AppHost`. An exception the app does not handle is reported, the app exits with 255, and the kernel and the shell carry on.
@@ -139,7 +139,7 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 - [ ] Not yet:
   - on-stack replacement;
   - separate app domains (all apps share one);
-  - the real `System.Console`.
+  - `Console.ReadKey` and colours (a terminal mode for the console).
 
 ## Prerequisites
 
@@ -184,7 +184,7 @@ src/Kernel/   kernel (C#): Arch/X64, Memory, Runtime, Threading, Time, Console, 
 src/TypeSystem/  upstream ILC type system (ILCompiler.TypeSystem), built from the pinned runtime sources
 src/Compiler/    upstream ILC compiler-side pieces: field layout, MethodTable encoding, JIT-EE types, IL provider
 src/MetadataTransform/  upstream ILC reflection metadata generator and NativeFormat writer
-framework/    os.net's own framework assemblies, substituted by name (System.Console, System.Private.StackTraceMetadata, OsNet.Runtime)
+framework/    os.net's own framework assemblies, substituted by name (System.Private.StackTraceMetadata, OsNet.Runtime)
 tests/        host-side unit tests (kernel sources compiled against the real BCL)
 tools/        build, run and symbolisation helpers; MetadataGen (host-side reflection metadata for the image)
 ```

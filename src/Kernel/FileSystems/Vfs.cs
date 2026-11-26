@@ -11,6 +11,8 @@ namespace OsNet.Kernel.FileSystems
     {
         public abstract string Name { get; }
         public abstract bool IsDirectory { get; }
+        /// <summary>A device read and written as a stream (the console), not a file with positions and a length.</summary>
+        public virtual bool IsCharacterDevice => false;
         public abstract long Length { get; }
         public abstract long ModifiedUnixSeconds { get; }
 
@@ -343,5 +345,6 @@ namespace OsNet.Kernel.FileSystems
         public const int ENOTDIR = 0x10039;
         public const int ENOTSUP = 0x1003D;
         public const int EROFS = 0x10048;
+        public const int ESPIPE = 0x10049;
     }
 }

@@ -423,6 +423,10 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_THROW => (delegate*<void>)&ThrowEx,
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
                 CorInfoHelpFunc.CORINFO_HELP_THROWEXACT => (delegate*<void>)&ThrowExact,
+                // Synchronized methods (ILC's JitHelper): the lock is `this`, or for static methods the type's Type object.
+                CorInfoHelpFunc.CORINFO_HELP_MON_ENTER => CoreLibEntryPoint("System.Threading", "Monitor", "SynchronizedMethodEnter"),
+                CorInfoHelpFunc.CORINFO_HELP_MON_EXIT => CoreLibEntryPoint("System.Threading", "Monitor", "SynchronizedMethodExit"),
+                CorInfoHelpFunc.CORINFO_HELP_GETSYNCFROMCLASSHANDLE => CoreLibEntryPoint("System", "Type", "GetTypeFromMethodTable"),
                 CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
                 CorInfoHelpFunc.CORINFO_HELP_GVMLOOKUP_FOR_SLOT => (delegate*<void*, CORINFO_METHOD_STRUCT_**, void*>)&GenericVirtualLookup,
                 CorInfoHelpFunc.CORINFO_HELP_VIRTUAL_FUNC_PTR => (delegate*<void*, MethodTable*, CORINFO_METHOD_STRUCT_*, void*>)&VirtualFunctionPointer,

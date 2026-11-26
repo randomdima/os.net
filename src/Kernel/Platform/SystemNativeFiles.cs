@@ -26,6 +26,7 @@ namespace OsNet.Kernel.Platform
 
         // Interop.Sys.FileTypes
         private const int TypeDirectory = 0x4000;
+        private const int TypeCharacterDevice = 0x2000;
         private const int TypeRegular = 0x8000;
         private const int ReadOnlyPermissions = 0x16D;      // r-xr-xr-x (0555); files 0444 below
         private const int FilePermissions = 0x124;
@@ -34,7 +35,7 @@ namespace OsNet.Kernel.Platform
         private const int NodeDirectory = 4;
         private const int NodeRegular = 8;
 
-        private const int FirstDescriptor = 3;              // 0-2 are the standard streams, which are not files here
+        private const int FirstDescriptor = 3;              // 0-2 are the standard streams (the console)
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FileStatus
@@ -82,7 +83,13 @@ namespace OsNet.Kernel.Platform
             public byte* NameBuffer;            // the last entry's UTF-8 name, valid until the next ReadDir
         }
 
-        private static readonly Dictionary<long, OpenFile> s_files = new Dictionary<long, OpenFile>();
+        /// <summary>Open files by descriptor; 0, 1 and 2 are the console (standard input, output and error).</summary>
+        private static readonly Dictionary<long, OpenFile> s_files = new Dictionary<long, OpenFile>
+        {
+            [0] = new OpenFile { Node = ConsoleDevice.Instance, Readable = true },
+            [1] = new OpenFile { Node = ConsoleDevice.Instance, Writable = true },
+            [2] = new OpenFile { Node = ConsoleDevice.Instance, Writable = true },
+        };
         private static readonly Dictionary<long, OpenDirectory> s_directories = new Dictionary<long, OpenDirectory>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
         private static long s_nextDescriptor = FirstDescriptor;
@@ -149,6 +156,8 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_Close")]
         private static int Close(nint fd)
         {
+            if (fd is >= 0 and <= 2)
+                return 0;                                   // the console stays open for the next app
             lock (s_lock)
             {
                 if (s_files.Remove(fd))
@@ -184,7 +193,8 @@ namespace OsNet.Kernel.Platform
         private static void Describe(VfsNode node, FileStatus* status)
         {
             *status = default;
-            status->Mode = node.IsDirectory ? TypeDirectory | ReadOnlyPermissions : TypeRegular | FilePermissions;
+            status->Mode = node.IsDirectory ? TypeDirectory | ReadOnlyPermissions
+                : node.IsCharacterDevice ? TypeCharacterDevice | FilePermissions : TypeRegular | FilePermissions;
             status->Size = node.Length;
             status->MTime = status->ATime = status->CTime = node.ModifiedUnixSeconds;
             status->HardLinkCount = 1;
@@ -335,6 +345,8 @@ namespace OsNet.Kernel.Platform
             OpenFile file = Descriptor(fd);
             if (file == null)
                 return Fail(Errno.EBADF);
+            if (file.Node.IsCharacterDevice)
+                return Fail(Errno.ESPIPE);
             long position = whence switch
             {
                 0 => offset,
