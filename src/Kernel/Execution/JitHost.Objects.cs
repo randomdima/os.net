@@ -407,6 +407,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoHelpFunc.CORINFO_HELP_THROW => (delegate*<void>)&ThrowEx,
                 CorInfoHelpFunc.CORINFO_HELP_RETHROW => (delegate*<void>)&Rethrow,
                 CorInfoHelpFunc.CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT => (delegate*<void>)&InterfaceDispatch,
+                CorInfoHelpFunc.CORINFO_HELP_VIRTUAL_FUNC_PTR => (delegate*<void*, MethodTable*, CORINFO_METHOD_STRUCT_*, void*>)&VirtualFunctionPointer,
                 CorInfoHelpFunc.CORINFO_HELP_POLL_GC => (delegate*<void>)&GcPoll,
                 CorInfoHelpFunc.CORINFO_HELP_STACK_PROBE => (delegate*<void>)&StackProbe,
                 CorInfoHelpFunc.CORINFO_HELP_NATIVE_MEMSET => (delegate*<void>)&NativeMemset,

@@ -25,6 +25,8 @@ namespace OsNet.Apps.Objects
                 return 9;
             if (Exceptions() != 127)
                 return 10;
+            if (Delegates() != 63)
+                return 11;
             return 0;
         }
 
@@ -52,6 +54,43 @@ namespace OsNet.Apps.Objects
             System.GC.Collect();
             return System.Environment.ProcessorCount;
         }
+
+        /// <summary>Each delegate kind adds its own bit when it returns the expected value.</summary>
+        public static int Delegates()
+        {
+            int result = 0;
+            System.Func<int, int> square = x => x * x;                  // lambda: closed over the cached closure-class instance
+            if (square(7) == 49)
+                result += 1;
+
+            int offset = 10;
+            System.Func<int, int> addOffset = x => x + offset;          // capturing lambda: closed over a display class
+            if (addOffset(5) == 15)
+                result += 2;
+
+            System.Func<int, int, int> add = AddStatic;                 // static method group: open static, through a thunk
+            if (add(20, 22) == 42)
+                result += 4;
+
+            Shape shape = new Square();
+            System.Func<int> sides = shape.Sides;                       // virtual method group: ldvirtftn
+            if (sides() == 4)
+                result += 8;
+
+            System.Func<string, int> length = s => s.Length;            // generic delegate over a reference type
+            if (length("os.net") == 6)
+                result += 16;
+
+            int calls = 0;
+            System.Action count = () => calls++;
+            count += () => calls += 10;                                 // multicast: Delegate.Combine in CoreLib
+            count();
+            if (calls == 11)
+                result += 32;
+            return result;
+        }
+
+        private static int AddStatic(int left, int right) => left + right;
 
         /// <summary>Each handled case adds its own bit: typed catches, finally, and faults raised by the hardware.</summary>
         public static int Exceptions()

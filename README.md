@@ -62,7 +62,14 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
   - P/Invokes bind to kernel exports by entry point.
   - The export table is generated at build time (`tools/gen-export-table.sh`). It includes musl's libm, which the JIT also uses.
 - **App domain setup.** At domain creation the app CoreLib's AppContext switches are set as a runtimeconfig would set them: resource keys, invariant globalization, no EventSource.
-- [ ] Not yet: delegates (construction), reflection, runtime-async methods, default interface methods, generic virtual methods, unwinding the domain on an unhandled exception, the real `System.Console`.
+- **Delegates.**
+  - Construction goes through NativeAOT's `Delegate.Initialize*` methods, chosen as ILC's DelegateCreationInfo chooses them. The JIT calls these as alternate constructors.
+  - Delegate types carry ILC's synthetic methods (invoke thunks, the `GetThunk` override), so open static, closed instance, virtual (`ldvirtftn`) and multicast delegates all work.
+- [ ] Not yet:
+  - reflection; runtime-async methods; default interface methods; generic virtual methods; open instance delegates;
+  - field-wise `ValueType.Equals` (ILC's `__GetFieldHelper` override);
+  - unwinding the domain on an unhandled exception;
+  - the real `System.Console`.
 
 ## Prerequisites
 

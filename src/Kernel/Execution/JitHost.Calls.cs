@@ -138,8 +138,7 @@ namespace OsNet.Kernel.Execution
             CORINFO_METHOD_STRUCT_* caller, CORINFO_CALLINFO_FLAGS flags, CORINFO_CALL_INFO* result)
         {
             MethodDesc method = HandleToObject(token->hMethod);
-            if ((flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_LDFTN) != 0)
-                throw new NotSupportedException("ldftn is not supported yet: " + method.ToString());
+            bool loadFunction = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_LDFTN) != 0;
             bool virtualCall = (flags & CORINFO_CALLINFO_FLAGS.CORINFO_CALLINFO_CALLVIRT) != 0;
             CORINFO_THIS_TRANSFORM thisTransform = CORINFO_THIS_TRANSFORM.CORINFO_NO_THIS_TRANSFORM;
             if (constrainedToken != null)
@@ -167,6 +166,21 @@ namespace OsNet.Kernel.Execution
             result->accessAllowed = CorInfoIsAccessAllowedResult.CORINFO_ACCESS_ALLOWED;
             result->thisTransform = thisTransform;
             result->contextHandle = ContextFromType(method.OwningType);
+            if (loadFunction)
+            {
+                if (vtableCall)
+                {
+                    // ldvirtftn: CORINFO_HELP_VIRTUAL_FUNC_PTR resolves the target on the object at run time.
+                    result->kind = CORINFO_CALL_KIND.CORINFO_VIRTUALCALL_LDVIRTFTN;
+                    return;
+                }
+                // ldftn: the method's stable entry point (its precode, or the native code it is bound to).
+                result->kind = CORINFO_CALL_KIND.CORINFO_CALL;
+                result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
+                result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
+                result->codePointerOrStubLookup.constLookup.addr = MethodEntryPoints.EntryPoint(method);
+                return;
+            }
             if (vtableCall && method.OwningType.IsInterface)
             {
                 // RhpInterfaceDispatch (CORINFO_HELP_INTERFACEDISPATCH_FOR_SLOT) with the cell in r11; the

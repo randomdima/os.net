@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using ILCompiler;
 using Internal.IL;
+using Internal.IL.Stubs;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using Internal.TypeSystem;
@@ -106,6 +107,46 @@ namespace OsNet.Kernel.Execution
 
         protected internal override TypeDesc ConvertToCanon(TypeDesc typeToConvert, ref CanonicalFormKind kind)
             => RuntimeDeterminedCanonicalizationAlgorithm.ConvertToCanon(typeToConvert, ref kind);
+
+        private readonly Dictionary<TypeDesc, DelegateInfo> _delegateInfo = new Dictionary<TypeDesc, DelegateInfo>();
+
+        /// <summary>The synthetic methods and invoke thunks of a delegate type definition (ILC's DelegateInfo).</summary>
+        public DelegateInfo GetDelegateInfo(TypeDesc delegateDefinition)
+        {
+            lock (_delegateInfo)
+            {
+                if (!_delegateInfo.TryGetValue(delegateDefinition, out DelegateInfo info))
+                {
+                    info = new DelegateInfo(delegateDefinition, DelegateFeature.All);
+                    _delegateInfo.Add(delegateDefinition, info);
+                }
+                return info;
+            }
+        }
+
+        /// <remarks>
+        /// As ILC (CompilerTypeSystemContext.GetAllMethodsForDelegate): delegate types also have the synthetic
+        /// methods NativeAOT's Delegate relies on, such as the <c>GetThunk</c> override that multicast and static
+        /// delegates use.
+        /// </remarks>
+        protected internal override IEnumerable<MethodDesc> GetAllMethods(TypeDesc type)
+            => type.IsDelegate ? WithDelegateMethods(type, type.GetMethods(), virtualOnly: false) : type.GetMethods();
+
+        protected internal override IEnumerable<MethodDesc> GetAllVirtualMethods(TypeDesc type)
+            => type.IsDelegate ? WithDelegateMethods(type, type.GetVirtualMethods(), virtualOnly: true) : type.GetVirtualMethods();
+
+        private IEnumerable<MethodDesc> WithDelegateMethods(TypeDesc type, IEnumerable<MethodDesc> metadataMethods, bool virtualOnly)
+        {
+            DelegateInfo info = GetDelegateInfo(type.GetTypeDefinition());
+            foreach (MethodDesc synthetic in info.Methods)
+            {
+                if (virtualOnly && !synthetic.IsVirtual)
+                    continue;
+                yield return type is InstantiatedType instantiated ? GetMethodForInstantiatedType(synthetic, instantiated) : synthetic;
+            }
+            foreach (MethodDesc method in metadataMethods)
+                yield return method;
+        }
 
         public override ModuleDesc ResolveAssembly(AssemblyNameInfo name, bool throwIfNotFound = true)
             => LoadModule(name.Name, throwIfNotFound);

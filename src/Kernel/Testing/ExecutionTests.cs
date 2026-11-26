@@ -33,6 +33,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.objects_runtime", &ObjectsRuntime);
             run.Run("ee.app_runtime_exception", &AppRuntimeException);
             run.Run("ee.objects_exceptions", &ObjectsExceptions);
+            run.Run("ee.objects_delegates", &ObjectsDelegates);
             run.Run("ee.run_objects", &RunsObjects);
             run.Run("ee.run_hello", &RunsHello);
         }
@@ -176,6 +177,9 @@ namespace OsNet.Kernel.Testing
 
         private static void ObjectsExceptions()
             => Assert.Equal(127, (ulong)CallObjects("Exceptions"), "typed catch, finally, #DE and #PF as exceptions, finally before an outer catch");
+
+        private static void ObjectsDelegates()
+            => Assert.Equal(63, (ulong)CallObjects("Delegates"), "lambdas, captures, static and virtual method groups, generic and multicast delegates");
 
         private static void RunsObjects() => Assert.Equal(0, (ulong)ExecutionEngine.Run("objects"), "objects.dll exit code");
     }
