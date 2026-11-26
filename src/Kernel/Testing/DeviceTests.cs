@@ -1,6 +1,7 @@
 using System;
 using OsNet.Kernel.Drivers.Pci;
 using OsNet.Kernel.Drivers.Storage;
+using OsNet.Kernel.FileSystems;
 
 namespace OsNet.Kernel.Testing
 {
@@ -11,6 +12,7 @@ namespace OsNet.Kernel.Testing
         {
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
             run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
+            run.Run("fat.reads_files", &FatReadsFiles);
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>
@@ -47,6 +49,47 @@ namespace OsNet.Kernel.Testing
             var readBack = new byte[pattern.Length];
             disk.Read(last, readBack);
             Assert.True(readBack.AsSpan().SequenceEqual(pattern), "multi-page write reads back");
+        }
+    
+        /// <summary>The FAT32 test disk built from disk/: a root file, a nested one, and a multi-cluster long-named file.</summary>
+        private static void FatReadsFiles()
+        {
+            if (VirtioBlock.Devices.Count == 0)
+            {
+                Assert.True(false, "no disk");
+                return;
+            }
+            FatVolume volume = FatVolume.Mount(VirtioBlock.Devices[0]);
+            Assert.True(volume != null && volume.IsFat32, "FAT32 volume");
+            if (volume == null)
+                return;
+
+            FatVolume.Entry? readme = volume.Find("/README.TXT");
+            Assert.True(readme.HasValue && !readme.Value.IsDirectory && readme.Value.Size == 52, "readme.txt found case-insensitively, 52 bytes");
+            var text = new byte[64];
+            int read = readme.HasValue ? volume.Read(readme.Value, 0, text) : 0;
+            Assert.True(System.Text.Encoding.ASCII.GetString(text, 0, read).StartsWith("os.net data disk\n", StringComparison.Ordinal), "readme.txt content");
+
+            FatVolume.Entry? nested = volume.Find("docs/nested.txt");
+            Assert.True(nested.HasValue && nested.Value.Size == 52, "nested file in a subdirectory");
+
+            FatVolume.Entry? pattern = volume.Find("docs/A long file name.bin");
+            Assert.True(pattern.HasValue && pattern.Value.Size == 20480, "long file name, 20480 bytes");
+            if (pattern.HasValue)
+            {
+                var chunk = new byte[5000];
+                int got = volume.Read(pattern.Value, 12345, chunk);
+                bool matches = got == 5000;
+                for (int i = 0; i < got && matches; i++)
+                    matches = chunk[i] == (byte)"0123456789abcdef"[(12345 + i) % 16];
+                Assert.True(matches, "read across clusters at an offset");
+                Assert.Equal(0, (ulong)volume.Read(pattern.Value, 20480, chunk), "read at end of file");
+            }
+
+            var names = new System.Collections.Generic.List<string>();
+            foreach (FatVolume.Entry entry in volume.List(volume.Find("docs").Value))
+                names.Add(entry.Name);
+            Assert.True(names.Count == 2 && names.Contains("nested.txt") && names.Contains("A long file name.bin"), "docs/ lists both files");
         }
     }
 }
