@@ -9,10 +9,10 @@
 #   --log      also copy serial output to FILE
 #   --symbols  kernel ELF; on a failed test, panic stack frames from the log are symbolised against it
 #   --disk     raw disk image attached as a virtio-blk device (modern transport only); with --test, writes are
-#              discarded (snapshot)
+#              discarded (snapshot) unless --keep-disk-writes
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" symbols="" disk="" image=""
+test_mode=0 uefi=0 gdb=0 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 image=""
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
@@ -22,6 +22,7 @@ for arg in "$@"; do
         --log=*) log=${arg#*=} ;;
         --symbols=*) symbols=${arg#*=} ;;
         --disk=*) disk=${arg#*=} ;;
+        --keep-disk-writes) keep_disk_writes=1 ;;
         -*) echo "unknown option: $arg" >&2; exit 2 ;;
         *) image=$arg ;;
     esac
@@ -42,7 +43,7 @@ else
 fi
 if [[ -n "$disk" ]]; then
     drive="file=$disk,if=none,id=disk0,format=raw"
-    (( test_mode )) && drive+=",snapshot=on"
+    (( test_mode && ! keep_disk_writes )) && drive+=",snapshot=on"
     args+=(-drive "$drive" -device virtio-blk-pci,drive=disk0,disable-legacy=on)
 fi
 if (( uefi )); then

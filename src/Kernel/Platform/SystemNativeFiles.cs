@@ -11,14 +11,17 @@ namespace OsNet.Kernel.Platform
     /// <summary>
     /// The file part of the BCL's OS ABI (<c>SystemNative_*</c>, as declared in
     /// <c>libraries/Common/src/Interop/Unix/System.Native</c>) over the <see cref="Vfs"/>: what <c>FileStream</c>,
-    /// <c>File</c> and <c>Directory</c> call. File descriptors index one table shared by all threads. Everything is
-    /// read-only: opening for writing fails with EROFS. Errors are returned as -1 with the PAL code in errno.
+    /// <c>File</c> and <c>Directory</c> call. File descriptors index one table shared by all threads. Writes go to the
+    /// file systems that support them (FAT on <c>/disk</c>); elsewhere they fail with EROFS. Errors are returned as -1
+    /// with the PAL code in errno.
     /// </summary>
     internal static unsafe class SystemNativeFiles
     {
         // Interop.Sys.OpenFlags
         private const int AccessModeMask = 0x0003;
+        private const int OpenReadOnly = 0x0000;
         private const int OpenCreate = 0x0020;
+        private const int OpenExclusive = 0x0040;
         private const int OpenTruncate = 0x0080;
 
         // Interop.Sys.FileTypes
@@ -68,6 +71,8 @@ namespace OsNet.Kernel.Platform
         {
             public VfsNode Node;
             public long Position;
+            public bool Readable;
+            public bool Writable;
         }
 
         private sealed class OpenDirectory
@@ -108,15 +113,34 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_Open")]
         private static nint Open(byte* path, int flags, int mode)
         {
-            if ((flags & AccessModeMask) != 0 || (flags & (OpenCreate | OpenTruncate)) != 0)
-                return Fail(Errno.EROFS);
-            VfsNode node = Vfs.Resolve(Utf8(path), out int error);
+            string text = Utf8(path);
+            int access = flags & AccessModeMask;
+            VfsNode node = Vfs.Resolve(text, out int error);
+            if (node != null && (flags & (OpenCreate | OpenExclusive)) == (OpenCreate | OpenExclusive))
+                return Fail(Errno.EEXIST);
             if (node == null)
-                return Fail(error);
+            {
+                if (error != Errno.ENOENT || (flags & OpenCreate) == 0)
+                    return Fail(error);
+                VfsNode parent = Vfs.ResolveParent(text, out string name, out error);
+                if (parent == null)
+                    return Fail(error);
+                error = parent.Create(name, directory: false, out node);
+                if (error != 0)
+                    return Fail(error);
+            }
+            if (node.IsDirectory && access != OpenReadOnly)
+                return Fail(Errno.EISDIR);
+            if ((flags & OpenTruncate) != 0 && access != OpenReadOnly && node.Length != 0)
+            {
+                error = node.SetLength(0);
+                if (error != 0)
+                    return Fail(error);
+            }
             lock (s_lock)
             {
                 long fd = s_nextDescriptor++;
-                s_files.Add(fd, new OpenFile { Node = node });
+                s_files.Add(fd, new OpenFile { Node = node, Readable = access != 1, Writable = access != OpenReadOnly });
                 return (nint)fd;
             }
         }
@@ -165,7 +189,7 @@ namespace OsNet.Kernel.Platform
         private static int Read(nint fd, byte* buffer, int count)
         {
             OpenFile file = Descriptor(fd);
-            if (file == null)
+            if (file == null || !file.Readable)
                 return Fail(Errno.EBADF);
             if (file.Node.IsDirectory)
                 return Fail(Errno.EISDIR);
@@ -178,11 +202,94 @@ namespace OsNet.Kernel.Platform
         private static int PRead(nint fd, byte* buffer, int count, long offset)
         {
             OpenFile file = Descriptor(fd);
-            if (file == null)
+            if (file == null || !file.Readable)
                 return Fail(Errno.EBADF);
             if (file.Node.IsDirectory)
                 return Fail(Errno.EISDIR);
             return file.Node.Read(offset, new Span<byte>(buffer, count));
+        }
+
+        [RuntimeExport("SystemNative_Write")]
+        private static int Write(nint fd, byte* buffer, int count)
+        {
+            OpenFile file = Descriptor(fd);
+            if (file == null || !file.Writable)
+                return Fail(Errno.EBADF);
+            int error = file.Node.Write(file.Position, new ReadOnlySpan<byte>(buffer, count));
+            if (error != 0)
+                return Fail(error);
+            file.Position += count;
+            return count;
+        }
+
+        [RuntimeExport("SystemNative_PWrite")]
+        private static int PWrite(nint fd, byte* buffer, int count, long offset)
+        {
+            OpenFile file = Descriptor(fd);
+            if (file == null || !file.Writable)
+                return Fail(Errno.EBADF);
+            int error = file.Node.Write(offset, new ReadOnlySpan<byte>(buffer, count));
+            return error != 0 ? Fail(error) : count;
+        }
+
+        [RuntimeExport("SystemNative_FTruncate")]
+        private static int FTruncate(nint fd, long length)
+        {
+            OpenFile file = Descriptor(fd);
+            if (file == null || !file.Writable)
+                return Fail(Errno.EBADF);
+            int error = file.Node.SetLength(length);
+            return error != 0 ? Fail(error) : 0;
+        }
+
+        /// <summary>Preallocation: the file grows to cover the range (FAT has no sparse or reserved space).</summary>
+        [RuntimeExport("SystemNative_FAllocate")]
+        private static int FAllocate(nint fd, long offset, long length)
+        {
+            OpenFile file = Descriptor(fd);
+            if (file == null || !file.Writable)
+                return Fail(Errno.EBADF);
+            if (offset + length <= file.Node.Length)
+                return 0;
+            int error = file.Node.SetLength(offset + length);
+            return error != 0 ? Fail(error) : 0;
+        }
+
+        /// <summary>Writes are not cached: every change is already on the disk.</summary>
+        [RuntimeExport("SystemNative_FSync")]
+        private static int FSync(nint fd) => Descriptor(fd) != null ? 0 : Fail(Errno.EBADF);
+
+        [RuntimeExport("SystemNative_Unlink")]
+        private static int Unlink(byte* path) => RemoveEntry(Utf8(path), directory: false);
+
+        [RuntimeExport("SystemNative_RmDir")]
+        private static int RmDir(byte* path) => RemoveEntry(Utf8(path), directory: true);
+
+        private static int RemoveEntry(string path, bool directory)
+        {
+            VfsNode node = Vfs.Resolve(path, out int error);
+            if (node == null)
+                return Fail(error);
+            if (node.IsDirectory != directory)
+                return Fail(directory ? Errno.ENOTDIR : Errno.EISDIR);
+            VfsNode parent = Vfs.ResolveParent(path, out string name, out error);
+            if (parent == null)
+                return Fail(error);
+            error = parent.Remove(name);
+            return error != 0 ? Fail(error) : 0;
+        }
+
+        [RuntimeExport("SystemNative_MkDir")]
+        private static int MkDir(byte* path, int mode)
+        {
+            string text = Utf8(path);
+            if (Vfs.Resolve(text, out _) != null)
+                return Fail(Errno.EEXIST);
+            VfsNode parent = Vfs.ResolveParent(text, out string name, out int error);
+            if (parent == null)
+                return Fail(error);
+            error = parent.Create(name, directory: true, out _);
+            return error != 0 ? Fail(error) : 0;
         }
 
         [RuntimeExport("SystemNative_LSeek")]
@@ -204,7 +311,7 @@ namespace OsNet.Kernel.Platform
             return position;
         }
 
-        /// <summary>Nothing writes, so shared and exclusive locks never conflict.</summary>
+        /// <summary>Advisory locks are granted and not tracked: there is one app domain, and its FileShare checks are its own.</summary>
         [RuntimeExport("SystemNative_FLock")]
         private static int FLock(nint fd, int operation) => Descriptor(fd) != null ? 0 : Fail(Errno.EBADF);
 
@@ -227,7 +334,7 @@ namespace OsNet.Kernel.Platform
             VfsNode node = Vfs.Resolve(Utf8(path), out int error);
             if (node == null)
                 return Fail(error);
-            return (mode & 2) != 0 ? Fail(Errno.EROFS) : 0;          // W_OK
+            return (mode & 2) != 0 && !node.IsWritable ? Fail(Errno.EROFS) : 0;          // W_OK
         }
 
         /// <summary>The working directory is always the root.</summary>
@@ -320,6 +427,11 @@ namespace OsNet.Kernel.Platform
                 Errno.ENOTDIR => "Not a directory",
                 Errno.ENOTSUP => "Operation not supported",
                 Errno.EROFS => "Read-only file system",
+                Errno.EEXIST => "File exists",
+                Errno.EFBIG => "File too large",
+                Errno.ENAMETOOLONG => "File name too long",
+                Errno.ENOSPC => "No space left on device",
+                Errno.ENOTEMPTY => "Directory not empty",
                 _ => "Unknown error",
             };
             if (size <= 0)

@@ -13,6 +13,7 @@ namespace OsNet.Kernel.Testing
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
             run.Run("virtio_blk.read_write", &VirtioBlockReadsAndWrites);
             run.Run("fat.reads_files", &FatReadsFiles);
+            run.Run("fat.writes_files", &FatWritesFiles);
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>
@@ -90,6 +91,64 @@ namespace OsNet.Kernel.Testing
             foreach (FatVolume.Entry entry in volume.List(volume.Find("docs").Value))
                 names.Add(entry.Name);
             Assert.True(names.Count == 2 && names.Contains("nested.txt") && names.Contains("A long file name.bin"), "docs/ lists both files");
+        }
+    
+        /// <summary>
+        /// Create, write across clusters, read back, truncate, extend, delete; a directory that grows past one cluster;
+        /// and the changes seen through a fresh mount (on-disk state, not driver memory).
+        /// </summary>
+        private static void FatWritesFiles()
+        {
+            if (VirtioBlock.Devices.Count == 0)
+            {
+                Assert.True(false, "no disk");
+                return;
+            }
+            FatVolume volume = FatVolume.Mount(VirtioBlock.Devices[0]);
+            FatVolume.Entry file = volume.Create(volume.Root, "Written by the kernel.txt", isDirectory: false);
+            var data = new byte[3000];
+            for (int i = 0; i < data.Length; i++)
+                data[i] = (byte)('a' + i % 26);
+            file = volume.Write(file, 0, data);
+            file = volume.Write(file, 2990, new byte[] { (byte)'X', (byte)'Y', (byte)'Z', 0, 0, 0, 0, 0, 0, 0, (byte)'!', (byte)'?' });
+            Assert.Equal(3002, file.Size, "size after overlapping append");
+
+            FatVolume fresh = FatVolume.Mount(VirtioBlock.Devices[0]);
+            FatVolume.Entry? reread = fresh.Find("written BY the kernel.TXT");
+            Assert.True(reread.HasValue && reread.Value.Size == 3002, "new file found through a fresh mount, case-insensitively");
+            var back = new byte[3002];
+            int read = reread.HasValue ? fresh.Read(reread.Value, 0, back) : 0;
+            Assert.True(read == 3002 && back[0] == (byte)'a' && back[2989] == data[2989] && back[2990] == (byte)'X' && back[3001] == (byte)'?',
+                "contents read back across clusters");
+
+            file = volume.SetLength(file, 10);
+            Assert.Equal(10, file.Size, "truncated");
+            file = volume.SetLength(file, 1000);
+            var extended = new byte[1000];
+            volume.Read(file, 0, extended);
+            Assert.True(extended[9] == (byte)'j' && extended[10] == 0 && extended[999] == 0, "extension reads as zeros");
+
+            FatVolume.Entry directory = volume.Create(volume.Root, "many", isDirectory: true);
+            for (int i = 0; i < 40; i++)
+                volume.Create(directory, "file number " + i + " with a long name.dat", isDirectory: false);
+            Assert.Equal(40, (ulong)volume.List(directory).Count, "40 long-named files: the directory grew");
+            Assert.True(volume.Find("many/file number 39 with a long name.dat").HasValue, "the last one is found");
+
+            bool refused = false;
+            try
+            {
+                volume.Delete(directory);
+            }
+            catch (FatVolume.FatException e)
+            {
+                refused = e.Errno == Errno.ENOTEMPTY;
+            }
+            Assert.True(refused, "a non-empty directory is not removed");
+            foreach (FatVolume.Entry entry in volume.List(directory))
+                volume.Delete(entry);
+            volume.Delete(directory);
+            volume.Delete(file);
+            Assert.True(volume.Find("many") == null && volume.Find("Written by the kernel.txt") == null, "removed");
         }
     }
 }

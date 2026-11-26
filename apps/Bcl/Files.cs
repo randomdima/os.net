@@ -13,7 +13,9 @@ namespace OsNet.Apps.Bcl
             Check("FileStream seek and read", StreamReads);
             Check("Directory enumeration", Directories);
             Check("ramdisk files", RamdiskFiles);
-            Check("writes are refused", WritesRefused);
+            Check("writing, appending and deleting files", WriteFiles);
+            Check("directories: create, enumerate, delete", MakeDirectories);
+            Check("the ramdisk is read-only", RamdiskReadOnly);
         }
 
         public static bool ReadText()
@@ -44,11 +46,37 @@ namespace OsNet.Apps.Bcl
             return hello.Length > 1024 && hello[0] == (byte)'M' && hello[1] == (byte)'Z' && Directory.GetFiles("/system", "*.dll").Length > 100;
         }
 
-        public static bool WritesRefused()
+        public static bool WriteFiles()
+        {
+            const string path = "/disk/notes.txt";
+            File.WriteAllText(path, "first line\n");
+            File.AppendAllText(path, "second line\n");
+            string[] lines = File.ReadAllLines(path);
+            var big = new byte[100_000];
+            new Random(5).NextBytes(big);
+            File.WriteAllBytes("/disk/big.bin", big);
+            bool bigMatches = File.ReadAllBytes("/disk/big.bin").AsSpan().SequenceEqual(big);
+            File.WriteAllText(path, "short");                       // truncates
+            bool truncated = File.ReadAllText(path) == "short" && new FileInfo(path).Length == 5;
+            File.Delete(path);
+            File.Delete("/disk/big.bin");
+            return lines.Length == 2 && lines[1] == "second line" && bigMatches && truncated && !File.Exists(path);
+        }
+
+        public static bool MakeDirectories()
+        {
+            Directory.CreateDirectory("/disk/projects/os.net");
+            File.WriteAllText("/disk/projects/os.net/readme.md", "# os.net");
+            bool listed = Directory.GetFiles("/disk/projects/os.net").Length == 1 && Directory.Exists("/disk/projects");
+            Directory.Delete("/disk/projects", recursive: true);
+            return listed && !Directory.Exists("/disk/projects");
+        }
+
+        public static bool RamdiskReadOnly()
         {
             try
             {
-                File.WriteAllText("/disk/new.txt", "x");
+                File.WriteAllText("/apps/new.txt", "x");
                 return false;
             }
             catch (IOException)

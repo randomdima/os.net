@@ -7,9 +7,10 @@ namespace OsNet.Kernel.FileSystems
 {
     /// <summary>
     /// A FAT16 or FAT32 volume on a block device (Microsoft's FAT specification, "FAT: General Overview of On-Disk
-    /// Format"): BPB, cluster chains, and directories with long file names. Read-only for now.
+    /// Format"): BPB, cluster chains, and directories with long file names. Reading here; writing in
+    /// FatVolume.Write.cs. One lock serialises all operations on the volume.
     /// </summary>
-    internal sealed class FatVolume
+    internal sealed partial class FatVolume
     {
         private const byte AttributeReadOnly = 0x01;
         private const byte AttributeVolumeId = 0x08;
@@ -27,8 +28,12 @@ namespace OsNet.Kernel.FileSystems
         private readonly int _rootSectors;
         private readonly uint _rootCluster;         // FAT32: the root directory's first cluster
         private readonly uint _clusterCount;
+        private readonly int _fats;
+        private readonly uint _fatSize;
+        private readonly ulong _fsInfoSector;       // FAT32: the FSInfo sector, 0 if none
         private readonly byte[] _fatSector;
         private ulong _fatSectorCached = ulong.MaxValue;
+        private readonly System.Threading.Lock _lock = new System.Threading.Lock();
 
         private FatVolume(IBlockDevice device, byte[] boot)
         {
@@ -56,6 +61,10 @@ namespace OsNet.Kernel.FileSystems
                 throw new System.IO.InvalidDataException("FAT: FAT12 volumes are not supported");
             _fat32 = _clusterCount >= 65525;
             _rootCluster = _fat32 ? BitConverter.ToUInt32(boot, 44) : 0;
+            _fats = fats;
+            _fatSize = fatSize;
+            ushort fsInfo = _fat32 ? BitConverter.ToUInt16(boot, 48) : (ushort)0;
+            _fsInfoSector = fsInfo is 0 or 0xFFFF ? 0UL : fsInfo;
             _fatSector = new byte[_bytesPerSector];
         }
 
@@ -72,10 +81,11 @@ namespace OsNet.Kernel.FileSystems
         public bool IsFat32 => _fat32;
         public int ClusterBytes => _sectorsPerCluster * _bytesPerSector;
 
-        /// <summary>A file or directory: its directory entry's data.</summary>
+        /// <summary>A file or directory: its directory entry's data, and where its entries are.</summary>
         public readonly struct Entry
         {
-            public Entry(string name, bool isDirectory, bool isReadOnly, uint firstCluster, uint size, long modifiedUnixSeconds)
+            public Entry(string name, bool isDirectory, bool isReadOnly, uint firstCluster, uint size, long modifiedUnixSeconds,
+                uint directoryCluster, int slotOffset, int slotCount)
             {
                 Name = name;
                 IsDirectory = isDirectory;
@@ -83,6 +93,9 @@ namespace OsNet.Kernel.FileSystems
                 FirstCluster = firstCluster;
                 Size = size;
                 ModifiedUnixSeconds = modifiedUnixSeconds;
+                DirectoryCluster = directoryCluster;
+                SlotOffset = slotOffset;
+                SlotCount = slotCount;
             }
 
             public string Name { get; }
@@ -92,42 +105,63 @@ namespace OsNet.Kernel.FileSystems
             public uint Size { get; }
             /// <remarks>Unix time, not DateTime: a DateTime in kernel data roots CoreLib's time-zone code (tz files).</remarks>
             public long ModifiedUnixSeconds { get; }
+            /// <summary>First cluster of the containing directory (0: FAT16's fixed root).</summary>
+            public uint DirectoryCluster { get; }
+            /// <summary>Byte offset of the entry's first slot (long-name or short) in its directory.</summary>
+            public int SlotOffset { get; }
+            /// <summary>Long-name slots plus the short entry; 0 for the root, which has no entry.</summary>
+            public int SlotCount { get; }
+
+            public bool IsRoot => SlotCount == 0;
+            public int ShortSlotOffset => SlotOffset + (SlotCount - 1) * 32;
         }
 
         /// <summary>The root directory, as an entry.</summary>
-        public Entry Root => new Entry("", isDirectory: true, isReadOnly: false, _rootCluster, 0, 0);
+        public Entry Root => new Entry("", isDirectory: true, isReadOnly: false, _rootCluster, 0, 0, 0, 0, 0);
 
         /// <summary>The entry at a '/'-separated path relative to the root (case-insensitive), or null.</summary>
         public Entry? Find(string path)
         {
-            Entry current = Root;
-            foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            lock (_lock)
             {
-                if (!current.IsDirectory)
-                    return null;
-                Entry? next = null;
-                foreach (Entry child in List(current))
+                Entry current = Root;
+                foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    if (NamesEqual(child.Name, part))
-                    {
-                        next = child;
-                        break;
-                    }
+                    if (!current.IsDirectory)
+                        return null;
+                    Entry? next = FindChild(current, part);
+                    if (next == null)
+                        return null;
+                    current = next.Value;
                 }
-                if (next == null)
-                    return null;
-                current = next.Value;
+                return current;
             }
-            return current;
+        }
+
+        private Entry? FindChild(Entry directory, string name)
+        {
+            foreach (Entry child in ListLocked(directory))
+            {
+                if (NamesEqual(child.Name, name))
+                    return child;
+            }
+            return null;
         }
 
         /// <summary>The entries of a directory, without "." and "..", volume labels or deleted entries.</summary>
         public List<Entry> List(Entry directory)
         {
+            lock (_lock)
+                return ListLocked(directory);
+        }
+
+        private List<Entry> ListLocked(Entry directory)
+        {
             var entries = new List<Entry>();
             var longName = new char[260];
             int longNameLength = 0;
-            byte[] data = ReadDirectory(directory);
+            int slotStart = -1;
+            byte[] data = ReadDirectory(directory.FirstCluster);
             for (int offset = 0; offset + 32 <= data.Length; offset += 32)
             {
                 byte first = data[offset];
@@ -137,6 +171,7 @@ namespace OsNet.Kernel.FileSystems
                 if (first == EntryFree)
                 {
                     longNameLength = 0;
+                    slotStart = -1;
                     continue;
                 }
                 if (attributes == AttributeLongName)
@@ -144,7 +179,10 @@ namespace OsNet.Kernel.FileSystems
                     // Long-name entries precede their short entry, last part first; each holds 13 UTF-16 units.
                     int sequence = first & 0x1F;
                     if ((first & 0x40) != 0)
+                    {
                         longNameLength = sequence * 13;
+                        slotStart = offset;
+                    }
                     int position = (sequence - 1) * 13;
                     ReadOnlySpan<byte> fields = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
                     for (int i = 0; i < 13 && position + i < longName.Length; i++)
@@ -159,21 +197,32 @@ namespace OsNet.Kernel.FileSystems
                 if ((attributes & AttributeVolumeId) != 0)
                 {
                     longNameLength = 0;
+                    slotStart = -1;
                     continue;
                 }
-                string name = longNameLength != 0 ? new string(longName, 0, longNameLength) : ShortName(data, offset);
+                bool hasLongName = longNameLength != 0 && slotStart >= 0;
+                string name = hasLongName ? new string(longName, 0, longNameLength) : ShortName(data, offset);
+                int firstSlot = hasLongName ? slotStart : offset;
                 longNameLength = 0;
+                slotStart = -1;
                 if (name == "." || name == "..")
                     continue;
                 uint cluster = (uint)BitConverter.ToUInt16(data, offset + 26) | (uint)BitConverter.ToUInt16(data, offset + 20) << 16;
                 entries.Add(new Entry(name, (attributes & AttributeDirectory) != 0, (attributes & AttributeReadOnly) != 0,
-                    cluster, BitConverter.ToUInt32(data, offset + 28), Timestamp(data, offset + 24, offset + 22)));
+                    cluster, BitConverter.ToUInt32(data, offset + 28), Timestamp(data, offset + 24, offset + 22),
+                    directory.FirstCluster, firstSlot, (offset - firstSlot) / 32 + 1));
             }
             return entries;
         }
 
         /// <summary>Reads up to <c>destination.Length</c> bytes of a file from <paramref name="position"/>; returns the count read.</summary>
         public int Read(Entry file, long position, Span<byte> destination)
+        {
+            lock (_lock)
+                return ReadLocked(file, position, destination);
+        }
+
+        private int ReadLocked(Entry file, long position, Span<byte> destination)
         {
             if (position >= file.Size)
                 return 0;
@@ -197,9 +246,10 @@ namespace OsNet.Kernel.FileSystems
             return done;
         }
 
-        private byte[] ReadDirectory(Entry directory)
+        /// <summary>A directory's contents: FAT16's fixed root when <paramref name="firstCluster"/> is 0, else its cluster chain.</summary>
+        private byte[] ReadDirectory(uint firstCluster)
         {
-            if (!_fat32 && directory.FirstCluster == 0)
+            if (!_fat32 && firstCluster == 0)
             {
                 var root = new byte[_rootSectors * _bytesPerSector];
                 _device.Read(_rootStart, root);
@@ -207,7 +257,7 @@ namespace OsNet.Kernel.FileSystems
             }
             var chain = new List<byte>();
             byte[] buffer = new byte[ClusterBytes];
-            for (uint cluster = directory.FirstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster))
+            for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster))
             {
                 _device.Read(ClusterSector(cluster), buffer);
                 chain.AddRange(buffer);

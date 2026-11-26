@@ -21,11 +21,26 @@ namespace OsNet.Kernel.FileSystems
         public abstract int Read(long position, Span<byte> destination);
 
         public abstract List<VfsNode> Children();
+
+        // Changes: each returns 0 or a PAL errno. Nodes that do not override them are read-only.
+
+        public virtual bool IsWritable => false;
+
+        public virtual int Write(long position, ReadOnlySpan<byte> data) => Errno.EROFS;
+        public virtual int SetLength(long length) => Errno.EROFS;
+        public virtual int Create(string name, bool directory, out VfsNode created)
+        {
+            created = null;
+            return Errno.EROFS;
+        }
+
+        /// <summary>Removes the child <paramref name="name"/> (a file, or an empty directory).</summary>
+        public virtual int Remove(string name) => Errno.EROFS;
     }
 
     /// <summary>
     /// The file namespace: <c>/system</c> and <c>/apps</c> are the boot ramdisk (Limine modules), <c>/disk</c> the FAT
-    /// file system on the first virtio-blk disk. Everything is read-only for now. Paths are Unix-style; relative paths
+    /// file system on the first virtio-blk disk, the only writable place. Paths are Unix-style; relative paths
     /// start at <c>/</c>, the only working directory.
     /// </summary>
     internal static class Vfs
@@ -46,6 +61,29 @@ namespace OsNet.Kernel.FileSystems
                     Log.WriteLine("vfs: /disk is the FAT file system on virtio-blk 0");
                 }
             }
+        }
+
+        /// <summary>
+        /// The parent directory of <paramref name="path"/> and its last component; null if the parent does not exist
+        /// (<paramref name="error"/>), or the path names the root.
+        /// </summary>
+        public static VfsNode ResolveParent(string path, out string name, out int error)
+        {
+            string trimmed = path.TrimEnd('/');
+            int slash = trimmed.LastIndexOf('/');
+            name = slash < 0 ? trimmed : trimmed.Substring(slash + 1);
+            if (name.Length == 0 || name == "." || name == "..")
+            {
+                error = Errno.EINVAL;
+                return null;
+            }
+            VfsNode parent = Resolve(slash <= 0 ? "/" : trimmed.Substring(0, slash), out error);
+            if (parent != null && !parent.IsDirectory)
+            {
+                error = Errno.ENOTDIR;
+                return null;
+            }
+            return parent;
         }
 
         /// <summary>The node at <paramref name="path"/>, or null if there is none (<paramref name="error"/>: ENOENT or ENOTDIR).</summary>
@@ -158,10 +196,14 @@ namespace OsNet.Kernel.FileSystems
             }
         }
 
+        /// <summary>
+        /// A FAT file or directory. Its entry is refreshed by its own changes; another node for the same file (opened
+        /// separately) does not see them until looked up again.
+        /// </summary>
         private sealed class FatNode : VfsNode
         {
             private readonly FatVolume _volume;
-            private readonly FatVolume.Entry _entry;
+            private FatVolume.Entry _entry;
             private readonly string _name;
 
             public FatNode(FatVolume volume, FatVolume.Entry entry, string name)
@@ -173,6 +215,7 @@ namespace OsNet.Kernel.FileSystems
 
             public override string Name => _name;
             public override bool CaseInsensitiveNames => true;
+            public override bool IsWritable => !_entry.IsReadOnly;
             public override bool IsDirectory => _entry.IsDirectory;
             public override long Length => _entry.IsDirectory ? 0 : _entry.Size;
             public override long ModifiedUnixSeconds => _entry.ModifiedUnixSeconds;
@@ -185,6 +228,66 @@ namespace OsNet.Kernel.FileSystems
                     children.Add(new FatNode(_volume, entry, entry.Name));
                 return children;
             }
+
+            public override int Write(long position, ReadOnlySpan<byte> data)
+            {
+                try
+                {
+                    _entry = _volume.Write(_entry, position, data);
+                    return 0;
+                }
+                catch (FatVolume.FatException e)
+                {
+                    return e.Errno;
+                }
+            }
+
+            public override int SetLength(long length)
+            {
+                try
+                {
+                    _entry = _volume.SetLength(_entry, length);
+                    return 0;
+                }
+                catch (FatVolume.FatException e)
+                {
+                    return e.Errno;
+                }
+            }
+
+            public override int Create(string name, bool directory, out VfsNode created)
+            {
+                created = null;
+                try
+                {
+                    FatVolume.Entry entry = _volume.Create(_entry, name, directory);
+                    created = new FatNode(_volume, entry, entry.Name);
+                    return 0;
+                }
+                catch (FatVolume.FatException e)
+                {
+                    return e.Errno;
+                }
+            }
+
+            public override int Remove(string name)
+            {
+                foreach (FatVolume.Entry entry in _volume.List(_entry))
+                {
+                    if (!FatVolume.NamesEqual(entry.Name, name))
+                        continue;
+                    try
+                    {
+                        _volume.Delete(entry);
+                        return 0;
+                    }
+                    catch (FatVolume.FatException e)
+                    {
+                        return e.Errno;
+                    }
+                }
+                return Errno.ENOENT;
+            }
         }
     }
 
@@ -192,6 +295,11 @@ namespace OsNet.Kernel.FileSystems
     internal static class Errno
     {
         public const int EACCES = 0x10002;
+        public const int EEXIST = 0x10014;
+        public const int EFBIG = 0x10016;
+        public const int ENAMETOOLONG = 0x10025;
+        public const int ENOSPC = 0x10034;
+        public const int ENOTEMPTY = 0x1003A;
         public const int EBADF = 0x10008;
         public const int EINVAL = 0x1001C;
         public const int EISDIR = 0x1001F;

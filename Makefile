@@ -210,8 +210,13 @@ run-uefi: $(ISO) $(DISK_IMG)
 debug: $(ISO)
 	tools/qemu.sh --gdb $(ISO)
 
+# The BIOS run writes to a copy of the data disk, which fsck.fat then checks: the FAT driver must leave a
+# consistent file system behind.
 test: $(TEST_ISO) $(DISK_IMG)
-	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) --disk=$(DISK_IMG) $(TEST_ISO)
+	cp $(DISK_IMG) $(BUILD)/test-disk.img
+	tools/qemu.sh --test --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios.log --symbols=$(KERNEL_ELF) \
+	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
+	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
 	tools/qemu.sh --test --uefi --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi.log --symbols=$(KERNEL_ELF) --disk=$(DISK_IMG) $(TEST_ISO)
