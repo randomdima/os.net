@@ -26,9 +26,9 @@ This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non
 
 - The host owns PCI devices through the nucleus's capability API: MMIO, DMA, interrupt lines, port I/O and PCI config (P3, `src/Kernel/Platform/Capabilities.cs`, `host/OsNet.Drivers/`).
 - The display is the firmware's linear framebuffer (`host/OsNet.Drivers/Display/FramebufferScreen.cs`).
-- BAR mappings are not bounds-checked (Tech-Debt S28), and there are no write-combining mappings.
+- BAR mappings are not bounds-checked (Tech-Debt S28) and always uncached. The nucleus maps the firmware framebuffer write-combining for its own console, but the capability API offers no write-combining mode.
 - The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`tools/qemu.sh`).
-- QEMU runs under TCG today; KVM is pending the sandbox change in dev-toolbox.
+- QEMU runs under KVM wherever `/dev/kvm` is writable (`tools/qemu.sh`, `tools/system-test.py`), which the sandbox now grants.
 
 **On this machine** (read from `/sys/class/drm/card*/device/ip_discovery` on the host):
 
@@ -45,12 +45,16 @@ This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non
 | Memory | dedicated VRAM (UMC 8.14.0) | carve-out of system RAM (UMC 9.5.0) |
 
 - The host IOMMU is on.
-- The sandbox has the userspace graphics stack (`mesa-vulkan-drivers`, `vulkan-loader`), but not the GPU firmware: `/lib/firmware/amdgpu` is empty inside it.
-- QEMU 11.1.3 is installed but lacks the `virtio-gpu-gl` device, and `virglrenderer` is not installed. Its display backends are `none` and `gtk`.
+- The sandbox (dev-toolbox) has:
+  - the userspace graphics stack: `mesa-vulkan-drivers` 26.2, `vulkan-loader`, `vulkan-tools`, the validation layers, and the shader tools `glslc`, `glslang` and `spirv-tools`;
+  - the GPU firmware: `amd-gpu-firmware` (20261019), compressed in `/lib/firmware/amdgpu`;
+  - QEMU 11.1.3 with `virtio-gpu-pci`, `virtio-vga` and `virtio-gpu-gl-pci` (properties `blob`, `venus`, `hostmem`, `drm_native_context`), and the displays `none`, `gtk` and `egl-headless`;
+  - virglrenderer 1.3.0 with Venus's render server (`/usr/libexec/virgl_render_server`);
+  - the host's render nodes (`/dev/dri/renderD128`, `renderD129`), but not `/dev/udmabuf`.
 - Venus needs:
   - virglrenderer 1.0 or later;
   - a device configured like `-device virtio-gpu-gl,hostmem=…,blob=true,venus=true` with a GL-capable display ([Mesa Venus docs](https://docs.mesa3d.org/drivers/venus.html), [QEMU virtio-gpu docs](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)).
-- One reported pitfall: mapping host-memory blobs needed a KVM fix for compound pages ([QEMU series](https://lore.kernel.org/all/20231219075320.165227-1-ray.huang@amd.com/T/)).
+- One reported pitfall: mapping host-memory blobs needed a KVM fix for compound pages ([QEMU series](https://lore.kernel.org/all/20231219075320.165227-1-ray.huang@amd.com/T/)). It does not show on this host (kernel 7.3.4, V0 below).
 
 **References**, all freely licensed or published by AMD:
 
@@ -187,7 +191,7 @@ The GPU does not run without AMD's firmware for the PSP, SMU, RLC, CP/MEC, MES, 
 
 - **Licence:** binary-only redistribution with no modification ([Debian's classification](https://metadata.ftp-master.debian.org/changelogs/non-free/f/firmware-nonfree/stable_firmware-amd-graphics.copyright)). So it is never committed to the public repo.
 - **The build takes it from `linux-firmware`.** Fedora ships it compressed, and the build decompresses it into the image's `/system` firmware directory.
-  - The sandbox needs the `amd-gpu-firmware` package in dev-toolbox's `Containerfile`.
+  - The sandbox has the `amd-gpu-firmware` package (§1).
 - **Integrity:** firmware is selected by IP version (§1 table) and checked against a manifest of hashes kept in the repo.
 
 ### 4.2 Where things run
@@ -256,6 +260,23 @@ Each milestone is demonstrable and has its own decision record.
 
 The shader compiler (G5) can start on stock .NET during V3–V5, against recorded expectations and a managed RDNA wave interpreter (§7), since Venus doesn't need it.
 
+**V0 result (done, 2026-11-27).** The host side of Venus works under KVM. `tools/venus-guest.sh` boots a Fedora 45 Cloud guest with a NoCloud seed; the guest installs Mesa, runs `vulkaninfo --summary` and a host-visible memory check (`tools/venus-guest/hostvisible.c`), and powers off. Findings:
+
+- **Devices.** The guest sees "Virtio-GPU Venus (AMD Radeon RX 9070 XT (RADV GFX1201))", the iGPU ("RADV RAPHAEL_MENDOCINO") and llvmpipe, all as driver `venus` with Vulkan 1.4.334. Its kernel reports `features: +virgl +edid +resource_blob +host_visible`.
+- **Host-memory blobs.** A 4 MiB host-visible, coherent allocation maps and holds what `vkCmdFillBuffer` wrote: the KVM compound-page issue (§1) does not show.
+- **The working command line** (headless; `--gtk` swaps the display for `gtk,gl=on`):
+
+  ```
+  qemu-system-x86_64 -machine q35,memory-backend=ram -accel kvm -cpu host -smp 4 -m 4G
+      -object memory-backend-memfd,id=ram,size=4G -nodefaults -vga none -display egl-headless
+      -device virtio-gpu-gl-pci,blob=true,venus=true,hostmem=1G …
+  ```
+
+  The memfd backend follows Mesa's Venus documentation (guest RAM the render server can share); `/dev/udmabuf` is not needed with virglrenderer.
+- **Open.**
+  - QEMU segfaults when the guest powers off after a Venus session (exit status 139, twice in two runs), after every result is in. The sandbox has no access to the core dumps, so it is not investigated.
+  - `gtk,gl=on` is not tried yet: V0 ran headless.
+
 ### 5.2 Hardware track (second)
 
 | | Milestone | Shows | Gate |
@@ -293,7 +314,7 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 - **Conformance.** The Vulkan CTS is native C++, so it can't run in os.net. Correctness rests on our own tests (§7) and selected CTS cases ported to C#.
 - **TCG** cannot run any of this. KVM is a hard prerequisite.
 - **The virtual track's own risks:**
-  - **QEMU and virglrenderer versions and build options:** Venus support and the GL-capable devices must exist in the Fedora packages. Check in V0 before writing any code.
+  - **QEMU and virglrenderer versions and build options:** Venus support and the GL-capable devices must exist in the Fedora packages. Checked in V0: they do (§1, §5.1).
   - **The KVM blob-mapping issue** reported for host-memory blobs (§1).
   - **GTK with `gl=on` under Wayland inside the sandbox:** it needs `/dev/dri`, which is granted.
 - **Venus is optional for the goal.** If the encoder turns out larger than expected, the virtual track can stop after V2. V1 is still needed as the interim display, and the front end would then first run on hardware at G6.
