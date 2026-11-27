@@ -18,6 +18,7 @@ namespace OsNet.Kernel
         private const ulong BootStackBytes = 1024 * 1024;
 
         private static BootRequests* s_boot;
+        private static ulong s_gcHeapTicks, s_gcInitTicks;
         private static ulong s_bootStackBottom;
         private static ulong s_bootStackTop;
 
@@ -50,13 +51,17 @@ namespace OsNet.Kernel
             KernelAddressSpace.Initialize(s_boot);
             KernelAddressSpace.RefillFrameReserve(PerCpu.This);
             TlbShootdown.Initialize();
+            ulong gcStart = Cpu.ReadTimestampCounter();
             GcHeap.Initialize();                    // every free frame but the reserve: before anything else takes frames
+            s_gcHeapTicks = Cpu.ReadTimestampCounter() - gcStart;
             NativeHeap.Initialize();
             Console.FramebufferConsole.Initialize(s_boot);
             ThreadLocalStorage.Initialize();
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
             Tsc.Initialize(s_boot);                 // the GC times its collections
+            gcStart = Cpu.ReadTimestampCounter();
             GcEnvironment.Initialize(s_boot);       // before the first managed allocation
+            s_gcInitTicks = Cpu.ReadTimestampCounter() - gcStart;
             Runtime.Unwinding.FrameIterator.Initialize();
             Modules.Initialize();
             Execution.ContextCollector.Initialize();
@@ -176,7 +181,11 @@ namespace OsNet.Kernel
             Log.WriteDecimal(PhysicalMemory.ManagedBytes / (1024 * 1024));
             Log.Write(" MiB, page tables at ");
             Log.WriteHex(KernelAddressSpace.Tables->RootPhysical);
-            Log.WriteChar('\n');
+            Log.Write("; heap mapped in ");
+            Log.WriteDecimal(Tsc.TicksToNanoseconds(s_gcHeapTicks) / 1_000_000);
+            Log.Write(" ms, GC started in ");
+            Log.WriteDecimal(Tsc.TicksToNanoseconds(s_gcInitTicks) / 1_000_000);
+            Log.WriteLine(" ms");
 
             if (Console.FramebufferConsole.IsAvailable)
             {

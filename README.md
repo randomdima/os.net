@@ -12,12 +12,20 @@ A minimal x86_64 operating system where .NET is the native platform: the kernel 
 The target is an OS built like a clean ASP.NET Core application:
 - A small ahead-of-time compiled **nucleus** hosts the runtime and JIT. It covers memory, the GC, traps, CPUs, the scheduler core and the execution engine.
 - Everything else is JIT-compiled .NET, composed by dependency injection in a Generic Host. Drivers are services that receive hardware capabilities. File systems, networking and the terminal are services over drivers. Apps are hosted components, each in its own scope.
-- Official dotnet/runtime components wherever they fit: RyuJIT (the official .NET JIT) today, and upstream's standalone GC next (OS-Plan.md §3.13). We write only the glue.
+- Official dotnet/runtime components wherever they fit: RyuJIT (the official .NET JIT) and upstream's standalone GC (OS-Plan.md §3.13). We write only the glue.
 - Async where it pays, blocking where simpler: device interrupts are ordinary .NET waits, usually a driver thread blocked on its line. Apps share one runtime and can pass managed objects to each other.
 
-Boot hands over to the system host, a JIT-compiled Generic Host that runs the shell (P2). Storage, its driver and the terminal are host services over hardware capabilities (P3). The scheduler has per-CPU run queues, and the thread pool learns from the kernel when its workers block (P4). The network and its driver are host services too, and sockets are descriptors of the host's table (P5). Apps run as scoped components: each in a load context of its own, stopped by cancellation, unloaded when nothing references it, and sharing services with other apps through revocable proxies (P6). Phases P7–P9 in [OS-Plan.md](OS-Plan.md) §6 move the GC and startup forward.
+Boot hands over to the system host, a JIT-compiled Generic Host that runs the shell (P2). Storage, its driver and the terminal are host services over hardware capabilities (P3). The scheduler has per-CPU run queues, and the thread pool learns from the kernel when its workers block (P4). The network and its driver are host services too, and sockets are descriptors of the host's table (P5). Apps run as scoped components: each in a load context of its own, stopped by cancellation, unloaded when nothing references it, and sharing services with other apps through revocable proxies (P6). The collector is upstream's generational, compacting GC over all memory but a fixed reserve (P7). Phases P8 and P9 in [OS-Plan.md](OS-Plan.md) §6 move startup and isolation forward.
 
 ## Status
+
+**Memory and GC (OS-Plan P7): done, with conservative stacks.**
+- The collector is dotnet/runtime's standalone GC (`src/coreclr/gc`, v11.0.0): generational, compacting, regions, workstation. `tools/build-native-gc.sh` builds it freestanding into the nucleus; `native/gc` is the glue (`GCToOSInterface`, `IGCToCLR`) over the kernel's C# (`Runtime/GcEnvironment.cs`). Any GC knob is `gc.<Key>=<number>` on the kernel command line; the host's shell prints pauses and fragmentation with `gc` (`gc reset` starts a new window).
+- The heap is all memory but a fixed reserve (3/8 of what is free at boot, at least 128 MiB, `gc.Reserve` in MiB): mapped at boot into one range and handed to the GC once, never decommitted. The boot log prints both.
+- NativeAOT's card-marking write barriers; per-thread allocation contexts bumped with interrupts off; the GC's handle table and finalization queue. Stacks, registers and TLS are scanned conservatively and pin what they point at; precise roots are left for later (OS-Plan D38).
+- Unloading uses upstream's collectible types: each app context's statics hang off a pinned keeper object, which every live object of its types, delegate into its code and stack word in its code keeps alive.
+- `make test-gcstress` collects every 2000 allocations with the GC's heap verification after each.
+- Under TCG, against the mark-sweep collector: Roslyn's pauses total 2.8–3.0 s (3.0–3.5), at most 310–337 ms (418–447), with 34–40% fragmentation (42–45%); apps/Web's heap is 54–56 MiB with 42–45% fragmentation (85 MiB, 64%), but its pauses are longer (at most 226–236 ms, from 129–135); allocating in parallel scales 1.6–4.2x on 8 CPUs (1.5–2.9x). Boot to the shell takes 8.0–8.7 s (7.8–7.9).
 
 **Apps as scoped components (OS-Plan P6): done.**
 - The host's app manager (`host/OsNet.Host/Apps`) starts each app on a thread of its own, in a load context of its own (the app's id) and a scope: a container of host facades (`IAppManager`, `IServiceExports`, logging, configuration), a cancellation token, the descriptors it opens and the services it exports. `OsNet.Runtime.App.Current` is the calling app's scope; it flows to the threads, work items and continuations the app starts. `AppContext.BaseDirectory` is the app's own directory.
@@ -49,7 +57,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 - [x] Casting, type tests, virtual and interface dispatch. These come from NativeAOT's managed runtime layer (`Runtime.Base`, now part of the real CoreLib below), whose native imports the kernel implements in C#.
 - [x] Stack walking and exception dispatch. A C# DWARF CFI unwinder over ILC's `.eh_frame` and an EH clause decoder for ILC's unwind blocks support upstream's managed two-pass dispatcher: catch, filter, finally, rethrow, and exceptions thrown inside catch/finally/filter. `eh-trace` on the kernel command line logs the walk.
 - [x] Threads and a preemptive scheduler (all CPUs since M6, per-CPU run queues since P4): kernel threads with guard-paged stacks committed on demand, timer preemption, yield/sleep/join, events, and per-thread exception chains.
-- [x] Mark-sweep GC: stop-the-world, non-moving, conservative stack roots (interior pointers via an object-start bitmap), precise tracing through GCDesc, free-list reuse with coalescing. GC handles have their kinds: weak handles clear when the target dies, dependent handles are ephemerons, and freed slots are reused. App objects are finalized with NativeAOT's protocol: the collector queues unreachable finalizable objects (resurrecting what they reference), and the app CoreLib's finalizer loop runs them on its own thread. The kernel world runs no finalizers.
+- [x] GC: upstream's standalone GC since P7 (below), replacing the mark-sweep collector M2 started with. App objects are finalized with NativeAOT's protocol over the GC's finalization queue, and the app CoreLib's finalizer loop runs them on its own thread. The kernel world runs no finalizers.
 - [x] Switch to the real CoreLib. The kernel is an ordinary NativeAOT static library over the full BCL (stock publish pipeline). The kernel implements CoreLib's runtime contract (`Rh*`) and the BCL's OS ABI (`SystemNative_*`: native heap, futex, low-level monitor, time, random, errno), plus per-thread TLS via the FS base.
 
 **M9 — networking: in the host since P5.**
@@ -67,7 +75,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 - [x] Per-CPU state through the GS base: current and idle thread, handler nesting, and kernel lock depth. The current thread is read in one gs-relative instruction, so it stays correct when a thread moves between CPUs.
 - [x] Locks: IRQ-safe spinlocks for the scheduler, wait objects, interrupt lines and the frame allocator; the kernel lock (`InterruptGuard`, a recursive, CPU-owned spinlock with interrupts masked) for the rest. Interrupt handlers take no kernel lock (P4, below).
 - [x] A run queue per CPU, with stealing and targeted wake IPIs (P4, below).
-- [x] Stop-the-world across CPUs. A collection sends a stop IPI; every other CPU parks in the kernel lock's spin loop with its registers spilled and its stack pointer recorded, and the collector scans from there.
+- [x] Stop-the-world across CPUs. A collection sends a stop IPI; every other CPU parks in its handler with its registers spilled and its stack pointer recorded, and the collector scans from there. A CPU with interrupts off (a lock, the GC's allocator) parks once that section ends.
 - Tests run with `-smp 4`, and `make test-smp` on 1, 2, 4 and 8 CPUs: busy threads spread over CPUs, and lists stay intact while four threads allocate and collections run.
 - [x] Halted CPUs are woken by IPI when a thread becomes ready, and the idle loop runs ready threads before halting.
 - [x] Apps see every CPU (`Environment.ProcessorCount`), so the thread pool and `Parallel` use them. `apps/Primes` counts primes sequentially and with `Parallel.For` (numbers under P4, below).
@@ -92,7 +100,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 
 **Scheduling and locks (OS-Plan P4): done.**
 - A run queue per CPU under a spinlock: a thread made ready goes to its last CPU if that one idles, else to an idle CPU with one wake IPI, else back to its last CPU; idle CPUs steal before they halt. Woken threads run before preempted ones with what was left of their waker's slice, and a thread an interrupt wakes runs when the handler returns. Each CPU's timer is one-shot: the running thread's slice end (10 ms) or the CPU's earliest timeout, so idle CPUs are tickless.
-- Locks: IRQ-safe spinlocks for the scheduler, every wait object, interrupt lines, console input and the frame allocator; the big kernel lock for the native heap, page tables and the GC's slow path. Interrupt dispatch takes neither, and MSI-X vectors go to the CPUs in turn.
+- Locks: IRQ-safe spinlocks for the scheduler, every wait object, interrupt lines, console input and the frame allocator; the big kernel lock for the native heap and page tables (since P7 the GC has its own locks). Interrupt dispatch takes neither, and MSI-X vectors go to the CPUs in turn.
 - Threads have roles (pool worker, pool gate, timer, socket engine, driver, service, app, nucleus) and their waits kinds (idle park, blocked, sleep, I/O), shown by the thread dump and the recovery shell's `threads`. The pool's idle workers park in the kernel, and the kernel counts pool workers blocked in anything else; a compensation thread reports each change to the pool, so queued work starts within milliseconds when every worker blocks (450–960 ms before).
 - Stacks are committed as they grow, by a page-fault handler on its own IST stack, from 8 MiB slots that are pooled; unmapped kernel memory is shot down on every CPU before its frames are reused. A blocked thread costs 4–9 KiB instead of about 265 KiB.
 - Small objects come from per-CPU allocation contexts without a lock; memset and memmove use SSE2 (13–15 GB/s and 1.2–1.5 GB/s under TCG, from 1.1 GB/s and 33 MB/s); compilations run in parallel.
@@ -128,7 +136,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 - `apps/Csc` and `apps/Csi` host the compiler; they and Roslyn's two assemblies ship on the data disk. Their reflection metadata is in the image, since Roslyn formats enums and finds resources by type name.
 - Roslyn needed: `System.Reflection.Metadata`, XML and `CodePages` in the framework set; arrays dispatching `System.Array`'s own interfaces (`ICollection.Count`); hashing; `run APP ARGS...` passing arguments to `Main`.
 - Hashing: System.Security.Cryptography's native shim for digests and HMAC (`CryptoNative_Evp*`, `CryptoNative_Hmac*`) is implemented in C# (`Platform/CryptoNative.cs`, `Security/Digests.cs`): MD5, SHA-1, SHA-256, SHA-384, SHA-512, `IncrementalHash`, `HMAC*`. No SHA-3, ciphers or keys.
-- Guests get 512 MiB of RAM; the heap collects early when physical memory runs low.
+- Guests get 512 MiB of RAM.
 
 **S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`spikes/s1-clrjit/README.md`).
 
@@ -228,6 +236,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 | `make system-test` / `make system-test-uefi` | Boots the normal image and drives the host's shell and the recovery shell over serial (`tools/system-test.py`) |
 | `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI |
 | `make test SMP=8` / `make test-smp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `SMP` applies to `run` and the system tests too. |
+| `make test-gcstress` | The runtime, GC, threading, exception and type suites, the engine's apps and unloading with a collection every `GCSTRESS` allocations (2000; generations 0, 1 and 2 in turn) and the GC's heap verification after each (`gcstress=N gc.HeapVerify=1` on the kernel command line). `TESTS` takes comma-separated prefixes. |
 | `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
 | `make net-bench` | Boot time to the host's shell, `net bench` (TCP throughput through the host's echo server and over loopback, round trips) and apps/Web's HTTP latency and throughput through the port forward |
 | `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
@@ -243,6 +252,7 @@ apps/         IL apps for the ramdisk (plain SDK projects)
 disk/         files for the FAT32 data disk image
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 native/jit/   C/C++ glue that lets RyuJIT run in the kernel
+native/gc/    C++ glue for upstream's standalone GC (GCToOSInterface, IGCToCLR) over the kernel's C#
 third_party/  vendored data: Terminus font (OFL-1.1)
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/Kernel/   kernel (C#): Arch/X64, Boot, Memory, Runtime, Threading, Time, Console, Drivers (PCI window, PS/2, serial), Security,
@@ -267,8 +277,9 @@ C# → IL → x86_64 object (`dotnet publish`: stock NativeAOT, `NativeLib=Stati
 ## Kernel-world rules (current)
 
 The kernel world runs the real System.Private.CoreLib and BCL on its own runtime. These rules apply to code compiled into the boot image. In the target architecture that is only the nucleus (OS-Plan.md §5.1); app and host code is ordinary .NET.
-- **Garbage collection.** Allocation works and garbage is collected (stop-the-world mark-sweep, non-moving). Kernel-world finalizers do not run.
-- **GC roots.** Only thread stacks, saved registers, TLS blocks, statics, GC handles and thread arguments are roots. An object referenced only from unmanaged memory must also be reachable from one of these.
+- **Garbage collection.** Upstream's generational, compacting GC (stop-the-world). Kernel-world finalizers do not run.
+- **GC roots.** Only thread stacks, saved registers, TLS blocks, statics, GC handles and thread arguments are roots. Stacks, registers, TLS and thread arguments are scanned conservatively, which pins what they point at; everything else may move. An object referenced only from unmanaged memory must also be reachable from a root, and must not move under the code that holds its address: copy what native code keeps (as the engine does for RyuJIT), or pin it.
+- **No GC under the kernel lock.** Code holding the kernel lock or a spinlock must not reach the GC's slow path (a managed allocation that refills, a lazy class constructor): that panics. Allocate before taking the lock.
 - **Exceptions.** They work in thread context, including `NullReferenceException` and `DivideByZeroException` raised by CPU faults. An unhandled exception panics the kernel.
 - **No managed code before module start.** Code that runs before `Modules.Initialize` must not touch reference-type statics; CoreLib's `InitializeModules` sets them up.
 - **Faults with interrupts off.** A null dereference or division by zero inside an `InterruptGuard` section (or anywhere interrupts are disabled) panics instead of throwing: unwinding past the guard would leave the kernel lock held.

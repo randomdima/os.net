@@ -173,6 +173,14 @@ public:
             *value = 1;
         else if (strcmp(privateKey, "GCRegionRange") == 0)
             *value = (int64_t)size;
+        else if (strcmp(privateKey, "GCgen0size") == 0)
+        {
+            // A sixteenth of the heap, 8 to 32 MiB: from the cache size the GC would take about 3 MiB, and every
+            // collection stops every CPU (measured on the allocation benchmark, 8 CPUs: 133 collections, 0.6-1.3x;
+            // with 16 MiB, 15 collections, 1.8-4.0x).
+            size_t gen0 = size / 16;
+            *value = (int64_t)(gen0 < ((size_t)8 << 20) ? ((size_t)8 << 20) : gen0 > ((size_t)32 << 20) ? ((size_t)32 << 20) : gen0);
+        }
         else if (strcmp(privateKey, "GCHeapHardLimit") == 0)
             *value = (int64_t)(size + size / 32);       // the heap plus its bookkeeping (card, brick and mark tables)
         else

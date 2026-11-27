@@ -4,7 +4,7 @@ os.net builds on the components below. Each is used under its own license, repro
 
 | Component | Version | License | How it is used |
 |---|---|---|---|
-| [dotnet/runtime](https://github.com/dotnet/runtime) | v11.0.0 | MIT | RyuJIT and its support code are compiled into the kernel; ILCompiler's type system and parts of the NativeAOT runtime and class libraries are compiled into the kernel; the framework assemblies are in the boot image and on the data disk. |
+| [dotnet/runtime](https://github.com/dotnet/runtime) | v11.0.0 | MIT | RyuJIT and its support code, and the standalone GC (`src/coreclr/gc`), are compiled into the kernel, and the write barriers and parts of the GC glue are ported from NativeAOT; ILCompiler's type system and parts of the NativeAOT runtime and class libraries are compiled into the kernel; the framework assemblies are in the boot image and on the data disk. |
 | [Limine](https://github.com/limine-bootloader/limine) | 12.11.1 | BSD-2-Clause | The bootloader, installed into the ISO. |
 | [musl](https://musl.libc.org/) | 1.2.5 | MIT | Its libm is compiled into the kernel for RyuJIT and the app CoreLib's math imports. |
 | [Terminus Font](https://terminus-font.sourceforge.net/) | 4.49.1 | SIL OFL 1.1 | `third_party/fonts/terminus/ter-v16n.psf`, the console font; its license is [third_party/fonts/terminus/OFL.TXT](third_party/fonts/terminus/OFL.TXT). |

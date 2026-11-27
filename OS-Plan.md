@@ -16,7 +16,7 @@ Paths cited below are in this repository unless they name dotnet/runtime.
 These are the goals the design answers to. Each is followed by the refinement that makes it buildable.
 
 1. **Minimal bootstrap; everything else is regular .NET.** Only what cannot be JIT-compiled, or must run before the JIT exists, is compiled into the boot image. That means memory, the GC, trap handling, CPU bring-up, the scheduler core and the execution engine itself. Drivers, services and apps are IL, loaded and compiled at run time.
-2. **Official sources first; author glue in C#.** We take components from dotnet/runtime wherever one fits, unmodified and pinned to one release. That covers RyuJIT, ILC's type system, NativeAOT's managed runtime layer, CoreLib and the BCL, and later the standalone GC (§3.13). We write only what binds them to bare metal: the JIT-EE host, the OS ABI, the unwinder, and the allocator and GC until upstream's GC replaces ours. Upstream C/C++ is acceptable inside the nucleus, as RyuJIT already is. We don't author new native code beyond thin glue.
+2. **Official sources first; author glue in C#.** We take components from dotnet/runtime wherever one fits, unmodified and pinned to one release. That covers RyuJIT, ILC's type system, NativeAOT's managed runtime layer, CoreLib and the BCL, and later the standalone GC (§3.13). We write only what binds them to bare metal: the JIT-EE host, the OS ABI, the unwinder, and the GC's glue. Upstream C/C++ is acceptable inside the nucleus, as RyuJIT already is. We don't author new native code beyond thin glue.
 3. **The runtime owns the machine.** It gets all RAM and all cores, since nothing else on the system needs them. Memory management and scheduling are therefore simpler than on a general-purpose OS, though not absent:
    - paging stays for the null page, guard pages and W^X;
    - collection and compaction stay because garbage and fragmentation still accumulate;
@@ -44,9 +44,9 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
-Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's. Since P6 apps are scoped components: each runs in a load context of its own, is stopped by cancellation, releases what it opened, is unloaded once nothing references it, and shares services with other apps through revocable proxies.
+Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's. Since P6 apps are scoped components: each runs in a load context of its own, is stopped by cancellation, releases what it opened, is unloaded once nothing references it, and shares services with other apps through revocable proxies. Since P7 the collector is upstream's: generational and compacting over a whole-RAM heap, with conservative stack roots.
 
-**The remaining gaps are the GC and startup.** The collector is our conservative, non-moving mark-sweep (P7), and the host JIT-compiles itself at every boot (P8).
+**The remaining gaps are startup and precise roots.** The host JIT-compiles itself at every boot (P8); stacks are still scanned conservatively, which pins what they point at and keeps stop cooperative (D38).
 
 | Area | Today | Target |
 |---|---|---|
@@ -56,7 +56,7 @@ Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's b
 | Interrupts | Interrupt-line capability with blocking and awaitable waits; virtio-blk's completion thread and virtio-net's receive thread block on their lines (P3, P5) | Every driver in the host on its lines |
 | Scheduling | Per-CPU run queues under spinlocks, one-shot timers, kernel-aware pool compensation, demand-committed stacks (P4) | Finer locks where measurement shows contention |
 | Apps | Scoped components: load context, container, cancellation, descriptors; unloaded when unreferenced; services shared through revocable proxies (P6) | Optional hard isolation for untrusted apps (P9) |
-| GC | Non-moving mark-sweep, conservative stacks, 1 GiB on-demand heap | Whole-RAM heap; precise roots; generational and compacting |
+| GC | Upstream's standalone GC: generational, compacting, regions over a whole-RAM heap; conservative stacks, which pin (P7) | Precise roots; parallel collection |
 | Boot cost | Kernel code precompiled; apps JIT-compiled | Host and drivers JIT-compiled; persistent code cache |
 
 The reviews behind this plan also found correctness defects. Examples are an idle wake-up race, unsynchronised JIT frame tables, FAT nodes going stale after unlink, and a DHCP parser that can panic the kernel. They are listed in [Tech-Debt.md](Tech-Debt.md) and scheduled into phase P0 or into the phase that rewrites the affected code.
@@ -243,23 +243,23 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
 
 ### 3.9 Memory and GC
 
-- **Whole-RAM heap.** At boot the nucleus carves physical memory into:
-  - fixed reserves: page tables, stacks, the native heap (JIT arenas, metadata), the code heap, DMA pools;
-  - one contiguous GC heap with everything else.
+- **Whole-RAM heap (P7).** At boot the nucleus carves physical memory into:
+  - a fixed reserve: page tables, stacks, the native heap (JIT arenas, metadata, images), the code and type heaps, DMA, and the GC's bookkeeping. By default it is 3/8 of what is free at boot, at least 128 MiB (`gc.Reserve` on the kernel command line, in MiB);
+  - one GC heap with everything else: every remaining frame, mapped (2 MiB pages where frames allow) into one range in the lower half of the address space, and handed to the GC as its regions range of "large pages", committed once and never decommitted (D37).
 
-  There is no on-demand commit, decommit or heap growth, so the low-memory heuristics in `Runtime/GcHeap.cs` go away. Reserve sizes are configuration.
+  There is no on-demand commit, decommit or heap growth; the GC's own budgets and its hard limit (the heap) decide when to collect.
 - **Paging stays.** It provides the null page that turns null dereferences into `NullReferenceException`, guard pages for stack overflow, W^X for JIT code, NX and uncached MMIO.
-- **GC: adopt upstream's standalone GC** (`src/coreclr/gc`), the same collector CoreCLR and NativeAOT use. It is generational and compacting.
-  - **Integration.** The nucleus implements its two interfaces:
-    - `GCToOSInterface`: virtual memory over the whole-RAM range, threads, events;
-    - `IGCToCLR`: suspend and restart, root scanning through our stack walker, and the thread and allocation-context enumeration.
-  - **References for the glue.** NativeAOT's own glue (`src/coreclr/nativeaot/Runtime`: `gcenv.ee.cpp`, the card-marking write barriers in `amd64/WriteBarriers.S`, thread suspension and return-address hijack) is the reference to copy or port.
-  - **Conservative mode first.** The GC has a conservative-stack mode (`gcConservative`): objects found conservatively are pinned, and everything else can move. It can therefore replace our mark-sweep before precise roots exist.
-  - **Then precise roots.** Keep the JIT's GC info (today it is allocated and dropped), decode it, link P/Invoke transition frames to threads, and stop threads at safe points (GC polls or hijack driven by the scheduler). The decoder is upstream's too. A managed one exists in `src/coreclr/tools/aot/ILCompiler.Reflection.ReadyToRun` (R2RDump), and a C++ one in `vm/gcinfodecoder.cpp`.
-  - **Cost.** More upstream C++ in the nucleus, beside RyuJIT. The alternative, growing our own C# GC to generational and compacting, was rejected: reaching production quality is a long project, and principle 2 prefers official sources.
-  - **Our mark-sweep until then.** `Runtime/GarbageCollector.cs` stays until the switch and is then deleted.
-
-- **DMA buffers and pinned objects.** DMA buffers stay outside the GC heap. Any pinned GC object handed to a device must be honoured by compaction.
+- **GC: upstream's standalone GC** (`src/coreclr/gc`, v11.0.0), the same collector CoreCLR and NativeAOT use: generational, compacting, regions, workstation, no background GC. `tools/build-native-gc.sh` builds it freestanding into the nucleus, as the `clrgcexp` configuration builds it (`BUILD_AS_STANDALONE`, `USE_REGIONS`, `FEATURE_CONSERVATIVE_GC`).
+  - **Integration (D37).** `native/gc` is the glue: `GCToOSInterface`, `GCEvent` and the minipal pieces over the kernel's C# exports, an `IGCToCLR` that forwards to `Runtime/GcEnvironment`, and the entry points C# calls (allocation, collection, handles, finalization). Any GC knob is `gc.<Key>=<number>` on the kernel command line.
+  - **Cooperative mode is "interrupts off":** the stop IPI cannot reach such a CPU, so no thread is stopped half-way through the GC's allocator or between an allocation and its MethodTable. The GC's entry points record whether it may open a preemptive window (interrupts on) to wait. Entering the GC under the kernel lock or a spinlock panics.
+  - **Suspension** stops every other CPU, as before, but no longer under the kernel lock; parked CPUs and the stopper answer TLB shootdowns.
+  - **Allocation:** per-thread contexts, as upstream has them (the GC may let a thread wait, and move, in the middle of refilling one); the fast path bumps with interrupts off. Large objects go to the LOH, static holders and keepers to the POH.
+  - **Write barriers** are NativeAOT's card-marking ones (`boot/entry.S`): software write watch, card, card bundle. Bulk copies of references mark their cards.
+  - **Roots:** stacks, saved registers and TLS conservatively (pinned, promotion only); kernel statics precisely; handles and the finalization queue are the GC's own. App statics hang off their context's keeper (§3.11, D33).
+  - **Conservative still (D38).** Precise roots need the JIT's GC info decoded per frame (kept since P7, `FrameDescription.GcInfo`), transition frames, and threads stopped at safe points; they move to Later (Tech-Debt R29, C30, C31). Until then what a stack word points at is pinned, and a stale word keeps garbage.
+  - **Serial collections.** Server GC needs GC threads running while app threads stop, so suspension of threads rather than CPUs (Tech-Debt R30).
+  - **Stress.** `make test-gcstress` collects every N allocations with the GC's heap verification after each collection.
+- **DMA buffers and pinned objects.** DMA buffers stay outside the GC heap. Data the kernel hands to native code that keeps it (RyuJIT's IL and handles) is copied to native memory: objects move.
 
 ### 3.10 Performance considerations
 
@@ -301,7 +301,7 @@ There is no memory boundary: any app can reach anything through `unsafe`. The ru
 | **Data by reference** | Objects of shared types pass by reference: strings, records and collections of shared types, immutable or not. | Nothing to check: no app owns their types. Consistency of shared mutable state after a crash is the apps' problem, as for trusted code. |
 | **Ownership transfer** | A convention for mutable data handed over (`Channel<T>`, a sender that stops using what it sent). | Not enforced. |
 
-**What unloading relies on.** A stopped app's context goes once the collector finds nothing outside it that references its types or code (D33): no live object of its MethodTables, no live delegate into its code, no stack word in its code, no engine operation for it. The rules above make that the normal case; an app that broke them (a private object handed out unwrapped, a handler left in a shared event or static, a timer still scheduled) is not unloaded, which is safe, and the host logs it.
+**What unloading relies on.** A stopped app's context goes once the collector finds nothing outside it that references its types or code (D33): no live object of its MethodTables, no live delegate into its code, no stack word in its code, no engine operation for it. Since P7 this is upstream's collectible-type mechanism: the context's keeper object, which its statics hang off, is marked by every live object of its types and delegate into its code, and a full collection that lets it die collects the context. The rules above make that the normal case; an app that broke them (a private object handed out unwrapped, a handler left in a shared event or static, a timer still scheduled) is not unloaded, which is safe, and the host logs it.
 
 **Crashes.** An exception nothing handles on any of A's threads ends A (D35): the failed thread unwinds, running its `finally` blocks, A is stopped and its proxies cut. A call from B into A that fails gets the exception, as a call into any library would.
 
@@ -353,7 +353,7 @@ CoreCLR is a runtime around it: type loader, GC, exception handling, stubs, inte
 
 ### 3.13 Reuse from upstream
 
-What dotnet/runtime provides and where it lands. Each item is verified against the pinned `v11.0.0` sources when its phase starts. The GC, the ReadyToRun reader and EventPipe are not in today's sparse checkout.
+What dotnet/runtime provides and where it lands. Each item is verified against the pinned `v11.0.0` sources when its phase starts. The ReadyToRun reader and EventPipe are not in today's sparse checkout; the GC is since P7.
 
 | Piece | Upstream location | Use | Phase |
 |---|---|---|---|
@@ -363,9 +363,9 @@ What dotnet/runtime provides and where it lands. Each item is verified against t
 | `Microsoft.Extensions.*` (DI, Hosting, Logging, Options, Configuration) | `src/libraries` | The host as init | P1–P2 |
 | `src/tests` (JIT, GC, exceptions, threading), library tests | `src/tests`, `src/libraries/*/tests` | Conformance: they are IL apps | From P1 |
 | `Microsoft.Extensions.DependencyModel`, `deps.json` and `runtimeconfig.json` formats | `src/libraries` | App dependency resolution and per-app runtime config for load contexts | P6 |
-| Standalone GC | `src/coreclr/gc` | Replaces our mark-sweep (§3.9) | P7 |
-| NativeAOT GC glue, write barriers, suspension and hijack | `src/coreclr/nativeaot/Runtime` | Reference for connecting the GC | P7 |
-| GC info decoder (managed) | `src/coreclr/tools/aot/ILCompiler.Reflection.ReadyToRun` | Precise roots in JIT-compiled frames | P7 |
+| Standalone GC | `src/coreclr/gc` | The collector (§3.9) | In use (P7) |
+| NativeAOT GC glue, write barriers, suspension and hijack | `src/coreclr/nativeaot/Runtime`, `src/coreclr/runtime/amd64` | Ported: `StompWriteBarrier`, bulk-copy card marking, the barriers; hijack waits for precise roots | P7, Later |
+| GC info decoder | `src/coreclr/nativeaot/Runtime/gcinfodecoder.cpp` (C++), `ILCompiler.Reflection.ReadyToRun` (managed) | Precise roots in JIT-compiled frames | Later (D38) |
 | ILC object writer | `ILCompiler.Compiler` (`ObjectWriter`, managed, ELF with relocations) | Container format for the code cache | P8 |
 | EventPipe and the diagnostics server | `src/native/eventpipe` | `dotnet-trace`/`dotnet-counters` from the host over TCP | Later |
 | minipal | `src/native/minipal` | Replace parts of our JIT platform layer (`native/jit/osnet_pal.cpp`) | Any (Tech-Debt B19) |
@@ -398,7 +398,7 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D12 | **Async where it pays, blocking where simpler: the BCL thread pool plus dedicated threads, over a small preemptive 1:1 scheduler; the two layers are unified by information (kernel-aware blocking compensation, kernel-owned pool parking), not merged** | **New** | Principle 4 (§3.8, [Scheduling-Plan.md](Scheduling-Plan.md)). Rejected: a scheduler-free thread-per-core design (BCL code blocks; stop-the-world needs preemption); green threads / M:N (our threads already cost the same); async on green threads (breaks `Task` semantics or costs about 40× the memory); async everywhere (needs a rewritten BCL). A merged queue is deferred behind measurement. |
 | D13 | **Device interrupts are ordinary .NET waits (blocking or awaitable) behind an interrupt-line capability; CPU exceptions stay hardware traps** | **New** | Principle 5 (§3.5). Pure polling wastes a core per device, and badly so under QEMU. NAPI-style draining under load. |
 | D14 | **App = scope + load context + scheduler context + cancellation, in one shared runtime; apps share managed objects** | Done (P6); the sharing rules are D34, and the scheduler context became execution-context tagging (D36) | Principle 7. Messages only would give up the shared runtime's benefit. An AsyncContext alone was rejected as the isolation unit. |
-| D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | **New** | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
+| D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | Done (P7), conservative (D38) | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
 | D16 | **The host (`OsNet.Host`, in the ramdisk's `/system`) runs on the boot thread; when it returns, for any reason, the nucleus takes the console back and runs the recovery shell. The ports assembly is `OsNet.Abstractions`.** | Done (P2) | The boot thread has nothing else to do, and its return is the one signal that the host is gone. The shell's restarts are the host's business (a getty-like hosted service), so the nucleus needs no supervisor. The ports name follows `Microsoft.Extensions.*.Abstractions`. |
 | D17 | **Until P6, an unhandled exception on an app thread other than its main thread ends that thread only** | Superseded by D35 (P6) | With the host as init, upstream's fail-fast would take the machine down for one failed work item (Tech-Debt C28). Ending the owning app needs P6's per-app scope. |
 | D18 | **BCL entry points bind to static methods of `OsNet.Platform` marked `[AbiExport(name)]`, called as ordinary managed methods** | Done (P3) | Option B of §3.3. The os.net ABI is blittable and P/Invokes are already compiled as plain calls, so a managed target with the P/Invoke's signature needs no transition and no stub. The engine indexes the attribute in one fixed system assembly; an entry point nobody implements still binds to the throwing stub. |
@@ -420,6 +420,8 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D34 | **Sharing between apps: shared types only (checked at export and by proxies), services and callbacks through revocable proxies that a source generator writes into the contract assembly; a call after the exporter stopped throws `ServiceRevokedException`** | Done (P6) | §3.11, open decision 9. A generator needs no engine support and runs at build time; JIT-time proxies would need synthetic types in the engine. Proxies are the contract shape hard isolation (P9) will reuse with copying proxies. |
 | D35 | **An exception nothing handles on any app thread, work item or finalizer is caught at that boundary (`ExceptionHandling.SetUnhandledExceptionHandler`), the thread unwinds, and the app whose code threw is stopped with exit code 255; `Environment.FailFast` ends the calling thread and its app** | Done (P6) | Tech-Debt C28. Upstream ends the process; here the process is the app. The exception's recorded frames name the app, so attribution does not rely on the execution context. Unwinding releases the locks the failed frames held, which ending the thread in the first pass (D17) did not. |
 | D36 | **App model: an app is a classic `Main` or a host-aware `IAppStartup` (named by `[assembly: AppStartup]`) in a container of host facades; no per-app `TaskScheduler`** | Done (P6) | §3.7. The execution context already carries the app's scope to its threads, work items and continuations, which is what attribution needs; a scheduler of its own would not stop running code either. Stop is cancellation, then closing the app's descriptors. |
+| D37 | **The GC is upstream's standalone GC built into the nucleus with C++ glue forwarding to C# (`native/gc`, `Runtime/GcEnvironment`): regions over a premapped whole-RAM range in the lower half, handed over as large pages; cooperative mode is "interrupts off"; per-thread allocation contexts; suspension parks CPUs; collectible contexts use upstream's collectible types (a keeper per context, the Collectible flag on an unloading context's MethodTables and on every delegate type)** | Done (P7) | §3.9, open decision 7. The `BUILD_AS_STANDALONE` interface is the narrow one CoreCLR and NativeAOT both use; the glue stays thin because the kernel's C# owns threads, memory and the stack walk. Large pages are upstream's own "committed once, never decommitted" mode, which is the whole-RAM heap. Regions tell an offset from an address by sign, so the heap cannot be in the higher half. Interrupts-off cooperative mode keeps the stop IPI out of the allocator without GC polls. The unload check moved into marking because the GC exposes no point between marking and sweeping; keepers reproduce every condition of D33. |
+| D38 | **P7 ships with conservative stack roots; precise roots and safe points move to Later** | Done (P7) | Precise roots need, besides the GC info now kept: a C++ GC info decoder driven by the C# unwinder's register sets, ILC frames' GC info (or conservative scanning of them), transition frames, and threads stopped at safe points (return-address hijack from the stop IPI, or GC polls), since a thread stopped at an arbitrary instruction is precise only in fully interruptible code. That is a phase of its own; conservative mode already gives the generational, compacting collector its gains (P7 results). Tech-Debt R29, C30, C31. |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -618,7 +620,18 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - a stopped app's code and statics are reclaimed;
   - a crashing app never affects the host.
 
-### P7 — Memory and GC
+### P7 — Memory and GC (done, conservative)
+- **Result:** upstream's standalone GC runs the kernel and app worlds over a whole-RAM heap (284 MiB of 511 under BIOS, 244 of 462 under UEFI; mapped in 29 ms, started in 4 ms), with card-marking barriers and conservative stacks; the mark-sweep collector is deleted. `make check` passes, and `make test-gcstress` (a collection every 2000 allocations with the GC's heap verification, 55 tests including the apps and unloading) passes on 4 CPUs. Unloading reclaims as in P6 (`ee.unload_reclaims`: 52 KiB code and 64 KiB types per cycle). Under TCG, BIOS, three runs each, mark-sweep → upstream GC (statistics from `gc`/`GcStatistics`: fragmentation is free space between objects over the heap's size after a collection):
+  - **Roslyn** (`ee.csc_compiles_and_runs` alone, 4 CPUs): pauses total 3.0–3.5 → 2.8–3.0 s, max 418–447 → 310–337 ms, median 137–151 → 126–146 ms over 15 → 17 collections (11 of them full); fragmentation 42–45% → 34–40%; heap 133–155 → 130–133 MiB; run time 42–47 → 43–45 s.
+  - **HTTP** (`make net-bench`, apps/Web's run): fragmentation 64% → 42–45%, heap 85 → 54–56 MiB, 9,430–9,790 → 9,040–9,800 requests/s; pauses not improved: total 0.64–0.67 → 1.06–1.08 s, max 129–135 → 226–236 ms, median 97–111 → 164–178 ms over 7 → 7–8 collections. Each collection pays a fixed cost here (every CPU stopped, every stack scanned conservatively), and three are full collections the host induces when the app stops (Tech-Debt R32).
+  - **Parallel allocation** (`bench.alloc`, speed-up of `Parallel.For` over sequential): 1 CPU 1.0–1.3 → 0.9–1.3x, 2 CPUs 1.0–1.7 → 1.2–2.1x, 4 CPUs 1.5–2.1 → 1.6–2.8x, 8 CPUs 1.5–2.9 → 1.6–4.2x; collections still serial (R30). Median pause 26–32 → 3–51 ms (1 to 8 CPUs).
+  - **Boot** to the host's shell 7.8–7.9 → 8.0–8.7 s; TCP through the echo server 13.6–17.0 → 15.8–17.6 MiB/s, 100 KB round trip 1.9–2.3 → 2.3–2.6 ms.
+- **Calls made:**
+  - The GC is built as upstream's standalone GC with thin C++ glue over the kernel's C# (D37); the heap is premapped in the lower half and handed over as large pages; cooperative mode is "interrupts off"; allocation contexts are per thread; suspension parks CPUs without the kernel lock, and entering the GC under the kernel lock or a spinlock panics.
+  - Unloading uses upstream's collectible types: a pinned keeper per context, statics through dependent handles, the Collectible flag on an unloading context's MethodTables and on every delegate type (D33's conditions, reproduced).
+  - Precise roots, transition frames and safe points move to Later (D38, Tech-Debt R29); the JIT's GC info is now kept with each method's frames (E7). C30 and C31 move with them. Server GC waits for thread-level suspension (R30).
+  - The gen0 budget is a sixteenth of the heap (8–32 MiB): the GC's cache-based default (about 3 MiB) made 133 collections of the allocation benchmark and halved its speed on 8 CPUs; 8 MiB was no better.
+  - Data RyuJIT keeps (IL, handles, names) is copied to native memory, since objects move. E23 stays with P8: nothing in the GC work made it easier.
 - **Scope:**
   - the whole-RAM heap with fixed reserves;
   - upstream's standalone GC behind `GCToOSInterface`/`IGCToCLR`, with NativeAOT's card-marking write barriers, in conservative mode first (§3.9);
@@ -653,6 +666,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 - **Self-hosting:** ILC running on os.net and rebuilding its own boot image.
 - **Diagnostics:** EventPipe and the diagnostics server, so `dotnet-trace`/`dotnet-counters` attach from the host (§3.13).
 - **JIT:** on-stack replacement and dynamic PGO (§3.12).
+- **GC:** precise roots and safe points, which also make stop non-cooperative (D38, Tech-Debt R29, C30, C31); parallel (server) collection over thread-level suspension (R30).
 
 ## 7. Test strategy
 
@@ -686,7 +700,7 @@ Handed to implementation; each is decided when its phase starts.
 4. **DI container:** `Microsoft.Extensions.DependencyInjection` (default) or a source-generated container, if P1 or P2 measurements call for it.
 5. **Ramdisk format and builder:** today Limine modules with a generated list. Decide whether the host closure warrants an archive format.
 6. ~~Terminal split~~: settled in P3 (D22).
-7. **GC integration details** (§3.9): the C++ or ported-C# split of the `IGCToCLR` glue, and whether conservative mode ships before precise roots or only bridges the switch.
+7. ~~GC integration details~~: settled in P7 (D37, D38).
 8. **Code cache format and invalidation** (P8).
 9. ~~Object sharing between apps~~: settled in P6 (§3.11, D34).
 10. **Hard-isolation proxies** (P9): copying or transferring proxies for the same contracts.
