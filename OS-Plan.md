@@ -734,6 +734,23 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 
 ## 7. Test strategy
 
+**Test tiers.** Run the tier a change touches, not everything:
+
+| Tier | Target | Contents |
+|---|---|---|
+| unit | `make unit` | stock .NET (`tests/HostTests`); seconds, no QEMU |
+| kernel | `make kernel` (`TESTS=` filters) | in-kernel suites, BIOS |
+| e2e | `make e2e` | system tests and the GPU 2D test against the real image |
+| matrix | `make matrix` | UEFI variants, SMP variants, GC stress |
+| gpu | `make venus-test` (`APPS=` filters) | Venus; opt-in, needs KVM and a host GPU |
+| gates | `make check-fast` = unit + kernel; `make check` = unit + kernel + e2e + UEFI | |
+
+What to run before a commit:
+
+- **App only** (`apps/X`): unit, the image build, and X's own test.
+- **Host, framework or a driver:** `check-fast` plus the e2e and gpu tests of that area.
+- **Nucleus, GC, JIT, scheduler, build or image layout, or closing a phase or milestone:** `make check`, plus the matrix and gpu tiers the change can affect.
+
 - **Host unit tests on stock .NET** (`tests/HostTests`). The hexagonal split pays off here. Service logic tests against in-memory port fakes:
   - FAT over an in-memory block device;
   - TCP over a fake interface with loss and reordering;
