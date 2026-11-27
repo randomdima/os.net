@@ -1,125 +1,46 @@
 {
-    // Boots os.net in QEMU from the integrated terminal (serial console there, the screen in QEMU's window).
-    // "node-terminal" only runs the command; it needs no extension. Stop with `poweroff` in the shell, or Ctrl+C in the terminal.
+    // Boots os.net in QEMU from the integrated terminal: serial console there, the screen in QEMU's window. Apps and their
+    // options are chosen in the os.net shell (`run APP ARGS`, `start`, `stop`). Stop with `poweroff` or Ctrl+C.
+    // "node-terminal" only runs the command; it needs no extension. Tests are in tasks.json ("os.net: test").
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "os.net: boot (BIOS)",
+            "name": "os.net: boot",
             "type": "node-terminal",
             "request": "launch",
-            "command": "make run",
+            "command": "make ${input:firmware} GPU=${input:gpu}",
             "cwd": "${workspaceFolder}"
         },
         {
-            "name": "os.net: boot (UEFI)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run-uefi",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: boot with virtio-gpu (BIOS)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run GPU=2d",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: boot with virtio-gpu (UEFI)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run-uefi GPU=2d",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: boot with Venus (BIOS)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run GPU=venus",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            // The GPU's Mandelbrot zoom (GPU-Plan.md V3) in QEMU's window, started at boot and running until `stop mandelbrot`
-            // (or `run mandelbrot` from the plain Venus boot: 30 s); frame times on the terminal.
-            "name": "os.net: Mandelbrot on Venus (BIOS)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run GPU=venus CMDLINE=Apps.Start=mandelbrot+0",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            // "OS.Net" in 3D, ray marched by the GPU, in QEMU's window until `stop text3d` (or `run text3d` from the plain
-            // Venus boot: 30 s); frame times on the terminal.
-            "name": "os.net: 3D text on Venus (BIOS)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run GPU=venus CMDLINE=Apps.Start=text3d+0",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            // Vector add, reduction and Mandelbrot on the GPU, each checked against the CPU; results on the terminal.
-            "name": "os.net: Vulkan compute samples on Venus (BIOS)",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run GPU=venus CMDLINE=Apps.Start=vkcompute+all",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: Venus tests",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make venus-test",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            // Stock .NET, no QEMU: the Venus encoder vectors and the Vulkan front end over a fake backend, among others.
-            "name": "os.net: host tests",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make host-test",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: GPU end-to-end test",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make gpu-test",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "Venus reference guest (Linux, GTK window)",
+            // GPU-Plan.md V0: a Linux guest on the same Venus device, the reference for the host side.
+            "name": "Venus reference guest (Linux)",
             "type": "node-terminal",
             "request": "launch",
             "command": "tools/venus-guest.sh --gtk --keep",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: boot with kernel options",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make run CMDLINE='${input:cmdline}'",
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "name": "os.net: kernel tests",
-            "type": "node-terminal",
-            "request": "launch",
-            "command": "make test TESTS='${input:tests}'",
             "cwd": "${workspaceFolder}"
         }
     ],
     "inputs": [
         {
-            "id": "cmdline",
-            "type": "promptString",
-            "description": "Kernel command line, e.g. app.System.Threading.ThreadPool.MinThreads=8 or notiering",
-            "default": ""
+            "id": "firmware",
+            "type": "pickString",
+            "description": "Firmware",
+            "options": [
+                { "label": "BIOS", "value": "run" },
+                { "label": "UEFI", "value": "run-uefi" }
+            ],
+            "default": "run"
         },
         {
-            "id": "tests",
-            "type": "promptString",
-            "description": "Test-name prefix (empty runs all), e.g. ee. or fat.",
-            "default": ""
+            "id": "gpu",
+            "type": "pickString",
+            "description": "GPU: venus (Vulkan, needs KVM and a host GPU), 2d (virtio-gpu), none (standard VGA)",
+            "options": [
+                { "label": "venus", "value": "venus" },
+                { "label": "2d", "value": "2d" },
+                { "label": "none", "value": "" }
+            ],
+            "default": "venus"
         }
     ]
 }

@@ -1,0 +1,31 @@
+{
+    // Test tiers (OS-Plan.md §7). Filters from the terminal: `make kernel TESTS=ee.`, `make venus-test ONLY="run text3d"`.
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "os.net: test",
+            "type": "shell",
+            "command": "make ${input:tier}",
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "tier",
+            "type": "pickString",
+            "description": "Test tier",
+            "options": [
+                { "label": "unit: stock .NET, seconds", "value": "unit" },
+                { "label": "check-fast: unit + kernel", "value": "check-fast" },
+                { "label": "kernel: in-kernel suites, BIOS", "value": "kernel" },
+                { "label": "e2e: system and GPU 2D tests", "value": "e2e" },
+                { "label": "venus-test: Venus (KVM + host GPU)", "value": "venus-test" },
+                { "label": "check: the full gate", "value": "check" },
+                { "label": "matrix: UEFI, SMP, GC stress", "value": "matrix" }
+            ],
+            "default": "check-fast"
+        }
+    ]
+}

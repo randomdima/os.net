@@ -742,8 +742,10 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 | kernel | `make kernel` (`TESTS=` filters) | in-kernel suites, BIOS |
 | e2e | `make e2e` | system tests and the GPU 2D test against the real image |
 | matrix | `make matrix` | UEFI variants, SMP variants, GC stress |
-| gpu | `make venus-test` (`APPS=` filters) | Venus; opt-in, needs KVM and a host GPU |
+| gpu | `make venus-test` | Venus; opt-in, needs KVM and a host GPU |
 | gates | `make check-fast` = unit + kernel; `make check` = unit + kernel + e2e + UEFI | |
+
+`ONLY="run text3d"` limits the e2e and Venus system tests to the shell steps starting with it (`venus-test` then skips its kernel suites); `TESTS=` filters the kernel suites. VS Code runs a tier through the task "os.net: test".
 
 What to run before a commit:
 

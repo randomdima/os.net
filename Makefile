@@ -29,7 +29,8 @@ CMDLINE ?=
 GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
-.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
+        unit kernel e2e matrix check-fast
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -445,6 +446,9 @@ venus-protocol:
 # The normal image, driven through the host's shell and the recovery shell over serial. Its one kernel option
 # reaches the host's configuration: the shell gives up after two failures instead of three.
 SYSTEM_TEST_CMDLINE := Shell.MaxFailures=2
+# ONLY="run text3d" limits the system tests to the shell steps starting with it (comma-separated prefixes).
+ONLY ?=
+ONLY_OPTION = $(if $(ONLY),--only="$(ONLY)")
 $(BUILD)/limine-system.conf: boot/limine.conf Makefile
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)|' $< > $@
 
@@ -453,31 +457,36 @@ $(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FO
 
 system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk.img
-	python3 -I tools/system-test.py $< --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log --disk=$(BUILD)/system-disk.img
+	python3 -I tools/system-test.py $< --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk.img
 
 system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk-uefi.img
-	python3 -I tools/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(BUILD)/system-disk-uefi.img
+	python3 -I tools/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk-uefi.img
 
 # The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, tools/system-test.py --gpu): the console and
 # a test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
 # present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of `check`.
 gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/gpu-disk.img
-	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log --disk=$(BUILD)/gpu-disk.img
+	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
 
 # The virtio-gpu 3D plumbing (GPU-Plan.md V2) with virtio-gpu-gl, Venus and a host-visible region: the in-kernel suites
 # with the host's self-tests (host.virtio_gpu_*: capsets, contexts, a Venus round trip, blobs, fence order, errors), then
 # the shell's `gpu` commands and submission timings (tools/system-test.py --venus). Opt-in: it needs KVM, a GL display
 # (egl-headless) and a host GPU's render node.
 venus-test: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
-	cp $(DISK_IMG) $(BUILD)/venus-test-disk.img
-	$(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
-	    --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
+	$(if $(ONLY),,cp $(DISK_IMG) $(BUILD)/venus-test-disk.img && $(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) \
+	    --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO))
 	cp $(DISK_IMG) $(BUILD)/venus-disk.img
-	python3 -I tools/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus-system.log --disk=$(BUILD)/venus-disk.img
+	python3 -I tools/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus-system.log $(ONLY_OPTION) --disk=$(BUILD)/venus-disk.img
 
-check: host-test test test-uefi system-test system-test-uefi gpu-test
+# Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
+unit: host-test
+kernel: test
+e2e: system-test gpu-test
+matrix: test-uefi system-test-uefi test-smp test-gcstress
+check-fast: unit kernel
+check: unit kernel e2e test-uefi system-test-uefi
 
 # Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
 # server, and apps/Web's latency and throughput through the port forward (tools/system-test.py --bench).
