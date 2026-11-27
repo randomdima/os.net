@@ -26,6 +26,8 @@ namespace OsNet.Kernel.Execution.Caching
         private readonly CacheSymbol[] _symbols;
         private readonly nint[] _resolved;
         private readonly Dictionary<ulong, int> _methods = new Dictionary<ulong, int>();
+        /// <summary>The metadata definitions of the unit's methods: module index + 1 in the high half, token in the low.</summary>
+        private readonly HashSet<long> _definitions = new HashSet<long>();
         /// <summary>Methods whose identity hashes collide with an earlier one's: searched after <see cref="_methods"/>.</summary>
         private readonly List<(ulong Hash, int Offset)> _collisions = new List<(ulong, int)>();
 
@@ -70,6 +72,9 @@ namespace OsNet.Kernel.Execution.Caching
             {
                 int bodyLength = input.Count(length);
                 int start = input.Position;
+                long definition = ((long)input.Count(moduleCount) << 32) | (uint)input.Unsigned();
+                if (definition >> 32 != 0)
+                    _definitions.Add(definition);
                 int keyLength = input.Count(bodyLength);
                 ulong hash = Fnv.Hash(input.Bytes(keyLength), keyLength);
                 if (!_methods.TryAdd(hash, start))
@@ -116,8 +121,13 @@ namespace OsNet.Kernel.Execution.Caching
         /// <remarks>Asked before every compilation: a miss must cost little.</remarks>
         private int Find(MethodDesc method)
         {
-            if (method.GetTypicalMethodDefinition() is EcmaMethod definition && !_modules.Has(definition.Module))
-                return -1;
+            if (method.GetTypicalMethodDefinition() is EcmaMethod definition)
+            {
+                int module = _modules.Find(definition.Module);
+                long token = (uint)System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(definition.Handle);
+                if (module < 0 || !_definitions.Contains(((long)(module + 1) << 32) | token))
+                    return -1;
+            }
             ByteWriter key = t_key ??= new ByteWriter();
             key.Clear();
             try
@@ -143,6 +153,8 @@ namespace OsNet.Kernel.Execution.Caching
         private bool KeyMatches(int start, ReadOnlySpan<byte> key, out int body)
         {
             var input = new ByteReader(_payload, _length, start);
+            input.Unsigned();
+            input.Unsigned();
             int keyLength = input.Count(_length);
             byte* stored = input.Bytes(keyLength);
             body = input.Position;
@@ -351,7 +363,8 @@ namespace OsNet.Kernel.Execution.Caching
             /// <summary>Each module asked about: its index here, or -1 (not in the unit, or another module of that name).</summary>
             private readonly Dictionary<EcmaModule, int> _indexes = new Dictionary<EcmaModule, int>();
 
-            public bool Has(EcmaModule module) => Index(module) >= 0;
+            /// <summary>The module's index here; -1 if the unit does not have it.</summary>
+            public int Find(EcmaModule module) => Index(module);
 
             public int IndexOf(EcmaModule module)
             {

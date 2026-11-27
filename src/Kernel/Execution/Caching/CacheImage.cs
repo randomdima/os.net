@@ -19,7 +19,7 @@ namespace OsNet.Kernel.Execution.Caching
     internal static unsafe class CacheImage
     {
         private const ulong Magic = 0x3130_5449_4A4E_534F;      // "OSNJIT01"
-        private const uint FormatVersion = 1;
+        private const uint FormatVersion = 2;
         public const int HeaderBytes = 64;
 
         private struct Header
@@ -181,6 +181,18 @@ namespace OsNet.Kernel.Execution.Caching
         {
             scratch.Clear();
             EntityCodec.WriteMethod(scratch, modules, record.Method);
+            // The metadata definition (module index + 1, token; 0 for a synthetic method): a unit passes over methods of
+            // definitions it lacks without encoding their identity.
+            if (record.Method.GetTypicalMethodDefinition() is EcmaMethod definition)
+            {
+                body.Unsigned((ulong)modules.IndexOf(definition.Module) + 1);
+                body.Unsigned((ulong)System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(definition.Handle));
+            }
+            else
+            {
+                body.Unsigned(0);
+                body.Unsigned(0);
+            }
             body.Unsigned((ulong)scratch.Length);
             body.Append(scratch);
             body.Byte(record.Optimized ? (byte)1 : (byte)0);
