@@ -13,47 +13,90 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>Names code the kernel image's symbols do not cover (JIT-compiled methods); set by the execution engine.</summary>
         public static delegate*<ulong, string> DescribeCode;
 
+        private const int MaxThreads = 512;
+
+        /// <summary>One thread as the dump saw it, taken under the thread list's lock and printed after it.</summary>
+        private struct Snapshot
+        {
+            public ulong Id;
+            public ThreadRole Role;
+            public ThreadState State;
+            public WaitKind WaitKind;
+            public bool Walked;
+            public int FrameCount;
+            public fixed ulong Frames[MaxFrames + 1];
+        }
+
+        private static Snapshot* s_snapshots;
+        private static int s_count;
+
+        /// <remarks>
+        /// Stacks are walked under the thread list's spinlock and named after it: naming a JIT-compiled frame takes the
+        /// kernel lock, which is never taken under a spinlock.
+        /// </remarks>
         public static void All()
         {
             Log.WriteLine("os.net: thread dump");
-            Scheduler.ForEachThread(&One);
+            if (s_snapshots == null)
+                s_snapshots = (Snapshot*)Memory.NativeHeap.Allocate((ulong)(MaxThreads * sizeof(Snapshot)));
+            s_count = 0;
+            Scheduler.ForEachThread(&Take);
+            for (int i = 0; i < s_count; i++)
+                Print(&s_snapshots[i]);
         }
 
         /// <remarks>
         /// A switched-out thread's saved frame (osnet_switch_context) is r15, r14, r13, r12, rbx, rbp, then the
         /// return address; its rbp starts the frame-pointer chain.
         /// </remarks>
-        private static void One(ThreadControlBlock* thread)
+        private static void Take(ThreadControlBlock* thread)
         {
-            Log.Write("  thread ");
-            Log.WriteDecimal(thread->Id);
-            Log.Write(" ");
-            Log.Write(Name(thread->Role));
-            Log.Write(" ");
-            Log.Write(Name(thread->State));
-            if (thread->WaitKind != WaitKind.None)
-            {
-                Log.Write(" (");
-                Log.Write(Name(thread->WaitKind));
-                Log.Write(")");
-            }
-            if (thread == Scheduler.Current || thread->State == ThreadState.Exited)
-            {
-                Log.WriteChar('\n');
+            if (s_count == MaxThreads)
                 return;
-            }
-            Log.WriteLine(":");
+            Snapshot* snapshot = &s_snapshots[s_count++];
+            snapshot->Id = thread->Id;
+            snapshot->Role = thread->Role;
+            snapshot->State = thread->State;
+            snapshot->WaitKind = thread->WaitKind;
+            snapshot->FrameCount = 0;
+            snapshot->Walked = thread != Scheduler.Current && thread->State != ThreadState.Exited;
+            if (!snapshot->Walked)
+                return;
             ulong* saved = (ulong*)thread->SavedRsp;
-            Frame(saved[6]);
+            snapshot->Frames[snapshot->FrameCount++] = saved[6];
             ulong rbp = saved[5];
             for (int i = 0; i < MaxFrames && rbp >= thread->StackBottom && rbp + 16 <= thread->StackTop; i++)
             {
                 ulong returnAddress = ((ulong*)rbp)[1];
                 if (returnAddress == 0)
                     break;
-                Frame(returnAddress);
+                snapshot->Frames[snapshot->FrameCount++] = returnAddress;
                 rbp = *(ulong*)rbp;
             }
+        }
+
+        private static void Print(Snapshot* snapshot)
+        {
+            Log.Write("  thread ");
+            Log.WriteDecimal(snapshot->Id);
+            Log.Write(" ");
+            Log.Write(Name(snapshot->Role));
+            Log.Write(" ");
+            Log.Write(Name(snapshot->State));
+            if (snapshot->WaitKind != WaitKind.None)
+            {
+                Log.Write(" (");
+                Log.Write(Name(snapshot->WaitKind));
+                Log.Write(")");
+            }
+            if (!snapshot->Walked)
+            {
+                Log.WriteChar('\n');
+                return;
+            }
+            Log.WriteLine(":");
+            for (int i = 0; i < snapshot->FrameCount; i++)
+                Frame(snapshot->Frames[i]);
         }
 
         public static string Name(ThreadRole role) => role switch

@@ -110,10 +110,16 @@ namespace OsNet.Kernel.Execution.Caching
             }
         }
 
+        [ThreadStatic] private static ByteWriter t_key;
+
         /// <summary>The offset of the method's body (after its identity), or -1.</summary>
+        /// <remarks>Asked before every compilation: a miss must cost little.</remarks>
         private int Find(MethodDesc method)
         {
-            var key = new ByteWriter();
+            if (method.GetTypicalMethodDefinition() is EcmaMethod definition && !_modules.Has(definition.Module))
+                return -1;
+            ByteWriter key = t_key ??= new ByteWriter();
+            key.Clear();
             try
             {
                 EntityCodec.WriteMethod(key, _modules, method);
@@ -342,12 +348,37 @@ namespace OsNet.Kernel.Execution.Caching
                 }
             }
 
+            /// <summary>Each module asked about: its index here, or -1 (not in the unit, or another module of that name).</summary>
+            private readonly Dictionary<EcmaModule, int> _indexes = new Dictionary<EcmaModule, int>();
+
+            public bool Has(EcmaModule module) => Index(module) >= 0;
+
             public int IndexOf(EcmaModule module)
             {
-                if (!_byName.TryGetValue(CacheImage.NameOf(module), out int index))
-                    throw new NotEncodableException("module not in the unit");
-                if (ModuleAt(index) != module)
-                    throw new NotEncodableException("another module of that name");
+                int index = Index(module);
+                return index >= 0 ? index : throw new NotEncodableException("module not in the unit");
+            }
+
+            private int Index(EcmaModule module)
+            {
+                lock (_indexes)
+                {
+                    if (_indexes.TryGetValue(module, out int known))
+                        return known;
+                }
+                int index = -1;
+                if (_byName.TryGetValue(CacheImage.NameOf(module), out int named))
+                {
+                    try
+                    {
+                        index = ModuleAt(named) == module ? named : -1;
+                    }
+                    catch (CacheFormatException)
+                    {
+                    }
+                }
+                lock (_indexes)
+                    _indexes[module] = index;
                 return index;
             }
 

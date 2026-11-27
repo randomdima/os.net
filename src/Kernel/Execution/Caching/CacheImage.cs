@@ -95,7 +95,7 @@ namespace OsNet.Kernel.Execution.Caching
         public static byte* Write(List<MethodRecord> records, out int length, out int written, out int skipped)
         {
             var modules = new WriterModules();
-            var symbols = new ByteWriter();
+            using var symbols = new ByteWriter();
             int symbolCount = 0;
             var symbolIndexes = new Dictionary<CacheSymbol, int>();
             long estimate = 0;
@@ -105,9 +105,9 @@ namespace OsNet.Kernel.Execution.Caching
                     estimate += chunk.Size;
                 estimate += 8L * record.Relocs.Length + record.GcInfoSize + 32;
             }
-            var methods = new ByteWriter((int)Math.Min(estimate, int.MaxValue / 2));
-            var body = new ByteWriter();
-            var scratch = new ByteWriter();
+            using var methods = new ByteWriter((int)Math.Min(estimate, int.MaxValue / 2));
+            using var body = new ByteWriter();
+            using var scratch = new ByteWriter();
             written = skipped = 0;
 
             foreach (MethodRecord record in records)
@@ -129,7 +129,7 @@ namespace OsNet.Kernel.Execution.Caching
                 written++;
             }
 
-            var front = new ByteWriter();
+            using var front = new ByteWriter();
             front.Unsigned((ulong)modules.Modules.Count);
             Span<byte> mvid = stackalloc byte[16];
             foreach (EcmaModule module in modules.Modules)

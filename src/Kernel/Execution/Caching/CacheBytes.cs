@@ -15,12 +15,21 @@ namespace OsNet.Kernel.Execution.Caching
     }
 
     /// <summary>A growable byte buffer with the cache's variable-length integers (LEB128).</summary>
-    internal sealed class ByteWriter
+    /// <remarks>
+    /// In native memory, not the GC heap: an export runs to megabytes, perhaps when the host stops with the heap nearly
+    /// full, and a large array there may not fit. <see cref="Dispose"/> frees it.
+    /// </remarks>
+    internal sealed unsafe class ByteWriter : IDisposable
     {
-        private byte[] _bytes;
+        private byte* _bytes;
+        private int _capacity;
         private int _length;
 
-        public ByteWriter(int capacity = 256) => _bytes = new byte[Math.Max(capacity, 16)];
+        public ByteWriter(int capacity = 256)
+        {
+            _capacity = Math.Max(capacity, 16);
+            _bytes = (byte*)Memory.NativeHeap.Allocate((ulong)_capacity);
+        }
 
         public int Length => _length;
 
@@ -42,21 +51,14 @@ namespace OsNet.Kernel.Execution.Caching
 
         public void Signed(long value) => Unsigned((ulong)((value << 1) ^ (value >> 63)));
 
-        public void UInt64(ulong value)
-        {
-            Reserve(8);
-            BitConverter.TryWriteBytes(new Span<byte>(_bytes, _length, 8), value);
-            _length += 8;
-        }
-
         public void Bytes(ReadOnlySpan<byte> bytes)
         {
             Reserve(bytes.Length);
-            bytes.CopyTo(new Span<byte>(_bytes, _length, bytes.Length));
+            bytes.CopyTo(new Span<byte>(_bytes + _length, bytes.Length));
             _length += bytes.Length;
         }
 
-        public unsafe void Bytes(byte* bytes, int count) => Bytes(new ReadOnlySpan<byte>(bytes, count));
+        public void Bytes(byte* bytes, int count) => Bytes(new ReadOnlySpan<byte>(bytes, count));
 
         /// <summary>A length-prefixed UTF-8 string.</summary>
         public void String(string text)
@@ -68,18 +70,30 @@ namespace OsNet.Kernel.Execution.Caching
 
         public void Append(ByteWriter other) => Bytes(other.AsSpan());
 
-        public ReadOnlySpan<byte> AsSpan() => new ReadOnlySpan<byte>(_bytes, 0, _length);
+        public ReadOnlySpan<byte> AsSpan() => new ReadOnlySpan<byte>(_bytes, _length);
 
-        public Span<byte> AsWritableSpan() => new Span<byte>(_bytes, 0, _length);
+        public Span<byte> AsWritableSpan() => new Span<byte>(_bytes, _length);
 
         public void Clear() => _length = 0;
 
+        public void Dispose()
+        {
+            if (_bytes != null)
+                Memory.NativeHeap.Free(_bytes);
+            _bytes = null;
+            _capacity = _length = 0;
+        }
+
         private void Reserve(int count)
         {
-            if (_length + count <= _bytes.Length)
+            if (_length + count <= _capacity)
                 return;
-            int capacity = Math.Max(_bytes.Length * 2, _length + count);
-            Array.Resize(ref _bytes, capacity);
+            int capacity = Math.Max(_capacity * 2, _length + count);
+            var grown = (byte*)Memory.NativeHeap.Allocate((ulong)capacity);
+            Buffer.MemoryCopy(_bytes, grown, capacity, _length);
+            Memory.NativeHeap.Free(_bytes);
+            _bytes = grown;
+            _capacity = capacity;
         }
     }
 

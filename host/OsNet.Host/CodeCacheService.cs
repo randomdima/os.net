@@ -35,7 +35,11 @@ namespace OsNet.Host
         private static CodeCacheService s_instance;
 
         private readonly SemaphoreSlim _writing = new SemaphoreSlim(1, 1);
+        /// <summary>App images read but not yet written.</summary>
+        private int _pending;
         private volatile bool _stopping;
+        /// <summary>How long stopping waits for app images still being written.</summary>
+        private static readonly TimeSpan PendingTimeout = TimeSpan.FromSeconds(60);
         private bool Training => configuration.GetValue<bool>("jitcache:train");
 
         public Task StartAsync(CancellationToken cancellationToken)
@@ -49,12 +53,13 @@ namespace OsNet.Host
         }
 
         /// <summary>The host is stopping, perhaps to power off: the shared code compiled since boot goes to the disk first.</summary>
-        public Task StopAsync(CancellationToken cancellationToken)
+        public async Task StopAsync(CancellationToken cancellationToken)
         {
             _stopping = true;
+            for (var waited = TimeSpan.Zero; Volatile.Read(ref _pending) != 0 && waited < PendingTimeout; waited += TimeSpan.FromMilliseconds(50))
+                await Task.Delay(50);
             if (!Training)
                 Export(SharedContext, ScopeBeyondBootImage, ifChanged: true, SharedFile);
-            return Task.CompletedTask;
         }
 
         /// <summary>Before app <paramref name="name"/> runs in context <paramref name="context"/>: its code from an earlier run.</summary>
@@ -68,30 +73,55 @@ namespace OsNet.Host
         {
             if (s_instance is not { Training: false, _stopping: false } service)
                 return;
-            byte[] image = Nucleus.ExportCode(context, ScopeAll, ifChanged: false);
+            Interlocked.Increment(ref service._pending);           // from the read on: stopping waits for the write
+            Nucleus.CodeImage image = Nucleus.ExportCode(context, ScopeAll, ifChanged: false);
             if (image == null)
+            {
+                Interlocked.Decrement(ref service._pending);
                 return;
+            }
             using (ExecutionContext.SuppressFlow())
-                _ = Task.Run(() => service.Write(AppFile(name), image));
+            {
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        service.Write(AppFile(name), image);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref service._pending);
+                    }
+                });
+            }
         }
 
         private static string AppFile(string name) => AppDirectory + "/" + name + ".jitcache";
 
-        private void Import(int context, string name, string path)
+        /// <remarks>Read into native memory, as exports are written from it: the GC heap is every app's.</remarks>
+        private unsafe void Import(int context, string name, string path)
         {
-            byte[] image;
+            byte* image = null;
+            int length;
             try
             {
                 if (!File.Exists(path))
                     return;
-                image = File.ReadAllBytes(path);
+                using FileStream input = File.OpenRead(path);
+                if (input.Length is 0 or > int.MaxValue)
+                    return;
+                length = (int)input.Length;
+                image = (byte*)System.Runtime.InteropServices.NativeMemory.Alloc((nuint)length);
+                input.ReadExactly(new Span<byte>(image, length));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or OutOfMemoryException)
             {
                 logger.LogWarning("Cannot read {Path}: {Message}", path, e.Message);
+                System.Runtime.InteropServices.NativeMemory.Free(image);
                 return;
             }
-            int methods = Nucleus.ImportCode(context, name, image);
+            int methods = Nucleus.ImportCode(context, name, image, length);
+            System.Runtime.InteropServices.NativeMemory.Free(image);
             if (methods < 0)
                 logger.LogInformation("{Path} not used ({Reason})", path, methods == -1 ? "refused by the engine" : "caching is off");
             else
@@ -100,19 +130,21 @@ namespace OsNet.Host
 
         private bool Export(int context, int scope, bool ifChanged, string path)
         {
-            byte[] image = Nucleus.ExportCode(context, scope, ifChanged);
+            Nucleus.CodeImage image = Nucleus.ExportCode(context, scope, ifChanged);
             return image != null && Write(path, image);
         }
 
-        /// <remarks>An interrupted write leaves a short file, which the engine's checksum refuses.</remarks>
-        private bool Write(string path, byte[] image)
+        /// <remarks>An interrupted write leaves a short file, which the engine's checksum refuses. Frees the image.</remarks>
+        private bool Write(string path, Nucleus.CodeImage image)
         {
+            using Nucleus.CodeImage owned = image;
             _writing.Wait();
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllBytes(path, image);
+                using (FileStream output = File.Create(path))
+                    output.Write(image.Bytes);
                 logger.Log(path.StartsWith(AppDirectory, StringComparison.Ordinal) ? LogLevel.Debug : LogLevel.Information,
                     "Wrote {Path} ({Size} KiB) in {Milliseconds:F0} ms", path, image.Length / 1024,
                     System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);

@@ -103,28 +103,39 @@ namespace OsNet.Host
         private static extern int CodeCacheStatisticsNative(char* buffer, int capacity);
 
         /// <summary>Hands the engine a cache image for context <paramref name="context"/> (0: shared); its method count, or negative.</summary>
-        public static int ImportCode(int context, string name, byte[] image)
+        public static int ImportCode(int context, string name, byte* image, int length)
         {
             fixed (char* chars = name)
-            fixed (byte* bytes = image)
-                return CodeCacheImport(context, chars, name.Length, bytes, image.Length);
+                return CodeCacheImport(context, chars, name.Length, image, length);
         }
 
-        /// <summary>An image of context <paramref name="context"/>'s code; null if there is none (or no change).</summary>
+        /// <summary>An image of context <paramref name="context"/>'s code, in the nucleus's memory; null if there is none (or no change).</summary>
         /// <param name="scope">0: all its code; 1: the shared context's beyond the boot image's.</param>
-        public static byte[] ExportCode(int context, int scope, bool ifChanged)
+        public static CodeImage ExportCode(int context, int scope, bool ifChanged)
         {
             byte* image;
             int length = CodeCacheExport(context, scope, ifChanged ? 1 : 0, &image);
-            if (length <= 0)
-                return null;
-            try
+            return length > 0 ? new CodeImage(image, length) : null;
+        }
+
+        /// <summary>
+        /// A code cache image the nucleus exported, in native memory until disposed: megabytes that need not fit in the GC
+        /// heap, which the host shares with every app.
+        /// </summary>
+        public sealed class CodeImage(byte* bytes, int length) : IDisposable
+        {
+            private byte* _bytes = bytes;
+
+            public int Length { get; } = length;
+
+            public ReadOnlySpan<byte> Bytes => _bytes == null ? throw new ObjectDisposedException(nameof(CodeImage)) : new ReadOnlySpan<byte>(_bytes, Length);
+
+            public void Dispose()
             {
-                return new ReadOnlySpan<byte>(image, length).ToArray();
-            }
-            finally
-            {
-                CodeCacheFree(image);
+                byte* bytes = _bytes;
+                _bytes = null;
+                if (bytes != null)
+                    CodeCacheFree(bytes);
             }
         }
 

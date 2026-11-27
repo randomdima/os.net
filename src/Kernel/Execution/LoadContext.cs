@@ -239,6 +239,29 @@ namespace OsNet.Kernel.Execution
                 EcmaModule shared = _typeSystem.Shared.TryLoad(simpleName, includeRamdiskApps: false);
                 if (shared != null)
                     return shared;
+                // Other contexts' locks are taken under this one only: two apps loading at once would otherwise each hold
+                // their own and wait for the other's.
+                lock (s_privateLoadLock)
+                    return TryLoadLocked(simpleName, includeRamdiskApps);
+            }
+            return TryLoadLocked(simpleName, includeRamdiskApps);
+        }
+
+        /// <summary>Serialises loading private assemblies, so the one-live-context-per-name check (<see cref="FindHolder"/>) holds.</summary>
+        private static readonly System.Threading.Lock s_privateLoadLock = new System.Threading.Lock();
+
+        private EcmaModule TryLoadLocked(string simpleName, bool includeRamdiskApps)
+        {
+            if (IsCollectible)
+            {
+                lock (_lock)
+                {
+                    if (_modules.TryGetValue(simpleName, out EcmaModule loaded))
+                        return loaded;
+                }
+                LoadContext holder = FindHolder(simpleName, this);
+                if (holder != null && HasImage(simpleName, includeRamdiskApps))
+                    throw new InvalidOperationException("assembly " + simpleName + " is in use by app " + holder.Name + " (" + holder.Id.ToString() + ")");
             }
             lock (_lock)
             {
@@ -247,12 +270,6 @@ namespace OsNet.Kernel.Execution
                 PEReader image = OpenImage(simpleName, includeRamdiskApps, out bool fromSystem);
                 if (image == null)
                     return null;
-                if (IsCollectible)
-                {
-                    LoadContext holder = FindHolder(simpleName, this);
-                    if (holder != null)
-                        throw new InvalidOperationException("assembly " + simpleName + " is in use by app " + holder.Name + " (" + holder.Id.ToString() + ")");
-                }
                 EcmaModule module = EcmaModule.Create(_typeSystem, image, containingAssembly: null, customModuleResolver: this);
                 _modules.Add(simpleName, module);
                 _typeSystem.RegisterModule(module, this);
@@ -260,6 +277,13 @@ namespace OsNet.Kernel.Execution
                     _typeSystem.MarkSystemModule(module);
                 return module;
             }
+        }
+
+        /// <summary>Whether this context would find an image of <paramref name="simpleName"/> (<see cref="OpenImage"/>).</summary>
+        private bool HasImage(string simpleName, bool includeRamdiskApps)
+        {
+            lock (_lock)
+                return OpenImage(simpleName, includeRamdiskApps, out _) != null;
         }
 
         /// <summary>
@@ -291,6 +315,7 @@ namespace OsNet.Kernel.Execution
             var reader = new PEReader(image, length);
             MetadataReader metadata = reader.GetMetadataReader();
             string name = metadata.GetString(metadata.GetAssemblyDefinition().Name);
+            lock (s_privateLoadLock)
             lock (_lock)
             {
                 if (_modules.ContainsKey(name) || _typeSystem.Shared.Has(name) || FindHolder(name, this) != null)
