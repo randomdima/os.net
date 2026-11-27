@@ -5,7 +5,9 @@ using System.Text;
 // Usage: net [port]. Talks to the echo server on 10.0.2.2 (the host, through QEMU's user-mode network):
 // UDP datagrams, a 100 KB TCP round trip and an async TCP exchange; a TCP server of its own over loopback; DNS
 // names; HttpClient GET and POST against the host's test web server.
-// Returns 0 when everything came back intact.
+// Returns 0 when everything came back intact. `net bench [port]` measures instead (Bench.cs).
+if (args.Length > 0 && args[0] == "bench")
+    return await Bench.RunAsync(new IPEndPoint(IPAddress.Parse("10.0.2.2"), args.Length > 1 ? int.Parse(args[1]) : 5555));
 int port = args.Length > 0 ? int.Parse(args[0]) : 5555;
 var server = new IPEndPoint(IPAddress.Parse("10.0.2.2"), port);
 int failures = 0;

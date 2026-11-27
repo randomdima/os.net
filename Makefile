@@ -25,7 +25,7 @@ SMP_SUFFIX := $(if $(filter-out 4,$(SMP)),-smp$(SMP))
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
 
-.PHONY: all iso run run-uefi test test-uefi test-smp host-test system-test system-test-uefi check debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp host-test system-test system-test-uefi check net-bench debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -359,6 +359,12 @@ system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	python3 -I tools/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(BUILD)/system-disk-uefi.img
 
 check: host-test test test-uefi system-test system-test-uefi
+
+# Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
+# server, and apps/Web's latency and throughput through the port forward (tools/system-test.py --bench).
+net-bench: $(BUILD)/osnet-system.iso $(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/bench-disk.img
+	$(WITH_ECHO) python3 -I tools/system-test.py $< --bench --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
 
 clean:
 	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/limine-system.conf $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log

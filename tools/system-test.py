@@ -2,18 +2,25 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
+                   [--bench]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
 there, and power off through the host. --only runs just the steps whose command starts with one of the given
 prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` makes QEMU exit
 through isa-debug-exit with the success status.
+
+--bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
+against the echo server, and HTTP latency and throughput of apps/Web through the port forward.
 """
+import http.client
 import os
 import select
 import socket
 import subprocess
+import statistics
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -73,6 +80,71 @@ def query_web(host_port):
         failures.append(f"GET /quit: {e}")
     return failures
 
+
+def web_bench(host_port, sequential=200, connections=8, seconds=10):
+    """Latency of requests one at a time on a kept-alive connection, then throughput of several at once. Returns failures."""
+    def connect():
+        return http.client.HTTPConnection("127.0.0.1", host_port, timeout=120)
+
+    def get(connection, path="/"):
+        connection.request("GET", path)
+        response = connection.getresponse()
+        body = response.read()
+        if response.status != 200:
+            raise OSError(f"GET {path}: status {response.status}")
+        return body
+
+    try:
+        connection = connect()
+        started = time.monotonic()
+        get(connection)
+        first = time.monotonic() - started
+        for _ in range(20):                 # tier-up and warm caches before timing
+            get(connection)
+        times = []
+        for _ in range(sequential):
+            started = time.monotonic()
+            get(connection)
+            times.append((time.monotonic() - started) * 1000)
+        connection.close()
+        times.sort()
+        print(f"system-test: bench: http first request {first * 1000:.0f} ms; sequential median {statistics.median(times):.2f} ms,"
+              f" p90 {times[len(times) * 9 // 10]:.2f} ms over {sequential}")
+
+        counts = [0] * connections
+        errors = []
+        stop_at = time.monotonic() + seconds
+
+        def worker(index):
+            try:
+                c = connect()
+                while time.monotonic() < stop_at:
+                    get(c, "/json")
+                    counts[index] += 1
+                c.close()
+            except OSError as e:
+                errors.append(str(e))
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(connections)]
+        started = time.monotonic()
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        elapsed = time.monotonic() - started
+        print(f"system-test: bench: http {sum(counts) / elapsed:.0f} requests/s over {connections} connections for {elapsed:.1f} s")
+        if errors:
+            return [f"concurrent GET: {errors[0]}"]
+        http_get(host_port, "/quit")
+    except OSError as e:
+        return [f"web bench: {e}"]
+    return []
+
+
+BENCH_STEPS = [
+    ("run net bench", ["net exited with 0"]),
+    ("run web", ["web exited with 0"], PROMPT, (b"web: listening on port", web_bench)),
+]
 
 # (command, substrings that must appear in its output[, prompt that follows[, (output marker, host action)]])
 # A host action runs once the marker is printed and returns a list of failures.
@@ -187,7 +259,7 @@ def main():
         qemu.stdin.write(line.encode() + b"\r")
         qemu.stdin.flush()
 
-    steps = STEPS
+    steps = BENCH_STEPS if "bench" in options else STEPS
     if "only" in options:
         prefixes = tuple(options["only"].split(","))
         steps = [s for s in STEPS if s[0].startswith(prefixes)]
@@ -219,7 +291,7 @@ def main():
                 failures.append(f"{step!r}: no prompt after the command")
                 break
             missing = [e for e in expected if e not in output]
-            for measured in (line for line in output.splitlines() if line.startswith("diskbench: ")):
+            for measured in (line for line in output.splitlines() if line.startswith(("diskbench: ", "netbench: "))):
                 print(f"system-test: {measured}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
             if missing:
