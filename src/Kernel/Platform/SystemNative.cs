@@ -23,6 +23,15 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_Malloc")]
         private static void* Malloc(nuint size) => NativeHeap.Allocate(size);
 
+        /// <summary>NativeMemory.AllocZeroed; null when the product overflows.</summary>
+        [RuntimeExport("SystemNative_Calloc")]
+        private static void* Calloc(nuint count, nuint size)
+        {
+            if (size != 0 && count > nuint.MaxValue / size)
+                return null;
+            return NativeHeap.AllocateZeroed(count * size);
+        }
+
         [RuntimeExport("SystemNative_Free")]
         private static void Free(void* pointer) => NativeHeap.Free(pointer);
 
@@ -150,7 +159,7 @@ namespace OsNet.Kernel.Platform
 
         /// <summary>The CPU's DRNG (RDRAND). Fails (-1) without one: there is no other entropy source yet.</summary>
         [RuntimeExport("SystemNative_GetCryptographicallySecureRandomBytes")]
-        private static int GetSecureRandomBytes(byte* buffer, int length)
+        internal static int GetSecureRandomBytes(byte* buffer, int length)
         {
             if (!CpuFeatures.Rdrand)
                 return -1;

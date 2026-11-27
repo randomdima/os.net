@@ -20,6 +20,7 @@ import socket
 import subprocess
 import statistics
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -153,13 +154,18 @@ STEPS = [
     ("echo system test 123", ["system test 123"]),
     ("config Shell", ["Shell:MaxFailures = 2"]),
     ("uptime", ["up ", " s"]),
-    ("devices", ["1af4:1042 class 01.00.00  virtio-blk disk0", "1af4:1041"]),
+    ("devices", ["1af4:1042 class 01.00.00  virtio-blk disk0", "1af4:1041 class 02.00.00  virtio-net net0"]),
+    ("keys:echo typed on ps2 42", ["typed on ps2 42"]),
     ("apps", ["hello", "fault", "diskhello"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
     ("run threads", ["threads exited with 0"]),
     ("run tasks", ["tasks exited with 0"]),
+    ("net", ["address 10.0.2.15 mask 255.255.255.0 gateway 10.0.2.2"]),
+    ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1", "reply from 10.0.2.2: seq 3"]),
+    ("ping 127.0.0.1", ["reply from 127.0.0.1: seq 1"]),
+    ("host localhost", ["localhost has address 127.0.0.1"]),
     ("run httpd", ["GET /status", "GET /quit", "httpd exited with 3"], PROMPT, (b"listening on port", query_httpd)),
     ("run web", ["web: stopped after 3 requests", "web exited with 0"], PROMPT, (b"web: listening on port", query_web)),
     ("run generichost", ["generichost: started in", "Hello, os.net (3 of 3)", "Stopping after 3 greetings",
@@ -189,13 +195,11 @@ STEPS = [
     ("threads", ["threads,", "context switches"], RECOVERY_PROMPT),
     ("uptime", ["up ", " s"], RECOVERY_PROMPT),
     ("pci", ["8086:29c0", "1af4:1042", "1af4:1041"], RECOVERY_PROMPT),
-    ("net", ["address 10.0.2.15", "gateway 10.0.2.2"], RECOVERY_PROMPT),
-    ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"], RECOVERY_PROMPT),
-    ("host localhost", ["localhost has address 127.0.0.1"], RECOVERY_PROMPT),
     ("run hello", ["Hello from IL on os.net!", "hello exited with 0"], RECOVERY_PROMPT),
     ("nonsense", ["unknown command: nonsense"], RECOVERY_PROMPT),
     ("init", ["starting OsNet.Host", "Shell ready", "os.net shell."]),
     ("echo back in the host", ["back in the host"]),
+    ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"]),
 ]
 
 OVMF_CANDIDATES = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"]
@@ -210,11 +214,12 @@ def main():
     timeout = float(options.get("timeout", "120"))
     smp = options.get("smp", "4")
 
+    monitor_path = os.path.join(tempfile.mkdtemp(prefix="osnet-system-test-"), "monitor.sock")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         host_port = probe.getsockname()[1]
     command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", smp, "-cdrom", args[0], "-boot", "order=d",
-               "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
+               "-display", "none", "-monitor", f"unix:{monitor_path},server=on,wait=off", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
@@ -255,7 +260,33 @@ def main():
                     log.flush()
         return transcript[start:].decode("ascii", "replace").replace("\r", "")
 
+    monitor = None
+
+    def read_prompt(connection):
+        reply = b""
+        while not reply.endswith(b"(qemu) "):
+            chunk = connection.recv(4096)
+            if not chunk:
+                raise OSError("the QEMU monitor closed")
+            reply += chunk
+
+    def type_keys(text):
+        """Types `text` and Enter on the PS/2 keyboard through QEMU's monitor (sendkey), not the serial port."""
+        nonlocal monitor
+        if monitor is None:
+            monitor = socket.socket(socket.AF_UNIX)
+            monitor.connect(monitor_path)
+            monitor.settimeout(10)
+            read_prompt(monitor)                            # the banner
+        names = {" ": "spc", ".": "dot", "-": "minus", "/": "slash"}
+        for key in [names.get(c, c) for c in text] + ["ret"]:
+            monitor.sendall(f"sendkey {key} 20\n".encode())
+            read_prompt(monitor)                            # keys go one at a time
+
     def send(line):
+        if line.startswith("keys:"):
+            type_keys(line[len("keys:"):])
+            return
         qemu.stdin.write(line.encode() + b"\r")
         qemu.stdin.flush()
 

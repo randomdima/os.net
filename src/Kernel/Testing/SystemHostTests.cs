@@ -5,12 +5,16 @@ namespace OsNet.Kernel.Testing
 {
     /// <summary>
     /// The system host under test: started in the background on first need, without its shell, so tests that need the
-    /// host's services (the disk) can run apps; its self-tests (drivers, interrupt lines) report here.
+    /// host's services (the disk, the network) can run apps; its self-tests (drivers, interrupt lines, the network) report here.
     /// </summary>
     internal static unsafe class SystemHostTests
     {
-        /// <summary>The host's self-tests, on the kernel command line's <c>test</c> flag, report through OsNetHost_TestResult.</summary>
-        private const string Options = "Shell.Enabled=false";
+        /// <summary>
+        /// No shell; the network configured before the host reports started, its resolver asking the host-side test DNS
+        /// server (tools/echo-server.py on the echo port + 1, reached as 10.0.2.2). The self-tests run on the kernel
+        /// command line's <c>test</c> flag and report through OsNetHost_TestResult.
+        /// </summary>
+        private const string Options = "Shell.Enabled=false Network.WaitForAddress=true Network.Dns.Server=10.0.2.2 Network.Dns.Port=5556";
 
         private static bool s_started;
 

@@ -14,6 +14,7 @@
     <Compile Include="../../src/Kernel/Memory/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
     <Compile Include="../../src/Kernel/Runtime/Unwinding/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
     <Compile Include="../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
+    <Compile Include="../../src/Kernel/Security/Digests.cs" Link="Kernel/Security/Digests.cs" />
     <Compile Include="../../host/OsNet.Host/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
     <Compile Include="../../host/OsNet.Host/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
   </ItemGroup>
@@ -21,6 +22,7 @@
   <ItemGroup>
     <!-- Service logic over ports runs here unchanged (OS-Plan.md §7). -->
     <ProjectReference Include="../../host/OsNet.Storage/OsNet.Storage.csproj" />
+    <ProjectReference Include="../../host/OsNet.Network/OsNet.Network.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -14,8 +14,8 @@ namespace OsNet.Host
 {
     /// <summary>
     /// The system host, which the nucleus runs at boot (OS-Plan.md §3.2): composes os.net's services (the terminal, the
-    /// drivers the PCI enumerator matched, the file systems on their disks) and runs the shell as a hosted service. When
-    /// it returns, the nucleus falls back to its recovery shell.
+    /// drivers the PCI enumerator matched, the file systems on their disks, the network on its interface) and runs the
+    /// shell as a hosted service. When it returns, the nucleus falls back to its recovery shell.
     /// </summary>
     public static class Program
     {
@@ -36,12 +36,16 @@ namespace OsNet.Host
             builder.Services.AddSingleton<IPowerControl>(services => services.GetRequiredService<PowerControl>());
             builder.Services.AddSingleton(SystemAbi.FileSystem);
             builder.Services.AddSingleton(SystemAbi.Terminal);
-            builder.Services.AddPciDevices(new VirtioBlockDriver());
+            builder.Services.AddSingleton(SystemNetwork.Stack);
+            builder.Services.AddSingleton(SystemNetwork.Resolver);
+            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver());
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));
+            builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));
             builder.Services.AddHostedService<NucleusLifetime>();
             builder.Services.AddHostedService<TerminalService>();
             builder.Services.AddHostedService<StorageService>();
+            builder.Services.AddHostedService<NetworkService>();
             if (builder.Configuration.GetValue<bool>("test"))
                 builder.Services.AddHostedService<SelfTestService>();
             builder.Services.AddHostedService<ShellService>();

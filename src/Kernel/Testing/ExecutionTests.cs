@@ -390,12 +390,13 @@ namespace OsNet.Kernel.Testing
         /// <summary>primes.dll counts primes sequentially and with Parallel.For; it returns 0 when both agree.</summary>
         private static void RunsPrimes() => Assert.Equal(0, (ulong)ExecutionEngine.Run("primes"), "primes.dll exit code");
 
-        /// <summary>net.dll: UDP and TCP through System.Net.Sockets to the host's echo server (make test starts it).</summary>
+        /// <summary>
+        /// net.dll: UDP and TCP through System.Net.Sockets to the host's echo server (make test starts it), over the host's
+        /// network, which the test host configures before it reports started and points at the echo server's DNS.
+        /// </summary>
         private static void RunsNet()
         {
-            for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
-                Threading.Scheduler.Sleep(10);
-            DeviceTests.UseTestDnsServer();
+            SystemHostTests.Ensure();
             Assert.Equal(0, (ulong)ExecutionEngine.Run("net"), "net.dll exit code");
         }
 

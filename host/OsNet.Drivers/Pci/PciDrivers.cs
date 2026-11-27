@@ -49,6 +49,19 @@ namespace OsNet.Drivers.Pci
         public object Start(PciFunction function, IServiceProvider services) => new VirtioBlock(function);
     }
 
+    /// <summary>virtio-net interfaces as <see cref="INetworkInterface"/>s named <c>net0</c>, <c>net1</c>, …</summary>
+    public sealed class VirtioNetDriver : IPciDriver
+    {
+        public string Name => "virtio-net";
+        public string DevicePrefix => "net";
+        public Type ServiceType => typeof(INetworkInterface);
+
+        public bool Matches(PciFunctionInfo function)
+            => function.VendorId == VirtioPciTransport.VendorId && function.DeviceId == VirtioPciTransport.ModernDeviceIdBase + VirtioNet.DeviceType;
+
+        public object Start(PciFunction function, IServiceProvider services) => new VirtioNet(function);
+    }
+
     public static class PciServiceCollectionExtensions
     {
         /// <summary>

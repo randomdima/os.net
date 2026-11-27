@@ -9,6 +9,7 @@ using OsNet.Devices;
 using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Pci;
 using OsNet.Drivers.Virtio;
+using OsNet.Network;
 using OsNet.Storage;
 
 namespace OsNet.Host
@@ -27,6 +28,10 @@ namespace OsNet.Host
             await Check("host.virtio_blk_async", VirtioBlockAsync);
             await Check("host.interrupt_line_waits", InterruptLineWaits);
             await Check("host.disk_mounted", DiskMounted);
+            await Check("host.net_dhcp", DhcpConfiguredAddress);
+            await Check("host.net_ping", PingsGatewayAndLoopback);
+            await Check("host.net_dns", DnsResolves);
+            await Check("host.virtio_net_interrupts", VirtioNetUsesInterrupts);
             Nucleus.TestsDone();
         }, stoppingToken);
 
@@ -47,12 +52,12 @@ namespace OsNet.Host
 
         private IBlockDevice Disk => services.GetRequiredKeyedService<IBlockDevice>("disk0");
 
-        /// <summary>The enumerator found the disk and gave it to virtio-blk; virtio-net, the nucleus's, has no host driver.</summary>
+        /// <summary>The enumerator found the disk and the network interface and gave them to their virtio drivers.</summary>
         private Task<bool> PciDriversMatched()
         {
             var devices = services.GetRequiredService<PciDeviceList>().Devices;
             bool disk = devices.Any(d => d.Function.VendorId == 0x1AF4 && d.Function.DeviceId == 0x1042 && d.Name == "disk0" && d.Driver == "virtio-blk");
-            bool net = devices.Any(d => d.Function.DeviceId == 0x1041 && d.Driver == null);
+            bool net = devices.Any(d => d.Function.DeviceId == 0x1041 && d.Name == "net0" && d.Driver == "virtio-net");
             bool bridge = devices.Any(d => d.Function.VendorId == 0x8086 && d.Function.DeviceId == 0x29C0);
             return Task.FromResult(disk && net && bridge);
         }
@@ -127,5 +132,45 @@ namespace OsNet.Host
 
         private Task<bool> DiskMounted()
             => Task.FromResult(services.GetRequiredService<Vfs>().Resolve("/disk/readme.txt", out _) is { Length: 52 });
+
+        private NetworkStack Network => services.GetRequiredService<NetworkStack>();
+
+        /// <summary>QEMU's user-mode network hands out 10.0.2.15/24 with gateway 10.0.2.2 (the test host waits for DHCP).</summary>
+        private Task<bool> DhcpConfiguredAddress()
+            => Task.FromResult(Network.Address == 0x0A00_020F && Network.Gateway == 0x0A00_0202 && Network.SubnetMask == 0xFFFF_FF00);
+
+        /// <summary>
+        /// The gateway answers (ARP resolved, ICMP answered), also after the receive thread has run on its own for a while;
+        /// loopback answers within the stack. QEMU's user-mode network never pings us, so answering is not tested here.
+        /// </summary>
+        private async Task<bool> PingsGatewayAndLoopback()
+        {
+            bool first = Network.Ping(0x0A00_0202, 1, 2000) >= 0;
+            await Task.Delay(200);
+            bool again = Network.Ping(0x0A00_0202, 2, 2000) >= 0;
+            return first && again && Network.Ping(IPv4.Loopback, 3, 2000) >= 0;
+        }
+
+        /// <summary>A, multiple A, CNAME then A, NXDOMAIN, and the names resolved locally, from tools/echo-server.py's zone.</summary>
+        private Task<bool> DnsResolves()
+        {
+            DnsResolver resolver = services.GetRequiredService<DnsResolver>();
+            bool echo = resolver.Resolve("echo.osnet.test", out _, out uint[] addresses) == DnsResolver.Status.Success
+                && addresses is [0x0A00_0202];
+            bool multi = resolver.Resolve("multi.osnet.test", out _, out uint[] several) == DnsResolver.Status.Success
+                && several is [_, 0xC000_0202];
+            bool alias = resolver.Resolve("alias.osnet.test", out string canonical, out _) == DnsResolver.Status.Success
+                && canonical == "echo.osnet.test";
+            bool missing = resolver.Resolve("missing.osnet.test", out _, out _) == DnsResolver.Status.NoName;
+            bool local = resolver.Resolve("localhost", out _, out uint[] loopback) == DnsResolver.Status.Success && loopback is [IPv4.Loopback];
+            return Task.FromResult(echo && multi && alias && missing && local);
+        }
+
+        /// <summary>Frames arrive by MSI-X interrupt on the receive queue.</summary>
+        private Task<bool> VirtioNetUsesInterrupts()
+        {
+            var nic = (VirtioNet)services.GetRequiredKeyedService<INetworkInterface>("net0");
+            return Task.FromResult(nic.UsesInterrupts && nic.Interrupts > 0 && nic.FramesReceived > 0 && nic.ReceiveFailures == 0);
+        }
     }
 }

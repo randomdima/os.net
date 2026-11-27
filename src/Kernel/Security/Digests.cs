@@ -15,6 +15,17 @@ namespace OsNet.Kernel.Security
         public abstract Digest Clone();
         public abstract Digest CreateFresh();
 
+        /// <summary>The digest size in bytes of <paramref name="algorithm"/>; 0 for none.</summary>
+        public static int SizeOf(DigestAlgorithm algorithm) => algorithm switch
+        {
+            DigestAlgorithm.Md5 => 16,
+            DigestAlgorithm.Sha1 => 20,
+            DigestAlgorithm.Sha256 => 32,
+            DigestAlgorithm.Sha384 => 48,
+            DigestAlgorithm.Sha512 => 64,
+            _ => 0,
+        };
+
         public static Digest Create(DigestAlgorithm algorithm) => algorithm switch
         {
             DigestAlgorithm.Md5 => new Md5(),
@@ -360,7 +371,7 @@ namespace OsNet.Kernel.Security
     /// <summary>HMAC (RFC 2104) over any <see cref="Digest"/>.</summary>
     internal sealed class Hmac
     {
-        private readonly Digest _inner;
+        private readonly Digest _algorithm;
         private readonly Digest _outerStart;
         private readonly Digest _innerStart;
         private Digest _current;
@@ -389,19 +400,21 @@ namespace OsNet.Kernel.Security
                 pad[i] = (byte)(block[i] ^ 0x5c);
             _outerStart = algorithm.CreateFresh();
             _outerStart.Update(pad);
-            _inner = algorithm;
+            block.Clear();                          // the key, and pads derived from it, do not stay on the stack
+            pad.Clear();
+            _algorithm = algorithm;
             _current = _innerStart.Clone();
         }
 
         private Hmac(Hmac source)
         {
-            _inner = source._inner;
+            _algorithm = source._algorithm;
             _innerStart = source._innerStart;
             _outerStart = source._outerStart;
             _current = source._current.Clone();
         }
 
-        public int Size => _inner.Size;
+        public int Size => _algorithm.Size;
 
         public void Reset() => _current = _innerStart.Clone();
 

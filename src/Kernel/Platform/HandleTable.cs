@@ -26,6 +26,18 @@ namespace OsNet.Kernel.Platform
                 return _items.TryGetValue(handle, out T item) ? item : null;
         }
 
+        /// <summary>Puts <paramref name="item"/> behind an existing <paramref name="handle"/>; false if it is not in the table.</summary>
+        public bool Replace(nint handle, T item)
+        {
+            lock (_lock)
+            {
+                if (!_items.ContainsKey(handle))
+                    return false;
+                _items[handle] = item;
+                return true;
+            }
+        }
+
         /// <summary>Takes the object out of the table; null if <paramref name="handle"/> was not in it.</summary>
         public T Remove(nint handle)
         {

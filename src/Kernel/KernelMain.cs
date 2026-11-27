@@ -77,7 +77,6 @@ namespace OsNet.Kernel
             if (CommandLine.HasFlag("crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
 
-            Net.NetworkStack.StartConfiguration();
             if (CommandLine.TestMode)
             {
                 bool passed = KernelTests.RunAll();
@@ -107,14 +106,10 @@ namespace OsNet.Kernel
             Smp.StartApplicationProcessors(s_boot);
         }
 
-        /// <summary>
-        /// The PCI configuration window, console input, and the network, which is still compiled into the nucleus until
-        /// it moves into the host in P5. Storage is the host's: it finds its disks through the capabilities.
-        /// </summary>
+        /// <summary>The PCI configuration window and console input. Storage and the network are the host's: it finds their devices through the capabilities.</summary>
         private static void StartBuiltInServices()
         {
             Drivers.Pci.PciBus.Initialize();
-            Drivers.Network.VirtioNet.Probe();
             Console.ConsoleInput.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();

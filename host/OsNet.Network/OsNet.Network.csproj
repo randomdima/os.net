@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The network stack over the network-interface port (OS-Plan.md §3.6): Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP
+       and DNS. Depends on the ports only, so it runs on stock .NET too (tests/HostTests). -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Network</AssemblyName>
+    <RootNamespace>OsNet.Network</RootNamespace>
+    <OutputType>Library</OutputType>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OsNet.Kernel.HostTests" />
+    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -11,7 +11,7 @@ namespace OsNet.Platform
     /// The file and terminal part of the BCL's OS ABI (<c>SystemNative_*</c>, as declared in
     /// <c>libraries/Common/src/Interop/Unix/System.Native</c>) as adapters over <see cref="SystemAbi"/>: what
     /// <c>FileStream</c>, <c>File</c>, <c>Directory</c> and <c>System.Console</c> call. Descriptor calls work on any
-    /// descriptor (file, console, socket); sockets are opened here too, so they get their numbers from the same table.
+    /// descriptor (file, console, socket); sockets are opened in <see cref="SystemNativeSockets"/>, from the same table.
     /// Errors are returned as -1 with the PAL code in errno.
     /// </summary>
     /// <remarks>Nothing here throws: a failure the file systems did not foresee (a device error) becomes EIO.</remarks>
@@ -486,36 +486,6 @@ namespace OsNet.Platform
             }
             NativeMemory.Free(directory.NameBuffer);
             return 0;
-        }
-
-        // ---- sockets: opened here, so they take their numbers from the one descriptor table ----
-
-        [AbiExport("SystemNative_Socket")]
-        public static int Socket(int addressFamily, int socketType, int protocolType, nint* fd)
-        {
-            nint number = Descriptors.Reserve();
-            int error = Nucleus.SocketOpen(number, addressFamily, socketType, protocolType);
-            if (error == 0)
-            {
-                Descriptors.Install(number, new SocketDescriptor(number));
-                *fd = number;
-            }
-            return error;
-        }
-
-        [AbiExport("SystemNative_Accept")]
-        public static int Accept(nint fd, byte* address, int* addressLength, nint* acceptedFd)
-        {
-            if (Descriptors.Get(fd) is not SocketDescriptor)
-                return Errno.EBADF;
-            nint number = Descriptors.Reserve();
-            int error = Nucleus.SocketAccept(fd, address, addressLength, number);
-            if (error == 0)
-            {
-                Descriptors.Install(number, new SocketDescriptor(number));
-                *acceptedFd = number;
-            }
-            return error;
         }
 
         // ---- the terminal side of System.Console's Unix layer ----

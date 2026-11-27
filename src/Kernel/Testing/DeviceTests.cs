@@ -3,7 +3,7 @@ using OsNet.Kernel.Drivers.Pci;
 
 namespace OsNet.Kernel.Testing
 {
-    /// <summary>Device discovery, the nucleus's drivers and the hardware capabilities on QEMU's q35 machine.</summary>
+    /// <summary>Device discovery and the hardware capabilities on QEMU's q35 machine.</summary>
     internal static unsafe class DeviceTests
     {
         public static void Register(ref TestRun run)
@@ -12,60 +12,6 @@ namespace OsNet.Kernel.Testing
             run.Run("caps.refuse_what_is_taken", &CapabilitiesRefuseWhatIsTaken);
             run.Run("caps.dma", &CapabilitiesAllocateDma);
             run.Run("caps.interrupt_lines", &InterruptLinesWait);
-            run.Run("net.dhcp", &DhcpConfiguresAddress);
-            run.Run("net.ping_gateway", &PingsGateway);
-            run.Run("net.ping_after_idle", &PingsAfterIdle);
-            run.Run("net.dns_resolves", &DnsResolves);
-        }
-
-        /// <summary>QEMU's user-mode network hands out 10.0.2.15 with gateway 10.0.2.2 (DHCP runs from boot, in the background).</summary>
-        private static void DhcpConfiguresAddress()
-        {
-            for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
-                Threading.Scheduler.Sleep(10);
-            Assert.Equal(0x0A00_020F, Net.NetworkStack.Address, "address 10.0.2.15");
-            Assert.Equal(0x0A00_0202, Net.NetworkStack.Gateway, "gateway 10.0.2.2");
-            Assert.Equal(0xFFFF_FF00, Net.NetworkStack.SubnetMask, "/24");
-        }
-
-        private static void PingsGateway()
-        {
-            long milliseconds = Net.NetworkStack.Ping(0x0A00_0202, 1, timeoutMilliseconds: 2000);
-            Assert.True(milliseconds >= 0, "echo reply from the gateway (ARP resolved, ICMP answered)");
-        }
-
-        /// <summary>
-        /// A ping after the receive thread has been processing frames on its own: the two pollers share the device.
-        /// (Inbound pings are answered too, but QEMU's user-mode network never sends any, so that is not tested here.)
-        /// </summary>
-        private static void PingsAfterIdle()
-        {
-            Threading.Scheduler.Sleep(200);
-            Assert.True(Net.NetworkStack.Ping(0x0A00_0202, 2, timeoutMilliseconds: 2000) >= 0, "echo reply after idling");
-        }
-
-        /// <summary>The host-side test DNS server: tools/echo-server.py answers on the echo port + 1, reached as 10.0.2.2.</summary>
-        internal static void UseTestDnsServer()
-        {
-            Net.Dns.ServerOverride = 0x0A00_0202;
-            Net.Dns.ServerPortOverride = 5556;
-        }
-
-        /// <summary>A, multiple A, CNAME then A, NXDOMAIN, and the names resolved locally.</summary>
-        private static void DnsResolves()
-        {
-            for (int i = 0; i < 500 && Net.NetworkStack.Address == 0; i++)
-                Threading.Scheduler.Sleep(10);
-            UseTestDnsServer();
-            Assert.Equal((ulong)Net.Dns.Status.Success, (ulong)Net.Dns.Resolve("echo.osnet.test", out _, out uint[] echo), "echo.osnet.test");
-            Assert.True(echo != null && echo.Length == 1 && echo[0] == 0x0A00_0202, "echo.osnet.test is 10.0.2.2");
-            Net.Dns.Resolve("multi.osnet.test", out _, out uint[] multi);
-            Assert.True(multi != null && multi.Length == 2 && multi[1] == 0xC000_0202, "two addresses");
-            Net.Dns.Resolve("alias.osnet.test", out string canonical, out _);
-            Assert.True(canonical == "echo.osnet.test", "canonical name from the CNAME");
-            Assert.Equal((ulong)Net.Dns.Status.NoName, (ulong)Net.Dns.Resolve("missing.osnet.test", out _, out _), "NXDOMAIN");
-            Net.Dns.Resolve("localhost", out _, out uint[] local);
-            Assert.True(local[0] == 0x7F00_0001, "localhost");
         }
 
         /// <summary>q35's host bridge (8086:29c0) at 00:00.0 and its ICH9 LPC bridge (8086:2918) at 00:1f.0.</summary>
@@ -78,15 +24,11 @@ namespace OsNet.Kernel.Testing
         }
 
         /// <summary>
-        /// Capabilities refuse what someone else drives: the nucleus's virtio-net and its own ports; a function opens once
-        /// at a time, and closing it frees it for the next driver.
+        /// Capabilities refuse what someone else drives: the nucleus's own ports; a function opens once at a time, and
+        /// closing it frees it for the next driver.
         /// </summary>
         private static void CapabilitiesRefuseWhatIsTaken()
         {
-            PciDevice net = PciBus.Find(0x1AF4, 0x1041);
-            Assert.True(net != null && net.Owner == "virtio-net", "virtio-net belongs to the nucleus");
-            if (net != null)
-                Assert.Equal(0, (ulong)Platform.Capabilities.PciOpen(net.Address), "the host cannot open virtio-net");
             PciDevice lpc = PciBus.Find(0x8086, 0x2918);
             nint first = lpc == null ? 0 : Platform.Capabilities.PciOpen(lpc.Address);
             Assert.True(first != 0, "a free function opens");

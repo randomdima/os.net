@@ -120,14 +120,15 @@ OSNET_FRAMEWORK   := $(OSNET_ABSTRACTIONS_DLL) $(OSNET_RUNTIME_DLL) $(OSNET_STAC
 OSNET_FRAMEWORK_SOURCES := $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
 
 # The system host the nucleus starts at boot (OS-Plan.md §3.2), with what it needs, in the ramdisk's /system: its
-# drivers, file systems and the BCL ABI adapters (system assemblies, which bind the nucleus's privileged entry points),
+# drivers, file systems, network stack and the BCL ABI adapters (system assemblies, which bind the nucleus's privileged entry points),
 # and the console font its terminal draws with.
 HOST_DLL     := $(BUILD)/bin/OsNet.Host/$(CONFIG)/net11.0/OsNet.Host.dll
 STORAGE_DLL  := $(BUILD)/bin/OsNet.Storage/$(CONFIG)/net11.0/OsNet.Storage.dll
+NETWORK_DLL  := $(BUILD)/bin/OsNet.Network/$(CONFIG)/net11.0/OsNet.Network.dll
 PLATFORM_DLL := $(BUILD)/bin/OsNet.Platform/$(CONFIG)/net11.0/OsNet.Platform.dll
 DRIVERS_DLL  := $(BUILD)/bin/OsNet.Drivers/$(CONFIG)/net11.0/OsNet.Drivers.dll
 HOST_SOURCES := $(shell find host -name '*.cs' -o -name '*.csproj')
-SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(HOST_FRAMEWORK)
+SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(HOST_FRAMEWORK)
 CONSOLE_FONT := third_party/fonts/terminus/ter-v16n.psf
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
@@ -258,7 +259,7 @@ $(OSNET_ABSTRACTIONS_DLL): $(wildcard framework/OsNet.Abstractions/*.cs framewor
 $(OSNET_RUNTIME_DLL): $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
 
-$(HOST_DLL) $(STORAGE_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+$(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build host/OsNet.Host -c $(CONFIG) --nologo -v q
 
 $(OSNET_STACKTRACE_DLL): $(wildcard framework/System.Private.StackTraceMetadata/*.cs framework/System.Private.StackTraceMetadata/*.csproj)

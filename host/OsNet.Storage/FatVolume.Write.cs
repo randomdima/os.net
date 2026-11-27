@@ -41,7 +41,7 @@ namespace OsNet.Storage
             {
                 ValidateName(name);
                 if (FindChildLocked(directory, name) != null)
-                    throw new FatException(Storage.Errno.EEXIST, "FAT: '" + name + "' exists");
+                    throw new FatException(Errno.EEXIST, "FAT: '" + name + "' exists");
 
                 byte[] shortName = ShortNameFor(directory, name, out byte caseFlags, out bool needsLongName);
                 int longSlots = needsLongName ? (name.Length + 12) / 13 : 0;
@@ -77,10 +77,10 @@ namespace OsNet.Storage
             lock (_lock)
             {
                 if (file.IsDirectory)
-                    throw new FatException(Storage.Errno.EISDIR, "FAT: is a directory");
+                    throw new FatException(Errno.EISDIR, "FAT: is a directory");
                 long end = position + data.Length;
                 if (end > uint.MaxValue)
-                    throw new FatException(Storage.Errno.EFBIG, "FAT: files are limited to 4 GiB");
+                    throw new FatException(Errno.EFBIG, "FAT: files are limited to 4 GiB");
                 if (data.Length == 0)
                     return file;
                 cursor ??= new ChainCursor();
@@ -97,9 +97,9 @@ namespace OsNet.Storage
             lock (_lock)
             {
                 if (file.IsDirectory)
-                    throw new FatException(Storage.Errno.EISDIR, "FAT: is a directory");
+                    throw new FatException(Errno.EISDIR, "FAT: is a directory");
                 if (length > uint.MaxValue)
-                    throw new FatException(Storage.Errno.EFBIG, "FAT: files are limited to 4 GiB");
+                    throw new FatException(Errno.EFBIG, "FAT: files are limited to 4 GiB");
                 if (length > file.Size)
                     return ZeroFill(file, length, cursor ?? new ChainCursor());
                 if (length == file.Size)
@@ -146,9 +146,9 @@ namespace OsNet.Storage
             {
                 ValidateName(name);
                 if (entry.IsRoot)
-                    throw new FatException(Storage.Errno.EINVAL, "FAT: the root cannot be moved");
+                    throw new FatException(Errno.EINVAL, "FAT: the root cannot be moved");
                 if (entry.IsDirectory && IsSameOrInside(directory, entry))
-                    throw new FatException(Storage.Errno.EINVAL, "FAT: a directory cannot move into itself");
+                    throw new FatException(Errno.EINVAL, "FAT: a directory cannot move into itself");
 
                 (ulong sector, int offset) = Locate(entry.DirectoryCluster, entry.ShortSlotOffset);
                 var original = new byte[_bytesPerSector];
@@ -161,9 +161,9 @@ namespace OsNet.Storage
                 {
                     Entry target = existing.Value;
                     if (target.IsDirectory != entry.IsDirectory)
-                        throw new FatException(entry.IsDirectory ? Storage.Errno.ENOTDIR : Storage.Errno.EISDIR, "FAT: type mismatch");
+                        throw new FatException(entry.IsDirectory ? Errno.ENOTDIR : Errno.EISDIR, "FAT: type mismatch");
                     if (target.IsDirectory && ListLocked(target).Count != 0)
-                        throw new FatException(Storage.Errno.ENOTEMPTY, "FAT: directory not empty");
+                        throw new FatException(Errno.ENOTEMPTY, "FAT: directory not empty");
                     FreeChain(target.FirstCluster);
                     FreeSlots(target);
                 }
@@ -223,9 +223,9 @@ namespace OsNet.Storage
             lock (_lock)
             {
                 if (entry.IsRoot)
-                    throw new FatException(Storage.Errno.EACCES, "FAT: the root cannot be removed");
+                    throw new FatException(Errno.EACCES, "FAT: the root cannot be removed");
                 if (entry.IsDirectory && ListLocked(entry).Count != 0)
-                    throw new FatException(Storage.Errno.ENOTEMPTY, "FAT: directory not empty");
+                    throw new FatException(Errno.ENOTEMPTY, "FAT: directory not empty");
                 FreeChain(entry.FirstCluster);
                 FreeSlots(entry);
             }
@@ -357,7 +357,7 @@ namespace OsNet.Storage
                     _device.Write(ClusterSector(candidate), new byte[ClusterBytes]);
                 return candidate;
             }
-            throw new FatException(Storage.Errno.ENOSPC, "FAT: no free clusters");
+            throw new FatException(Errno.ENOSPC, "FAT: no free clusters");
         }
 
         private void FreeChain(uint first)
@@ -437,7 +437,7 @@ namespace OsNet.Storage
                     return offset - (count - 1) * SlotBytes;
             }
             if (!_fat32 && directoryCluster == 0)
-                throw new FatException(Storage.Errno.ENOSPC, "FAT: the root directory is full");
+                throw new FatException(Errno.ENOSPC, "FAT: the root directory is full");
             uint last = directoryCluster;
             for (uint next = NextCluster(last); !IsEndOfChain(next); next = NextCluster(next))
                 last = next;
@@ -498,13 +498,13 @@ namespace OsNet.Storage
         private static void ValidateName(string name)
         {
             if (name.Length == 0 || name == "." || name == "..")
-                throw new FatException(Storage.Errno.EINVAL, "FAT: invalid name");
+                throw new FatException(Errno.EINVAL, "FAT: invalid name");
             if (name.Length > MaxNameLength)
-                throw new FatException(Storage.Errno.ENAMETOOLONG, "FAT: name too long");
+                throw new FatException(Errno.ENAMETOOLONG, "FAT: name too long");
             foreach (char c in name)
             {
                 if (c < 0x20 || "\"*/:<>?\\|".IndexOf(c) >= 0)
-                    throw new FatException(Storage.Errno.EINVAL, "FAT: invalid character in name");
+                    throw new FatException(Errno.EINVAL, "FAT: invalid character in name");
             }
         }
 
@@ -537,7 +537,7 @@ namespace OsNet.Storage
                 if (!taken.Contains(Encoding.ASCII.GetString(candidate)))
                     return candidate;
             }
-            throw new FatException(Storage.Errno.EEXIST, "FAT: no free short name");
+            throw new FatException(Errno.EEXIST, "FAT: no free short name");
         }
 
         private static bool Fits83(string part, int max, out bool lower)

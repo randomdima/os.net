@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The host side of the BCL's OS ABI (OS-Plan.md §3.3, §3.6): SystemNative_* entry points the engine binds to the
-       [AbiExport] methods here, over one descriptor table, the VFS and the terminal. A system assembly: it binds the
+       [AbiExport] methods here, over one descriptor table, the VFS, the network stack and the terminal. A system assembly: it binds the
        nucleus's privileged entry points. -->
   <PropertyGroup>
     <AssemblyName>OsNet.Platform</AssemblyName>
@@ -12,5 +12,6 @@
   <ItemGroup>
     <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
     <ProjectReference Include="../OsNet.Storage/OsNet.Storage.csproj" />
+    <ProjectReference Include="../OsNet.Network/OsNet.Network.csproj" />
   </ItemGroup>
 </Project>

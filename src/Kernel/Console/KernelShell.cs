@@ -53,12 +53,6 @@ namespace OsNet.Kernel.Console
                 Threads();
             else if (Is(chars, nameLength, "uptime"))
                 Uptime();
-            else if (Is(chars, nameLength, "net"))
-                ShowNetwork();
-            else if (Is(chars, nameLength, "ping"))
-                Ping(new string(chars, argumentStart, line.Length - argumentStart));
-            else if (Is(chars, nameLength, "host"))
-                LookUp(new string(chars, argumentStart, line.Length - argumentStart).Trim());
             else if (Is(chars, nameLength, "pci"))
                 ListPci();
             else if (Is(chars, nameLength, "crash"))
@@ -88,74 +82,11 @@ namespace OsNet.Kernel.Console
             Log.WriteLine("  threads    scheduler statistics");
             Log.WriteLine("  uptime     time since boot");
             Log.WriteLine("  pci        PCI devices");
-            Log.WriteLine("  net        network configuration");
-            Log.WriteLine("  ping IP    send four ICMP echo requests");
-            Log.WriteLine("  host NAME  look up a name's IPv4 addresses (DNS)");
-            Log.WriteLine("  run APP .. run an IL app from the ramdisk (JIT-compiled) with arguments; the disk is the host's");
+            Log.WriteLine("  run APP .. run an IL app from the ramdisk (JIT-compiled) with arguments; the disk and network are the host's");
             Log.WriteLine("  init       start the system host (OsNet.Host) again");
             Log.WriteLine("  crash      fault on purpose (shows the panic path)");
             Log.WriteLine("  poweroff   stop the machine (exits QEMU)");
             Log.WriteLine("  reboot     restart the machine");
-        }
-
-        private static void ShowNetwork()
-        {
-            if (!Net.NetworkStack.IsAvailable)
-            {
-                Log.WriteLine("  no network device");
-                return;
-            }
-            Log.WriteLine("  address " + Net.NetworkStack.Format(Net.NetworkStack.Address) + " mask " + Net.NetworkStack.Format(Net.NetworkStack.SubnetMask)
-                + " gateway " + Net.NetworkStack.Format(Net.NetworkStack.Gateway) + " dns " + Net.NetworkStack.Format(Net.NetworkStack.DnsServer));
-        }
-
-        private static void Ping(string target)
-        {
-            if (!Net.NetworkStack.TryParse(target.Trim(), out uint address))
-            {
-                Log.WriteLine("usage: ping A.B.C.D");
-                return;
-            }
-            for (ushort sequence = 1; sequence <= 4; sequence++)
-            {
-                long milliseconds = Net.NetworkStack.Ping(address, sequence);
-                if (milliseconds < 0)
-                {
-                    Log.WriteLine("  no reply");
-                }
-                else
-                {
-                    Log.Write("  reply from " + Net.NetworkStack.Format(address) + ": seq ");
-                    Log.WriteDecimal(sequence);
-                    Log.Write(" time ");
-                    Log.WriteDecimal((ulong)milliseconds);
-                    Log.WriteLine(" ms");
-                }
-            }
-        }
-
-        private static void LookUp(string name)
-        {
-            if (name.Length == 0)
-            {
-                Log.WriteLine("usage: host NAME");
-                return;
-            }
-            Net.Dns.Status status = Net.Dns.Resolve(name, out string canonicalName, out uint[] addresses);
-            if (status != Net.Dns.Status.Success)
-            {
-                Log.WriteLine("  " + name + (status switch
-                {
-                    Net.Dns.Status.NoName => ": not found",
-                    Net.Dns.Status.TryAgain => ": no answer from the DNS server",
-                    _ => ": lookup failed",
-                }));
-                return;
-            }
-            if (!string.Equals(canonicalName, name, System.StringComparison.OrdinalIgnoreCase))
-                Log.WriteLine("  " + name + " is an alias for " + canonicalName);
-            foreach (uint address in addresses)
-                Log.WriteLine("  " + canonicalName + " has address " + Net.NetworkStack.Format(address));
         }
 
         private static void ListPci()

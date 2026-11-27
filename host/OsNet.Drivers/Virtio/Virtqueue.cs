@@ -113,6 +113,9 @@ namespace OsNet.Drivers.Virtio
             }
         }
 
+        /// <summary>Asks the device not to interrupt when it uses buffers (VIRTQ_AVAIL_F_NO_INTERRUPT): for a queue reclaimed lazily.</summary>
+        public void SuppressInterrupts() => Volatile.Write(ref _available[0], 1);
+
         /// <summary>Tells the device that requests were added.</summary>
         public void Notify()
         {

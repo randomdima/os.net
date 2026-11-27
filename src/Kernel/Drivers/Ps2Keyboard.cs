@@ -102,8 +102,8 @@ namespace OsNet.Kernel.Drivers
                 c = (char)(c - 'a' + 'A');
             else if (s_capsLock && c >= 'A' && c <= 'Z' && s_shift)
                 c = (char)(c - 'A' + 'a');
-            if (s_control && c >= 'a' && c <= 'z')
-                c = (char)(c - 'a' + 1);                             // Ctrl+C = 0x03
+            if (s_control && char.IsAsciiLetter(c))
+                c = (char)((c | 0x20) - 'a' + 1);                    // Ctrl+C = 0x03, whatever Caps Lock and Shift did
             else if (s_control && c == '\\')
                 c = '\x1C';
             ConsoleInput.Push(c);

@@ -1,0 +1,33 @@
+using System;
+
+namespace OsNet.Devices
+{
+    /// <summary>An Ethernet interface: frames out, and frames in through the receiver it is started with.</summary>
+    public interface INetworkInterface
+    {
+        /// <summary>The station address (6 bytes).</summary>
+        ReadOnlySpan<byte> MacAddress { get; }
+
+        /// <summary>The largest IP datagram a frame carries (1500 for Ethernet).</summary>
+        int Mtu { get; }
+
+        /// <summary>Starts delivering received frames to <paramref name="receiver"/>; null stops delivery.</summary>
+        /// <remarks>Frames arrive on one thread of the interface's, in order.</remarks>
+        void Start(IFrameReceiver receiver);
+
+        /// <summary>Queues one frame (without FCS) for transmission. It is copied before this returns.</summary>
+        /// <returns>False if the interface dropped it: its transmit ring is full or it is stopped.</returns>
+        /// <remarks>Never blocks, so it may be called under the network stack's lock.</remarks>
+        bool Send(ReadOnlySpan<byte> frame);
+    }
+
+    /// <summary>What an <see cref="INetworkInterface"/> hands received frames to.</summary>
+    public interface IFrameReceiver
+    {
+        /// <summary>One received frame, valid only during the call.</summary>
+        void Receive(ReadOnlySpan<byte> frame);
+
+        /// <summary>The interface has no further frames for now: work held back over a batch (acknowledgments) may go out.</summary>
+        void Flush();
+    }
+}

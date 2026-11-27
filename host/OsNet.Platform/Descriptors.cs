@@ -7,8 +7,8 @@ using OsNet.Storage;
 namespace OsNet.Platform
 {
     /// <summary>
-    /// An open descriptor (OS-Plan.md §3.6): a file, the console or a socket, each with its own read, write, seek and
-    /// status. Results are counts, or a negative PAL errno.
+    /// An open descriptor (OS-Plan.md §3.6): a file, the console or a socket, each with its own read, write, seek, poll
+    /// and status. Results are counts, or a negative PAL errno.
     /// </summary>
     public abstract class Descriptor
     {
@@ -28,6 +28,16 @@ namespace OsNet.Platform
         public virtual long Seek(long offset, int whence) => -Errno.ESPIPE;
 
         public virtual int SetLength(long length) => -Errno.EINVAL;
+
+        // poll(2) events (Interop.Sys.PollEvents)
+        public const short PollIn = 0x1;
+        public const short PollOut = 0x4;
+        public const short PollErr = 0x8;
+        public const short PollHup = 0x10;
+        public const short PollNval = 0x20;
+
+        /// <summary>The poll events that hold now. Files are always ready, as POSIX has them.</summary>
+        public virtual short Poll() => PollIn | PollOut;
 
         /// <summary>stat's file type bits, size, times and identity.</summary>
         public abstract void Describe(out int type, out VfsNode node);
@@ -161,35 +171,12 @@ namespace OsNet.Platform
             node = null;
         }
 
+        /// <summary>Writable; readable only while part of a line is left over, since the terminal cannot be asked without waiting.</summary>
+        /// <remarks>Without the input lock, which a reader holds while it waits for a line.</remarks>
+        public override short Poll() => (short)(PollOut | (Volatile.Read(ref _pendingOffset) != Volatile.Read(ref _pendingInput).Length ? PollIn : 0));
+
         /// <summary>The console stays open for the next app.</summary>
         public override int Close() => 0;
-    }
-
-    /// <summary>A socket of the nucleus's network stack (until P5), under the number this table gave it.</summary>
-    public sealed unsafe class SocketDescriptor(nint fd) : Descriptor
-    {
-        public override int Read(Span<byte> destination)
-        {
-            fixed (byte* buffer = destination)
-                return Result(Nucleus.SocketRead(fd, buffer, destination.Length));
-        }
-
-        public override int Write(ReadOnlySpan<byte> source)
-        {
-            fixed (byte* buffer = source)
-                return Result(Nucleus.SocketWrite(fd, buffer, source.Length));
-        }
-
-        public override void Describe(out int type, out VfsNode node)
-        {
-            type = TypeSocket;
-            node = null;
-        }
-
-        public override int Close() => Result(Nucleus.SocketClose(fd));
-
-        /// <summary>The nucleus reports failure as -1 with errno set.</summary>
-        private static int Result(int result) => result < 0 ? -Nucleus.GetErrNo() : result;
     }
 
     /// <summary>

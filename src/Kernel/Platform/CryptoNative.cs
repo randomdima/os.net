@@ -19,31 +19,13 @@ namespace OsNet.Kernel.Platform
     {
         private const int MaxDigestBytes = 64;
 
-        private static readonly Dictionary<long, object> s_contexts = new Dictionary<long, object>();
-        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
-        private static long s_nextContext = 1;
+        private static readonly HandleTable<object> s_contexts = new HandleTable<object>();
 
-        private static nint Register(object context)
-        {
-            lock (s_lock)
-            {
-                long handle = s_nextContext++;
-                s_contexts.Add(handle, context);
-                return (nint)handle;
-            }
-        }
+        private static nint Register(object context) => s_contexts.Add(context);
 
-        private static T Get<T>(nint handle) where T : class
-        {
-            lock (s_lock)
-                return s_contexts.TryGetValue(handle, out object context) ? context as T : null;
-        }
+        private static T Get<T>(nint handle) where T : class => s_contexts.Get(handle) as T;
 
-        private static void Release(nint handle)
-        {
-            lock (s_lock)
-                s_contexts.Remove(handle);
-        }
+        private static void Release(nint handle) => s_contexts.Remove(handle);
 
         private static Digest NewDigest(nint type) => Digest.Create((DigestAlgorithm)type);
 
@@ -57,6 +39,10 @@ namespace OsNet.Kernel.Platform
 
         [RuntimeExport("CryptoNative_OpenSslVersionNumber")]
         private static long OpenSslVersionNumber() => 0x1010_1000L;
+
+        /// <summary>RAND_bytes, which RandomNumberGenerator calls: the CPU's DRNG. 1 on success.</summary>
+        [RuntimeExport("CryptoNative_GetRandomBytes")]
+        private static int GetRandomBytes(byte* buffer, int length) => SystemNative.GetSecureRandomBytes(buffer, length) == 0 ? 1 : 0;
 
         [RuntimeExport("CryptoNative_ErrClearError")]
         private static ulong ErrClearError() => 0;
@@ -126,7 +112,7 @@ namespace OsNet.Kernel.Platform
         private static nint EvpShake256() => 0;
 
         [RuntimeExport("CryptoNative_EvpMdSize")]
-        private static int EvpMdSize(nint type) => NewDigest(type)?.Size ?? 0;
+        private static int EvpMdSize(nint type) => Digest.SizeOf((DigestAlgorithm)type);
 
         [RuntimeExport("CryptoNative_GetMaxMdSize")]
         private static int GetMaxMdSize() => MaxDigestBytes;
@@ -164,11 +150,7 @@ namespace OsNet.Kernel.Platform
         private static int EvpDigestReset(nint context, nint type)
         {
             Digest digest = NewDigest(type);
-            if (digest == null || Get<Digest>(context) == null)
-                return 0;
-            lock (s_lock)
-                s_contexts[context] = digest;
-            return 1;
+            return digest != null && Get<Digest>(context) != null && s_contexts.Replace(context, digest) ? 1 : 0;
         }
 
         [RuntimeExport("CryptoNative_EvpDigestUpdate")]

@@ -1,25 +1,14 @@
 using System;
 using System.Runtime;
-using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Platform
 {
     /// <summary>
-    /// The socket part of the BCL's OS ABI, which stays in the nucleus with the network stack until P5, and errno
-    /// reporting. Descriptor numbers are the host's (OS-Plan.md §3.6): its descriptor table opens a socket here under the
-    /// number it chose (the privileged <c>OsNetNet_*</c> entry points), and every other socket call takes that number.
+    /// Errno reporting for the nucleus's own CoreLib: os.net's errno values are PAL codes, so conversion is the identity.
+    /// Apps bind the host's (<c>OsNet.Platform.SystemNativeErrors</c>), which names every code the host returns.
     /// </summary>
-    internal static unsafe partial class SystemNativeSockets
+    internal static unsafe class SystemNativeErrors
     {
-        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
-
-        private static int Fail(int error)
-        {
-            Scheduler.Current->Errno = error;
-            return -1;
-        }
-
-        /// <summary>os.net's errno values are already PAL codes (<see cref="Errno"/>).</summary>
         [RuntimeExport("SystemNative_ConvertErrorPlatformToPal")]
         private static int ConvertErrorPlatformToPal(int platformError) => platformError;
 

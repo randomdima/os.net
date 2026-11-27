@@ -6,13 +6,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using OsNet.Apps;
 using OsNet.Drivers.Pci;
+using OsNet.Network;
 using OsNet.Power;
 
 namespace OsNet.Host
 {
     /// <summary>One interactive session of the shell: reads commands from the console until <c>exit</c>, end of input or a stop.</summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        PciDeviceList devices)
+        PciDeviceList devices, NetworkStack network, DnsResolver resolver)
     {
         public const string Prompt = "os.net> ";
 
@@ -51,6 +52,9 @@ namespace OsNet.Host
                     Console.WriteLine("  uptime      time since boot");
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     Console.WriteLine("  devices     PCI functions and the drivers bound to them");
+                    Console.WriteLine("  net         the network's configuration");
+                    Console.WriteLine("  ping ADDR   send ICMP echo requests");
+                    Console.WriteLine("  host NAME   resolve a name (DNS)");
                     Console.WriteLine("  exit        end this session (a new one starts)");
                     Console.WriteLine("  crash       fail the shell on purpose (it restarts)");
                     Console.WriteLine("  recovery    stop the host and go to the nucleus's recovery shell");
@@ -86,6 +90,15 @@ namespace OsNet.Host
                     foreach (PciDevice device in devices.Devices)
                         Console.WriteLine($"  {device.Function}{(device.Driver != null ? $"  {device.Driver} {device.Name}" : "")}");
                     return true;
+                case "net":
+                    ShowNetwork();
+                    return true;
+                case "ping":
+                    Ping(argument);
+                    return true;
+                case "host":
+                    Resolve(argument);
+                    return true;
                 case "exit":
                     return false;
                 case "crash":
@@ -118,6 +131,52 @@ namespace OsNet.Host
             Console.WriteLine(exitCode == IAppManager.NotFound
                 ? $"no app named '{app}'"
                 : $"  {app} exited with {exitCode} after {watch.ElapsedMilliseconds} ms");
+        }
+
+        private void ShowNetwork()
+        {
+            if (!network.HasInterface)
+            {
+                Console.WriteLine("  no interface: loopback only");
+                return;
+            }
+            Console.WriteLine($"  MAC {Convert.ToHexString(network.MacAddress).ToLowerInvariant()}, {network.Dropped} frames dropped");
+            Console.WriteLine($"  address {IPv4.Format(network.Address)} mask {IPv4.Format(network.SubnetMask)} gateway {IPv4.Format(network.Gateway)} dns {IPv4.Format(network.DnsServer)}");
+        }
+
+        private void Ping(string target)
+        {
+            if (!IPv4.TryParse(target, out uint address))
+            {
+                Console.WriteLine("usage: ping A.B.C.D");
+                return;
+            }
+            for (ushort sequence = 1; sequence <= 3; sequence++)
+            {
+                long milliseconds = network.Ping(address, sequence);
+                Console.WriteLine(milliseconds < 0
+                    ? $"  no reply from {target}: seq {sequence}"
+                    : $"  reply from {target}: seq {sequence} time {milliseconds} ms");
+            }
+        }
+
+        private void Resolve(string name)
+        {
+            if (name.Length == 0)
+            {
+                Console.WriteLine("usage: host NAME");
+                return;
+            }
+            DnsResolver.Status status = resolver.Resolve(name, out string canonicalName, out uint[] addresses);
+            if (status != DnsResolver.Status.Success)
+            {
+                Console.WriteLine($"  {name}{status switch { DnsResolver.Status.NoName => ": not found", DnsResolver.Status.TryAgain => ": no answer from the DNS server", _ => ": lookup failed" }}");
+                return;
+            }
+            if (!canonicalName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                Console.WriteLine($"  {name} is an alias for {canonicalName}");
+            foreach (uint address in addresses)
+                Console.WriteLine($"  {canonicalName} has address {IPv4.Format(address)}");
         }
 
         private void ShowConfiguration(string section)

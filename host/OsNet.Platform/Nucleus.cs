@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace OsNet.Platform
 {
-    /// <summary>The nucleus entry points the platform layer uses: errno, the log, console input, the ramdisk and sockets.</summary>
+    /// <summary>The nucleus entry points the platform layer uses: errno, the log, console input, and the ramdisk.</summary>
     internal static unsafe class Nucleus
     {
         [DllImport("osnet", EntryPoint = "SystemNative_SetErrNo")]
@@ -24,19 +24,11 @@ namespace OsNet.Platform
         [DllImport("osnet", EntryPoint = "OsNetHost_RamdiskFile")]
         public static extern int RamdiskFile(int index, byte** path, byte** data, ulong* size);
 
-        [DllImport("osnet", EntryPoint = "OsNetNet_Socket")]
-        public static extern int SocketOpen(nint fd, int addressFamily, int socketType, int protocolType);
+        /// <summary>The kernel's I/O wait kind (as <c>OsNet.Runtime.ThreadRoles.Wait.Io</c>).</summary>
+        public const int IoWait = 4;
 
-        [DllImport("osnet", EntryPoint = "OsNetNet_Accept")]
-        public static extern int SocketAccept(nint fd, byte* address, int* addressLength, nint acceptedFd);
-
-        [DllImport("osnet", EntryPoint = "OsNetNet_Read")]
-        public static extern int SocketRead(nint fd, byte* buffer, int count);
-
-        [DllImport("osnet", EntryPoint = "OsNetNet_Write")]
-        public static extern int SocketWrite(nint fd, byte* buffer, int count);
-
-        [DllImport("osnet", EntryPoint = "OsNetNet_Close")]
-        public static extern int SocketClose(nint fd);
+        /// <summary>The calling thread's next wait is of <paramref name="kind"/> (thread dumps; the kernel counts blocked pool workers itself).</summary>
+        [DllImport("osnet", EntryPoint = "OsNetApps_ExpectWait")]
+        public static extern void ExpectWait(int kind);
     }
 }
