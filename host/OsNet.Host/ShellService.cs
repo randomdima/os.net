@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using OsNet.Apps;
 using OsNet.Drivers.Pci;
 using OsNet.Power;
+using OsNet.Runtime;
 
 namespace OsNet.Host
 {
@@ -54,6 +55,7 @@ namespace OsNet.Host
 
         private void Supervise()
         {
+            ThreadRoles.Set(ThreadRoles.Role.Service);
             try
             {
                 var policy = new RestartPolicy(options.Value.MaxFailures, options.Value.FailureWindowSeconds * 1000L);

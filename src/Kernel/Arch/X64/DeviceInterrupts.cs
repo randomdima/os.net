@@ -62,7 +62,7 @@ namespace OsNet.Kernel.Arch.X64
     internal sealed class InterruptLine
     {
         private readonly Action _onInterrupt;
-        private readonly KernelEvent _signal = new KernelEvent(autoReset: false);
+        private readonly KernelEvent _signal = new KernelEvent(autoReset: false, kind: WaitKind.Io);
         private int _pending;
         private long _delivered;
         private bool _closed;
@@ -153,7 +153,7 @@ namespace OsNet.Kernel.Arch.X64
     /// <summary>A set of lines one thread waits on: any line's interrupt (or <see cref="Wake"/>) ends the wait.</summary>
     internal sealed class InterruptGroup
     {
-        public KernelEvent Event { get; } = new KernelEvent(autoReset: true);
+        public KernelEvent Event { get; } = new KernelEvent(autoReset: true, kind: WaitKind.Io);
 
         /// <returns>True when signalled, false on timeout.</returns>
         public bool Wait(int timeoutMilliseconds)

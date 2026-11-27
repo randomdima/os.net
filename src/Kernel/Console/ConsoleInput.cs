@@ -27,7 +27,7 @@ namespace OsNet.Kernel.Console
         public static void Initialize()
         {
             s_buffer = (char*)Memory.KernelAddressSpace.AllocateZeroed((ulong)(Capacity * sizeof(char)));
-            s_available = new KernelEvent(autoReset: false);
+            s_available = new KernelEvent(autoReset: false, kind: WaitKind.Io);
             s_dumpRequested = new KernelEvent(autoReset: true);
             Scheduler.Create(&DumpOnRequest, null, joinable: false);
         }

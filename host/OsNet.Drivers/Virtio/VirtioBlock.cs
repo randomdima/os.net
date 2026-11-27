@@ -259,6 +259,7 @@ namespace OsNet.Drivers.Virtio
         /// <summary>The completion thread: waits for the queue's line, then drains the used ring until it is empty.</summary>
         private void Complete()
         {
+            Nucleus.SetThreadRole(Nucleus.DriverRole);
             InterruptLine line = _queue.Interrupt;
             while (!_disposed)
             {
@@ -341,7 +342,11 @@ namespace OsNet.Drivers.Virtio
             /// <summary>The device stopped: a request still in flight fails.</summary>
             public void Abandon() => Finish(failed: true);
 
-            public void WaitDone() => _done.Wait();
+            public void WaitDone()
+            {
+                Nucleus.ExpectWait(Nucleus.IoWait);
+                _done.Wait();
+            }
 
             public ValueTask AsValueTask() => new ValueTask(this, _core.Version);
 

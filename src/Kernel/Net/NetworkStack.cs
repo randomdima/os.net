@@ -101,7 +101,7 @@ namespace OsNet.Kernel.Net
         {
             InterruptGuard guard = InterruptGuard.Enter();
             if (s_activity == seen)
-                Scheduler.BlockWithTimeout(s_activityWaiters, milliseconds);
+                Scheduler.BlockWithTimeout(s_activityWaiters, milliseconds, WaitKind.Io);
             guard.Exit();
         }
 

@@ -56,7 +56,7 @@ namespace OsNet.Kernel.Threading
             AddLive(boot);
             SetCurrentThreadPointer(boot);
 
-            PerCpu.This->IdleThread = CreateCore(&IdleLoop, null, joinable: false, enqueue: false);
+            PerCpu.This->IdleThread = CreateCore(&IdleLoop, null, joinable: false, enqueue: false, ThreadRole.Idle);
             Interrupts.SetHandler(WakeVector, &OnWakeInterrupt);
         }
 
@@ -68,6 +68,7 @@ namespace OsNet.Kernel.Threading
         {
             ThreadControlBlock* thread = AllocateBlock();
             thread->State = ThreadState.Running;
+            thread->Role = ThreadRole.Idle;
             thread->BorrowedStack = true;
             thread->StackBottom = stackBottom;
             thread->StackTop = stackTop;
@@ -100,13 +101,14 @@ namespace OsNet.Kernel.Threading
         /// <summary>Creates a ready thread running <paramref name="entry"/>(<paramref name="argument"/>).</summary>
         /// <param name="joinable">If true, exactly one <see cref="Join"/> must follow; it releases the thread.</param>
         public static ThreadControlBlock* Create(delegate*<void*, void> entry, void* argument, bool joinable,
-            ulong stackBytes = DefaultStackBytes) =>
-            CreateCore(entry, argument, joinable, enqueue: true, stackBytes);
+            ulong stackBytes = DefaultStackBytes, ThreadRole role = ThreadRole.Nucleus) =>
+            CreateCore(entry, argument, joinable, enqueue: true, role, stackBytes);
 
         private static ThreadControlBlock* CreateCore(delegate*<void*, void> entry, void* argument, bool joinable, bool enqueue,
-            ulong stackBytes = DefaultStackBytes)
+            ThreadRole role, ulong stackBytes = DefaultStackBytes)
         {
             ThreadControlBlock* thread = AllocateBlock();
+            thread->Role = role;
             thread->Entry = entry;
             thread->Argument = argument;
             thread->Joinable = joinable;
@@ -167,7 +169,9 @@ namespace OsNet.Kernel.Threading
             self->WakeTick = WakeTickAfter(milliseconds);
             self->State = ThreadState.Sleeping;
             InsertSleeper(self);
+            BeginWait(self, WaitKind.Sleep);
             Schedule();
+            EndWait(self);
             guard.Exit();
         }
 
@@ -184,7 +188,7 @@ namespace OsNet.Kernel.Threading
                 Panic.Halt("Join on a thread created as not joinable");
             InterruptGuard guard = InterruptGuard.Enter();
             while (thread->State != ThreadState.Exited)
-                Block(&thread->Joiners);
+                Block(&thread->Joiners, WaitKind.UserBlock);
             Release(thread);
             guard.Exit();
         }
@@ -203,28 +207,61 @@ namespace OsNet.Kernel.Threading
         }
 
         /// <summary>Puts the current thread on <paramref name="queue"/> and runs another. Requires an InterruptGuard.</summary>
-        public static void Block(WaitQueue* queue)
+        /// <param name="lastInFirstOut">Queue the thread first instead of last.</param>
+        public static void Block(WaitQueue* queue, WaitKind kind, bool lastInFirstOut = false)
         {
-            Current->State = ThreadState.Blocked;
-            queue->Enqueue(Current);
+            ThreadControlBlock* self = Current;
+            self->State = ThreadState.Blocked;
+            if (lastInFirstOut)
+                queue->Push(self);
+            else
+                queue->Enqueue(self);
+            BeginWait(self, kind);
             Schedule();
+            EndWait(self);
         }
 
         /// <summary>
         /// Like <see cref="Block"/>, but gives up after <paramref name="milliseconds"/>. Requires an InterruptGuard.
         /// </summary>
         /// <returns>True if woken through the queue, false on timeout.</returns>
-        public static bool BlockWithTimeout(WaitQueue* queue, ulong milliseconds)
+        public static bool BlockWithTimeout(WaitQueue* queue, ulong milliseconds, WaitKind kind, bool lastInFirstOut = false)
         {
             ThreadControlBlock* self = Current;
             self->State = ThreadState.Blocked;
             self->TimedOut = false;
             self->WaitingOn = queue;
-            queue->Enqueue(self);
+            if (lastInFirstOut)
+                queue->Push(self);
+            else
+                queue->Enqueue(self);
             self->WakeTick = WakeTickAfter(milliseconds);
             InsertSleeper(self);
+            BeginWait(self, kind);
             Schedule();
+            EndWait(self);
             return !self->TimedOut;
+        }
+
+        /// <summary>
+        /// Records why the current thread is about to wait; a user-level wait takes the kind the thread announced for it.
+        /// A pool worker blocked other than idle is counted for compensation (<see cref="PoolScheduling"/>).
+        /// </summary>
+        private static void BeginWait(ThreadControlBlock* self, WaitKind kind)
+        {
+            if (kind == WaitKind.UserBlock && self->ExpectedWait != WaitKind.None)
+                kind = self->ExpectedWait;
+            self->ExpectedWait = WaitKind.None;
+            self->WaitKind = kind;
+            if (self->Role == ThreadRole.PoolWorker && kind != WaitKind.IdlePark)
+                PoolScheduling.OnWorkerBlocked(self);
+        }
+
+        private static void EndWait(ThreadControlBlock* self)
+        {
+            self->WaitKind = WaitKind.None;
+            if (self->CountedBlocked)
+                PoolScheduling.OnWorkerUnblocked(self);
         }
 
         /// <summary>Makes every thread on <paramref name="queue"/> ready. Requires an InterruptGuard.</summary>

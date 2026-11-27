@@ -185,6 +185,7 @@ namespace OsNet.Kernel.Execution
                 return cached;
             MethodIL il = NativeBinding.IsNative(method) || method.IsAbstract ? null
                 : AppTypeLoader.TryGetRedirectedIL(method) ?? s_ilProvider.GetMethodIL(method);
+            il = SchedulingRedirects.TryRedirect(method, il) ?? il;
             s_methodIL.Add(method, il);
             return il;
         }

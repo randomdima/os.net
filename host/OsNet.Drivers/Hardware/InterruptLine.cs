@@ -160,6 +160,7 @@ namespace OsNet.Drivers.Hardware
 
         private static void Run()
         {
+            Nucleus.SetThreadRole(Nucleus.DriverRole);
             while (true)
             {
                 Nucleus.InterruptGroupWait(s_group, Timeout.Infinite);

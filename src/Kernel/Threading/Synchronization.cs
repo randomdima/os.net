@@ -27,7 +27,7 @@ namespace OsNet.Kernel.Threading
             if (*address == comparand)
             {
                 Scheduler.Current->FutexAddress = address;
-                Scheduler.Block(Bucket(address));
+                Scheduler.Block(Bucket(address), WaitKind.UserBlock);
                 Scheduler.Current->FutexAddress = null;
             }
             guard.Exit();
@@ -42,7 +42,7 @@ namespace OsNet.Kernel.Threading
             if (*address == comparand)
             {
                 Scheduler.Current->FutexAddress = address;
-                woken = Scheduler.BlockWithTimeout(Bucket(address), (ulong)timeoutMilliseconds);
+                woken = Scheduler.BlockWithTimeout(Bucket(address), (ulong)timeoutMilliseconds, WaitKind.UserBlock);
                 Scheduler.Current->FutexAddress = null;
             }
             guard.Exit();
@@ -116,7 +116,7 @@ namespace OsNet.Kernel.Threading
         {
             InterruptGuard guard = InterruptGuard.Enter();
             Unlock(monitor);
-            Scheduler.Block(&monitor->ConditionWaiters);
+            Scheduler.Block(&monitor->ConditionWaiters, WaitKind.UserBlock);
             Lock(monitor);
             guard.Exit();
         }
@@ -127,7 +127,7 @@ namespace OsNet.Kernel.Threading
         {
             InterruptGuard guard = InterruptGuard.Enter();
             Unlock(monitor);
-            bool signalled = Scheduler.BlockWithTimeout(&monitor->ConditionWaiters, (ulong)timeoutMilliseconds);
+            bool signalled = Scheduler.BlockWithTimeout(&monitor->ConditionWaiters, (ulong)timeoutMilliseconds, WaitKind.UserBlock);
             Lock(monitor);
             guard.Exit();
             return signalled ? 1 : 0;
@@ -145,7 +145,7 @@ namespace OsNet.Kernel.Threading
         private static void Lock(Monitor* monitor)
         {
             while (monitor->Locked)
-                Scheduler.Block(&monitor->LockWaiters);
+                Scheduler.Block(&monitor->LockWaiters, WaitKind.UserBlock);
             monitor->Locked = true;
         }
 

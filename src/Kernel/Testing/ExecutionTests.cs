@@ -54,6 +54,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.tasks_delay", &TasksDelay);
             run.Run("ee.tasks_runtime_async", &TasksRuntimeAsync);
             run.Run("ee.run_tasks", &RunsTasks);
+            run.Run("ee.pool_threads_have_roles", &PoolThreadsHaveRoles);
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_catches_jit_failure", &AppCatchesJitFailure);
             run.Run("ee.tiering_promotes_hot_methods", &TieringPromotesHotMethods);
@@ -252,6 +253,41 @@ namespace OsNet.Kernel.Testing
         private static void TasksDelay() => Assert.Equal(1, (ulong)CallTasks("Delay"), "Task.Delay(50) through the timer queue");
 
         private static void TasksRuntimeAsync() => Assert.Equal(0, (ulong)CallTasks("AsyncShapes"), "runtime-async awaits, ValueTask, generic, exceptions, deep chain");
+
+        private static int s_poolWorkers, s_poolGates, s_idleParked;
+
+        private static void CountPoolThread(Threading.ThreadControlBlock* thread)
+        {
+            if (thread->Role == Threading.ThreadRole.PoolWorker)
+            {
+                s_poolWorkers++;
+                if (thread->WaitKind == Threading.WaitKind.IdlePark)
+                    s_idleParked++;
+            }
+            else if (thread->Role == Threading.ThreadRole.PoolGate)
+            {
+                s_poolGates++;
+            }
+        }
+
+        /// <summary>The pool's threads tell the kernel their roles, and its idle workers park in the kernel (Scheduling-Plan.md S2).</summary>
+        private static void PoolThreadsHaveRoles()
+        {
+            Assert.Equal(1000, (ulong)CallTasks("WhenAll"), "pool work ran");
+            for (int i = 0; i < 300; i++)
+            {
+                s_poolWorkers = s_poolGates = s_idleParked = 0;
+                Threading.InterruptGuard guard = Threading.InterruptGuard.Enter();
+                Threading.Scheduler.ForEachThread(&CountPoolThread);
+                guard.Exit();
+                if (s_poolWorkers > 0 && s_poolGates > 0 && s_idleParked > 0)
+                    break;
+                Threading.Scheduler.Sleep(10);
+            }
+            Assert.True(s_poolWorkers > 0, "pool workers marked");
+            Assert.True(s_poolGates == 1, "one pool gate thread marked");
+            Assert.True(s_idleParked > 0, "an idle worker parked in the kernel");
+        }
 
         private static void RunsTasks() => Assert.Equal(0, (ulong)ExecutionEngine.Run("tasks"), "tasks.dll exit code");
 

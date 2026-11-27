@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
+using OsNet.Runtime;
 
 namespace OsNet.Host
 {
@@ -24,6 +25,7 @@ namespace OsNet.Host
         /// <remarks>Polls, so the thread ends within a second of the host stopping by itself.</remarks>
         private void WaitForStopRequest()
         {
+            ThreadRoles.Set(ThreadRoles.Role.Service);
             while (!lifetime.ApplicationStopping.IsCancellationRequested)
             {
                 if (Nucleus.WaitForStop(PollMilliseconds) != 0)

@@ -31,7 +31,7 @@ namespace OsNet.Kernel.Execution
             start->Entry = entry;
             start->Parameter = parameter;
             ulong stackBytes = (ulong)stackSize > Scheduler.DefaultStackBytes ? (ulong)stackSize : Scheduler.DefaultStackBytes;
-            Scheduler.Create(&Run, start, joinable: false, stackBytes);
+            Scheduler.Create(&Run, start, joinable: false, stackBytes, ThreadRole.App);
             return true;
         }
 

@@ -5,13 +5,16 @@ namespace OsNet.Kernel.Threading
     internal sealed unsafe class KernelEvent
     {
         private readonly bool _autoReset;
+        private readonly WaitKind _kind;
         private bool _signaled;
         private WaitQueue _waiters;
 
-        public KernelEvent(bool autoReset, bool initiallySignaled = false)
+        /// <param name="kind">What waiting for the event means: an I/O wait for device and input events.</param>
+        public KernelEvent(bool autoReset, bool initiallySignaled = false, WaitKind kind = WaitKind.UserBlock)
         {
             _autoReset = autoReset;
             _signaled = initiallySignaled;
+            _kind = kind;
         }
 
         public void Wait()
@@ -20,7 +23,7 @@ namespace OsNet.Kernel.Threading
             fixed (WaitQueue* waiters = &_waiters)
             {
                 while (!_signaled)
-                    Scheduler.Block(waiters);
+                    Scheduler.Block(waiters, _kind);
             }
             if (_autoReset)
                 _signaled = false;
@@ -34,7 +37,7 @@ namespace OsNet.Kernel.Threading
             fixed (WaitQueue* waiters = &_waiters)
             {
                 if (!_signaled)
-                    Scheduler.BlockWithTimeout(waiters, milliseconds);
+                    Scheduler.BlockWithTimeout(waiters, milliseconds, _kind);
             }
             bool signaled = _signaled;
             if (signaled && _autoReset)

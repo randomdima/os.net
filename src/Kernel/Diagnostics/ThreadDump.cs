@@ -27,8 +27,16 @@ namespace OsNet.Kernel.Diagnostics
         {
             Log.Write("  thread ");
             Log.WriteDecimal(thread->Id);
-            Log.Write(" state ");
-            Log.WriteDecimal((ulong)thread->State);
+            Log.Write(" ");
+            Log.Write(Name(thread->Role));
+            Log.Write(" ");
+            Log.Write(Name(thread->State));
+            if (thread->WaitKind != WaitKind.None)
+            {
+                Log.Write(" (");
+                Log.Write(Name(thread->WaitKind));
+                Log.Write(")");
+            }
             if (thread == Scheduler.Current || thread->State == ThreadState.Exited)
             {
                 Log.WriteChar('\n');
@@ -47,6 +55,40 @@ namespace OsNet.Kernel.Diagnostics
                 rbp = *(ulong*)rbp;
             }
         }
+
+        public static string Name(ThreadRole role) => role switch
+        {
+            ThreadRole.Nucleus => "nucleus",
+            ThreadRole.App => "app",
+            ThreadRole.PoolWorker => "pool-worker",
+            ThreadRole.PoolGate => "pool-gate",
+            ThreadRole.PoolCompensation => "pool-compensation",
+            ThreadRole.Timer => "timer",
+            ThreadRole.SocketEngine => "socket-engine",
+            ThreadRole.Driver => "driver",
+            ThreadRole.Service => "service",
+            ThreadRole.Idle => "idle",
+            _ => "?",
+        };
+
+        public static string Name(WaitKind kind) => kind switch
+        {
+            WaitKind.IdlePark => "idle park",
+            WaitKind.UserBlock => "blocked",
+            WaitKind.Sleep => "sleep",
+            WaitKind.Io => "I/O",
+            _ => "none",
+        };
+
+        private static string Name(ThreadState state) => state switch
+        {
+            ThreadState.Ready => "ready",
+            ThreadState.Running => "running",
+            ThreadState.Sleeping => "sleeping",
+            ThreadState.Blocked => "blocked",
+            ThreadState.Exited => "exited",
+            _ => "?",
+        };
 
         private static void Frame(ulong address)
         {

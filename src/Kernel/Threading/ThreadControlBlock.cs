@@ -11,6 +11,34 @@ namespace OsNet.Kernel.Threading
         Exited,
     }
 
+    /// <summary>What a thread is for (Scheduling-Plan.md S2). App-world values match <c>OsNet.Runtime.ThreadRoles.Role</c>.</summary>
+    internal enum ThreadRole : byte
+    {
+        Nucleus,
+        App,
+        PoolWorker,
+        PoolGate,
+        PoolCompensation,
+        Timer,
+        SocketEngine,
+        Driver,
+        Service,
+        Idle,
+    }
+
+    /// <summary>Why a thread waits. App-world values match <c>OsNet.Runtime.ThreadRoles.Wait</c>.</summary>
+    internal enum WaitKind : byte
+    {
+        None,
+        /// <summary>A pool worker with nothing to do, parked in the kernel (<see cref="PoolScheduling"/>).</summary>
+        IdlePark,
+        /// <summary>Blocked in a lock, a monitor, an event or a join.</summary>
+        UserBlock,
+        Sleep,
+        /// <summary>Waiting for a device, a socket or console input.</summary>
+        Io,
+    }
+
     /// <summary>
     /// Kernel thread. Lives in unmanaged memory: interrupt handlers and the scheduler touch it, and those paths
     /// must not allocate.
@@ -68,6 +96,13 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0xB0)] public ulong SuspendedRsp;
         /// <summary>The app world's thread statics for this thread (Execution.Statics); freed when an app thread exits.</summary>
         [FieldOffset(0xB8)] public void* AppThreadStatics;
+        [FieldOffset(0xC0)] public ThreadRole Role;
+        /// <summary>The wait the thread is in; <see cref="WaitKind.None"/> while it runs or is ready.</summary>
+        [FieldOffset(0xC1)] public WaitKind WaitKind;
+        /// <summary>What the thread announced its next user-level wait to be (<c>OsNetApps_ExpectWait</c>); consumed by that wait.</summary>
+        [FieldOffset(0xC2)] public WaitKind ExpectedWait;
+        /// <summary>A pool worker in a wait other than an idle park, counted for blocking compensation (<see cref="PoolScheduling"/>).</summary>
+        [FieldOffset(0xC3)] public bool CountedBlocked;
     }
 
     /// <summary>FIFO of threads blocked on something; manipulated only inside an <see cref="InterruptGuard"/>.</summary>
@@ -75,6 +110,13 @@ namespace OsNet.Kernel.Threading
     internal unsafe struct WaitQueue
     {
         public ThreadControlBlock* Head;
+
+        /// <summary>Puts <paramref name="thread"/> first: the next to wake (last in, first out).</summary>
+        public void Push(ThreadControlBlock* thread)
+        {
+            thread->Next = Head;
+            Head = thread;
+        }
 
         public void Enqueue(ThreadControlBlock* thread)
         {

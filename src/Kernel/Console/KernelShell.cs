@@ -197,18 +197,56 @@ namespace OsNet.Kernel.Console
 
         private static int s_threadCount;
 
-        private static void CountThread(ThreadControlBlock* thread) => s_threadCount++;
+        private static void CountThread(ThreadControlBlock* thread)
+        {
+            s_threadCount++;
+            if ((int)thread->Role < RoleCount)
+                s_roleCounts[(int)thread->Role]++;
+            if ((int)thread->WaitKind < WaitKindCount)
+                s_waitCounts[(int)thread->WaitKind]++;
+        }
 
         private static void Threads()
         {
             s_threadCount = 0;
+            for (int i = 0; i < RoleCount; i++)
+                s_roleCounts[i] = 0;
+            for (int i = 0; i < WaitKindCount; i++)
+                s_waitCounts[i] = 0;
             Scheduler.ForEachThread(&CountThread);
             Log.Write("  ");
             Log.WriteDecimal((ulong)s_threadCount);
             Log.Write(" threads, ");
             Log.WriteDecimal(Scheduler.ContextSwitches);
             Log.WriteLine(" context switches");
+            Log.Write("  by role:");
+            for (int i = 0; i < RoleCount; i++)
+            {
+                if (s_roleCounts[i] == 0)
+                    continue;
+                Log.Write(" ");
+                Log.Write(Diagnostics.ThreadDump.Name((ThreadRole)i));
+                Log.Write(" ");
+                Log.WriteDecimal((ulong)s_roleCounts[i]);
+            }
+            Log.WriteChar('\n');
+            Log.Write("  waiting:");
+            for (int i = 1; i < WaitKindCount; i++)
+            {
+                Log.Write(" ");
+                Log.Write(Diagnostics.ThreadDump.Name((WaitKind)i));
+                Log.Write(" ");
+                Log.WriteDecimal((ulong)s_waitCounts[i]);
+            }
+            Log.Write("; pool workers blocked ");
+            Log.WriteDecimal((ulong)PoolScheduling.BlockedWorkers);
+            Log.WriteChar('\n');
         }
+
+        private const int RoleCount = (int)ThreadRole.Idle + 1;
+        private const int WaitKindCount = (int)WaitKind.Io + 1;
+        private static readonly int[] s_roleCounts = new int[RoleCount];
+        private static readonly int[] s_waitCounts = new int[WaitKindCount];
 
         private static void Uptime()
         {

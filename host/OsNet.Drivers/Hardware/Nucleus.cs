@@ -9,6 +9,17 @@ namespace OsNet.Drivers.Hardware
     /// </summary>
     internal static unsafe class Nucleus
     {
+        /// <summary>Values of the kernel's thread roles and wait kinds (as <c>OsNet.Runtime.ThreadRoles</c>).</summary>
+        public const int DriverRole = 7;
+        public const int IoWait = 4;
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_SetThreadRole")]
+        public static extern void SetThreadRole(int role);
+
+        /// <summary>The calling thread's next wait is for I/O (the kernel's wait kinds, Scheduling-Plan.md S2).</summary>
+        [DllImport("osnet", EntryPoint = "OsNetApps_ExpectWait")]
+        public static extern void ExpectWait(int kind);
+
         [DllImport("osnet", EntryPoint = "OsNetCap_PciRange")]
         public static extern int PciRange(int* startBus, int* endBus);
 
