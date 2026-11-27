@@ -499,7 +499,7 @@ Prefer safe .NET everywhere: nucleus, host, framework and apps. Use `unsafe` (po
 - safe code cannot express it: MMIO, DMA and page tables, C ABI entry points, runtime and GC interfaces; or
 - it gives a measured, reasonable performance gain on a path that matters.
 
-Where `unsafe` stays, keep it small and behind a safe API (`Span<T>`, `Memory<T>`, bounds-checked wrappers), and say in one line why safe code is not enough unless it is obvious, as for MMIO. New code follows this; existing `unsafe` code is converted when it is next reworked.
+Where `unsafe` stays, keep it small and behind a safe API (`Span<T>`, `Memory<T>`, bounds-checked wrappers), and say in one line why safe code is not enough unless it is obvious, as for MMIO. All new code follows this. Existing `unsafe` code gets a separate refactoring pass later.
 
 ### 5.6 Porting a driver
 1. Confirm a QEMU device model exists.
