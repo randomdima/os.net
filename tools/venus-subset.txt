@@ -91,3 +91,7 @@ VkPhysicalDeviceVulkan11Properties
 VkPhysicalDeviceVulkan12Properties
 VkPhysicalDeviceVulkan13Properties
 VkPhysicalDeviceDriverProperties
+
+# Structures the front end reads or writes itself, never forwarded
+VkMappedMemoryRange
+VkLayerProperties

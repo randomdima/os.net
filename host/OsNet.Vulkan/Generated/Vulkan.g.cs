@@ -3664,6 +3664,25 @@ namespace OsNet.Vulkan
         public uint flags;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkLayerProperties
+    {
+        public fixed byte layerName[256];
+        public uint specVersion;
+        public uint implementationVersion;
+        public fixed byte description[256];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkMappedMemoryRange
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public ulong memory;
+        public ulong offset;
+        public ulong size;
+    }
+
     [InlineArray(16)]
     public struct VkMemoryHeap_16
     {

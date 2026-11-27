@@ -47,6 +47,10 @@ namespace OsNet.Host
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));
             builder.Services.AddHostedService<NucleusLifetime>();
             builder.Services.AddHostedService<TerminalService>();
+            builder.Services.AddSingleton<ScreenService>();
+            builder.Services.AddSingleton<VulkanService>();
+            builder.Services.AddHostedService(services => services.GetRequiredService<VulkanService>());
+            builder.Services.AddSingleton<IAppResources>(services => services.GetRequiredService<VulkanService>());
             builder.Services.AddHostedService<StorageService>();
             builder.Services.AddHostedService<CodeCacheService>();
             builder.Services.AddHostedService<NetworkService>();

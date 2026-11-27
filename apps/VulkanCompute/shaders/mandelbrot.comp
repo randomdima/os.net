@@ -1,0 +1,66 @@
+#version 450
+// The Mandelbrot set in Q4.28 fixed point, one pixel per invocation, as 0x00RRGGBB (B8G8R8X8 in memory). Integer
+// arithmetic with exact 64-bit products makes every pixel reproducible on the CPU (MandelbrotMath.cs).
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, set = 0, binding = 0) writeonly buffer Image { uint pixels[]; };
+
+layout(push_constant) uniform Push
+{
+    int centerX;
+    int centerY;
+    int step;
+    uint width;
+    uint height;
+    uint maxIterations;
+};
+
+const int Two = 2 << 28;
+const uint Four = 4u << 28;
+
+int mul(int a, int b)
+{
+    int high, low;
+    imulExtended(a, b, high, low);
+    return (high << 4) | int(uint(low) >> 28);
+}
+
+uint tri(uint v)
+{
+    return v < 128u ? v * 2u : (255u - v) * 2u;
+}
+
+uint color(uint n)
+{
+    if (n >= maxIterations)
+        return 0u;
+    uint t = (n * 4u) & 255u;
+    return (tri(t) << 16) | (tri((t + 85u) & 255u) << 8) | tri((t + 170u) & 255u);
+}
+
+void main()
+{
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= width || p.y >= height)
+        return;
+    int cx = centerX + (int(p.x) - int(width / 2u)) * step;
+    int cy = centerY + (int(p.y) - int(height / 2u)) * step;
+    int x = 0;
+    int y = 0;
+    uint n = 0u;
+    while (n < maxIterations)
+    {
+        if (abs(x) > Two || abs(y) > Two)
+            break;
+        int xx = mul(x, x);
+        int yy = mul(y, y);
+        if (uint(xx) + uint(yy) > Four)
+            break;
+        int xy = mul(x, y);
+        y = 2 * xy + cy;
+        x = xx - yy + cx;
+        n++;
+    }
+    pixels[p.y * width + p.x] = color(n);
+}

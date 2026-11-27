@@ -22,5 +22,6 @@
     <ProjectReference Include="../OsNet.Storage/OsNet.Storage.csproj" />
     <ProjectReference Include="../OsNet.Platform/OsNet.Platform.csproj" />
     <ProjectReference Include="../OsNet.Drivers/OsNet.Drivers.csproj" />
+    <ProjectReference Include="../OsNet.Vulkan/OsNet.Vulkan.csproj" />
   </ItemGroup>
 </Project>

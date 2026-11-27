@@ -107,6 +107,9 @@ namespace OsNet.Host
                 Console.WriteLine($"  host-visible: {gpu.HostVisibleBytes >> 20} MiB ({gpu.HostVisibleFree >> 20} MiB free) in BAR {bar.Index}: " +
                                   $"{bar.Size >> 20} MiB at 0x{bar.Address:x}{(bar.Is64Bit ? ", 64-bit" : "")}{(bar.Prefetchable ? ", prefetchable" : "")}");
             Console.WriteLine($"  contexts {gpu.LiveContexts}, blobs {gpu.LiveBlobs}, submissions {gpu.Submissions}");
+            if (OsNet.Vulkan.FrontEnd.VulkanDriver.Current is { Backend: { } backend } vulkan)
+                Console.WriteLine($"  vulkan on {backend.Name}: instances {vulkan.LiveInstances}, objects {vulkan.LiveObjects}, " +
+                                  $"released with their apps {vulkan.ReleasedInstances}, invalid calls {vulkan.InvalidCalls}");
         }
 
         private static void Capsets(VirtioGpu gpu)

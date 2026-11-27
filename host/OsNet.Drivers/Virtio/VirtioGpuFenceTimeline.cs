@@ -99,17 +99,32 @@ namespace OsNet.Drivers.Virtio
         /// <exception cref="VirtioGpuException">The ring failed (an error response, a timeout, the device reset).</exception>
         public void Wait(long fence)
         {
+            if (!Wait(fence, WaitBackstopMilliseconds))
+                throw new TimeoutException("virtio-gpu: fence " + fence + " on ring " + Ring + " did not complete");
+        }
+
+        /// <summary>
+        /// Blocks until <paramref name="fence"/> completes or <paramref name="timeoutMilliseconds"/> pass (-1: no limit);
+        /// false on timeout. Allocates nothing.
+        /// </summary>
+        /// <exception cref="VirtioGpuException">The ring failed (an error response, a timeout, the device reset).</exception>
+        public bool Wait(long fence, int timeoutMilliseconds)
+        {
             lock (_lock)
             {
                 _blocked++;
                 try
                 {
-                    long deadline = Environment.TickCount64 + WaitBackstopMilliseconds;
+                    long deadline = timeoutMilliseconds < 0 ? long.MaxValue : Environment.TickCount64 + timeoutMilliseconds;
                     while (_completed < fence && _failure == null)
                     {
                         long remaining = deadline - Environment.TickCount64;
-                        if (remaining <= 0 || !Monitor.Wait(_lock, (int)remaining))
-                            throw new TimeoutException("virtio-gpu: fence " + fence + " on ring " + Ring + " did not complete");
+                        if (remaining <= 0 || !Monitor.Wait(_lock, (int)Math.Min(remaining, int.MaxValue)))
+                        {
+                            if (_completed >= fence || _failure != null)
+                                break;
+                            return false;
+                        }
                     }
                 }
                 finally
@@ -118,6 +133,7 @@ namespace OsNet.Drivers.Virtio
                 }
                 if (_failure != null)
                     throw _failure;
+                return true;
             }
         }
 

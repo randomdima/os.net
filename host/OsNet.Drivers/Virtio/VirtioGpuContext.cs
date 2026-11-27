@@ -21,6 +21,7 @@ namespace OsNet.Drivers.Virtio
     {
         private readonly VirtioGpuFenceTimeline[] _rings = new VirtioGpuFenceTimeline[VirtioGpu.MaxRings];
         private int _disposed;
+        private int _aborted;
 
         internal VirtioGpuContext(VirtioGpu gpu, uint id, uint capsetId, string name)
         {
@@ -80,6 +81,8 @@ namespace OsNet.Drivers.Virtio
         private void ThrowIfUnusable(int length)
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (Volatile.Read(ref _aborted) != 0)
+                throw new VirtioGpuException(0, "virtio-gpu: context " + Id + " was aborted");
             if (length <= 0 || length % 4 != 0)
                 throw new ArgumentOutOfRangeException(nameof(length), "virtio-gpu: a command buffer is whole 32-bit words");
         }
@@ -99,6 +102,17 @@ namespace OsNet.Drivers.Virtio
                 {
                 }
             }
+        }
+
+        /// <summary>
+        /// Its owner judged it lost (GPU-Plan.md V3, Tech-Debt S36): every ring fails what is in flight and every later
+        /// wait, and nothing more may be submitted. Fences the device never answers keep their command slots.
+        /// </summary>
+        public void Abort(Exception failure)
+        {
+            Volatile.Write(ref _aborted, 1);
+            foreach (VirtioGpuFenceTimeline ring in _rings)
+                ring?.Fail(ring.LastSubmitted, failure);
         }
 
         /// <summary>The device was reset: its rings fail what is still in flight.</summary>

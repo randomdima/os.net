@@ -39,6 +39,15 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            // The GPU's Mandelbrot zoom (GPU-Plan.md V3) in QEMU's window, started at boot and running until `stop mandelbrot`
+            // (or `run mandelbrot` from the plain Venus boot: 30 s); frame times on the terminal.
+            "name": "os.net: Mandelbrot on Venus (BIOS)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run GPU=venus CMDLINE=Apps.Start=mandelbrot+0",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "os.net: Venus tests",
             "type": "node-terminal",
             "request": "launch",

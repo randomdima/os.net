@@ -181,8 +181,9 @@ namespace OsNet.Host.Apps
         }
 
         /// <summary>
-        /// Ends the scope: revokes the app's exports, closes its descriptors (waking threads blocked on them) and disposes
-        /// its container; then its load context may be unloaded. Nothing the host keeps of the app references its objects
+        /// Ends the scope: revokes the app's exports, closes its descriptors (waking threads blocked on them), releases what
+        /// host services keep for it (its Vulkan instances, with whatever GPU work they had in flight) and disposes its
+        /// container; then its load context may be unloaded. Nothing the host keeps of the app references its objects
         /// after this.
         /// </summary>
         /// <returns>How many descriptors were closed.</returns>
@@ -192,6 +193,7 @@ namespace OsNet.Host.Apps
                 return 0;
             _manager.Exports.RevokeOwnedBy(Id);
             int closed = SystemAbi.Descriptors.CloseOwnedBy(Id);
+            _manager.ReleaseResources(this);
             if (Isolated)
             {
                 CrossBroker.Local.Forget(Id);

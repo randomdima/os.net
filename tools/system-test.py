@@ -295,6 +295,14 @@ VENUS_STEPS = [
                      "over 400; 0 B allocated", "gpu: bench: submit and fence, awaited: median", "gpu: bench: venus command and reply: median",
                      "over 300; 0 B allocated", "gpu: bench: blob map and unmap: median", "over 200; 0 B allocated"]),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)"]),
+    # Vulkan through an unmodified binding (GPU-Plan.md V3): the samples against the CPU, the GPU's Mandelbrot zoom on the
+    # screen with its last frame checked, and the Vulkan baselines, which allocate nothing per iteration.
+    ("run vkcompute all", ["vkcompute: add 1048576 floats: matches the CPU", "vkcompute: reduce 1048576 uints", ": matches",
+                           "every pixel matches the CPU", "vkcompute: all samples match the CPU", "vkcompute exited with 0"]),
+    ("run vkcompute bench 1000", ["vkcompute bench: vkQueueSubmit + fence (empty command buffer): median", "0 B allocated over 1000",
+                                  "vkcompute bench: record + submit + fence (one dispatch): median", "vkcompute exited with 0"]),
+    ("run mandelbrot 3 --check", ["on the screen", "0 present errors", "the last frame matches the CPU", "mandelbrot exited with 0"]),
+    ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)", "vulkan on venus: instances 0, objects 0"]),
     # A host stopped with contexts and blobs live: the device reset releases them, and the restarted host's driver starts clean.
     ("recovery", ["recovery shell"], RECOVERY_PROMPT),
     ("init", ["starting OsNet.Host", "Shell ready", "os.net shell."]),
@@ -537,7 +545,8 @@ def main():
                 break
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
-            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: "))
+            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ",
+                                                                                             "vkcompute bench: ", "mandelbrot: frame "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")

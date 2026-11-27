@@ -1,0 +1,30 @@
+#version 450
+// Sums count uints of input into one uint per workgroup of output: each invocation adds a strided share, then the
+// workgroup adds its 256 partial sums in shared memory. Two dispatches (many workgroups, then one) sum any array.
+
+layout(local_size_x = 256) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Input { uint values[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Output { uint sums[]; };
+
+layout(push_constant) uniform Push { uint count; };
+
+shared uint partial[256];
+
+void main()
+{
+    uint stride = gl_NumWorkGroups.x * 256u;
+    uint sum = 0u;
+    for (uint i = gl_GlobalInvocationID.x; i < count; i += stride)
+        sum += values[i];
+    partial[gl_LocalInvocationIndex] = sum;
+    barrier();
+    for (uint width = 128u; width > 0u; width >>= 1)
+    {
+        if (gl_LocalInvocationIndex < width)
+            partial[gl_LocalInvocationIndex] += partial[gl_LocalInvocationIndex + width];
+        barrier();
+    }
+    if (gl_LocalInvocationIndex == 0u)
+        sums[gl_WorkGroupID.x] = partial[0];
+}

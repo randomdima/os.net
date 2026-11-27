@@ -27,6 +27,8 @@
     <ProjectReference Include="../../host/OsNet.Drivers/OsNet.Drivers.csproj" />
     <!-- The Vulkan front end over a fake backend, and the generated Venus encoder against venus-protocol's C encoder. -->
     <ProjectReference Include="../../host/OsNet.Vulkan/OsNet.Vulkan.csproj" />
+    <!-- The loader's library registry (NativeLibraries). -->
+    <ProjectReference Include="../../host/OsNet.Platform/OsNet.Platform.csproj" />
     <!-- A contract assembly with its generated proxies: copying calls are encoded and dispatched without the kernel. -->
     <ProjectReference Include="../../apps/Greeting/Greeting.csproj" />
   </ItemGroup>

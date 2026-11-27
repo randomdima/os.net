@@ -100,10 +100,16 @@ GREETSERVER_DLL := $(BUILD)/bin/GreetServer/$(CONFIG)/net11.0/greetserver.dll
 GREETCLIENT_DLL := $(BUILD)/bin/GreetClient/$(CONFIG)/net11.0/greetclient.dll
 # An untrusted app that misbehaves on purpose, run isolated by the host's tests (OS-Plan.md P9).
 HOSTILE_DLL := $(BUILD)/bin/Hostile/$(CONFIG)/net11.0/hostile.dll
-DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL)
+# Vulkan through an unmodified binding (GPU-Plan.md V3): compute samples checked against the CPU, and the GPU's Mandelbrot
+# zoom on the screen. Their binding, Vortice.Vulkan, is shared (/disk/shared); their shaders are SPIR-V in their IL.
+VKCOMPUTE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/vkcompute.dll
+MANDELBROT_DLL := $(BUILD)/bin/Mandelbrot/$(CONFIG)/net11.0/mandelbrot.dll
+VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
+VULKAN_SAMPLE_SOURCES := $(wildcard apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/*.targets apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
-DISK_SHARED_DLLS := $(GREETING_DLL)
+DISK_SHARED_DLLS := $(GREETING_DLL) $(VORTICE_DLL)
 # The C# compiler: Roslyn from the SDK global.json selects and its host app, on the data disk. Their reflection
 # metadata goes in the image like everyone's: Roslyn formats enums and finds its resources by type name.
 SDK_VERSION := $(shell dotnet --version)
@@ -149,8 +155,10 @@ STORAGE_DLL  := $(BUILD)/bin/OsNet.Storage/$(CONFIG)/net11.0/OsNet.Storage.dll
 NETWORK_DLL  := $(BUILD)/bin/OsNet.Network/$(CONFIG)/net11.0/OsNet.Network.dll
 PLATFORM_DLL := $(BUILD)/bin/OsNet.Platform/$(CONFIG)/net11.0/OsNet.Platform.dll
 DRIVERS_DLL  := $(BUILD)/bin/OsNet.Drivers/$(CONFIG)/net11.0/OsNet.Drivers.dll
+# The Vulkan front end with its Venus backend (GPU-Plan.md V3): not a system assembly, it binds no P/Invoke.
+VULKAN_DLL   := $(BUILD)/bin/OsNet.Vulkan/$(CONFIG)/net11.0/OsNet.Vulkan.dll
 HOST_SOURCES := $(shell find host -name '*.cs' -o -name '*.csproj')
-SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
+SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
 CONSOLE_FONT := third_party/fonts/terminus/ter-v16n.psf
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
@@ -285,6 +293,12 @@ $(GREETCLIENT_DLL): $(wildcard apps/GreetClient/*.cs apps/GreetClient/*.csproj) 
 $(HOSTILE_DLL): $(wildcard apps/Hostile/*.cs apps/Hostile/*.csproj) $(GREETING_DLL)
 	dotnet build apps/Hostile -c $(CONFIG) --nologo -v q
 
+$(VKCOMPUTE_DLL) $(VORTICE_DLL) &: $(VULKAN_SAMPLE_SOURCES)
+	dotnet build apps/VulkanCompute -c $(CONFIG) --nologo -v q
+
+$(MANDELBROT_DLL): $(wildcard apps/Mandelbrot/*.cs apps/Mandelbrot/*.csproj) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/Mandelbrot -c $(CONFIG) --nologo -v q
+
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
@@ -306,7 +320,7 @@ $(OSNET_ABSTRACTIONS_DLL): $(wildcard framework/OsNet.Abstractions/*.cs framewor
 $(OSNET_RUNTIME_DLL): $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
 
-$(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+$(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build host/OsNet.Host -c $(CONFIG) --nologo -v q
 
 $(OSNET_STACKTRACE_DLL): $(wildcard framework/System.Private.StackTraceMetadata/*.cs framework/System.Private.StackTraceMetadata/*.csproj)

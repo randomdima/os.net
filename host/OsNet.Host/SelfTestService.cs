@@ -53,6 +53,13 @@ namespace OsNet.Host
                     await Check("host.virtio_gpu_fence_order", GpuFenceOrder);
                     await Check("host.virtio_gpu_3d_errors_reported", Gpu3DErrorsReported);
                 }
+                if (OsNet.Vulkan.FrontEnd.VulkanDriver.Current?.Backend != null)
+                {
+                    await Check("host.vulkan_compute_samples", VulkanComputeSamples);
+                    await Check("host.vulkan_app_stop_releases", VulkanAppStopReleases);
+                    await Check("host.vulkan_malformed_stream_is_device_loss", VulkanMalformedStreamIsDeviceLoss);
+                    await Check("host.vulkan_ended_context_is_device_loss", VulkanEndedContextIsDeviceLoss);
+                }
             }
             Nucleus.TestsDone();
         }, stoppingToken);

@@ -3061,6 +3061,50 @@ namespace OsNet.Vulkan.Venus
             vn_encode_VkFenceCreateInfo_self(enc, val);
         }
 
+        // VkLayerProperties
+        public static void vn_encode_VkLayerProperties_partial(VnEncoder* enc, VkLayerProperties* val)
+        {
+            /* skip val->layerName */
+            /* skip val->specVersion */
+            /* skip val->implementationVersion */
+            /* skip val->description */
+        }
+
+        public static void vn_decode_VkLayerProperties(VnDecoder* dec, VkLayerProperties* val)
+        {
+            {
+                nuint array_size = (nuint)vn_decode_array_size(dec, VK_MAX_EXTENSION_NAME_SIZE);
+                vn_decode_char_array(dec, val->layerName, array_size);
+            }
+            vn_decode_uint32_t(dec, &val->specVersion);
+            vn_decode_uint32_t(dec, &val->implementationVersion);
+            {
+                nuint array_size = (nuint)vn_decode_array_size(dec, VK_MAX_DESCRIPTION_SIZE);
+                vn_decode_char_array(dec, val->description, array_size);
+            }
+        }
+
+        // VkMappedMemoryRange
+        public static void vn_encode_VkMappedMemoryRange_pnext(VnEncoder* enc, void* val)
+        {
+            vn_encode_simple_pointer(enc, null);
+        }
+
+        public static void vn_encode_VkMappedMemoryRange_self(VnEncoder* enc, VkMappedMemoryRange* val)
+        {
+            vn_encode_VkDeviceMemory(enc, &val->memory);
+            vn_encode_VkDeviceSize(enc, &val->offset);
+            vn_encode_VkDeviceSize(enc, &val->size);
+        }
+
+        public static void vn_encode_VkMappedMemoryRange(VnEncoder* enc, VkMappedMemoryRange* val)
+        {
+            VkStructureType stype = VkStructureType.VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+            vn_encode_VkStructureType(enc, &stype);
+            vn_encode_VkMappedMemoryRange_pnext(enc, val->pNext);
+            vn_encode_VkMappedMemoryRange_self(enc, val);
+        }
+
         // vkSetReplyCommandStreamMESA
         public static void vn_encode_vkSetReplyCommandStreamMESA(VnEncoder* enc, uint cmd_flags, VkCommandStreamDescriptionMESA* pStream)
         {

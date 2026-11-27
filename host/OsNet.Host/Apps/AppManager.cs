@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OsNet.Apps;
+using OsNet.Devices;
 using OsNet.Runtime;
 
 namespace OsNet.Host.Apps
@@ -36,10 +37,14 @@ namespace OsNet.Host.Apps
         private readonly ILoggerFactory _loggers;
         private readonly IConfiguration _configuration;
         private readonly ILogger _logger;
+        private readonly IAppResources[] _resources;
+        private readonly ScreenService _screen;
 
-        public AppManager(ServiceExports exports, ILoggerFactory loggers, IConfiguration configuration)
+        public AppManager(ServiceExports exports, ILoggerFactory loggers, IConfiguration configuration, IEnumerable<IAppResources> resources, ScreenService screen)
         {
+            _screen = screen;
             Exports = exports;
+            _resources = resources.ToArray();
             _loggers = loggers;
             _configuration = configuration;
             _logger = loggers.CreateLogger<AppManager>();
@@ -146,6 +151,27 @@ namespace OsNet.Host.Apps
                 return _running.FirstOrDefault(candidate => candidate.Id == id);
         }
 
+        /// <summary>Releases what host services keep for the app beyond its descriptors (its Vulkan instances); returns how many.</summary>
+        public int ReleaseResources(RunningApp app)
+        {
+            int released = 0;
+            foreach (IAppResources resources in _resources)
+            {
+                try
+                {
+                    int count = resources.ReleaseOwnedBy(app.Id);
+                    if (count != 0)
+                        _logger.LogInformation("App {Name} ({Id}): released its {Count} {Kind}", app.Name, app.Id, count, resources.Kind);
+                    released += count;
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e, "App {Name} ({Id}): releasing its {Kind} failed", app.Name, app.Id, resources.Kind);
+                }
+            }
+            return released;
+        }
+
         /// <summary>What every app's container starts with: the host's app-facing services, as facades bound to the app.</summary>
         public IServiceCollection HostFacades(RunningApp app)
         {
@@ -156,6 +182,7 @@ namespace OsNet.Host.Apps
             services.AddSingleton(_configuration);
             services.AddSingleton(_loggers);
             services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
+            services.AddSingleton<IScreen>(_ => new AppScreen(_screen));
             return services;
         }
 
@@ -292,7 +319,31 @@ namespace OsNet.Host.Apps
                 _ = Task.Run(() => app.StopAsync());
         }
 
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        /// <summary>
+        /// Starts the apps <c>Apps:Start</c> lists (on the kernel command line <c>Apps.Start=mandelbrot+0,greetserver</c>:
+        /// command lines separated by commas, a plus for a space, since the command line splits at spaces).
+        /// </summary>
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            if (_configuration["Apps:Start"] is not { } list)
+                return Task.CompletedTask;
+            foreach (string commandLine in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                try
+                {
+                    IRunningApp app = Start(commandLine.Replace('+', ' '));
+                    if (app == null)
+                        _logger.LogWarning("Apps:Start: no app {CommandLine}", commandLine);
+                    else
+                        _logger.LogInformation("Apps:Start: started {Name} as {Id}", app.Name, app.Id);
+                }
+                catch (Exception e) when (e is InvalidOperationException or IOException)
+                {
+                    _logger.LogWarning("Apps:Start: {CommandLine}: {Message}", commandLine, e.Message);
+                }
+            }
+            return Task.CompletedTask;
+        }
 
         /// <summary>The host stops: so do its apps.</summary>
         public Task StopAsync(CancellationToken cancellationToken)

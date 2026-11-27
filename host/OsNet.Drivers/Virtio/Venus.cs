@@ -25,6 +25,17 @@ namespace OsNet.Drivers.Virtio
             return true;
         }
 
+        /// <summary>The renderer's extension mask (bit n: extension number n), 32 words after the five version words; empty if absent.</summary>
+        public static uint[] ExtensionMask(ReadOnlySpan<byte> data)
+        {
+            if (data.Length < (5 + ExtensionMaskWords) * 4)
+                return [];
+            var mask = new uint[ExtensionMaskWords];
+            for (int i = 0; i < ExtensionMaskWords; i++)
+                mask[i] = Word(data, 5 + i);
+            return mask;
+        }
+
         private static uint Word(ReadOnlySpan<byte> data, int index)
             => (index + 1) * 4 <= data.Length ? BinaryPrimitives.ReadUInt32LittleEndian(data[(index * 4)..]) : 0;
 
