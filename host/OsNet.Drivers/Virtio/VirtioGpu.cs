@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using OsNet.Drivers.Hardware;
 
 namespace OsNet.Drivers.Virtio
@@ -48,6 +49,7 @@ namespace OsNet.Drivers.Virtio
         private const uint CommandTransferToHost2D = 0x0105;
         private const uint CommandAttachBacking = 0x0106;
         private const uint CommandGetEdid = 0x010A;
+        private const uint CommandSetScanoutBlob = 0x010D;
         private const uint CommandUpdateCursor = 0x0300;
         private const uint CommandMoveCursor = 0x0301;
         private const uint ResponseOk = 0x1100;
@@ -86,6 +88,8 @@ namespace OsNet.Drivers.Virtio
         private readonly Thread _events;
         private readonly DisplayMode[] _modes = new DisplayMode[MaxScanouts];
         private VirtioGpuScanout _scanout;
+        /// <summary>Display commands sent without waiting (blob scanouts and their flushes), in the order the device answers them.</summary>
+        private VirtioGpuFenceTimeline _display = new VirtioGpuFenceTimeline(-1);
         private volatile bool _disposed;
         private int _nextResourceId;
         private long _nextFence;
@@ -358,6 +362,35 @@ namespace OsNet.Drivers.Virtio
         }
 
         /// <summary>
+        /// SET_SCANOUT_BLOB then RESOURCE_FLUSH, without waiting: <paramref name="resourceId"/> (a blob the host can scan
+        /// out: with virgl, one exported as a dma-buf) is shown on <paramref name="scanout"/> in place, its pixels at
+        /// offset 0 with <paramref name="stride"/> bytes per row. Completes once the device answered both; faults with
+        /// the device's error. Allocates nothing once warm.
+        /// </summary>
+        /// <remarks>QEMU 11 ignores the offset (it imports the dma-buf from its start) and imports with an implicit
+        /// modifier, so the blob must hold a linear image at offset 0.</remarks>
+        public ValueTask SetScanoutBlobAsync(int scanout, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
+        {
+            VirtioGpuFenceTimeline display = _display;
+            if (display.Failure != null)                // one refused show does not refuse the next
+                Interlocked.CompareExchange(ref _display, new VirtioGpuFenceTimeline(-1), display);
+            display = _display;
+            Slot set = Begin(CommandSetScanoutBlob, HeaderBytes + 72);
+            uint* request = (uint*)(set.Request + HeaderBytes);
+            WriteRectangle(request, 0, 0, width, height);
+            request[4] = (uint)scanout;
+            request[5] = resourceId;
+            request[6] = (uint)width;
+            request[7] = (uint)height;
+            request[8] = (uint)format;
+            request[10] = (uint)stride;                 // strides[0]; offsets[0] stays 0
+            Send(set, display, 0, 0);
+            Slot flush = Begin(CommandResourceFlush, HeaderBytes + 24);
+            WriteFlush(flush, resourceId, 0, 0, width, height);
+            return display.WaitAsync(Send(flush, display, 0, 0));
+        }
+
+        /// <summary>
         /// TRANSFER_TO_HOST_2D then RESOURCE_FLUSH of one rectangle, both in flight at once: the host copies the
         /// rectangle from the backing and shows it on the scanouts the resource is set on. Allocates nothing.
         /// </summary>
@@ -624,6 +657,7 @@ namespace OsNet.Drivers.Virtio
             CommandTransferToHost2D => "TRANSFER_TO_HOST_2D",
             CommandAttachBacking => "RESOURCE_ATTACH_BACKING",
             CommandGetEdid => "GET_EDID",
+            CommandSetScanoutBlob => "SET_SCANOUT_BLOB",
             CommandGetCapsetInfo => "GET_CAPSET_INFO",
             CommandGetCapset => "GET_CAPSET",
             CommandResourceCreateBlob => "RESOURCE_CREATE_BLOB",

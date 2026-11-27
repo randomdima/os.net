@@ -76,6 +76,18 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkGetPhysicalDeviceQueueFamilyProperties2), (nint)(delegate*<nint, uint*, VkQueueFamilyProperties2*, void>)&VulkanAbi.vkGetPhysicalDeviceQueueFamilyProperties2, Level.Instance);
             Add(nameof(VulkanAbi.vkGetPhysicalDeviceFormatProperties), (nint)(delegate*<nint, VkFormat, VkFormatProperties*, void>)&VulkanAbi.vkGetPhysicalDeviceFormatProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkGetPhysicalDeviceImageFormatProperties), (nint)(delegate*<nint, VkFormat, VkImageType, VkImageTiling, uint, uint, VkImageFormatProperties*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceImageFormatProperties, Level.Instance);
+            Add(nameof(VulkanAbi.vkDestroySurfaceKHR), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySurfaceKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceSurfaceSupportKHR), (nint)(delegate*<nint, uint, ulong, uint*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceSurfaceSupportKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR), (nint)(delegate*<nint, ulong, VkSurfaceCapabilitiesKHR*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceSurfaceFormatsKHR), (nint)(delegate*<nint, ulong, uint*, VkSurfaceFormatKHR*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceSurfaceFormatsKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceSurfacePresentModesKHR), (nint)(delegate*<nint, ulong, uint*, VkPresentModeKHR*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceSurfacePresentModesKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceDisplayPropertiesKHR), (nint)(delegate*<nint, uint*, VkDisplayPropertiesKHR*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceDisplayPropertiesKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceDisplayPlanePropertiesKHR), (nint)(delegate*<nint, uint*, VkDisplayPlanePropertiesKHR*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceDisplayPlanePropertiesKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetDisplayPlaneSupportedDisplaysKHR), (nint)(delegate*<nint, uint, uint*, ulong*, VkResult>)&VulkanAbi.vkGetDisplayPlaneSupportedDisplaysKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetDisplayModePropertiesKHR), (nint)(delegate*<nint, ulong, uint*, VkDisplayModePropertiesKHR*, VkResult>)&VulkanAbi.vkGetDisplayModePropertiesKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkCreateDisplayModeKHR), (nint)(delegate*<nint, ulong, VkDisplayModeCreateInfoKHR*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateDisplayModeKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetDisplayPlaneCapabilitiesKHR), (nint)(delegate*<nint, ulong, uint, VkDisplayPlaneCapabilitiesKHR*, VkResult>)&VulkanAbi.vkGetDisplayPlaneCapabilitiesKHR, Level.Instance);
+            Add(nameof(VulkanAbi.vkCreateDisplayPlaneSurfaceKHR), (nint)(delegate*<nint, VkDisplaySurfaceCreateInfoKHR*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateDisplayPlaneSurfaceKHR, Level.Instance);
             Add(nameof(VulkanAbi.vkEnumerateDeviceExtensionProperties), (nint)(delegate*<nint, byte*, uint*, VkExtensionProperties*, VkResult>)&VulkanAbi.vkEnumerateDeviceExtensionProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkEnumerateDeviceLayerProperties), (nint)(delegate*<nint, uint*, VkLayerProperties*, VkResult>)&VulkanAbi.vkEnumerateDeviceLayerProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkCreateDevice), (nint)(delegate*<nint, VkDeviceCreateInfo*, VkAllocationCallbacks*, nint*, VkResult>)&VulkanAbi.vkCreateDevice, Level.Instance);
@@ -133,6 +145,11 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkCmdFillBuffer), (nint)(delegate*<nint, ulong, ulong, ulong, uint, void>)&VulkanAbi.vkCmdFillBuffer, Level.Device);
             Add(nameof(VulkanAbi.vkCmdUpdateBuffer), (nint)(delegate*<nint, ulong, ulong, ulong, void*, void>)&VulkanAbi.vkCmdUpdateBuffer, Level.Device);
 
+            Add(nameof(VulkanAbi.vkCreateSwapchainKHR), (nint)(delegate*<nint, VkSwapchainCreateInfoKHR*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateSwapchainKHR, Level.Device);
+            Add(nameof(VulkanAbi.vkDestroySwapchainKHR), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySwapchainKHR, Level.Device);
+            Add(nameof(VulkanAbi.vkGetSwapchainImagesKHR), (nint)(delegate*<nint, ulong, uint*, ulong*, VkResult>)&VulkanAbi.vkGetSwapchainImagesKHR, Level.Device);
+            Add(nameof(VulkanAbi.vkAcquireNextImageKHR), (nint)(delegate*<nint, ulong, ulong, ulong, ulong, uint*, VkResult>)&VulkanAbi.vkAcquireNextImageKHR, Level.Device);
+            Add(nameof(VulkanAbi.vkQueuePresentKHR), (nint)(delegate*<nint, VkPresentInfoKHR*, VkResult>)&VulkanAbi.vkQueuePresentKHR, Level.Device);
             Add(nameof(VulkanAbi.vkCreateSemaphore), (nint)(delegate*<nint, VkSemaphoreCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateSemaphore, Level.Device);
             Add(nameof(VulkanAbi.vkDestroySemaphore), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySemaphore, Level.Device);
             Add(nameof(VulkanAbi.vkCreateImage), (nint)(delegate*<nint, VkImageCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateImage, Level.Device);

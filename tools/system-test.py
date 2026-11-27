@@ -217,6 +217,111 @@ def check_pattern(machine):
     return failures
 
 
+def vnc_framebuffer(machine):
+    """
+    The screen as QEMU's VNC server has it: (width, height, RGB bytes). With egl-headless, QEMU reads a GL scanout (a
+    texture, or a dma-buf it imported: a blob scanned out in place) back into the console's surface on every flush, so
+    this sees what a display would, where screendump cannot ("no surface").
+    """
+    with socket.socket(socket.AF_UNIX) as vnc:
+        vnc.settimeout(10)
+        vnc.connect(machine.vnc_path)
+
+        def receive(count):
+            data = bytearray()
+            while len(data) < count:
+                chunk = vnc.recv(min(count - len(data), 1 << 20))
+                if not chunk:
+                    raise OSError("the VNC server closed the connection")
+                data += chunk
+            return bytes(data)
+
+        receive(12)
+        vnc.sendall(b"RFB 003.008\n")
+        types = receive(receive(1)[0])
+        if 1 not in types:
+            raise OSError(f"no 'None' security type in {list(types)}")
+        vnc.sendall(b"\x01")
+        if struct.unpack(">I", receive(4))[0] != 0:
+            raise OSError("security handshake failed")
+        vnc.sendall(b"\x01")                                    # ClientInit: shared
+        width, height = struct.unpack(">HH", receive(4))
+        receive(16)
+        receive(struct.unpack(">I", receive(4))[0])             # name
+        # 32-bit little-endian pixels, red in bits 16-23, green 8-15, blue 0-7; raw encoding only.
+        vnc.sendall(struct.pack(">BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+        vnc.sendall(struct.pack(">BxHi", 2, 1, 0))
+        vnc.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, width, height))
+        pixels = bytearray(width * height * 3)
+        covered = 0
+        while covered < width * height:
+            kind = receive(1)[0]
+            if kind != 0:
+                raise OSError(f"VNC: unexpected message {kind}")
+            receive(1)
+            for _ in range(struct.unpack(">H", receive(2))[0]):
+                x, y, w, h, encoding = struct.unpack(">HHHHi", receive(12))
+                if encoding != 0:
+                    raise OSError(f"VNC: unexpected encoding {encoding}")
+                data = receive(w * h * 4)
+                for row in range(h):
+                    for column in range(w):
+                        b, g, r = data[(row * w + column) * 4:(row * w + column) * 4 + 3]
+                        at = ((y + row) * width + x + column) * 3
+                        pixels[at:at + 3] = bytes((r, g, b))
+                covered += w * h
+        return width, height, bytes(pixels)
+
+
+def check_console_vnc(width, height):
+    """As check_console, through VNC: the console is shown again on a GL scanout."""
+    def check(machine):
+        try:
+            w, h, pixels = vnc_framebuffer(machine)
+        except OSError as e:
+            return [f"VNC: {e}"]
+        stride = 3 * 7
+        sampled = len(pixels) // stride
+        foreground = sum(1 for i in range(0, len(pixels), stride) if tuple(pixels[i:i + 3]) == CONSOLE_FOREGROUND)
+        background = sum(1 for i in range(0, len(pixels), stride) if tuple(pixels[i:i + 3]) == CONSOLE_BACKGROUND)
+        print(f"system-test: screen {w}x{h} through VNC: {background * 100 // sampled}% background, {foreground * 1000 // sampled / 10}% text")
+        failures = []
+        if (w, h) != (width, height):
+            failures.append(f"screen is {w}x{h}, expected {width}x{height}")
+        if background < sampled // 2 or foreground == 0:
+            failures.append("the screen does not look like the console")
+        return failures
+    return check
+
+
+# apps/Triangle's background, and the colour at the screen's centre: the triangle turns about it, so its corners'
+# weights there, and the colour, stay (red 3/7, green and blue 2/7 each).
+TRIANGLE_BACKGROUND = (0x0D, 0x0D, 0x1A)
+TRIANGLE_CENTRE = (109, 73, 73)
+
+
+def check_triangle_on_screen(machine):
+    """The turning triangle as the display shows it (a swapchain image scanned out in place): background in the corners, its mix in the centre."""
+    time.sleep(1)                                               # past the first frames
+    try:
+        w, h, pixels = vnc_framebuffer(machine)
+    except OSError as e:
+        return [f"VNC: {e}"]
+
+    def at(x, y):
+        return tuple(pixels[3 * (y * w + x):3 * (y * w + x) + 3])
+
+    failures = []
+    for corner in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]:
+        if any(abs(a - b) > 2 for a, b in zip(at(*corner), TRIANGLE_BACKGROUND)):
+            failures.append(f"corner {corner} is {at(*corner)}, not the background {TRIANGLE_BACKGROUND}")
+    centre = at(w // 2, h // 2)
+    if any(abs(a - b) > 12 for a, b in zip(centre, TRIANGLE_CENTRE)):
+        failures.append(f"the centre is {centre}, not the triangle's mix {TRIANGLE_CENTRE}")
+    print(f"system-test: the screen through VNC, {w}x{h}: centre {centre}, corner {at(0, 0)}: {'the triangle' if not failures else 'wrong'}")
+    return failures
+
+
 def vnc_resize(width, height):
     """
     Asks for a new screen size through QEMU's VNC server (RFB 3.8, no authentication): a client that supports the
@@ -305,8 +410,25 @@ VENUS_STEPS = [
                                   "vkcompute bench: record + submit + fence (one dispatch): median", "vkcompute exited with 0"]),
     ("run mandelbrot 3 --check", ["on the screen", "0 present errors", "the last frame matches the CPU", "mandelbrot exited with 0"]),
     ("run text3d 3 --check", ["on the screen", "0 present errors", " 0 B allocated over the ", "the first frame shows the word where it belongs", "text3d exited with 0"]),
-    # Graphics (GPU-Plan.md V4): a graphics pipeline with dynamic rendering, its first frame read back and checked.
-    ("run triangle 2 --check", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
+    # Graphics and presentation (GPU-Plan.md V4): a graphics pipeline with dynamic rendering, presented through a
+    # VK_KHR_display swapchain whose images the scanout shows in place; its first frame read back and checked, nothing
+    # allocated per frame; then the same off screen.
+    ("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
+                                "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "triangle exited with 0"], PROMPT,
+     (b"on the screen, 3 images", check_triangle_on_screen)),
+    ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console_vnc(1280, 800))),
+    ("run triangle 1 --check --offscreen", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
+    # The V3 way, for comparison: the swapchain copies each frame into the screen's 2D resource and presents it.
+    ("gpu present copy", ["copy their images"]),
+    ("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", "vulkan: swapchain 1280x800 (copy)", " 0 errors",
+                                "triangle exited with 0"]),
+    ("gpu present blob", ["scan their images out in place"]),
+    # A resized window while the triangle runs: the swapchain becomes suboptimal and the app makes one of the new size.
+    ("start triangle 0", ["started triangle"]),
+    ("gpu wait-mode 20", ["gpu: mode 1152x720 after"], PROMPT, (b"gpu: waiting for a mode change", vnc_resize(1152, 720))),
+    ("stop triangle", ["stopped with 0", "vulkan: swapchain 1152x720 (blob scanout)"]),
+    ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console_vnc(1152, 720))),
+    ("gpu wait-mode 20", ["gpu: mode 1280x800 after"], PROMPT, (b"gpu: waiting for a mode change", vnc_resize(1280, 800))),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)", "vulkan on venus: instances 0, objects 0"]),
     # A host stopped with contexts and blobs live: the device reset releases them, and the restarted host's driver starts clean.
     ("recovery", ["recovery shell"], RECOVERY_PROMPT),
@@ -448,7 +570,7 @@ def main():
     if "gpu" in options:
         command += ["-vga", "none", "-device", "virtio-vga,disable-legacy=on", "-vnc", f"unix:{vnc_path}"]
     if hostmem:
-        command += ["-object", "memory-backend-memfd,id=ram,size=512M", "-vga", "none",
+        command += ["-object", "memory-backend-memfd,id=ram,size=512M", "-vga", "none", "-d", "guest_errors", "-vnc", f"unix:{vnc_path}",
                     "-device", f"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={hostmem}"]
 
     started = time.monotonic()
@@ -551,7 +673,8 @@ def main():
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ",
-                                                                                             "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame ", "triangle: frame "))
+                                                                                             "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame ", "triangle: frame ",
+                                                                                             "vulkan: swapchain "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")

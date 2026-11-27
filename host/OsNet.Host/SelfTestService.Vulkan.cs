@@ -55,6 +55,33 @@ namespace OsNet.Host
         }
 
         /// <summary>
+        /// apps/Triangle presents through a swapchain and ignores the stop request: stopping it releases its instance under
+        /// the live swapchain. The presenter stops, the console is shown again before the swapchain's images go with the
+        /// context, every object and blob is released, the app gets VK_ERROR_DEVICE_LOST and unloads.
+        /// </summary>
+        private async Task<bool> VulkanSwapchainAppStop()
+        {
+            VirtioGpu gpu = Gpu;
+            int contexts = gpu.LiveContexts, blobs = gpu.LiveBlobs, objects = Vulkan.LiveObjects;
+            ulong free = gpu.HostVisibleFree;
+            IRunningApp app = AppManager.Start("triangle 0 --hold");
+            for (int i = 0; i < 300 && (Vulkan.CountOwnedBy(app.Id) == 0 || gpu.Scanout?.IsLent != true || gpu.LiveBlobs < blobs + 3); i++)
+                await Task.Delay(100);
+            await Task.Delay(1000);                                 // presenting for a while
+            bool lent = gpu.Scanout?.IsLent == true;
+            int heldBlobs = gpu.LiveBlobs;
+            var watch = Stopwatch.StartNew();
+            int exitCode = await app.StopAsync();
+            bool unloaded = await Unloaded(app);
+            logger.LogInformation("triangle --hold: screen lent {Lent}, {Blobs} blobs; stopped with {ExitCode} in {Ms} ms; after: screen lent {LentAfter}, contexts {Contexts} " +
+                "(before {BeforeContexts}), blobs {AfterBlobs} (before {BeforeBlobs}), objects {Objects} (before {BeforeObjects}), host-visible free {Free} (before {BeforeFree}); " +
+                "unloaded {Unloaded}", lent, heldBlobs, exitCode, watch.ElapsedMilliseconds, gpu.Scanout?.IsLent, gpu.LiveContexts, contexts, gpu.LiveBlobs, blobs,
+                Vulkan.LiveObjects, objects, gpu.HostVisibleFree, free, unloaded);
+            return lent && heldBlobs > blobs && gpu.Scanout?.IsLent == false && gpu.LiveContexts == contexts && gpu.LiveBlobs == blobs
+                   && Vulkan.LiveObjects == objects && gpu.HostVisibleFree == free && unloaded;
+        }
+
+        /// <summary>
         /// A context the renderer stopped running (a malformed command, Tech-Debt S36) is device loss for the app: the next
         /// call that needs the renderer fails with VK_ERROR_DEVICE_LOST at once, and so do submissions and fence waits after it.
         /// </summary>

@@ -26,6 +26,9 @@ namespace OsNet.Vulkan.FrontEnd
         public int Owner { get; } = owner;
         public string ApplicationName { get; } = applicationName;
         public uint ApiVersion { get; } = apiVersion;
+
+        /// <summary>VK_KHR_surface and VK_KHR_display were enabled: the screen can be presented to.</summary>
+        public bool Presentation { get; set; }
         public IGpuSession Session { get; set; }
         public PhysicalDevice[] PhysicalDevices { get; set; } = [];
 
@@ -54,6 +57,12 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>The Vulkan version the front end implements on it: the device's, at most 1.3 (GPU-Plan.md §4.6).</summary>
         public uint ApiVersion { get; set; }
+
+        /// <summary>Its display, made when first asked for while there is a screen to lend.</summary>
+        public Display Display { get; set; }
+
+        /// <summary>The surface formats its swapchains offer, asked of the backend once.</summary>
+        public VkSurfaceFormatKHR[] SurfaceFormats { get; set; }
     }
 
     internal sealed class Device(Instance instance, PhysicalDevice physicalDevice) : VkObject(instance)
@@ -62,6 +71,9 @@ namespace OsNet.Vulkan.FrontEnd
         public PhysicalDevice PhysicalDevice { get; } = physicalDevice;
         public IGpuDevice Backend { get; set; }
         public List<Queue> Queues { get; } = new List<Queue>();
+
+        /// <summary>VK_KHR_swapchain was enabled.</summary>
+        public bool Swapchains { get; set; }
     }
 
     internal sealed class Queue(Device device, uint family, uint index) : VkObject(device.Instance)
@@ -87,6 +99,9 @@ namespace OsNet.Vulkan.FrontEnd
     {
         public Device Device { get; } = device;
         public IGpuObject Backend { get; set; }
+
+        /// <summary>The swapchain that made it (its images, their memory and fences): the app may not destroy or bind it.</summary>
+        public Swapchain Owner { get; init; }
     }
 
     internal sealed class DeviceMemory(Device device, ulong size, uint typeIndex, bool hostVisible) : DeviceChild(device)

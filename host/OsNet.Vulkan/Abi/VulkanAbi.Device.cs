@@ -43,7 +43,7 @@ namespace OsNet.Vulkan.Abi
                     return VkResult.VK_ERROR_DEVICE_LOST;
                 if (pCreateInfo == null || pDevice == null || pCreateInfo->sType != VkStructureType.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
-                if (pCreateInfo->enabledExtensionCount != 0)
+                if (!Offered(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, DeviceExtensions))
                     return VkResult.VK_ERROR_EXTENSION_NOT_PRESENT;
                 VkQueueFamilyProperties[] families = physical.QueueFamilies;
                 uint seen = 0;
@@ -57,13 +57,15 @@ namespace OsNet.Vulkan.Abi
                     seen |= 1u << (int)queue->queueFamilyIndex;
                 }
                 VulkanDriver driver = Driver;
-                var device = new Device(physical.Instance, physical);
+                var device = new Device(physical.Instance, physical) { Swapchains = pCreateInfo->enabledExtensionCount != 0 };
                 driver.Add(device);
                 try
                 {
                     VkDeviceCreateInfo info = *pCreateInfo;
                     info.enabledLayerCount = 0;         // deprecated device layers
                     info.ppEnabledLayerNames = null;
+                    info.enabledExtensionCount = 0;     // VK_KHR_swapchain is the front end's
+                    info.ppEnabledExtensionNames = null;
                     device.Backend = physical.Adapter.CreateDevice(&info, device.Handle);
                     for (uint i = 0; i < info.queueCreateInfoCount; i++)
                     {
@@ -111,6 +113,11 @@ namespace OsNet.Vulkan.Abi
             {
                 children = new VkObject[instance.Objects.Count];
                 instance.Objects.CopyTo(children);
+            }
+            foreach (VkObject child in children)
+            {
+                if (child is Swapchain swapchain && swapchain.Device == target)
+                    DestroySwapchain(target, swapchain);
             }
             foreach (VkObject child in children)
             {
@@ -384,6 +391,11 @@ namespace OsNet.Vulkan.Abi
                 Driver?.UnknownDestroyed();
                 return;
             }
+            if (allocation.Owner != null)
+            {
+                Driver.Invalid("vkFreeMemory of a swapchain's memory");
+                return;
+            }
             try
             {
                 Destroy(target, allocation);
@@ -499,6 +511,11 @@ namespace OsNet.Vulkan.Abi
             if (child == null)
             {
                 Driver?.UnknownDestroyed();
+                return;
+            }
+            if (child.Owner != null)
+            {
+                Driver.Invalid(function + " of an object its swapchain owns");
                 return;
             }
             if (target.Instance.IsLost)

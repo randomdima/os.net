@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using OsNet.Apps;
+using OsNet.Devices;
+using OsNet.Vulkan.Abi;
 using OsNet.Vulkan.Backend;
 
 namespace OsNet.Vulkan.FrontEnd
@@ -30,6 +32,12 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>null when the machine has no GPU a backend drives: vkCreateInstance fails with VK_ERROR_INCOMPATIBLE_DRIVER.</summary>
         public IGpuBackend Backend { get; }
+
+        /// <summary>The screen VK_KHR_display shows as a display, and swapchains lease as their presentation port; null without one.</summary>
+        public IScreen Screen { get; set; }
+
+        /// <summary>Swapchain images are shown in place when the port can (blob scanout); false copies them, to compare.</summary>
+        public bool BlobScanout { get; set; } = true;
 
         internal HandleTable Handles { get; } = new HandleTable();
 
@@ -125,15 +133,35 @@ namespace OsNet.Vulkan.FrontEnd
                 instance.Objects.CopyTo(children);
                 instance.Objects.Clear();
             }
+            // The screens go back to the console before the session takes the swapchains' images with it.
+            foreach (VkObject child in children)
+            {
+                if (child is Swapchain swapchain)
+                    swapchain.Stop();
+            }
+            foreach (VkObject child in children)
+            {
+                if (child is Surface surface)
+                    VulkanAbi.ReleasePort(surface);
+            }
             foreach (VkObject child in children)
                 Handles.Remove(child);
             Handles.Remove(instance);
             IGpuSession session = instance.Session;
-            if (session == null)
-                return;
-            if (abort)
-                session.Abort(reason);
-            session.Dispose();
+            if (session != null)
+            {
+                if (abort)
+                    session.Abort(reason);
+                session.Dispose();
+            }
+            foreach (VkObject child in children)
+            {
+                if (child is Swapchain swapchain)
+                {
+                    swapchain.Close(TimeSpan.FromSeconds(2));
+                    Console.WriteLine("vulkan: swapchain " + swapchain.Report());
+                }
+            }
         }
 
         public int CountOwnedBy(int app)

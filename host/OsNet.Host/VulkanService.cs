@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OsNet.Apps;
@@ -15,9 +16,11 @@ using OsNet.Vulkan.Venus;
 namespace OsNet.Host
 {
     /// <summary>
-    /// Puts the Vulkan front end in place (GPU-Plan.md V3): the Venus backend when the GPU offers Venus, the loader
-    /// library apps load by name, and release of an app's Vulkan objects when its scope ends. Without a GPU the library
-    /// still loads, and vkCreateInstance answers VK_ERROR_INCOMPATIBLE_DRIVER, as a loader without drivers does.
+    /// Puts the Vulkan front end in place (GPU-Plan.md V3, V4): the Venus backend when the GPU offers Venus, the screen its
+    /// swapchains present to, the loader library apps load by name, and release of an app's Vulkan objects when its scope
+    /// ends. Without a GPU the library still loads, and vkCreateInstance answers VK_ERROR_INCOMPATIBLE_DRIVER, as a loader
+    /// without drivers does. <c>Vulkan:BlobScanout=false</c> makes swapchains copy their frames instead of scanning them
+    /// out in place, to compare the two.
     /// </summary>
     internal sealed class VulkanService(IServiceProvider services, ILogger<VulkanService> logger) : IHostedService, IAppResources
     {
@@ -40,7 +43,12 @@ namespace OsNet.Host
                     logger.LogWarning("No Vulkan backend: {Message}", e.Message);
                 }
             }
-            VulkanDriver.Current = new VulkanDriver(backend);
+            var configuration = (IConfiguration)services.GetService(typeof(IConfiguration));
+            VulkanDriver.Current = new VulkanDriver(backend)
+            {
+                Screen = (ScreenService)services.GetService(typeof(ScreenService)),
+                BlobScanout = configuration?.GetValue("Vulkan:BlobScanout", true) ?? true,
+            };
             NativeLibraries.Register(VulkanLibrary.Names, VulkanLibrary.GetExport);
             return Task.CompletedTask;
         }

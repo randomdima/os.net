@@ -316,7 +316,8 @@ namespace OsNet.Drivers.Virtio
                 slot.Retired = true;
                 Interlocked.Decrement(ref _submissionsInFlight);
                 Interlocked.Increment(ref _errors);
-                timeline.Fail(slot.Fence, new VirtioGpuException(0, "virtio-gpu: SUBMIT_3D on ring " + timeline.Ring + " not answered within " + CommandTimeoutMilliseconds + " ms"));
+                timeline.Fail(slot.Fence, new VirtioGpuException(0, "virtio-gpu: " + CommandName(*(uint*)slot.Request) + " on ring " + timeline.Ring + " not answered within "
+                    + CommandTimeoutMilliseconds + " ms"));
             }
         }
 

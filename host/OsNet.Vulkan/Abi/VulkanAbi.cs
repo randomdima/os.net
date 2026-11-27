@@ -85,9 +85,9 @@ namespace OsNet.Vulkan.Abi
             return VkResult.VK_SUCCESS;
         }
 
-        /// <summary>No instance extensions: the front end implements none, and no surface before V4.</summary>
+        /// <summary>VK_KHR_surface and VK_KHR_display: presenting to the screen the host lends.</summary>
         public static VkResult vkEnumerateInstanceExtensionProperties(byte* pLayerName, uint* pPropertyCount, VkExtensionProperties* pProperties)
-            => pLayerName != null ? VkResult.VK_ERROR_LAYER_NOT_PRESENT : Enumerate(ReadOnlySpan<VkExtensionProperties>.Empty, pPropertyCount, pProperties);
+            => pLayerName != null ? VkResult.VK_ERROR_LAYER_NOT_PRESENT : Enumerate<VkExtensionProperties>(InstanceExtensions, pPropertyCount, pProperties);
 
         /// <summary>No layers: layers are native libraries, which os.net does not load.</summary>
         public static VkResult vkEnumerateInstanceLayerProperties(uint* pPropertyCount, VkLayerProperties* pProperties)
@@ -104,17 +104,22 @@ namespace OsNet.Vulkan.Abi
                     return VkResult.VK_ERROR_INCOMPATIBLE_DRIVER;
                 if (pCreateInfo->enabledLayerCount != 0)
                     return VkResult.VK_ERROR_LAYER_NOT_PRESENT;
-                if (pCreateInfo->enabledExtensionCount != 0)
+                if (!Offered(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, InstanceExtensions))
                     return VkResult.VK_ERROR_EXTENSION_NOT_PRESENT;
                 VkApplicationInfo* app = pCreateInfo->pApplicationInfo;
                 uint requested = app != null && app->apiVersion != 0 ? app->apiVersion : VkConstants.VK_API_VERSION_1_0;
-                var instance = new Instance(OsNet.Runtime.App.CurrentId, app != null ? Utf8(app->pApplicationName) : null, requested);
+                var instance = new Instance(OsNet.Runtime.App.CurrentId, app != null ? Utf8(app->pApplicationName) : null, requested)
+                {
+                    Presentation = pCreateInfo->enabledExtensionCount != 0,
+                };
                 driver.Add(instance);
                 try
                 {
                     VkInstanceCreateInfo info = *pCreateInfo;
                     info.pNext = null;                  // debug messengers and validation features: no layers
                     info.flags = 0;
+                    info.enabledExtensionCount = 0;     // the window system is the front end's, not the host's
+                    info.ppEnabledExtensionNames = null;
                     instance.Session = driver.Backend.Open(&info, instance.Handle, driver);
                     OpenPhysicalDevices(driver, instance);
                     driver.Register(instance);
@@ -311,12 +316,12 @@ namespace OsNet.Vulkan.Abi
             }
         }
 
-        /// <summary>None yet: the front end implements no device extension (V3 is Vulkan 1.3 core compute).</summary>
+        /// <summary>VK_KHR_swapchain, the front end's; the host's extensions are not offered.</summary>
         public static VkResult vkEnumerateDeviceExtensionProperties(nint physicalDevice, byte* pLayerName, uint* pPropertyCount, VkExtensionProperties* pProperties)
         {
             if (Driver?.Get<PhysicalDevice>((ulong)physicalDevice) == null)
                 return VkResult.VK_ERROR_DEVICE_LOST;
-            return pLayerName != null ? VkResult.VK_ERROR_LAYER_NOT_PRESENT : Enumerate(ReadOnlySpan<VkExtensionProperties>.Empty, pPropertyCount, pProperties);
+            return pLayerName != null ? VkResult.VK_ERROR_LAYER_NOT_PRESENT : Enumerate<VkExtensionProperties>(DeviceExtensions, pPropertyCount, pProperties);
         }
 
         public static VkResult vkEnumerateDeviceLayerProperties(nint physicalDevice, uint* pPropertyCount, VkLayerProperties* pProperties)

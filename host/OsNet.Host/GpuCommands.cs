@@ -27,7 +27,8 @@ namespace OsNet.Host
         {
             Console.WriteLine("  gpu [CMD]   the virtio-gpu: info; pattern [S]: colour bars for S s; cursor [hide];");
             Console.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings;");
-            Console.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d");
+            Console.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d;");
+            Console.WriteLine("              present [blob|copy]: how new swapchains present (scan out in place, or copy)");
         }
 
         public void Run(string argument)
@@ -74,6 +75,9 @@ namespace OsNet.Host
                         case "bench3d":
                             Bench3D(gpu);
                             break;
+                        case "present":
+                            Present(words.Length > 1 ? words[1] : null);
+                            break;
                         default:
                             Console.WriteLine($"gpu: unknown command {command}");
                             break;
@@ -109,7 +113,19 @@ namespace OsNet.Host
             Console.WriteLine($"  contexts {gpu.LiveContexts}, blobs {gpu.LiveBlobs}, submissions {gpu.Submissions}");
             if (OsNet.Vulkan.FrontEnd.VulkanDriver.Current is { Backend: { } backend } vulkan)
                 Console.WriteLine($"  vulkan on {backend.Name}: instances {vulkan.LiveInstances}, objects {vulkan.LiveObjects}, " +
-                                  $"released with their apps {vulkan.ReleasedInstances}, invalid calls {vulkan.InvalidCalls}");
+                                  $"released with their apps {vulkan.ReleasedInstances}, invalid calls {vulkan.InvalidCalls}; swapchains {(vulkan.BlobScanout ? "scan out in place" : "copy")}");
+        }
+
+        private static void Present(string how)
+        {
+            if (OsNet.Vulkan.FrontEnd.VulkanDriver.Current is not { } vulkan)
+            {
+                Console.WriteLine("gpu: no Vulkan");
+                return;
+            }
+            if (how is "blob" or "copy")
+                vulkan.BlobScanout = how == "blob";
+            Console.WriteLine($"gpu: new swapchains {(vulkan.BlobScanout ? "scan their images out in place (blob scanout)" : "copy their images into the screen's surface")}");
         }
 
         private static void Capsets(VirtioGpu gpu)

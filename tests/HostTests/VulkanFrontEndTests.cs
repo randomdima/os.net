@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using OsNet.Apps;
+using OsNet.Devices;
 using OsNet.Platform;
 using OsNet.Runtime;
 using OsNet.Vulkan;
@@ -83,7 +84,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
     [Fact]
     public void InstanceRefusesLayersAndExtensions()
     {
-        byte* name = (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_surface");
+        byte* name = (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_wayland_surface");
         var info = new VkInstanceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, enabledExtensionCount = 1, ppEnabledExtensionNames = &name };
         nint instance;
         Assert.Equal(VkResult.VK_ERROR_EXTENSION_NOT_PRESENT, VulkanAbi.vkCreateInstance(&info, null, &instance));
@@ -571,6 +572,298 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkQueueSubmit(queue, 1, &waitSecond, 0));
     }
 
+    private static nint CreatePresentingInstance()
+    {
+        byte** names = stackalloc byte*[] { (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_surface"), (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_display") };
+        var info = new VkInstanceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, enabledExtensionCount = 2, ppEnabledExtensionNames = names };
+        nint instance;
+        using (App.Enter(new FakeApp(9)))
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateInstance(&info, null, &instance));
+        return instance;
+    }
+
+    private (nint Instance, nint Physical, nint Device, nint Queue, ulong Surface) CreatePresentingDevice()
+    {
+        nint instance = CreatePresentingInstance();
+        uint count = 1;
+        nint physical;
+        VulkanAbi.vkEnumeratePhysicalDevices(instance, &count, &physical);
+        float priority = 1;
+        var queue = new VkDeviceQueueCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, queueCount = 1, pQueuePriorities = &priority };
+        byte* swapchain = (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_swapchain");
+        var info = new VkDeviceCreateInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            queueCreateInfoCount = 1,
+            pQueueCreateInfos = &queue,
+            enabledExtensionCount = 1,
+            ppEnabledExtensionNames = &swapchain,
+        };
+        nint device, handle;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDevice(physical, &info, null, &device));
+        VulkanAbi.vkGetDeviceQueue(device, 0, 0, &handle);
+
+        VkDisplayPropertiesKHR display;
+        count = 1;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceDisplayPropertiesKHR(physical, &count, &display));
+        VkDisplayModePropertiesKHR mode;
+        count = 1;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetDisplayModePropertiesKHR(physical, display.display, &count, &mode));
+        var surfaceInfo = new VkDisplaySurfaceCreateInfoKHR
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR,
+            displayMode = mode.displayMode,
+            transform = VkSurfaceTransformFlagBitsKHR.VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+            alphaMode = VkDisplayPlaneAlphaFlagBitsKHR.VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
+            imageExtent = mode.parameters.visibleRegion,
+        };
+        ulong surface;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDisplayPlaneSurfaceKHR(instance, &surfaceInfo, null, &surface));
+        return (instance, physical, device, handle, surface);
+    }
+
+    private static VkResult CreateSwapchain(nint device, ulong surface, uint width, uint height, ulong old, out ulong swapchain)
+    {
+        var info = new VkSwapchainCreateInfoKHR
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            surface = surface,
+            minImageCount = 2,
+            imageFormat = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            imageColorSpace = VkColorSpaceKHR.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            imageExtent = new VkExtent2D { width = width, height = height },
+            imageArrayLayers = 1,
+            imageUsage = (uint)VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            preTransform = VkSurfaceTransformFlagBitsKHR.VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+            compositeAlpha = VkCompositeAlphaFlagBitsKHR.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+            presentMode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR,
+            oldSwapchain = old,
+        };
+        ulong created;
+        VkResult result = VulkanAbi.vkCreateSwapchainKHR(device, &info, null, &created);
+        swapchain = created;
+        return result;
+    }
+
+    private static VkResult Present(nint queue, ulong swapchain, uint index, ulong wait)
+    {
+        var info = new VkPresentInfoKHR
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            waitSemaphoreCount = wait != 0 ? 1u : 0u,
+            pWaitSemaphores = &wait,
+            swapchainCount = 1,
+            pSwapchains = &swapchain,
+            pImageIndices = &index,
+        };
+        return VulkanAbi.vkQueuePresentKHR(queue, &info);
+    }
+
+    private static void Until(Func<bool> condition)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(clock.ElapsedMilliseconds < 5000, "timed out");
+            Thread.Sleep(1);
+        }
+    }
+
+    [Fact]
+    public void TheScreenIsADisplayAndPresentationIsOffered()
+    {
+        uint count = 0;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEnumerateInstanceExtensionProperties(null, &count, null));
+        Assert.Equal(2u, count);
+        nint instance = CreatePresentingInstance();
+        nint physical;
+        count = 1;
+        VulkanAbi.vkEnumeratePhysicalDevices(instance, &count, &physical);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceDisplayPropertiesKHR(physical, &count, null));
+        Assert.Equal(0u, count);                                    // no screen to lend
+
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceDisplayPropertiesKHR(physical, &count, null));
+        Assert.Equal(1u, count);
+        VkDisplayPropertiesKHR display;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceDisplayPropertiesKHR(physical, &count, &display));
+        Assert.Equal(1280u, display.physicalResolution.width);
+        Assert.Equal("os.net screen", Marshal.PtrToStringUTF8((nint)display.displayName));
+        VkDisplayModePropertiesKHR mode;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetDisplayModePropertiesKHR(physical, display.display, &count, &mode));
+        Assert.Equal((1280u, 800u, 60000u), (mode.parameters.visibleRegion.width, mode.parameters.visibleRegion.height, mode.parameters.refreshRate));
+        var create = new VkDisplayModeCreateInfoKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_DISPLAY_MODE_CREATE_INFO_KHR, parameters = mode.parameters };
+        create.parameters.visibleRegion.width = 640;
+        ulong other;
+        Assert.Equal(VkResult.VK_ERROR_INITIALIZATION_FAILED, VulkanAbi.vkCreateDisplayModeKHR(physical, display.display, &create, null, &other));     // no mode setting
+    }
+
+    [Fact]
+    public void ASwapchainShowsItsImagesInPlaceAtThePortsPace()
+    {
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        (nint instance, nint physical, nint device, nint queue, ulong surface) = CreatePresentingDevice();
+        VkSurfaceCapabilitiesKHR capabilities;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &capabilities));
+        Assert.Equal(1280u, capabilities.currentExtent.width);
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong swapchain));
+        FakePort port = screen.Lease;
+        Assert.NotNull(port);
+        uint count = 0;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetSwapchainImagesKHR(device, swapchain, &count, null));
+        Assert.Equal(3u, count);
+
+        ulong acquired = Semaphore(device), rendered = Semaphore(device);
+        uint index;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, acquired, 0, &index));
+        uint stage = 0x400;
+        var submit = new VkSubmitInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            waitSemaphoreCount = 1,
+            pWaitSemaphores = &acquired,
+            pWaitDstStageMask = &stage,
+            signalSemaphoreCount = 1,
+            pSignalSemaphores = &rendered,
+        };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkQueueSubmit(queue, 1, &submit, 0));
+        Assert.Empty(_backend.Device.Batches[^1].Waits);              // the image was free: nothing for the host to wait on
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, rendered));
+        Assert.Equal([rendered], _backend.Device.Batches[^1].Waits);   // the present's own batch consumes the signal
+        Until(() => port.Shown.Count == 1);
+        Assert.Equal(1280, port.Shown[0].Width);
+        Assert.Equal(1280 * 4, port.Shown[0].Stride);
+
+        // Every image can be acquired and presented; the one shown frees the one before it.
+        for (int frame = 0; frame < 6; frame++)
+        {
+            ulong fence = Fence(device);
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, fence, &index));
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetFenceStatus(device, fence));       // signalled at once
+            Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0));
+        }
+        Until(() => port.Shown.Count == 7);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, Present(queue, swapchain, index, 0));     // not acquired any more
+
+        ulong image;
+        count = 1;
+        VulkanAbi.vkGetSwapchainImagesKHR(device, swapchain, &count, &image);
+        long invalid = VulkanDriver.Current.InvalidCalls;
+        VulkanAbi.vkDestroyImage(device, image, null);                                          // the swapchain's own
+        Assert.Equal(invalid + 1, VulkanDriver.Current.InvalidCalls);
+
+        VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
+        Assert.False(port.Disposed);                                                            // the surface keeps the lease
+        Assert.Equal(1, port.Presents);                                                         // and shows the port's own surface again
+        VulkanAbi.vkDestroySurfaceKHR(instance, surface, null);
+        Assert.True(port.Disposed);
+    }
+
+    private static ulong Fence(nint device)
+    {
+        var info = new VkFenceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        ulong fence;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateFence(device, &info, null, &fence));
+        return fence;
+    }
+
+    [Fact]
+    public void ModeChangesMakeTheSwapchainSuboptimalAndItsReplacementRetiresIt()
+    {
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        (_, nint physical, nint device, nint queue, ulong surface) = CreatePresentingDevice();
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong first));
+        uint index;
+        ulong fence = Fence(device);
+        screen.Lease.RequestedWidth = 1152;                                                     // the window was resized
+        Assert.Equal(VkResult.VK_SUBOPTIMAL_KHR, VulkanAbi.vkAcquireNextImageKHR(device, first, ulong.MaxValue, 0, fence, &index));
+        VkSurfaceCapabilitiesKHR capabilities;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &capabilities));
+        Assert.Equal(1152u, capabilities.currentExtent.width);
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1152, 800, first, out ulong second));
+        Assert.Equal(VkResult.VK_ERROR_OUT_OF_DATE_KHR, Present(queue, first, index, 0));
+        Assert.Equal(1152, screen.Lease.Width);                                                 // the port followed the mode
+        VulkanAbi.vkDestroySwapchainKHR(device, first, null);
+        ulong other = Fence(device);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, second, ulong.MaxValue, 0, other, &index));
+        screen.Lease.Lose();
+        Assert.Equal(VkResult.VK_ERROR_SURFACE_LOST_KHR, Present(queue, second, index, 0));
+    }
+
+    [Fact]
+    public void AScreenInUseIsRefusedAndStoppingTheAppGivesTheScreenBack()
+    {
+        var screen = new FakeScreen(1280, 800) { InUse = true };
+        VulkanDriver.Current.Screen = screen;
+        (nint instance, _, nint device, _, ulong surface) = CreatePresentingDevice();
+        Assert.Equal(VkResult.VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, CreateSwapchain(device, surface, 1280, 800, 0, out _));
+        screen.InUse = false;
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong swapchain));
+        uint index;
+        ulong fence = Fence(device);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, fence, &index));
+        VulkanDriver driver = VulkanDriver.Current;
+        Assert.Equal(1, driver.ReleaseOwnedBy(9));                                             // the app stopped with its swapchain live
+        Assert.True(screen.Lease.Disposed);
+        Assert.Equal(0, driver.LiveObjects);
+        Assert.Equal(VkResult.VK_ERROR_DEVICE_LOST, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, 0, 0, fence, &index));
+    }
+
+    private sealed class FakeScreen(int width, int height) : IScreen
+    {
+        public bool InUse { get; set; }
+        public FakePort Lease { get; private set; }
+        public (int Width, int Height) Mode => (width, height);
+
+        public IScreenLease TryAcquire() => InUse || Lease is { Disposed: false } ? null : Lease = new FakePort(width, height);
+    }
+
+    private sealed class FakePort(int width, int height) : IScreenLease
+    {
+        private readonly uint[] _row = new uint[4096];
+        public List<ScanoutBuffer> Shown { get; } = new List<ScanoutBuffer>();
+        public int Presents { get; private set; }
+        public bool Disposed { get; private set; }
+        public int Width { get; private set; } = width;
+        public int Height => height;
+        public int RequestedWidth { get; set; } = width;
+        public int RequestedHeight => height;
+        public bool CanScanOut => true;
+        public int RefreshMillihertz => 1_000_000;                  // 1 ms between frames: the tests do not wait for 60 Hz
+        public bool IsLost { get; private set; }
+        public int Errors => 0;
+        public event Action ModeRequested { add { } remove { } }
+
+        public uint Pack(uint rgb) => rgb;
+        public Span<uint> Row(int y) => _row;
+        public void Present(int x, int y, int width, int height) => Presents++;
+
+        public bool ApplyRequestedMode()
+        {
+            bool changed = Width != RequestedWidth;
+            Width = RequestedWidth;
+            return changed;
+        }
+
+        public ValueTask ShowAsync(ScanoutBuffer buffer, CancellationToken cancellationToken = default)
+        {
+            lock (Shown)
+                Shown.Add(buffer);
+            return default;
+        }
+
+        public void Lose() => IsLost = true;
+
+        public void Dispose()
+        {
+            Disposed = true;
+            IsLost = true;
+        }
+    }
+
     private sealed class FakeApp(int id) : IAppEnvironment
     {
         public int Id => id;
@@ -625,11 +918,12 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public int GetQueueFamilies(Span<VkQueueFamilyProperties> families)
         {
             if (families.Length > 0)
-                families[0] = new VkQueueFamilyProperties { queueCount = 4, queueFlags = (uint)VkQueueFlagBits.VK_QUEUE_COMPUTE_BIT };
+                families[0] = new VkQueueFamilyProperties { queueCount = 4, queueFlags = (uint)(VkQueueFlagBits.VK_QUEUE_COMPUTE_BIT | VkQueueFlagBits.VK_QUEUE_GRAPHICS_BIT) };
             return 1;
         }
 
-        public void GetFormatProperties(VkFormat format, VkFormatProperties* properties) => *properties = default;
+        public void GetFormatProperties(VkFormat format, VkFormatProperties* properties)
+            => *properties = new VkFormatProperties { linearTilingFeatures = (uint)VkFormatFeatureFlagBits.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT };
 
         public VkResult GetImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, uint usage, uint flags, VkImageFormatProperties* properties)
         {
@@ -680,7 +974,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public ulong Handle => handle;
 
         public IGpuQueue OpenQueue(uint family, uint index, uint flags, ulong queue) => this;
-        public IGpuMemory AllocateMemory(VkMemoryAllocateInfo* info, bool hostVisible, ulong memory) => new FakeMemory(memory);
+        public IGpuMemory AllocateMemory(VkMemoryAllocateInfo* info, bool hostVisible, ulong memory) => new FakeMemory(memory, hostVisible ? memory : 0);
         public IGpuObject CreateBuffer(VkBufferCreateInfo* info, ulong buffer) => new FakeObject(buffer);
         public void GetBufferMemoryRequirements(IGpuObject buffer, VkMemoryRequirements* requirements) => *requirements = new VkMemoryRequirements { size = 256, alignment = 64, memoryTypeBits = 3 };
         public void BindBufferMemory(IGpuObject buffer, IGpuMemory memory, ulong offset) { }
@@ -708,12 +1002,18 @@ public unsafe class VulkanFrontEndTests : IDisposable
             return new FakeObject(pipeline);
         }
 
-        public IGpuObject CreateImage(VkImageCreateInfo* info, ulong image) => new FakeObject(image);
+        public Dictionary<ulong, uint> ImageWidths { get; } = new Dictionary<ulong, uint>();
+
+        public IGpuObject CreateImage(VkImageCreateInfo* info, ulong image)
+        {
+            ImageWidths[image] = info->extent.width;
+            return new FakeObject(image);
+        }
         public void GetImageMemoryRequirements(IGpuObject image, VkMemoryRequirements* requirements) => *requirements = new VkMemoryRequirements { size = 4096, alignment = 256, memoryTypeBits = 3 };
         public void BindImageMemory(IGpuObject image, IGpuMemory memory, ulong offset) { }
 
         public void GetImageSubresourceLayout(IGpuObject image, VkImageSubresource* subresource, VkSubresourceLayout* layout)
-            => *layout = new VkSubresourceLayout { rowPitch = 256, size = 4096 };
+            => *layout = new VkSubresourceLayout { rowPitch = ImageWidths[image.Handle] * 4, size = 4096 };
 
         public IGpuObject CreateImageView(VkImageViewCreateInfo* info, ulong view) => new FakeObject(view);
         public IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong semaphore) => new FakeObject(semaphore);

@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using OsNet.Devices;
 
 namespace OsNet.Drivers.Virtio
@@ -52,6 +53,16 @@ namespace OsNet.Drivers.Virtio
         public int Errors => Volatile.Read(ref _errors);
         public int ModeChanges => Volatile.Read(ref _modeChanges);
         public string LastError => Volatile.Read(ref _lastError);
+
+        /// <summary>Something other than the console is shown (<see cref="Show"/>): a lent screen.</summary>
+        public bool IsLent
+        {
+            get
+            {
+                lock (_lock)
+                    return _shown != null;
+            }
+        }
 
         /// <summary>B8G8R8X8 in memory: 0x00RRGGBB as a little-endian word.</summary>
         public uint Pack(uint rgb) => rgb & 0xFFFFFF;
@@ -153,6 +164,22 @@ namespace OsNet.Drivers.Virtio
                     _gpu.SetScanout(_index, other.Id, 0, 0, other.Width, other.Height);
                     _gpu.TransferAndFlush(other.Id, 0, 0, other.Width, other.Height, other.Stride);
                 }
+            }
+        }
+
+        /// <summary>
+        /// While <paramref name="lender"/> is shown in the console's place (<see cref="Show"/>), shows the blob
+        /// <paramref name="resourceId"/> in place instead (a swapchain image, scanned out without a copy). Completes once
+        /// the device took it; faults if it refused it, or with <see cref="ObjectDisposedException"/> when the console
+        /// has the scanout back, so a late frame never covers it.
+        /// </summary>
+        public ValueTask ShowBlobAsync(VirtioGpuResource lender, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
+        {
+            lock (_lock)
+            {
+                if (_closed || _shown != lender || lender == null)
+                    return ValueTask.FromException(new ObjectDisposedException(nameof(VirtioGpuScanout), "virtio-gpu: the scanout is not lent to this presenter"));
+                return _gpu.SetScanoutBlobAsync(_index, resourceId, format, width, height, stride);
             }
         }
 

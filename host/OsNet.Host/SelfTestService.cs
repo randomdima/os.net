@@ -57,6 +57,7 @@ namespace OsNet.Host
                 {
                     await Check("host.vulkan_compute_samples", VulkanComputeSamples);
                     await Check("host.vulkan_app_stop_releases", VulkanAppStopReleases);
+                    await Check("host.vulkan_swapchain_app_stop", VulkanSwapchainAppStop);
                     await Check("host.vulkan_malformed_stream_is_device_loss", VulkanMalformedStreamIsDeviceLoss);
                     await Check("host.vulkan_ended_context_is_device_loss", VulkanEndedContextIsDeviceLoss);
                 }
