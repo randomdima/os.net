@@ -23,6 +23,29 @@ namespace OsNet.Kernel.Arch.X64
         public int KernelLockDepth;
         /// <summary>When the idle thread last halted, in nanoseconds since boot; 0 while not halted.</summary>
         public ulong HaltedSince;
+        /// <summary>How many <see cref="Threading.SpinLock"/>s this CPU holds.</summary>
+        public int SpinLockDepth;
+        public int ApicId;
+        /// <summary>An interrupt handler queued a woken thread here: switch to it when the handler returns.</summary>
+        public bool NeedsReschedule;
+
+        // The scheduler's per-CPU state (Threading.Scheduler): run queues and timed waits, each under its lock.
+        public Threading.SpinLock RunLock;
+        /// <summary>Threads made ready by a wake; they run before <see cref="Ready"/>'s.</summary>
+        public WaitQueue Woken;
+        /// <summary>Threads preempted, yielding, or new.</summary>
+        public WaitQueue Ready;
+        public int Queued;
+        /// <summary>The thread a switch in progress leaves (<c>Scheduler.FinishSwitch</c>).</summary>
+        public ThreadControlBlock* PreviousThread;
+        /// <summary>When the running thread's slice ends, in nanoseconds since boot.</summary>
+        public ulong SliceEnd;
+        public Threading.SpinLock TimerLock;
+        /// <summary>Timed waits begun on this CPU, earliest first.</summary>
+        public ThreadControlBlock* Sleepers;
+        /// <summary>When the one-shot timer is set to fire (ulong.MaxValue: not set).</summary>
+        public ulong TimerDeadline;
+        public ulong Switches;
 
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);

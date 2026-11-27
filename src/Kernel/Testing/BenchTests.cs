@@ -27,6 +27,8 @@ namespace OsNet.Kernel.Testing
                 Assert.Equal(0, (ulong)ExecutionEngine.Run("primes", new[] { "6000000" }), "primes.dll exit code");
             for (int i = 0; i < Repeats; i++)
                 Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "primes", "6000000" }), "schedbench primes exit code");
+            for (int i = 0; i < Repeats; i++)
+                Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "pfor", "6000000" }), "schedbench pfor exit code");
         }
 
         private static void Alloc()

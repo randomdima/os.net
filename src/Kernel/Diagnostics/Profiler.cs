@@ -25,6 +25,8 @@ namespace OsNet.Kernel.Diagnostics
         private static int s_count;
         private static volatile bool s_enabled;
 
+        public static bool IsEnabled => s_enabled;
+
         /// <summary>Names JIT-compiled code; set by the execution engine.</summary>
         public static delegate*<ulong, string> DescribeCode;
 

@@ -26,8 +26,10 @@ namespace OsNet.Apps.SchedBench
                     return Blocking() < (args.Length > 1 ? int.Parse(args[1]) : 3000) ? 0 : 1;
                 case "primes":
                     return PrimesOnThreads(args.Length > 1 ? int.Parse(args[1]) : 6_000_000);
+                case "pfor":
+                    return PrimesParallelFor(args.Length > 1 ? int.Parse(args[1]) : 6_000_000);
                 default:
-                    Console.WriteLine("usage: schedbench alloc [MiB] | blocking [BOUND-MS] | primes [LIMIT]");
+                    Console.WriteLine("usage: schedbench alloc [MiB] | blocking [BOUND-MS] | primes [LIMIT] | pfor [LIMIT]");
                     return 2;
             }
         }
@@ -87,6 +89,34 @@ namespace OsNet.Apps.SchedBench
             Console.WriteLine($"  sequential primes: {sequential:N0} in {sequentialMs} ms");
             Console.WriteLine($"  threads primes:    {parallel:N0} in {parallelMs} ms on {threads.Length} threads ({(double)sequentialMs / Math.Max(parallelMs, 1):F1}x)");
             return sequential == parallel ? 0 : 1;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct CpuSample
+        {
+            public ulong Time;
+            public ulong Kernel;
+            public ulong User;
+        }
+
+        [System.Runtime.InteropServices.DllImport("libSystem.Native", EntryPoint = "SystemNative_GetCpuUtilization")]
+        private static extern unsafe double GetCpuUtilization(CpuSample* previous);
+
+        /// <summary>apps/Primes' Parallel.For, with how busy the CPUs were meanwhile (the pool's own measure).</summary>
+        public static unsafe int PrimesParallelFor(int limit)
+        {
+            const int Chunks = 64;
+            Parallel.For(0, Chunks, chunk => CountRange(chunk * 10, chunk * 10 + 10));
+            CpuSample sample = default;
+            GetCpuUtilization(&sample);
+            var watch = Stopwatch.StartNew();
+            int parallel = 0;
+            Parallel.For(0, Chunks, chunk =>
+                Interlocked.Add(ref parallel, CountRange((int)((long)limit * chunk / Chunks), (int)((long)limit * (chunk + 1) / Chunks))));
+            long parallelMs = watch.ElapsedMilliseconds;
+            double busy = GetCpuUtilization(&sample);
+            Console.WriteLine($"  Parallel.For primes: {parallel:N0} in {parallelMs} ms, CPUs {busy:F0}% busy, {ThreadPool.ThreadCount} pool threads");
+            return 0;
         }
 
         private sealed class Node

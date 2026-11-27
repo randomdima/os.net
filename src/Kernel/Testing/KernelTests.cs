@@ -226,20 +226,20 @@ namespace OsNet.Kernel.Testing
         private static void TscFrequencyIsPlausible() =>
             Assert.InRange(100_000_000, 10_000_000_000, Tsc.Frequency, "TSC Hz");
 
+        /// <summary>A running thread's slice ends every 10 ms, on each busy CPU; TCG timing is loose, so only the order of magnitude is checked.</summary>
         private static void TimerTicksWhileInterruptsEnabled()
         {
-            ulong before = Timer.Ticks;
+            ulong before = Timer.Interrupts;
             Tsc.SpinMicroseconds(100_000);
-            // 100 ms at 100 Hz is 10 ticks; TCG timing is loose, so only the order of magnitude is checked.
-            Assert.InRange(3, 30, Timer.Ticks - before, "ticks in 100 ms");
+            Assert.InRange(3, 200, Timer.Interrupts - before, "timer interrupts in 100 ms");
         }
 
         private static void HaltWakesOnTimer()
         {
-            ulong before = Timer.Ticks;
-            while (Timer.Ticks == before)
+            ulong before = Timer.Interrupts;
+            while (Timer.Interrupts == before)
                 Cpu.EnableInterruptsAndHalt();
-            Assert.True(Timer.Ticks > before, "hlt returned after a timer interrupt");
+            Assert.True(Timer.Interrupts > before, "hlt returned after a timer interrupt");
         }
     }
 }

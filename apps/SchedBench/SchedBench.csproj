@@ -8,5 +8,6 @@
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 </Project>

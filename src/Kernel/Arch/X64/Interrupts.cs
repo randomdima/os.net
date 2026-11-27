@@ -7,7 +7,8 @@ namespace OsNet.Kernel.Arch.X64
     /// <summary>IDT setup and the managed side of interrupt dispatch.</summary>
     /// <remarks>
     /// Handlers run with interrupts disabled, on the interrupted thread's stack (an IST stack only for #DF, NMI and
-    /// #MC), and must not allocate, block, or take locks that interrupted code may hold (OS-Plan.md §5.1).
+    /// #MC), and must not allocate or block. They take only IRQ-safe locks (<see cref="Threading.SpinLock"/>), or the
+    /// kernel lock in device handlers, which interrupt only code that holds neither (OS-Plan.md §5.1).
     /// </remarks>
     internal static unsafe class Interrupts
     {
@@ -97,16 +98,20 @@ namespace OsNet.Kernel.Arch.X64
             }
         }
 
-        /// <summary>Every handler runs with <see cref="Threading.KernelLock"/> held (interrupts are already off).</summary>
+        /// <summary>
+        /// Runs the vector's handler, interrupts off and no lock held (Tech-Debt R13): a handler takes the locks it needs.
+        /// Back at thread level, a thread a handler woke here runs at once.
+        /// </summary>
         [RuntimeExport("osnet_interrupt_dispatch")]
         private static void Dispatch(InterruptFrame* frame)
         {
-            Threading.KernelLock.Acquire();
             PerCpu.This->InterruptNesting++;
             DispatchCore(frame);
-            PerCpu.This->InterruptNesting--;
-            Threading.KernelLock.Release();
+            if (--PerCpu.This->InterruptNesting == 0 && !RunsOnIstStack(frame->Vector))
+                Threading.Scheduler.RescheduleIfNeeded();
         }
+
+        private static bool RunsOnIstStack(ulong vector) => IstFor((int)vector) != 0;
 
         private static void DispatchCore(InterruptFrame* frame)
         {

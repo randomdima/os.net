@@ -6,15 +6,22 @@ namespace OsNet.Kernel.Threading
 {
     /// <summary>
     /// Wait-on-address for CoreLib's <c>LowLevelFutex</c> (lock-free fast paths that park waiters here).
-    /// Waiters hash into buckets by address. A wait returns early if the value changed first, so wake-ups are
-    /// never lost.
+    /// Waiters hash into buckets by address, each with its own lock. A wait returns early if the value changed first, so
+    /// wake-ups are never lost.
     /// </summary>
     internal static unsafe class Futex
     {
         private const int BucketCount = 64;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct Buckets { public fixed ulong Heads[BucketCount]; }
+        private struct Bucket
+        {
+            public SpinLock Lock;
+            public WaitQueue Waiters;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Buckets { public fixed byte Bytes[BucketCount * 24]; }
 
 #pragma warning disable CS0169 // accessed through `fixed`
         private static Buckets s_buckets;
@@ -23,14 +30,15 @@ namespace OsNet.Kernel.Threading
         [RuntimeExport("SystemNative_LowLevelFutex_WaitOnAddress")]
         private static void WaitOnAddress(int* address, int comparand)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            Bucket* bucket = BucketOf(address);
+            ulong flags = bucket->Lock.Acquire();
             if (*address == comparand)
             {
                 Scheduler.Current->FutexAddress = address;
-                Scheduler.Block(Bucket(address), WaitKind.UserBlock);
+                Scheduler.Block(&bucket->Waiters, &bucket->Lock, WaitKind.UserBlock);
                 Scheduler.Current->FutexAddress = null;
             }
-            guard.Exit();
+            bucket->Lock.Release(flags);
         }
 
         /// <returns>1 if woken or the value already differed, 0 on timeout.</returns>
@@ -38,40 +46,42 @@ namespace OsNet.Kernel.Threading
         private static int WaitOnAddressTimeout(int* address, int comparand, int timeoutMilliseconds)
         {
             bool woken = true;
-            InterruptGuard guard = InterruptGuard.Enter();
+            Bucket* bucket = BucketOf(address);
+            ulong flags = bucket->Lock.Acquire();
             if (*address == comparand)
             {
                 Scheduler.Current->FutexAddress = address;
-                woken = Scheduler.BlockWithTimeout(Bucket(address), (ulong)timeoutMilliseconds, WaitKind.UserBlock);
+                woken = Scheduler.BlockWithTimeout(&bucket->Waiters, &bucket->Lock, (ulong)timeoutMilliseconds, WaitKind.UserBlock);
                 Scheduler.Current->FutexAddress = null;
             }
-            guard.Exit();
+            bucket->Lock.Release(flags);
             return woken ? 1 : 0;
         }
 
         [RuntimeExport("SystemNative_LowLevelFutex_WakeByAddressSingle")]
         private static void WakeByAddressSingle(int* address)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            WaitQueue* bucket = Bucket(address);
-            for (ThreadControlBlock* thread = bucket->Head; thread != null; thread = thread->Next)
+            Bucket* bucket = BucketOf(address);
+            ulong flags = bucket->Lock.Acquire();
+            ThreadControlBlock* thread = bucket->Waiters.Head;
+            while (thread != null)
             {
+                ThreadControlBlock* next = thread->Next;
                 if (thread->FutexAddress == address)
                 {
-                    bucket->Remove(thread);
-                    WaitQueue single = default;
-                    single.Enqueue(thread);
-                    Scheduler.WakeOne(&single);
-                    break;
+                    bucket->Waiters.Remove(thread);
+                    if (Scheduler.TryWake(thread))
+                        break;
                 }
+                thread = next;
             }
-            guard.Exit();
+            bucket->Lock.Release(flags);
         }
 
-        private static WaitQueue* Bucket(void* address)
+        private static Bucket* BucketOf(void* address)
         {
-            fixed (ulong* heads = s_buckets.Heads)
-                return (WaitQueue*)&heads[((ulong)address >> 2) % BucketCount];
+            fixed (byte* bytes = s_buckets.Bytes)
+                return (Bucket*)bytes + ((ulong)address >> 2) % BucketCount;
         }
     }
 
@@ -84,6 +94,8 @@ namespace OsNet.Kernel.Threading
         [StructLayout(LayoutKind.Sequential)]
         private struct Monitor
         {
+            /// <summary>Guards the rest; held only inside these calls, never while the monitor is merely owned.</summary>
+            public SpinLock Lock;
             public bool Locked;
             public WaitQueue LockWaiters;
             public WaitQueue ConditionWaiters;
@@ -98,54 +110,54 @@ namespace OsNet.Kernel.Threading
         [RuntimeExport("SystemNative_LowLevelMonitor_Acquire")]
         private static void Acquire(Monitor* monitor)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = monitor->Lock.Acquire();
             Lock(monitor);
-            guard.Exit();
+            monitor->Lock.Release(flags);
         }
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Release")]
         private static void Release(Monitor* monitor)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = monitor->Lock.Acquire();
             Unlock(monitor);
-            guard.Exit();
+            monitor->Lock.Release(flags);
         }
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Wait")]
         private static void Wait(Monitor* monitor)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = monitor->Lock.Acquire();
             Unlock(monitor);
-            Scheduler.Block(&monitor->ConditionWaiters, WaitKind.UserBlock);
+            Scheduler.Block(&monitor->ConditionWaiters, &monitor->Lock, WaitKind.UserBlock);
             Lock(monitor);
-            guard.Exit();
+            monitor->Lock.Release(flags);
         }
 
         /// <returns>1 if signalled, 0 on timeout (as the C implementation's bool).</returns>
         [RuntimeExport("SystemNative_LowLevelMonitor_TimedWait")]
         private static int TimedWait(Monitor* monitor, int timeoutMilliseconds)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = monitor->Lock.Acquire();
             Unlock(monitor);
-            bool signalled = Scheduler.BlockWithTimeout(&monitor->ConditionWaiters, (ulong)timeoutMilliseconds, WaitKind.UserBlock);
+            bool signalled = Scheduler.BlockWithTimeout(&monitor->ConditionWaiters, &monitor->Lock, (ulong)timeoutMilliseconds, WaitKind.UserBlock);
             Lock(monitor);
-            guard.Exit();
+            monitor->Lock.Release(flags);
             return signalled ? 1 : 0;
         }
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Signal_Release")]
         private static void SignalRelease(Monitor* monitor)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = monitor->Lock.Acquire();
             Scheduler.WakeOne(&monitor->ConditionWaiters);
             Unlock(monitor);
-            guard.Exit();
+            monitor->Lock.Release(flags);
         }
 
         private static void Lock(Monitor* monitor)
         {
             while (monitor->Locked)
-                Scheduler.Block(&monitor->LockWaiters, WaitKind.UserBlock);
+                Scheduler.Block(&monitor->LockWaiters, &monitor->Lock, WaitKind.UserBlock);
             monitor->Locked = true;
         }
 

@@ -198,9 +198,7 @@ namespace OsNet.Kernel
             Log.WriteDecimal(LocalApic.Id);
             Log.Write(" timer ");
             Log.WriteDecimal(LocalApic.TimerFrequency / 1000);
-            Log.Write(" kHz, tick ");
-            Log.WriteDecimal(Timer.Hz);
-            Log.WriteLine(" Hz");
+            Log.WriteLine(" kHz one-shot");
         }
     }
 }

@@ -35,6 +35,7 @@ namespace OsNet.Kernel.Net
         /// <summary>Counts polls that handled frames; waiters sleep until it moves (<see cref="WaitForActivity"/>).</summary>
         private static int s_activity;
         private static readonly unsafe WaitQueue* s_activityWaiters = (WaitQueue*)Memory.NativeHeap.AllocateZeroed((ulong)sizeof(WaitQueue));
+        private static readonly unsafe SpinLock* s_activityLock = (SpinLock*)Memory.NativeHeap.AllocateZeroed((ulong)sizeof(SpinLock));
 
         private static ushort s_nextIdentification = 1;
         private const ushort EchoIdentifier = 0x05E7;
@@ -99,18 +100,18 @@ namespace OsNet.Kernel.Net
         /// </summary>
         public static unsafe void WaitForActivity(int seen, ulong milliseconds)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = s_activityLock->Acquire();
             if (s_activity == seen)
-                Scheduler.BlockWithTimeout(s_activityWaiters, milliseconds, WaitKind.Io);
-            guard.Exit();
+                Scheduler.BlockWithTimeout(s_activityWaiters, s_activityLock, milliseconds, WaitKind.Io);
+            s_activityLock->Release(flags);
         }
 
         private static unsafe void SignalActivity()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = s_activityLock->Acquire();
             s_activity++;
             Scheduler.WakeAll(s_activityWaiters);
-            guard.Exit();
+            s_activityLock->Release(flags);
         }
 
         /// <summary>A dotted-quad IPv4 address, or false.</summary>

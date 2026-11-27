@@ -60,12 +60,11 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x1C)] public int InterruptNesting;
         [FieldOffset(0x20)] public ulong StackBottom;
         [FieldOffset(0x28)] public ulong StackTop;
-        [FieldOffset(0x30)] public ulong WakeTick;
+        /// <summary>When a timed wait ends, in nanoseconds since boot.</summary>
+        [FieldOffset(0x30)] public ulong Deadline;
         [FieldOffset(0x38)] public delegate*<void*, void> Entry;
         [FieldOffset(0x40)] public void* Argument;
         [FieldOffset(0x48)] public ulong Id;
-        /// <summary>Threads waiting in <see cref="Scheduler.Join"/>.</summary>
-        [FieldOffset(0x50)] public WaitQueue Joiners;
         /// <summary>Link in the list of every live thread (stack scanning for the GC).</summary>
         [FieldOffset(0x58)] public ThreadControlBlock* NextLive;
         /// <summary>True when someone will call <see cref="Scheduler.Join"/>; the block is then freed by the joiner.</summary>
@@ -77,18 +76,24 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x70)] public ulong TlsBlock;
         /// <summary>errno of the BCL's OS ABI (SystemNative_GetErrNo/SetErrNo).</summary>
         [FieldOffset(0x78)] public int Errno;
-        /// <summary>Wait queue the thread is blocked on with a timeout, so the timer can take it off again.</summary>
+        /// <summary>Wait queue the thread is blocked on, so its timeout can take it off again (under <see cref="WaitLock"/>).</summary>
         [FieldOffset(0x80)] public WaitQueue* WaitingOn;
         [FieldOffset(0x88)] public bool TimedOut;
+        /// <summary>In the timed-wait list of CPU <see cref="SleeperCpu"/>; changed under that CPU's timer lock.</summary>
         [FieldOffset(0x89)] public bool Sleeping;
         /// <summary>Address a futex waiter waits on (<see cref="Futex"/>).</summary>
         [FieldOffset(0x90)] public void* FutexAddress;
-        /// <summary>Link in the sleep list, separate from <see cref="Next"/> because a timed waiter is in both.</summary>
+        /// <summary>Link in a CPU's timed-wait list, separate from <see cref="Next"/> because a timed waiter is in both.</summary>
         [FieldOffset(0x98)] public ThreadControlBlock* NextSleeper;
         /// <summary>CoreLib's storage for thread statics that are not inlined in TLS (an object[][]; a GC root).</summary>
         [FieldOffset(0xA0)] public void* ThreadStaticStorage;
-        /// <summary>The thread's <see cref="KernelLock"/> depth while it is switched out (restored on its CPU when it runs).</summary>
-        [FieldOffset(0xA8)] public int KernelLockDepth;
+        /// <summary>
+        /// 1 from when a CPU switches to the thread until another one's switch away from it has saved its context; no
+        /// other CPU queues it before then (<see cref="Scheduler"/>).
+        /// </summary>
+        [FieldOffset(0xA8)] public int OnCpu;
+        /// <summary>The CPU the thread last ran on, where it goes back to unless another CPU idles.</summary>
+        [FieldOffset(0xAC)] public int Cpu;
         /// <summary>
         /// While a collection has this thread's CPU parked: the stack pointer its registers were spilled below (the
         /// collector scans from here instead of <see cref="SavedRsp"/>, which is stale for a running thread). 0 otherwise.
@@ -103,48 +108,67 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0xC2)] public WaitKind ExpectedWait;
         /// <summary>A pool worker in a wait other than an idle park, counted for blocking compensation (<see cref="PoolScheduling"/>).</summary>
         [FieldOffset(0xC3)] public bool CountedBlocked;
+        /// <summary>1 while waiting; the wake and the timeout that would end the wait race to claim it (2).</summary>
+        [FieldOffset(0xC4)] public int WaitState;
+        /// <summary>The lock that guards <see cref="WaitingOn"/>.</summary>
+        [FieldOffset(0xC8)] public SpinLock* WaitLock;
+        [FieldOffset(0xD0)] public ThreadControlBlock* PreviousSleeper;
+        [FieldOffset(0xD8)] public int SleeperCpu;
+        [FieldOffset(0xDC)] public SpinLock JoinLock;
+        /// <summary>The slice a woken thread runs with: what its waker had left (0: a full quantum).</summary>
+        [FieldOffset(0xE0)] public ulong InheritedSlice;
+        /// <summary>Threads waiting in <see cref="Scheduler.Join"/>, under <see cref="JoinLock"/>.</summary>
+        [FieldOffset(0xE8)] public WaitQueue Joiners;
+        /// <summary>
+        /// Nonzero while the thread is inside the execution engine compiling code: its waits there are for another
+        /// thread's compilation, not blocking work, and do not count for compensation.
+        /// </summary>
+        [FieldOffset(0xF8)] public int EngineDepth;
     }
 
-    /// <summary>FIFO of threads blocked on something; manipulated only inside an <see cref="InterruptGuard"/>.</summary>
+    /// <summary>FIFO of threads (a wait queue or a run queue), guarded by its owner's <see cref="SpinLock"/>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe struct WaitQueue
     {
         public ThreadControlBlock* Head;
+        public ThreadControlBlock* Tail;
 
         /// <summary>Puts <paramref name="thread"/> first: the next to wake (last in, first out).</summary>
         public void Push(ThreadControlBlock* thread)
         {
             thread->Next = Head;
             Head = thread;
+            if (Tail == null)
+                Tail = thread;
         }
 
         public void Enqueue(ThreadControlBlock* thread)
         {
             thread->Next = null;
-            if (Head == null)
-            {
+            if (Tail == null)
                 Head = thread;
-                return;
-            }
-            ThreadControlBlock* tail = Head;
-            while (tail->Next != null)
-                tail = tail->Next;
-            tail->Next = thread;
+            else
+                Tail->Next = thread;
+            Tail = thread;
         }
 
         public bool Remove(ThreadControlBlock* thread)
         {
-            fixed (ThreadControlBlock** head = &Head)
+            ThreadControlBlock* previous = null;
+            for (ThreadControlBlock* current = Head; current != null; previous = current, current = current->Next)
             {
-                ThreadControlBlock** link = head;
-                while (*link != null && *link != thread)
-                    link = &(*link)->Next;
-                if (*link == null)
-                    return false;
-                *link = thread->Next;
+                if (current != thread)
+                    continue;
+                if (previous == null)
+                    Head = thread->Next;
+                else
+                    previous->Next = thread->Next;
+                if (Tail == thread)
+                    Tail = previous;
                 thread->Next = null;
                 return true;
             }
+            return false;
         }
 
         public ThreadControlBlock* Dequeue()
@@ -153,6 +177,8 @@ namespace OsNet.Kernel.Threading
             if (thread != null)
             {
                 Head = thread->Next;
+                if (Head == null)
+                    Tail = null;
                 thread->Next = null;
             }
             return thread;

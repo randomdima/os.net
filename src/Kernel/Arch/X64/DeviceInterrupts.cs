@@ -47,10 +47,11 @@ namespace OsNet.Kernel.Arch.X64
             guard.Exit();
         }
 
+        /// <remarks>Reads the line table without a lock: a line freed meanwhile only counts one more interrupt.</remarks>
         private static void Dispatch(InterruptFrame* frame)
         {
             System.Threading.Interlocked.Increment(ref s_delivered);
-            s_lines[frame->Vector - FirstVector]?.Deliver();
+            System.Threading.Volatile.Read(ref s_lines[frame->Vector - FirstVector])?.Deliver();
             LocalApic.EndOfInterrupt();
         }
     }
@@ -63,6 +64,7 @@ namespace OsNet.Kernel.Arch.X64
     {
         private readonly Action _onInterrupt;
         private readonly KernelEvent _signal = new KernelEvent(autoReset: false, kind: WaitKind.Io);
+        private SpinLock _lock;
         private int _pending;
         private long _delivered;
         private bool _closed;
@@ -74,13 +76,20 @@ namespace OsNet.Kernel.Arch.X64
 
         public long Delivered => System.Threading.Volatile.Read(ref _delivered);
 
-        /// <summary>Interrupt context, under the kernel lock: count, then wake the waiters.</summary>
-        internal void Deliver()
+        /// <summary>Interrupt context: count, then wake the waiters.</summary>
+        internal unsafe void Deliver()
         {
-            _delivered++;
-            _pending++;
+            KernelEvent group;
+            fixed (SpinLock* guard = &_lock)
+            {
+                guard->AcquireWithInterruptsOff();
+                _delivered++;
+                _pending++;
+                group = _group;
+                guard->ReleaseKeepingInterruptsOff();
+            }
             _signal.Set();
-            _group?.Set();
+            group?.Set();
             _onInterrupt?.Invoke();
         }
 
@@ -110,40 +119,50 @@ namespace OsNet.Kernel.Arch.X64
 
         /// <summary>Consumes the interrupts that arrived since the last wait or take, without waiting.</summary>
         /// <returns>Their number (0 if none); -1 once the line is closed.</returns>
-        public int Take()
+        public unsafe int Take()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            int result = _closed ? -1 : _pending;
-            _pending = 0;
-            if (!_closed)
-                _signal.Reset();
-            guard.Exit();
-            return result;
+            fixed (SpinLock* guard = &_lock)
+            {
+                ulong flags = guard->Acquire();
+                int result = _closed ? -1 : _pending;
+                _pending = 0;
+                if (!_closed)
+                    _signal.Reset();
+                guard->Release(flags);
+                return result;
+            }
         }
 
         /// <summary>From now on an interrupt on this line also sets <paramref name="group"/>.</summary>
-        public void JoinGroup(KernelEvent group)
+        public unsafe void JoinGroup(KernelEvent group)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            _group = group;
-            guard.Exit();
-            if (_pending != 0)
-                group.Set();
+            fixed (SpinLock* guard = &_lock)
+            {
+                ulong flags = guard->Acquire();
+                _group = group;
+                bool pending = _pending != 0;
+                guard->Release(flags);
+                if (pending)
+                    group.Set();
+            }
         }
 
         /// <summary>Frees the vector and wakes every waiter, which sees -1. The device must already be told to stop signalling.</summary>
-        public void Close()
+        public unsafe void Close()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            if (_closed)
+            KernelEvent group;
+            fixed (SpinLock* guard = &_lock)
             {
-                guard.Exit();
-                return;
+                ulong flags = guard->Acquire();
+                bool wasClosed = _closed;
+                _closed = true;
+                group = _group;
+                guard->Release(flags);
+                if (wasClosed)
+                    return;
             }
-            _closed = true;
             _signal.Set();
-            _group?.Set();
-            guard.Exit();
+            group?.Set();
             DeviceInterrupts.Free(this);
         }
 

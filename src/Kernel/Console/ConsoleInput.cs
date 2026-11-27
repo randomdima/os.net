@@ -19,6 +19,9 @@ namespace OsNet.Kernel.Console
         private static KernelEvent s_available;
         private static KernelEvent s_dumpRequested;
         private static ThreadControlBlock* s_owner;
+#pragma warning disable CS0649 // accessed through `fixed`
+        private static SpinLock s_lock;
+#pragma warning restore CS0649
         private const char DumpThreads = '\x1C';
 
         public static ulong Dropped => s_dropped;
@@ -52,14 +55,23 @@ namespace OsNet.Kernel.Console
                 s_dumpRequested.Set();
                 return;
             }
-            if (s_count == Capacity)
+            fixed (SpinLock* guard = &s_lock)
             {
-                s_dropped++;
-                return;
+                ulong flags = guard->Acquire();
+                bool stored = s_count < Capacity;
+                if (stored)
+                {
+                    s_buffer[(s_head + s_count) % Capacity] = c;
+                    s_count++;
+                }
+                else
+                {
+                    s_dropped++;
+                }
+                guard->Release(flags);
+                if (stored)
+                    s_available.Set();
             }
-            s_buffer[(s_head + s_count) % Capacity] = c;
-            s_count++;
-            s_available.Set();
         }
 
         /// <summary>
@@ -68,10 +80,13 @@ namespace OsNet.Kernel.Console
         /// </summary>
         public static void Claim(ThreadControlBlock* owner)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            s_owner = owner;
+            fixed (SpinLock* guard = &s_lock)
+            {
+                ulong flags = guard->Acquire();
+                s_owner = owner;
+                guard->Release(flags);
+            }
             s_available.Set();
-            guard.Exit();
         }
 
         /// <summary>Waits for the next character.</summary>
@@ -80,23 +95,26 @@ namespace OsNet.Kernel.Console
         {
             while (true)
             {
-                InterruptGuard guard = InterruptGuard.Enter();
-                if (s_owner != null && s_owner != Scheduler.Current)
+                fixed (SpinLock* guard = &s_lock)
                 {
-                    guard.Exit();
-                    c = '\0';
-                    return false;
+                    ulong flags = guard->Acquire();
+                    if (s_owner != null && s_owner != Scheduler.Current)
+                    {
+                        guard->Release(flags);
+                        c = '\0';
+                        return false;
+                    }
+                    if (s_count > 0)
+                    {
+                        c = s_buffer[s_head];
+                        s_head = (s_head + 1) % Capacity;
+                        s_count--;
+                        guard->Release(flags);
+                        return true;
+                    }
+                    s_available.Reset();
+                    guard->Release(flags);
                 }
-                if (s_count > 0)
-                {
-                    c = s_buffer[s_head];
-                    s_head = (s_head + 1) % Capacity;
-                    s_count--;
-                    guard.Exit();
-                    return true;
-                }
-                s_available.Reset();
-                guard.Exit();
                 s_available.Wait();
             }
         }

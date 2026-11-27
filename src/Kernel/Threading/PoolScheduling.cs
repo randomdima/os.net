@@ -7,6 +7,10 @@ namespace OsNet.Kernel.Threading
     /// </summary>
     internal static unsafe class PoolScheduling
     {
+#pragma warning disable CS0649 // accessed through `fixed`
+        private static SpinLock s_parkLock;
+        private static SpinLock s_compensatorsLock;
+#pragma warning restore CS0649
         private static WaitQueue s_parked;
         /// <summary>Releases that found no parked worker; the next to park takes one instead of waiting.</summary>
         private static int s_wakeTokens;
@@ -23,9 +27,7 @@ namespace OsNet.Kernel.Threading
         {
             if ((uint)role > (uint)ThreadRole.Service)
                 return;
-            InterruptGuard guard = InterruptGuard.Enter();
             Scheduler.Current->Role = (ThreadRole)role;
-            guard.Exit();
         }
 
         /// <summary>OsNetApps_ExpectWait: the calling thread's next user-level wait is a sleep or an I/O wait.</summary>
@@ -46,29 +48,53 @@ namespace OsNet.Kernel.Threading
         /// </remarks>
         public static int Park(int timeoutMilliseconds)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = ParkLock->Acquire();
             bool released = true;
             if (s_wakeTokens > 0)
                 s_wakeTokens--;
             else if (timeoutMilliseconds < 0)
-                Scheduler.Block(Parked, WaitKind.IdlePark, lastInFirstOut: true);
-            else if (!Scheduler.BlockWithTimeout(Parked, (ulong)timeoutMilliseconds, WaitKind.IdlePark, lastInFirstOut: true))
+                Scheduler.Block(Parked, ParkLock, WaitKind.IdlePark, lastInFirstOut: true);
+            else if (!Scheduler.BlockWithTimeout(Parked, ParkLock, (ulong)timeoutMilliseconds, WaitKind.IdlePark, lastInFirstOut: true))
             {
                 released = s_wakeTokens > 0;
                 if (released)
                     s_wakeTokens--;
             }
-            guard.Exit();
+            ParkLock->Release(flags);
             return released ? 1 : 0;
         }
 
-        /// <summary>OsNetApps_PoolUnpark: <c>LowLevelLifoSemaphore.WakeOne</c>: releases the most recently parked worker.</summary>
+        /// <summary>
+        /// OsNetApps_PoolUnpark: <c>LowLevelLifoSemaphore.WakeOne</c>. Releases the most recently parked worker whose last
+        /// CPU idles, so it starts there at once with a warm cache; else the most recently parked one (S4).
+        /// </summary>
         public static void Unpark()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            if (!Scheduler.WakeOne(Parked))
+            ulong flags = ParkLock->Acquire();
+            bool released = false;
+            for (ThreadControlBlock* worker = s_parked.Head; worker != null && !released; )
+            {
+                ThreadControlBlock* next = worker->Next;
+                if (Scheduler.IsIdle(worker->Cpu))
+                {
+                    s_parked.Remove(worker);
+                    released = Scheduler.TryWake(worker);
+                }
+                worker = next;
+            }
+            if (!released && !Scheduler.WakeOne(Parked))
                 s_wakeTokens++;
-            guard.Exit();
+            ParkLock->Release(flags);
+        }
+
+        private static SpinLock* ParkLock
+        {
+            get { fixed (SpinLock* l = &s_parkLock) return l; }
+        }
+
+        private static SpinLock* CompensatorsLock
+        {
+            get { fixed (SpinLock* l = &s_compensatorsLock) return l; }
         }
 
         private static WaitQueue* Parked
@@ -81,22 +107,27 @@ namespace OsNet.Kernel.Threading
             get { fixed (WaitQueue* queue = &s_compensators) return queue; }
         }
 
-        /// <summary>From the scheduler, under the kernel lock: a pool worker starts a wait other than an idle park.</summary>
+        /// <summary>From the scheduler, interrupts off: a pool worker starts a wait other than an idle park.</summary>
         internal static void OnWorkerBlocked(ThreadControlBlock* worker)
         {
             worker->CountedBlocked = true;
-            s_blockedWorkers++;
-            if (s_blockedWorkers != s_reportedBlocked)
-                Scheduler.WakeAll(Compensators);
+            Changed(+1);
         }
 
-        /// <summary>From the scheduler, under the kernel lock: that wait ended.</summary>
+        /// <summary>From the scheduler, interrupts off: that wait ended.</summary>
         internal static void OnWorkerUnblocked(ThreadControlBlock* worker)
         {
             worker->CountedBlocked = false;
-            s_blockedWorkers--;
+            Changed(-1);
+        }
+
+        private static void Changed(int delta)
+        {
+            CompensatorsLock->AcquireWithInterruptsOff();
+            s_blockedWorkers += delta;
             if (s_blockedWorkers != s_reportedBlocked)
                 Scheduler.WakeAll(Compensators);
+            CompensatorsLock->ReleaseKeepingInterruptsOff();
         }
 
         /// <summary>
@@ -105,12 +136,12 @@ namespace OsNet.Kernel.Threading
         /// </summary>
         public static int BlockedWait(int reported)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            ulong flags = CompensatorsLock->Acquire();
             s_reportedBlocked = reported;
             while (s_blockedWorkers == reported)
-                Scheduler.Block(Compensators, WaitKind.IdlePark);
+                Scheduler.Block(Compensators, CompensatorsLock, WaitKind.IdlePark);
             int blocked = s_blockedWorkers;
-            guard.Exit();
+            CompensatorsLock->Release(flags);
             return blocked;
         }
     }

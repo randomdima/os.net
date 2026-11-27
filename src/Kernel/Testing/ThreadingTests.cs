@@ -157,8 +157,8 @@ namespace OsNet.Kernel.Testing
                 {
                     Scheduler.Yield();   // switch while this thread's exception is being handled
                     if (e.Owner != me)
-                        s_exceptionMismatches++;
-                    s_exceptionsCaught++;
+                        System.Threading.Interlocked.Increment(ref s_exceptionMismatches);
+                    System.Threading.Interlocked.Increment(ref s_exceptionsCaught);
                 }
             }
         }

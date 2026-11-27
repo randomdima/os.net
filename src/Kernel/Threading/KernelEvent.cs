@@ -1,11 +1,15 @@
 namespace OsNet.Kernel.Threading
 {
     /// <summary>Kernel event: threads block until it is set. Auto-reset events release one waiter per <see cref="Set"/>.</summary>
-    /// <remarks>A heap object; the managed heap never moves objects, so the embedded wait queue's address is stable.</remarks>
+    /// <remarks>
+    /// A heap object; the managed heap never moves objects, so the embedded lock and wait queue keep their addresses.
+    /// <see cref="Set"/> is safe in interrupt handlers.
+    /// </remarks>
     internal sealed unsafe class KernelEvent
     {
         private readonly bool _autoReset;
         private readonly WaitKind _kind;
+        private SpinLock _lock;
         private bool _signaled;
         private WaitQueue _waiters;
 
@@ -19,57 +23,58 @@ namespace OsNet.Kernel.Threading
 
         public void Wait()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            fixed (SpinLock* guard = &_lock)
             fixed (WaitQueue* waiters = &_waiters)
             {
+                ulong flags = guard->Acquire();
                 while (!_signaled)
-                    Scheduler.Block(waiters, _kind);
+                    Scheduler.Block(waiters, guard, _kind);
+                if (_autoReset)
+                    _signaled = false;
+                guard->Release(flags);
             }
-            if (_autoReset)
-                _signaled = false;
-            guard.Exit();
         }
 
         /// <summary>Waits up to <paramref name="milliseconds"/>; true if the event was set.</summary>
         public bool Wait(ulong milliseconds)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            fixed (SpinLock* guard = &_lock)
             fixed (WaitQueue* waiters = &_waiters)
             {
+                ulong flags = guard->Acquire();
                 if (!_signaled)
-                    Scheduler.BlockWithTimeout(waiters, milliseconds, _kind);
+                    Scheduler.BlockWithTimeout(waiters, guard, milliseconds, _kind);
+                bool signaled = _signaled;
+                if (signaled && _autoReset)
+                    _signaled = false;
+                guard->Release(flags);
+                return signaled;
             }
-            bool signaled = _signaled;
-            if (signaled && _autoReset)
-                _signaled = false;
-            guard.Exit();
-            return signaled;
         }
 
         public void Set()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
+            fixed (SpinLock* guard = &_lock)
             fixed (WaitQueue* waiters = &_waiters)
             {
+                ulong flags = guard->Acquire();
+                _signaled = true;
                 if (_autoReset)
-                {
-                    _signaled = true;
                     Scheduler.WakeOne(waiters);
-                }
                 else
-                {
-                    _signaled = true;
                     Scheduler.WakeAll(waiters);
-                }
+                guard->Release(flags);
             }
-            guard.Exit();
         }
 
         public void Reset()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            _signaled = false;
-            guard.Exit();
+            fixed (SpinLock* guard = &_lock)
+            {
+                ulong flags = guard->Acquire();
+                _signaled = false;
+                guard->Release(flags);
+            }
         }
     }
 }

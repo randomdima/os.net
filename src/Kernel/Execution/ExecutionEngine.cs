@@ -37,6 +37,15 @@ namespace OsNet.Kernel.Execution
             ("System.Diagnostics.Debugger.IsSupported", false),
         };
 
+        /// <summary>
+        /// Runtime properties os.net sets differently from upstream. Blocked threads are cheap here (Scheduling-Plan.md S6),
+        /// so the pool adds up to eight workers per CPU for blocked ones before it starts spacing new workers out.
+        /// </summary>
+        private static readonly (string Name, string Value)[] s_data =
+        {
+            ("System.Threading.ThreadPool.Blocking.ThreadsToAddWithoutDelay_ProcCountFactor", "8"),
+        };
+
         /// <remarks>
         /// Then every <c>app.name=value</c> kernel command-line option becomes <c>AppContext.SetData(name, value)</c>, as a
         /// runtimeconfig.json property: e.g. <c>app.System.Threading.ThreadPool.MinThreads=8</c>.
@@ -48,6 +57,8 @@ namespace OsNet.Kernel.Execution
                 setSwitch(AppObjects.NewString(name), value);
 
             s_setData = (delegate*<void*, void*, void>)MethodEntryPoints.Code(CoreLib.Method("System", "AppContext", "SetData"));
+            foreach ((string name, string value) in s_data)
+                SetData(name, value);
             Boot.CommandLine.ForEachOption("app", &SetData);
         }
 

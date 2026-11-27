@@ -4,8 +4,11 @@ using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel.Arch.X64
 {
-    /// <summary>Each CPU's local APIC in xAPIC (MMIO) mode: end-of-interrupt, the periodic timer and IPIs.</summary>
-    /// <remarks>x2APIC and TSC-deadline mode are not used yet (Scheduling-Plan.md S5 plans a one-shot timer).</remarks>
+    /// <summary>Each CPU's local APIC in xAPIC (MMIO) mode: end-of-interrupt, the one-shot timer and IPIs.</summary>
+    /// <remarks>
+    /// The timer counts down from a value computed with the frequency calibrated at boot; TSC-deadline mode would save the
+    /// conversion but is not universal under emulation. x2APIC is not used.
+    /// </remarks>
     internal static class LocalApic
     {
         private const ulong ApicBaseEnable = 1UL << 11;
@@ -28,14 +31,12 @@ namespace OsNet.Kernel.Arch.X64
 
         private const uint SpuriousSoftwareEnable = 1u << 8;
         private const uint LvtMasked = 1u << 16;
-        private const uint LvtTimerPeriodic = 1u << 17;
         private const uint TimerDivideBy16 = 0x3;
 
         private const ulong CalibrationMicroseconds = 10_000;
 
         private static ulong s_registers;
         private static ulong s_timerTicksPerSecond;
-        private static uint s_timerPeriod;
 
         public static uint Id => Read(RegisterId) >> 24;
         public static ulong TimerFrequency => s_timerTicksPerSecond;
@@ -64,8 +65,8 @@ namespace OsNet.Kernel.Arch.X64
             Write(RegisterSpurious, SpuriousSoftwareEnable | Interrupts.SpuriousVector);
         }
 
-        /// <summary>Starts the timer firing <paramref name="vector"/> at <paramref name="hz"/>, calibrated against the TSC.</summary>
-        public static void StartPeriodicTimer(byte vector, ulong hz)
+        /// <summary>Measures the timer's frequency against the TSC (bootstrap CPU, once); the timer stays stopped.</summary>
+        public static void CalibrateTimer(byte vector)
         {
             Write(RegisterTimerDivide, TimerDivideBy16);
             Write(RegisterLvtTimer, LvtMasked | vector);
@@ -73,23 +74,38 @@ namespace OsNet.Kernel.Arch.X64
             Tsc.SpinMicroseconds(CalibrationMicroseconds);
             uint elapsed = uint.MaxValue - Read(RegisterTimerCurrentCount);
             Write(RegisterTimerInitialCount, 0);
-
             s_timerTicksPerSecond = (ulong)elapsed * (1_000_000 / CalibrationMicroseconds);
-            ulong period = s_timerTicksPerSecond / hz;
-            if (period == 0 || period > uint.MaxValue)
-                Panic.Halt("local APIC timer period out of range");
-
-            s_timerPeriod = (uint)period;
-            Write(RegisterLvtTimer, LvtTimerPeriodic | vector);
-            Write(RegisterTimerInitialCount, (uint)period);
+            if (s_timerTicksPerSecond < 1_000_000)
+                Panic.Halt("local APIC timer slower than 1 MHz");
         }
 
-        /// <summary>Starts the calling CPU's timer with the period the bootstrap CPU calibrated (APs; allocation-free).</summary>
-        public static void StartPeriodicTimerOnThisCpu(byte vector)
+        /// <summary>Sets up the calling CPU's timer in one-shot mode on <paramref name="vector"/>, stopped (allocation-free).</summary>
+        public static void EnableTimerOnThisCpu(byte vector)
         {
             Write(RegisterTimerDivide, TimerDivideBy16);
-            Write(RegisterLvtTimer, LvtTimerPeriodic | vector);
-            Write(RegisterTimerInitialCount, s_timerPeriod);
+            Write(RegisterLvtTimer, vector);
+            Write(RegisterTimerInitialCount, 0);
+        }
+
+        /// <summary>Fires the calling CPU's timer once after <paramref name="nanoseconds"/> (rounded up to a timer tick); 0 stops it.</summary>
+        public static void ArmTimer(ulong nanoseconds)
+        {
+            if (nanoseconds == 0)
+            {
+                Write(RegisterTimerInitialCount, 0);
+                return;
+            }
+            ulong count = nanoseconds / 1000 * s_timerTicksPerSecond / 1_000_000 + 1;
+            Write(RegisterTimerInitialCount, count > uint.MaxValue ? uint.MaxValue : (uint)count);
+        }
+
+        /// <summary>Sends a fixed interrupt with <paramref name="vector"/> to the CPU whose local APIC has <paramref name="apicId"/>.</summary>
+        public static void SendTo(int apicId, byte vector)
+        {
+            while ((Read(RegisterInterruptCommandLow) & IcrDeliveryPending) != 0)
+                Cpu.Pause();
+            Write(RegisterInterruptCommandHigh, (uint)apicId << 24);
+            Write(RegisterInterruptCommandLow, vector);
         }
 
         /// <summary>Sends a fixed interrupt with <paramref name="vector"/> to every other CPU.</summary>

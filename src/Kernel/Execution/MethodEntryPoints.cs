@@ -149,11 +149,29 @@ namespace OsNet.Kernel.Execution
             return precode;
         }
 
-        /// <remarks>The entry's own lock makes threads first calling the same method wait for one compilation.</remarks>
+        /// <remarks>
+        /// The entry's own lock makes threads first calling the same method wait for one compilation. A pool worker
+        /// waiting here is not reported blocked (<see cref="Threading.ThreadControlBlock.EngineDepth"/>): more workers
+        /// would only wait for the same compilations.
+        /// </remarks>
         private static void* EnsureCompiled(Entry entry)
         {
             if (entry.Code != null)
                 return entry.Code;
+            Threading.ThreadControlBlock* self = Threading.Scheduler.Current;
+            self->EngineDepth++;
+            try
+            {
+                return CompileOnce(entry);
+            }
+            finally
+            {
+                self->EngineDepth--;
+            }
+        }
+
+        private static void* CompileOnce(Entry entry)
+        {
             lock (entry)
             {
                 if (entry.Code == null)

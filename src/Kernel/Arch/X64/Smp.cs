@@ -103,7 +103,12 @@ namespace OsNet.Kernel.Arch.X64
             Threading.Scheduler.AdoptApplicationProcessor(start->Thread);
         }
 
-        private static void OnStopInterrupt(InterruptFrame* frame) => LocalApic.EndOfInterrupt();
+        private static void OnStopInterrupt(InterruptFrame* frame)
+        {
+            LocalApic.EndOfInterrupt();
+            if (StopRequested)
+                Park();
+        }
 
         /// <summary>Whether a collection wants every other CPU parked.</summary>
         public static bool StopRequested => Volatile.Read(ref s_stopRequested) != 0;
@@ -113,9 +118,9 @@ namespace OsNet.Kernel.Arch.X64
         /// spilled and its stack pointer recorded in its running thread). They stay parked until <see cref="ResumeOthers"/>.
         /// </summary>
         /// <remarks>
-        /// A CPU parks where it spins for the kernel lock. The IPI brings in those running without it (in managed code,
-        /// or halted), since their interrupt handler must take the lock first. Every CPU without the lock either has
-        /// interrupts enabled or is spinning for it.
+        /// A CPU parks where it spins for the kernel lock, or in the IPI's handler. A CPU with interrupts off holds a
+        /// spinlock or spins for one; the holders run on, since no CPU parks holding one, and it takes the IPI once its
+        /// section ends.
         /// </remarks>
         public static void StopOthers()
         {

@@ -5,7 +5,8 @@ namespace OsNet.Kernel.Drivers.Pci
 {
     /// <summary>
     /// A device's MSI-X capability (PCI Local Bus 3.0, 6.8.2): a table of message address/data pairs in a memory
-    /// BAR, one per interrupt source. Each routed entry delivers a fixed, edge-triggered vector to the bootstrap CPU.
+    /// BAR, one per interrupt source. Each routed entry delivers a fixed, edge-triggered vector to one CPU, the CPUs taken
+    /// in turn (Tech-Debt R26).
     /// </summary>
     internal sealed unsafe class MsiX
     {
@@ -16,7 +17,6 @@ namespace OsNet.Kernel.Drivers.Pci
         private const int EntryBytes = 16;
 
         private readonly byte* _table;
-        private readonly uint _destinationApicId;
 
         private MsiX(PciDevice pci, int capability)
         {
@@ -24,7 +24,6 @@ namespace OsNet.Kernel.Drivers.Pci
             TableSize = (control & 0x7FF) + 1;
             uint tableLocation = pci.ReadDword(capability + 4);
             _table = pci.MapBar((int)(tableLocation & 7), tableLocation & ~7u, (uint)(TableSize * EntryBytes));
-            _destinationApicId = LocalApic.Id;
             for (int entry = 0; entry < TableSize; entry++)
                 Volatile.Write(ref *(uint*)(_table + entry * EntryBytes + 12), 1);      // masked until routed
             pci.WriteWord(capability + 2, (ushort)((control | ControlEnable) & ~ControlFunctionMask));
@@ -42,11 +41,12 @@ namespace OsNet.Kernel.Drivers.Pci
         /// <summary>Stops table entry <paramref name="entry"/> from signalling.</summary>
         public void Mask(int entry) => Volatile.Write(ref *(uint*)(_table + entry * EntryBytes + 12), 1);
 
-        /// <summary>Points table entry <paramref name="entry"/> at <paramref name="vector"/> on the bootstrap CPU and unmasks it.</summary>
+        /// <summary>Points table entry <paramref name="entry"/> at <paramref name="vector"/> on the next CPU in turn and unmasks it.</summary>
         public void Route(int entry, byte vector)
         {
             byte* slot = _table + entry * EntryBytes;
-            Volatile.Write(ref *(uint*)slot, (uint)(MessageAddressBase | (_destinationApicId << 12)));
+            uint destination = (uint)Threading.Scheduler.NextInterruptTarget();
+            Volatile.Write(ref *(uint*)slot, (uint)(MessageAddressBase | (destination << 12)));
             Volatile.Write(ref *(uint*)(slot + 4), 0);
             Volatile.Write(ref *(uint*)(slot + 8), vector);
             Volatile.Write(ref *(uint*)(slot + 12), 0);
