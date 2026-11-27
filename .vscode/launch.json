@@ -18,6 +18,34 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            "name": "os.net: boot with virtio-gpu (BIOS)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run GPU=2d",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "os.net: boot with virtio-gpu (UEFI)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run-uefi GPU=2d",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "os.net: GPU end-to-end test",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make gpu-test",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Venus reference guest (Linux, GTK window)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "tools/venus-guest.sh --gtk --keep",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "os.net: boot with kernel options",
             "type": "node-terminal",
             "request": "launch",
