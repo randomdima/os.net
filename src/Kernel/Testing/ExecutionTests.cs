@@ -55,6 +55,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.tasks_runtime_async", &TasksRuntimeAsync);
             run.Run("ee.run_tasks", &RunsTasks);
             run.Run("ee.pool_threads_have_roles", &PoolThreadsHaveRoles);
+            run.Run("ee.pool_compensates_blocking", &PoolCompensatesBlocking);
             run.Run("ee.app_not_found", &AppNotFound);
             run.Run("ee.app_catches_jit_failure", &AppCatchesJitFailure);
             run.Run("ee.tiering_promotes_hot_methods", &TieringPromotesHotMethods);
@@ -288,6 +289,13 @@ namespace OsNet.Kernel.Testing
             Assert.True(s_poolGates == 1, "one pool gate thread marked");
             Assert.True(s_idleParked > 0, "an idle worker parked in the kernel");
         }
+
+        /// <summary>
+        /// Every pool worker blocks in lock, Monitor.Wait, Sleep or a socket read; queued work still starts within 250 ms
+        /// (Scheduling-Plan.md S3), not after the pool's starvation check (500 ms and more).
+        /// </summary>
+        private static void PoolCompensatesBlocking() =>
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "blocking", "250" }), "schedbench blocking: queued work started within 250 ms");
 
         private static void RunsTasks() => Assert.Equal(0, (ulong)ExecutionEngine.Run("tasks"), "tasks.dll exit code");
 

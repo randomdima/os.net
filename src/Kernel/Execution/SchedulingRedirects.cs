@@ -13,6 +13,8 @@ namespace OsNet.Kernel.Execution
     /// kernel their role (<c>OsNet.Runtime.ThreadRoles</c>), and <c>Thread.Sleep</c> announces a sleep;</item>
     /// <item>the pool's one semaphore parks and releases idle workers in the kernel (<c>OsNetApps_PoolPark</c> and
     /// <c>OsNetApps_PoolUnpark</c>), which therefore knows an idle park from a block in user code;</item>
+    /// <item><c>ThreadPool.NotifyThreadBlocked</c> reports nothing: the kernel counts every block of a pool worker,
+    /// <c>Task.Wait</c>'s included, and <c>ThreadRoles</c>' compensation thread passes the count to the pool.</item>
     /// </list>
     /// </summary>
     /// <remarks>
@@ -31,6 +33,8 @@ namespace OsNet.Kernel.Execution
             if (Is(owner, "System.Net.Sockets", "SocketAsyncEngine") && Named(method, "EventLoop", 0)
                 && owner.Module.Assembly.GetName().Name == "System.Net.Sockets")
                 return Prologue(method, il, "MarkSocketEngine");
+            if (Is(owner, "OsNet.Runtime", "ThreadRoles") && owner.Module.Assembly.GetName().Name == "OsNet.Runtime")
+                return ThreadRolesBody(method);
             return null;
         }
 
@@ -61,6 +65,44 @@ namespace OsNet.Kernel.Execution
                 if (Named(method, "WakeOne", 0) && !method.Signature.IsStatic)
                     return Forward(method, "PoolUnpark");
                 return null;
+            }
+            if (owner.Name.StringEquals("ThreadPool") && Named(method, "NotifyThreadBlocked", 0) && method.Signature.IsStatic)
+            {
+                var emitter = new ILEmitter();
+                ILCodeStream code = emitter.NewCodeStream();
+                code.EmitLdc(0);
+                code.Emit(ILOpcode.ret);
+                return emitter.Link(method);
+            }
+            return null;
+        }
+
+        /// <summary>Bodies the engine gives <c>ThreadRoles</c>' placeholders: calls into CoreLib internals.</summary>
+        private static MethodIL ThreadRolesBody(MethodDesc method)
+        {
+            bool blocked = Named(method, "NotifyBlocked", 0);
+            if (blocked || Named(method, "NotifyUnblocked", 0))
+            {
+                MetadataType pool = CoreLib.Type("System.Threading", "PortableThreadPool");
+                FieldDesc instance = pool.GetField("ThreadPoolInstance"u8) ?? throw Missing("PortableThreadPool.ThreadPoolInstance");
+                MethodDesc notify = Required(pool, blocked ? "NotifyThreadBlocked" : "NotifyThreadUnblocked", 0);
+                var emitter = new ILEmitter();
+                ILCodeStream code = emitter.NewCodeStream();
+                code.Emit(ILOpcode.ldsfld, emitter.NewToken(instance));
+                code.Emit(ILOpcode.call, emitter.NewToken(notify));
+                code.Emit(ILOpcode.ret);
+                return emitter.Link(method);
+            }
+            if (Named(method, "MarkPoolThread", 1))
+            {
+                MethodDesc setter = Required(CoreLib.Type("System.Threading", "Thread"), "set_IsThreadPoolThread", 1);
+                var emitter = new ILEmitter();
+                ILCodeStream code = emitter.NewCodeStream();
+                code.EmitLdArg(0);
+                code.EmitLdc(1);
+                code.Emit(ILOpcode.call, emitter.NewToken(setter));
+                code.Emit(ILOpcode.ret);
+                return emitter.Link(method);
             }
             return null;
         }

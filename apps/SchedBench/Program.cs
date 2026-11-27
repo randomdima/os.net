@@ -23,11 +23,11 @@ namespace OsNet.Apps.SchedBench
                 case "alloc":
                     return Alloc(args.Length > 1 ? int.Parse(args[1]) : 48);
                 case "blocking":
-                    return Blocking() < 3000 ? 0 : 1;
+                    return Blocking() < (args.Length > 1 ? int.Parse(args[1]) : 3000) ? 0 : 1;
                 case "primes":
                     return PrimesOnThreads(args.Length > 1 ? int.Parse(args[1]) : 6_000_000);
                 default:
-                    Console.WriteLine("usage: schedbench alloc [MiB] | blocking | primes [LIMIT]");
+                    Console.WriteLine("usage: schedbench alloc [MiB] | blocking [BOUND-MS] | primes [LIMIT]");
                     return 2;
             }
         }
