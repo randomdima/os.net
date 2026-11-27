@@ -32,6 +32,20 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            "name": "os.net: boot with Venus (BIOS)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run GPU=venus",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "os.net: Venus tests",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make venus-test",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "os.net: GPU end-to-end test",
             "type": "node-terminal",
             "request": "launch",
