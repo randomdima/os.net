@@ -20,10 +20,7 @@ namespace OsNet.Kernel.Execution
         private NativeList _nativeBlocks;
         /// <summary>Dependent handles from the keeper to the GC statics objects of the context's types.</summary>
         private NativeList _staticRoots;
-        /// <summary>
-        /// Published for the collector (<see cref="CollectorSnapshot"/>): the counts of code ranges and type chunks, then
-        /// the code's sorted (start, end) pairs and the chunks' (start, end) pairs.
-        /// </summary>
+        /// <summary>The code ranges published for the collector (<see cref="CollectorSnapshot"/>): a count, then sorted (start, end) pairs.</summary>
         private nint* _codeSnapshot;
 
         /// <summary>The object the context's statics hang off; pinned (ContextCollector).</summary>
@@ -54,7 +51,7 @@ namespace OsNet.Kernel.Execution
                 ulong start = (_typeCursor + alignment - 1) & ~(alignment - 1);
                 if (_typeCursor == 0 || start + bytes > _typeEnd)
                 {
-                    ulong chunk = TypeHeap.AllocateChunk(bytes + alignment, out ulong size);
+                    ulong chunk = TypeHeap.AllocateChunk(bytes + alignment, Id, out ulong size);
                     if (chunk == 0)
                     {
                         _unreclaimable = true;
@@ -172,7 +169,7 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// For an unloading context, outside any collection: flags its MethodTables collectible (the GC then asks for the
-        /// keeper of each of its objects) and publishes its code and type ranges.
+        /// keeper of each of its objects) and publishes its code ranges.
         /// </summary>
         public void PrepareForCollection()
         {
@@ -182,16 +179,8 @@ namespace OsNet.Kernel.Execution
                 types = new TypeDesc[_types.Count];
                 _types.CopyTo(types);
                 int blocks = _codeBlocks.Count / 2;
-                int chunks = _typeChunks.Count / 2;
-                var snapshot = (nint*)NativeHeap.Allocate((ulong)(2 + 2 * blocks + 2 * chunks) * (ulong)sizeof(nint));
-                snapshot[0] = CopyCodeRanges(snapshot + 2, blocks);
-                snapshot[1] = chunks;
-                nint* chunkRanges = snapshot + 2 + 2 * snapshot[0];
-                for (int i = 0; i < chunks; i++)
-                {
-                    chunkRanges[2 * i] = _typeChunks[2 * i];
-                    chunkRanges[2 * i + 1] = _typeChunks[2 * i] + _typeChunks[2 * i + 1];
-                }
+                var snapshot = (nint*)NativeHeap.Allocate((ulong)(1 + 2 * blocks) * (ulong)sizeof(nint));
+                snapshot[0] = CopyCodeRanges(snapshot + 1, blocks);
                 nint* previous = _codeSnapshot;
                 _codeSnapshot = snapshot;
                 if (previous != null)

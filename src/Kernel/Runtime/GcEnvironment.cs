@@ -77,7 +77,6 @@ namespace OsNet.Kernel.Runtime
         private static extern int GcScanIsPromotion(void* scanContext);
 
         private static int s_cpuCount = 1;
-        private static ulong s_suspendFlags;
         private static ulong s_suspendedAt;
         private static ulong s_pauseNanoseconds;
         private static int s_condemned;
@@ -222,11 +221,16 @@ namespace OsNet.Kernel.Runtime
             return set;
         }
 
-        /// <summary>Stops every other CPU; this one keeps interrupts off until <see cref="RestartEE"/>.</summary>
+        /// <summary>
+        /// Stops every other CPU. The GC suspends from a preemptive window and goes back to cooperative mode right after,
+        /// so interrupts stay off from here: they are its business again once it returns to <see cref="Allocate"/> or
+        /// <see cref="Collect"/>, not at <see cref="RestartEE"/>, where turning them on would let a stop land between
+        /// an allocation and its MethodTable.
+        /// </summary>
         [RuntimeExport("osnet_gcee_suspend")]
         private static void SuspendEE()
         {
-            s_suspendFlags = SaveFlagsAndDisable();
+            SaveFlagsAndDisable();
             s_suspendedAt = Time.Tsc.Now;
             Smp.StopOthers();
         }
@@ -242,7 +246,6 @@ namespace OsNet.Kernel.Runtime
             GcLastInfo(&heapBytes, &fragmentedBytes, &generation, &compacted);
             GcStatistics.Record(pause, s_condemned, heapBytes, heapBytes - fragmentedBytes);
             Smp.ResumeOthers();
-            RestoreFlags(s_suspendFlags);
             Execution.ContextCollector.AfterCollection();
         }
 

@@ -48,6 +48,11 @@ namespace OsNet.Kernel.Runtime.Unwinding
         public int JitCfiCount;
         /// <summary>The JIT-compiled method's handle in Execution.JitFrames (1-based); 0 for ILC-compiled code.</summary>
         public int JitMethod;
+        /// <summary>
+        /// The JIT-compiled method's GC info (RyuJIT's gcinfoencoder format, shared by its funclets), for precise stack
+        /// roots; null for ILC-compiled code.
+        /// </summary>
+        public byte* GcInfo;
     }
 
     /// <summary>RyuJIT's CFI_CODE (src/coreclr/inc/cfi.h): one unwind step at a code offset of its function or funclet.</summary>

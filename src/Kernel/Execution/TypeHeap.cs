@@ -26,13 +26,26 @@ namespace OsNet.Kernel.Execution
         /// <summary>Bytes mapped now, in every context's chunks.</summary>
         public static ulong CommittedBytes => System.Threading.Volatile.Read(ref s_committed);
 
-        /// <summary>A fresh, zeroed chunk of at least <paramref name="bytes"/>; 0 once the range is used up.</summary>
-        public static ulong AllocateChunk(ulong bytes, out ulong size)
+        /// <summary>The context that owns each chunk-sized slice of the range (0: none); read by the collector, lock-free.</summary>
+        private static int* s_owners;
+
+        /// <summary>The id of the context whose chunk holds <paramref name="address"/>, or 0.</summary>
+        public static int OwnerOf(nint address)
+        {
+            ulong offset = (ulong)address - s_start;
+            return s_owners != null && offset < ReservedBytes ? s_owners[offset / ChunkBytes] : 0;
+        }
+
+        /// <summary>A fresh, zeroed chunk of at least <paramref name="bytes"/> for context <paramref name="owner"/>; 0 once the range is used up.</summary>
+        public static ulong AllocateChunk(ulong bytes, int owner, out ulong size)
         {
             size = PhysicalMemory.AlignUp(bytes < ChunkBytes ? ChunkBytes : bytes, ChunkBytes);
             InterruptGuard guard = InterruptGuard.Enter();
             if (s_start == 0)
+            {
+                s_owners = (int*)NativeHeap.AllocateZeroed(ReservedBytes / ChunkBytes * sizeof(int));
                 s_start = s_next = KernelAddressSpace.ReserveNearKernel(ReservedBytes);
+            }
             ulong chunk = s_next;
             bool fits = chunk + size <= s_start + ReservedBytes;
             if (fits)
@@ -40,6 +53,8 @@ namespace OsNet.Kernel.Execution
             guard.Exit();
             if (!fits)
                 return 0;
+            for (ulong slice = chunk; slice < chunk + size; slice += ChunkBytes)
+                s_owners[(slice - s_start) / ChunkBytes] = owner;
             KernelAddressSpace.Commit(chunk, chunk + size);
             System.Threading.Interlocked.Add(ref s_committed, size);
             return chunk;

@@ -68,7 +68,7 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses, LoadContext owner)
+        public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses, byte* gcInfo, LoadContext owner)
         {
             int method;
             lock (s_methods)
@@ -90,6 +90,7 @@ namespace OsNet.Kernel.Execution
                 description.JitCfi = region.Cfi;
                 description.JitCfiCount = region.CfiCount;
                 description.JitMethod = method;
+                description.GcInfo = gcInfo;
                 if (FrameIterator.Trace)
                 {
                     Diagnostics.Log.Write("[jit] region ");

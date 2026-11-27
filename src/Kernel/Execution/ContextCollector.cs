@@ -36,8 +36,9 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         private struct Candidate
         {
-            /// <summary>The context's snapshot (<see cref="LoadContext.CollectorSnapshot"/>).</summary>
+            /// <summary>The context's code ranges (<see cref="LoadContext.CollectorSnapshot"/>); its types are found by <see cref="TypeHeap.OwnerOf"/>.</summary>
             public nint* Snapshot;
+            public int Id;
             public void* Keeper;
             public bool InUse;
             public bool Referenced;
@@ -145,6 +146,7 @@ namespace OsNet.Kernel.Execution
                 Candidate* candidate = &s_candidates[s_candidateCount++];
                 *candidate = default;
                 candidate->Snapshot = context.CollectorSnapshot;
+                candidate->Id = context.Id;
                 candidate->Keeper = context.Keeper;
                 candidate->InUse = context.InUse;
                 if (candidate->InUse)
@@ -195,10 +197,11 @@ namespace OsNet.Kernel.Execution
             if (s_candidateCount == 0)
                 return null;
             nint type = *(nint*)obj & ~(nint)7;     // the GC marks an object in its MethodTable pointer's low bits
-            for (int i = 0; i < s_candidateCount; i++)
+            int owner = TypeHeap.OwnerOf(type);
+            for (int i = 0; owner != 0 && i < s_candidateCount; i++)
             {
                 Candidate* candidate = &s_candidates[i];
-                if (InTypes(candidate->Snapshot, type))
+                if (candidate->Id == owner)
                 {
                     if (!candidate->Referenced)
                         Keep(candidate, ReasonObject, (ulong)obj);
@@ -268,20 +271,7 @@ namespace OsNet.Kernel.Execution
             _ => "unknown (an object of its type pinned by a stack word?)",
         };
 
-        private static bool InCode(nint* snapshot, nint address) => snapshot != null && InRanges(snapshot + 2, (int)snapshot[0], address);
-
-        private static bool InTypes(nint* snapshot, nint address)
-        {
-            if (snapshot == null)
-                return false;
-            nint* types = snapshot + 2 + 2 * snapshot[0];
-            for (int i = 0; i < (int)snapshot[1]; i++)
-            {
-                if (address >= types[2 * i] && address < types[2 * i + 1])
-                    return true;
-            }
-            return false;
-        }
+        private static bool InCode(nint* snapshot, nint address) => snapshot != null && InRanges(snapshot + 1, (int)snapshot[0], address);
 
         /// <summary>Whether <paramref name="address"/> lies in <paramref name="count"/> sorted (start, end) pairs.</summary>
         private static bool InRanges(nint* ranges, int count, nint address)

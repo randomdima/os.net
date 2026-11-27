@@ -25,7 +25,7 @@ SMP_SUFFIX := $(if $(filter-out 4,$(SMP)),-smp$(SMP))
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
 
-.PHONY: all iso run run-uefi test test-uefi test-smp host-test system-test system-test-uefi check net-bench debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test system-test system-test-uefi check net-bench debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -376,6 +376,13 @@ test-uefi: $(TEST_ISO) $(DISK_IMG)
 # The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another.
 test-smp: $(TEST_ISO) $(DISK_IMG)
 	for n in 1 2 4 8; do $(MAKE) --no-print-directory test SMP=$$n || exit 1; done
+
+# GC stress (OS-Plan.md §7): a collection every GCSTRESS allocations, generations 0, 1 and 2 in turn, each followed by the
+# GC's own heap verification, over the suites that exercise the runtime, the engine's apps and unloading.
+GCSTRESS ?= 2000
+GCSTRESS_TESTS := runtime.,gc.,threads.,smp.,exceptions.,types.,ee.run_hello,ee.run_objects,ee.run_threads,ee.run_tasks,ee.run_bcl,ee.unload
+test-gcstress:
+	$(MAKE) --no-print-directory test TESTS=$(GCSTRESS_TESTS) CMDLINE="gcstress=$(GCSTRESS) gc.HeapVerify=1 $(CMDLINE)"
 
 host-test:
 	dotnet test tests/HostTests --nologo -v q

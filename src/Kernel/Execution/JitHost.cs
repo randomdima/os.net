@@ -67,7 +67,7 @@ namespace OsNet.Kernel.Execution
         /// Keeps arrays whose addresses the JIT holds alive until the compilation ends; the GC does not move objects
         /// (a moving GC needs real pins here).
         /// </summary>
-        [ThreadStatic] private static List<object> t_pinned;
+        [ThreadStatic] private static List<nint> t_pinned;
 
         [ThreadStatic] private static MethodDesc s_methodBeingCompiled;
         /// <summary>The load context of the method being compiled: it owns the code, unwind data and call cells made for it.</summary>
@@ -80,7 +80,8 @@ namespace OsNet.Kernel.Execution
         [ThreadStatic] private static List<JitFrames.Region> t_unwindRegions;
         [ThreadStatic] private static CORINFO_EH_CLAUSE[] s_ehClauses;
 
-        private static List<object> s_pinned => t_pinned ??= new List<object>();
+        /// <summary>Native copies handed to the JIT for the compilation in progress (<see cref="Pin"/>), freed when it ends.</summary>
+        private static List<nint> s_pinned => t_pinned ??= new List<nint>();
         private static List<JitFrames.Region> s_unwindRegions => t_unwindRegions ??= new List<JitFrames.Region>();
 
         private static long s_compiledMethods;
@@ -186,6 +187,7 @@ namespace OsNet.Kernel.Execution
                 s_unwindRegions.Clear();
                 s_codeChunks.Clear();
                 s_ehClauses = null;
+                t_gcInfo = null;
                 result = JitCompileMethod(&exception, RyuJit.Compiler, null, s_callbacks, &info, 0, &code, &size);
             }
             catch (Exception e)
@@ -194,19 +196,19 @@ namespace OsNet.Kernel.Execution
                 // C++ frames without their destructors. RyuJIT keeps per-compilation state in its arena (leaked
                 // here); what it keeps globally (the thread's current compiler) is reset by the next compilation.
                 s_methodBeingCompiled = null;
-                s_pinned.Clear();
+                FreePinned();
                 DiscardFailedCompilation();
                 error = e;
                 return false;
             }
             s_methodBeingCompiled = null;
-            s_pinned.Clear();
+            FreePinned();
             if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
             {
                 DiscardFailedCompilation();
                 return false;
             }
-            JitFrames.Register(il, code, s_unwindRegions, s_ehClauses, t_owner);
+            JitFrames.Register(il, code, s_unwindRegions, s_ehClauses, t_gcInfo, t_owner);
             entry = code;
             System.Threading.Interlocked.Increment(ref s_compiledMethods);
             System.Threading.Interlocked.Add(ref s_compiledBytes, size);
@@ -414,11 +416,26 @@ namespace OsNet.Kernel.Execution
                 ? s_methodBeingCompiled
                 : (TypeSystemEntity)HandleToObject((void*)((nuint)context & ~(nuint)CorInfoContextFlags.CORINFO_CONTEXTFLAGS_MASK));
 
-        /// <summary>Address of an array's first element, kept alive until the compilation ends.</summary>
+        /// <summary>
+        /// A native copy of <paramref name="array"/>, valid until the compilation ends: the JIT keeps such pointers in its
+        /// own memory, where the GC neither sees nor updates them, and objects move.
+        /// </summary>
         private static T* Pin<T>(T[] array) where T : unmanaged
         {
-            s_pinned.Add(array);
-            return array.Length == 0 ? null : (T*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(array));
+            if (array.Length == 0)
+                return null;
+            ulong bytes = (ulong)array.Length * (ulong)sizeof(T);
+            var copy = (T*)NativeHeap.Allocate(bytes);
+            array.AsSpan().CopyTo(new Span<T>(copy, array.Length));
+            s_pinned.Add((nint)copy);
+            return copy;
+        }
+
+        private static void FreePinned()
+        {
+            foreach (nint block in s_pinned)
+                NativeHeap.Free((void*)block);
+            s_pinned.Clear();
         }
 
         /// <summary>A NUL-terminated UTF-8 copy of <paramref name="text"/>, kept alive until the compilation ends.</summary>

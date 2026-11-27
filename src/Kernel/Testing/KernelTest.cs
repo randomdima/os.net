@@ -21,9 +21,20 @@ namespace OsNet.Kernel.Testing
         /// </summary>
         private static readonly string s_filter = Boot.CommandLine.Option("tests");
 
+        /// <summary>Whether <paramref name="name"/> starts with one of the filter's comma-separated prefixes.</summary>
+        private static bool Selected(string name)
+        {
+            foreach (string prefix in s_filter.Split(','))
+            {
+                if (name.StartsWith(prefix, System.StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
         public void Run(string name, delegate*<void> test)
         {
-            if (s_filter != null && !name.StartsWith(s_filter, System.StringComparison.Ordinal))
+            if (s_filter != null && !Selected(name))
                 return;
             if (name.StartsWith("bench.", System.StringComparison.Ordinal) && (s_filter == null || !s_filter.StartsWith("bench", System.StringComparison.Ordinal)))
                 return;

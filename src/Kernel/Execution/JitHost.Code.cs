@@ -114,7 +114,10 @@ namespace OsNet.Kernel.Execution
                     CodeHeap.ReleaseIfLast((byte*)s_codeChunks[i].Start, s_codeChunks[i].Size);
                 foreach (JitFrames.Region region in s_unwindRegions)
                     NativeHeap.Free(region.Cfi);
+                if (t_gcInfo != null)
+                    NativeHeap.Free(t_gcInfo);
             }
+            t_gcInfo = null;
             s_unwindRegions.Clear();
             s_codeChunks.Clear();
         }
@@ -141,8 +144,11 @@ namespace OsNet.Kernel.Execution
         /// <summary>A clause with native offsets from the start of the method (funclets included).</summary>
         private static void SetEHInfo(IntPtr self, IntPtr* exception, uint index, CORINFO_EH_CLAUSE* clause) => s_ehClauses[index] = *clause;
 
-        /// <remarks>Not kept (Tech-Debt E7): an app's goes with its load context.</remarks>
-        private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size) => t_owner.Track(NativeHeap.Allocate(size));
+        /// <summary>The compilation's GC info, recorded with its frames (<see cref="FrameDescription.GcInfo"/>).</summary>
+        [ThreadStatic] private static byte* t_gcInfo;
+
+        /// <remarks>An app's goes with its load context; a failed compilation's is freed (<see cref="DiscardFailedCompilation"/>).</remarks>
+        private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size) => t_gcInfo = (byte*)t_owner.Track(NativeHeap.Allocate(size));
 
         private static void* AllocateArray(IntPtr self, IntPtr* exception, nuint bytes) => NativeHeap.Allocate(bytes);
 
