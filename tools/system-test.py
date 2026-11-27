@@ -2,7 +2,8 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
-                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--gpu] [--commands=CMD;CMD...] [--pcap=FILE]
+                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
+                   [--pcap=FILE]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -17,7 +18,10 @@ measures isolated apps (OS-Plan.md P9): start times of the same app trusted and 
 copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
 virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
 on its scanout through QEMU's screendump, the cursor, a mode change requested through QEMU's VNC server as a resized
-client window would, and present timings (`make gpu-test`).
+client window would, and present timings (`make gpu-test`). --venus boots with virtio-gpu-gl (blob resources, Venus,
+a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D plumbing (GPU-Plan.md V2): capsets, a
+Venus round trip, a blob written and read back through its mapping, submission timings, and that a restarted host
+finds no context or blob left (`make venus-test`; needs KVM and a host GPU).
 """
 import http.client
 import os
@@ -164,7 +168,9 @@ def screendump(machine):
     path = os.path.join(machine.work, "screen.ppm")
     if os.path.exists(path):
         os.remove(path)
-    machine.monitor(f"screendump {path}")
+    reply = machine.monitor(f"screendump {path}")
+    if not os.path.exists(path):
+        raise OSError(f"no screen dump: {reply.strip().splitlines()[-2:]!r}")
     with open(path, "rb") as f:
         data = f.read()
     magic, width, height, maximum, pixels = data.split(maxsplit=4)
@@ -275,6 +281,27 @@ GPU_STEPS = [
     ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1152, 720))),
 ]
 
+# No VGA with virtio-gpu-gl: boot and the recovery shell are on serial only. The console's scanout is a GL texture, which
+# QEMU's screendump cannot read ("no surface"); its presents and errors are checked through `gpu` instead.
+VENUS_STEPS = [
+    ("devices", ["1af4:1050 class 03.80.00  virtio-gpu gpu0"]),
+    ("gpu", ["display 0 asks for 1280x800", "scanout 0: 1280x800", "errors 0,", "3D: context-init yes, blobs yes, capsets", "venus",
+             "host-visible: {hostmem} MiB ({hostmem} MiB free) in BAR", "64-bit, prefetchable", "contexts 0, blobs 0"]),
+    ("gpu caps", ["capset 4 venus: version", "venus: wire format", "blob id 0 yes"]),
+    ("gpu venus", ["vkEnumerateInstanceVersion 1.", "(from the blob); reply blob", "(WriteBack)"]),
+    ("gpu blob", ["(4096 KiB, WriteBack) written at 0x0, read back at 0x1000: all bytes match"]),
+    # Submitting allocates nothing (GPU-Plan.md section 4.5a).
+    ("gpu bench3d", ["gpu: bench: submit and fence, blocking: median", "over 500; 0 B allocated", "gpu: bench: submit and fence, awaitable polled",
+                     "over 400; 0 B allocated", "gpu: bench: submit and fence, awaited: median", "gpu: bench: venus command and reply: median",
+                     "over 300; 0 B allocated", "gpu: bench: blob map and unmap: median", "over 200; 0 B allocated"]),
+    ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)"]),
+    # A host stopped with contexts and blobs live: the device reset releases them, and the restarted host's driver starts clean.
+    ("recovery", ["recovery shell"], RECOVERY_PROMPT),
+    ("init", ["starting OsNet.Host", "Shell ready", "os.net shell."]),
+    ("gpu", ["errors 0,", "contexts 0, blobs 0", "submissions 0"]),
+    ("gpu venus", ["vkEnumerateInstanceVersion 1."]),
+]
+
 BENCH_STEPS = [
     ("run net bench", ["net exited with 0"]),
     ("gc reset", ["gc: "]),
@@ -362,6 +389,14 @@ STEPS = [
 OVMF_CANDIDATES = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"]
 
 
+def mebibytes(size):
+    """QEMU's size suffixes (M, G) as MiB; None stays None."""
+    if size is None:
+        return None
+    units = {"M": 1, "G": 1024, "T": 1024 * 1024}
+    return int(size[:-1]) * units[size[-1].upper()] if size[-1].upper() in units else int(size) >> 20
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     options = dict(a[2:].split("=", 1) if "=" in a else (a[2:], "1") for a in sys.argv[1:] if a.startswith("--"))
@@ -370,6 +405,8 @@ def main():
         return 2
     timeout = float(options.get("timeout", "120"))
     smp = options.get("smp", "4")
+    hostmem = options.get("venus", "1") if "venus" in options else None
+    hostmem = "1G" if hostmem == "1" else hostmem
 
     work = tempfile.mkdtemp(prefix="osnet-system-test-")
     monitor_path = os.path.join(work, "monitor.sock")
@@ -377,8 +414,9 @@ def main():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         host_port = probe.getsockname()[1]
-    command = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", smp, "-cdrom", args[0], "-boot", "order=d",
-               "-display", "none", "-monitor", f"unix:{monitor_path},server=on,wait=off", "-serial", "stdio", "-no-reboot",
+    machine = "q35,memory-backend=ram" if hostmem else "q35"
+    command = ["qemu-system-x86_64", "-machine", machine, "-cpu", "max", "-m", "512M", "-smp", smp, "-cdrom", args[0], "-boot", "order=d",
+               "-display", "egl-headless" if hostmem else "none", "-monitor", f"unix:{monitor_path},server=on,wait=off", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
@@ -396,6 +434,9 @@ def main():
         command += ["-bios", firmware]
     if "gpu" in options:
         command += ["-vga", "none", "-device", "virtio-vga,disable-legacy=on", "-vnc", f"unix:{vnc_path}"]
+    if hostmem:
+        command += ["-object", "memory-backend-memfd,id=ram,size=512M", "-vga", "none",
+                    "-device", f"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={hostmem}"]
 
     started = time.monotonic()
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -461,7 +502,7 @@ def main():
 
     machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command)
     steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
-        else GPU_STEPS if "gpu" in options else STEPS
+        else GPU_STEPS if "gpu" in options else VENUS_STEPS if hostmem else STEPS
     if "commands" in options:                       # ad hoc commands, ';'-separated, each only waiting for the prompt
         steps = [(command, []) for command in options["commands"].split(";")]
     if "only" in options:
@@ -475,7 +516,7 @@ def main():
         for step, expected, *rest in steps:
             prompt = rest[0] if rest else PROMPT
             action = rest[1] if len(rest) > 1 else None
-            expected = [e.format(smp=smp) for e in expected]
+            expected = [e.format(smp=smp, hostmem=mebibytes(hostmem)) for e in expected]
             send(step)
             output = ""
             if action is not None:
@@ -523,7 +564,11 @@ def main():
         failures.append("QEMU did not exit")
     rest = qemu.stdout.read() or b""
     transcript.extend(rest)
-    if not failures and status != 33:
+    if not failures and status == -11 and hostmem and b"os.net: powering off" in transcript:
+        # Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (the restart
+        # step); the guest had powered off. GPU-Plan.md V2.
+        print("system-test: QEMU crashed at exit (SIGSEGV) after the guest powered off: the known virgl teardown crash, not a failure")
+    elif not failures and status != 33:
         failures.append(f"QEMU exit status {status}, expected 33 (isa-debug-exit success)")
 
     if log:

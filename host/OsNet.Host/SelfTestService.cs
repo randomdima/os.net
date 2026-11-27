@@ -41,8 +41,18 @@ namespace OsNet.Host
             {
                 await Check("host.virtio_gpu_display", GpuDisplay);
                 await Check("host.virtio_gpu_presents", GpuPresents);
-                await Check("host.virtio_gpu_errors_reported", GpuErrorsReported);
+                if (!Gpu.Has3D)                 // virgl answers these 2D mistakes differently (or not at all)
+                    await Check("host.virtio_gpu_errors_reported", GpuErrorsReported);
                 await Check("host.virtio_gpu_cursor", GpuCursor);
+                if (Gpu.Has3D)
+                {
+                    await Check("host.virtio_gpu_capsets", GpuCapsets);
+                    await Check("host.virtio_gpu_contexts", GpuContexts);
+                    await Check("host.virtio_gpu_venus_round_trip", GpuVenusRoundTrip);
+                    await Check("host.virtio_gpu_blobs", GpuBlobs);
+                    await Check("host.virtio_gpu_fence_order", GpuFenceOrder);
+                    await Check("host.virtio_gpu_3d_errors_reported", Gpu3DErrorsReported);
+                }
             }
             Nucleus.TestsDone();
         }, stoppingToken);

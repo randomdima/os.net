@@ -1,14 +1,18 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Linq;
+using System.Threading.Tasks;
 using OsNet.Drivers.Display;
+using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Virtio;
 
 namespace OsNet.Host
 {
     /// <summary>
     /// The shell's <c>gpu</c> command: the virtio-gpu's state, a test image, the cursor, waiting for a mode change, and
-    /// presentation measurements (GPU-Plan.md V1).
+    /// presentation measurements (GPU-Plan.md V1); with 3D, the capsets, a Venus round trip, a blob check and
+    /// submission measurements (V2).
     /// </summary>
     internal sealed class GpuCommands(IServiceProvider services)
     {
@@ -22,7 +26,8 @@ namespace OsNet.Host
         public static void Help()
         {
             Console.WriteLine("  gpu [CMD]   the virtio-gpu: info; pattern [S]: colour bars for S s; cursor [hide];");
-            Console.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings");
+            Console.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings;");
+            Console.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d");
         }
 
         public void Run(string argument)
@@ -57,13 +62,25 @@ namespace OsNet.Host
                         case "bench":
                             Bench(gpu);
                             break;
+                        case "caps":
+                            Capsets(gpu);
+                            break;
+                        case "venus":
+                            Venus(gpu);
+                            break;
+                        case "blob":
+                            Blob(gpu);
+                            break;
+                        case "bench3d":
+                            Bench3D(gpu);
+                            break;
                         default:
                             Console.WriteLine($"gpu: unknown command {command}");
                             break;
                     }
                 }
             }
-            catch (VirtioGpuException e)
+            catch (Exception e) when (e is VirtioGpuException or NotSupportedException or OutOfMemoryException or TimeoutException)
             {
                 Console.WriteLine($"gpu: {e.Message}");
             }
@@ -83,6 +100,60 @@ namespace OsNet.Host
                                   $"{scanout.ModeChanges} mode changes, {scanout.Errors} errors{(scanout.LastError != null ? " (last: " + scanout.LastError + ")" : "")}");
             Console.WriteLine($"  commands {gpu.Commands}, errors {gpu.Errors}, fences {gpu.CompletedFence}/{gpu.LastFence}, " +
                               $"cursor commands {gpu.CursorCommands} ({gpu.CursorDropped} dropped), display events {gpu.DisplayEvents}");
+            if (!gpu.Has3D)
+                return;
+            Console.WriteLine($"  3D: context-init {(gpu.HasContextInit ? "yes" : "no")}, blobs {(gpu.HasBlobs ? "yes" : "no")}, capsets {string.Join(", ", gpu.Capsets.Select(c => c.Name))}");
+            if (gpu.HostVisibleBar is { } bar)
+                Console.WriteLine($"  host-visible: {gpu.HostVisibleBytes >> 20} MiB ({gpu.HostVisibleFree >> 20} MiB free) in BAR {bar.Index}: " +
+                                  $"{bar.Size >> 20} MiB at 0x{bar.Address:x}{(bar.Is64Bit ? ", 64-bit" : "")}{(bar.Prefetchable ? ", prefetchable" : "")}");
+            Console.WriteLine($"  contexts {gpu.LiveContexts}, blobs {gpu.LiveBlobs}, submissions {gpu.Submissions}");
+        }
+
+        private static void Capsets(VirtioGpu gpu)
+        {
+            if (gpu.Capsets.Count == 0)
+                Console.WriteLine("gpu: no capsets (a 2D device)");
+            foreach (VirtioGpuCapset capset in gpu.Capsets)
+            {
+                Console.WriteLine($"  capset {capset.Id} {capset.Name}: version {capset.MaxVersion}, {capset.MaxSize} bytes");
+                if (capset.Id == VirtioGpuCapset.Venus && VenusCapset.TryParse(gpu.GetCapset(capset.Id), out VenusCapset venus))
+                    Console.WriteLine($"    venus: wire format {venus.WireFormatVersion}, vk.xml {VenusCapset.VulkanVersion(venus.VkXmlVersion)}, " +
+                                      $"command serialization {venus.CommandSerializationSpecVersion}, venus protocol {venus.VenusProtocolSpecVersion}, " +
+                                      $"blob id 0 {(venus.SupportsBlobId0 ? "yes" : "no")}, wait syncs {(venus.AllowVkWaitSyncs ? "yes" : "no")}, " +
+                                      $"timelines {(venus.SupportsMultipleTimelines ? "yes" : "no")}, guest vram {(venus.UseGuestVram ? "yes" : "no")}");
+            }
+        }
+
+        /// <summary>vkEnumerateInstanceVersion with its reply in a mapped host blob, sent directly and from the blob (<see cref="VenusProbe"/>).</summary>
+        private static void Venus(VirtioGpu gpu)
+        {
+            using var probe = new VenusProbe(gpu);
+            uint direct = probe.EnumerateDirect();
+            uint indirect = probe.EnumerateThroughBlob();
+            Console.WriteLine($"gpu: venus context {probe.Context.Id}: vkEnumerateInstanceVersion {VenusCapset.VulkanVersion(direct)} (submitted), " +
+                              $"{VenusCapset.VulkanVersion(indirect)} (from the blob); reply blob {probe.Blob.Id} at 0x{probe.Blob.Offset:x} ({probe.Blob.Caching})");
+        }
+
+        /// <summary>A host blob written and read back through its mapping, unmapped, mapped again elsewhere: its contents are the host's.</summary>
+        private static void Blob(VirtioGpu gpu)
+        {
+            using VirtioGpuContext context = gpu.CreateContext(VirtioGpuCapset.Venus, "shell blob");
+            VirtioGpuBlob blob = gpu.CreateBlob(context, VirtioGpuBlobMemory.Host3D, VirtioGpuBlobFlags.Mappable, 4 << 20);
+            VirtioGpuBlob spacer = gpu.CreateBlob(context, VirtioGpuBlobMemory.Host3D, VirtioGpuBlobFlags.Mappable, 4096);
+            blob.Map();
+            ulong first = blob.Offset;
+            Span<byte> bytes = blob.Span(0, 4 << 20);
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = (byte)(i * 7 + (i >> 12));
+            blob.Unmap();
+            spacer.Map();
+            blob.Map();
+            bytes = blob.Span(0, 4 << 20);
+            int wrong = 0;
+            for (int i = 0; i < bytes.Length; i++)
+                wrong += bytes[i] == (byte)(i * 7 + (i >> 12)) ? 0 : 1;
+            Console.WriteLine($"gpu: blob {blob.Id} (4096 KiB, {blob.Caching}) written at 0x{first:x}, read back at 0x{blob.Offset:x}: " +
+                              $"{(wrong == 0 ? "all bytes match" : wrong + " bytes differ")}");
         }
 
         /// <summary>Colour bars in a resource of their own, set on the scanout for a while, then the console again.</summary>
@@ -224,6 +295,66 @@ namespace OsNet.Host
                 Console.WriteLine(result);
         }
 
+        /// <summary>
+        /// Submission timings on a Venus context's ring 0 (GPU-Plan.md §4.5a baselines): a fenced submission waited for by
+        /// blocking, through its awaitable polled, and awaited; a Venus command with its reply read from the mapped reply
+        /// blob; mapping and unmapping a blob. With the bytes allocated, which must be none.
+        /// </summary>
+        private static void Bench3D(VirtioGpu gpu)
+        {
+            using var probe = new VenusProbe(gpu);
+            VirtioGpuContext context = probe.Context;
+            byte[] command = new byte[VenusCommands.EnumerateInstanceVersionBytes];
+            VenusCommands.WriteEnumerateInstanceVersion(command, reply: false);
+            VirtioGpuBlob blob = gpu.CreateBlob(context, VirtioGpuBlobMemory.Host3D, VirtioGpuBlobFlags.Mappable, 64 << 10);
+            var times = new double[1000];
+            string[] results =
+            [
+                Measure("submit and fence, blocking", times.AsSpan(0, 500), 0, () => context.SubmitAndWait(command)),
+                Measure("submit and fence, awaitable polled", times.AsSpan(0, 400), 0, () =>
+                {
+                    ValueTask completion = context.SubmitAsync(command);
+                    while (!completion.IsCompleted)
+                        Thread.SpinWait(20);
+                    completion.GetAwaiter().GetResult();
+                }),
+                Task.Run(() => MeasureAwaited(context, command, times)).GetAwaiter().GetResult(),
+                Measure("venus command and reply", times.AsSpan(0, 300), 0, () => probe.EnumerateDirect()),
+                Measure("blob map and unmap", times.AsSpan(0, 200), 0, () =>
+                {
+                    blob.Map();
+                    blob.Unmap();
+                }),
+            ];
+            foreach (string result in results)
+                Console.WriteLine(result);
+        }
+
+        /// <summary>
+        /// The awaited submission: its continuation resumes on a pool thread, so the bytes are the whole system's, and
+        /// imprecise (a thread's allocation context counts whole when handed out). The polled measurement above takes
+        /// the same pooled waiter path on one thread, where the count is exact; the thread hop itself is checked on stock
+        /// .NET (VirtioGpuTests).
+        /// </summary>
+        private static async Task<string> MeasureAwaited(VirtioGpuContext context, byte[] command, double[] times)
+        {
+            long allocated = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                allocated = GC.GetTotalAllocatedBytes();
+                for (int i = 0; i < times.Length; i++)
+                {
+                    long started = Stopwatch.GetTimestamp();
+                    await context.SubmitAsync(command);
+                    times[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                }
+                allocated = GC.GetTotalAllocatedBytes() - allocated;
+            }
+            Array.Sort(times);
+            return $"gpu: bench: submit and fence, awaited: median {times[times.Length / 2]:F3} ms, p90 {times[times.Length * 9 / 10]:F3} ms " +
+                   $"over {times.Length}; {allocated} B allocated by all threads";
+        }
+
         private static string Measure(string what, Span<double> times, int bytes, Action present)
         {
             long allocated = 0;
@@ -240,8 +371,10 @@ namespace OsNet.Host
             }
             times.Sort();
             double median = times[times.Length / 2];
-            return $"gpu: bench: {what} ({bytes >> 10} KiB): median {median:F3} ms, p90 {times[times.Length * 9 / 10]:F3} ms, " +
-                   $"{bytes / 1048576.0 / (median / 1000):F0} MiB/s over {times.Length}; {allocated} B allocated";
+            string rate = bytes == 0 ? "" : $"{bytes / 1048576.0 / (median / 1000):F0} MiB/s ";
+            string size = bytes == 0 ? "" : $" ({bytes >> 10} KiB)";
+            return $"gpu: bench: {what}{size}: median {median:F3} ms, p90 {times[times.Length * 9 / 10]:F3} ms, " +
+                   $"{rate}over {times.Length}; {allocated} B allocated";
         }
     }
 }

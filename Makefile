@@ -24,11 +24,12 @@ SMP ?= 4
 SMP_SUFFIX := $(if $(filter-out 4,$(SMP)),-smp$(SMP))
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
-# `make run GPU=2d`: virtio-vga instead of the standard VGA, for the host's virtio-gpu driver (tools/qemu.sh --gpu).
+# `make run GPU=2d`: virtio-vga instead of the standard VGA, for the host's virtio-gpu driver (tools/qemu.sh --gpu);
+# `GPU=venus`: virtio-gpu-gl with Venus and a host-visible region (GPU-Plan.md V2; KVM, a GL display and a host GPU).
 GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
-.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test system-test system-test-uefi gpu-test check net-bench debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -440,6 +441,17 @@ system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/gpu-disk.img
 	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log --disk=$(BUILD)/gpu-disk.img
+
+# The virtio-gpu 3D plumbing (GPU-Plan.md V2) with virtio-gpu-gl, Venus and a host-visible region: the in-kernel suites
+# with the host's self-tests (host.virtio_gpu_*: capsets, contexts, a Venus round trip, blobs, fence order, errors), then
+# the shell's `gpu` commands and submission timings (tools/system-test.py --venus). Opt-in: it needs KVM, a GL display
+# (egl-headless) and a host GPU's render node.
+venus-test: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/venus-test-disk.img
+	$(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
+	    --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
+	cp $(DISK_IMG) $(BUILD)/venus-disk.img
+	python3 -I tools/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus-system.log --disk=$(BUILD)/venus-disk.img
 
 check: host-test test test-uefi system-test system-test-uefi gpu-test
 

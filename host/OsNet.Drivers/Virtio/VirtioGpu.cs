@@ -7,29 +7,37 @@ using OsNet.Drivers.Hardware;
 namespace OsNet.Drivers.Virtio
 {
     /// <summary>
-    /// virtio-gpu (virtio spec 5.7) in 2D mode over the modern PCI transport: display information and EDID, 2D resources
-    /// backed by guest memory, transfers to the host and flushes, scanouts, and the cursor. Control commands go on queue
-    /// 0, each in a pooled slot with its response; every one is fenced, and its submitter blocks until a completion
-    /// thread (on the queue's interrupt line) finishes it. Cursor commands go on queue 1, reclaimed lazily without
-    /// interrupts. A second thread watches configuration changes: a display event (the host's window was resized)
-    /// rereads the display information and tells the open scanout.
+    /// virtio-gpu (virtio spec 5.7) over the modern PCI transport. In 2D: display information and EDID, 2D resources
+    /// backed by guest memory, transfers to the host and flushes, scanouts, and the cursor. With the 3D features
+    /// (<c>virtio-gpu-gl</c>, GPU-Plan.md V2): capability sets, contexts of a chosen capset, command submission per
+    /// context ring, and blob resources mapped into the host-visible shared memory region (VirtioGpu.Contexts.cs).
+    /// Control commands go on queue 0, each in a pooled slot with its response; every one is fenced. A completion thread
+    /// (on the queue's interrupt line) finishes them: a waiting submitter is woken, a context submission completes its
+    /// ring's fence timeline. Cursor commands go on queue 1, reclaimed lazily without interrupts. A second thread watches
+    /// configuration changes: a display event (the host's window was resized) rereads the display information and
+    /// tells the open scanout.
     /// </summary>
     /// <remarks>
-    /// Error responses throw <see cref="VirtioGpuException"/> to the command's caller; a command the device does not
-    /// finish within <see cref="CommandTimeoutMilliseconds"/> throws too, and its slot is retired until the device
-    /// returns it. Backing memory is DMA memory, never the GC heap (GPU-Plan.md §4.5a).
+    /// Error responses throw <see cref="VirtioGpuException"/> to the command's caller (for a context submission, to the
+    /// waiters of its ring); a command the device does not finish within <see cref="CommandTimeoutMilliseconds"/> throws
+    /// too, and its slot is retired until the device returns it. Backing memory is DMA memory, never the GC heap
+    /// (GPU-Plan.md §4.5a).
     /// </remarks>
-    public sealed unsafe class VirtioGpu : IDisposable
+    public sealed unsafe partial class VirtioGpu : IDisposable
     {
         public const ushort DeviceType = 16;
         public const int CommandTimeoutMilliseconds = 5000;
         /// <summary>The cursor image's fixed size (virtio spec 5.7.6.10).</summary>
         public const int CursorSize = 64;
+        private const ulong FeatureVirgl = 1UL << 0;
         private const ulong FeatureEdid = 1UL << 1;
+        private const ulong FeatureResourceBlob = 1UL << 3;
+        private const ulong FeatureContextInit = 1UL << 4;
 
         private const uint ConfigEventsRead = 0;
         private const uint ConfigEventsClear = 4;
         private const uint ConfigScanouts = 8;
+        private const uint ConfigCapsets = 12;
         private const uint EventDisplay = 1;
 
         private const uint CommandGetDisplayInfo = 0x0100;
@@ -46,11 +54,13 @@ namespace OsNet.Drivers.Virtio
         private const uint ResponseDisplayInfo = 0x1101;
         private const uint ResponseEdid = 0x1104;
         private const uint FlagFence = 1;
+        private const uint FlagInfoRingIndex = 2;
 
         private const int HeaderBytes = 24;
         private const int MaxScanouts = 16;
         private const int SlotBytes = 4096;
         private const int ResponseOffset = 2048;
+        private const int SlotResponseBytes = SlotBytes - ResponseOffset;
         private const int MaxBackingEntries = (ResponseOffset - HeaderBytes - 8) / 16;
         /// <summary>Backing is allocated in runs of whole rows of about this size, so no large contiguous run is needed.</summary>
         private const int BackingChunkBytes = 2 << 20;
@@ -91,15 +101,20 @@ namespace OsNet.Drivers.Virtio
         {
             _pci = pci;
             _transport = new VirtioPciTransport(pci);
-            ulong features = _transport.Negotiate(FeatureEdid);
+            ulong features = _transport.Negotiate(FeatureEdid | FeatureVirgl | FeatureResourceBlob | FeatureContextInit);
             HasEdid = (features & FeatureEdid) != 0;
+            Has3D = (features & FeatureVirgl) != 0;
+            HasBlobs = (features & FeatureResourceBlob) != 0;
+            HasContextInit = (features & FeatureContextInit) != 0;
             _control = _transport.CreateQueue(0, 64);
             _cursor = _transport.CreateQueue(1, CursorSlots, interrupt: false);
             _cursor.SuppressInterrupts();
             _configLine = _transport.RouteConfigInterrupt();
             Scanouts = Math.Min((int)_transport.DeviceConfig.Read32(ConfigScanouts), MaxScanouts);
+            int capsets = Has3D ? (int)Math.Min(_transport.DeviceConfig.Read32(ConfigCapsets), MaxCapsets) : 0;
+            _hostVisible = HasBlobs ? _transport.FindSharedMemory(SharedMemoryHostVisible) : null;
 
-            int slots = Math.Min(_control.Size / 2, 16);
+            int slots = Math.Min(_control.Size / 3, 16);
             _slotMemory = DmaBuffer.Allocate(slots * SlotBytes);
             _slots = new Slot[slots];
             for (int i = 0; i < slots; i++)
@@ -119,6 +134,7 @@ namespace OsNet.Drivers.Virtio
             _completion = new Thread(Complete) { IsBackground = true, Name = "virtio-gpu " + pci.Address };
             _completion.Start();
             RefreshDisplayInfo();
+            Capsets = ReadCapsetInfo(capsets);
             _events = new Thread(WatchEvents) { IsBackground = true, Name = "virtio-gpu events " + pci.Address };
             _events.Start();
         }
@@ -126,6 +142,15 @@ namespace OsNet.Drivers.Virtio
         public PciAddress Address => _pci.Address;
         public int Scanouts { get; }
         public bool HasEdid { get; }
+
+        /// <summary>VIRTIO_GPU_F_VIRGL: the device runs 3D contexts (<c>virtio-gpu-gl</c>).</summary>
+        public bool Has3D { get; }
+
+        /// <summary>VIRTIO_GPU_F_RESOURCE_BLOB: blob resources, and mapping them into the host-visible region.</summary>
+        public bool HasBlobs { get; }
+
+        /// <summary>VIRTIO_GPU_F_CONTEXT_INIT: a context names its capset, and fences name a context ring.</summary>
+        public bool HasContextInit { get; }
 
         /// <summary>Whether control completions arrive by interrupt (else the completion thread polls).</summary>
         public bool UsesInterrupts => _control.Interrupt != null;
@@ -484,8 +509,12 @@ namespace OsNet.Drivers.Virtio
                 _freeCursorSlots.Push((int)token);
         }
 
-        /// <summary>A free slot with the command's header written (fenced); the rest of the request is the caller's.</summary>
-        private Slot Begin(uint type, int requestBytes)
+        /// <summary>
+        /// A free slot with the command's header written, fenced; on context <paramref name="contextId"/>'s ring
+        /// <paramref name="ring"/> when that is 0 or more (the response then waits for that ring's fence), else on the
+        /// device's own timeline. The rest of the request is the caller's.
+        /// </summary>
+        private Slot Begin(uint type, int requestBytes, uint contextId = 0, int ring = -1)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_slotsAvailable.Wait(CommandTimeoutMilliseconds))
@@ -499,9 +528,12 @@ namespace OsNet.Drivers.Virtio
             slot.RequestBytes = requestBytes;
             new Span<byte>(slot.Request, requestBytes).Clear();
             *(uint*)slot.Request = type;
-            *(uint*)(slot.Request + 4) = FlagFence;
+            *(uint*)(slot.Request + 4) = ring >= 0 ? FlagFence | FlagInfoRingIndex : FlagFence;
             slot.Fence = Interlocked.Increment(ref _nextFence);
             *(ulong*)(slot.Request + 8) = (ulong)slot.Fence;
+            *(uint*)(slot.Request + 16) = contextId;
+            slot.Request[20] = (byte)Math.Max(ring, 0);
+            slot.Timeline = null;
             return slot;
         }
 
@@ -513,15 +545,22 @@ namespace OsNet.Drivers.Virtio
             Finish(slot, expected);
         }
 
-        private void Submit(Slot slot, int responseBytes)
+        /// <param name="payloadPhysical">Request bytes outside the slot (a context's command buffer), after the slot's; <paramref name="payloadBytes"/> 0 for none.</param>
+        /// <param name="responseBytes">At most <see cref="SlotResponseBytes"/>; a longer response continues at <paramref name="extraResponsePhysical"/>.</param>
+        private void Submit(Slot slot, int responseBytes, ulong payloadPhysical = 0, uint payloadBytes = 0, ulong extraResponsePhysical = 0, uint extraResponseBytes = 0)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             *(uint*)slot.Response = 0;
-            Span<Virtqueue.Buffer> chain = stackalloc Virtqueue.Buffer[2];
-            chain[0] = new Virtqueue.Buffer { Physical = slot.Physical, Length = (uint)slot.RequestBytes };
-            chain[1] = new Virtqueue.Buffer { Physical = slot.Physical + ResponseOffset, Length = (uint)responseBytes, DeviceWrites = true };
+            Span<Virtqueue.Buffer> chain = stackalloc Virtqueue.Buffer[3];          // a payload and an extra response never meet
+            int buffers = 0;
+            chain[buffers++] = new Virtqueue.Buffer { Physical = slot.Physical, Length = (uint)slot.RequestBytes };
+            if (payloadBytes != 0)
+                chain[buffers++] = new Virtqueue.Buffer { Physical = payloadPhysical, Length = payloadBytes };
+            chain[buffers++] = new Virtqueue.Buffer { Physical = slot.Physical + ResponseOffset, Length = (uint)responseBytes, DeviceWrites = true };
+            if (extraResponseBytes != 0)
+                chain[buffers++] = new Virtqueue.Buffer { Physical = extraResponsePhysical, Length = extraResponseBytes, DeviceWrites = true };
             slot.Prepare();
-            if (!_control.Add(chain, slot))
+            if (!_control.Add(chain[..buffers], slot))
                 throw new InvalidOperationException("virtio-gpu: the control queue is full");      // slots never outnumber chains
             Interlocked.Increment(ref _commands);
         }
@@ -538,19 +577,31 @@ namespace OsNet.Drivers.Virtio
             }
             if (slot.Abandoned)
                 throw new VirtioGpuException(0, "virtio-gpu: the device stopped before the command completed");
+            VirtioGpuException failure = CheckResponse(slot, expected);
+            if (failure != null)
+                throw failure;
+        }
+
+        /// <summary>The finished command's error, or null; counts errors and advances <see cref="CompletedFence"/>.</summary>
+        private VirtioGpuException CheckResponse(Slot slot, uint expected)
+        {
             uint type = *(uint*)slot.Response;
             if (type != expected)
             {
                 Interlocked.Increment(ref _errors);
-                throw new VirtioGpuException(type, "virtio-gpu: " + CommandName(*(uint*)slot.Request) + " failed: " + VirtioGpuException.ResponseName(type));
+                return new VirtioGpuException(type, "virtio-gpu: " + CommandName(*(uint*)slot.Request) + " failed: " + VirtioGpuException.ResponseName(type));
             }
             if ((*(uint*)(slot.Response + 4) & FlagFence) == 0 || *(ulong*)(slot.Response + 8) != (ulong)slot.Fence)
-                throw new VirtioGpuException(type, "virtio-gpu: the response does not carry the command's fence");
+            {
+                Interlocked.Increment(ref _errors);
+                return new VirtioGpuException(type, "virtio-gpu: the response does not carry the command's fence");
+            }
             long completed;
             while (slot.Fence > (completed = Interlocked.Read(ref _completedFence))
                    && Interlocked.CompareExchange(ref _completedFence, slot.Fence, completed) != completed)
             {
             }
+            return null;
         }
 
         /// <summary>Returns a finished slot to the pool; a retired one stays out of it for good.</summary>
@@ -573,10 +624,24 @@ namespace OsNet.Drivers.Virtio
             CommandTransferToHost2D => "TRANSFER_TO_HOST_2D",
             CommandAttachBacking => "RESOURCE_ATTACH_BACKING",
             CommandGetEdid => "GET_EDID",
+            CommandGetCapsetInfo => "GET_CAPSET_INFO",
+            CommandGetCapset => "GET_CAPSET",
+            CommandResourceCreateBlob => "RESOURCE_CREATE_BLOB",
+            CommandContextCreate => "CTX_CREATE",
+            CommandContextDestroy => "CTX_DESTROY",
+            CommandContextAttachResource => "CTX_ATTACH_RESOURCE",
+            CommandContextDetachResource => "CTX_DETACH_RESOURCE",
+            CommandSubmit3D => "SUBMIT_3D",
+            CommandResourceMapBlob => "RESOURCE_MAP_BLOB",
+            CommandResourceUnmapBlob => "RESOURCE_UNMAP_BLOB",
             _ => "0x" + type.ToString("x4"),
         };
 
-        /// <summary>The completion thread: waits for the control queue's line, then drains the used ring until it is empty.</summary>
+        /// <summary>
+        /// The completion thread: waits for the control queue's line, then drains the used ring until it is empty. A
+        /// waited command wakes its submitter; a context submission completes its ring's fence here and its slot returns
+        /// to the pool. It also wakes on its own, to time out context submissions the device does not answer.
+        /// </summary>
         private void Complete()
         {
             Nucleus.SetThreadRole(Nucleus.DriverRole);
@@ -584,14 +649,29 @@ namespace OsNet.Drivers.Virtio
             while (!_disposed)
             {
                 while (_control.TryTakeUsed(out object token, out _))
-                    ((Slot)token).Finish(abandoned: false);
+                {
+                    var slot = (Slot)token;
+                    if (slot.Timeline != null)
+                        CompleteSubmission(slot);
+                    else
+                        slot.Finish(abandoned: false);
+                }
+                if (Volatile.Read(ref _submissionsInFlight) > 0)
+                    RetireOverdueSubmissions();
+                // Bounded even when idle: a submission made while this thread waits is not seen until it wakes.
+                int wait = Volatile.Read(ref _submissionsInFlight) > 0 ? OverdueScanMilliseconds : IdleScanMilliseconds;
                 if (line == null)
                     Thread.Sleep(1);
-                else if (line.Wait() < 0)
+                else if (line.Wait(wait) < 0)
                     break;
             }
             foreach (Slot slot in _slots)
-                slot.Finish(abandoned: true);
+            {
+                if (slot.Timeline != null && slot.TakePending())
+                    slot.Timeline.Fail(slot.Fence, new VirtioGpuException(0, "virtio-gpu: the device stopped before the submission completed"));
+                else
+                    slot.Finish(abandoned: true);
+            }
         }
 
         /// <summary>The events thread: on a display event, rereads the display information and asks the open scanout to follow.</summary>
@@ -638,11 +718,12 @@ namespace OsNet.Drivers.Virtio
             {
             }
             _disposed = true;
-            _transport.Reset();
+            _transport.Reset();                     // the host lets go of every context and resource
             _control.Interrupt?.Dispose();          // the completion thread's wait ends with -1
             _configLine?.Dispose();
             _completion.Join();
             _events.Join();
+            ReleaseAfterReset();
             _control.Dispose();
             _cursor.Dispose();
             _slotMemory.Dispose();
@@ -663,6 +744,10 @@ namespace OsNet.Drivers.Virtio
             public int RequestBytes;
             public long Fence;
             public bool Abandoned;
+            /// <summary>The ring a context submission completes; null for a command its submitter waits for.</summary>
+            public VirtioGpuFenceTimeline Timeline;
+            /// <summary>When a context submission went to the device (<see cref="System.Diagnostics.Stopwatch"/> ticks).</summary>
+            public long SubmittedAt;
             /// <summary>
             /// Its waiter gave up: the device may still write the memory, so the slot never returns to the pool. Only a
             /// device that stopped answering retires slots, and then each later command times out the same way.
@@ -684,6 +769,11 @@ namespace OsNet.Drivers.Virtio
                 Abandoned = abandoned;
                 _done.Set();
             }
+
+            /// <summary>Claims a context submission's completion: true for whoever ends it first (the device's answer, or its timeout).</summary>
+            public bool TakePending() => Interlocked.Exchange(ref _pending, 0) == 1;
+
+            public bool IsPending => Volatile.Read(ref _pending) == 1;
 
             public bool WaitDone(int timeoutMilliseconds) => _done.Wait(timeoutMilliseconds);
 

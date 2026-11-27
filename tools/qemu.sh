@@ -2,7 +2,7 @@
 # Boots an os.net image in QEMU.
 #
 #   qemu.sh [--test] [--uefi] [--gdb] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--symbols=ELF] [--disk=FILE]
-#           [--keep-disk-writes] [--gpu=2d] <image.iso>
+#           [--keep-disk-writes] [--gpu=2d|venus] [--hostmem=SIZE] <image.iso>
 #
 #   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
 #   --uefi     boot through OVMF instead of SeaBIOS
@@ -15,9 +15,13 @@
 #   --gpu=2d   virtio-vga instead of the standard VGA: the host's virtio-gpu driver (GPU-Plan.md V1) shows the console
 #              on its scanout, and resizing QEMU's window changes the mode; boot, panics and the recovery shell use
 #              its VGA side, as with the standard VGA
+#   --gpu=venus  virtio-gpu-gl-pci with blob resources, Venus and a host-visible region of --hostmem (default 1G) in a
+#              64-bit prefetchable BAR (GPU-Plan.md V2); guest RAM comes from a memfd the render server can share.
+#              Needs KVM, a GL display and a host GPU's render node: a GTK window with GL, or egl-headless with --test.
+#              There is no VGA: boot and the nucleus's log are on serial until the host's driver shows the console
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 gpu="" image=""
+test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 gpu="" hostmem=1G image=""
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
@@ -30,6 +34,8 @@ for arg in "$@"; do
         --disk=*) disk=${arg#*=} ;;
         --keep-disk-writes) keep_disk_writes=1 ;;
         --gpu=2d) gpu=2d ;;
+        --gpu=venus) gpu=venus ;;
+        --hostmem=*) hostmem=${arg#*=} ;;
         -*) echo "unknown option: $arg" >&2; exit 2 ;;
         *) image=$arg ;;
     esac
@@ -37,8 +43,13 @@ done
 [[ -n "$image" ]] || { echo "usage: qemu.sh [options] <image.iso>" >&2; exit 2; }
 
 # x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it.
+memory=512M
+machine=q35
+if [[ $gpu == venus ]]; then
+    machine+=",memory-backend=ram"
+fi
 args=(
-    -machine q35 -cpu max -m 512M -smp "$smp"
+    -machine "$machine" -cpu max -m "$memory" -smp "$smp"
     -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04
@@ -61,6 +72,9 @@ if [[ -n "$disk" ]]; then
 fi
 if [[ $gpu == 2d ]]; then
     args+=(-vga none -device virtio-vga,disable-legacy=on)
+elif [[ $gpu == venus ]]; then
+    args+=(-object "memory-backend-memfd,id=ram,size=$memory" -vga none
+           -device "virtio-gpu-gl-pci,blob=true,venus=true,hostmem=$hostmem")
 fi
 if (( uefi )); then
     # Stateless (no NVRAM) firmware image; location differs per distro. Override with $OVMF.
@@ -75,7 +89,12 @@ if (( gdb )); then
     args+=(-s -S)
 fi
 if (( test_mode )); then
-    args+=(-display none -monitor none -d guest_errors,cpu_reset -D "${image%.iso}.qemu.log")
+    if [[ $gpu == venus ]]; then
+        args+=(-display egl-headless)
+    else
+        args+=(-display none)
+    fi
+    args+=(-monitor none -d guest_errors,cpu_reset -D "${image%.iso}.qemu.log")
 fi
 
 if [[ -n "$log" ]]; then
@@ -88,7 +107,13 @@ if (( ! test_mode )); then
     # A QEMU without its GUI modules (e.g. Fedora's qemu-system-x86-core alone, as in a Toolbx) falls back to VNC silently.
     if ! qemu-system-x86_64 -display help 2>/dev/null | grep -qxE 'gtk|sdl'; then
         echo "qemu.sh: no gtk/sdl display in this QEMU (install qemu-ui-gtk); screen on VNC localhost:5900, serial console here" >&2
-        args+=(-display none -vnc 127.0.0.1:0)
+        if [[ $gpu == venus ]]; then
+            args+=(-display egl-headless -vnc 127.0.0.1:0)
+        else
+            args+=(-display none -vnc 127.0.0.1:0)
+        fi
+    elif [[ $gpu == venus ]]; then
+        args+=(-display gtk,gl=on)
     fi
     exec qemu-system-x86_64 "${args[@]}"
 fi
@@ -97,6 +122,12 @@ status=0
 timeout "$timeout_s" qemu-system-x86_64 "${args[@]}" || status=$?
 
 # isa-debug-exit: QEMU status = (value << 1) | 1; values are OsNet.Kernel.Platform.QemuDebugExit.
+# Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (GPU-Plan.md V2): a
+# Venus run whose log shows the kernel's own verdict passed is judged by that verdict.
+if [[ $gpu == venus && $status == 139 && -n "$log" ]] && grep -aqE '^\[test\] summary: [0-9]+ passed, 0 failed' "$log"; then
+    echo "qemu: QEMU crashed at exit (SIGSEGV) after the tests passed: the known virgl teardown crash"
+    status=33
+fi
 case $status in
     33) echo "qemu: PASS"; exit 0 ;;
     35) echo "qemu: FAIL (kernel reported failure)" ;;
