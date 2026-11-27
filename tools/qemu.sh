@@ -119,7 +119,10 @@ if (( ! test_mode )); then
 fi
 
 status=0
-timeout "$timeout_s" qemu-system-x86_64 "${args[@]}" || status=$?
+# In VS Code's terminal QEMU's stdio serial sets terminal modes, which stops it (SIGTTOU) outside the foreground group.
+timeout_args=()
+[[ ${TERM_PROGRAM:-} == vscode ]] && timeout_args+=(--foreground)
+timeout "${timeout_args[@]}" "$timeout_s" qemu-system-x86_64 "${args[@]}" || status=$?
 
 # isa-debug-exit: QEMU status = (value << 1) | 1; values are OsNet.Kernel.Platform.QemuDebugExit.
 # Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (GPU-Plan.md V2): a
