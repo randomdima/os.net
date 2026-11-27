@@ -4,6 +4,7 @@ using ILCompiler;
 using Internal.JitInterface;
 using Internal.TypeSystem;
 using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Runtime.Jit;
 using OsNet.Kernel.Runtime.Unwinding;
@@ -39,29 +40,42 @@ namespace OsNet.Kernel.Execution
 
         /// <remarks>
         /// Full optimization, or tier 0 when asked (<see cref="MethodEntryPoints"/>); interface calls through the
-        /// dispatch helper, as NativeAOT does; the kernel's ISA floor, x86-64-v2 (X86Base, 128-bit vectors and
-        /// Vector&lt;T&gt;): no AVX until context switches save AVX state (OS-Plan.md D10).
+        /// dispatch helper, as NativeAOT does; relocatable, as ILC compiles, so every address in the code is reported and
+        /// the code can be cached (<see cref="CodeCache"/>); the kernel's ISA floor (<see cref="InstructionSets"/>).
         /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
             *flags = default;
             flags->Set(CorJitFlag.CORJIT_FLAG_USE_DISPATCH_HELPERS);
+            flags->Set(CorJitFlag.CORJIT_FLAG_RELOC);
             if (s_tier0)
                 flags->Set(CorJitFlag.CORJIT_FLAG_TIER0);
             if (s_minOpts)
                 flags->Set(CorJitFlag.CORJIT_FLAG_MIN_OPT);
-            InstructionSetFlags instructionSets = default;
-            instructionSets.AddInstructionSet(InstructionSet.X64_X86Base);
-            instructionSets.AddInstructionSet(InstructionSet.X64_Vector128);
-            instructionSets.AddInstructionSet(InstructionSet.X64_VectorT128);
-            instructionSets.Set64BitInstructionSetVariants(TargetArchitecture.X64);
-            instructionSets.ExpandInstructionSetByImplication(TargetArchitecture.X64);
-            flags->InstructionSetFlags = instructionSets;
+            flags->InstructionSetFlags = InstructionSets;
             if (s_methodBeingCompiled.IsAsyncCall())
                 flags->Set(CorJitFlag.CORJIT_FLAG_ASYNC);
             if (s_methodBeingCompiled.IsUnmanagedCallersOnly)
                 flags->Set(CorJitFlag.CORJIT_FLAG_REVERSE_PINVOKE);    // native callers: RhpReversePInvoke in prolog and epilog
             return (uint)sizeof(CORJIT_FLAGS);
+        }
+
+        /// <summary>
+        /// x86-64-v2 (X86Base, 128-bit vectors and Vector&lt;T&gt;), whatever the CPU has beyond it: no AVX until context
+        /// switches save AVX state (OS-Plan.md D10). Cached code is keyed to it.
+        /// </summary>
+        public static InstructionSetFlags InstructionSets
+        {
+            get
+            {
+                InstructionSetFlags instructionSets = default;
+                instructionSets.AddInstructionSet(InstructionSet.X64_X86Base);
+                instructionSets.AddInstructionSet(InstructionSet.X64_Vector128);
+                instructionSets.AddInstructionSet(InstructionSet.X64_VectorT128);
+                instructionSets.Set64BitInstructionSetVariants(TargetArchitecture.X64);
+                instructionSets.ExpandInstructionSetByImplication(TargetArchitecture.X64);
+                return instructionSets;
+            }
         }
 
         private static byte NotifyInstructionSetUsage(IntPtr self, IntPtr* exception, InstructionSet instructionSet, byte supported) => supported;
@@ -94,6 +108,7 @@ namespace OsNet.Kernel.Execution
                 chunk->blockRW = t_owner.AllocateCode(chunk->size, Math.Max(chunk->alignment, 16u), out byte* block);
                 chunk->block = block;
                 s_codeChunks.Add(((nint)block, chunk->size));
+                Recorder.Chunks.Add(new CodeChunk { Start = (nint)block, Size = chunk->size, Alignment = chunk->alignment, Flags = chunk->flags });
             }
         }
 
@@ -148,7 +163,11 @@ namespace OsNet.Kernel.Execution
         [ThreadStatic] private static byte* t_gcInfo;
 
         /// <remarks>An app's goes with its load context; a failed compilation's is freed (<see cref="DiscardFailedCompilation"/>).</remarks>
-        private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size) => t_gcInfo = (byte*)t_owner.Track(NativeHeap.Allocate(size));
+        private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size)
+        {
+            Recorder.GcInfoSize = (uint)size;
+            return t_gcInfo = (byte*)t_owner.Track(NativeHeap.Allocate(size));
+        }
 
         private static void* AllocateArray(IntPtr self, IntPtr* exception, nuint bytes) => NativeHeap.Allocate(bytes);
 
@@ -161,23 +180,28 @@ namespace OsNet.Kernel.Execution
 
         private static void RecordCallSite(IntPtr self, IntPtr* exception, uint offset, CORINFO_SIG_INFO* signature, CORINFO_METHOD_STRUCT_* method) { }
 
+        /// <remarks>
+        /// Applied now and recorded by symbol (<see cref="CompileRecorder"/>). For a data section's entries (jump tables,
+        /// async resume info) the JIT passes the writable address as <paramref name="location"/>, so the location is found
+        /// by chunk rather than trusted.
+        /// </remarks>
         private static void RecordRelocation(IntPtr self, IntPtr* exception, void* location, void* locationRW, void* target, CorInfoReloc type, int addend)
         {
-            switch (type)
+            List<(nint Start, ulong Size)> chunks = s_codeChunks;
+            for (int i = 0; i < chunks.Count; i++)
             {
-                case CorInfoReloc.DIRECT:
-                    *(ulong*)locationRW = (ulong)((byte*)target + addend);
-                    break;
-                case CorInfoReloc.RELATIVE32:
-                    long delta = (long)target + addend - ((long)location + sizeof(int));
-                    if (delta != (int)delta)
-                        Panic.Halt("JIT rel32 relocation out of range");
-                    *(int*)locationRW = (int)delta;
-                    break;
-                default:
-                    Panic.Halt("unsupported JIT relocation type");
-                    break;
+                nint start = chunks[i].Start;
+                nint writable = (nint)CodeHeap.WritableAlias((void*)start);
+                nint offset = (nint)location >= start && (nint)location < start + (nint)chunks[i].Size ? (nint)location - start
+                    : (nint)location >= writable && (nint)location < writable + (nint)chunks[i].Size ? (nint)location - writable
+                    : -1;
+                if (offset < 0)
+                    continue;
+                CodeCache.Apply((byte*)(start + offset), (byte*)(writable + offset), target, type, addend);
+                Recorder.Relocation(i, (uint)offset, type, target, addend);
+                return;
             }
+            Panic.Halt("JIT relocation outside the method's memory");
         }
 
         /// <summary>

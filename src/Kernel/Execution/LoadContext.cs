@@ -46,6 +46,9 @@ namespace OsNet.Kernel.Execution
         /// <summary>An exception nothing handled ended one of the context's threads: its app exits with 255.</summary>
         public volatile bool Crashed;
 
+        /// <summary>The code cache units attached to the context and the records of its compiled methods.</summary>
+        public readonly Caching.ContextCache Cache = new Caching.ContextCache();
+
         private LoadContext(AppTypeSystemContext typeSystem, int id, string name)
         {
             _typeSystem = typeSystem;

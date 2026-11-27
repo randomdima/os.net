@@ -2,6 +2,7 @@ using System;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Runtime.Jit;
 
 namespace OsNet.Kernel.Execution
@@ -172,16 +173,17 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// Whether code must make sure a class constructor ran before it proceeds. At method entry (no field)
-        /// only precise-init types need it, and only for static methods and constructors; a field access needs
-        /// it unless the type is already initialized. A type's own class constructor never waits for itself.
+        /// only precise-init types need it, and only for static methods and constructors; a field access of a type
+        /// with a class constructor needs it. A type's own class constructor never waits for itself.
         /// </summary>
+        /// <remarks>Whether the constructor already ran is not asked: the code may be cached and run in another boot.</remarks>
         private static CorInfoInitClassResult InitClass(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field, CORINFO_METHOD_STRUCT_* method, CORINFO_CONTEXT_STRUCT* context)
         {
             MethodDesc accessor = method != null ? HandleToObject(method) : s_methodBeingCompiled;
             TypeDesc type = field != null ? HandleToObject(field).OwningType
                 : EntityFromContext(context) is MethodDesc contextMethod ? contextMethod.OwningType
                 : (TypeDesc)EntityFromContext(context);
-            if (!Statics.NeedsInitialization(type))
+            if (!type.HasStaticConstructor)
                 return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;
             if (accessor != null && accessor.IsStaticConstructor && accessor.OwningType == type)
                 return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;

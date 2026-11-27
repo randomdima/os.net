@@ -80,6 +80,7 @@ namespace OsNet.Host.Apps
             int id = Nucleus.CreateContext(name);
             if (!descriptor.InRamdisk)
                 ProvideReferences(descriptor, id);
+            CodeCacheService.BeforeApp(name, id);
             var app = new RunningApp(this, id, descriptor, commandLine);
             lock (_running)
                 _running.Add(app);
@@ -173,13 +174,19 @@ namespace OsNet.Host.Apps
             return image != null && ProvideImage(target == 0 ? 0 : context, name, image);
         }
 
-        /// <summary>The app's first thread returned: its scope ends with it, whatever threads it left behind.</summary>
+        /// <summary>
+        /// The app's first thread returned: its scope ends with it, whatever threads it left behind. Its context is to unload
+        /// at once (its private assemblies are free for the next app), and its code is read for the cache meanwhile: the
+        /// engine keeps a context it is reading.
+        /// </summary>
         public void Ended(RunningApp app, int exitCode)
         {
             int closed = app.DisposeScope();
             if (closed != 0)
                 _logger.LogInformation("App {Name} ({Id}) ended with {Count} descriptors open; closed them", app.Name, app.Id, closed);
             app.Complete(exitCode);
+            Nucleus.UnloadContext(app.Id);
+            CodeCacheService.AfterApp(app.Name, app.Id);
             Unload(app);
         }
 

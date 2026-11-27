@@ -72,6 +72,7 @@ namespace OsNet.Kernel.Execution
         {
             s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
             s_kept = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
+            RetiredCode.Initialize();
         }
 
         /// <summary>A new collectible context: its keeper, rooted until the context unloads.</summary>
@@ -100,6 +101,12 @@ namespace OsNet.Kernel.Execution
             void** strong = context.KeeperHandle;
             context.KeeperHandle = RuntimeServices.AllocateHandle(context.Keeper, WeakTrackResurrection);
             RuntimeServices.FreeHandle(strong);
+            EnsureReclaimer();
+        }
+
+        /// <summary>Starts the reclaimer thread, which also frees retired tier-0 code (<see cref="RetiredCode"/>).</summary>
+        public static void EnsureReclaimer()
+        {
             lock (s_lock)
             {
                 if (!s_reclaimerStarted)
@@ -110,7 +117,8 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        public static bool HasCandidates => s_candidateCount != 0;
+        /// <summary>Whether a stack scan should report words into the code heap (<see cref="NoteCodeWord"/>).</summary>
+        public static bool HasCandidates => s_candidateCount != 0 || RetiredCode.Scanning;
 
         /// <summary>Whether a context named <paramref name="name"/> is not yet reclaimed.</summary>
         public static bool Remains(string name)
@@ -136,6 +144,7 @@ namespace OsNet.Kernel.Execution
         {
             s_candidateCount = 0;
             s_collectedAny = false;
+            RetiredCode.BeginCollection();
             if (condemned != maxGeneration)
                 return;
             foreach (LoadContext context in s_contexts)
@@ -173,6 +182,7 @@ namespace OsNet.Kernel.Execution
         {
             if (!Runtime.Jit.CodeHeap.Contains((void*)word))
                 return;
+            RetiredCode.NoteCodeWord((nint)word);
             for (int i = 0; i < s_candidateCount; i++)
             {
                 Candidate* candidate = &s_candidates[i];
@@ -227,6 +237,7 @@ namespace OsNet.Kernel.Execution
         /// <summary>After a full collection: a candidate whose keeper died is collected; its thread statics go with it.</summary>
         public static void Decide(int condemned)
         {
+            RetiredCode.EndCollection();
             s_keptCount = 0;
             for (int i = 0; i < s_candidateCount; i++)
             {
@@ -251,7 +262,7 @@ namespace OsNet.Kernel.Execution
         /// <summary>The world runs again: wakes the reclaimer if a context went, or the trace has something to say.</summary>
         public static void AfterCollection()
         {
-            if (s_collectedAny || s_keptCount != 0)
+            if (s_collectedAny || s_keptCount != 0 || RetiredCode.HasFreeable)
                 s_reclaim.Set();
         }
 
@@ -312,6 +323,7 @@ namespace OsNet.Kernel.Execution
             {
                 s_reclaim.Wait();
                 Statics.FreeDeadHandles();
+                RetiredCode.Reclaim();
                 for (int i = 0; i < s_keptCount; i++)
                 {
                     LoadContext context = s_keptContexts[i];

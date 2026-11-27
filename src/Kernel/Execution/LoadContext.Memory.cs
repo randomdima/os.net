@@ -215,24 +215,26 @@ namespace OsNet.Kernel.Execution
         }
 
 
+        private struct CodeRange : IComparable<CodeRange>
+        {
+            public nint Start;
+            public nint End;
+
+            public int CompareTo(CodeRange other) => Start.CompareTo(other.Start);
+        }
+
         /// <summary>The code blocks, sorted by address into <paramref name="ranges"/> ((start, end) pairs); their count.</summary>
+        /// <remarks>A large app has tens of thousands of blocks: an insertion sort here took seconds under TCG.</remarks>
         public int CopyCodeRanges(nint* ranges, int capacity)
         {
             int count = Math.Min(_codeBlocks.Count / 2, capacity);
+            var sorted = (CodeRange*)ranges;
             for (int i = 0; i < count; i++)
             {
-                nint start = _codeBlocks[2 * i];
-                nint end = start + _codeBlocks[2 * i + 1];
-                int at = i;
-                while (at > 0 && ranges[2 * (at - 1)] > start)
-                {
-                    ranges[2 * at] = ranges[2 * (at - 1)];
-                    ranges[2 * at + 1] = ranges[2 * (at - 1) + 1];
-                    at--;
-                }
-                ranges[2 * at] = start;
-                ranges[2 * at + 1] = end;
+                sorted[i].Start = _codeBlocks[2 * i];
+                sorted[i].End = _codeBlocks[2 * i] + _codeBlocks[2 * i + 1];
             }
+            new Span<CodeRange>(sorted, count).Sort();
             return count;
         }
 
@@ -323,6 +325,11 @@ namespace OsNet.Kernel.Execution
             _nativeBlocks.Release();
             _typeChunks.Release();
             _staticRoots.Release();
+            lock (Cache.Lock)
+            {
+                Cache.Records.Clear();
+                Cache.Units.Clear();
+            }
             // The type system's caches keep this object (as its modules' resolver) after it is gone: it keeps nothing.
             lock (_allocLock)
             {

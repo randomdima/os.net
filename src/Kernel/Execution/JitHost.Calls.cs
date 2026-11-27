@@ -3,6 +3,7 @@ using ILCompiler;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Runtime.Jit;
 
 namespace OsNet.Kernel.Execution
@@ -63,9 +64,9 @@ namespace OsNet.Kernel.Execution
         /// A DynamicInterfaceDispatchCell (Internal.Runtime.DispatchCell): { cached MethodTable, cached target,
         /// interface MethodTable, slot }. One per call site; never freed.
         /// </summary>
-        private static void* NewInterfaceDispatchCell(MethodDesc interfaceMethod)
+        public static void* NewInterfaceDispatchCell(MethodDesc interfaceMethod, LoadContext owner)
         {
-            var cell = (nint*)t_owner.AllocateNative((ulong)(4 * sizeof(nint)));
+            var cell = (nint*)owner.AllocateNative((ulong)(4 * sizeof(nint)));
             cell[2] = (nint)RuntimeTypes.Get(interfaceMethod.OwningType);
             cell[3] = RuntimeTypes.InterfaceSlot(interfaceMethod);
             return cell;
@@ -122,11 +123,13 @@ namespace OsNet.Kernel.Execution
             {
                 lookup.accessType = InfoAccessType.IAT_VALUE;
                 lookup.addr = NativeBinding.Target(method);
+                Note(lookup.addr, SymbolKind.NativeTarget, method);
             }
             else
             {
                 lookup.accessType = InfoAccessType.IAT_PVALUE;
                 lookup.addr = MethodEntryPoints.Cell(method);
+                Note(lookup.addr, SymbolKind.MethodCell, method);
             }
             return lookup;
         }
@@ -190,7 +193,8 @@ namespace OsNet.Kernel.Execution
                 result->kind = CORINFO_CALL_KIND.CORINFO_VIRTUALCALL_LDVIRTFTN;
                 result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
                 result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
-                result->codePointerOrStubLookup.constLookup.addr = NewGenericVirtualCell(method);
+                result->codePointerOrStubLookup.constLookup.addr = NewGenericVirtualCell(method, t_owner);
+                Recorder.NotePerSite(result->codePointerOrStubLookup.constLookup.addr, SymbolKind.GenericVirtualCell, method);
                 return;
             }
             if (loadFunction)
@@ -206,6 +210,7 @@ namespace OsNet.Kernel.Execution
                 result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
                 result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
                 result->codePointerOrStubLookup.constLookup.addr = MethodEntryPoints.EntryPoint(method);
+                Note(result->codePointerOrStubLookup.constLookup.addr, SymbolKind.MethodEntry, method);
                 return;
             }
             if (vtableCall && method.OwningType.IsInterface)
@@ -215,7 +220,8 @@ namespace OsNet.Kernel.Execution
                 result->kind = CORINFO_CALL_KIND.CORINFO_VIRTUALCALL_STUB;
                 result->codePointerOrStubLookup.lookupKind.needsRuntimeLookup = false;
                 result->codePointerOrStubLookup.constLookup.accessType = InfoAccessType.IAT_PVALUE;
-                result->codePointerOrStubLookup.constLookup.addr = NewInterfaceDispatchCell(method);
+                result->codePointerOrStubLookup.constLookup.addr = NewInterfaceDispatchCell(method, t_owner);
+                Recorder.NotePerSite(result->codePointerOrStubLookup.constLookup.addr, SymbolKind.InterfaceCell, method);
                 return;
             }
             if (vtableCall)

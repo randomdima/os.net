@@ -1,3 +1,4 @@
+using System;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Threading;
@@ -7,70 +8,120 @@ namespace OsNet.Kernel.Runtime.Jit
     /// <summary>
     /// Memory for JIT-generated code and its read-only data. Every frame is mapped twice: read+execute where
     /// code runs, and read+write where the JIT writes it (its <c>blockRW</c>), so no page is ever both writable
-    /// and executable. The executable range lies within rel32 reach of the kernel image.
+    /// and executable. The executable ranges lie within rel32 reach of the kernel image.
     /// </summary>
+    /// <remarks>
+    /// The heap grows by segments of <see cref="SegmentBytes"/>, reserved in the near-kernel range as earlier ones fill
+    /// (Tech-Debt E14); when that range is used up, allocation throws <see cref="OutOfMemoryException"/>. Freed code (an
+    /// unloaded app's, replaced tier-0 code) is reused through an address-ordered free list.
+    /// </remarks>
     internal static unsafe class CodeHeap
     {
-        private const ulong ReservedBytes = 64UL * 1024 * 1024;
+        private const ulong SegmentBytes = 64UL * 1024 * 1024;
+        private const int MaxSegments = 8;
         private const ulong Granule = 16;
 
-        private static ulong s_executableBase;
-        private static ulong s_writableBase;
+        private struct Segment
+        {
+            public ulong Executable;
+            public ulong Writable;
+            public ulong Used;
+            public ulong Mapped;
+        }
+
+        /// <summary>Inline, so the heap needs no class constructor: it is used under the kernel lock.</summary>
+        private struct SegmentTable
+        {
+            private fixed ulong _fields[MaxSegments * 4];
+
+            public Segment* this[int index]
+            {
+                get
+                {
+                    fixed (ulong* fields = _fields)
+                        return (Segment*)fields + index;
+                }
+            }
+        }
+
+        private static SegmentTable s_segments;
+        private static int s_segmentCount;
         private static ulong s_used;
-        private static ulong s_mapped;
         private static ulong s_inUse;
 
-        /// <summary>Freed ranges, address-ordered and coalesced: (offset, size) in native memory, 0-terminated by count.</summary>
+        /// <summary>Freed ranges, address-ordered and coalesced within a segment: (executable address, size) pairs.</summary>
         private static ulong* s_free;
         private static int s_freeCount;
         private static int s_freeCapacity;
 
-        /// <summary>The highest offset ever allocated.</summary>
+        /// <summary>Bytes ever handed out from segments, freed or not.</summary>
         public static ulong UsedBytes => s_used;
 
         /// <summary>Bytes allocated and not freed.</summary>
         public static ulong InUseBytes => s_inUse;
 
-
         /// <param name="executable">Address the code runs at.</param>
         /// <returns>Address to write the same bytes through.</returns>
+        /// <exception cref="OutOfMemoryException">The near-kernel range has no room for another segment.</exception>
         public static byte* Allocate(ulong size, ulong alignment, out byte* executable)
         {
             // Granules of 16 bytes, so freed ranges stay aligned for the next code.
             size = (size + Granule - 1) & ~(Granule - 1);
             if (alignment < Granule)
                 alignment = Granule;
+            if (size > SegmentBytes)
+                throw new OutOfMemoryException();
             InterruptGuard guard = InterruptGuard.Enter();
-            if (s_executableBase == 0)
+            ulong address = TakeFree(size, alignment);
+            if (address == 0)
             {
-                s_executableBase = KernelAddressSpace.ReserveNearKernel(ReservedBytes);
-                s_writableBase = KernelAddressSpace.ReserveRange(ReservedBytes);
+                Segment* segment = s_segmentCount == 0 ? null : s_segments[s_segmentCount - 1];
+                ulong offset = segment == null ? 0 : (segment->Used + alignment - 1) & ~(alignment - 1);
+                if (segment == null || offset + size > SegmentBytes)
+                {
+                    segment = AddSegment();
+                    if (segment == null)
+                    {
+                        guard.Exit();
+                        throw new OutOfMemoryException();
+                    }
+                    offset = 0;
+                }
+                ulong end = offset + size;
+                PageTables* tables = KernelAddressSpace.Tables;
+                while (segment->Mapped < end)
+                {
+                    ulong frame = PhysicalMemory.AllocateZeroedFrame();
+                    tables->Map4K(segment->Executable + segment->Mapped, frame, PageFlags.Executable);
+                    tables->Map4K(segment->Writable + segment->Mapped, frame, PageFlags.Writable);
+                    segment->Mapped += PageTables.Size4K;
+                }
+                s_used += end - segment->Used;
+                segment->Used = end;
+                address = segment->Executable + offset;
             }
-            ulong reused = TakeFree(size, alignment);
-            if (reused != ulong.MaxValue)
-            {
-                s_inUse += size;
-                guard.Exit();
-                executable = (byte*)(s_executableBase + reused);
-                return (byte*)(s_writableBase + reused);
-            }
-            ulong offset = (s_used + alignment - 1) & ~(alignment - 1);
-            ulong end = offset + size;
-            if (end > ReservedBytes)
-                Panic.Halt("JIT code heap exhausted");
-            PageTables* tables = KernelAddressSpace.Tables;
-            while (s_mapped < end)
-            {
-                ulong frame = PhysicalMemory.AllocateZeroedFrame();
-                tables->Map4K(s_executableBase + s_mapped, frame, PageFlags.Executable);
-                tables->Map4K(s_writableBase + s_mapped, frame, PageFlags.Writable);
-                s_mapped += PageTables.Size4K;
-            }
-            s_used = end;
             s_inUse += size;
+            byte* writable = WritableAliasLocked(address);
             guard.Exit();
-            executable = (byte*)(s_executableBase + offset);
-            return (byte*)(s_writableBase + offset);
+            executable = (byte*)address;
+            return writable;
+        }
+
+        /// <summary>A new segment near the kernel; null when there is no room. Under the kernel lock.</summary>
+        private static Segment* AddSegment()
+        {
+            if (s_segmentCount == MaxSegments)
+                return null;
+            ulong executable = KernelAddressSpace.TryReserveNearKernel(SegmentBytes);
+            if (executable == 0)
+                return null;
+            Segment* segment = s_segments[s_segmentCount];
+            segment->Executable = executable;
+            segment->Writable = KernelAddressSpace.ReserveRange(SegmentBytes);
+            segment->Used = 0;
+            segment->Mapped = 0;
+            System.Threading.Volatile.Write(ref s_segmentCount, s_segmentCount + 1);
+            return segment;
         }
 
         /// <summary>
@@ -81,19 +132,20 @@ namespace OsNet.Kernel.Runtime.Jit
         {
             size = (size + Granule - 1) & ~(Granule - 1);
             InterruptGuard guard = InterruptGuard.Enter();
-            ulong offset = (ulong)executable - s_executableBase;
-            if (offset + size == s_used)
+            Segment* segment = s_segmentCount == 0 ? null : s_segments[s_segmentCount - 1];
+            if (segment != null && (ulong)executable + size == segment->Executable + segment->Used && (ulong)executable >= segment->Executable)
             {
-                s_used = offset;
+                segment->Used -= size;
+                s_used -= size;
                 s_inUse -= size;
-                MemoryOps.Zero((byte*)(s_writableBase + offset), (nuint)size);
+                MemoryOps.Zero(WritableAliasLocked((ulong)executable), (nuint)size);
             }
             guard.Exit();
         }
 
         /// <summary>
-        /// Returns code no stack, cell or table refers to any more (an unloaded app's) for reuse; it is filled with
-        /// <c>int3</c>, so a stale call traps instead of running whatever comes next.
+        /// Returns code no stack, cell or table refers to any more (an unloaded app's, replaced tier-0 code) for reuse; it
+        /// is filled with <c>int3</c>, so a stale call traps instead of running whatever comes next.
         /// </summary>
         public static void Free(byte* executable, ulong size)
         {
@@ -101,8 +153,8 @@ namespace OsNet.Kernel.Runtime.Jit
             if (size == 0)
                 return;
             InterruptGuard guard = InterruptGuard.Enter();
-            ulong offset = (ulong)executable - s_executableBase;
-            MemoryOps.Fill((byte*)(s_writableBase + offset), 0xCC, (nuint)size);
+            ulong address = (ulong)executable;
+            MemoryOps.Fill(WritableAliasLocked(address), 0xCC, (nuint)size);
             s_inUse -= size;
             if (s_freeCount == s_freeCapacity)
             {
@@ -115,19 +167,21 @@ namespace OsNet.Kernel.Runtime.Jit
                 s_freeCapacity = capacity;
             }
             int at = 0;
-            while (at < s_freeCount && s_free[2 * at] < offset)
+            while (at < s_freeCount && s_free[2 * at] < address)
                 at++;
             for (int i = s_freeCount; i > at; i--)
             {
                 s_free[2 * i] = s_free[2 * (i - 1)];
                 s_free[2 * i + 1] = s_free[2 * (i - 1) + 1];
             }
-            s_free[2 * at] = offset;
+            s_free[2 * at] = address;
             s_free[2 * at + 1] = size;
             s_freeCount++;
-            if (at + 1 < s_freeCount && offset + size == s_free[2 * (at + 1)])
+            // Segments are not contiguous with each other, but adjacent ranges in one segment are; ranges in different
+            // segments never touch, since a segment is followed by other reservations.
+            if (at + 1 < s_freeCount && address + size == s_free[2 * (at + 1)])
                 Merge(at);
-            if (at > 0 && s_free[2 * (at - 1)] + s_free[2 * (at - 1) + 1] == offset)
+            if (at > 0 && s_free[2 * (at - 1)] + s_free[2 * (at - 1) + 1] == address)
                 Merge(at - 1);
             guard.Exit();
         }
@@ -144,7 +198,7 @@ namespace OsNet.Kernel.Runtime.Jit
             s_freeCount--;
         }
 
-        /// <summary>The first freed range that starts aligned and fits; its offset, or <see cref="ulong.MaxValue"/>.</summary>
+        /// <summary>The first freed range that starts aligned and fits; its address, or 0.</summary>
         private static ulong TakeFree(ulong size, ulong alignment)
         {
             for (int i = 0; i < s_freeCount; i++)
@@ -162,10 +216,10 @@ namespace OsNet.Kernel.Runtime.Jit
                 {
                     Remove(i);
                 }
-                MemoryOps.Zero((byte*)(s_writableBase + start), (nuint)size);
+                MemoryOps.Zero(WritableAliasLocked(start), (nuint)size);
                 return start;
             }
-            return ulong.MaxValue;
+            return 0;
         }
 
         private static void Remove(int index)
@@ -178,9 +232,32 @@ namespace OsNet.Kernel.Runtime.Jit
             s_freeCount--;
         }
 
-        /// <summary>The writable alias of an address inside the executable range.</summary>
-        public static byte* WritableAlias(void* executable) => (byte*)(s_writableBase + ((ulong)executable - s_executableBase));
+        private static byte* WritableAliasLocked(ulong executable)
+        {
+            for (int i = 0; i < s_segmentCount; i++)
+            {
+                Segment* segment = s_segments[i];
+                if (executable >= segment->Executable && executable < segment->Executable + SegmentBytes)
+                    return (byte*)(segment->Writable + (executable - segment->Executable));
+            }
+            Panic.Halt("not an address in the code heap");
+            return null;
+        }
 
-        public static bool Contains(void* address) => (ulong)address >= s_executableBase && (ulong)address < s_executableBase + s_used;
+        /// <summary>The writable alias of an address inside the executable range.</summary>
+        /// <remarks>Segments are only ever added, and published after they are filled in: no lock is needed to read them.</remarks>
+        public static byte* WritableAlias(void* executable) => WritableAliasLocked((ulong)executable);
+
+        public static bool Contains(void* address)
+        {
+            int count = System.Threading.Volatile.Read(ref s_segmentCount);
+            for (int i = 0; i < count; i++)
+            {
+                Segment* segment = s_segments[i];
+                if ((ulong)address >= segment->Executable && (ulong)address < segment->Executable + segment->Used)
+                    return true;
+            }
+            return false;
+        }
     }
 }

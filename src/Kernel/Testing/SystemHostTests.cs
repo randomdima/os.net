@@ -30,6 +30,15 @@ namespace OsNet.Kernel.Testing
             Assert.True(SystemHost.WaitStarted(180_000), "the system host started");
         }
 
+        /// <summary>After the last test: the background host, if one runs, stops as at shutdown (it writes its code cache).</summary>
+        public static void StopAtEnd()
+        {
+            if (!s_started)
+                return;
+            s_started = false;
+            SystemHost.StopBackground();
+        }
+
         /// <summary>Stops the background host, if one runs.</summary>
         public static void Stop()
         {

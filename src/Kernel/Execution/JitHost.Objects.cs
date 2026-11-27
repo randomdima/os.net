@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Runtime;
 using OsNet.Kernel.Runtime.Jit;
 
@@ -206,18 +207,20 @@ namespace OsNet.Kernel.Execution
                 return;
             }
 
-            // Statics live at fixed addresses (allocated now); a type still needing its class constructor makes
-            // the JIT call initClass and, if told to, the static-base helper first.
+            // Statics live at fixed addresses (allocated now); a type with a class constructor makes the JIT call
+            // initClass and, if told to, the static-base helper first. Whether the constructor already ran is not
+            // asked: the code may be cached and run in a boot where it has not.
             result->fieldAccessor = CORINFO_FIELD_ACCESSOR.CORINFO_FIELD_STATIC_ADDRESS;
             result->fieldFlags = CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_STATIC;
             if (field.HasRva)
                 result->fieldFlags |= CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_UNMANAGED;
-            else if (Statics.NeedsInitialization(field.OwningType))
+            else if (field.OwningType.HasStaticConstructor)
                 result->fieldFlags |= CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_INITCLASS;
             if (field.IsInitOnly)
                 result->fieldFlags |= CORINFO_FIELD_FLAGS.CORINFO_FLG_FIELD_FINAL;
             result->fieldLookup.accessType = InfoAccessType.IAT_VALUE;
             result->fieldLookup.addr = Statics.FieldAddress(field);
+            Note(result->fieldLookup.addr, SymbolKind.StaticField, field);
         }
 
         /// <summary>The <paramref name="index"/>-th instance field, in metadata order.</summary>
@@ -252,10 +255,12 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         private static byte GetIsClassInitedFlagAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, CORINFO_CONST_LOOKUP* address, int* offset)
         {
-            if (!Statics.TryGetInlineInitialization(HandleToObject(type), gcStatics: false, out void* context, out void* nonGCBase))
+            TypeDesc owner = HandleToObject(type);
+            if (!Statics.TryGetInlineInitialization(owner, gcStatics: false, out void* context, out void* nonGCBase))
                 return 0;
             address->accessType = InfoAccessType.IAT_VALUE;
             address->addr = nonGCBase;
+            Note(nonGCBase, SymbolKind.StaticBase, owner, 0);
             *offset = (int)((byte*)context - (byte*)nonGCBase);
             return 1;
         }
@@ -263,10 +268,12 @@ namespace OsNet.Kernel.Execution
         /// <summary>The statics base the JIT uses once the inline initialization check passes; statics never move.</summary>
         private static byte GetStaticBaseAddress(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, byte isGC, CORINFO_CONST_LOOKUP* address)
         {
-            if (!Statics.TryGetInlineInitialization(HandleToObject(type), isGC != 0, out _, out void* staticBase))
+            TypeDesc owner = HandleToObject(type);
+            if (!Statics.TryGetInlineInitialization(owner, isGC != 0, out _, out void* staticBase))
                 return 0;
             address->accessType = InfoAccessType.IAT_VALUE;
             address->addr = staticBase;
+            Note(staticBase, SymbolKind.StaticBase, owner, isGC != 0 ? 1 : 0);
             return 1;
         }
 
@@ -274,7 +281,11 @@ namespace OsNet.Kernel.Execution
         private static void* GetArrayInitializationData(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* handle, uint size)
         {
             FieldDesc field = HandleToObject(handle);
-            return field.HasRva ? Statics.FieldAddress(field) : null;
+            if (!field.HasRva)
+                return null;
+            void* data = Statics.FieldAddress(field);
+            Note(data, SymbolKind.StaticField, field);
+            return data;
         }
 
         private static CorInfoHelpFunc GetSharedCCtorHelper(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
@@ -325,7 +336,15 @@ namespace OsNet.Kernel.Execution
         private static CORINFO_CLASS_STRUCT_* EmbedClassHandle(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type, void** indirection)
         {
             *indirection = null;
-            return (CORINFO_CLASS_STRUCT_*)RuntimeTypes.Get(HandleToObject(type));
+            return (CORINFO_CLASS_STRUCT_*)MethodTableOf(HandleToObject(type));
+        }
+
+        /// <summary>A type's MethodTable, noted for the cache.</summary>
+        private static MethodTable* MethodTableOf(TypeDesc type)
+        {
+            MethodTable* methodTable = RuntimeTypes.Get(type);
+            Note(methodTable, SymbolKind.MethodTable, type);
+            return methodTable;
         }
 
         /// <summary>The handle type <c>ldtoken</c> pushes: RuntimeTypeHandle, RuntimeMethodHandle or RuntimeFieldHandle.</summary>
@@ -355,6 +374,7 @@ namespace OsNet.Kernel.Execution
                 result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_METHOD;
                 result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hMethod;
                 result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)token->hMethod;
+                Note(token->hMethod, SymbolKind.MethodHandle, HandleToObject(token->hMethod));
                 return;
             }
             if (embedParent == 0 && token->hField != null)
@@ -362,13 +382,14 @@ namespace OsNet.Kernel.Execution
                 result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_FIELD;
                 result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hField;
                 result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)token->hField;
+                Note(token->hField, SymbolKind.FieldHandle, HandleToObject(token->hField));
                 return;
             }
             result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_CLASS;
             result->compileTimeHandle = (CORINFO_GENERIC_STRUCT_*)token->hClass;
             result->lookup.lookupKind.needsRuntimeLookup = false;
             result->lookup.constLookup.accessType = InfoAccessType.IAT_VALUE;
-            result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)RuntimeTypes.Get(HandleToObject(token->hClass));
+            result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)MethodTableOf(HandleToObject(token->hClass));
         }
 
         /// <summary>
@@ -387,7 +408,7 @@ namespace OsNet.Kernel.Execution
             if (method.Name.StringEquals("Of") || method.Name.StringEquals("EETypePtrOf"))
             {
                 result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_CLASS;
-                result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)RuntimeTypes.Get(type);
+                result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)MethodTableOf(type);
             }
             else if (method.Name.StringEquals("DefaultConstructorOf"))
             {
@@ -395,6 +416,7 @@ namespace OsNet.Kernel.Execution
                     ?? throw new NotSupportedException("no default constructor: " + type.ToString());
                 result->handleType = CorInfoGenericHandleType.CORINFO_HANDLETYPE_METHOD;
                 result->lookup.constLookup.handle = (CORINFO_GENERIC_STRUCT_*)MethodEntryPoints.EntryPoint(constructor);
+                Note(result->lookup.constLookup.handle, SymbolKind.MethodEntry, constructor);
             }
             else if (method.Name.StringEquals("AllocatorOf"))
             {
@@ -429,19 +451,27 @@ namespace OsNet.Kernel.Execution
         /// Runtime helpers: the kernel's runtime exports where ILC binds to them by name, and methods of the app
         /// domain's own CoreLib where ILC binds to managed code (JitHelper.GetEntryPoint).
         /// </summary>
-        /// <summary>Helper targets by helper id, resolved once (the CoreLib ones need a type-system lookup); compiles hold the lock.</summary>
-        private static void*[] s_helpers;
+        /// <summary>Helper targets by helper id, resolved once (the CoreLib ones need a type-system lookup); racing threads resolve the same.</summary>
+        private static readonly void*[] s_helpers = new void*[(int)CorInfoHelpFunc.CORINFO_HELP_COUNT];
 
         private static void GetHelperFtn(IntPtr self, IntPtr* exception, CorInfoHelpFunc helper, CORINFO_CONST_LOOKUP* entryPoint, CORINFO_METHOD_STRUCT_** method)
         {
-            s_helpers ??= new void*[(int)CorInfoHelpFunc.CORINFO_HELP_COUNT];
+            entryPoint->accessType = InfoAccessType.IAT_VALUE;
+            entryPoint->addr = HelperAddress(helper);
+            Note(entryPoint->addr, SymbolKind.Helper, null, (long)helper);
+            if (method != null)
+                *method = null;
+        }
+
+        /// <summary>Where calls to <paramref name="helper"/> go.</summary>
+        public static void* HelperAddress(CorInfoHelpFunc helper)
+        {
+            if ((uint)helper >= (uint)s_helpers.Length)
+                throw new NotSupportedException("JIT helper out of range");
             void* target = s_helpers[(int)helper];
             if (target == null)
                 s_helpers[(int)helper] = target = HelperTarget(helper);
-            entryPoint->accessType = InfoAccessType.IAT_VALUE;
-            entryPoint->addr = target;
-            if (method != null)
-                *method = null;
+            return target;
         }
 
         private static void* HelperTarget(CorInfoHelpFunc helper)
@@ -551,11 +581,19 @@ namespace OsNet.Kernel.Execution
         private static InfoAccessType ConstructStringLiteral(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, void** value)
         {
             var text = (string)HandleToObject(scope).GetObject((int)token);
+            nint handle = StringLiteralHandle(text);
+            *value = (void*)handle;
+            Note(*value, SymbolKind.StringLiteral, text);
+            return InfoAccessType.IAT_PVALUE;
+        }
+
+        /// <summary>The handle slot holding the interned app-world string <paramref name="text"/>.</summary>
+        public static nint StringLiteralHandle(string text)
+        {
             nint handle;
             lock (s_stringLiterals)
                 LiteralHandle(text, out handle);
-            *value = (void*)handle;
-            return InfoAccessType.IAT_PVALUE;
+            return handle;
         }
 
         private static void LiteralHandle(string text, out nint handle)

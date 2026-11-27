@@ -9,6 +9,7 @@ using Internal.JitInterface;
 using Internal.TypeSystem;
 using Internal.TypeSystem.Ecma;
 using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Runtime.Jit;
 
@@ -28,8 +29,10 @@ namespace OsNet.Kernel.Execution
     /// compilation in progress is thread-static, as RyuJIT keeps its own per thread, and the engine's shared tables
     /// have their own locks. Handles given to the JIT index <see cref="s_handleChunks"/> and stay valid for the life of
     /// the engine.</para>
-    /// <para>Unwind and EH info are registered with the kernel's frame iterator (<see cref="JitFrames"/>). GC
-    /// info is not used: the GC scans stacks conservatively.</para>
+    /// <para>Unwind and EH info are registered with the kernel's frame iterator (<see cref="JitFrames"/>); GC info is kept
+    /// with the frames but not decoded: the GC scans stacks conservatively.</para>
+    /// <para>Code is compiled relocatable and every address handed to the JIT is noted with what it stands for, so each
+    /// compilation's record can be cached and linked again in a later boot (<see cref="CodeCache"/>).</para>
     /// </remarks>
     internal static unsafe partial class JitHost
     {
@@ -174,6 +177,9 @@ namespace OsNet.Kernel.Execution
             error = null;
             uint size = 0;
             CorJitResult result;
+            t_record = null;
+            Recorder.Reset();
+            t_recording = true;
             try
             {
                 il = GetMethodIL(method) ?? throw new NotSupportedException("no IL body: " + method.ToString());
@@ -196,24 +202,87 @@ namespace OsNet.Kernel.Execution
                 // C++ frames without their destructors. RyuJIT keeps per-compilation state in its arena (leaked
                 // here); what it keeps globally (the thread's current compiler) is reset by the next compilation.
                 s_methodBeingCompiled = null;
+                t_recording = false;
                 FreePinned();
                 DiscardFailedCompilation();
                 error = e;
                 return false;
             }
             s_methodBeingCompiled = null;
+            t_recording = false;
             FreePinned();
             if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
             {
                 DiscardFailedCompilation();
                 return false;
             }
-            JitFrames.Register(il, code, s_unwindRegions, s_ehClauses, t_gcInfo, t_owner);
+            JitFrames.Region[] regions = s_unwindRegions.ToArray();
+            TypeDesc[] caught = CaughtTypes(il, s_ehClauses);
+            int frameMethod = JitFrames.Register(il.OwningMethod, code, regions, s_ehClauses, caught, t_gcInfo, t_owner, out nint[] lsdas);
+            t_record = Record(method, regions, caught);
+            t_record.FrameMethod = frameMethod;
+            t_record.Lsdas = lsdas;
             entry = code;
             System.Threading.Interlocked.Increment(ref s_compiledMethods);
             System.Threading.Interlocked.Add(ref s_compiledBytes, size);
             return true;
         }
+
+        /// <summary>What the compilation in progress hands out and relocates (<see cref="CodeCache"/>).</summary>
+        [ThreadStatic] private static CompileRecorder t_recorder;
+        /// <summary>While a compilation runs on this thread: the JIT-EE handles it asks for are its dependencies.</summary>
+        [ThreadStatic] private static bool t_recording;
+        [ThreadStatic] private static MethodRecord t_record;
+
+        private static CompileRecorder Recorder => t_recorder ??= new CompileRecorder();
+
+        /// <summary>The record of this thread's last successful compilation (<see cref="MethodRecord.Uncacheable"/> if its code names something the cache cannot).</summary>
+        public static MethodRecord TakeRecord()
+        {
+            MethodRecord record = t_record;
+            t_record = null;
+            return record;
+        }
+
+        private static MethodRecord Record(MethodDesc method, JitFrames.Region[] regions, TypeDesc[] caught)
+        {
+            CompileRecorder recorder = Recorder;
+            if (recorder.Uncacheable != null && CodeCache.Trace)
+                Log.WriteLine("jitcache: uncacheable " + method.ToString() + ": " + recorder.Uncacheable);
+            var modules = new Internal.TypeSystem.Ecma.EcmaModule[recorder.Modules.Count];
+            recorder.Modules.CopyTo(modules);
+            return new MethodRecord
+            {
+                Method = method,
+                Chunks = recorder.Chunks.ToArray(),
+                Relocs = recorder.Relocs.ToArray(),
+                Regions = regions,
+                Clauses = s_ehClauses,
+                CaughtTypes = caught,
+                GcInfo = t_gcInfo,
+                GcInfoSize = recorder.GcInfoSize,
+                Modules = modules,
+                Uncacheable = recorder.Uncacheable,
+            };
+        }
+
+        /// <summary>Per clause, the type a typed catch names in <paramref name="il"/>; null for the other clauses.</summary>
+        private static TypeDesc[] CaughtTypes(MethodIL il, CORINFO_EH_CLAUSE[] clauses)
+        {
+            if (clauses == null || clauses.Length == 0)
+                return null;
+            var caught = new TypeDesc[clauses.Length];
+            for (int i = 0; i < clauses.Length; i++)
+            {
+                if ((clauses[i].Flags & (CORINFO_EH_CLAUSE_FLAGS.CORINFO_EH_CLAUSE_FAULT | CORINFO_EH_CLAUSE_FLAGS.CORINFO_EH_CLAUSE_FINALLY
+                                         | CORINFO_EH_CLAUSE_FLAGS.CORINFO_EH_CLAUSE_FILTER)) == 0)
+                    caught[i] = (TypeDesc)il.GetObject((int)clauses[i].ClassTokenOrOffset);
+            }
+            return caught;
+        }
+
+        /// <summary>Notes what an address handed to the JIT stands for, should the code embed it.</summary>
+        private static void Note(void* address, SymbolKind kind, object payload, long number = 0) => Recorder.Note(address, kind, payload, number);
 
         /// <summary>
         /// ILC's own IL provider: metadata IL, instantiated for exact generic instantiations, with real IL for
@@ -298,8 +367,13 @@ namespace OsNet.Kernel.Execution
 
         // ---- handles ----
 
+        /// <summary>The JIT-EE handle of a type-system entity (cached code embeds method and field handles).</summary>
+        public static nint HandleOf(object obj) => ObjectToHandle(obj);
+
         private static IntPtr ObjectToHandle(object obj)
         {
+            if (t_recording)
+                Recorder.Depend(obj);
             lock (s_handleLock)
             {
                 if (s_objectToHandle.TryGetValue(obj, out IntPtr handle))

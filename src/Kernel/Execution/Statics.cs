@@ -83,10 +83,6 @@ namespace OsNet.Kernel.Execution
             return (field.HasGCStaticBase ? statics.GCBase : statics.NonGCBase) + field.Offset.AsInt;
         }
 
-        /// <summary>Whether code touching <paramref name="type"/>'s statics must first make sure its constructor ran.</summary>
-        public static bool NeedsInitialization(TypeDesc type)
-            => type.HasStaticConstructor && !Get((MetadataType)type).Initialized;
-
         /// <summary>
         /// The construction context compiled code tests inline (0 once initialized), and the statics base it then uses
         /// directly; false for a type without a class constructor or without that kind of statics.

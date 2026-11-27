@@ -31,6 +31,7 @@ namespace OsNet.Kernel.Execution
                     if (s_context == null)
                     {
                         s_context = new AppTypeSystemContext();
+                        Caching.CodeCache.AttachBootImage(s_context.Shared);
                         AppClassLibrary.Install();
                         ConfigureAppContext();
                         InitializeLibraries();
@@ -157,13 +158,20 @@ namespace OsNet.Kernel.Execution
             LoadContext context = LoadContext.Create(appName);
             try
             {
-                EcmaModule module = context.Load(appName, throwIfNotFound: false);
-                return module == null ? -1 : RunModule(module, appName, arguments, context);
+                return RunIn(context, appName, arguments);
             }
             finally
             {
                 context.RequestUnload();
             }
+        }
+
+        /// <summary>Runs <paramref name="appName"/>'s entry point in <paramref name="context"/>, which the caller unloads.</summary>
+        /// <returns>The exit code; -1 if there is no such app.</returns>
+        public static int RunIn(LoadContext context, string appName, string[] arguments)
+        {
+            EcmaModule module = context.Load(appName, throwIfNotFound: false);
+            return module == null ? -1 : RunModule(module, appName, arguments, context);
         }
 
         /// <summary>

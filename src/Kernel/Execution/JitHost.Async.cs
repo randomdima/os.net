@@ -3,6 +3,7 @@ using ILCompiler;
 using Internal.IL.Stubs;
 using Internal.JitInterface;
 using Internal.TypeSystem;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Runtime.Jit;
 
 namespace OsNet.Kernel.Execution
@@ -129,6 +130,7 @@ namespace OsNet.Kernel.Execution
             CompilerTypeSystemContext context = ExecutionEngine.Context;
             MethodDesc stub = context.GetAsyncResumptionStub(s_methodBeingCompiled, context.GeneratedAssembly.GetGlobalModuleType());
             *entryPoint = MethodEntryPoints.EntryPoint(stub);
+            Note(*entryPoint, SymbolKind.MethodEntry, stub);
             return ObjectToHandle(stub);
         }
     }

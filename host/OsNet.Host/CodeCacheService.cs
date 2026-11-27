@@ -1,0 +1,140 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using OsNet.Power;
+
+namespace OsNet.Host
+{
+    /// <summary>
+    /// The disk side of the JIT code cache (OS-Plan.md P8): the shared context's code beyond the boot image's
+    /// (<c>/disk/cache/shared.jitcache</c>, written when the host stops) and each app's (<c>/disk/cache/apps/NAME.jitcache</c>,
+    /// written when it ends). The engine checks what it is given and compiles whatever an image cannot supply; a write that
+    /// fails or is cut short costs a later boot that cache, nothing else.
+    /// </summary>
+    /// <remarks>
+    /// With <c>jitcache.train</c> on the kernel command line the host instead writes the shared context's code to
+    /// <c>/disk/cache/boot.jitcache</c> once it has started and settled, and powers off: the image build puts that file in
+    /// the ramdisk (<c>make</c>), so the boot itself does not compile what it always compiles.
+    /// </remarks>
+    internal sealed class CodeCacheService(IConfiguration configuration, IHostApplicationLifetime lifetime, IPowerControl power,
+        ILogger<CodeCacheService> logger) : IHostedService
+    {
+        public const string Directory = "/disk/cache";
+        private const string SharedFile = Directory + "/shared.jitcache";
+        private const string BootFile = Directory + "/boot.jitcache";
+        private const string AppDirectory = Directory + "/apps";
+        private const int SharedContext = 0;
+        private const int ScopeAll = 0, ScopeBeyondBootImage = 1;
+        /// <summary>How long the training boot lets background start-up work (DHCP, the first prompt) finish before exporting.</summary>
+        private static readonly TimeSpan TrainingSettle = TimeSpan.FromSeconds(3);
+
+        private static CodeCacheService s_instance;
+
+        private readonly SemaphoreSlim _writing = new SemaphoreSlim(1, 1);
+        private volatile bool _stopping;
+        private bool Training => configuration.GetValue<bool>("jitcache:train");
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            s_instance = this;
+            if (Training)
+                lifetime.ApplicationStarted.Register(() => _ = Task.Run(TrainAsync));
+            else
+                Import(SharedContext, "shared", SharedFile);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>The host is stopping, perhaps to power off: the shared code compiled since boot goes to the disk first.</summary>
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            _stopping = true;
+            if (!Training)
+                Export(SharedContext, ScopeBeyondBootImage, ifChanged: true, SharedFile);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>Before app <paramref name="name"/> runs in context <paramref name="context"/>: its code from an earlier run.</summary>
+        public static void BeforeApp(string name, int context) => s_instance?.Import(context, name, AppFile(name));
+
+        /// <summary>
+        /// Once app <paramref name="name"/> ended, before its context is collected: its code, for its next run. Read now, written
+        /// to the disk in the background and outside the app (the file is the host's).
+        /// </summary>
+        public static void AfterApp(string name, int context)
+        {
+            if (s_instance is not { Training: false, _stopping: false } service)
+                return;
+            byte[] image = Nucleus.ExportCode(context, ScopeAll, ifChanged: false);
+            if (image == null)
+                return;
+            using (ExecutionContext.SuppressFlow())
+                _ = Task.Run(() => service.Write(AppFile(name), image));
+        }
+
+        private static string AppFile(string name) => AppDirectory + "/" + name + ".jitcache";
+
+        private void Import(int context, string name, string path)
+        {
+            byte[] image;
+            try
+            {
+                if (!File.Exists(path))
+                    return;
+                image = File.ReadAllBytes(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning("Cannot read {Path}: {Message}", path, e.Message);
+                return;
+            }
+            int methods = Nucleus.ImportCode(context, name, image);
+            if (methods < 0)
+                logger.LogInformation("{Path} not used ({Reason})", path, methods == -1 ? "refused by the engine" : "caching is off");
+            else
+                logger.LogDebug("{Path}: {Count} methods", path, methods);
+        }
+
+        private bool Export(int context, int scope, bool ifChanged, string path)
+        {
+            byte[] image = Nucleus.ExportCode(context, scope, ifChanged);
+            return image != null && Write(path, image);
+        }
+
+        /// <remarks>An interrupted write leaves a short file, which the engine's checksum refuses.</remarks>
+        private bool Write(string path, byte[] image)
+        {
+            _writing.Wait();
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllBytes(path, image);
+                logger.Log(path.StartsWith(AppDirectory, StringComparison.Ordinal) ? LogLevel.Debug : LogLevel.Information,
+                    "Wrote {Path} ({Size} KiB) in {Milliseconds:F0} ms", path, image.Length / 1024,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning("Cannot write {Path}: {Message}", path, e.Message);
+                return false;
+            }
+            finally
+            {
+                _writing.Release();
+            }
+        }
+
+        private async Task TrainAsync()
+        {
+            await Task.Delay(TrainingSettle);
+            bool written = Export(SharedContext, ScopeAll, ifChanged: false, BootFile);
+            logger.LogInformation(written ? "Wrote the boot image's code cache to {Path}" : "No code to write to {Path}", BootFile);
+            power.Request(PowerAction.PowerOff);
+        }
+    }
+}

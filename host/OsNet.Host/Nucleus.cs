@@ -86,6 +86,57 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_StopAssemblyRequests")]
         public static extern void StopAssemblyRequests();
 
+        // ---- the JIT code cache (OS-Plan.md P8) ----
+
+        /// <returns>The methods the image holds; -1 if the engine refused it; -2 if caching is off or the context is gone.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheImport")]
+        private static extern int CodeCacheImport(int context, char* name, int nameLength, byte* image, int length);
+
+        /// <returns>The image's length (in <paramref name="image"/>, freed with <see cref="CodeCacheFree"/>); 0 if unchanged or empty.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheExport")]
+        private static extern int CodeCacheExport(int context, int scope, int ifChanged, byte** image);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheFree")]
+        private static extern void CodeCacheFree(byte* image);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheStatistics")]
+        private static extern int CodeCacheStatisticsNative(char* buffer, int capacity);
+
+        /// <summary>Hands the engine a cache image for context <paramref name="context"/> (0: shared); its method count, or negative.</summary>
+        public static int ImportCode(int context, string name, byte[] image)
+        {
+            fixed (char* chars = name)
+            fixed (byte* bytes = image)
+                return CodeCacheImport(context, chars, name.Length, bytes, image.Length);
+        }
+
+        /// <summary>An image of context <paramref name="context"/>'s code; null if there is none (or no change).</summary>
+        /// <param name="scope">0: all its code; 1: the shared context's beyond the boot image's.</param>
+        public static byte[] ExportCode(int context, int scope, bool ifChanged)
+        {
+            byte* image;
+            int length = CodeCacheExport(context, scope, ifChanged ? 1 : 0, &image);
+            if (length <= 0)
+                return null;
+            try
+            {
+                return new ReadOnlySpan<byte>(image, length).ToArray();
+            }
+            finally
+            {
+                CodeCacheFree(image);
+            }
+        }
+
+        public static string CodeCacheStatistics()
+        {
+            int length = CodeCacheStatisticsNative(null, 0);
+            var text = new string('\0', length);
+            fixed (char* chars = text)
+                CodeCacheStatisticsNative(chars, length);
+            return text;
+        }
+
         public static int CreateContext(string name)
         {
             fixed (char* chars = name)

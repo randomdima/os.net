@@ -104,7 +104,9 @@ namespace OsNet.Kernel
             Timer.Start();
             if (CommandLine.HasFlag("profile"))
                 Diagnostics.Profiler.Start();
-            Execution.MethodEntryPoints.TieringEnabled = !CommandLine.HasFlag("notiering");
+            Execution.Caching.CodeCache.Configure();
+            // The boot image's cache is made without tiering: its code is optimized from the start.
+            Execution.MethodEntryPoints.TieringEnabled = !CommandLine.HasFlag("notiering") && !Execution.Caching.CodeCache.Training;
             Platform.Acpi.AcpiTables.Initialize(s_boot);
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();

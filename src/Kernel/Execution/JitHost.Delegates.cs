@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
-using OsNet.Kernel.Diagnostics;
-using OsNet.Kernel.Runtime.Jit;
 using MethodTable = OsNet.Kernel.Runtime.MethodTable;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Execution.Caching;
+using OsNet.Kernel.Runtime.Jit;
 
 namespace OsNet.Kernel.Execution
 {
@@ -46,14 +47,17 @@ namespace OsNet.Kernel.Execution
             if (delegateType is InstantiatedType instantiated)
                 thunk = ExecutionEngine.Context.GetMethodForInstantiatedType(thunk, instantiated);
             data->pArg3 = MethodEntryPoints.EntryPoint(thunk);
+            Note(data->pArg3, SymbolKind.MethodEntry, thunk);
             return ObjectToHandle(systemDelegate.GetMethod(closed ? "InitializeClosedStaticThunk"u8 : "InitializeOpenStaticThunk"u8, null));
         }
 
         /// <summary>The address <c>ldftn</c> yields: the method's stable entry point.</summary>
         private static void GetFunctionFixedEntryPoint(IntPtr self, IntPtr* exception, CORINFO_METHOD_STRUCT_* method, byte isUnsafeFunctionPointer, CORINFO_CONST_LOOKUP* result)
         {
+            MethodDesc target = HandleToObject(method);
             result->accessType = InfoAccessType.IAT_VALUE;
-            result->addr = MethodEntryPoints.EntryPoint(HandleToObject(method));
+            result->addr = MethodEntryPoints.EntryPoint(target);
+            Note(result->addr, SymbolKind.MethodEntry, target);
         }
 
         /// <remarks><c>calli</c> stays an indirect call: there are no P/Invoke stubs to call instead.</remarks>
@@ -94,9 +98,9 @@ namespace OsNet.Kernel.Execution
 
         private const int MaxCallSiteTargets = 4;
 
-        public static GenericVirtualCell* NewGenericVirtualCell(MethodDesc method)
+        public static GenericVirtualCell* NewGenericVirtualCell(MethodDesc method, LoadContext owner)
         {
-            var cell = (GenericVirtualCell*)t_owner.AllocateNative((ulong)sizeof(GenericVirtualCell));
+            var cell = (GenericVirtualCell*)owner.AllocateNative((ulong)sizeof(GenericVirtualCell));
             cell->Method = ObjectToHandle(method);
             return cell;
         }

@@ -42,6 +42,13 @@ SECTIONS
 
     .dotnet_eh_table : {
         KEEP(*(.dotnet_eh_table))
+    } :rodata
+
+    /* The build id (ld.lld --build-id): cached JIT code is keyed to it. */
+    .note.gnu.build-id : {
+        __build_id_start = .;
+        KEEP(*(.note.gnu.build-id))
+        __build_id_end = .;
         __rodata_end = .;
     } :rodata
 

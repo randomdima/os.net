@@ -113,7 +113,7 @@ namespace OsNet.Kernel.Testing
         private static void WaitForEvent(void* argument)
         {
             s_event.Wait();
-            s_woken++;
+            System.Threading.Interlocked.Increment(ref s_woken);          // the waiters may run on two CPUs at once
         }
 
         private static void EventWakesWaiter()

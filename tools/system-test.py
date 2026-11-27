@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
-    system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
-                   [--bench] [--pcap=FILE]
+    system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
+                   [--only=COMMAND,...] [--bench] [--pcap=FILE]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -10,7 +10,8 @@ there, and power off through the host. --only runs just the steps whose command 
 prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` makes QEMU exit
 through isa-debug-exit with the success status.
 
---pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
+--keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
+with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
 against the echo server, and HTTP latency and throughput of apps/Web through the port forward.
 """
 import http.client
@@ -164,6 +165,7 @@ STEPS = [
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
     ("run threads", ["threads exited with 0"]),
     ("run tasks", ["tasks exited with 0"]),
+    ("jitcache", ["jitcache: on; linked", "boot (shared): "]),
     ("net", ["address 10.0.2.15 mask 255.255.255.0 gateway 10.0.2.2"]),
     ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1", "reply from 10.0.2.2: seq 3"]),
     ("ping 127.0.0.1", ["reply from 127.0.0.1: seq 1"]),
@@ -232,7 +234,8 @@ def main():
     if "pcap" in options:
         command += ["-object", f"filter-dump,id=dump0,netdev=net0,file={options['pcap']}"]
     if "disk" in options:
-        command += ["-drive", f"file={options['disk']},if=none,id=disk0,format=raw,snapshot=on",
+        snapshot = "" if "keep-disk-writes" in options else ",snapshot=on"
+        command += ["-drive", f"file={options['disk']},if=none,id=disk0,format=raw{snapshot}",
                     "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]
     if "uefi" in options:
         firmware = os.environ.get("OVMF") or next((p for p in OVMF_CANDIDATES if os.path.exists(p)), None)

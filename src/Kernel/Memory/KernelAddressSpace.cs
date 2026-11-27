@@ -98,6 +98,19 @@ namespace OsNet.Kernel.Memory
         /// Reserves a range within rel32 reach of the kernel image, for code that calls kernel functions and is
         /// called from them directly (RyuJIT emits <c>call rel32</c> to runtime helpers).
         /// </summary>
+        /// <summary>As <see cref="ReserveNearKernel"/>, but 0 when the range has no room.</summary>
+        public static ulong TryReserveNearKernel(ulong bytes)
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            ulong start = s_nextNearKernel;
+            ulong end = start + PhysicalMemory.AlignUp(bytes, PageTables.Size4K);
+            bool fits = end <= NearKernelBase + NearKernelSize;
+            if (fits)
+                s_nextNearKernel = end;
+            guard.Exit();
+            return fits ? start : 0;
+        }
+
         public static ulong ReserveNearKernel(ulong bytes)
         {
             InterruptGuard guard = InterruptGuard.Enter();

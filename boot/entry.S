@@ -1086,6 +1086,24 @@ osnet_managed_code_bounds:
     mov [rsi], rax
     ret
 
+/* The kernel image's build id note (ld.lld --build-id=sha1): the engine identity cached JIT code is keyed to. */
+    .global osnet_build_id
+osnet_build_id:
+    lea rax, [rip + __build_id_start]
+    mov [rdi], rax
+    lea rax, [rip + __build_id_end]
+    mov [rsi], rax
+    ret
+
+/* The kernel image: an address in it is the same in every boot of this build. */
+    .global osnet_kernel_bounds
+osnet_kernel_bounds:
+    lea rax, [rip + __kernel_start]
+    mov [rdi], rax
+    lea rax, [rip + __kernel_end]
+    mov [rsi], rax
+    ret
+
 /* Probe of the kernel's interface dispatch cache (CoreLib's CachedInterfaceDispatch.s_cache, a
    GenericCache<(cell, MethodTable), target>), ported from dotnet/runtime nativeaot/Runtime/amd64/DispatchResolve.S
    (v11.0.0, MIT). In: r10 = the object's MethodTable, \cell = dispatch cell. Hit: rax = target, continues at

@@ -54,6 +54,7 @@ namespace OsNet.Host
                     Console.WriteLine("  time        UTC wall-clock time");
                     Console.WriteLine("  uptime      time since boot");
                     Console.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
+                    Console.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     Console.WriteLine("  devices     PCI functions and the drivers bound to them");
                     Console.WriteLine("  net         the network's configuration");
@@ -98,6 +99,9 @@ namespace OsNet.Host
                     return true;
                 case "gc":
                     Console.WriteLine("  " + Nucleus.GcStatistics(argument == "reset"));
+                    return true;
+                case "jitcache":
+                    Console.WriteLine("  " + Nucleus.CodeCacheStatistics());
                     return true;
                 case "config":
                     ShowConfiguration(argument);

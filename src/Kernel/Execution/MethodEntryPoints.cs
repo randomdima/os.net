@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using Internal.TypeSystem;
+using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Runtime.Jit;
 
 namespace OsNet.Kernel.Execution
@@ -44,7 +45,7 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>Calls at tier 0 before a method is recompiled optimized (CoreCLR's default).</summary>
         private const int CallCountThreshold = 30;
-        private const int CountingStubBytes = 64;
+        public const int CountingStubBytes = 64;
 
         /// <summary>Off with the <c>notiering</c> kernel command-line flag: every method is compiled optimized at once.</summary>
         public static bool TieringEnabled = true;
@@ -62,6 +63,10 @@ namespace OsNet.Kernel.Execution
             public byte* Precode;
             public void* Code;
             public void* UnboxingStub;
+            /// <summary>The tier-0 code's record, call-counting stub and counter, retired once optimized code replaces them.</summary>
+            public MethodRecord Tier0;
+            public byte* CountingStub;
+            public int* Counter;
         }
 
         private static readonly Dictionary<MethodDesc, Entry> s_entries = new Dictionary<MethodDesc, Entry>();
@@ -118,9 +123,18 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        /// <summary>The compiled code of <paramref name="method"/>, compiling it now if needed.</summary>
+        /// <summary>
+        /// A callable entry point of <paramref name="method"/>, compiled now if needed: its precode, which follows the
+        /// method from tier 0 to optimized code (callers may keep it; tier-0 code is freed once replaced).
+        /// </summary>
         public static void* Code(MethodDesc method)
-            => NativeBinding.IsNative(method) ? NativeBinding.Target(method) : EnsureCompiled(GetEntry(method));
+        {
+            if (NativeBinding.IsNative(method))
+                return NativeBinding.Target(method);
+            Entry entry = GetEntry(method);
+            EnsureCompiled(entry);
+            return entry.Precode;
+        }
 
         private static Entry GetEntry(MethodDesc method)
         {
@@ -206,13 +220,35 @@ namespace OsNet.Kernel.Execution
                 if (entry.Code == null)
                 {
                     bool tier0 = TieringEnabled && !entry.Method.IsAggressiveOptimization;
-                    void* code = JitHost.Compile(entry.Method, tier0, out bool producedTier0);
+                    MethodRecord record;
+                    void* code;
+                    bool producedTier0;
+                    if (CodeCache.TryLink(entry.Method, entry.Owner, out code, out bool optimized))
+                    {
+                        record = null;
+                        producedTier0 = tier0 && !optimized;
+                    }
+                    else
+                    {
+                        code = JitHost.Compile(entry.Method, tier0, out producedTier0);
+                        record = JitHost.TakeRecord();
+                        System.Threading.Interlocked.Increment(ref CodeCache.Compiled);
+                        record.Optimized = !producedTier0;
+                        CodeCache.Keep(record, entry.Owner);
+                    }
                     lock (s_lock)
                     {
                         entry.Code = code;
-                        SetCell(entry, producedTier0 ? CreateCountingStub(entry) : code);
                         if (producedTier0)
+                        {
+                            entry.Tier0 = record ?? CodeCache.RecordOf(entry.Method, entry.Owner);
+                            SetCell(entry, CreateCountingStub(entry));
                             Tier0Methods++;
+                        }
+                        else
+                        {
+                            SetCell(entry, code);
+                        }
                     }
                 }
                 return entry.Code;
@@ -241,6 +277,8 @@ namespace OsNet.Kernel.Execution
             var counter = (int*)entry.Owner.AllocateNative(sizeof(int));
             *counter = CallCountThreshold;
             byte* writable = entry.Owner.AllocateCode(CountingStubBytes, 16, out byte* stub);
+            entry.Counter = counter;
+            entry.CountingStub = stub;
             writable[0] = 0x48; writable[1] = 0xB8;                         // mov rax, imm64
             *(ulong*)(writable + 2) = (ulong)counter;
             writable[10] = 0xF0; writable[11] = 0xFF; writable[12] = 0x08;  // lock dec dword [rax]
@@ -285,48 +323,75 @@ namespace OsNet.Kernel.Execution
             while (true)
             {
                 s_tierUpRequested.Wait();
-                while (true)
+                while (TierUpNext())
                 {
-                    Entry entry;
-                    lock (s_lock)
-                    {
-                        if (!s_tierUpQueue.TryDequeue(out entry))
-                            break;
-                    }
-                    if (entry.Owner.State != LoadContextState.Live)
-                    {
-                        // A stopped app's: not worth optimizing. Once forgotten, its precode may be freed and reused.
-                        lock (s_lock)
-                        {
-                            if (IsCurrent(entry))
-                                SetCell(entry, entry.Code);
-                        }
-                        continue;
-                    }
-                    void* code;
-                    try
-                    {
-                        code = JitHost.Compile(entry.Method);
-                    }
-                    catch (System.Exception e) when (e is JitFailure or System.InvalidOperationException)
-                    {
-                        lock (s_lock)
-                        {
-                            if (IsCurrent(entry))
-                                SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)
-                        }
-                        continue;
-                    }
-                    lock (s_lock)
-                    {
-                        if (!IsCurrent(entry))
-                            continue;
-                        entry.Code = code;
-                        SetCell(entry, code);
-                        TieredUpMethods++;
-                    }
                 }
             }
+        }
+
+        /// <summary>
+        /// Recompiles the next queued method optimized; false when the queue is empty. Out of line: the code addresses it
+        /// handles must not stay in the worker's frame while it waits, where the conservative stack scan would find them and
+        /// keep an app's context (Tech-Debt C31).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TierUpNext()
+        {
+            Entry entry;
+            lock (s_lock)
+            {
+                if (!s_tierUpQueue.TryDequeue(out entry))
+                    return false;
+            }
+            if (entry.Owner.State != LoadContextState.Live)
+            {
+                // A stopped app's: not worth optimizing. Once forgotten, its precode may be freed and reused.
+                lock (s_lock)
+                {
+                    if (IsCurrent(entry))
+                        SetCell(entry, entry.Code);
+                }
+                return true;
+            }
+            void* code;
+            MethodRecord record;
+            try
+            {
+                code = JitHost.Compile(entry.Method);
+                record = JitHost.TakeRecord();
+            }
+            catch (System.Exception e) when (e is JitFailure or System.InvalidOperationException)
+            {
+                lock (s_lock)
+                {
+                    if (IsCurrent(entry))
+                        SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)
+                }
+                return true;
+            }
+            MethodRecord tier0;
+            byte* countingStub;
+            int* counter;
+            lock (s_lock)
+            {
+                if (!IsCurrent(entry))
+                    return true;
+                entry.Code = code;
+                SetCell(entry, code);
+                TieredUpMethods++;
+                tier0 = entry.Tier0;
+                countingStub = entry.CountingStub;
+                counter = entry.Counter;
+                entry.Tier0 = null;
+                entry.CountingStub = null;
+                entry.Counter = null;
+            }
+            record.Optimized = true;
+            CodeCache.Keep(record, entry.Owner);
+            // An app's tier-0 code goes with its context; the shared context's is freed once no stack holds it.
+            if (!entry.Owner.IsCollectible && tier0 != null)
+                RetiredCode.Retire(tier0, countingStub, counter);
+            return true;
         }
 
         /// <summary>Called by <c>osnet_jit_prestub</c> with the precode's index; returns the code to continue in.</summary>

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Internal.IL;
 using Internal.JitInterface;
 using Internal.TypeSystem;
 using OsNet.Kernel.Memory;
@@ -68,17 +67,24 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses, byte* gcInfo, LoadContext owner)
+        /// <param name="caughtTypes">Per clause, the type a typed catch catches.</param>
+        /// <param name="lsdas">The LSDAs built, in native memory <paramref name="owner"/> owns.</param>
+        /// <returns>The method's frame index (<see cref="Forget"/>).</returns>
+        public static int Register(MethodDesc compiled, byte* code, Region[] regions, CORINFO_EH_CLAUSE[] clauses, TypeDesc[] caughtTypes, byte* gcInfo,
+            LoadContext owner, out nint[] lsdas)
         {
             int method;
             lock (s_methods)
             {
-                s_methods.Add(il.OwningMethod);
+                s_methods.Add(compiled);
                 method = s_methods.Count;
             }
             owner.RecordFrameMethod(method);
 
-            byte* rootLsda = BuildRootLsda(il, clauses, owner);
+            byte* rootLsda = BuildRootLsda(clauses, caughtTypes, owner);
+            lsdas = new nint[1 + regions.Length];
+            lsdas[0] = (nint)rootLsda;
+            int funclets = 0;
             foreach (Region region in regions)
             {
                 FrameDescription description = default;
@@ -86,7 +92,7 @@ namespace OsNet.Kernel.Execution
                 description.PcEnd = (ulong)(code + region.EndOffset);
                 description.Lsda = region.Kind == CorJitFuncKind.CORJIT_FUNC_ROOT
                     ? (ulong)rootLsda
-                    : (ulong)BuildFuncletLsda(rootLsda, region, owner);
+                    : (ulong)(lsdas[++funclets] = (nint)BuildFuncletLsda(rootLsda, region, owner));
                 description.JitCfi = region.Cfi;
                 description.JitCfiCount = region.CfiCount;
                 description.JitMethod = method;
@@ -98,7 +104,7 @@ namespace OsNet.Kernel.Execution
                     Diagnostics.Log.Write("..");
                     Diagnostics.Log.WriteHex(description.PcEnd);
                     Diagnostics.Log.Write(" ");
-                    Diagnostics.Log.Write(il.OwningMethod.ToString());
+                    Diagnostics.Log.Write(compiled.ToString());
                     for (int i = 0; i < region.CfiCount; i++)
                     {
                         Diagnostics.Log.Write(" [");
@@ -115,9 +121,11 @@ namespace OsNet.Kernel.Execution
                 }
                 FrameIterator.RegisterDynamic(&description);
             }
+            Array.Resize(ref lsdas, 1 + funclets);
+            return method;
         }
 
-        private static byte* BuildRootLsda(MethodIL il, CORINFO_EH_CLAUSE[] clauses, LoadContext owner)
+        private static byte* BuildRootLsda(CORINFO_EH_CLAUSE[] clauses, TypeDesc[] caughtTypes, LoadContext owner)
         {
             if (clauses == null || clauses.Length == 0)
             {
@@ -157,8 +165,7 @@ namespace OsNet.Kernel.Execution
                 WriteUnsigned(table, clause.HandlerOffset);
                 if (kind == ClauseTyped)
                 {
-                    var caught = (TypeDesc)il.GetObject((int)clause.ClassTokenOrOffset);
-                    typeFixups.Add((table.Count, (nint)RuntimeTypes.Get(caught)));
+                    typeFixups.Add((table.Count, (nint)RuntimeTypes.Get(caughtTypes[i])));
                     for (int b = 0; b < sizeof(int); b++)
                         table.Add(0);
                 }

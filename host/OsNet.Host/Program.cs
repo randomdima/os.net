@@ -47,6 +47,7 @@ namespace OsNet.Host
             builder.Services.AddHostedService<NucleusLifetime>();
             builder.Services.AddHostedService<TerminalService>();
             builder.Services.AddHostedService<StorageService>();
+            builder.Services.AddHostedService<CodeCacheService>();
             builder.Services.AddHostedService<NetworkService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<AppManager>());
             builder.Services.AddHostedService<AssemblyResolverService>();
