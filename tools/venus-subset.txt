@@ -1,0 +1,93 @@
+# What tools/gen-venus.py generates (GPU-Plan.md V3, OS-Plan.md D48): the Vulkan commands the front end forwards to
+# Venus, and the extension structures it encodes in their pNext chains. Every structure a listed command reaches is
+# generated; a pNext chain carries only the structures listed here (or reached otherwise), and skips the rest as Venus
+# skips structures its renderer does not know. Grow it with the front end: one line per command or structure.
+
+# Venus transport (VK_MESA_venus_protocol)
+vkSetReplyCommandStreamMESA
+vkSeekReplyCommandStreamMESA
+vkExecuteCommandStreamsMESA
+
+# Instance and physical devices
+vkEnumerateInstanceVersion
+vkEnumerateInstanceExtensionProperties
+vkCreateInstance
+vkDestroyInstance
+vkEnumeratePhysicalDevices
+vkGetPhysicalDeviceProperties
+vkGetPhysicalDeviceProperties2
+vkGetPhysicalDeviceFeatures
+vkGetPhysicalDeviceFeatures2
+vkGetPhysicalDeviceQueueFamilyProperties
+vkGetPhysicalDeviceQueueFamilyProperties2
+vkGetPhysicalDeviceMemoryProperties
+vkGetPhysicalDeviceMemoryProperties2
+vkGetPhysicalDeviceFormatProperties
+vkEnumerateDeviceExtensionProperties
+
+# Devices and queues
+vkCreateDevice
+vkDestroyDevice
+vkGetDeviceQueue2
+vkDeviceWaitIdle
+vkQueueWaitIdle
+vkQueueSubmit
+
+# Memory and buffers
+vkAllocateMemory
+vkFreeMemory
+vkCreateBuffer
+vkDestroyBuffer
+vkGetBufferMemoryRequirements
+vkBindBufferMemory
+
+# Descriptors
+vkCreateDescriptorSetLayout
+vkDestroyDescriptorSetLayout
+vkCreateDescriptorPool
+vkDestroyDescriptorPool
+vkResetDescriptorPool
+vkAllocateDescriptorSets
+vkFreeDescriptorSets
+vkUpdateDescriptorSets
+
+# Pipelines
+vkCreatePipelineLayout
+vkDestroyPipelineLayout
+vkCreateShaderModule
+vkDestroyShaderModule
+vkCreateComputePipelines
+vkDestroyPipeline
+
+# Command pools, command buffers and recording
+vkCreateCommandPool
+vkDestroyCommandPool
+vkResetCommandPool
+vkAllocateCommandBuffers
+vkFreeCommandBuffers
+vkBeginCommandBuffer
+vkEndCommandBuffer
+vkResetCommandBuffer
+vkCmdBindPipeline
+vkCmdBindDescriptorSets
+vkCmdPushConstants
+vkCmdDispatch
+vkCmdPipelineBarrier
+vkCmdCopyBuffer
+vkCmdFillBuffer
+vkCmdUpdateBuffer
+
+# Fences
+vkCreateFence
+vkDestroyFence
+vkResetFences
+
+# pNext structures
+VkDeviceQueueTimelineInfoMESA
+VkPhysicalDeviceVulkan11Features
+VkPhysicalDeviceVulkan12Features
+VkPhysicalDeviceVulkan13Features
+VkPhysicalDeviceVulkan11Properties
+VkPhysicalDeviceVulkan12Properties
+VkPhysicalDeviceVulkan13Properties
+VkPhysicalDeviceDriverProperties

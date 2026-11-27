@@ -29,7 +29,7 @@ CMDLINE ?=
 GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
-.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -415,8 +415,14 @@ GCSTRESS_TESTS := runtime.,gc.,threads.,smp.,exceptions.,types.,ee.run_hello,ee.
 test-gcstress:
 	$(MAKE) --no-print-directory test TESTS=$(GCSTRESS_TESTS) CMDLINE="gcstress=$(GCSTRESS) gc.HeapVerify=1 $(CMDLINE)"
 
+# The generated Vulkan types and Venus encoder (host/OsNet.Vulkan/Generated) must match what tools/gen-venus.py makes from
+# third_party/venus-protocol; regenerate them with `make venus-protocol`.
 host-test:
+	python3 -I tools/gen-venus.py --check
 	dotnet test tests/HostTests --nologo -v q
+
+venus-protocol:
+	python3 -I tools/gen-venus.py
 
 # The normal image, driven through the host's shell and the recovery shell over serial. Its one kernel option
 # reaches the host's configuration: the shell gives up after two failures instead of three.
