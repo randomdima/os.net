@@ -1,0 +1,327 @@
+#version 450
+#extension GL_EXT_control_flow_attributes : require
+// "OS.Net" as extruded rounded glyphs, ray marched through a signed distance field, one pixel per invocation, over a
+// reflective floor and a gradient sky. Output 0xMMRRGGBB: the scanout is B8G8R8X8, so the top byte is free and carries
+// what the pixel's rays hit first (TextMask if any hit the word, else FloorMask or 0) for the app's --check.
+//
+// Glyph space: x from the word's left edge, y up from the baseline, cap height 1, z through the extrusion. The text
+// stands on the world's origin turned by `yaw` about the vertical axis; the camera looks at it from +z.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, set = 0, binding = 0) writeonly buffer Image { uint pixels[]; };
+
+layout(push_constant) uniform Frame
+{
+    vec3 camera;
+    float focal;
+    vec3 target;
+    float yaw;
+    float bob;
+    uint width;
+    uint height;
+};
+
+const uint TextMask = 0xFFu, FloorMask = 0x80u;
+
+// Kept in step with TextLayout in TextFrame.cs, which projects the "O" for --check.
+const float Stroke = 0.095;
+const float HalfDepth = 0.14;
+const float Rounding = 0.035;
+const float WordWidth = 4.155;
+const float FloorY = -0.16;
+
+const float Pi = 3.14159265;
+const vec3 LightDirection = vec3(-0.45, 0.75, 0.48);
+
+float segment(vec2 p, vec2 a, vec2 b)
+{
+    vec2 pa = p - a, ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// Distance to the centreline of a circular arc of radius r from angle `start` counterclockwise over `span` radians.
+float arc(vec2 p, float r, float start, float span)
+{
+    float angle = mod(atan(p.y, p.x) - start, 2.0 * Pi);
+    if (angle <= span)
+        return abs(length(p) - r);
+    vec2 a = r * vec2(cos(start), sin(start)), b = r * vec2(cos(start + span), sin(start + span));
+    return min(length(p - a), length(p - b));
+}
+
+float glyphO(vec2 p)
+{
+    vec2 c = vec2(0.4, clamp(p.y, 0.4, 0.6));
+    return abs(length(p - c) - 0.305);
+}
+
+float glyphS(vec2 p)
+{
+    // Two stacked circles squeezed 0.8 in x, turning into each other at the middle; the bound shrinks by the same factor.
+    vec2 q = vec2((p.x - 0.37) * 0.8, p.y);
+    float top = arc(q - vec2(0.0, 0.7), 0.2, radians(25.0), radians(245.0));
+    float bottom = arc(q - vec2(0.0, 0.3), 0.2, radians(205.0), radians(245.0));
+    return min(top, bottom) * 0.8;
+}
+
+float glyphDot(vec2 p)
+{
+    return length(p - vec2(0.12, 0.12)) - 0.12 + Stroke;
+}
+
+float glyphN(vec2 p)
+{
+    vec2 bottomLeft = vec2(Stroke, Stroke), topLeft = vec2(Stroke, 1.0 - Stroke);
+    vec2 bottomRight = vec2(Stroke + 0.56, Stroke), topRight = vec2(Stroke + 0.56, 1.0 - Stroke);
+    return min(min(segment(p, bottomLeft, topLeft), segment(p, topLeft, bottomRight)), segment(p, bottomRight, topRight));
+}
+
+float glyphE(vec2 p)
+{
+    const vec2 c = vec2(0.32, 0.32);
+    const float r = 0.225;
+    return min(arc(p - c, r, 0.0, radians(318.0)), segment(p, c - vec2(r, 0.0), c + vec2(r, 0.0)));
+}
+
+float glyphT(vec2 p)
+{
+    const float stemX = 0.215, turnY = 0.25, turnRadius = 0.17;
+    float stem = segment(p, vec2(stemX, 0.9), vec2(stemX, turnY));
+    float turn = arc(p - vec2(stemX + turnRadius, turnY), turnRadius, Pi, radians(120.0));
+    float bar = segment(p, vec2(Stroke, 0.62), vec2(0.455, 0.62));
+    return min(min(stem, turn), bar);
+}
+
+// The stroke's outline shrunk by the rounding, extruded, then grown back: rounded edges all round.
+float extrude(float centreline, float z)
+{
+    vec2 w = vec2(centreline - Stroke + Rounding, abs(z) - HalfDepth + Rounding);
+    return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - Rounding;
+}
+
+// Glyphs whose x range lies farther than the best distance so far cannot be nearer: skip them.
+#define GLYPH(fn, left, right, id) \
+    { float gap = max(max(left - p.x, p.x - right), 0.0); \
+      if (gap < best.x) { float d = extrude(fn(vec2(p.x - left, p.y)), p.z); if (d < best.x) best = vec2(d, id); } }
+
+// (distance, material): 0 for "OS", 1 for ".Net".
+vec2 word(vec3 p)
+{
+    vec2 best = vec2(1e9, 0.0);
+    GLYPH(glyphO, 0.0, 0.8, 0.0)
+    GLYPH(glyphS, 0.9, 1.64, 0.0)
+    GLYPH(glyphDot, 1.70, 1.94, 1.0)
+    GLYPH(glyphN, 2.02, 2.77, 1.0)
+    GLYPH(glyphE, 2.87, 3.51, 1.0)
+    GLYPH(glyphT, 3.59, 4.155, 1.0)
+    return best;
+}
+
+// World to glyph space and back (rotation about y and the bob; directions only rotate).
+vec3 toGlyph(vec3 p)
+{
+    float c = cos(yaw), s = sin(yaw);
+    p.y -= bob;
+    return vec3(c * p.x - s * p.z + WordWidth * 0.5, p.y, s * p.x + c * p.z);
+}
+
+vec3 toGlyphDirection(vec3 d)
+{
+    float c = cos(yaw), s = sin(yaw);
+    return vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+}
+
+vec3 toWorldDirection(vec3 d)
+{
+    float c = cos(yaw), s = sin(yaw);
+    return vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z);
+}
+
+// The ray's span inside the word's bounding box (glyph space), or near > far.
+vec2 bounds(vec3 origin, vec3 direction)
+{
+    const vec3 lo = vec3(-0.02, -0.02, -HalfDepth - 0.02), hi = vec3(WordWidth + 0.02, 1.02, HalfDepth + 0.02);
+    vec3 inverse = 1.0 / direction;
+    vec3 a = (lo - origin) * inverse, b = (hi - origin) * inverse;
+    vec3 near = min(a, b), far = max(a, b);
+    return vec2(max(max(near.x, near.y), max(near.z, 0.0)), min(min(far.x, far.y), far.z));
+}
+
+// Distance along the glyph-space ray to the word, or -1; `material` is set on a hit.
+float march(vec3 origin, vec3 direction, out float material)
+{
+    material = 0.0;
+    vec2 span = bounds(origin, direction);
+    if (span.x > span.y)
+        return -1.0;
+    float t = span.x;
+    for (int i = 0; i < 128 && t <= span.y; i++)
+    {
+        vec2 h = word(origin + direction * t);
+        if (h.x < 0.0004 * (1.0 + t))
+        {
+            material = h.y;
+            return t;
+        }
+        t += h.x;
+    }
+    return -1.0;
+}
+
+vec3 normalAt(vec3 p)
+{
+    const float e = 0.0008;
+    vec3 n = vec3(0.0);
+    // One copy of word() in the code, not four: the compiler inlines every call site.
+    [[dont_unroll]] for (int i = 0; i < 4; i++)
+    {
+        vec3 k = 2.0 * vec3((i + 3) >> 1 & 1, i >> 1, i & 1) - 1.0;
+        n += k * word(p + k * e).x;
+    }
+    return normalize(n);
+}
+
+// Penumbra towards the light (glyph space): 1 lit, 0 in full shadow.
+float softShadow(vec3 origin, vec3 direction)
+{
+    vec2 span = bounds(origin, direction);
+    if (span.x > span.y)
+        return 1.0;
+    float lit = 1.0, t = max(span.x, 0.01);
+    for (int i = 0; i < 48 && t < span.y; i++)
+    {
+        float d = word(origin + direction * t).x;
+        lit = min(lit, 10.0 * d / t);
+        if (lit < 0.002)
+            return 0.0;
+        t += clamp(d, 0.01, 0.2);
+    }
+    return clamp(lit, 0.0, 1.0);
+}
+
+float occlusion(vec3 p, vec3 n)
+{
+    float hidden = 0.0, weight = 1.0;
+    [[dont_unroll]] for (int i = 1; i <= 4; i++)
+    {
+        float h = 0.03 * float(i);
+        hidden += (h - word(p + n * h).x) * weight;
+        weight *= 0.7;
+    }
+    return clamp(1.0 - 3.0 * hidden, 0.0, 1.0);
+}
+
+vec3 sky(vec3 direction)
+{
+    float up = clamp(direction.y * 2.5 + 0.35, 0.0, 1.0);
+    vec3 horizon = vec3(0.16, 0.07, 0.24), zenith = vec3(0.004, 0.006, 0.025);
+    vec3 color = mix(horizon, zenith, sqrt(up));
+    // A soft glow behind the word.
+    color += vec3(0.10, 0.05, 0.20) * pow(max(dot(direction, normalize(target - camera)), 0.0), 40.0);
+    return color;
+}
+
+vec3 shadeWord(vec3 p, vec3 direction, float material)
+{
+    vec3 n = normalAt(p);
+    vec3 albedo = material < 0.5 ? vec3(0.78, 0.80, 0.86) : vec3(0.36, 0.16, 0.92);
+    vec3 light = normalize(toGlyphDirection(normalize(LightDirection)));
+    float diffuse = max(dot(n, light), 0.0);
+    if (diffuse > 0.0)
+        diffuse *= softShadow(p + n * 0.003, light);
+    float ao = occlusion(p, n);
+    vec3 halfway = normalize(light - direction);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, -direction), 0.0), 5.0);
+    float specular = pow(max(dot(n, halfway), 0.0), 80.0) * (0.5 + fresnel) * (diffuse > 0.0 ? 1.0 : 0.0);
+    vec3 reflected = toWorldDirection(reflect(direction, n));
+    vec3 color = albedo * (vec3(1.0, 0.95, 0.88) * diffuse * 1.3 + (sky(toWorldDirection(n)) * 0.8 + 0.03) * ao);
+    color += vec3(1.0, 0.97, 0.92) * specular * 1.6;
+    color += sky(reflected) * (0.2 + 0.8 * fresnel) * ao;
+    // Cool rim light from behind and above.
+    color += vec3(0.25, 0.45, 0.9) * pow(1.0 - max(dot(n, -direction), 0.0), 3.0) * max(n.y + 0.3, 0.0) * 0.5;
+    return color;
+}
+
+// The floor's own colour: grid, the word's shadow and contact darkening; its reflection is added by the caller.
+vec3 shadeFloor(vec3 world, float distance)
+{
+    vec3 color = vec3(0.025, 0.022, 0.045);
+    vec2 cell = abs(fract(world.xz * 2.0) - 0.5);
+    float line = 1.0 - smoothstep(0.0, 0.008 * distance, 0.5 - max(cell.x, cell.y));
+    color += vec3(0.20, 0.12, 0.40) * line * 0.15 * exp(-0.1 * distance);
+
+    vec3 glyph = toGlyph(world), light = normalize(toGlyphDirection(normalize(LightDirection)));
+    color *= 0.35 + 0.65 * softShadow(glyph + vec3(0.0, 0.002, 0.0), light);
+    color *= 0.55 + 0.45 * clamp(word(glyph).x * 2.5, 0.0, 1.0);
+    return color;
+}
+
+vec3 aces(vec3 x)
+{
+    return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// One ray's colour (linear) and what it hit first.
+vec3 render(vec2 uv, out uint mask)
+{
+    vec3 forward = normalize(target - camera);
+    vec3 right = normalize(cross(forward, vec3(0.0, 1.0, 0.0)));
+    vec3 up = cross(right, forward);
+    vec3 direction = normalize(forward * focal + right * uv.x - up * uv.y);
+
+    // The word is shaded at most once per ray, seen directly or in the floor: shadeWord is the bulk of the code.
+    vec3 origin = toGlyph(camera), glyphDirection = toGlyphDirection(direction);
+    float material;
+    float t = march(origin, glyphDirection, material);
+    float floorT = direction.y < 0.0 ? (FloorY - camera.y) / direction.y : -1.0;
+    vec3 color = vec3(0.0);
+    float weight = 1.0, fog = 0.0;
+    mask = 0u;
+    if (t > 0.0 && (floorT < 0.0 || t < floorT))
+        mask = TextMask;
+    else if (floorT > 0.0)
+    {
+        mask = FloorMask;
+        vec3 world = camera + direction * floorT;
+        color = shadeFloor(world, floorT);
+        vec3 mirrored = reflect(direction, vec3(0.0, 1.0, 0.0));
+        weight = 0.12 + 0.6 * pow(1.0 - max(-direction.y, 0.0), 4.0);
+        origin = toGlyph(world);
+        glyphDirection = toGlyphDirection(mirrored);
+        t = march(origin, glyphDirection, material);
+        if (t > 0.0)
+            weight *= exp(-0.7 * t);
+        else
+            color += sky(mirrored) * 0.6 * weight;
+        fog = 1.0 - exp(-0.008 * floorT * floorT);
+    }
+    else
+        color = sky(direction);
+    if (t > 0.0)
+        color += weight * shadeWord(origin + glyphDirection * t, glyphDirection, material);
+    return mix(color, sky(direction), fog);
+}
+
+void main()
+{
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (pixel.x >= width || pixel.y >= height)
+        return;
+    // 2x2 supersampling on a rotated grid; the mask says text if any sample hit it.
+    const vec2 offsets[4] = vec2[](vec2(0.375, 0.125), vec2(0.875, 0.375), vec2(0.125, 0.625), vec2(0.625, 0.875));
+    vec3 color = vec3(0.0);
+    uint mask = 0u;
+    [[dont_unroll]] for (int i = 0; i < 4; i++)
+    {
+        uint hit;
+        vec2 uv = (vec2(pixel) + offsets[i] - 0.5 * vec2(width, height)) / (0.5 * float(height));
+        color += render(uv, hit);
+        mask = max(mask, hit);
+    }
+    vec2 uv = (vec2(pixel) + 0.5 - 0.5 * vec2(width, height)) / (0.5 * float(height));
+    color *= 0.25 * (1.0 - 0.3 * dot(uv * vec2(0.55, 0.7), uv * vec2(0.55, 0.7)));
+    color = pow(aces(color), vec3(1.0 / 2.2));
+    uvec3 rgb = uvec3(color * 255.0 + 0.5);
+    pixels[pixel.y * width + pixel.x] = (mask << 24) | (rgb.r << 16) | (rgb.g << 8) | rgb.b;
+}

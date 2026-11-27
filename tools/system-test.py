@@ -21,8 +21,8 @@ on its scanout through QEMU's screendump, the cursor, a mode change requested th
 client window would, and present timings (`make gpu-test`). --venus boots with virtio-gpu-gl (blob resources, Venus,
 a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D plumbing (GPU-Plan.md V2): capsets, a
 Venus round trip, a blob written and read back through its mapping, submission timings, the Vulkan samples against the
-CPU, the Mandelbrot demo with its last frame checked, the Vulkan timings (GPU-Plan.md V3), and that a restarted host finds
-no context or blob left (`make venus-test`; needs KVM and a host GPU).
+CPU, the Mandelbrot demo with its last frame checked, the 3D text demo with its first frame checked, the Vulkan timings
+(GPU-Plan.md V3), and that a restarted host finds no context or blob left (`make venus-test`; needs KVM and a host GPU).
 """
 import http.client
 import os
@@ -297,12 +297,14 @@ VENUS_STEPS = [
                      "over 300; 0 B allocated", "gpu: bench: blob map and unmap: median", "over 200; 0 B allocated"]),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)"]),
     # Vulkan through an unmodified binding (GPU-Plan.md V3): the samples against the CPU, the GPU's Mandelbrot zoom on the
-    # screen with its last frame checked, and the Vulkan baselines, which allocate nothing per iteration.
+    # screen with its last frame checked, the 3D text with its first frame's "O" found, and the Vulkan baselines, which
+    # allocate nothing per iteration.
     ("run vkcompute all", ["vkcompute: add 1048576 floats: matches the CPU", "vkcompute: reduce 1048576 uints", ": matches",
                            "every pixel matches the CPU", "vkcompute: all samples match the CPU", "vkcompute exited with 0"]),
     ("run vkcompute bench 1000", ["vkcompute bench: vkQueueSubmit + fence (empty command buffer): median", "0 B allocated over 1000",
                                   "vkcompute bench: record + submit + fence (one dispatch): median", "vkcompute exited with 0"]),
     ("run mandelbrot 3 --check", ["on the screen", "0 present errors", "the last frame matches the CPU", "mandelbrot exited with 0"]),
+    ("run text3d 3 --check", ["on the screen", "0 present errors", " 0 B allocated over the ", "the first frame shows the word where it belongs", "text3d exited with 0"]),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)", "vulkan on venus: instances 0, objects 0"]),
     # A host stopped with contexts and blobs live: the device reset releases them, and the restarted host's driver starts clean.
     ("recovery", ["recovery shell"], RECOVERY_PROMPT),
@@ -547,7 +549,7 @@ def main():
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ",
-                                                                                             "vkcompute bench: ", "mandelbrot: frame "))
+                                                                                             "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")

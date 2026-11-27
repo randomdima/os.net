@@ -48,6 +48,15 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            // "OS.Net" in 3D, ray marched by the GPU, in QEMU's window until `stop text3d` (or `run text3d` from the plain
+            // Venus boot: 30 s); frame times on the terminal.
+            "name": "os.net: 3D text on Venus (BIOS)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run GPU=venus CMDLINE=Apps.Start=text3d+0",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             // Vector add, reduction and Mandelbrot on the GPU, each checked against the CPU; results on the terminal.
             "name": "os.net: Vulkan compute samples on Venus (BIOS)",
             "type": "node-terminal",

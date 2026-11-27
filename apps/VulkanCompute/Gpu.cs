@@ -136,6 +136,9 @@ internal sealed unsafe class Gpu : IDisposable
     /// <summary>A compute pipeline from SPIR-V with <paramref name="bindings"/> storage buffers in set 0 and push constants.</summary>
     public Kernel CreateKernel(uint[] spirv, int bindings, uint pushConstantBytes, int sets = 1) => new Kernel(this, spirv, bindings, pushConstantBytes, sets);
 
+    /// <summary>A compute pipeline whose push constants are a <typeparamref name="TPush"/>.</summary>
+    public Kernel CreateKernel<TPush>(uint[] spirv, int bindings) where TPush : unmanaged => new Kernel(this, spirv, bindings, (uint)sizeof(TPush), 1);
+
     public CommandRecorder CreateRecorder() => new CommandRecorder(this);
 
     public void Dispose()
@@ -298,6 +301,13 @@ internal sealed unsafe class CommandRecorder : IDisposable
         var barrier = new VkMemoryBarrier { srcAccessMask = VkAccessFlags.ShaderWrite, dstAccessMask = VkAccessFlags.ShaderRead | VkAccessFlags.HostRead | VkAccessFlags.TransferRead };
         _gpu.Api.vkCmdPipelineBarrier(Buffer, VkPipelineStageFlags.ComputeShader, VkPipelineStageFlags.ComputeShader | VkPipelineStageFlags.Host | VkPipelineStageFlags.Transfer,
             0, 1, &barrier, 0, null, 0, null);
+    }
+
+    /// <summary><see cref="Dispatch(Kernel, int, void*, uint, uint, uint, uint)"/> with <paramref name="pushConstants"/> as the push constants.</summary>
+    public void Dispatch<T>(Kernel kernel, int set, in T pushConstants, uint x, uint y = 1, uint z = 1) where T : unmanaged
+    {
+        fixed (T* push = &pushConstants)
+            Dispatch(kernel, set, push, (uint)sizeof(T), x, y, z);
     }
 
     public void End() => Gpu.Check(_gpu.Api.vkEndCommandBuffer(Buffer), "vkEndCommandBuffer");

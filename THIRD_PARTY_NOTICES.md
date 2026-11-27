@@ -10,7 +10,7 @@ os.net builds on the components below. Each is used under its own license, repro
 | [Terminus Font](https://terminus-font.sourceforge.net/) | 4.49.1 | SIL OFL 1.1 | `third_party/fonts/terminus/ter-v16n.psf`, the console font; its license is [third_party/fonts/terminus/OFL.TXT](third_party/fonts/terminus/OFL.TXT). |
 | [venus-protocol](https://gitlab.freedesktop.org/virgl/venus-protocol) | commit `4dadbf46` (2026-11-18) | MIT; its XML files Apache-2.0 OR MIT | `third_party/venus-protocol`: its XML parser and protocol analysis (`vkxml.py`, `vn_protocol.py`, unmodified) and its protocol XMLs drive `tools/gen-venus.py`, which writes the Venus encoder in `host/OsNet.Vulkan/Generated`. Its C generator, run at development time only, makes the reference streams the tests compare against. |
 | [Vulkan registry](https://github.com/KhronosGroup/Vulkan-Docs) (`vk.xml`) | 1.4.357, as venus-protocol carries it | Apache-2.0 OR MIT (MIT chosen) | `third_party/venus-protocol/xmls/vk.xml`: the Vulkan types and enumerations in `host/OsNet.Vulkan/Generated` are generated from it. |
-| [Vortice.Vulkan](https://github.com/amerkoleci/Vortice.Vulkan) | 3.4.0 (NuGet) | MIT | The .NET Vulkan binding the Vulkan samples use unmodified (`apps/VulkanCompute`, `apps/Mandelbrot`); the data disk carries it in `/disk/shared`. |
+| [Vortice.Vulkan](https://github.com/amerkoleci/Vortice.Vulkan) | 3.4.0 (NuGet) | MIT | The .NET Vulkan binding the Vulkan samples use unmodified (`apps/VulkanCompute`, `apps/Mandelbrot`, `apps/Text3D`); the data disk carries it in `/disk/shared`. |
 
 dotnet/runtime's own third-party notices ([THIRD-PARTY-NOTICES.TXT](https://github.com/dotnet/runtime/blob/v11.0.0/THIRD-PARTY-NOTICES.TXT)) also apply to the parts of it that are compiled in.
 
