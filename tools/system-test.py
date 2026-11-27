@@ -20,8 +20,9 @@ virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Pla
 on its scanout through QEMU's screendump, the cursor, a mode change requested through QEMU's VNC server as a resized
 client window would, and present timings (`make gpu-test`). --venus boots with virtio-gpu-gl (blob resources, Venus,
 a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D plumbing (GPU-Plan.md V2): capsets, a
-Venus round trip, a blob written and read back through its mapping, submission timings, and that a restarted host
-finds no context or blob left (`make venus-test`; needs KVM and a host GPU).
+Venus round trip, a blob written and read back through its mapping, submission timings, the Vulkan samples against the
+CPU, the Mandelbrot demo with its last frame checked, the Vulkan timings (GPU-Plan.md V3), and that a restarted host finds
+no context or blob left (`make venus-test`; needs KVM and a host GPU).
 """
 import http.client
 import os

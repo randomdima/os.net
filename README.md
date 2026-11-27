@@ -19,11 +19,12 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 
 ## Status
 
-**virtio-gpu 2D and 3D plumbing (GPU-Plan V0–V2): done.** [GPU-Plan.md](GPU-Plan.md) starts with QEMU's virtual GPU.
+**virtio-gpu 2D, 3D plumbing and Vulkan compute (GPU-Plan V0–V3): done.** [GPU-Plan.md](GPU-Plan.md) starts with QEMU's virtual GPU.
 - V0: QEMU's Venus device runs under KVM with the host's RADV behind it, shown by a Linux reference guest (`tools/venus-guest.sh`).
 - V1: a managed virtio-gpu driver (`gpu0`) shows the console on its scanout, with damage-based presents, mode changes when QEMU's window is resized, the cursor, and errors reported as exceptions. The console draws on a display surface (`IDisplaySurface`): the GPU's scanout, or the firmware framebuffer without one.
 - `make run GPU=2d` boots with virtio-vga in QEMU's window; `gpu` in the shell shows the device, colour bars, the cursor and present timings. A full-screen present at 1280×800 takes about 0.1 ms under KVM and allocates nothing.
 - V2: with virtio-gpu-gl the driver lists the capsets (virgl, virgl2, venus), runs Venus contexts with a fence timeline per ring (blocking or awaitable, no allocations), and maps blob resources into the host-visible region, a 64-bit BAR the nucleus now maps bounds-checked and with a chosen caching mode. A Venus `vkEnumerateInstanceVersion` round trip through a mapped reply blob proves it end to end. `make run GPU=venus` shows it in a GTK window with GL; `gpu caps`, `gpu venus`, `gpu blob` and `gpu bench3d` in the shell; `make venus-test` (opt-in: KVM and a host GPU).
+- V3: a managed Vulkan front end (`OsNet.Vulkan`) with Venus as its backend runs Vulkan 1.3 compute for unmodified .NET code: apps load `libvulkan.so.1` with NativeLibrary (Vortice.Vulkan from NuGet, unchanged) and get managed entry points. The Venus encoder is generated from vk.xml and venus-protocol and matches venus-protocol's C encoder byte for byte. An app's Vulkan objects, Venus context and blobs go with it when it stops, and a lost context is VK_ERROR_DEVICE_LOST. `run vkcompute` runs vector add, a reduction and a Mandelbrot image, each identical to the CPU; `run mandelbrot` shows the GPU's Mandelbrot zoom in QEMU's window under `make run GPU=venus` (or the VS Code profile "Mandelbrot on Venus"). A submission with its fence takes about 0.11 ms and allocates nothing.
 
 **Optional hard isolation (OS-Plan P9): done, opt-in.** Apps are trusted native apps of the one runtime by default, sharing objects for performance; isolation is a mode reserved for later use with untrusted code.
 - An app runs isolated when asked: `run -i APP` or `start -i APP` in the host's shell, or every time if it is listed in `Apps:Isolated` (comma-separated, from the kernel command line as `Apps.Isolated=...`). `ps` marks it.
@@ -259,7 +260,8 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 | `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`tools/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
 | `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`tools/qemu.sh --gpu=2d`) |
 | `make run GPU=venus` | Boot with virtio-gpu-gl, Venus and a 1 GiB host-visible region in a GTK window with GL (`tools/qemu.sh --gpu=venus [--hostmem=SIZE]`); no VGA, so boot is on serial until the host shows the console. Needs KVM and a host GPU |
-| `make venus-test` | Opt-in: the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors) and the shell's `gpu` 3D commands with submission timings (`tools/system-test.py --venus`), on virtio-gpu-gl with egl-headless. Needs KVM and a host GPU's render node |
+| `make venus-test` | Opt-in: the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors; `host.vulkan_*`: the compute samples, an app stopped with GPU work in flight, device loss) and the shell's `gpu` 3D commands, the Vulkan samples, the Mandelbrot demo and the Vulkan and submission timings (`tools/system-test.py --venus`), on virtio-gpu-gl with egl-headless. Needs KVM and a host GPU's render node |
+| `make venus-protocol` | Regenerates the Vulkan types and Venus encoder (`host/OsNet.Vulkan/Generated`) from `third_party/venus-protocol` and `tools/venus-subset.txt` (`tools/gen-venus.py`); `make host-test` fails when they are stale |
 | `make test SMP=8` / `make test-smp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `SMP` applies to `run` and the system tests too. |
 | `make test-gcstress` | The runtime, GC, threading, exception and type suites, the engine's apps and unloading with a collection every `GCSTRESS` allocations (2000; generations 0, 1 and 2 in turn) and the GC's heap verification after each (`gcstress=N gc.HeapVerify=1` on the kernel command line). `TESTS` takes comma-separated prefixes. |
 | `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
@@ -280,7 +282,7 @@ disk/         files for the FAT32 data disk image
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 native/jit/   C/C++ glue that lets RyuJIT run in the kernel
 native/gc/    C++ glue for upstream's standalone GC (GCToOSInterface, IGCToCLR) over the kernel's C#
-third_party/  vendored data: Terminus font (OFL-1.1)
+third_party/  vendored data: Terminus font (OFL-1.1); venus-protocol's XMLs, parser and analysis with vk.xml (MIT), for tools/gen-venus.py
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/Kernel/   kernel (C#): Arch/X64, Boot, Memory, Runtime, Threading, Time, Console, Drivers (PCI window, PS/2, serial), Security,
               Platform (the capabilities, and the BCL ABI the nucleus still serves), Execution (the engine), Diagnostics, Testing
@@ -292,9 +294,11 @@ framework/    os.net's own framework assemblies: the ports (OsNet.Abstractions),
               (System.Private.StackTraceMetadata)
 host/         the system host (OsNet.Host: its app manager in Apps/), the Generic Host the nucleus starts at boot, and its system assemblies:
               OsNet.Drivers (capabilities, PCI, virtio-blk, virtio-net, virtio-gpu, text screen), OsNet.Storage (VFS, FAT),
-              OsNet.Network (IPv4, TCP, UDP, DHCP, DNS), OsNet.Platform (BCL ABI)
+              OsNet.Network (IPv4, TCP, UDP, DHCP, DNS), OsNet.Platform (BCL ABI); and OsNet.Vulkan (the Vulkan front end,
+              its backend interface, the Venus backend and its generated encoder)
 tests/        host-side unit tests (kernel sources compiled against the real BCL; host-world assemblies as they are)
-tools/        build, run and symbolisation helpers; MetadataGen (host-side reflection metadata for the image)
+tools/        build, run and symbolisation helpers; MetadataGen (host-side reflection metadata for the image); gen-venus.py
+              (Vulkan types and Venus encoder), venus-vectors (reference streams), spirv-cs.py (shaders into IL)
 ```
 
 ## Pipeline
