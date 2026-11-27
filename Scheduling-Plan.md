@@ -121,7 +121,7 @@ Keep two layers with two jobs: the pool distributes work, the kernel multiplexes
 
 ## 5. Design
 
-These are stages, each independently useful and measured. Names are descriptive; exact APIs are left to implementation.
+These are stages, each independently useful and measured. S1 was done in P0, S2–S6 in P4; what was built is noted under each, and the numbers are in [OS-Plan.md](OS-Plan.md) §6 (P4).
 
 ### S1 — Correct the contract (P0, done)
 - **`GetCpuUtilization` returns `double`,** the busy share of all CPUs, from the time each CPU's idle thread spends halted.
@@ -129,7 +129,7 @@ These are stages, each independently useful and measured. Names are descriptive;
 - **AppContext data from the kernel command line:** `app.<name>=<value>` becomes `AppContext.SetData(name, value)`, so pool knobs can be set (`app.System.Threading.ThreadPool.MinThreads=8`, `Blocking.*`, `HillClimbing.*`).
 - **Scheduler defects fixed:** the idle wake-up race, duplicate thread ids, AP numbering, and the kernel lock's depth during its spin.
 
-### S2 — Thread roles and wait kinds
+### S2 — Thread roles and wait kinds (P4, done)
 - **Mark each thread's role in the control block:** pool worker, pool gate, timer, socket engine, driver, app, nucleus.
 - **Record each wait's kind:** idle park, user block, sleep, I/O.
 - **Sources of the information:**
@@ -137,8 +137,9 @@ These are stages, each independently useful and measured. Names are descriptive;
   - a redirect of the pool's worker-creation method;
   - redirects of the pool's semaphore `Wait`/`WaitNoSpin`/`Signal`. That semaphore has exactly one instance, the worker pool's, so its waits are by definition idle parks.
 - **Visible in diagnostics:** the thread dump and the profiler show roles and wait kinds.
+- **Built:** roles and wait kinds in the control block. The engine prepends a role call (`OsNet.Runtime.ThreadRoles`) to the thread procedures of the pool's workers and gate, the timer queue and the socket engine (`Execution/SchedulingRedirects.cs`, an IL prologue that leaves the method's own IL untouched), and the host's driver and service threads set theirs. Idle parks are known exactly because the pool semaphore's `Block`/`WakeOne` are redirected to the kernel (S4). `Thread.Sleep` and virtio-blk callers announce their next wait. The thread dump and the recovery shell's `threads` show them.
 
-### S3 — Kernel-aware blocking compensation
+### S3 — Kernel-aware blocking compensation (P4, done)
 - **Rule:** when a pool worker blocks in user code (any wait kind except idle park), the pool learns it at once. When the worker wakes, the pool learns that too, through the same `NotifyThreadBlocked`/`NotifyThreadUnblocked` path `Task.Wait` already uses. Blocking in `lock`, `Monitor`, `WaitHandle`, `Sleep`, `Join` and synchronous I/O then injects or releases a worker in microseconds instead of 500 ms.
 - **Constraint:** the scheduler runs under the kernel lock and cannot call managed code. The notification must happen in managed code above the waits. Two candidate placements, decided at implementation:
   - **Recommended:** redirect the `WaitSubsystem` wait and sleep entry points (managed, above its internal locks) to notify around the wait.
@@ -146,23 +147,26 @@ These are stages, each independently useful and measured. Names are descriptive;
 - **Hazards:**
   - Do not hook `LowLevelMonitor.Wait`. It runs holding the wait monitor, and the notification takes the gate thread's lock: a lock-order inversion.
   - Guard against double notification. `Task.Wait` notifies, then waits through `Monitor`, so a thread-local flag is needed.
+- **Built: the alternative.** The kernel counts pool workers in any wait other than an idle park, and a compensation thread (`ThreadRoles`, marked a pool thread) waits in the kernel for that count to change and calls the pool's `NotifyThreadBlocked`/`NotifyThreadUnblocked` once per change. The managed redirects were not enough: socket and device waits block inside the nucleus without passing through `WaitSubsystem`, and the reporting thread holds nothing, so neither hazard arises. `ThreadPool.NotifyThreadBlocked` reports nothing, so `Task.Wait` is counted once. Waits inside the JIT are not counted (more workers would wait for the same compilations), and the pool adds up to eight workers per CPU for blocked ones before it spaces new ones out (`Blocking.ThreadsToAddWithoutDelay_ProcCountFactor`), since blocked threads are cheap (S6). Queued work now starts within 0–30 ms of every worker blocking, against 450–960 ms.
 
-### S4 — Kernel-owned parking
+### S4 — Kernel-owned parking (P4, done)
 - **Mechanism:** the pool's semaphore (S2's redirect) parks and unparks on per-CPU kernel park queues.
 - **Policy:**
   - the kernel chooses *which* idle worker to release: one on the CPU where the work was queued, or on an idle CPU, preferring warm caches;
   - it stops releasing workers while every CPU already has a runnable pool worker.
 - **Unchanged:** the pool's queues, dispatch loop and hill climbing stay upstream's. This is "kernel-driven pool" at the cost of three redirected methods.
+- **Built:** `Block` and `WakeOne` of the pool semaphore park and release in the kernel (`Threading/PoolScheduling.cs`), last in first out; a release prefers a worker whose last CPU is idle, so it starts there at once. A release that finds nobody parked is kept for the next worker to park, and a worker that times out takes one if any is left, so each release reaches exactly one worker, as upstream's semaphore requires. **Not taken:** holding back releases while every CPU already runs a pool worker. The semaphore's own counts expect every release to reach a worker; the pool's goal and hill climbing bound the runnable workers instead.
 
-### S5 — Scheduler core (as in OS-Plan §3.8)
+### S5 — Scheduler core (as in OS-Plan §3.8) (P4, done)
 - **Run queues:** per CPU, with stealing, and a targeted wake IPI to one idle CPU.
 - **Wake bias** (Singularity): a thread woken by an event runs before preempted threads and inherits the waker's remaining quantum. Request/response chains (interrupt → driver thread → socket waiter → pool worker) then flow without waiting for a tick.
 - **Timer:** one-shot TSC-deadline, tickless when idle. Timed waits get sub-millisecond resolution instead of today's 10 ms.
 - **Preemption:** kept, so runaway loops don't own a core. Stop-the-world uses IPIs. Precise roots later add safe points or return-address hijack (OS-Plan §3.9).
 - **Deferred preemption:** a per-CPU "don't preempt" counter. When the timer fires inside such a section, it only sets "reschedule pending", and the thread switches as the section ends. Most kernel code then needs no `cli`; the three lock kinds are in OS-Plan §3.8.
 - **Interrupt dispatch without the global lock:** a handler takes only the IRQ-safe locks it needs (Tech-Debt R13). Exceptions use trap gates (R25). Device vectors are spread across CPUs (R26).
+- **Built** (`Threading/Scheduler.cs`): a run queue per CPU (woken, then preempted threads) under a spinlock held across the switch and released by the thread switched to; placement on the last CPU if it idles, else on an idle CPU with one targeted wake IPI, else on the last CPU; stealing before an idle CPU halts. A woken thread runs before preempted ones with what was left of its waker's slice (at least 1 ms), and a thread an interrupt wakes on its own CPU runs when the handler returns. The timer is one-shot in count mode (the slice end, 10 ms, or the CPU's earliest timed wait), so idle CPUs are tickless; timed waits are kept per CPU and a wake and its timeout race once for the waiter. Interrupt dispatch takes no kernel lock, the stop IPI parks in its handler, and MSI-X vectors go to the CPUs in turn. **Calls:** no deferred preemption and no preemption-off spinlock: every spinlock disables interrupts, so the timer never fires inside one. Exceptions keep interrupt gates: #PF must, on its IST stack (S6).
 
-### S6 — Cheap blocked threads
+### S6 — Cheap blocked threads (P4, done)
 - **Demand-committed stacks.** A page fault from stack growth currently lands on the faulting stack itself and escalates to a double fault, because only #DF, NMI and #MC have IST stacks (`Gdt.cs`, `Interrupts.cs`). So:
   - #PF gets an IST stack;
   - a fault inside the current thread's stack reservation maps a zeroed page and returns, with no context switch;
@@ -171,6 +175,7 @@ These are stages, each independently useful and measured. Names are descriptive;
   Alternative: keep one or two committed pages of headroom below the stack pointer.
 - **Reuse:** stacks and their address ranges are pooled. The TLS block and control block are sized to what they hold.
 - **Target:** a blocked thread costs about 10 KiB. That makes "a dedicated thread per blocking job" and the pool's compensation threads nearly free.
+- **Built:** the IST page-fault handler. Stacks sit in 8 MiB slots of their own region with one committed page; a fault in the reservation maps a zeroed page from the frame allocator, which now has its own spinlock, or from a per-CPU reserve when the fault hit code holding a spinlock; a fault below it is a reported stack overflow. Freed slots are pooled with their top two pages, unmapping is shot down on every CPU before frames are reused (R7), control and TLS blocks come from the native heap, and interrupt entry reserves the extended state's real size (576 bytes) instead of 4 KiB. A blocked kernel thread costs 8.1–8.7 KiB, an app thread blocked in `ManualResetEventSlim.Wait` 3.9–6.7 KiB, against 259–265 KiB.
 
 ### Later, only on evidence
 - **A per-CPU "slot" in the Go P sense:** lower a pool worker's priority while the pool's active count exceeds the core count.
@@ -194,13 +199,13 @@ These are stages, each independently useful and measured. Names are descriptive;
 - **Regression:** runtime-async and classic async ordering semantics (`WhenAll`, fire-and-forget, `AsyncLocal` flow, `ConfigureAwait`) stay as upstream. `apps/Tasks` and `apps/Bcl` cover them.
 - **Throughput:** `apps/Net`, HTTP requests per second and Roslyn compile time, recorded per stage.
 
-## 8. Open decisions
+## 8. Decisions taken in P4
 
-1. Where S3's notification lives: `WaitSubsystem` redirects (recommended) or a kernel counter with a helper thread.
-2. How roles are learned: the state bit at thread creation, redirects, or both.
-3. Wake-bias details: quantum inheritance and priority classes.
-4. S6 mechanics: IST page-fault handler or committed headroom; stack size classes.
-5. Whether S4 waits for S5's per-CPU queues, or lands first on the global queue.
+1. S3's notification: a kernel counter with a helper thread (S3), since socket and device waits never pass through managed code.
+2. Roles: IL prologues on the pool's, timer's and socket engine's thread procedures, and calls from system code; idle parks from the semaphore redirect.
+3. Wake bias: woken threads first, inheriting the waker's remaining slice (at least 1 ms); no priority classes.
+4. S6: an IST page-fault handler; one stack size class, 8 MiB slots committed from one page.
+5. S4 landed first on the global queue (with S2) and gained its placement policy with S5.
 
 ## 9. Sources
 

@@ -44,6 +44,8 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
+Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel.
+
 **The remaining gap is the network and the app model.** The network stack and its driver are still compiled into the boot image as static classes, started by the boot code before the host (`src/Kernel/KernelMain.cs`); apps share one domain with no scope of their own.
 
 | Area | Today | Target |
@@ -52,7 +54,7 @@ Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the
 | Services | Storage, drivers and the terminal are DI services in the host; the network is static classes (`NetworkStack`, `Tcp`, `VirtioNet.Device`) | DI services in the host world behind ports |
 | BCL ABI (`SystemNative_*`) | Files and the console: host adapters over one global descriptor table (P3); sockets: kernel exports under the host's descriptor numbers | Thin adapters onto host services; descriptor tables per app scope |
 | Interrupts | Interrupt-line capability with blocking and awaitable waits; virtio-blk's completion thread blocks on its line (P3); virtio-net still uses a nucleus handler | Every driver in the host on its lines |
-| Scheduling | One shared run queue under one kernel lock | Per-CPU run queues; finer locks |
+| Scheduling | Per-CPU run queues under spinlocks, one-shot timers, kernel-aware pool compensation, demand-committed stacks (P4) | Finer locks where measurement shows contention |
 | Apps | Share one domain; `AppHost` catches crashes | Scoped components with load context and cancellation, sharing managed objects under ownership rules |
 | GC | Non-moving mark-sweep, conservative stacks, 1 GiB on-demand heap | Whole-RAM heap; precise roots; generational and compacting |
 | Boot cost | Kernel code precompiled; apps JIT-compiled | Host and drivers JIT-compiled; persistent code cache |
@@ -234,7 +236,9 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
   - the JIT (per-compilation context instead of one global compile lock);
   - the runtime-type and statics lookups that compiled code reaches on hot paths;
   - the log (a per-CPU ring buffer drained by a thread).
-- **TLB shootdown** comes before any kernel range is reused or re-protected.
+
+  **Since P4** (D25): IRQ-safe spinlocks (`Threading/SpinLock.cs`) guard the run queues, timers, every wait object, interrupt lines, console input and the frame allocator; interrupt dispatch takes no kernel lock; small objects are bumped from per-CPU allocation contexts with interrupts off and no lock; compilations run concurrently with their state per thread, and the engine's tables keep their own sleeping locks. The kernel lock remains for the native heap, kernel page tables, the GC's slow path and the collector (Tech-Debt R27). No preemption-off kind exists yet: every spinlock disables interrupts, so the timer never fires inside one. The log keeps its own bounded spinlock.
+- **TLB shootdown** comes before any kernel range is reused or re-protected (done in P4: one IPI per unmapped batch).
 
 ### 3.9 Memory and GC
 
@@ -312,7 +316,7 @@ CoreCLR is a runtime around it: type loader, GC, exception handling, stubs, inte
 - Methods with loops compile optimised at once, because there is no on-stack replacement.
 - After 30 calls a background thread recompiles at tier 1 (`notiering` turns tiering off).
 - Generics are never shared.
-- One global lock serialises compilations.
+- Compilations run concurrently, one per thread (P4); threads first calling one method wait for its single compilation.
 - Costs under TCG: `hello` takes 0.26 s; the first `HttpClient` request 3.5 s; cold Roslyn 54 s (75 s without tiering).
 
 **Options:**
@@ -320,8 +324,8 @@ CoreCLR is a runtime around it: type loader, GC, exception handling, stubs, inte
 | Option | Gain | Cost | When |
 |---|---|---|---|
 | Engine hot paths (generic-virtual-method cache, statics fast path, incremental reflection maps) | Less time in the host and in lookups; DI-heavy code benefits most | Small | P1 |
-| Concurrent compilation (per-compilation context) | Several CPUs compile at once | Real locks in the native glue | P4 |
-| Optimisation callbacks (devirtualisation, static-readonly folding, type layout) | Faster tier-1 code | Port upstream `CorInfoImpl` logic one callback at a time | P4 |
+| Concurrent compilation (per-compilation context) | Several CPUs compile at once | Real locks in the native glue | Done (P4) |
+| Optimisation callbacks (devirtualisation, static-readonly folding, type layout) | Faster tier-1 code | Port upstream `CorInfoImpl` logic one callback at a time | Any (Tech-Debt E13) |
 | **Persistent code cache**, pre-filled by one boot at image build time | Warm starts skip the JIT. This is the main answer to the boot cost of a JIT-compiled host. | Code must be relocatable: relocations recorded symbolically, handles not baked in | P8 |
 | On-stack replacement | Methods with loops can start at tier 0 too | Patchpoints and frame transitions in the engine; RyuJIT's side exists | Later |
 | Dynamic PGO | Guarded devirtualisation of interface-heavy code | Instrumentation support in the host | After the optimisation callbacks |
@@ -393,6 +397,10 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D21 | **Host-world assemblies by layer: `OsNet.Drivers` (capabilities, PCI enumerator, all drivers), `OsNet.Storage` (VFS, FAT; ports only), `OsNet.Platform` (BCL ABI adapters, descriptor table, terminal)** | Done (P3) | One drivers assembly until there are enough drivers to load selectively. Storage depends on ports only, so it is tested on stock .NET. |
 | D22 | **The host's terminal draws on the framebuffer it claims as a capability; the nucleus log is serial-only while it holds it. The nucleus keeps its minimal framebuffer console for boot, panics and the recovery shell, and gets the screen back when the host stops** | Done (P3) | Recovery must not depend on the host. A panic takes the screen back unconditionally. |
 | D23 | **The nucleus does not read the disk: the host's app manager hands the engine an app from `/disk/apps` with the assemblies it references from there** | Done (P3) | A callback from the engine into host code during a compilation would re-enter the JIT, whose state is global until P4 (E15). Assemblies loaded by name alone wait for P6's load contexts (Tech-Debt S26). |
+| D24 | **The kernel counts pool workers blocked in any wait other than an idle park, and a compensation thread passes the count to the pool's own `NotifyThreadBlocked`/`NotifyThreadUnblocked`; the pool's semaphore parks idle workers in the kernel. The app world is wired in by JIT-time IL edits of the unmodified CoreLib (`Execution/SchedulingRedirects.cs`)** | Done (P4) | Scheduling-Plan S2–S4. Socket and device waits block inside the nucleus without passing through managed code, so redirecting `WaitSubsystem` would miss them, and notifying from inside a wait inverts the pool's lock order; a thread that holds nothing does neither. Waits inside the JIT are not counted, and the pool adds up to eight workers per CPU for blocked ones before it spaces new ones out, since blocked threads are cheap (D26). |
+| D25 | **Two lock kinds in the nucleus: IRQ-safe spinlocks for the scheduler, wait objects, interrupt lines and the frame allocator, and the big kernel lock for the rest; interrupt dispatch takes neither. The scheduler has a run queue per CPU, wake bias and a one-shot timer** | Done (P4) | §3.8, Scheduling-Plan S5. The preemption-off kind and deferred preemption are not needed while every spinlock disables interrupts: the timer cannot fire inside a section. The kernel lock is never taken under a spinlock, so a CPU that parks for a collection holds none. Splitting the kernel lock further waits for measurement (Tech-Debt R24, R27). |
+| D26 | **Thread stacks are committed on demand by a page-fault handler on its own IST stack, from 8 MiB slots with one page committed, and pooled; unmapping is shot down on every CPU** | Done (P4) | Scheduling-Plan S6: a blocked thread costs under 10 KiB, so a thread per blocking job and the pool's compensation threads are cheap. #PF therefore stays an interrupt gate (Tech-Debt R25). |
+| D27 | **Compilations run concurrently; the state of the one in progress is thread-static rather than a context object passed as the JIT's `this` handle** | Done (P4) | Tech-Debt E15. A compilation never leaves its thread and never nests, which is what a context object would encode; RyuJIT keeps its own state per thread the same way. Shared engine tables keep their own locks, the native glue has real guards and critical sections. |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -414,6 +422,7 @@ Rejected for now, kept for reference:
 - **GC roots.** An object referenced only from unmanaged memory must also be reachable from a root: stacks, saved registers, TLS, statics, handles.
 - **Interrupt entry** saves full register and XSAVE state and keeps RSP 16-byte aligned. #DF, NMI and #MC use IST stacks. Native code is built `-mno-red-zone`.
 - **A null dereference while the kernel lock is held must panic**, not unwind. Today it unwinds; see [Tech-Debt.md](Tech-Debt.md).
+- **Lock order** (P4): the kernel lock, then a wait object's spinlock, then a CPU's timer lock, then one run-queue lock. The kernel lock is never taken under a spinlock (a CPU spinning for it may park for a collection), and no thread switches holding a lock, except the run-queue lock the switch hands to the next thread.
 - **Interrupts are off only for microseconds:** inside IRQ-safe locks (§3.8), the context switch, the idle loop's `sti; hlt`, and interrupt handlers, which only acknowledge and signal. Everything else runs with interrupts on. IF=0 time is measured per call site (Tech-Debt R24).
 - **Apps reach the nucleus only through the app ABI exports**, never through privileged entry points: the binder decides by the calling assembly (D19).
 
@@ -509,7 +518,23 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - no storage code remains in the nucleus;
   - sequential read throughput is recorded and is no worse than today.
 
-### P4 — Scheduling and locks
+### P4 — Scheduling and locks (done)
+- **Result:** `-smp 1/2/4/8` runs are green (`make test-smp`). Measured under TCG, BIOS, before → after (`make test TESTS=bench SMP=n`, three runs each, ranges):
+  - **Pool work behind blocked workers** (every worker blocked in `lock`, `Monitor.Wait`, `Sleep` or a socket read, then one item queued): 450–960 ms → 0 ms on 2, 4 and 8 CPUs (lock, monitor, sleep; a socket read 0–30 ms), and 0–132 ms on 1 CPU. `ee.pool_compensates_blocking` holds it under 250 ms.
+  - **A blocked thread** (physical memory, 200 threads parked): kernel thread 265 → 8.1–8.7 KiB; app thread in `ManualResetEventSlim.Wait` 259–265 → 3.9–6.7 KiB (1.3 KiB of it GC heap, when the heap grew).
+  - **`apps/Primes`** (6,000,000, `Parallel.For` over 64 chunks), speed-up over sequential: 1 CPU 0.9–1.0 → 0.9–1.1x, 2 CPUs 1.5–1.9 → 1.8–1.9x, 4 CPUs 2.3–2.9 → 2.8–3.3x (2.1x on the first, JIT-compiling run), 8 CPUs 3.3–5.3 → 4.7–4.9x. The same count on one plain thread per CPU (`schedbench primes`): 4 CPUs 3.4–3.7 → 3.4–3.9x, 8 CPUs 6.3–6.4x. `Parallel.For` leaves the CPUs 78–92% busy: its ranges grow as it runs, so the last ones, the dearest here, run on fewer threads.
+  - **Parallel allocation** (`schedbench alloc`, 48 MiB of 32-byte objects, 64 chunks): 4 CPUs sequential 790–950 → 300–370 ms and parallel 930–1020 → 155–280 ms, so 0.8–0.9 → 1.3–1.9x; 2.7–3.0x outside collections, which take 125–200 ms of either run and are serial (mark-sweep, stop-the-world). 8 CPUs 0.6–0.7 → 2.2–2.7x, 2 CPUs 1.0–1.3 → 1.4–1.6x.
+  - **Memory primitives:** memset 1.1 → 13–15 GB/s, memmove 33 MB/s → 1.2–1.5 GB/s.
+  - **Engine:** `ee.csc_compiles_and_runs` 70–77 → 31–38 s, `ee.run_bcl` 22 → 9–10.5 s, boot to the host's shell 11.6 s (BIOS) and 13.8 s (UEFI) → 7.7 s and 7.9 s, on 4 CPUs: compilations run in parallel, and heap zeroing and copies are faster.
+- **Calls made:**
+  - Blocking compensation is counted in the kernel and reported by a compensation thread (D24), not through `WaitSubsystem` redirects: socket and device waits never pass through managed code. Waits inside the JIT are not counted. The pool adds up to eight workers per CPU for blocked ones without its delay (`ThreadsToAddWithoutDelay_ProcCountFactor=8`), since blocked threads now cost under 10 KiB.
+  - S4 releases the worker whose CPU idles; it does not hold releases back while every CPU runs a worker, which the pool semaphore's counts do not allow.
+  - Two lock kinds, not three (D25): with every spinlock disabling interrupts, the preemption-off kind and deferred preemption are not needed. The kernel lock keeps the native heap, kernel page tables, the GC's slow path and the collector (Tech-Debt R27); nothing measures hold times yet (R24, retagged Any).
+  - The timer is one-shot in count mode, not TSC-deadline. Exceptions keep interrupt gates: #PF runs on an IST stack and must not be interrupted (R25, retagged Any).
+  - Stacks: 8 MiB slots committed from one page by an IST page-fault handler (D26); the frame allocator left the kernel lock so the handler never waits for it.
+  - Allocation contexts are per CPU with an interrupts-off fast path and minimal (R8): upstream's GC brings its own in P7, and with it parallel collection, which the allocation benchmark is now bound by.
+  - The JIT's per-compilation state is thread-static (D27). E5 (inlinee failures through RyuJIT's own trap) needs C++ exceptions through RyuJIT's frames and moves to Later; E13 (optimisation callbacks) was not reached and moves to Any. S26 can now ask the host mid-compilation but stays with P6's load contexts.
+  - New: blocked-thread, Parallel.For utilisation, allocation (with GC pauses), memory and blocked-work benchmarks (`bench.*`); `make test-smp`; `SMP=n` for every QEMU target.
 - **Scope:**
   - the scheduling stages S2–S6 of [Scheduling-Plan.md](Scheduling-Plan.md): thread roles and wait kinds, kernel-aware blocking compensation, kernel-owned pool parking, the scheduler core (per-CPU queues, stealing, targeted wake IPIs, wake bias, one-shot timer), and cheap demand-committed stacks. S1 is P0;
   - per-CPU allocation contexts;
@@ -602,6 +627,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - allocation pressure;
   - long soak runs before closing P4 and P7.
 - **Performance baselines.** Record boot time, first-app time, Roslyn compile time, the network round trip and HTTP requests per second at the end of each phase, so moving code into the host world is measured, not assumed.
+- **SMP runs.** `make test SMP=n` runs the suites on n CPUs and `make test-smp` on 1, 2, 4 and 8 (P4); `make test TESTS=bench SMP=n` runs the scheduling benchmarks (`bench.*`, `apps/SchedBench`), which the plain suites skip.
 - **CI.** One configuration today. Add `-smp 1`, a firmware smoke subset for UEFI instead of the full suite twice, and KVM where the runner has it.
 
 ## 8. Open decisions
