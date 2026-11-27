@@ -19,6 +19,11 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 
 ## Status
 
+**virtio-gpu 2D (GPU-Plan V0–V1): done.** [GPU-Plan.md](GPU-Plan.md) starts with QEMU's virtual GPU.
+- V0: QEMU's Venus device runs under KVM with the host's RADV behind it, shown by a Linux reference guest (`tools/venus-guest.sh`).
+- V1: a managed virtio-gpu driver (`gpu0`) shows the console on its scanout, with damage-based presents, mode changes when QEMU's window is resized, the cursor, and errors reported as exceptions. The console draws on a display surface (`IDisplaySurface`): the GPU's scanout, or the firmware framebuffer without one.
+- `make run GPU=2d` boots with virtio-vga in QEMU's window; `gpu` in the shell shows the device, colour bars, the cursor and present timings. A full-screen present at 1280×800 takes about 0.1 ms under KVM and allocates nothing.
+
 **Optional hard isolation (OS-Plan P9): done, opt-in.** Apps are trusted native apps of the one runtime by default, sharing objects for performance; isolation is a mode reserved for later use with untrusted code.
 - An app runs isolated when asked: `run -i APP` or `start -i APP` in the host's shell, or every time if it is listed in `Apps:Isolated` (comma-separated, from the kernel command line as `Apps.Isolated=...`). `ps` marks it.
 - It gets a type universe of its own (`src/Kernel/Execution/Isolation.cs`): its own CoreLib and framework, loaded from the same ramdisk images, with their own MethodTables, statics, string literals, compiled code, thread pool and finalizer thread; every assembly it references from the disk is given to that universe, and the host's own assemblies never load there. Its BCL calls the host's ABI as any app's does: files and sockets it opens are its own and close when it stops; `/disk/cache` is private to the host, so no app can plant code in the JIT code cache.
@@ -249,7 +254,9 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 | `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. `TESTS=<prefix>` runs only the tests whose names start with the prefix, e.g. `make test TESTS=ee.run_bcl`. |
 | `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel and host logic, FAT over images mkfs.fat builds |
 | `make system-test` / `make system-test-uefi` | Boots the normal image and drives the host's shell and the recovery shell over serial (`tools/system-test.py`) |
-| `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI |
+| `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI, and the virtio-gpu test |
+| `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`tools/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
+| `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`tools/qemu.sh --gpu=2d`) |
 | `make test SMP=8` / `make test-smp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `SMP` applies to `run` and the system tests too. |
 | `make test-gcstress` | The runtime, GC, threading, exception and type suites, the engine's apps and unloading with a collection every `GCSTRESS` allocations (2000; generations 0, 1 and 2 in turn) and the GC's heap verification after each (`gcstress=N gc.HeapVerify=1` on the kernel command line). `TESTS` takes comma-separated prefixes. |
 | `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
@@ -281,7 +288,7 @@ framework/    os.net's own framework assemblies: the ports (OsNet.Abstractions),
               revocable-proxy generator (OsNet.Generators, build time), and replacements substituted by name
               (System.Private.StackTraceMetadata)
 host/         the system host (OsNet.Host: its app manager in Apps/), the Generic Host the nucleus starts at boot, and its system assemblies:
-              OsNet.Drivers (capabilities, PCI, virtio-blk, virtio-net, framebuffer), OsNet.Storage (VFS, FAT),
+              OsNet.Drivers (capabilities, PCI, virtio-blk, virtio-net, virtio-gpu, text screen), OsNet.Storage (VFS, FAT),
               OsNet.Network (IPv4, TCP, UDP, DHCP, DNS), OsNet.Platform (BCL ABI)
 tests/        host-side unit tests (kernel sources compiled against the real BCL; host-world assemblies as they are)
 tools/        build, run and symbolisation helpers; MetadataGen (host-side reflection metadata for the image)

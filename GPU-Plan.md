@@ -25,7 +25,7 @@ This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non
 **In the OS.**
 
 - The host owns PCI devices through the nucleus's capability API: MMIO, DMA, interrupt lines, port I/O and PCI config (P3, `src/Kernel/Platform/Capabilities.cs`, `host/OsNet.Drivers/`).
-- The display is the firmware's linear framebuffer (`host/OsNet.Drivers/Display/FramebufferScreen.cs`).
+- The console draws on a display surface (`IDisplaySurface`, `host/OsNet.Drivers/Display/TextScreen.cs`): a virtio-gpu scanout when the machine has one (V1), else the firmware's linear framebuffer.
 - BAR mappings are not bounds-checked (Tech-Debt S28) and always uncached. The nucleus maps the firmware framebuffer write-combining for its own console, but the capability API offers no write-combining mode.
 - The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`tools/qemu.sh`).
 - QEMU runs under KVM wherever `/dev/kvm` is writable (`tools/qemu.sh`, `tools/system-test.py`), which the sandbox now grants.
@@ -183,7 +183,7 @@ Not goals: Vulkan conformance certification, video decode (VCN), ray tracing, me
   - setting a virtio-gpu resource as the scanout and flushing it (virtual track, and interim on hardware);
   - display-engine page flips (G9).
 
-  A swapchain sees only that port.
+  A swapchain sees only that port. Its seed is V1's `IDisplaySurface` (`framework/OsNet.Abstractions`): one consumer draws rows, presents damaged rectangles, and applies the mode the display asks for.
 
 ### 4.1 Firmware
 
@@ -252,8 +252,8 @@ Each milestone is demonstrable and has its own decision record.
 | | Milestone | Shows | Gate |
 |---|---|---|---|
 | V0 | Environment | KVM; `virglrenderer` and the GL-capable virtio-gpu QEMU devices in the sandbox; Venus reachable from a Linux guest or virglrenderer's `vtest` to confirm the host side works | dev-toolbox packages; KVM grant |
-| V1 | virtio-gpu 2D | managed driver over the existing virtio transport: display info, 2D resources, attaching guest memory, transfer and flush, scanout, cursor, fenced commands; the console and test images in QEMU's window, including mode changes on window resize | V0; write-combining |
-| V2 | virtio-gpu 3D plumbing | 3D, context-init and blob features; list protocol capabilities and open a Venus context; blob resources; the host-visible memory region mapped as a large BAR (S28); fences per ring through interrupts | V1 |
+| V1 | virtio-gpu 2D | managed driver over the existing virtio transport: display info, 2D resources, attaching guest memory, transfer and flush, scanout, cursor, fenced commands; the console and test images in QEMU's window, including mode changes on window resize | V0 |
+| V2 | virtio-gpu 3D plumbing | 3D, context-init and blob features; list protocol capabilities and open a Venus context; blob resources; the host-visible memory region mapped as a large BAR (S28); fences per ring through interrupts | V1; write-combining |
 | V3 | Front end + Venus compute | the front end and backend interface (§4.0); Venus encoder generated from `vk.xml` and venus-protocol; instance, device, memory, buffers, descriptor sets, compute pipelines from SPIR-V, command buffers, fences and barriers; compute samples through unmodified bindings | V2 |
 | V4 | Venus graphics + presentation | images, render passes or dynamic rendering, graphics pipelines; swapchain over the presentation port with blob scanout; a presented, animated triangle | V3 |
 | V5 | Harness | sample apps plus reference images; an opt-in test target needing KVM and a host GPU; performance baselines (submission overhead, frame pacing) | V4 |
@@ -276,6 +276,40 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Open.**
   - QEMU segfaults when the guest powers off after a Venus session (exit status 139, twice in two runs), after every result is in. The sandbox has no access to the core dumps, so it is not investigated.
   - `gtk,gl=on` is not tried yet: V0 ran headless.
+
+**V1 result (done, 2026-11-27).** A managed virtio-gpu driver (`host/OsNet.Drivers/Virtio/VirtioGpu.cs`, device `gpu0`) runs over the existing transport, which gained a configuration-change interrupt and queues without a line. It drives virtio-gpu-pci and virtio-vga; `tools/qemu.sh --gpu=2d` (`make run GPU=2d`) boots with virtio-vga in a GTK window. Decision record: OS-Plan D46.
+
+- **Commands.** Display information and EDID; 2D resources backed by DMA memory in runs of whole rows (2 MiB each, so no large contiguous run is needed); attach backing, transfer to the host, flush, set scanout, unreference. Every control command is fenced, and its response must echo the fence. The submitter blocks until the completion thread, on the control queue's MSI-X line, finishes the command. Cursor updates and moves go on the cursor queue, which is reclaimed lazily without interrupts.
+- **Errors are reported, not hung on.** An error response throws `VirtioGpuException` naming it (`ERR_INVALID_RESOURCE_ID`, `ERR_OUT_OF_MEMORY`, `ERR_INVALID_SCANOUT_ID`, …) to the command's caller. A command not answered within 5 s throws too, and its slot is retired. The console's surface counts failures rather than failing the console's writers.
+- **The console.** `TextScreen` draws on an `IDisplaySurface`: the scanout (`VirtioGpuScanout`) when there is a GPU, else the firmware framebuffer. A write presents the band of rows it changed: one transfer and one flush. The host claims the firmware framebuffer either way, so the nucleus log stays on serial (OS-Plan D22). When the host stops, the device reset hands virtio-vga back to its VGA side, where the recovery shell draws.
+- **Mode changes.** A resized window raises a display event on the configuration interrupt. The driver rereads the display information and tells the scanout, which asks its consumer. The console then applies it under its own lock: a resource of the new size is drawn, set on the scanout at the next present, and the old one destroyed.
+- **Shell.** `gpu` shows the device, the requested and EDID modes, and counters. `gpu pattern` shows colour bars in a resource of their own for a while; `gpu cursor [hide]` defines and moves an arrow cursor; `gpu wait-mode` waits for a mode change; `gpu bench` measures presents.
+- **Tests.**
+  - `host.virtio_gpu_*` in `make test` and `make test-uefi`, which now boot with virtio-vga: display information against EDID; presents and fences; four error responses reported within 1 ms, with the device still working afterwards; cursor commands consumed.
+  - `make gpu-test` (`tools/system-test.py --gpu`):
+    - the console and the colour bars, checked through QEMU's `screendump`;
+    - the cursor;
+    - a mode change from 1280×800 to 1152×720, asked for through QEMU's VNC server (`SetDesktopSize`, the same `dpy_set_ui_info` path a resized GTK window takes);
+    - the recovery shell back on the VGA side, and a restarted host in the new mode;
+    - `gpu bench`.
+  - `DisplayTests` on stock .NET: the text screen on an in-memory surface (damage bands, scrolling, mode changes), and EDID parsing.
+- **Baseline** (`gpu bench` in `make gpu-test`: KVM, 4 CPUs, 1280×800, no display attached, so QEMU's flush only updates its own surface):
+
+  | Measurement | Median | p90 | Allocated |
+  |---|---|---|---|
+  | Full-screen present (4000 KiB): transfer and flush | 0.105–0.106 ms (about 36 GiB/s) | 0.113 ms | 0 B |
+  | One text row (16 lines, 80 KiB) | 0.044 ms | 0.046–0.061 ms | 0 B |
+  | Drawing the full screen, then presenting it | 0.166–0.173 ms | 0.177–0.181 ms | 0 B |
+
+  Two runs of `make check`.
+
+  The present path allocates nothing; the check is part of `make gpu-test`.
+- **Write-combining is not needed for V1.** A 2D resource's backing is guest RAM, cacheable on both sides, and the host copies it on each transfer; the CPU never writes device memory. Write-combining matters once the CPU writes through a BAR: V2's host-visible region and G1's VRAM. It moved to V2's gate.
+- **In `make check`.** virtio-gpu 2D is software in QEMU and needs no host GPU and no display, and `make gpu-test` adds about 20 s under KVM. So the V1 tests are permanent; the Venus tests (V3 onwards) stay an open decision (§8).
+- **Left open** ([Tech-Debt.md](Tech-Debt.md)):
+  - a nucleus panic while the driver holds the scanout is on serial only (S35);
+  - presents are synchronous, which is enough for the console; V4's swapchain needs awaitable completions.
+  - one `make test` in seven panicked in the GC after an isolated app's teardown (C34): seen while V1 was tested, not obviously related to the GPU.
 
 ### 5.2 Hardware track (second)
 
@@ -334,12 +368,12 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 - **Shader compiler:** SPIR-V inputs produce disassembly checked against expectations. A managed interpreter of RDNA compute waves runs compute kernels without hardware, which tinygrad's mock GPU shows is practical.
 - **addrlib port:** surface layouts match tables produced by the native addrlib on the host at development time.
 
-**Virtual track (opt-in, needs KVM and a host GPU):**
+**Virtual track:**
 
-- virtio-gpu 2D:
+- virtio-gpu 2D (in `make check` since V1; it needs neither KVM nor a host GPU):
   - mode changes, damage flushes and the cursor;
   - out-of-memory and invalid-resource errors are reported, not hung.
-- Venus:
+- Venus (opt-in; needs KVM and a host GPU):
   - every sample app's output matches its reference image;
   - stopping an app with work in flight releases its Venus objects and blob resources (P6 semantics);
   - a lost context is reported to the app as device loss, not as a host panic.
@@ -364,4 +398,4 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 - **Compiler intermediate code:** our own design or a closer port of ACO's; and whether IL→SPIR-V joins the plan.
 - **OS-Plan placement:** the non-goal change, the decision records, and whether G0–G10 become phases (P10 onwards, alongside Runtime-Perf-Plan.md) or a parallel track.
 - **Venus encoder coverage:** generate the whole API, or only what the samples use, growing it as needed.
-- **Virtual track in `make check`:** whether it is permanent (it needs KVM and a host GPU), or stays opt-in like the hardware track.
+- **Virtual track in `make check`:** V1's virtio-gpu 2D tests are permanent (`make gpu-test`: no host GPU needed). Open for the Venus tests (V3 onwards), which need KVM and a host GPU: permanent, or opt-in like the hardware track.
