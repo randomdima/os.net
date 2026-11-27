@@ -219,6 +219,9 @@ namespace OsNet.Kernel.Execution
             }
         }
 
+        /// <summary>Under <see cref="s_lock"/>: whether <paramref name="entry"/> is not forgotten, so its precode is still its own.</summary>
+        private static bool IsCurrent(Entry entry) => s_entries.TryGetValue(entry.Method, out Entry current) && current == entry;
+
         private static void SetCell(Entry entry, void* target) => *(void**)CodeHeap.WritableAlias(entry.Precode + CellOffset) = target;
 
         /// <summary>Methods compiled at tier 0, and those since recompiled optimized.</summary>
@@ -292,8 +295,12 @@ namespace OsNet.Kernel.Execution
                     }
                     if (entry.Owner.State != LoadContextState.Live)
                     {
+                        // A stopped app's: not worth optimizing. Once forgotten, its precode may be freed and reused.
                         lock (s_lock)
-                            SetCell(entry, entry.Code);     // a stopped app's: not worth optimizing
+                        {
+                            if (IsCurrent(entry))
+                                SetCell(entry, entry.Code);
+                        }
                         continue;
                     }
                     void* code;
@@ -304,11 +311,16 @@ namespace OsNet.Kernel.Execution
                     catch (System.Exception e) when (e is JitFailure or System.InvalidOperationException)
                     {
                         lock (s_lock)
-                            SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)
+                        {
+                            if (IsCurrent(entry))
+                                SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)
+                        }
                         continue;
                     }
                     lock (s_lock)
                     {
+                        if (!IsCurrent(entry))
+                            continue;
                         entry.Code = code;
                         SetCell(entry, code);
                         TieredUpMethods++;
