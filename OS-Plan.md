@@ -44,16 +44,16 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
-Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel.
+Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's.
 
-**The remaining gap is the network and the app model.** The network stack and its driver are still compiled into the boot image as static classes, started by the boot code before the host (`src/Kernel/KernelMain.cs`); apps share one domain with no scope of their own.
+**The remaining gap is the app model.** Apps share one domain with no scope of their own: what they open stays open when they end, and they cannot be stopped.
 
 | Area | Today | Target |
 |---|---|---|
-| Boot image | Nucleus, plus virtio-net and TCP/IP; storage and the terminal moved out (P3) | Nucleus only |
-| Services | Storage, drivers and the terminal are DI services in the host; the network is static classes (`NetworkStack`, `Tcp`, `VirtioNet.Device`) | DI services in the host world behind ports |
-| BCL ABI (`SystemNative_*`) | Files and the console: host adapters over one global descriptor table (P3); sockets: kernel exports under the host's descriptor numbers | Thin adapters onto host services; descriptor tables per app scope |
-| Interrupts | Interrupt-line capability with blocking and awaitable waits; virtio-blk's completion thread blocks on its line (P3); virtio-net still uses a nucleus handler | Every driver in the host on its lines |
+| Boot image | Nucleus only: storage and the terminal moved out in P3, the network in P5 | Nucleus only |
+| Services | Storage, the network, drivers and the terminal are DI services in the host, behind ports (P3, P5) | DI services in the host world behind ports |
+| BCL ABI (`SystemNative_*`) | Files, the console and sockets: host adapters over one global descriptor table (P3, P5) | Thin adapters onto host services; descriptor tables per app scope |
+| Interrupts | Interrupt-line capability with blocking and awaitable waits; virtio-blk's completion thread and virtio-net's receive thread block on their lines (P3, P5) | Every driver in the host on its lines |
 | Scheduling | Per-CPU run queues under spinlocks, one-shot timers, kernel-aware pool compensation, demand-committed stacks (P4) | Finer locks where measurement shows contention |
 | Apps | Share one domain; `AppHost` catches crashes | Scoped components with load context and cancellation, sharing managed objects under ownership rules |
 | GC | Non-moving mark-sweep, conservative stacks, 1 GiB on-demand heap | Whole-RAM heap; precise roots; generational and compacting |
@@ -100,7 +100,7 @@ Everything else is a candidate to leave the boot image. The test for each piece 
 - **Boot log and recovery shell.** It keeps a serial log and a recovery shell. If the host world fails to start or dies, the machine still answers on serial. The framebuffer console becomes a host service once the host is up. Until then, early output is serial only, or a minimal framebuffer writer.
 - **Kernel-world rules (§5.1).** The nucleus is the only place they apply. Host code is ordinary .NET.
 
-**Size goal.** The nucleus shrinks as phases P3–P5 move code out. Execution, Runtime, Memory, Arch and Threading are about 11k lines and stay. P3 moved FileSystems, virtio-blk and the file ABI out (about 1.8k lines) and added the capabilities (about 0.5k); Net, the virtio-net driver and the socket ABI, about 3k lines, leave in P5.
+**Size goal.** The nucleus shrinks as phases P3–P5 move code out. Execution, Runtime, Memory, Arch and Threading are about 11k lines and stay. P3 moved FileSystems, virtio-blk and the file ABI out (about 1.8k lines) and added the capabilities (about 0.5k); P5 moved Net, the virtio-net driver, its virtio transport and the socket ABI out (2.9k lines).
 
 ### 3.2 Host world and boot sequence
 
@@ -141,7 +141,7 @@ Whichever is chosen, an entry point that nothing implements keeps today's behavi
 | Port | Today | Notes |
 |---|---|---|
 | Block device | `Drivers/Storage/IBlockDevice.cs` (exists) | Becomes async, with multiple requests in flight |
-| Network interface | `VirtioNet.Device` static (`Mac`, `Send`, `TryReceive`, `Received`) | Send and receive batches; awaitable receive |
+| Network interface | `INetworkInterface` (exists, P5): `Send` copies a frame and never blocks; received frames go to an `IFrameReceiver` on the driver's thread, each batch ended by `Flush` | Several interfaces; offloads |
 | File system / VFS node | `FileSystems/Vfs.cs` `VfsNode` | Needs a `Lookup(name)`; today path resolution enumerates whole directories |
 | Terminal | `Console/ConsoleInput`, `FramebufferConsole`, `ConsoleDevice` | Line-mode and key-mode input; output with dirty-row flushing |
 | Clock and timers | `Time/*` | Use `TimeProvider` rather than inventing a port |
@@ -165,7 +165,7 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
   - **In thread context**, the interrupt-line capability offers both a blocking wait and an awaitable wait. The driver picks whichever is simpler for its shape.
   - **Default shape:** one completion thread per device queue blocks on its line and drains the queue until empty before re-arming, as Linux NAPI does. It then completes per-request waiters, which are awaitable for callers that benefit, such as block requests in flight or socket reads. That thread has nothing else to do while it waits, so blocking costs nothing. Today's virtio-net receive thread already has this shape.
   - **A purely awaitable path** (no dedicated thread) is worth it only if many lines wait at once and threads become the cost. It stays an option, not the default.
-- **Existing drivers to move:** virtio-blk, then virtio-net. Serial and PS/2 stay in the nucleus at first, because they serve the boot log and the recovery shell, and the host terminal service consumes them through a port.
+- **Existing drivers to move:** virtio-blk (P3), then virtio-net (P5). Serial and PS/2 stay in the nucleus at first, because they serve the boot log and the recovery shell, and the host terminal service consumes them through a port.
 
 ### 3.6 OS services
 
@@ -174,7 +174,7 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
   - The ramdisk stays a read-only file system that the nucleus exposes to the host.
   - Mounts come from configuration instead of being hard-coded.
   - Open files share one node per directory entry, which fixes the stale-entry defect in [Tech-Debt.md](Tech-Debt.md).
-- **Network.** The Ethernet, ARP, IPv4, UDP, TCP, DHCP and DNS stack becomes a host service over network-interface ports. Its receive path is one NAPI-style receive thread per interface, which completes per-socket waiters. Today any frame wakes every waiter, and app threads run the protocol (`Net/NetworkStack.cs`, `WaitForActivity`).
+- **Network.** The Ethernet, ARP, IPv4, UDP, TCP, DHCP and DNS stack is a host service over network-interface ports (P5, D28). Its receive path is one NAPI-style receive thread per interface, which wakes the endpoints that changed; callers sleep on their own endpoint.
 - **Terminal.** A host service owns line editing, the framebuffer renderer and key decoding over nucleus input. A real key mode lets `Console.ReadKey` and colours work.
 - **BCL ABI adapters.** The `SystemNative_*` and `CryptoNative_*` implementations move next to the services they adapt (§3.3).
   - Descriptors become one table of descriptor objects (file, socket, console, event port), each with its own read, write, poll and close. Today files and sockets use separate tables and are routed per call.
@@ -392,7 +392,7 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D16 | **The host (`OsNet.Host`, in the ramdisk's `/system`) runs on the boot thread; when it returns, for any reason, the nucleus takes the console back and runs the recovery shell. The ports assembly is `OsNet.Abstractions`.** | Done (P2) | The boot thread has nothing else to do, and its return is the one signal that the host is gone. The shell's restarts are the host's business (a getty-like hosted service), so the nucleus needs no supervisor. The ports name follows `Microsoft.Extensions.*.Abstractions`. |
 | D17 | **Until P6, an unhandled exception on an app thread other than its main thread ends that thread only** | Done (P2) | With the host as init, upstream's fail-fast would take the machine down for one failed work item (Tech-Debt C28). Ending the owning app needs P6's per-app scope. |
 | D18 | **BCL entry points bind to static methods of `OsNet.Platform` marked `[AbiExport(name)]`, called as ordinary managed methods** | Done (P3) | Option B of §3.3. The os.net ABI is blittable and P/Invokes are already compiled as plain calls, so a managed target with the P/Invoke's signature needs no transition and no stub. The engine indexes the attribute in one fixed system assembly; an entry point nobody implements still binds to the throwing stub. |
-| D19 | **What a P/Invoke may bind depends on its assembly: `System.Private.*` from `/system` binds anything, the system assemblies (`OsNet.Host`, `.Platform`, `.Drivers`, `.Storage`, from `/system`) also bind the privileged `OsNetHost_*`/`OsNetCap_*`/`OsNetNet_*`, everything else binds `SystemNative_*`, `CryptoNative_*` and `OsNetApps_*` only** | Done (P3) | Closes Tech-Debt E19. Trust follows where the module was loaded from, so an image from the disk or from memory never gains it by its name. Privileged entry points are not in the export table at all; `RuntimeImport` is the runtime layer's alone. |
+| D19 | **What a P/Invoke may bind depends on its assembly: `System.Private.*` from `/system` binds anything, the system assemblies (`OsNet.Host`, `.Platform`, `.Drivers`, `.Storage`, from `/system`) also bind the privileged `OsNetHost_*`/`OsNetCap_*`, everything else binds `SystemNative_*`, `CryptoNative_*` and `OsNetApps_*` only** | Done (P3); `OsNetNet_*` gone in P5, and `OsNet.Network` binds nothing | Closes Tech-Debt E19. Trust follows where the module was loaded from, so an image from the disk or from memory never gains it by its name. Privileged entry points are not in the export table at all; `RuntimeImport` is the runtime layer's alone. |
 | D20 | **Interrupt lines are nucleus handles: an interrupt counts and signals; `Wait` blocks (count, timeout, -1 when closed); awaitable waits go through one host dispatcher thread on a nucleus interrupt group** | Done (P3) | §3.5. The completion thread per queue stays the default shape (virtio-blk's); the awaitable path costs one thread for all awaited lines, not one per line. |
 | D21 | **Host-world assemblies by layer: `OsNet.Drivers` (capabilities, PCI enumerator, all drivers), `OsNet.Storage` (VFS, FAT; ports only), `OsNet.Platform` (BCL ABI adapters, descriptor table, terminal)** | Done (P3) | One drivers assembly until there are enough drivers to load selectively. Storage depends on ports only, so it is tested on stock .NET. |
 | D22 | **The host's terminal draws on the framebuffer it claims as a capability; the nucleus log is serial-only while it holds it. The nucleus keeps its minimal framebuffer console for boot, panics and the recovery shell, and gets the screen back when the host stops** | Done (P3) | Recovery must not depend on the host. A panic takes the screen back unconditionally. |
@@ -401,6 +401,9 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D25 | **Two lock kinds in the nucleus: IRQ-safe spinlocks for the scheduler, wait objects, interrupt lines and the frame allocator, and the big kernel lock for the rest; interrupt dispatch takes neither. The scheduler has a run queue per CPU, wake bias and a one-shot timer** | Done (P4) | §3.8, Scheduling-Plan S5. The preemption-off kind and deferred preemption are not needed while every spinlock disables interrupts: the timer cannot fire inside a section. The kernel lock is never taken under a spinlock, so a CPU that parks for a collection holds none. Splitting the kernel lock further waits for measurement (Tech-Debt R24, R27). |
 | D26 | **Thread stacks are committed on demand by a page-fault handler on its own IST stack, from 8 MiB slots with one page committed, and pooled; unmapping is shot down on every CPU** | Done (P4) | Scheduling-Plan S6: a blocked thread costs under 10 KiB, so a thread per blocking job and the pool's compensation threads are cheap. #PF therefore stays an interrupt gate (Tech-Debt R25). |
 | D27 | **Compilations run concurrently; the state of the one in progress is thread-static rather than a context object passed as the JIT's `this` handle** | Done (P4) | Tech-Debt E15. A compilation never leaves its thread and never nests, which is what a context object would encode; RyuJIT keeps its own state per thread the same way. Shared engine tables keep their own locks, the native glue has real guards and critical sections. |
+| D28 | **The network stack is one host service (`OsNet.Network`, ports only) under one sleeping lock. Received frames are handled on the interface's receive thread; every operation ends by delivering its loopback frames, waking the endpoints that changed outside the lock, then sending the acknowledgments it owes. Sending never blocks: unresolved neighbours queue frames, a full transmit ring drops them** | Done (P5) | §3.6, §3.8's sleeping mutex for the network. Per-connection locks would buy nothing at this scale: the lock is held for one frame or one call. Waking before acknowledging lets the woken caller run while the receive thread still works; a send that could block under the lock would stall every socket. |
+| D29 | **The socket ABI runs on one static stack and resolver (`OsNet.Platform.SystemNetwork`), as the file ABI runs on one static namespace; the host attaches its interface and configures it (`Network` section). Loopback works without the host** | Done (P5) | The ABI is bound statically (D18). Apps run without the host (the kernel's tests, the recovery shell) still get loopback sockets, as they get the ramdisk; the network on the wire is the host's, as the disk is, so the recovery shell lost `net`, `ping` and `host` to the host's shell. Descriptor ownership per app is P6's (S1). |
+| D30 | **Event ports take sockets only (EPERM otherwise, as epoll); poll takes every descriptor, but only sockets wake a waiting poll** | Done (P5) | Tech-Debt S25. Files are always ready, as POSIX has them; the console's input cannot be asked without waiting for a line (Tech-Debt S27). |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -548,7 +551,22 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - pool work items blocked in `lock`, `Monitor`, `Sleep` or synchronous I/O no longer delay other queued work by hundreds of milliseconds;
   - a blocked thread costs about 10 KiB.
 
-### P5 — Network in the host
+### P5 — Network in the host (done)
+- **Result:** the host's PCI enumerator gives virtio-net to a host driver (`net0`) whose receive thread blocks on its MSI-X line and hands frames straight from DMA memory to the network stack, a host service (`OsNet.Network`, over the `INetworkInterface` port) with Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP and DNS. Sockets are descriptor objects in the host's one table, and blocking calls, poll and the event ports sleep on their socket's endpoint, with no polling. The nucleus has no network code left (2.9k lines left it) and one virtio transport, the host's. `make check`, the network self-tests, the TCP loss tests and `run web` pass. Under TCG, BIOS, 4 CPUs, `make net-bench`, three runs each, before → after:
+  - **TCP through the host's echo server** (4 MiB both ways at once): 4.8–5.7 → 18.1–18.5 MiB/s; **100 KB round trip** (`apps/Net`'s exchange, warm): 8.3–9.2 → 2.0–2.3 ms. `apps/Net`'s own single exchange (`ee.run_net`, cold) is 16 → 62–64 ms: the first transfer JIT-compiles the host's TCP path, the boot-JIT cost every host service has (§3.10, P8).
+  - **TCP over loopback** (16 MiB, one way): 3.1–3.5 → 326–341 MiB/s.
+  - **HTTP against `apps/Web`** through the port forward: eight connections 7,130–7,350 → 9,110–9,490 requests/s; one at a time, median 0.64–0.72 → 0.50–0.70 ms (p90 0.76–0.86 → 0.58–0.80 ms); first request 4.3–4.9 → 3.5–3.7 s.
+  - **Small round trips** (32 bytes): TCP 46–54 → 56–61 µs, UDP 50–71 → 74–82 µs; slower (Tech-Debt S29).
+  - **Boot to the host's shell:** 7.3–7.6 → 7.4–7.5 s; DHCP and the stack's first compilations run in the background.
+- **Calls made:**
+  - One lock for the stack, endpoints woken outside it before the operation's acknowledgments go out, sends that never block (D28); one static stack and resolver behind the socket ABI, which the host attaches its interface to (D29). The recovery shell lost `net`, `ping` and `host`; the host's shell has them.
+  - Event ports take sockets only, poll takes every descriptor (D30, closing S25).
+  - TCP keeps go-back-N and adds fast retransmit, window probes, FIN-WAIT-2 and TIME-WAIT timers and RFC 6528 sequence numbers; congestion control, SACK, window scaling and an out-of-order queue are left out (Tech-Debt S30). No delayed ACKs: with slirp's side not measured, they risk Nagle stalls; small round trips pay for it (S29).
+  - Loopback runs inside the stack, with 16 KiB segments and no checksums.
+  - T10's TCP loss runs in the host tests, between two stacks over a cable that loses, reorders and corrupts frames on a simulated clock, instead of over a lossy echo server: deterministic, and seconds instead of minutes of retransmission timeouts. PS/2 input is tested by typing a command through QEMU's monitor (`sendkey`).
+  - The echo server sets `TCP_NODELAY`: Linux's Nagle against its delayed ACK, between slirp and the server, added 40 ms to the 100 KB exchange after the change, and the baseline was measured again with it.
+  - One `Errno` for the host, in the ports assembly (S3); the nucleus keeps the codes it reports. The move found two missing exports, `SystemNative_Calloc` and `CryptoNative_GetRandomBytes` (RDRAND), now in the nucleus.
+  - T11 did not recur in about 25 boots; the DHCP thread it coincided with no longer runs in the kernel world. Retagged Any.
 - **Scope:**
   - virtio-net moves to the host with a TX ring and NAPI-style receive;
   - the IPv4, TCP, UDP, DHCP and DNS stack becomes a service with per-socket waiters (awaitable for async callers);
@@ -617,9 +635,9 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - command-line parsing;
   - digests compared differentially against the BCL.
 
-  Today `FrameBitmap`, `CallFrameInfo`, `AddressMap`, the host's command-line parsing and its restart policy are covered, and FAT and the VFS over in-memory disks that mkfs.fat and mtools build, checked with fsck.fat (P3).
+  Today `FrameBitmap`, `CallFrameInfo`, `AddressMap`, the host's command-line parsing and its restart policy are covered, and FAT and the VFS over in-memory disks that mkfs.fat and mtools build, checked with fsck.fat (P3). Since P5: TCP between two stacks over a cable that loses, reorders and corrupts frames on a simulated clock; UDP, ARP and DNS parsing; the nucleus's digests and HMAC against the BCL's.
 - **In-kernel suites** (`src/Kernel/Testing`). These cover the nucleus and the engine against real (emulated) hardware semantics. Every test is isolated: an exception fails the test, not the run, and a filter that matches nothing fails the run. Tests that need host services start the system host in the background; the host's self-tests of its drivers report into the same run (P3).
-- **System tests** (`tools/system-test.py`). Boot to the shell and drive it over serial, plus host-side HTTP checks through the port forward. They focus on shell and service behaviour, not on re-running in-kernel tests.
+- **System tests** (`tools/system-test.py`). Boot to the shell and drive it over serial and, through QEMU's monitor, the PS/2 keyboard (P5), plus host-side HTTP checks through the port forward. They focus on shell and service behaviour, not on re-running in-kernel tests. `make net-bench` (`--bench`) measures boot time, `net bench` and apps/Web's HTTP latency and throughput.
 - **Conformance.** `apps/Bcl` (about 80 checks) grows with each phase. dotnet/runtime's own tests are IL apps and the official yardstick. Selected `src/tests` (JIT, GC, exceptions, threading) start running from P1, with the pass rate tracked; library tests follow once xUnit hosting works.
 - **Stress modes:**
   - GC stress;

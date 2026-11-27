@@ -28,6 +28,9 @@ def udp():
 
 
 def tcp_client(connection):
+    # Without Nagle: its wait for the ACK of the last chunk (up to Linux's 40 ms delayed ACK, between QEMU's slirp and
+    # this socket) would be timed as the guest's.
+    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     with connection:
         while True:
             data = connection.recv(65536)

@@ -2,7 +2,7 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--only=COMMAND,...]
-                   [--bench]
+                   [--bench] [--pcap=FILE]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -10,7 +10,7 @@ there, and power off through the host. --only runs just the steps whose command 
 prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` makes QEMU exit
 through isa-debug-exit with the success status.
 
---bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
+--pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
 against the echo server, and HTTP latency and throughput of apps/Web through the port forward.
 """
 import http.client
@@ -223,6 +223,8 @@ def main():
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
+    if "pcap" in options:
+        command += ["-object", f"filter-dump,id=dump0,netdev=net0,file={options['pcap']}"]
     if "disk" in options:
         command += ["-drive", f"file={options['disk']},if=none,id=disk0,format=raw,snapshot=on",
                     "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]
@@ -293,7 +295,7 @@ def main():
     steps = BENCH_STEPS if "bench" in options else STEPS
     if "only" in options:
         prefixes = tuple(options["only"].split(","))
-        steps = [s for s in STEPS if s[0].startswith(prefixes)]
+        steps = [s for s in steps if s[0].startswith(prefixes)]
     failures = []
     if read_until(PROMPT) is None:
         failures.append("no host shell prompt after boot")

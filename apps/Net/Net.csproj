@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Sockets from an IL app: UDP to a host-side echo server through QEMU's gateway (tools/udp-echo.py). -->
+  <!-- Sockets from an IL app: UDP, TCP, DNS and HTTP against tools/echo-server.py on the host, through QEMU's gateway. -->
   <PropertyGroup>
     <AssemblyName>net</AssemblyName>
     <OutputType>Exe</OutputType>

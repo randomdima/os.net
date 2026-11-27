@@ -12,10 +12,12 @@ internal static class Bench
     private const int LoopbackStreamBytes = 16 * 1024 * 1024;
     private const int Chunk = 64 * 1024;
     private const int RoundTrips = 200;
+    private const int BulkRoundTrips = 10;
 
     public static async Task<int> RunAsync(IPEndPoint server)
     {
         Report("tcp echo via host", await EchoStreamAsync(server, HostStreamBytes), HostStreamBytes);
+        Console.WriteLine($"netbench: tcp 100 KB round trip {Median(HundredKilobyteRoundTrips(server)):F1} ms median over {BulkRoundTrips}");
         Report("tcp loopback", await LoopbackStreamAsync(LoopbackStreamBytes), LoopbackStreamBytes);
         Console.WriteLine($"netbench: tcp round trip {Median(TcpRoundTrips(server)):F0} us median over {RoundTrips}");
         Console.WriteLine($"netbench: udp round trip {Median(UdpRoundTrips(server)):F0} us median over {RoundTrips}");
@@ -76,6 +78,25 @@ internal static class Bench
             total += read;
         }
         return total;
+    }
+
+    /// <summary>Milliseconds to write 100 KB and read it back, as <c>net</c> does once: on a connection each, once warm.</summary>
+    private static double[] HundredKilobyteRoundTrips(IPEndPoint server)
+    {
+        var payload = new byte[100_000];
+        var echo = new byte[payload.Length];
+        var times = new double[BulkRoundTrips];
+        for (int i = 0; i < times.Length; i++)
+        {
+            using var tcp = new TcpClient();
+            tcp.Connect(server);
+            NetworkStream stream = tcp.GetStream();
+            long started = Stopwatch.GetTimestamp();
+            stream.Write(payload);
+            stream.ReadExactly(echo);
+            times[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+        return times;
     }
 
     /// <summary>Microseconds per 32-byte echo over one connection, synchronous calls (the blocking socket path).</summary>
