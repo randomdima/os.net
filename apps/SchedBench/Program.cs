@@ -146,12 +146,18 @@ namespace OsNet.Apps.SchedBench
             AllocateRange(1, Chunks, 0);
             Parallel.For(0, Chunks, chunk => AllocateRange(1, Chunks * 16, chunk));
 
+            int collections = GC.CollectionCount(0);
+            TimeSpan paused = GC.GetTotalPauseDuration();
             var watch = Stopwatch.StartNew();
             long sequential = 0;
             for (int chunk = 0; chunk < Chunks; chunk++)
                 sequential += AllocateRange(megabytes, Chunks, chunk);
             long sequentialMs = watch.ElapsedMilliseconds;
+            int sequentialCollections = GC.CollectionCount(0) - collections;
+            long sequentialPauseMs = (long)(GC.GetTotalPauseDuration() - paused).TotalMilliseconds;
 
+            collections = GC.CollectionCount(0);
+            paused = GC.GetTotalPauseDuration();
             watch.Restart();
             long parallel = 0;
             var threadsUsed = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
@@ -161,9 +167,11 @@ namespace OsNet.Apps.SchedBench
                 Interlocked.Add(ref parallel, AllocateRange(megabytes, Chunks, chunk));
             });
             long parallelMs = watch.ElapsedMilliseconds;
+            int parallelCollections = GC.CollectionCount(0) - collections;
+            long parallelPauseMs = (long)(GC.GetTotalPauseDuration() - paused).TotalMilliseconds;
 
-            Console.WriteLine($"  sequential alloc: {megabytes} MiB in {sequentialMs} ms");
-            Console.WriteLine($"  parallel alloc:   {megabytes} MiB in {parallelMs} ms on {threadsUsed.Count} threads ({(double)sequentialMs / Math.Max(parallelMs, 1):F1}x)");
+            Console.WriteLine($"  sequential alloc: {megabytes} MiB in {sequentialMs} ms ({sequentialCollections} collections, {sequentialPauseMs} ms)");
+            Console.WriteLine($"  parallel alloc:   {megabytes} MiB in {parallelMs} ms ({parallelCollections} collections, {parallelPauseMs} ms) on {threadsUsed.Count} threads ({(double)sequentialMs / Math.Max(parallelMs, 1):F1}x; {(double)(sequentialMs - sequentialPauseMs) / Math.Max(parallelMs - parallelPauseMs, 1):F1}x outside collections)");
             return sequential == parallel ? 0 : 1;
         }
 

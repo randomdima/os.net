@@ -55,7 +55,9 @@ namespace OsNet.Kernel.Runtime
             if (!CanCollect)
                 Panic.Halt("garbage collection requested before the runtime can collect");
             InterruptGuard guard = InterruptGuard.Enter();
+            ulong started = Time.Tsc.NanosecondsSinceBoot;
             SpillRegistersAndCall(&CollectFromStackPointer);
+            s_pauseNanoseconds += Time.Tsc.NanosecondsSinceBoot - started;
             guard.Exit();
         }
 
@@ -65,6 +67,12 @@ namespace OsNet.Kernel.Runtime
         /// <summary>GC.GetTotalMemory: live bytes at the last collection plus everything allocated since (an upper bound).</summary>
         [RuntimeExport("RhGetGcTotalMemory")]
         private static long TotalMemory() => (long)(s_lastLiveBytes + GcHeap.AllocatedSinceCollection);
+
+        private static ulong s_pauseNanoseconds;
+
+        /// <summary>GC.GetTotalPauseDuration: time spent in collections, in 100 ns ticks.</summary>
+        [RuntimeExport("RhGetTotalPauseDuration")]
+        private static long TotalPauseDuration() => (long)(System.Threading.Volatile.Read(ref s_pauseNanoseconds) / 100);
 
         [RuntimeExport("RhGetGcCollectionCount")]
         private static int CollectionCount(int generation, int getSpecialGcCount) => (int)s_collections;   // DllImport bool marshals as 4-byte BOOL

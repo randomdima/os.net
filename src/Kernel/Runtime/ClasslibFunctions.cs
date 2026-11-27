@@ -126,7 +126,24 @@ namespace OsNet.Kernel.Runtime
             void* function = exception != null ? FromType(*(void**)exception, ClassLibFunctionId.FailFast) : Lookup(ClassLibFunctionId.FailFast);
             if (reason == UnhandledExceptionReason && function != Lookup(ClassLibFunctionId.FailFast) && AppDomain.UnhandledException != null)
                 AppDomain.UnhandledException(exception);
+            else if (exception != null && function == Lookup(ClassLibFunctionId.FailFast))
+                ReportKernelException(exception);
             ((delegate*<int, void*, nint, void*, void>)function)(reason, exception, address, context);
+        }
+
+        /// <summary>Names a kernel-world exception that is about to fail the machine fast, which otherwise says only "fail-fast".</summary>
+        private static void ReportKernelException(void* exception)
+        {
+            try
+            {
+                var e = Unsafe.AsRef<System.Exception>(&exception);
+                Diagnostics.Log.WriteLine("os.net: unhandled kernel exception: " + e.GetType().Name + ": " + e.Message);
+                if (e.InnerException != null)
+                    Diagnostics.Log.WriteLine("  inner: " + e.InnerException.GetType().Name + ": " + e.InnerException.Message);
+            }
+            catch (System.Exception)
+            {
+            }
         }
 
         [RuntimeExport("RhpGetClasslibFunctionFromCodeAddress")]
