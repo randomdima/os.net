@@ -24,8 +24,10 @@ namespace OsNet.Kernel.Execution
     /// exception escaping a callback unwinds through RyuJIT's frames into <see cref="Compile(MethodDesc, bool, out bool)"/>,
     /// which fails the method with <see cref="JitFailure"/>. Slots without an implementation route to stubs
     /// in boot/entry.S that panic with the callback's name.</para>
-    /// <para>One compilation runs at a time (<see cref="s_lock"/>), never nested. Handles given to the JIT index
-    /// <see cref="s_handleToObject"/> and stay valid for the life of the engine.</para>
+    /// <para>Compilations run concurrently, one per thread at most, never nested (Tech-Debt E15): what belongs to the
+    /// compilation in progress is thread-static, as RyuJIT keeps its own per thread, and the engine's shared tables
+    /// have their own locks. Handles given to the JIT index <see cref="s_handleChunks"/> and stay valid for the life of
+    /// the engine.</para>
     /// <para>Unwind and EH info are registered with the kernel's frame iterator (<see cref="JitFrames"/>). GC
     /// info is not used: the GC scans stacks conservatively.</para>
     /// </remarks>
@@ -42,7 +44,7 @@ namespace OsNet.Kernel.Execution
         private const int HandleBase = 0x420000;
         private const int HandleMultiplier = 8;
 
-        private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
+        private static readonly System.Threading.Lock s_callbacksLock = new System.Threading.Lock();
         private static void** s_callbacks;
 
         private static readonly Dictionary<object, IntPtr> s_objectToHandle = new Dictionary<object, IntPtr>();
@@ -57,30 +59,38 @@ namespace OsNet.Kernel.Execution
         private const int HandleChunkShift = 12;
         private const int HandleChunkSize = 1 << HandleChunkShift;
 
+        // The calling thread's compilation in progress.
+
         /// <summary>
         /// Keeps arrays whose addresses the JIT holds alive until the compilation ends; the GC does not move objects
         /// (a moving GC needs real pins here).
         /// </summary>
-        private static readonly List<object> s_pinned = new List<object>();
+        [ThreadStatic] private static List<object> t_pinned;
 
-        private static MethodDesc s_methodBeingCompiled;
+        [ThreadStatic] private static MethodDesc s_methodBeingCompiled;
 
-        /// <summary>The method the JIT is compiling now, or null.</summary>
+        /// <summary>The method the JIT is compiling on this thread, or null.</summary>
         public static MethodDesc MethodBeingCompiled => s_methodBeingCompiled;
 
         // What the JIT reports about the method being compiled, registered with the frame iterator afterwards.
-        private static readonly List<JitFrames.Region> s_unwindRegions = new List<JitFrames.Region>();
-        private static CORINFO_EH_CLAUSE[] s_ehClauses;
+        [ThreadStatic] private static List<JitFrames.Region> t_unwindRegions;
+        [ThreadStatic] private static CORINFO_EH_CLAUSE[] s_ehClauses;
 
-        public static ulong CompiledMethods { get; private set; }
-        public static ulong CompiledBytes { get; private set; }
+        private static List<object> s_pinned => t_pinned ??= new List<object>();
+        private static List<JitFrames.Region> s_unwindRegions => t_unwindRegions ??= new List<JitFrames.Region>();
+
+        private static long s_compiledMethods;
+        private static long s_compiledBytes;
+
+        public static ulong CompiledMethods => (ulong)System.Threading.Interlocked.Read(ref s_compiledMethods);
+        public static ulong CompiledBytes => (ulong)System.Threading.Interlocked.Read(ref s_compiledBytes);
 
         /// <summary>Whether the compilation in progress asked for tier-0 code (quick to produce, not optimized).</summary>
-        private static bool s_tier0;
+        [ThreadStatic] private static bool s_tier0;
         /// <summary>Whether the compilation in progress is the MinOpts retry of a failed one.</summary>
-        private static bool s_minOpts;
+        [ThreadStatic] private static bool s_minOpts;
         /// <summary>The JIT chose to optimize the method in progress although tier 0 was asked for (it has loops).</summary>
-        private static bool s_switchedToOptimized;
+        [ThreadStatic] private static bool s_switchedToOptimized;
 
         /// <returns>The entry point of the generated code.</returns>
         public static void* Compile(MethodDesc method) => Compile(method, tier0: false, out _);
@@ -94,9 +104,32 @@ namespace OsNet.Kernel.Execution
         /// </remarks>
         public static void* Compile(MethodDesc method, bool tier0, out bool producedTier0)
         {
-            lock (s_lock)
+            int active = System.Threading.Interlocked.Increment(ref s_activeCompilations);
+            int peak;
+            while (active > (peak = System.Threading.Volatile.Read(ref s_peakCompilations))
+                   && System.Threading.Interlocked.CompareExchange(ref s_peakCompilations, active, peak) != peak)
             {
-                // The lock is re-entrant, but the compilation state is static: a nested compile would corrupt it.
+            }
+            try
+            {
+                return CompileOne(method, tier0, out producedTier0);
+            }
+            finally
+            {
+                System.Threading.Interlocked.Decrement(ref s_activeCompilations);
+            }
+        }
+
+        private static int s_activeCompilations;
+        private static int s_peakCompilations;
+
+        /// <summary>The most compilations that have run at once.</summary>
+        public static int PeakConcurrentCompilations => System.Threading.Volatile.Read(ref s_peakCompilations);
+
+        private static void* CompileOne(MethodDesc method, bool tier0, out bool producedTier0)
+        {
+            {
+                // The compilation state is per thread: a nested compile would corrupt it.
                 if (s_methodBeingCompiled != null)
                     Panic.Halt("nested JIT compilation of " + method.ToString() + " inside " + s_methodBeingCompiled.ToString());
                 EnsureCallbacks();
@@ -166,8 +199,8 @@ namespace OsNet.Kernel.Execution
             }
             JitFrames.Register(il, code, s_unwindRegions, s_ehClauses);
             entry = code;
-            CompiledMethods++;
-            CompiledBytes += size;
+            System.Threading.Interlocked.Increment(ref s_compiledMethods);
+            System.Threading.Interlocked.Add(ref s_compiledBytes, size);
             return true;
         }
 
@@ -178,22 +211,49 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         private static readonly ILProvider s_ilProvider = new NativeAotILProvider();
         private static readonly Dictionary<MethodDesc, MethodIL> s_methodIL = new Dictionary<MethodDesc, MethodIL>();
+        private static readonly System.Threading.Lock s_methodILLock = new System.Threading.Lock();
 
+        /// <remarks>
+        /// Built outside the lock; when two threads build one method's IL, the first stored wins, so the method keeps one
+        /// MethodIL (and one JIT scope handle).
+        /// </remarks>
         private static MethodIL GetMethodIL(MethodDesc method)
         {
-            if (s_methodIL.TryGetValue(method, out MethodIL cached))
-                return cached;
+            lock (s_methodILLock)
+            {
+                if (s_methodIL.TryGetValue(method, out MethodIL cached))
+                    return cached;
+            }
             MethodIL il = NativeBinding.IsNative(method) || method.IsAbstract ? null
                 : AppTypeLoader.TryGetRedirectedIL(method) ?? s_ilProvider.GetMethodIL(method);
             il = SchedulingRedirects.TryRedirect(method, il) ?? il;
-            s_methodIL.Add(method, il);
+            lock (s_methodILLock)
+            {
+                if (s_methodIL.TryGetValue(method, out MethodIL first))
+                    return first;
+                s_methodIL.Add(method, il);
+            }
             return il;
         }
 
+        private static volatile bool s_callbacksReady;
+
         private static void EnsureCallbacks()
         {
-            if (s_callbacks != null)
+            if (s_callbacksReady)
                 return;
+            lock (s_callbacksLock)
+            {
+                if (!s_callbacksReady)
+                {
+                    BuildCallbacks();
+                    s_callbacksReady = true;
+                }
+            }
+        }
+
+        private static void BuildCallbacks()
+        {
             int count = (int)JitCallback.Count;
             s_callbacks = (void**)NativeHeap.AllocateZeroed((ulong)(count * sizeof(void*)));
             byte* stubs = (byte*)(delegate*<void>)&UnimplementedStubs;

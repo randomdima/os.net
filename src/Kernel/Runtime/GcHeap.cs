@@ -60,7 +60,8 @@ namespace OsNet.Kernel.Runtime
         private static ulong s_objectCount;
 
         /// <summary>Free blocks smaller than this are kept in exact-size lists; larger ones in one list.</summary>
-        private const ulong SmallBlockLimit = 512;
+        /// <remarks>Every block on the large list can hold a context (<see cref="TakeChunk"/>).</remarks>
+        private const ulong SmallBlockLimit = 1024;
         private const int SizeClassCount = (int)(SmallBlockLimit / ObjectAlignment);
 
         /// <summary>
@@ -327,12 +328,12 @@ namespace OsNet.Kernel.Runtime
             PerCpu* cpu = PerCpu.This;
             Retire(cpu);
             bool dirty;
-            ulong chunk = TakeChunk(out dirty);
-            s_allocatedSinceCollection += ChunkBytes;
+            ulong chunk = TakeChunk(size, out ulong chunkBytes, out dirty);
+            s_allocatedSinceCollection += chunkBytes;
             KernelLock.Release();
             if (dirty)
-                MemoryOps.Zero((byte*)chunk, (nuint)ChunkBytes);
-            cpu->AllocChunkEnd = chunk + ChunkBytes;
+                MemoryOps.Zero((byte*)chunk, (nuint)chunkBytes);
+            cpu->AllocChunkEnd = chunk + chunkBytes;
             cpu->AllocLimit = cpu->AllocChunkEnd - MinBlockBytes;
             cpu->AllocPointer = chunk + size;
             cpu->AllocObjects++;
@@ -342,17 +343,34 @@ namespace OsNet.Kernel.Runtime
             return first;
         }
 
-        /// <summary>A block of <see cref="ChunkBytes"/>, from the free list or the bump pointer; <paramref name="dirty"/> if it needs zeroing.</summary>
-        private static ulong TakeChunk(out bool dirty)
+        /// <summary>
+        /// A context's chunk for a first object of <paramref name="size"/> bytes: the first large free block that holds it
+        /// and a free block after it (at most <see cref="ChunkBytes"/> of the block), so the holes collections leave are
+        /// bumped through; else <see cref="ChunkBytes"/> from the bump pointer. <paramref name="dirty"/> if it needs zeroing.
+        /// </summary>
+        private static ulong TakeChunk(ulong size, out ulong bytes, out bool dirty)
         {
-            ulong block = TakeFromFreeList(ChunkBytes, zero: false);
-            if (block != 0)
+            ulong previous = 0;
+            for (ulong block = s_largeBlocks; block != 0; previous = block, block = *(ulong*)block)
             {
+                bytes = BlockSize((void*)(block + ObjectHeaderSize));
+                if (bytes < size + MinBlockBytes)
+                    continue;
+                if (previous == 0)
+                    s_largeBlocks = *(ulong*)block;
+                else
+                    *(ulong*)previous = *(ulong*)block;
+                if (bytes >= ChunkBytes + SmallBlockLimit)
+                {
+                    SetBlockStart(block + ChunkBytes);
+                    AddFreeBlock(block + ChunkBytes, bytes - ChunkBytes);
+                    bytes = ChunkBytes;
+                }
                 dirty = true;
                 return block;
             }
-            block = BumpBlock(ChunkBytes, out dirty);
-            return block;
+            bytes = ChunkBytes;
+            return BumpBlock(ChunkBytes, out dirty);
         }
 
         private static ulong TakeBlock(ulong size, bool zero)

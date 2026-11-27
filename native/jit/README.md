@@ -15,4 +15,4 @@ Everything else calls into C# through `osnet_*` exports (`OsNet.Kernel.Runtime.J
 
 The throw skips RyuJIT's own error traps: an inlinee failure fails the whole caller, and the compilation's arena leaks. The engine therefore retries a method the JIT gave up on once with MinOpts, which inlines nothing, as CoreCLR does; only a second failure fails the method. Returning through the JIT's own error path instead remains open (Tech-Debt E5).
 
-**Concurrency.** The critical sections and static-local guards are no-ops, because the engine serialises all compilations under one lock. Concurrent compilation needs real ones (Tech-Debt E15).
+**Concurrency.** Several threads compile at a time (P4, Tech-Debt E15). RyuJIT keeps its per-compilation state in a `thread_local`, which the kernel's TLS serves; the static-local guards are atomic, and the critical sections are recursive spinlocks owned by the calling thread.

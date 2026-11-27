@@ -268,7 +268,9 @@ namespace OsNet.Kernel.Execution
                     }
                     catch (JitFailure)
                     {
-                        continue;                       // stays at tier 0
+                        lock (s_lock)
+                            SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)
+                        continue;
                     }
                     lock (s_lock)
                     {

@@ -61,6 +61,7 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.tiering_promotes_hot_methods", &TieringPromotesHotMethods);
             run.Run("ee.csc_compiles_and_runs", &CscCompilesAndRuns);
             run.Run("ee.csi_runs_lines", &CsiRunsLines);
+            run.Run("ee.compiles_concurrently", &CompilesConcurrently);
             run.Run("ee.app_unhandled_exception", &AppUnhandledException);
             run.Run("ee.app_thread_unhandled_exception", &AppThreadUnhandledException);
             run.Run("ee.run_bcl", &RunsBcl);
@@ -311,6 +312,13 @@ namespace OsNet.Kernel.Testing
         {
             Assert.Equal(0, (ulong)SystemHostTests.RunThroughAppManager("csc /disk/greet.cs"), "csc exit code");
             Assert.Equal(129, (ulong)SystemHostTests.RunThroughAppManager("greet"), "greet.dll exit code");
+        }
+
+        /// <summary>Roslyn's parallel work and the background tier-up compile on several CPUs at once (Tech-Debt E15).</summary>
+        private static void CompilesConcurrently()
+        {
+            if (Arch.X64.Smp.OnlineCount > 1)
+                Assert.True(JitHost.PeakConcurrentCompilations > 1, "compilations ran at the same time");
         }
 
         /// <summary>Interactive C#: lines typed at csi compile in-process and run from memory; exit code = failed lines.</summary>

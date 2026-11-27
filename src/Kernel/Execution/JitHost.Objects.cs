@@ -551,7 +551,16 @@ namespace OsNet.Kernel.Execution
         private static InfoAccessType ConstructStringLiteral(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, void** value)
         {
             var text = (string)HandleToObject(scope).GetObject((int)token);
-            if (!s_stringLiterals.TryGetValue(text, out nint handle))
+            nint handle;
+            lock (s_stringLiterals)
+                LiteralHandle(text, out handle);
+            *value = (void*)handle;
+            return InfoAccessType.IAT_PVALUE;
+        }
+
+        private static void LiteralHandle(string text, out nint handle)
+        {
+            if (!s_stringLiterals.TryGetValue(text, out handle))
             {
                 MethodTable* stringType = RuntimeTypes.Get(ExecutionEngine.Context.GetWellKnownType(WellKnownType.String));
                 byte* str = (byte*)GcHeap.NewArrayUnchecked(stringType, text.Length);
@@ -561,8 +570,6 @@ namespace OsNet.Kernel.Execution
                 handle = (nint)RuntimeServices.AllocateHandle(str);
                 s_stringLiterals.Add(text, handle);
             }
-            *value = (void*)handle;
-            return InfoAccessType.IAT_PVALUE;
         }
 
         // ---- virtual calls ----

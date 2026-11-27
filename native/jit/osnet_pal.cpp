@@ -20,11 +20,59 @@ extern "C" VOID PALAPI DebugBreak() { osnet_native_fatal("JIT DebugBreak"); }
 extern "C" VOID PALAPI OutputDebugStringA(LPCSTR text) { osnet_log_write(text, (int)strlen(text)); }
 extern "C" int PALAPI PAL_InitializeDLL() { return 0; }
 
-// The JIT holds these only around one-time global initialisation; it compiles on one thread at a time.
-CRITSEC_COOKIE ClrCreateCriticalSection(CrstType, CrstFlags) { return (CRITSEC_COOKIE)1; }
-void ClrDeleteCriticalSection(CRITSEC_COOKIE) {}
-void ClrEnterCriticalSection(CRITSEC_COOKIE) {}
-void ClrLeaveCriticalSection(CRITSEC_COOKIE) {}
+// The JIT holds these only around one-time global initialisation, but several threads compile at a time: a recursive
+// spinlock owned by the thread (its TLS thread pointer, which fs:0 holds in TLS variant II).
+namespace
+{
+    struct OsNetCriticalSection
+    {
+        int locked;
+        uintptr_t owner;
+        int depth;
+    };
+
+    uintptr_t CurrentThread()
+    {
+        uintptr_t self;
+        __asm__ volatile("mov %%fs:0, %0" : "=r"(self));
+        return self;
+    }
+}
+
+CRITSEC_COOKIE ClrCreateCriticalSection(CrstType, CrstFlags)
+{
+    auto* section = (OsNetCriticalSection*)osnet_native_alloc(sizeof(OsNetCriticalSection));
+    section->locked = 0;
+    section->owner = 0;
+    section->depth = 0;
+    return (CRITSEC_COOKIE)section;
+}
+
+void ClrDeleteCriticalSection(CRITSEC_COOKIE cookie) { osnet_native_free(cookie); }
+
+void ClrEnterCriticalSection(CRITSEC_COOKIE cookie)
+{
+    auto* section = (OsNetCriticalSection*)cookie;
+    uintptr_t self = CurrentThread();
+    if (__atomic_load_n(&section->owner, __ATOMIC_RELAXED) == self)
+    {
+        section->depth++;
+        return;
+    }
+    while (__atomic_exchange_n(&section->locked, 1, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+    __atomic_store_n(&section->owner, self, __ATOMIC_RELAXED);
+    section->depth = 1;
+}
+
+void ClrLeaveCriticalSection(CRITSEC_COOKIE cookie)
+{
+    auto* section = (OsNetCriticalSection*)cookie;
+    if (--section->depth != 0)
+        return;
+    __atomic_store_n(&section->owner, (uintptr_t)0, __ATOMIC_RELAXED);
+    __atomic_store_n(&section->locked, 0, __ATOMIC_RELEASE);
+}
 
 static uint64_t ReadTsc()
 {

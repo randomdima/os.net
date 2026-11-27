@@ -18,11 +18,37 @@ namespace std
 
 extern "C"
 {
-    // Function-local statics. The JIT compiles on one thread at a time, so a plain flag suffices
-    // (Itanium ABI: return 1 when the caller must initialise).
-    int __cxa_guard_acquire(uint64_t* guard) { return *(uint8_t*)guard == 0; }
-    void __cxa_guard_release(uint64_t* guard) { *(uint8_t*)guard = 1; }
-    void __cxa_guard_abort(uint64_t*) {}
+    // Function-local statics, initialised once although several threads compile at a time (Itanium ABI: byte 0 is
+    // "done", which compiled code tests inline; byte 1 is ours, "being initialised"; return 1 when the caller must
+    // initialise). A thread that finds another one initialising spins: initialisers are short and run once.
+    int __cxa_guard_acquire(uint64_t* guard)
+    {
+        uint8_t* done = (uint8_t*)guard;
+        uint8_t* busy = done + 1;
+        while (true)
+        {
+            if (__atomic_load_n(done, __ATOMIC_ACQUIRE))
+                return 0;
+            if (!__atomic_exchange_n(busy, 1, __ATOMIC_ACQUIRE))
+            {
+                if (__atomic_load_n(done, __ATOMIC_ACQUIRE))
+                {
+                    __atomic_store_n(busy, 0, __ATOMIC_RELEASE);
+                    return 0;
+                }
+                return 1;
+            }
+            __builtin_ia32_pause();
+        }
+    }
+
+    void __cxa_guard_release(uint64_t* guard)
+    {
+        __atomic_store_n((uint8_t*)guard, 1, __ATOMIC_RELEASE);
+        __atomic_store_n((uint8_t*)guard + 1, 0, __ATOMIC_RELEASE);
+    }
+
+    void __cxa_guard_abort(uint64_t* guard) { __atomic_store_n((uint8_t*)guard + 1, 0, __ATOMIC_RELEASE); }
 
     [[noreturn]] void __cxa_pure_virtual() { osnet_native_fatal("pure virtual call"); }
 

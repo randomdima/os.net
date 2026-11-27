@@ -97,8 +97,10 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        /// <summary>Code chunks of the compilation in progress, released if it fails.</summary>
-        private static readonly List<(nint Start, ulong Size)> s_codeChunks = new List<(nint, ulong)>();
+        /// <summary>Code chunks of this thread's compilation in progress, released if it fails.</summary>
+        [ThreadStatic] private static List<(nint Start, ulong Size)> t_codeChunks;
+
+        private static List<(nint Start, ulong Size)> s_codeChunks => t_codeChunks ??= new List<(nint, ulong)>();
 
         /// <summary>Frees what a failed compilation allocated: its code (when nothing was allocated after it) and unwind copies.</summary>
         private static void DiscardFailedCompilation()
