@@ -41,6 +41,62 @@ namespace OsNet.Kernel.Boot
             return null;
         }
 
+        /// <summary>The number of a <c>name=value</c> option (decimal, or hexadecimal after <c>0x</c>), or <paramref name="fallback"/>; allocation-free.</summary>
+        public static ulong Number(string name, ulong fallback) => TryNumber(name, out ulong value) ? value : fallback;
+
+        public static bool TryNumber(string name, out ulong value)
+        {
+            fixed (char* chars = name)
+                return TryNumber(chars, name.Length, out value);
+        }
+
+        /// <summary>As <see cref="Number(string, ulong)"/>, for a name in ASCII bytes (from native code).</summary>
+        public static bool TryNumber(byte* name, out ulong value)
+        {
+            int length = 0;
+            while (name[length] != 0)
+                length++;
+            char* chars = stackalloc char[length];
+            for (int i = 0; i < length; i++)
+                chars[i] = (char)name[i];
+            return TryNumber(chars, length, out value);
+        }
+
+        private static bool TryNumber(char* name, int nameLength, out ulong value)
+        {
+            value = 0;
+            byte* cursor = s_text;
+            while (NextToken(ref cursor, out byte* token, out byte* end))
+            {
+                byte* equals = token + nameLength;
+                if (equals >= end || *equals != '=')
+                    continue;
+                bool same = true;
+                for (int i = 0; i < nameLength && same; i++)
+                    same = token[i] == name[i];
+                if (!same)
+                    continue;
+                byte* digit = equals + 1;
+                ulong radix = 10;
+                if (end - digit > 2 && digit[0] == '0' && (digit[1] == 'x' || digit[1] == 'X'))
+                {
+                    radix = 16;
+                    digit += 2;
+                }
+                for (; digit < end; digit++)
+                {
+                    int d = *digit >= '0' && *digit <= '9' ? *digit - '0'
+                        : *digit >= 'a' && *digit <= 'f' ? *digit - 'a' + 10
+                        : *digit >= 'A' && *digit <= 'F' ? *digit - 'A' + 10 : 99;
+                    if ((ulong)d >= radix)
+                        return false;
+                    value = value * radix + (ulong)d;
+                }
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>Visits every <c>prefix.name=value</c> option with the name after the prefix and its dot.</summary>
         public static void ForEachOption(string prefix, delegate*<string, string, void> visit)
         {

@@ -13,7 +13,7 @@ namespace OsNet.Kernel.Testing
             run.Run("runtime.allocate_arrays", &AllocatesArraysWithLengthAndElements);
             run.Run("runtime.reference_fields", &StoresAndReadsReferenceFields);
             run.Run("runtime.boxing", &BoxesAndUnboxesValues);
-            run.Run("runtime.heap_grows", &HeapGrowsAcrossCommitChunks);
+            run.Run("runtime.large_objects", &AllocatesLargeObjects);
             run.Run("runtime.reference_statics", &ReferenceStaticsWork);
             run.Run("runtime.preinitialized_statics", &PreinitializedStaticsHaveValues);
             run.Run("runtime.lazy_class_constructor", &ClassConstructorRunsOnceOnFirstAccess);
@@ -144,12 +144,10 @@ namespace OsNet.Kernel.Testing
 
         private static void AllocatesDistinctZeroedObjects()
         {
-            ulong before = GcHeap.ObjectCount;
             Node a = NewNode();
             Node b = NewNode();
             Assert.True(a != b, "distinct references");
             Assert.True(a.Next == null && a.Value == 0 && a.Small == 0, "fields start zeroed");
-            Assert.Equal(before + 2, GcHeap.ObjectCount, "object count");
             a.Small = 7;
             Assert.True(b.Small == 0, "objects do not overlap");
         }
@@ -219,12 +217,20 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(99, (ulong)back.B, "struct field B");
         }
 
-        private static void HeapGrowsAcrossCommitChunks()
+        /// <summary>Arrays past the GC's large-object threshold come from its large object heap, zeroed, and stay put.</summary>
+        private static void AllocatesLargeObjects()
         {
-            ulong committedBefore = GcHeap.CommittedBytes;
-            for (int i = 0; i < 64; i++)
-                Keep(new byte[16 * 1024]);
-            Assert.True(GcHeap.CommittedBytes >= committedBefore + 1024 * 1024, "heap committed at least 1 MiB more");
+            var arrays = new byte[8][];
+            for (int i = 0; i < arrays.Length; i++)
+            {
+                arrays[i] = new byte[256 * 1024];
+                arrays[i][i * 1000] = (byte)(i + 1);
+            }
+            GcEnvironment.Collect();
+            bool intact = true;
+            for (int i = 0; i < arrays.Length; i++)
+                intact &= arrays[i][i * 1000] == i + 1 && arrays[i][i * 1000 + 1] == 0;
+            Assert.True(intact, "large arrays survive a collection intact");
         }
     }
 }

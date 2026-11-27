@@ -746,15 +746,59 @@ osnet_test_extended_state_survives_interrupt:
 
 /* ---- Runtime helpers referenced by ILC output ---- */
 
-/* GC write barriers: *rdi = rsi. RyuJIT assumes these preserve nearly every register, so they stay in asm.
-   The heap is non-generational and non-concurrent (OsNet.Kernel.Runtime.GcHeap), so no card marking is
-   needed yet; a generational or concurrent collector must extend these. */
+/* GC write barriers: *rdi = rsi, then the card marking upstream's generational GC needs (ported from dotnet/runtime
+   src/coreclr/runtime/amd64/WriteBarriers.S, v11.0.0, MIT). They clobber only r10 and r11 (and rdi, which RyuJIT
+   expects). The globals are the GC's (native/gc/osnet_gc_ee.cpp, StompWriteBarrier): software write watch while a
+   background GC runs, then the card of the slot and its card bundle when the reference is ephemeral. */
+.macro WRITE_BARRIER_CORE name
+    mov r11, [rip + g_write_watch_table]
+    test r11, r11
+    je \name\()_CheckCardTable
+    mov r10, rdi
+    shr r10, 12
+    add r10, r11
+    cmp byte ptr [r10], 0
+    jne \name\()_CheckCardTable
+    mov byte ptr [r10], 0xFF
+\name\()_CheckCardTable:
+    cmp rsi, [rip + g_ephemeral_low]
+    jb \name\()_Done
+    cmp rsi, [rip + g_ephemeral_high]
+    jae \name\()_Done
+    shr rdi, 11
+    mov r10, [rip + g_card_table]
+    cmp byte ptr [rdi + r10], 0xFF
+    je \name\()_Done
+    mov byte ptr [rdi + r10], 0xFF
+    shr rdi, 10
+    add rdi, [rip + g_card_bundle_table]
+    cmp byte ptr [rdi], 0xFF
+    je \name\()_Done
+    mov byte ptr [rdi], 0xFF
+\name\()_Done:
+    ret
+.endm
+
+/* The slot is checked against the heap's bounds first: a store to a stack, static or native slot marks no card. */
+.macro CHECKED_WRITE_BARRIER_CORE name
+    cmp rdi, [rip + g_lowest_address]
+    jb \name\()_Outside
+    cmp rdi, [rip + g_highest_address]
+    jae \name\()_Outside
+    WRITE_BARRIER_CORE \name
+\name\()_Outside:
+    ret
+.endm
+
     .global RhpAssignRef
 RhpAssignRef:
+    mov [rdi], rsi
+    WRITE_BARRIER_CORE RhpAssignRef
+
     .global RhpCheckedAssignRef
 RhpCheckedAssignRef:
     mov [rdi], rsi
-    ret
+    CHECKED_WRITE_BARRIER_CORE RhpCheckedAssignRef
 
 /* Reason codes for osnet_fail_fast (OsNet.Kernel.Diagnostics.Panic.FailFast). */
 #define FAIL_FAST_FALLBACK 0
@@ -1280,11 +1324,14 @@ RhpGcPoll:
     ret
 
 /* object RhpCheckedLockCmpXchg(ref object location, object value, object comparand) — Interlocked on
-   references. No card marking (non-generational heap). */
+   references, with the checked barrier when the store happened. */
     .global RhpCheckedLockCmpXchg
 RhpCheckedLockCmpXchg:
     mov rax, rdx
     lock cmpxchg [rdi], rsi
+    jne RhpCheckedLockCmpXchg_NoStore
+    CHECKED_WRITE_BARRIER_CORE RhpCheckedLockCmpXchg
+RhpCheckedLockCmpXchg_NoStore:
     ret
 
 /* object RhpCheckedXchg(ref object location, object value) */
@@ -1292,7 +1339,7 @@ RhpCheckedLockCmpXchg:
 RhpCheckedXchg:
     mov rax, rsi
     xchg [rdi], rax
-    ret
+    CHECKED_WRITE_BARRIER_CORE RhpCheckedXchg
 
 /* Stack probe for frames larger than a page (ported from upstream amd64 MiscStubs.S): touches every page from
    the current one down to r11 (the new frame's lowest address), so a stack overflow hits the guard page in

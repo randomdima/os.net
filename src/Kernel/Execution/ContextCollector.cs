@@ -6,54 +6,78 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// Unloading in the collector (OS-Plan.md §3.11): a stopped app's load context goes once a collection finds nothing
-    /// outside it that references its types or code. The context's statics are then not roots: if no live object has one
-    /// of its MethodTables, no live delegate points into its code, no stack holds a return address into it and no engine
-    /// operation is using it, everything it owns is garbage; this collection sweeps its objects and statics, and the
-    /// reclaimer thread frees its code, types and engine records afterwards.
+    /// Unloading in the collector (OS-Plan.md §3.11, D33): a stopped app's load context goes once a full collection finds
+    /// nothing outside it that references its types or code.
     /// </summary>
     /// <remarks>
-    /// <para>Objects of its types that wait for finalization are reachable: the context stays until their finalizers
-    /// ran (they are its code), and is collected by a later collection.</para>
-    /// <para>Stacks are scanned conservatively: a stale return address keeps a context until it is overwritten.</para>
-    /// <para>Everything read with the world stopped was prepared before (<see cref="Prepare"/>): no allocation, no lock.</para>
+    /// <para>Upstream's collectible types, as CoreCLR's loader allocators use them: each collectible context has a
+    /// <i>keeper</i>, a pinned object that its statics hang off (dependent handles, <see cref="Statics"/>). While the
+    /// context lives a strong handle roots the keeper. Once it unloads only a long weak handle does, and its MethodTables
+    /// carry the GC's Collectible flag, so the GC asks <see cref="KeeperOf"/> for the keeper of every live object of its
+    /// types and marks it. Delegate types carry the flag always: a live delegate into the context's code marks the keeper
+    /// too. A stack word into its code (<see cref="NoteCodeWord"/>) and an engine operation for it (<see cref="ScanRoots"/>)
+    /// are roots of the keeper. An object of its types waiting for its finalizer is resurrected before long weak handles
+    /// are cleared, so it keeps the keeper.</para>
+    /// <para>A full collection that clears the weak handle collected everything the context owned on the heap
+    /// (<see cref="Decide"/>); the reclaimer thread frees its code, types and engine records afterwards. Keepers live in the
+    /// pinned object heap, which only full collections collect.</para>
+    /// <para>Stacks are scanned conservatively: a stale return address keeps a context until it is overwritten (Tech-Debt C31).</para>
+    /// <para>Everything read with the world stopped is native memory or frozen state: no allocation, no lock.</para>
     /// </remarks>
     internal static unsafe class ContextCollector
     {
-        private sealed class Candidate
+        /// <summary>The GC's MTFlag_Collectible (gc/env/gcenv.object.h), a bit NativeAOT's MethodTable leaves unused.</summary>
+        public const uint CollectibleFlag = 0x0020_0000;
+        private const int MaxCandidates = 16;
+        private const int WeakTrackResurrection = 1;
+
+        /// <summary>
+        /// What the GC's callbacks read of a candidate: native memory only, since they also run while the GC moves objects.
+        /// </summary>
+        private struct Candidate
         {
-            public LoadContext Context;
-            /// <summary>Sorted (start, end) pairs of its code.</summary>
-            public nint* Code;
-            public int CodeCount;
+            /// <summary>The context's snapshot (<see cref="LoadContext.CollectorSnapshot"/>).</summary>
+            public nint* Snapshot;
+            public void* Keeper;
+            public bool InUse;
             public bool Referenced;
-            /// <summary>What kept it, for the log: a constant, and an address or thread id.</summary>
-            public string Reason;
+            public int Reason;
             public ulong Detail;
         }
 
-        private static ulong s_scanningThread;
+        private const int ReasonInUse = 1, ReasonStack = 2, ReasonObject = 3, ReasonDelegate = 4;
+
         private static bool s_trace = Boot.CommandLine.HasFlag("unload-trace");
 
-        /// <summary>Every collectible context not yet collected, whose statics are roots; replaced whole when it changes.</summary>
+        /// <summary>Every collectible context not yet reclaimed; replaced whole when it changes.</summary>
         private static volatile LoadContext[] s_contexts = System.Array.Empty<LoadContext>();
-        private static readonly Candidate[] s_candidates = new Candidate[16];
+        private static Candidate* s_candidates;
+        /// <summary>The candidates' contexts, read only before marking and after the collection, when no object moves.</summary>
+        private static readonly LoadContext[] s_candidateContexts = new LoadContext[MaxCandidates];
         private static int s_candidateCount;
         private static bool s_collectedAny;
         private static nint s_delegateType;
+        private static ulong s_scanningThread;
         private static readonly KernelEvent s_reclaim = new KernelEvent(autoReset: true);
         private static bool s_reclaimerStarted;
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
+        /// <summary>What kept candidates in the last full collection, for the reclaimer to log (<c>unload-trace</c>).</summary>
+        private static readonly LoadContext[] s_keptContexts = new LoadContext[MaxCandidates];
+        private static Candidate* s_kept;
+        private static int s_keptCount;
 
-        static ContextCollector()
+        /// <summary>Runs the class constructor at boot: the GC calls in with the world stopped, where it could not allocate.</summary>
+        public static void Initialize()
         {
-            for (int i = 0; i < s_candidates.Length; i++)
-                s_candidates[i] = new Candidate();
+            s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
+            s_kept = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
         }
 
-        /// <summary>A new collectible context: its statics are roots from now on.</summary>
+        /// <summary>A new collectible context: its keeper, rooted until the context unloads.</summary>
         public static void Add(LoadContext context)
         {
+            context.Keeper = GcHeap.AllocatePinned((MethodTable*)typeof(object).TypeHandle.Value);
+            context.KeeperHandle = RuntimeServices.AllocateHandle(context.Keeper);
             lock (s_lock)
             {
                 var grown = new LoadContext[s_contexts.Length + 1];
@@ -63,11 +87,18 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        /// <summary>A context was asked to unload: the next collections try it.</summary>
-        public static void Unloading()
+        /// <summary>
+        /// <paramref name="context"/> was asked to unload: its types become collectible and only a weak handle roots its
+        /// keeper; the next full collections try it.
+        /// </summary>
+        public static void Unloading(LoadContext context)
         {
             if (s_delegateType == 0)
                 s_delegateType = (nint)RuntimeTypes.Get(CoreLib.Type("System", "Delegate"));
+            context.PrepareForCollection();
+            void** strong = context.KeeperHandle;
+            context.KeeperHandle = RuntimeServices.AllocateHandle(context.Keeper, WeakTrackResurrection);
+            RuntimeServices.FreeHandle(strong);
             lock (s_lock)
             {
                 if (!s_reclaimerStarted)
@@ -76,44 +107,6 @@ namespace OsNet.Kernel.Execution
                     Scheduler.Create(&Reclaimer, null, joinable: false);
                 }
             }
-        }
-
-        // ---- before the world stops ----
-
-        /// <summary>Picks the contexts this collection tries, with their code ranges sorted.</summary>
-        public static void Prepare()
-        {
-            s_candidateCount = 0;
-            s_collectedAny = false;
-            foreach (LoadContext context in s_contexts)
-            {
-                if (context.State != LoadContextState.Unloading || context.Unreclaimable || s_candidateCount == s_candidates.Length)
-                    continue;
-                Candidate candidate = s_candidates[s_candidateCount++];
-                candidate.Context = context;
-                candidate.Referenced = false;
-                candidate.Reason = null;
-                int blocks = context.CodeBlockCount;
-                candidate.Code = (nint*)NativeHeap.Allocate((ulong)(2 * (blocks + 1)) * (ulong)sizeof(nint));
-                candidate.CodeCount = context.CopyCodeRanges(candidate.Code, blocks);
-            }
-        }
-
-        /// <summary>After the collection: frees what <see cref="Prepare"/> made, and wakes the reclaimer if a context went.</summary>
-        public static void Finish()
-        {
-            for (int i = 0; i < s_candidateCount; i++)
-            {
-                if (s_trace && s_candidates[i].Referenced)
-                    Diagnostics.Log.WriteLine("os.net: " + s_candidates[i].Context.Name + " (" + s_candidates[i].Context.Id.ToString() + ") kept: "
-                        + s_candidates[i].Reason + " 0x" + s_candidates[i].Detail.ToString("x") + Describe(s_candidates[i]));
-                NativeHeap.Free(s_candidates[i].Code);
-                s_candidates[i].Code = null;
-                s_candidates[i].Context = null;
-            }
-            s_candidateCount = 0;
-            if (s_collectedAny)
-                s_reclaim.Set();
         }
 
         public static bool HasCandidates => s_candidateCount != 0;
@@ -135,175 +128,162 @@ namespace OsNet.Kernel.Execution
         /// <summary>Collectible contexts not yet reclaimed: live, unloading, or collected and waiting for the reclaimer.</summary>
         public static int Remaining => s_contexts.Length;
 
-        // ---- with the world stopped ----
+        // ---- with the world stopped (GcEnvironment) ----
 
-        /// <summary>Whether the context with <paramref name="id"/>'s statics are left out of the roots for now.</summary>
-        private static bool IsExcluded(int id)
+        /// <summary>Before marking: the unloading contexts this collection tries (full collections only).</summary>
+        public static void BeginCollection(int condemned, int maxGeneration)
         {
-            for (int i = 0; i < s_candidateCount; i++)
-            {
-                if (s_candidates[i].Context.Id == id)
-                    return !s_candidates[i].Referenced;
-            }
-            return false;
-        }
-
-        /// <summary>Whether the statics of the context with <paramref name="id"/> are roots in this collection.</summary>
-        public static bool IsRooted(int id) => !IsExcluded(id);
-
-        /// <summary>Whether <paramref name="id"/> is a candidate found referenced: its statics become roots now.</summary>
-        public static bool IsReferencedCandidate(int id)
-        {
-            for (int i = 0; i < s_candidateCount; i++)
-            {
-                if (s_candidates[i].Context.Id == id)
-                    return s_candidates[i].Referenced;
-            }
-            return false;
-        }
-
-        /// <summary>The statics of every collectible context but the candidates.</summary>
-        public static void MarkRoots(delegate*<void**, void> mark)
-        {
+            s_candidateCount = 0;
+            s_collectedAny = false;
+            if (condemned != maxGeneration)
+                return;
             foreach (LoadContext context in s_contexts)
             {
-                if (context.State == LoadContextState.Collected || IsExcluded(context.Id))
+                if (context.State != LoadContextState.Unloading || context.Unreclaimable || s_candidateCount == MaxCandidates)
                     continue;
-                for (int i = 0; i < context.StaticRootCount; i++)
-                    mark(context.StaticRoot(i));
+                s_candidateContexts[s_candidateCount] = context;
+                Candidate* candidate = &s_candidates[s_candidateCount++];
+                *candidate = default;
+                candidate->Snapshot = context.CollectorSnapshot;
+                candidate->Keeper = context.Keeper;
+                candidate->InUse = context.InUse;
+                if (candidate->InUse)
+                    Keep(candidate, ReasonInUse, 0);
+            }
+        }
+
+        /// <summary>Roots of the keepers of contexts the engine is working for.</summary>
+        public static void ScanRoots(delegate*<void**, void> report)
+        {
+            for (int i = 0; i < s_candidateCount; i++)
+            {
+                void* keeper = s_candidates[i].Keeper;      // pinned: the GC never moves it, so a copy may be reported
+                if (s_candidates[i].InUse)
+                    report(&keeper);
+            }
+        }
+
+        /// <summary>The thread whose stack is being scanned, for the trace.</summary>
+        public static void Scanning(ulong threadId) => s_scanningThread = threadId;
+
+        /// <summary>A stack word outside the heap: if it points into an unloading context's code, that context stays.</summary>
+        public static void NoteCodeWord(ulong word, delegate*<void**, void> report)
+        {
+            if (!Runtime.Jit.CodeHeap.Contains((void*)word))
+                return;
+            for (int i = 0; i < s_candidateCount; i++)
+            {
+                Candidate* candidate = &s_candidates[i];
+                if (InCode(candidate->Snapshot, (nint)word))
+                {
+                    if (!candidate->Referenced)
+                        Keep(candidate, ReasonStack, s_scanningThread);
+                    void* keeper = candidate->Keeper;
+                    report(&keeper);
+                }
             }
         }
 
         /// <summary>
-        /// After marking from the roots: which candidates something outside them still references. Returns whether any is,
-        /// so the caller marks from their statics (<see cref="MarkReferencedRoots"/>).
+        /// The GC's GetLoaderAllocatorObjectForGC, for a live object whose MethodTable is collectible: the keeper of the
+        /// unloading context that owns its type, or whose code a delegate leads into (NativeAOT's Delegate:
+        /// <c>_extraFunctionPointerOrData</c> at 24, <c>_functionPointer</c> at 32). Null otherwise. Called while marking
+        /// and while the GC moves objects.
         /// </summary>
-        public static bool FindReferences(ulong currentStackPointer)
+        public static void* KeeperOf(void* obj)
         {
+            if (s_candidateCount == 0)
+                return null;
+            nint type = *(nint*)obj & ~(nint)7;     // the GC marks an object in its MethodTable pointer's low bits
             for (int i = 0; i < s_candidateCount; i++)
             {
-                if (s_candidates[i].Context.InUse)
-                    Keep(s_candidates[i], "in use by the engine", 0);
+                Candidate* candidate = &s_candidates[i];
+                if (InTypes(candidate->Snapshot, type))
+                {
+                    if (!candidate->Referenced)
+                        Keep(candidate, ReasonObject, (ulong)obj);
+                    return candidate->Keeper;
+                }
             }
-            s_scanningThread = Scheduler.Current->Id;
-            ScanStack(currentStackPointer, Scheduler.Current->StackTop);
-            Scheduler.ForEachThread(&ScanThreadStack);
-            WalkHeap(delegates: true);
+            if (!IsDelegate((MethodTable*)type))
+                return null;
+            nint target = *(nint*)((byte*)obj + 24), thunk = *(nint*)((byte*)obj + 32);
             for (int i = 0; i < s_candidateCount; i++)
             {
-                if (s_candidates[i].Referenced)
-                    return true;
+                Candidate* candidate = &s_candidates[i];
+                if (InCode(candidate->Snapshot, target) || InCode(candidate->Snapshot, thunk))
+                {
+                    if (!candidate->Referenced)
+                        Keep(candidate, ReasonDelegate, (ulong)obj);
+                    return candidate->Keeper;
+                }
             }
-            return false;
+            return null;
         }
 
-        /// <summary>Marks the statics of candidates found referenced: they stay for this collection.</summary>
-        public static void MarkReferencedRoots(delegate*<void**, void> mark)
+        /// <summary>After a full collection: a candidate whose keeper died is collected; its thread statics go with it.</summary>
+        public static void Decide(int condemned)
         {
+            s_keptCount = 0;
             for (int i = 0; i < s_candidateCount; i++)
             {
-                Candidate candidate = s_candidates[i];
-                if (!candidate.Referenced)
+                LoadContext context = s_candidateContexts[i];
+                s_candidateContexts[i] = null;
+                if (*context.KeeperHandle != null)
+                {
+                    if (s_trace)
+                    {
+                        s_keptContexts[s_keptCount] = context;
+                        s_kept[s_keptCount++] = s_candidates[i];
+                    }
                     continue;
-                for (int r = 0; r < candidate.Context.StaticRootCount; r++)
-                    mark(candidate.Context.StaticRoot(r));
-            }
-        }
-
-        /// <summary>
-        /// After finalization queued what died: a candidate with an object waiting for its finalizer stays until it ran.
-        /// Returns whether any did, so the caller marks their statics and traces again.
-        /// </summary>
-        public static bool KeepResurrected()
-        {
-            bool any = false;
-            for (int i = 0; i < s_candidateCount; i++)
-                any |= !s_candidates[i].Referenced;
-            if (!any)
-                return false;
-            WalkHeap(delegates: false);
-            for (int i = 0; i < s_candidateCount; i++)
-            {
-                if (s_candidates[i].Referenced)
-                    return true;
-            }
-            return false;
-        }
-
-        /// <summary>After the sweep: the candidates nothing referenced are collected; their thread statics go with them.</summary>
-        public static void Decide()
-        {
-            for (int i = 0; i < s_candidateCount; i++)
-            {
-                Candidate candidate = s_candidates[i];
-                if (candidate.Referenced)
-                    continue;
-                candidate.Context.MarkCollected();
-                Statics.ClearThreadStatics(candidate.Context.Id);
+                }
+                context.MarkCollected();
+                Statics.ClearThreadStatics(context.Id);
                 s_collectedAny = true;
             }
+            s_candidateCount = 0;
         }
 
-        private static void ScanThreadStack(ThreadControlBlock* thread)
+        /// <summary>The world runs again: wakes the reclaimer if a context went, or the trace has something to say.</summary>
+        public static void AfterCollection()
         {
-            if (thread == Scheduler.Current || thread->State == ThreadState.Exited || thread->StackTop == 0)
-                return;
-            s_scanningThread = thread->Id | ((ulong)thread->Role << 32);
-            ScanStack(thread->SuspendedRsp != 0 ? thread->SuspendedRsp : thread->SavedRsp, thread->StackTop);
+            if (s_collectedAny || s_keptCount != 0)
+                s_reclaim.Set();
         }
 
-        private static void ScanStack(ulong low, ulong high)
+        private static void Keep(Candidate* candidate, int reason, ulong detail)
         {
-            for (ulong* word = (ulong*)low; word < (ulong*)high; word++)
+            candidate->Referenced = true;
+            candidate->Reason = reason;
+            candidate->Detail = detail;
+        }
+
+        private static string Describe(int reason) => reason switch
+        {
+            ReasonInUse => "in use by the engine",
+            ReasonStack => "its code on the stack of thread",
+            ReasonObject => "a live object of its type at",
+            ReasonDelegate => "a delegate to its code at",
+            _ => "unknown (an object of its type pinned by a stack word?)",
+        };
+
+        private static bool InCode(nint* snapshot, nint address) => snapshot != null && InRanges(snapshot + 2, (int)snapshot[0], address);
+
+        private static bool InTypes(nint* snapshot, nint address)
+        {
+            if (snapshot == null)
+                return false;
+            nint* types = snapshot + 2 + 2 * snapshot[0];
+            for (int i = 0; i < (int)snapshot[1]; i++)
             {
-                if (Runtime.Jit.CodeHeap.Contains((void*)*word))
-                {
-                    MarkCode((nint)(*word));
-                    continue;
-                }
-                void* obj = GcHeap.FindObject(*word);
-                if (obj == null)
-                    continue;
-                for (int i = 0; i < s_candidateCount; i++)
-                {
-                    Candidate candidate = s_candidates[i];
-                    if (!candidate.Referenced && candidate.Context.OwnsTypeMemory(*(nint*)obj))
-                        Keep(candidate, "its object on the stack of thread", s_scanningThread);
-                }
+                if (address >= types[2 * i] && address < types[2 * i + 1])
+                    return true;
             }
+            return false;
         }
 
-        private static void MarkCode(nint address)
-        {
-            for (int i = 0; i < s_candidateCount; i++)
-            {
-                Candidate candidate = s_candidates[i];
-                if (!candidate.Referenced && InRanges(candidate.Code, candidate.CodeCount, address))
-                    Keep(candidate, s_scanningThread != 0 ? "its code on the stack of thread" : "a delegate to its code at", s_scanningThread != 0 ? s_scanningThread : (ulong)address);
-            }
-        }
-
-        private static string Describe(Candidate candidate)
-        {
-            if (candidate.Reason == null || !candidate.Reason.EndsWith(" at", System.StringComparison.Ordinal) || candidate.Reason.Contains("delegate"))
-                return "";
-            try
-            {
-                return " " + RuntimeTypes.TypeOf(*(MethodTable**)candidate.Detail).ToString();
-            }
-            catch (System.Exception)
-            {
-                return "";
-            }
-        }
-
-        private static void Keep(Candidate candidate, string reason, ulong detail)
-        {
-            candidate.Referenced = true;
-            candidate.Reason = reason;
-            candidate.Detail = detail;
-        }
-
+        /// <summary>Whether <paramref name="address"/> lies in <paramref name="count"/> sorted (start, end) pairs.</summary>
         private static bool InRanges(nint* ranges, int count, nint address)
         {
             int low = 0, high = count - 1;
@@ -318,37 +298,6 @@ namespace OsNet.Kernel.Execution
                     return true;
             }
             return false;
-        }
-
-        /// <summary>
-        /// Marked objects whose MethodTable is a candidate's, and (with <paramref name="delegates"/>) delegates whose
-        /// function pointers lead into a candidate's code (NativeAOT's Delegate: <c>_extraFunctionPointerOrData</c> at 24,
-        /// <c>_functionPointer</c> at 32).
-        /// </summary>
-        private static void WalkHeap(bool delegates)
-        {
-            s_scanningThread = 0;
-            for (ulong block = GcHeap.Start; block < GcHeap.End;)
-            {
-                void* obj = (void*)(block + GcHeap.ObjectHeaderSize);
-                ulong size = GcHeap.BlockSize(obj);
-                if (!GcHeap.IsFree(obj) && (*GcHeap.Header(obj) & GarbageCollector.MarkBit) != 0)
-                {
-                    nint type = *(nint*)obj;
-                    for (int i = 0; i < s_candidateCount; i++)
-                    {
-                        Candidate candidate = s_candidates[i];
-                        if (!candidate.Referenced && candidate.Context.OwnsTypeMemory(type))
-                            Keep(candidate, delegates ? "a live object of its type at" : "an object waiting for its finalizer at", (ulong)obj);
-                    }
-                    if (delegates && IsDelegate((MethodTable*)type))
-                    {
-                        MarkCode(*(nint*)((byte*)obj + 24));
-                        MarkCode(*(nint*)((byte*)obj + 32));
-                    }
-                }
-                block += size;
-            }
         }
 
         private static bool IsDelegate(MethodTable* type)
@@ -372,6 +321,16 @@ namespace OsNet.Kernel.Execution
             while (true)
             {
                 s_reclaim.Wait();
+                Statics.FreeDeadHandles();
+                for (int i = 0; i < s_keptCount; i++)
+                {
+                    LoadContext context = s_keptContexts[i];
+                    if (context != null)
+                        Diagnostics.Log.WriteLine("os.net: " + context.Name + " (" + context.Id.ToString() + ") kept: "
+                            + Describe(s_kept[i].Reason) + " 0x" + s_kept[i].Detail.ToString("x"));
+                    s_keptContexts[i] = null;
+                }
+                s_keptCount = 0;
                 foreach (LoadContext context in s_contexts)
                 {
                     if (context.State != LoadContextState.Collected)

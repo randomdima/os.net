@@ -50,15 +50,16 @@ namespace OsNet.Kernel
             KernelAddressSpace.Initialize(s_boot);
             KernelAddressSpace.RefillFrameReserve(PerCpu.This);
             TlbShootdown.Initialize();
-            GcHeap.Initialize();
+            GcHeap.Initialize();                    // every free frame but the reserve: before anything else takes frames
             NativeHeap.Initialize();
             Console.FramebufferConsole.Initialize(s_boot);
             ThreadLocalStorage.Initialize();
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
-            RuntimeServices.Initialize();
-            GarbageCollector.Initialize();
+            Tsc.Initialize(s_boot);                 // the GC times its collections
+            GcEnvironment.Initialize(s_boot);       // before the first managed allocation
             Runtime.Unwinding.FrameIterator.Initialize();
             Modules.Initialize();
+            Execution.ContextCollector.Initialize();
 
             s_bootStackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom, commitAll: true);
             Cpu.CallOnStack(s_bootStackTop, &MainOnKernelStack);
@@ -93,7 +94,6 @@ namespace OsNet.Kernel
         /// <summary>Time, interrupt routing and the application processors: the nucleus proper.</summary>
         private static void InitializeCpus()
         {
-            Tsc.Initialize(s_boot);
             RealTimeClock.Initialize();
             LocalApic.Initialize();
             Timer.Start();
@@ -168,7 +168,9 @@ namespace OsNet.Kernel
                 Log.WriteLine(" B");
             }
 
-            Log.Write("  memory: ");
+            Log.Write("  memory: GC heap ");
+            Log.WriteDecimal(GcHeap.Bytes / (1024 * 1024));
+            Log.Write(" MiB; reserve ");
             Log.WriteDecimal(PhysicalMemory.FreeBytes / (1024 * 1024));
             Log.Write(" MiB free of ");
             Log.WriteDecimal(PhysicalMemory.ManagedBytes / (1024 * 1024));

@@ -46,6 +46,12 @@ $(RUNTIME_SRC)/.complete: tools/fetch-runtime-sources.sh
 $(JIT_LIB): $(RUNTIME_SRC)/.complete tools/build-native-jit.sh $(wildcard native/jit/*)
 	tools/build-native-jit.sh $(RUNTIME_SRC) $(BUILD)/native
 
+# Upstream's standalone GC and its glue, from the same sources (native/gc, OS-Plan.md §3.9).
+GC_LIB      := $(BUILD)/native/libosnet-gc.a
+
+$(GC_LIB): $(RUNTIME_SRC)/.complete tools/build-native-gc.sh $(wildcard native/gc/*)
+	tools/build-native-gc.sh $(RUNTIME_SRC) $(BUILD)/native
+
 # musl's libm (MIT): the C math functions for RyuJIT's constant folding and app CoreLib's Math imports.
 MUSL_SRC := $(BUILD)/deps/musl
 LIBM_LIB := $(BUILD)/native/libosnet-m.a
@@ -63,9 +69,9 @@ $(EXPORTS_OBJ): $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB) tools/gen-export-table.sh
 	tools/gen-export-table.sh $(OUT)/exports.S $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB)
 	clang --target=x86_64-elf -c $(OUT)/exports.S -o $@
 
-$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(LIBM_LIB) boot/linker.ld
+$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(GC_LIB) $(LIBM_LIB) boot/linker.ld
 	ld.lld -T boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 \
-	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(LIBM_LIB)
+	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(GC_LIB) $(LIBM_LIB)
 
 # IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK.
 SMOKE_DLL   := $(BUILD)/bin/Smoke/$(CONFIG)/net11.0/smoke.dll

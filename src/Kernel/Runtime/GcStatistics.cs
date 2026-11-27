@@ -1,3 +1,4 @@
+using System;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Threading;
@@ -51,6 +52,9 @@ namespace OsNet.Kernel.Runtime
                 s_peakHeapBytes = heapBytes;
         }
 
+        /// <summary>The heap's size after the last collection.</summary>
+        public static ulong LastHeapBytes => s_lastHeapBytes;
+
         public static void Reset()
         {
             InterruptGuard guard = InterruptGuard.Enter();
@@ -63,52 +67,61 @@ namespace OsNet.Kernel.Runtime
         /// <summary>One line: collections by generation, pause total/max/median/p95, heap and fragmentation.</summary>
         public static int Format(char* buffer, int capacity)
         {
-            var text = new TextBuffer(buffer, capacity);
+            var copy = (uint*)NativeHeap.Allocate(PauseHistory * sizeof(uint));
             InterruptGuard guard = InterruptGuard.Enter();
-            ulong count = s_count;
+            ulong count = s_count, gen0 = s_gen0Count, gen1 = s_gen1Count, gen2 = s_gen2Count;
+            ulong total = s_totalPauseNanoseconds, max = s_maxPauseNanoseconds;
+            ulong heap = s_lastHeapBytes, peakHeap = s_peakHeapBytes, live = s_lastLiveBytes;
+            ulong fragmentation = s_lastFragmentation, peakFragmentation = s_peakFragmentation;
             int history = count < PauseHistory ? (int)count : PauseHistory;
-            ulong median = 0, p95 = 0;
-            if (history > 0)
+            for (int i = 0; i < history; i++)
+                copy[i] = s_pausesMicroseconds[i];
+            guard.Exit();
+
+            // Shell sort: the kernel lock is not held, but the GC's own entry points must not need it either.
+            for (int gap = history / 2; gap > 0; gap /= 2)
             {
-                var copy = (uint*)NativeHeap.Allocate((ulong)history * sizeof(uint));
-                if (copy != null)
+                for (int i = gap; i < history; i++)
                 {
-                    for (int i = 0; i < history; i++)
-                        copy[i] = s_pausesMicroseconds[i];
-                    System.MemoryExtensions.Sort(new System.Span<uint>(copy, history));
-                    median = copy[history / 2];
-                    p95 = copy[(history * 95) / 100 < history ? (history * 95) / 100 : history - 1];
-                    NativeHeap.Free(copy);
+                    uint value = copy[i];
+                    int j = i;
+                    for (; j >= gap && copy[j - gap] > value; j -= gap)
+                        copy[j] = copy[j - gap];
+                    copy[j] = value;
                 }
             }
+            ulong median = history == 0 ? 0 : copy[history / 2];
+            ulong p95 = history == 0 ? 0 : copy[Math.Min(history * 95 / 100, history - 1)];
+            NativeHeap.Free(copy);
+
+            var text = new TextBuffer(buffer, capacity);
             text.Append("gc: ");
             text.AppendDecimal(count);
             text.Append(" collections (gen0 ");
-            text.AppendDecimal(s_gen0Count);
+            text.AppendDecimal(gen0);
             text.Append(", gen1 ");
-            text.AppendDecimal(s_gen1Count);
+            text.AppendDecimal(gen1);
             text.Append(", gen2 ");
-            text.AppendDecimal(s_gen2Count);
+            text.AppendDecimal(gen2);
             text.Append("); pauses total ");
-            text.AppendMilliseconds(s_totalPauseNanoseconds / 1000);
+            text.AppendMilliseconds(total / 1000);
             text.Append(" ms, max ");
-            text.AppendMilliseconds(s_maxPauseNanoseconds / 1000);
+            text.AppendMilliseconds(max / 1000);
             text.Append(" ms, median ");
             text.AppendMilliseconds(median);
             text.Append(" ms, p95 ");
             text.AppendMilliseconds(p95);
             text.Append(" ms; heap ");
-            text.AppendDecimal(s_lastHeapBytes / 1024);
+            text.AppendDecimal(heap / 1024);
             text.Append(" KiB (peak ");
-            text.AppendDecimal(s_peakHeapBytes / 1024);
+            text.AppendDecimal(peakHeap / 1024);
             text.Append("), live ");
-            text.AppendDecimal(s_lastLiveBytes / 1024);
+            text.AppendDecimal(live / 1024);
             text.Append(" KiB, fragmentation ");
-            text.AppendTenths(s_lastFragmentation);
+            text.AppendTenths(fragmentation);
             text.Append("% (peak ");
-            text.AppendTenths(s_peakFragmentation);
+            text.AppendTenths(peakFragmentation);
             text.Append("%)");
-            guard.Exit();
             return text.Length;
         }
 

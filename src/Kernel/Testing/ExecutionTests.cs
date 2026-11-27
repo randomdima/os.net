@@ -175,7 +175,7 @@ namespace OsNet.Kernel.Testing
         {
             var linked = (delegate*<int, int>)ExecutionEngine.Compile("objects", "OsNet.Apps.Objects", "Program", "Linked");
             Assert.Equal(5050, (ulong)linked(100), "linked list of 100 nodes");
-            Runtime.GarbageCollector.Collect();
+            Runtime.GcEnvironment.Collect();
             Assert.Equal(500500, (ulong)linked(1000), "after a collection, a list of 1000 nodes");
         }
 

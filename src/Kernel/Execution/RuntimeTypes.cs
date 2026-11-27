@@ -179,6 +179,10 @@ namespace OsNet.Kernel.Execution
             }
 
             uint flags = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
+            // The GC asks ContextCollector about the objects of collectible types: delegates always (their code may be
+            // an unloading app's), an unloading context's types (built while the engine works for it).
+            if (type.IsDelegate || owner.State == LoadContextState.Unloading)
+                flags |= ContextCollector.CollectibleFlag;
             if (hasDispatchMap)
                 flags |= (uint)EETypeFlags.HasDispatchMap;
             if (hasSealedSlots)

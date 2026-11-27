@@ -116,13 +116,14 @@ namespace OsNet.Kernel.Arch.X64
         public static bool StopRequested => Volatile.Read(ref s_stopRequested) != 0;
 
         /// <summary>
-        /// With the kernel lock held: stops every other online CPU and waits until each is parked (its registers
-        /// spilled and its stack pointer recorded in its running thread). They stay parked until <see cref="ResumeOthers"/>.
+        /// For the GC's suspension, with interrupts off (one caller at a time: the GC's own lock): stops every other online
+        /// CPU and waits until each is parked (its registers spilled and its stack pointer recorded in its running thread).
+        /// They stay parked until <see cref="ResumeOthers"/>.
         /// </summary>
         /// <remarks>
-        /// A CPU parks where it spins for the kernel lock, or in the IPI's handler. A CPU with interrupts off holds a
-        /// spinlock or spins for one; the holders run on, since no CPU parks holding one, and it takes the IPI once its
-        /// section ends.
+        /// A CPU parks in the IPI's handler. A CPU with interrupts off holds a lock, spins for one, or is in the GC's
+        /// cooperative mode; it takes the IPI once that ends. No CPU parks holding a lock, so the holders run on. While
+        /// waiting, this CPU answers TLB shootdowns, which a CPU holding the kernel lock may be waiting for.
         /// </remarks>
         public static void StopOthers()
         {
@@ -132,7 +133,10 @@ namespace OsNet.Kernel.Arch.X64
             Volatile.Write(ref s_stopRequested, 1);
             LocalApic.SendToOthers(StopVector);
             while (Volatile.Read(ref s_parked) < OnlineCount - 1)
+            {
+                TlbShootdown.Serve();
                 Cpu.Pause();
+            }
         }
 
         public static void ResumeOthers()
@@ -143,7 +147,7 @@ namespace OsNet.Kernel.Arch.X64
             Interlocked.Increment(ref s_stopGeneration);
         }
 
-        /// <summary>From the kernel lock's spin loop, when <see cref="StopRequested"/>.</summary>
+        /// <summary>From the stop IPI's handler.</summary>
         public static void Park() => SpillRegistersAndCall(&Parked);
 
         private static void Parked(ulong stackPointer)
@@ -154,7 +158,10 @@ namespace OsNet.Kernel.Arch.X64
                 thread->SuspendedRsp = stackPointer;
             Interlocked.Increment(ref s_parked);
             while (StopRequested && Volatile.Read(ref s_stopGeneration) == generation)
+            {
+                TlbShootdown.Serve();
                 Cpu.Pause();
+            }
             if (thread != null)
                 thread->SuspendedRsp = 0;
         }

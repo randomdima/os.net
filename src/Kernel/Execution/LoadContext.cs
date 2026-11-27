@@ -359,8 +359,8 @@ namespace OsNet.Kernel.Execution
         {
             if (!IsCollectible || _state != LoadContextState.Live)
                 return;
-            ContextCollector.Unloading();
             _state = LoadContextState.Unloading;
+            ContextCollector.Unloading(this);
         }
 
         /// <summary>The innermost JIT-compiled frame of a collectible context on the calling thread's stack (a conservative scan), or null.</summary>

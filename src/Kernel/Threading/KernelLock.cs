@@ -10,7 +10,8 @@ namespace OsNet.Kernel.Threading
     /// <remarks>
     /// The scheduler, wait queues and interrupt dispatch do not use it (<see cref="SpinLock"/>), so no thread switches
     /// while holding it and interrupt handlers do not wait for it, except device handlers that touch state it guards.
-    /// A CPU spinning for it parks for a collection; it is therefore never taken under a spinlock.
+    /// It is never taken under a spinlock, and the GC is never entered under it (Runtime.GcEnvironment): its holder must
+    /// reach the end of its section for a collection to stop the CPU.
     /// </remarks>
     internal static unsafe class KernelLock
     {
@@ -33,8 +34,6 @@ namespace OsNet.Kernel.Threading
             {
                 while (Volatile.Read(ref s_owner) != Free)
                 {
-                    if (Smp.StopRequested)
-                        Smp.Park();             // the owner is collecting: stay out until it is done
                     Memory.TlbShootdown.Serve();    // the owner may be waiting for this CPU's TLB
                     Cpu.Pause();
                 }

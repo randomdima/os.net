@@ -278,6 +278,7 @@ namespace OsNet.Kernel.Threading
         {
             SaveFlagsAndDisable();
             ThreadControlBlock* self = Current;
+            Runtime.GcEnvironment.RetireAllocContext(self);
             self->JoinLock.AcquireWithInterruptsOff();
             self->State = ThreadState.Exited;
             WakeAll(&self->Joiners);

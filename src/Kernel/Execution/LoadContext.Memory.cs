@@ -18,8 +18,18 @@ namespace OsNet.Kernel.Execution
         /// <summary>(start, size) pairs: compiled code, precodes, stubs, sealed vtables.</summary>
         private NativeList _codeBlocks;
         private NativeList _nativeBlocks;
-        /// <summary>Slots holding the GC statics objects of the context's types: GC roots while the context lives.</summary>
+        /// <summary>Dependent handles from the keeper to the GC statics objects of the context's types.</summary>
         private NativeList _staticRoots;
+        /// <summary>
+        /// Published for the collector (<see cref="CollectorSnapshot"/>): the counts of code ranges and type chunks, then
+        /// the code's sorted (start, end) pairs and the chunks' (start, end) pairs.
+        /// </summary>
+        private nint* _codeSnapshot;
+
+        /// <summary>The object the context's statics hang off; pinned (ContextCollector).</summary>
+        public void* Keeper;
+        /// <summary>A strong handle to <see cref="Keeper"/> while the context lives; a long weak one once it unloads.</summary>
+        public void** KeeperHandle;
         private HashSet<TypeDesc> _types = new HashSet<TypeDesc>();
         private HashSet<MethodDesc> _methods = new HashSet<MethodDesc>();
         private List<int> _handles = new List<int>();
@@ -96,11 +106,12 @@ namespace OsNet.Kernel.Execution
             return block;
         }
 
-        /// <summary>A slot holding a GC statics object of the context: a root until the context is collected.</summary>
-        public void AddStaticRoot(void** slot)
+        /// <summary>A GC statics object of the context: alive as long as the context's keeper is.</summary>
+        public void AddStaticRoot(void* holder)
         {
+            void** handle = Runtime.RuntimeServices.AllocateDependentHandle(Keeper, holder);
             lock (_allocLock)
-                _staticRoots.Add((nint)slot);
+                _staticRoots.Add((nint)handle);
         }
 
         public void Record(TypeDesc type)
@@ -151,7 +162,51 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        public void EndUse() => System.Threading.Interlocked.Decrement(ref _users);
+        /// <remarks>While unloading, what the operation made is published to the collector before it may try the context again.</remarks>
+        public void EndUse()
+        {
+            if (_state == LoadContextState.Unloading)
+                PrepareForCollection();
+            System.Threading.Interlocked.Decrement(ref _users);
+        }
+
+        /// <summary>
+        /// For an unloading context, outside any collection: flags its MethodTables collectible (the GC then asks for the
+        /// keeper of each of its objects) and publishes its code and type ranges.
+        /// </summary>
+        public void PrepareForCollection()
+        {
+            TypeDesc[] types;
+            lock (_allocLock)
+            {
+                types = new TypeDesc[_types.Count];
+                _types.CopyTo(types);
+                int blocks = _codeBlocks.Count / 2;
+                int chunks = _typeChunks.Count / 2;
+                var snapshot = (nint*)NativeHeap.Allocate((ulong)(2 + 2 * blocks + 2 * chunks) * (ulong)sizeof(nint));
+                snapshot[0] = CopyCodeRanges(snapshot + 2, blocks);
+                snapshot[1] = chunks;
+                nint* chunkRanges = snapshot + 2 + 2 * snapshot[0];
+                for (int i = 0; i < chunks; i++)
+                {
+                    chunkRanges[2 * i] = _typeChunks[2 * i];
+                    chunkRanges[2 * i + 1] = _typeChunks[2 * i] + _typeChunks[2 * i + 1];
+                }
+                nint* previous = _codeSnapshot;
+                _codeSnapshot = snapshot;
+                if (previous != null)
+                    NativeHeap.Free(previous);
+            }
+            foreach (TypeDesc type in types)
+            {
+                nint mt = RuntimeTypes.TryGetExisting(type);
+                if (mt != 0)
+                    System.Threading.Interlocked.Or(ref *(uint*)mt, ContextCollector.CollectibleFlag);
+            }
+        }
+
+        /// <summary>The ranges published by <see cref="PrepareForCollection"/>; read with the world stopped.</summary>
+        public nint* CollectorSnapshot => _codeSnapshot;
 
         // ---- for the collector, with the world stopped: no allocation, no locks ----
 
@@ -170,9 +225,6 @@ namespace OsNet.Kernel.Execution
             return false;
         }
 
-        public int StaticRootCount => _staticRoots.Count;
-
-        public void** StaticRoot(int index) => (void**)_staticRoots[index];
 
         /// <summary>The code blocks, sorted by address into <paramref name="ranges"/> ((start, end) pairs); their count.</summary>
         public int CopyCodeRanges(nint* ranges, int capacity)
@@ -271,6 +323,13 @@ namespace OsNet.Kernel.Execution
                 _provided.Clear();
                 _modules.Clear();
             }
+            for (int i = 0; i < _staticRoots.Count; i++)
+                Runtime.RuntimeServices.FreeHandle((void**)_staticRoots[i]);
+            Runtime.RuntimeServices.FreeHandle(KeeperHandle);
+            KeeperHandle = null;
+            if (_codeSnapshot != null)
+                NativeHeap.Free(_codeSnapshot);
+            _codeSnapshot = null;
             _codeBlocks.Release();
             _nativeBlocks.Release();
             _typeChunks.Release();

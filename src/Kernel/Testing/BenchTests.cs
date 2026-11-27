@@ -69,13 +69,13 @@ namespace OsNet.Kernel.Testing
             var release = (delegate*<int>)ExecutionEngine.Compile("schedbench", "OsNet.Apps.SchedBench", "Program", "ReleaseParked");
             start(4);                                       // compiles the thread start path before measuring
             release();
-            Runtime.GarbageCollector.Collect();
+            Runtime.GcEnvironment.Collect();
             KernelAddressSpace.TrimStackPool();
             before = PhysicalMemory.FreeBytes;
-            ulong heapBefore = Runtime.GcHeap.CommittedBytes;
+            ulong heapBefore = Runtime.GcEnvironment.BytesInUse;
             Assert.Equal(ParkedThreads, (ulong)start(ParkedThreads), "app threads parked");
             ulong appBytes = before - PhysicalMemory.FreeBytes;
-            ulong heapBytes = Runtime.GcHeap.CommittedBytes - heapBefore;
+            ulong heapBytes = Runtime.GcEnvironment.BytesInUse - heapBefore;
             Assert.Equal(ParkedThreads, (ulong)release(), "app threads released");
             Report("app thread blocked in ManualResetEventSlim.Wait", appBytes, heapBytes);
         }

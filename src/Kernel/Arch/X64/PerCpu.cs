@@ -52,13 +52,11 @@ namespace OsNet.Kernel.Arch.X64
         public fixed ulong FrameReserve[Memory.KernelAddressSpace.FrameReserveSize];
         public int FrameReserveCount;
 
-        // This CPU's allocation context (Runtime.GcHeap): small objects are bumped out of a claimed chunk.
-        public ulong AllocPointer;
-        /// <summary>Where bumping stops: the chunk's end less room for the free block its rest becomes.</summary>
-        public ulong AllocLimit;
-        public ulong AllocChunkEnd;
-        /// <summary>Objects bumped here since the last collection.</summary>
-        public ulong AllocObjects;
+        /// <summary>
+        /// In the GC's cooperative mode (Runtime.GcEnvironment): interrupts are off because a GC entry point turned them off,
+        /// so the GC may turn them on while it waits.
+        /// </summary>
+        public bool GcCooperative;
 
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);

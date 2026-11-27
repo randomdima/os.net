@@ -101,26 +101,26 @@ namespace OsNet.Kernel.Console
             Log.WriteDecimal(PhysicalMemory.FreeBytes / 1024);
             Log.Write(" KiB free of ");
             Log.WriteDecimal(PhysicalMemory.ManagedBytes / 1024);
-            Log.WriteLine(" KiB");
+            Log.WriteLine(" KiB, besides the heap");
             Log.Write("  heap: ");
-            Log.WriteDecimal(GcHeap.UsedBytes / 1024);
-            Log.Write(" KiB used, ");
-            Log.WriteDecimal(GcHeap.CommittedBytes / 1024);
-            Log.Write(" KiB committed, ");
-            Log.WriteDecimal(GcHeap.ObjectCount);
-            Log.Write(" objects, ");
-            Log.WriteDecimal(GarbageCollector.Collections);
+            Log.WriteDecimal(GcEnvironment.BytesInUse / 1024);
+            Log.Write(" KiB in use of ");
+            Log.WriteDecimal(GcHeap.Bytes / 1024);
+            Log.Write(" KiB, ");
+            Log.WriteDecimal((ulong)GcEnvironment.CollectionCount(0));
             Log.WriteLine(" collections");
         }
 
         private static void Collect()
         {
             ulong start = Tsc.Now;
-            GarbageCollector.Collect();
+            ulong before = GcEnvironment.BytesInUse;
+            GcEnvironment.Collect();
+            ulong after = GcEnvironment.BytesInUse;
             Log.Write("  freed ");
-            Log.WriteDecimal(GarbageCollector.LastFreedBytes / 1024);
+            Log.WriteDecimal(before > after ? (before - after) / 1024 : 0);
             Log.Write(" KiB, live ");
-            Log.WriteDecimal(GarbageCollector.LastLiveBytes / 1024);
+            Log.WriteDecimal(after / 1024);
             Log.Write(" KiB, in ");
             Log.WriteDecimal(Tsc.TicksToNanoseconds(Tsc.Now - start) / 1000);
             Log.WriteLine(" us");

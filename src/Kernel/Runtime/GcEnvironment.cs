@@ -1,0 +1,466 @@
+using System.Runtime;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Diagnostics;
+using OsNet.Kernel.Memory;
+using OsNet.Kernel.Threading;
+
+namespace OsNet.Kernel.Runtime
+{
+    /// <summary>
+    /// The kernel's side of upstream's standalone GC (OS-Plan.md §3.9, D37): its entry points into the GC (allocation,
+    /// collection), and what the GC asks of the kernel through <c>IGCToCLR</c> and <c>GCToOSInterface</c>
+    /// (native/gc, forwarding to the <c>osnet_gcee_*</c>/<c>osnet_gcos_*</c> exports below).
+    /// </summary>
+    /// <remarks>
+    /// <para>Cooperative mode is "interrupts off": the stop IPI cannot reach such a CPU, so a thread in the GC's allocator
+    /// is never stopped half-way. <see cref="Allocate"/> and <see cref="Collect"/> enter it and set the CPU's
+    /// <see cref="PerCpu.GcCooperative"/>, which lets the GC open a preemptive window (interrupts on) while it waits.</para>
+    /// <para>Suspension stops every other CPU, as the old collector did; threads stop wherever they are. Stacks, saved
+    /// registers and TLS are scanned conservatively: what they point at is pinned. Precise roots (statics, handles) may move.</para>
+    /// <para>Everything called back with the world stopped allocates nothing, takes no lock a parked thread may hold, and
+    /// throws nothing.</para>
+    /// </remarks>
+    internal static unsafe class GcEnvironment
+    {
+        private const ulong InterruptFlag = 0x200;
+        private const uint CallInterior = 1;
+        private const uint CallPinned = 2;
+
+        [RuntimeImport("osnet_save_flags_and_disable_interrupts"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern ulong SaveFlagsAndDisable();
+
+        [RuntimeImport("osnet_restore_flags"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void RestoreFlags(ulong flags);
+
+        [RuntimeImport("osnet_spill_registers_and_call"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void SpillRegistersAndCall(delegate*<ulong, void> continuation);
+
+        [RuntimeImport("osnet_gc_initialize"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcInitialize();
+
+        [RuntimeImport("osnet_gc_alloc"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void* GcAlloc(GcAllocContext* context, nuint size, uint flags);
+
+        [RuntimeImport("osnet_gc_publish"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcPublish(void* obj);
+
+        [RuntimeImport("osnet_gc_collect"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcCollect(int generation, int mode);
+
+        [RuntimeImport("osnet_gc_collection_count"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcCollectionCount(int generation);
+
+        [RuntimeImport("osnet_gc_max_generation"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcMaxGeneration();
+
+        [RuntimeImport("osnet_gc_generation"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern uint GcGeneration(void* obj);
+
+        [RuntimeImport("osnet_gc_bytes_in_use"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern nuint GcBytesInUse();
+
+        [RuntimeImport("osnet_gc_allocated_bytes"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern ulong GcAllocatedBytes();
+
+        [RuntimeImport("osnet_gc_last_info"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcLastInfo(ulong* heapBytes, ulong* fragmentedBytes, uint* generation, int* compacted);
+
+        [RuntimeImport("osnet_gc_fix_alloc_context"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcFixAllocContext(GcAllocContext* context);
+
+        [RuntimeImport("osnet_gc_promote"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcPromote(void* callback, void** slot, void* scanContext, uint flags);
+
+        [RuntimeImport("osnet_gc_scan_is_promotion"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcScanIsPromotion(void* scanContext);
+
+        private static int s_cpuCount = 1;
+        private static ulong s_suspendFlags;
+        private static ulong s_suspendedAt;
+        private static ulong s_pauseNanoseconds;
+        private static int s_condemned;
+
+        // The scan in progress (one at a time: the world is stopped).
+        private static void* s_promote;
+        private static void* s_scanContext;
+        private static bool s_promotion;
+
+        /// <summary>GC stress (<c>gcstress=N</c>): a collection every N allocations, of generation 0, 1 and 2 in turn.</summary>
+        private static int s_stressInterval;
+        private static int s_stressCountdown;
+        private static int s_stressCollections;
+
+        /// <summary>Hands the whole-RAM heap to the GC; before the first managed allocation.</summary>
+        public static void Initialize(Boot.BootRequests* boot)
+        {
+            var mp = (Boot.MpResponse*)boot->Mp.Response;
+            if (mp != null && mp->CpuCount > 1)
+                s_cpuCount = (int)mp->CpuCount;
+            s_stressInterval = (int)Boot.CommandLine.Number("gcstress", 0);
+            s_stressCountdown = s_stressInterval;
+            Jit.NativeSupport.RunStaticConstructors();
+            if (GcInitialize() == 0)
+                Panic.Halt("the GC failed to initialize");
+        }
+
+        // ---- the kernel's entry points into the GC ----
+
+        /// <summary>Allocates through the GC: refills the thread's context, or a large or pinned object of its own.</summary>
+        public static void* Allocate(MethodTable* type, ulong size, int length, uint flags)
+        {
+            ulong saved = EnterCooperative();
+            if (s_stressInterval != 0 && Volatile.Read(ref s_stressCountdown) <= 0)
+                CollectForStress();
+            void* obj = GcAlloc(&PerCpu.ReadCurrentThread()->AllocContext, (nuint)size, flags);
+            if (obj == null)
+                Panic.Halt("managed heap exhausted");
+            *(MethodTable**)obj = type;
+            if (type->HasComponentSize)
+                *(int*)((byte*)obj + sizeof(nint)) = length;
+            if ((flags & 96) != 0)
+                GcPublish(obj);
+            LeaveCooperative(saved);
+            return obj;
+        }
+
+        /// <summary>A blocking collection of <paramref name="generation"/> (-1: the GC chooses; 2: everything).</summary>
+        public static void Collect(int generation = 2)
+        {
+            ulong saved = EnterCooperative();
+            GcCollect(generation, 0);
+            LeaveCooperative(saved);
+        }
+
+        /// <summary>The fast path's countdown: false when a stress collection is due, which sends it to <see cref="Allocate"/>.</summary>
+        public static bool StressCountdown() => s_stressInterval == 0 || Interlocked.Decrement(ref s_stressCountdown) > 0;
+
+        private static void CollectForStress()
+        {
+            Volatile.Write(ref s_stressCountdown, s_stressInterval);
+            int collection = Interlocked.Increment(ref s_stressCollections);
+            GcCollect(collection % 8 == 0 ? 2 : collection % 2, 0);
+        }
+
+        private static ulong EnterCooperative()
+        {
+            if (Interrupts.InHandler)
+                Panic.Halt("managed allocation inside an interrupt handler");
+            ulong saved = SaveFlagsAndDisable();
+            PerCpu* cpu = PerCpu.This;
+            if ((cpu->KernelLockDepth != 0 || cpu->SpinLockDepth != 0) && Smp.OnlineCount > 1)
+            {
+                Log.Write("os.net: kernel lock depth ");
+                Log.WriteDecimal((ulong)cpu->KernelLockDepth);
+                Log.Write(", spinlock depth ");
+                Log.WriteDecimal((ulong)cpu->SpinLockDepth);
+                Log.WriteLine("");
+                Panic.Halt("the GC entered under a kernel lock or spinlock");
+            }
+            cpu->GcCooperative = (saved & InterruptFlag) != 0;
+            return saved;
+        }
+
+        /// <remarks>The GC may have let the thread wait, and move: the flag cleared is the current CPU's.</remarks>
+        private static void LeaveCooperative(ulong saved)
+        {
+            PerCpu.This->GcCooperative = false;
+            RestoreFlags(saved);
+        }
+
+        /// <summary>An exiting thread's context: what is left of it becomes a free object. Interrupts are off.</summary>
+        public static void RetireAllocContext(ThreadControlBlock* thread) => GcFixAllocContext(&thread->AllocContext);
+
+        public static int CollectionCount(int generation) => GcCollectionCount(generation);
+
+        public static ulong TotalPauseNanoseconds => Volatile.Read(ref s_pauseNanoseconds);
+
+        /// <summary>Bytes in use by objects now (live at the last collection plus allocated since).</summary>
+        public static ulong BytesInUse => GcBytesInUse();
+
+        public static int GenerationOf(void* obj) => GcHeap.Contains(obj) ? (int)GcGeneration(obj) : GcMaxGeneration();
+
+        // ---- the runtime contract (CoreLib's GC class) ----
+
+        [RuntimeExport("RhCollect")]
+        private static void CollectExport(int generation, int mode, int lowMemory)
+        {
+            ulong saved = EnterCooperative();
+            GcCollect(generation, mode);
+            LeaveCooperative(saved);
+        }
+
+        [RuntimeExport("RhGetGcTotalMemory")]
+        private static long TotalMemory() => (long)GcBytesInUse();
+
+        /// <summary>GC.GetTotalPauseDuration: time spent with the world stopped, in 100 ns ticks.</summary>
+        [RuntimeExport("RhGetTotalPauseDuration")]
+        private static long TotalPauseDuration() => (long)(Volatile.Read(ref s_pauseNanoseconds) / 100);
+
+        [RuntimeExport("RhGetGcCollectionCount")]
+        private static int CollectionCountExport(int generation, int getSpecialGcCount) => GcCollectionCount(generation);
+
+        [RuntimeExport("RhGetMaxGcGeneration")]
+        private static int MaxGeneration() => GcMaxGeneration();
+
+        [RuntimeExport("RhGetGeneration")]
+        private static int Generation(void* obj) => GenerationOf(obj);
+
+        [RuntimeExport("RhGetTotalAllocatedBytes")]
+        private static long TotalAllocatedBytes() => (long)GcAllocatedBytes();
+
+        // ---- IGCToCLR (native/gc/osnet_gc_ee.cpp) ----
+
+        [RuntimeExport("osnet_gcee_cooperative")]
+        private static int Cooperative(int set)
+        {
+            PerCpu* cpu = PerCpu.This;
+            if (set < 0)
+                return cpu->GcCooperative ? 1 : 0;
+            cpu->GcCooperative = set != 0;
+            return set;
+        }
+
+        /// <summary>Stops every other CPU; this one keeps interrupts off until <see cref="RestartEE"/>.</summary>
+        [RuntimeExport("osnet_gcee_suspend")]
+        private static void SuspendEE()
+        {
+            s_suspendFlags = SaveFlagsAndDisable();
+            s_suspendedAt = Time.Tsc.Now;
+            Smp.StopOthers();
+        }
+
+        [RuntimeExport("osnet_gcee_restart")]
+        private static void RestartEE()
+        {
+            ulong pause = Time.Tsc.TicksToNanoseconds(Time.Tsc.Now - s_suspendedAt);
+            s_pauseNanoseconds += pause;
+            ulong heapBytes, fragmentedBytes;
+            uint generation;
+            int compacted;
+            GcLastInfo(&heapBytes, &fragmentedBytes, &generation, &compacted);
+            GcStatistics.Record(pause, s_condemned, heapBytes, heapBytes - fragmentedBytes);
+            Smp.ResumeOthers();
+            RestoreFlags(s_suspendFlags);
+            Execution.ContextCollector.AfterCollection();
+        }
+
+        [RuntimeExport("osnet_gcee_start_work")]
+        private static void StartWork(int condemned, int maxGeneration)
+        {
+            s_condemned = condemned;
+            Execution.ContextCollector.BeginCollection(condemned, maxGeneration);
+        }
+
+        [RuntimeExport("osnet_gcee_done")]
+        private static void Done(int condemned)
+        {
+            Execution.ContextCollector.Decide(condemned);
+        }
+
+        [RuntimeExport("osnet_gcee_enable_finalization")]
+        private static void EnableFinalization() => Finalization.SignalReady();
+
+        [RuntimeExport("osnet_gcee_loader_allocator")]
+        private static void* LoaderAllocator(void* obj) => Execution.ContextCollector.KeeperOf(obj);
+
+        [RuntimeExport("osnet_gcee_thread")]
+        private static ThreadControlBlock* CurrentThread() => PerCpu.ReadCurrentThread();
+
+        [RuntimeExport("osnet_gcee_alloc_context")]
+        private static GcAllocContext* CurrentAllocContext() => &PerCpu.ReadCurrentThread()->AllocContext;
+
+        [RuntimeExport("osnet_gcee_free_type")]
+        private static MethodTable* FreeObjectType() => GcHeap.FreeType;
+
+        private static delegate* unmanaged<GcAllocContext*, void*, void> s_enumerate;
+        private static void* s_enumerateParameter;
+
+        [RuntimeExport("osnet_gcee_enum_alloc_contexts")]
+        private static void EnumAllocContexts(delegate* unmanaged<GcAllocContext*, void*, void> callback, void* parameter)
+        {
+            s_enumerate = callback;
+            s_enumerateParameter = parameter;
+            Scheduler.ForEachThread(&EnumerateContext);
+        }
+
+        private static void EnumerateContext(ThreadControlBlock* thread) => s_enumerate(&thread->AllocContext, s_enumerateParameter);
+
+        // ---- roots ----
+
+        /// <summary>Every root but the handles and the finalization queue, which the GC keeps itself.</summary>
+        [RuntimeExport("osnet_gcee_scan_roots")]
+        private static void ScanRoots(void* promote, void* scanContext, int condemned, int maxGeneration)
+        {
+            s_promote = promote;
+            s_scanContext = scanContext;
+            s_promotion = GcScanIsPromotion(scanContext) != 0;
+            SpillRegistersAndCall(&ScanFromHere);
+            Scheduler.ForEachThread(&ScanThread);
+            Modules.ForEachStaticBaseSlot(&ReportPrecise);
+            Execution.ContextCollector.ScanRoots(&ReportPrecise);
+        }
+
+        private static void ScanFromHere(ulong stackPointer)
+        {
+            Execution.ContextCollector.Scanning(Scheduler.Current->Id);
+            ScanRange(stackPointer, Scheduler.Current->StackTop);
+        }
+
+        private static void ScanThread(ThreadControlBlock* thread)
+        {
+            ReportConservative((ulong*)&thread->Argument);
+            ReportConservative((ulong*)&thread->ThreadStaticStorage);
+            if (thread->ThreadPointer != 0)
+            {
+                ThreadLocalStorage.Range(thread->ThreadPointer, out ulong low, out ulong high);
+                ScanRange(low, high);
+            }
+            if (thread == Scheduler.Current || thread->State == Threading.ThreadState.Exited || thread->StackTop == 0)
+                return;
+            Execution.ContextCollector.Scanning(thread->Id);
+            // A thread running on a parked CPU: its registers are spilled below SuspendedRsp; SavedRsp is stale.
+            ScanRange(thread->SuspendedRsp != 0 ? thread->SuspendedRsp : thread->SavedRsp, thread->StackTop);
+        }
+
+        /// <summary>
+        /// Every word of [<paramref name="low"/>, <paramref name="high"/>) that points into the heap is a pinned, possibly
+        /// interior, root; a word pointing into an unloading context's code keeps that context.
+        /// </summary>
+        /// <remarks>Only while marking: conservative roots never move, so relocation skips them.</remarks>
+        private static void ScanRange(ulong low, ulong high)
+        {
+            if (!s_promotion)
+                return;
+            bool candidates = Execution.ContextCollector.HasCandidates;
+            for (ulong* word = (ulong*)low; word < (ulong*)high; word++)
+            {
+                if (GcHeap.Contains((void*)*word))
+                    GcPromote(s_promote, (void**)word, s_scanContext, CallInterior | CallPinned);
+                else if (candidates)
+                    Execution.ContextCollector.NoteCodeWord(*word, &ReportPrecise);
+            }
+        }
+
+        private static void ReportConservative(ulong* word)
+        {
+            if (s_promotion && GcHeap.Contains((void*)*word))
+                GcPromote(s_promote, (void**)word, s_scanContext, CallInterior | CallPinned);
+        }
+
+        /// <summary>A slot holding an object reference or null; the GC updates it if the object moves.</summary>
+        private static void ReportPrecise(void** slot)
+        {
+            if (*slot != null)
+                GcPromote(s_promote, slot, s_scanContext, 0);
+        }
+
+        // ---- GCToOSInterface (native/gc/osnet_gc_os.cpp) ----
+
+        [RuntimeExport("osnet_gcos_heap")]
+        private static void Heap(ulong* start, ulong* bytes)
+        {
+            *start = GcHeap.Start;
+            *bytes = GcHeap.Bytes;
+        }
+
+        /// <summary>Address space for the GC's bookkeeping, outside the heap: committed page by page from the reserve.</summary>
+        [RuntimeExport("osnet_gcos_reserve")]
+        private static void* Reserve(nuint size, nuint alignment)
+        {
+            return (void*)GcHeap.ReserveLow((ulong)size, (ulong)alignment);
+        }
+
+        [RuntimeExport("osnet_gcos_commit")]
+        private static int Commit(byte* address, nuint size)
+        {
+            ulong start = PhysicalMemory.AlignDown((ulong)address, PageTables.Size4K);
+            ulong end = PhysicalMemory.AlignUp((ulong)address + (ulong)size, PageTables.Size4K);
+            InterruptGuard guard = InterruptGuard.Enter();
+            PageTables* tables = KernelAddressSpace.Tables;
+            for (ulong page = start; page < end; page += PageTables.Size4K)
+            {
+                if (tables->Translate(page) == ulong.MaxValue)
+                    tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+            }
+            guard.Exit();
+            return 1;
+        }
+
+        /// <summary>The GC's memory is its heap: it goes by its hard limit (the heap) and its own commit accounting.</summary>
+        [RuntimeExport("osnet_gcos_memory")]
+        private static void MemoryStatus(ulong* total, ulong* available)
+        {
+            *total = GcHeap.Bytes;
+            *available = GcHeap.Bytes;
+        }
+
+        [RuntimeExport("osnet_gcos_cpu_count")]
+        private static uint CpuCount() => (uint)s_cpuCount;
+
+        [RuntimeExport("osnet_gcos_cpu_index")]
+        private static uint CpuIndex() => (uint)PerCpu.This->Index;
+
+        [RuntimeExport("osnet_gcos_thread_id")]
+        private static ulong ThreadId() => PerCpu.ReadCurrentThread() != null ? PerCpu.ReadCurrentThread()->Id : 0;
+
+        [RuntimeExport("osnet_gcos_sleep")]
+        private static void Sleep(uint milliseconds)
+        {
+            if ((Cpu.ReadRflags() & InterruptFlag) != 0 && Scheduler.IsRunning)
+                Scheduler.Sleep(milliseconds);
+            else
+                Time.Tsc.SpinMicroseconds((ulong)milliseconds * 1000);
+        }
+
+        [RuntimeExport("osnet_gcos_yield")]
+        private static void YieldThread()
+        {
+            if ((Cpu.ReadRflags() & InterruptFlag) != 0 && Scheduler.IsRunning)
+                Scheduler.Yield();
+            else
+                Cpu.Pause();
+        }
+
+        [RuntimeExport("osnet_gcos_ticks")]
+        private static ulong Ticks() => Time.Tsc.Now;
+
+        [RuntimeExport("osnet_gcos_tick_frequency")]
+        private static ulong TickFrequency() => Time.Tsc.Frequency;
+
+        /// <summary>The GC's configuration from the kernel command line: <c>gc.&lt;key&gt;=&lt;number&gt;</c>.</summary>
+        [RuntimeExport("osnet_gcos_option")]
+        private static long Option(byte* key, int* found)
+        {
+            byte* name = stackalloc byte[64];
+            name[0] = (byte)'g';
+            name[1] = (byte)'c';
+            name[2] = (byte)'.';
+            int length = 3;
+            for (; key[length - 3] != 0 && length < 63; length++)
+                name[length] = key[length - 3];
+            name[length] = 0;
+            bool present = Boot.CommandLine.TryNumber(name, out ulong value);
+            *found = present ? 1 : 0;
+            return present ? (long)value : 0;
+        }
+
+        [RuntimeExport("osnet_gcos_log")]
+        private static void LogLine(byte* text)
+        {
+            Log.Write("os.net: GC: ");
+            Log.WriteAscii(text);
+            Log.WriteChar('\n');
+        }
+
+        [RuntimeExport("osnet_gcos_fatal")]
+        private static void Fatal(byte* reason)
+        {
+            Log.Write("os.net: GC: ");
+            Log.WriteAscii(reason);
+            Log.WriteChar('\n');
+            Panic.Halt("the GC failed");
+        }
+    }
+}

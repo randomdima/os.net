@@ -218,7 +218,7 @@ namespace OsNet.Kernel.Execution
                         {
                             statics.GCSlot = (void**)owner.AllocateTypeMemory((ulong)sizeof(void*));
                             *statics.GCSlot = holder;
-                            owner.AddStaticRoot(statics.GCSlot);
+                            owner.AddStaticRoot(holder);
                         }
                         else
                         {
@@ -307,7 +307,7 @@ namespace OsNet.Kernel.Execution
         {
             public byte* NonGCBase;
             public byte* GCBase;
-            /// <summary>The strong handle that roots <see cref="GCBase"/>'s holder.</summary>
+            /// <summary>The handle that roots <see cref="GCBase"/>'s holder: strong for a shared type, dependent on the keeper for an app type's.</summary>
             public void** Handle;
             public bool Allocated;
         }
@@ -364,39 +364,43 @@ namespace OsNet.Kernel.Execution
             if (type.ThreadGcStaticFieldSize.AsInt != 0)
             {
                 void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: true));
-                // An app type's: rooted through its thread while its context lives (ScanThreadStatics), not a handle.
+                // A shared type's is rooted by a strong handle; an app type's lives as long as its context's keeper.
                 entry->GCBase = (byte*)holder;
-                if (s_threadStaticOwners[index] == 0)
-                    entry->Handle = RuntimeServices.AllocateHandle(holder);
+                int owner = (int)s_threadStaticOwners[index];
+                entry->Handle = owner == 0
+                    ? RuntimeServices.AllocateHandle(holder)
+                    : RuntimeServices.AllocateDependentHandle(LoadContext.Find(owner).Keeper, holder);
             }
             entry->Allocated = true;
             return entry;
         }
 
-        /// <summary>
-        /// With the world stopped: marks the GC thread statics of app types on <paramref name="thread"/> whose context
-        /// <paramref name="include"/> takes (a shared type's have a handle).
-        /// </summary>
-        public static void ScanThreadStatics(ThreadControlBlock* thread, delegate*<void*, void> mark, delegate*<int, bool> include)
-        {
-            var block = (ThreadStaticsBlock*)thread->AppThreadStatics;
-            if (block == null)
-                return;
-            for (int i = 0; i < block->Capacity; i++)
-            {
-                ThreadStaticsEntry* entry = &ThreadStaticsBlock.Entries(block)[i];
-                if (entry->Allocated && entry->Handle == null && entry->GCBase != null && include((int)s_threadStaticOwners[i]))
-                    mark(entry->GCBase);
-            }
-        }
-
         private static int s_clearing;
+        /// <summary>Handles of collected contexts' thread statics, freed outside the collection (<see cref="FreeDeadHandles"/>).</summary>
+        private static NativeList s_deadHandles;
+
+        /// <summary>On the reclaimer thread: frees what <see cref="ClearThreadStatics"/> dropped during a collection.</summary>
+        public static void FreeDeadHandles()
+        {
+            ulong flags = Arch.X64.Cpu.ReadRflags();
+            Arch.X64.Cpu.DisableInterrupts();         // a collection appends with the world stopped: take the list whole
+            NativeList dead = s_deadHandles;
+            s_deadHandles = default;
+            if ((flags & 0x200) != 0)
+                Arch.X64.Cpu.EnableInterrupts();
+            for (int i = 0; i < dead.Count; i++)
+                RuntimeServices.FreeHandle((void**)dead[i]);
+            dead.Release();
+        }
 
         /// <summary>With the world stopped: drops the thread statics of context <paramref name="id"/> on every thread.</summary>
         public static void ClearThreadStatics(int id)
         {
             s_clearing = id;
+            // The native heap's kernel lock is taken under the thread list's spinlock: hold it first, as the lock order has it.
+            InterruptGuard guard = InterruptGuard.Enter();
             Scheduler.ForEachThread(&ClearThreadStatics);
+            guard.Exit();
         }
 
         private static void ClearThreadStatics(ThreadControlBlock* thread)
@@ -411,6 +415,8 @@ namespace OsNet.Kernel.Execution
                 {
                     if (entry->NonGCBase != null)
                         NativeHeap.FreeAligned(entry->NonGCBase);
+                    if (entry->Handle != null)
+                        s_deadHandles.Add((nint)entry->Handle);
                     *entry = default;
                 }
             }

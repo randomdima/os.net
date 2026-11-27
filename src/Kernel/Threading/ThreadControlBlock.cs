@@ -46,7 +46,7 @@ namespace OsNet.Kernel.Threading
     /// <remarks>
     /// The first two fields are read by boot/entry.S (TCB_ExInfoHead); keep them in place.
     /// </remarks>
-    [StructLayout(LayoutKind.Explicit, Size = 0x100)]
+    [StructLayout(LayoutKind.Explicit, Size = 0x140)]
     internal unsafe struct ThreadControlBlock
     {
         /// <summary>Stack pointer saved by osnet_switch_context while the thread is not running.</summary>
@@ -124,6 +124,8 @@ namespace OsNet.Kernel.Threading
         /// thread's compilation, not blocking work, and do not count for compensation.
         /// </summary>
         [FieldOffset(0xF8)] public int EngineDepth;
+        /// <summary>The thread's allocation context: small objects are bumped out of it (Runtime.GcHeap).</summary>
+        [FieldOffset(0x100)] public Runtime.GcAllocContext AllocContext;
     }
 
     /// <summary>FIFO of threads (a wait queue or a run queue), guarded by its owner's <see cref="SpinLock"/>.</summary>

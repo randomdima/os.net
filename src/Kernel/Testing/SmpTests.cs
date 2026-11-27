@@ -83,19 +83,19 @@ namespace OsNet.Kernel.Testing
         private static void CollectWhileOthersAllocate()
         {
             s_corrupt = 0;
-            ulong before = Runtime.GarbageCollector.Collections;
+            ulong before = (ulong)Runtime.GcEnvironment.CollectionCount(0);
             var threads = stackalloc ThreadControlBlock*[4];
             for (int i = 0; i < 4; i++)
                 threads[i] = Scheduler.Create(&BuildAndCheck, (void*)(nint)(i + 1), joinable: true);
             for (int i = 0; i < 5; i++)
             {
-                Runtime.GarbageCollector.Collect();
+                Runtime.GcEnvironment.Collect();
                 Scheduler.Sleep(20);
             }
             for (int i = 0; i < 4; i++)
                 Scheduler.Join(threads[i]);
             Assert.Equal(0, (ulong)s_corrupt, "list nodes intact across collections");
-            Assert.True(Runtime.GarbageCollector.Collections >= before + 5, "collections ran");
+            Assert.True((ulong)Runtime.GcEnvironment.CollectionCount(0) >= before + 5, "collections ran");
         }
     }
 }

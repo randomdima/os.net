@@ -77,9 +77,6 @@ namespace OsNet.Kernel.Runtime
         }
 
         /// <remarks>The GC is not generational: every object is in generation 0.</remarks>
-        [RuntimeExport("RhGetGeneration")]
-        private static int GetGeneration(void* obj) => 0;
-
         /// <remarks>Upstream steps through unboxing and jump stubs; the kernel reports the address as the target.</remarks>
         [RuntimeExport("RhGetCodeTarget")]
         private static nint GetCodeTarget(nint code) => code;

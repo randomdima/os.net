@@ -89,12 +89,12 @@ namespace OsNet.Kernel.Testing
 
         private static void ReclaimsGarbageBeyondPhysicalMemory()
         {
-            ulong collectionsBefore = GarbageCollector.Collections;
+            ulong collectionsBefore = (ulong)GcEnvironment.CollectionCount(0);
             // 400 MiB of short-lived arrays against 256 MiB of RAM: only reclamation makes this possible.
             MakeGarbage(100 * 1024, 4096);
-            Assert.True(GarbageCollector.Collections > collectionsBefore, "allocation pressure triggered collections");
-            Assert.True(GcHeap.CommittedBytes < 96UL * 1024 * 1024, "committed heap stayed bounded");
-            Assert.True(GcHeap.Verify() == null, "heap walkable");
+            Assert.True((ulong)GcEnvironment.CollectionCount(0) > collectionsBefore, "allocation pressure triggered collections");
+            GcEnvironment.Collect();
+            Assert.True(GcEnvironment.BytesInUse < 96UL * 1024 * 1024, "live heap stayed bounded");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -127,9 +127,9 @@ namespace OsNet.Kernel.Testing
         private static void KeepsReachableGraph()
         {
             Node head = BuildList(10_000);
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             MakeGarbage(20_000, 256);      // reuses freed blocks: any wrongly freed node would be overwritten
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             MakeGarbage(20_000, 256);
             Assert.True(ListIsIntact(head, 10_000), "every list node and payload survived and is unchanged");
             Keep(head);
@@ -140,9 +140,9 @@ namespace OsNet.Kernel.Testing
         private static void StaticRootsSurvive()
         {
             s_staticRoot = BuildList(1000);
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             MakeGarbage(10_000, 128);
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             Assert.True(ListIsIntact(s_staticRoot, 1000), "list reachable only from a static survived");
             s_staticRoot = null;
         }
@@ -167,9 +167,9 @@ namespace OsNet.Kernel.Testing
             s_holderSawIntact = false;
             ThreadControlBlock* holder = Scheduler.Create(&HoldListAcrossCollection, null, joinable: true);
             s_holderReady.Wait();
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             MakeGarbage(20_000, 256);
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             s_collectDone.Set();
             Scheduler.Join(holder);
             Assert.True(s_holderSawIntact, "objects held only by a blocked thread survived");
@@ -178,7 +178,7 @@ namespace OsNet.Kernel.Testing
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int ReadThroughInteriorReference(ref int element)
         {
-            GarbageCollector.Collect();
+            GcEnvironment.Collect();
             MakeGarbage(20_000, 64);
             return element;
         }
@@ -206,14 +206,10 @@ namespace OsNet.Kernel.Testing
                 Node keep = BuildList(500 + round * 100);
                 for (int i = 0; i < 5000; i++)
                     Keep(new byte[(i * 37 + round * 11) % 700]);
-                GarbageCollector.Collect();
-                string problem = GcHeap.Verify();
-                Assert.True(problem == null, "heap verifies after a collection");
-                if (problem != null)
-                    Diagnostics.Log.WriteLine(problem);
+                GcEnvironment.Collect(round % 2 == 0 ? 0 : 2);
                 Assert.True(ListIsIntact(keep, 500 + round * 100), "survivors intact");
             }
-            Assert.True(GarbageCollector.LastFreedBytes > 0, "collections freed memory");
+
         }
     }
 }

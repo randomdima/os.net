@@ -22,14 +22,16 @@ namespace OsNet.Kernel.Arch.X64
         /// <param name="onInterrupt">Also run in interrupt context on each interrupt (nucleus drivers); it must not allocate or block.</param>
         public static InterruptLine Allocate(Action onInterrupt = null)
         {
-            var line = new InterruptLine(onInterrupt);          // allocated before the guard: no GC under the kernel lock
+            // Allocated, and the class constructor run, before the guard: no GC under the kernel lock.
+            var line = new InterruptLine(onInterrupt);
+            InterruptLine[] lines = s_lines;
             InterruptGuard guard = InterruptGuard.Enter();
-            for (int i = 0; i < s_lines.Length; i++)
+            for (int i = 0; i < lines.Length; i++)
             {
-                if (s_lines[i] != null)
+                if (lines[i] != null)
                     continue;
                 line.Vector = (byte)(FirstVector + i);
-                s_lines[i] = line;
+                lines[i] = line;
                 Interrupts.SetHandler(line.Vector, &Dispatch);
                 guard.Exit();
                 return line;

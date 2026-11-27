@@ -25,15 +25,15 @@ namespace OsNet.Kernel.Testing
 
             public static Usage Now()
             {
-                GarbageCollector.Collect();
+                GcEnvironment.Collect();
                 return new Usage
                 {
-                    Live = GarbageCollector.LastLiveBytes,
+                    Live = GcEnvironment.BytesInUse,
                     Native = NativeHeap.UsedBytes,
                     Code = CodeHeap.InUseBytes,
                     Types = TypeHeap.CommittedBytes,
                     Free = PhysicalMemory.FreeBytes,
-                    Heap = GcHeap.CommittedBytes,
+                    Heap = GcStatistics.LastHeapBytes,
                 };
             }
         }
@@ -48,7 +48,7 @@ namespace OsNet.Kernel.Testing
             ulong start = Time.Tsc.NanosecondsSinceBoot;
             while (true)
             {
-                GarbageCollector.Collect();
+                GcEnvironment.Collect();
                 Finalization.WaitForPending();
                 for (int i = 0; i < 20 && ContextCollector.Remains("churn"); i++)
                     Threading.Scheduler.Sleep(5);
@@ -93,7 +93,7 @@ namespace OsNet.Kernel.Testing
             Diagnostics.Log.WriteLine("    " + withinCycle.ToString() + " of " + Cycles.ToString() + " contexts reclaimed within 0.5 s of their app's end; the rest within "
                 + settled.ToString() + " ms after the last");
             Report("GC heap live", before.Live, after.Live);
-            Report("GC heap committed", before.Heap, after.Heap);
+            Report("GC heap size", before.Heap, after.Heap);
             Report("native heap", before.Native, after.Native);
             Report("code heap", before.Code, after.Code);
             Report("type heap", before.Types, after.Types);
