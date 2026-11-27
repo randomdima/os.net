@@ -48,10 +48,26 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            // Vector add, reduction and Mandelbrot on the GPU, each checked against the CPU; results on the terminal.
+            "name": "os.net: Vulkan compute samples on Venus (BIOS)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make run GPU=venus CMDLINE=Apps.Start=vkcompute+all",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "os.net: Venus tests",
             "type": "node-terminal",
             "request": "launch",
             "command": "make venus-test",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            // Stock .NET, no QEMU: the Venus encoder vectors and the Vulkan front end over a fake backend, among others.
+            "name": "os.net: host tests",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "make host-test",
             "cwd": "${workspaceFolder}"
         },
         {
