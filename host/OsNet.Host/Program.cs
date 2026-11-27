@@ -40,7 +40,8 @@ namespace OsNet.Host
             builder.Services.AddSingleton(SystemAbi.Terminal);
             builder.Services.AddSingleton(SystemNetwork.Stack);
             builder.Services.AddSingleton(SystemNetwork.Resolver);
-            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver());
+            builder.Services.AddSingleton<GpuCommands>();
+            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new VirtioGpuDriver());
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));
             builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));

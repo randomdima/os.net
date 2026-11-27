@@ -1,0 +1,247 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using OsNet.Drivers.Display;
+using OsNet.Drivers.Virtio;
+
+namespace OsNet.Host
+{
+    /// <summary>
+    /// The shell's <c>gpu</c> command: the virtio-gpu's state, a test image, the cursor, waiting for a mode change, and
+    /// presentation measurements (GPU-Plan.md V1).
+    /// </summary>
+    internal sealed class GpuCommands(IServiceProvider services)
+    {
+        /// <summary>Colour bars, left to right (SMPTE order, full intensity).</summary>
+        private static readonly uint[] Bars = [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x000000];
+
+        private readonly Lock _lock = new Lock();
+        private VirtioGpuResource _cursor;
+        private VirtioGpu _cursorOwner;
+
+        public static void Help()
+        {
+            Console.WriteLine("  gpu [CMD]   the virtio-gpu: info; pattern [S]: colour bars for S s; cursor [hide];");
+            Console.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings");
+        }
+
+        public void Run(string argument)
+        {
+            var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
+            if (gpu == null)
+            {
+                Console.WriteLine("gpu: no virtio-gpu (boot with tools/qemu.sh --gpu=2d)");
+                return;
+            }
+            string[] words = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string command = words.Length > 0 ? words[0] : "info";
+            int seconds = words.Length > 1 && int.TryParse(words[1], out int s) ? s : 3;
+            try
+            {
+                lock (_lock)
+                {
+                    switch (command)
+                    {
+                        case "info":
+                            Info(gpu);
+                            break;
+                        case "pattern":
+                            Pattern(gpu, seconds);
+                            break;
+                        case "cursor":
+                            Cursor(gpu, hide: words.Length > 1 && words[1] == "hide");
+                            break;
+                        case "wait-mode":
+                            WaitMode(gpu, words.Length > 1 ? seconds : 30);
+                            break;
+                        case "bench":
+                            Bench(gpu);
+                            break;
+                        default:
+                            Console.WriteLine($"gpu: unknown command {command}");
+                            break;
+                    }
+                }
+            }
+            catch (VirtioGpuException e)
+            {
+                Console.WriteLine($"gpu: {e.Message}");
+            }
+        }
+
+        private static void Info(VirtioGpu gpu)
+        {
+            Console.WriteLine($"  gpu0 at {gpu.Address}: {gpu.Scanouts} scanout(s), EDID {(gpu.HasEdid ? "yes" : "no")}, " +
+                              $"{(gpu.UsesInterrupts ? "interrupts" : "polling")}");
+            DisplayMode mode = gpu.Mode(0);
+            Console.WriteLine($"  display 0 asks for {mode.Width}x{mode.Height}{(mode.Enabled ? "" : " (disabled)")}");
+            if (Edid.TryPreferredMode(gpu.GetEdid(0), out int width, out int height))
+                Console.WriteLine($"  edid: preferred {width}x{height}");
+            VirtioGpuScanout scanout = gpu.Scanout;
+            if (scanout != null)
+                Console.WriteLine($"  scanout 0: {scanout.Width}x{scanout.Height}, {scanout.Presents} presents ({scanout.PresentedBytes >> 10} KiB), " +
+                                  $"{scanout.ModeChanges} mode changes, {scanout.Errors} errors{(scanout.LastError != null ? " (last: " + scanout.LastError + ")" : "")}");
+            Console.WriteLine($"  commands {gpu.Commands}, errors {gpu.Errors}, fences {gpu.CompletedFence}/{gpu.LastFence}, " +
+                              $"cursor commands {gpu.CursorCommands} ({gpu.CursorDropped} dropped), display events {gpu.DisplayEvents}");
+        }
+
+        /// <summary>Colour bars in a resource of their own, set on the scanout for a while, then the console again.</summary>
+        private static void Pattern(VirtioGpu gpu, int seconds)
+        {
+            VirtioGpuScanout scanout = gpu.Scanout ?? throw new VirtioGpuException(0, "no scanout is open");
+            VirtioGpuResource image = gpu.CreateResource(scanout.Width, scanout.Height);
+            try
+            {
+                DrawBars(image);
+                scanout.Show(image);
+                Console.WriteLine($"gpu: pattern on screen {image.Width}x{image.Height}");
+                Thread.Sleep(seconds * 1000);
+            }
+            finally
+            {
+                scanout.Show(null);
+                gpu.Destroy(image);
+            }
+            Console.WriteLine("gpu: pattern done");
+        }
+
+        private static void DrawBars(VirtioGpuResource image)
+        {
+            for (int y = 0; y < image.Height; y++)
+            {
+                Span<uint> row = image.Row(y);
+                for (int x = 0; x < row.Length; x++)
+                    row[x] = Bars[x * Bars.Length / row.Length];
+            }
+        }
+
+        /// <summary>Defines an arrow cursor and moves it to the middle of the screen; or hides it.</summary>
+        private void Cursor(VirtioGpu gpu, bool hide)
+        {
+            if (_cursorOwner != gpu)
+            {
+                _cursor = null;                 // the host restarted: the old resource went with the old driver
+                _cursorOwner = gpu;
+            }
+            if (hide)
+            {
+                gpu.UpdateCursor(0, null, 0, 0, 0, 0);
+                WaitForCursor(gpu);
+                Console.WriteLine("gpu: cursor hidden");
+                return;
+            }
+            if (_cursor == null)
+            {
+                _cursor = gpu.CreateResource(VirtioGpu.CursorSize, VirtioGpu.CursorSize, VirtioGpuFormat.B8G8R8A8);
+                DrawArrow(_cursor);
+                gpu.Transfer(_cursor.Id, 0, 0, _cursor.Width, _cursor.Height, _cursor.Stride);
+            }
+            DisplayMode mode = gpu.Mode(0);
+            int moves = 0;
+            gpu.UpdateCursor(0, _cursor, 0, 0, 0, 0);
+            for (int step = 1; step <= 20; step++)
+            {
+                if (gpu.MoveCursor(0, mode.Width / 2 * step / 20, mode.Height / 2 * step / 20))
+                    moves++;
+                Thread.Sleep(10);
+            }
+            bool consumed = WaitForCursor(gpu);
+            Console.WriteLine($"gpu: cursor defined and moved {moves} times; {(consumed ? "all consumed" : "commands still pending")}, " +
+                              $"{gpu.CursorDropped} dropped");
+        }
+
+        private static bool WaitForCursor(VirtioGpu gpu)
+        {
+            for (int i = 0; i < 200 && gpu.CursorPending > 0; i++)
+                Thread.Sleep(10);
+            return gpu.CursorPending == 0;
+        }
+
+        /// <summary>A white arrow with a black outline, transparent around it (B8G8R8A8: 0xAARRGGBB).</summary>
+        private static void DrawArrow(VirtioGpuResource cursor)
+        {
+            for (int y = 0; y < cursor.Height; y++)
+            {
+                Span<uint> row = cursor.Row(y);
+                row.Clear();
+                if (y >= 24)
+                    continue;
+                int width = y < 16 ? y + 1 : 24 - y;
+                for (int x = 0; x < width; x++)
+                    row[x] = x == 0 || x == width - 1 || y == 23 ? 0xFF000000 : 0xFFFFFFFF;
+            }
+        }
+
+        private static void WaitMode(VirtioGpu gpu, int seconds)
+        {
+            VirtioGpuScanout scanout = gpu.Scanout ?? throw new VirtioGpuException(0, "no scanout is open");
+            int changes = scanout.ModeChanges;
+            Console.WriteLine("gpu: waiting for a mode change");
+            var clock = Stopwatch.StartNew();
+            while (scanout.ModeChanges == changes && clock.ElapsedMilliseconds < seconds * 1000L)
+                Thread.Sleep(20);
+            Console.WriteLine(scanout.ModeChanges != changes
+                ? $"gpu: mode {scanout.Width}x{scanout.Height} after {clock.ElapsedMilliseconds} ms"
+                : $"gpu: no mode change within {seconds} s");
+        }
+
+        /// <summary>
+        /// Present timings on a resource of the scanout's size, shown instead of the console meanwhile: the whole screen,
+        /// one text row (16 lines), and drawing the whole screen then presenting it; with the bytes the presenting
+        /// thread allocated, which must be none.
+        /// </summary>
+        private static void Bench(VirtioGpu gpu)
+        {
+            VirtioGpuScanout scanout = gpu.Scanout ?? throw new VirtioGpuException(0, "no scanout is open");
+            VirtioGpuResource image = gpu.CreateResource(scanout.Width, scanout.Height);
+            var times = new double[200];
+            string[] results = new string[3];
+            try
+            {
+                DrawBars(image);
+                scanout.Show(image);
+                int width = image.Width, height = image.Height, stride = image.Stride;
+                results[0] = Measure("full-screen present", times.AsSpan(0, 100), width * height * 4,
+                    () => gpu.TransferAndFlush(image.Id, 0, 0, width, height, stride));
+                int y = height / 2;
+                results[1] = Measure("one text row present", times.AsSpan(0, 200), width * 16 * 4,
+                    () => gpu.TransferAndFlush(image.Id, 0, y, width, 16, stride));
+                uint colour = 0;
+                results[2] = Measure("draw and present full screen", times.AsSpan(0, 50), width * height * 4, () =>
+                {
+                    colour += 0x010101;
+                    for (int row = 0; row < height; row++)
+                        image.Row(row).Fill(colour);
+                    gpu.TransferAndFlush(image.Id, 0, 0, width, height, stride);
+                });
+            }
+            finally
+            {
+                scanout.Show(null);
+                gpu.Destroy(image);
+            }
+            foreach (string result in results)
+                Console.WriteLine(result);
+        }
+
+        private static string Measure(string what, Span<double> times, int bytes, Action present)
+        {
+            long allocated = 0;
+            for (int pass = 0; pass < 2; pass++)            // the first warms up: tier-up, lazily made objects
+            {
+                allocated = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < times.Length; i++)
+                {
+                    long started = Stopwatch.GetTimestamp();
+                    present();
+                    times[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                }
+                allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            }
+            times.Sort();
+            double median = times[times.Length / 2];
+            return $"gpu: bench: {what} ({bytes >> 10} KiB): median {median:F3} ms, p90 {times[times.Length * 9 / 10]:F3} ms, " +
+                   $"{bytes / 1048576.0 / (median / 1000):F0} MiB/s over {times.Length}; {allocated} B allocated";
+        }
+    }
+}

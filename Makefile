@@ -24,8 +24,11 @@ SMP ?= 4
 SMP_SUFFIX := $(if $(filter-out 4,$(SMP)),-smp$(SMP))
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
+# `make run GPU=2d`: virtio-vga instead of the standard VGA, for the host's virtio-gpu driver (tools/qemu.sh --gpu).
+GPU ?=
+GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
-.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test system-test system-test-uefi check net-bench debug clean distclean FORCE
+.PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test system-test system-test-uefi gpu-test check net-bench debug clean distclean FORCE
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -373,29 +376,31 @@ $(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_ME
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test,$(JITCACHE))
 
 run: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --smp=$(SMP) --disk=$(DISK_IMG) $(ISO)
+	tools/qemu.sh --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
 
 run-uefi: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --uefi --smp=$(SMP) --disk=$(DISK_IMG) $(ISO)
+	tools/qemu.sh --uefi --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
 
 debug: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --gdb --smp=$(SMP) --disk=$(DISK_IMG) $(ISO)
+	tools/qemu.sh --gdb --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
 
 # Test runs boot from their own copies of the data disk, so they do not contend for QEMU's image lock with `make run`.
 # The BIOS run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind.
 # The network tests talk to a UDP and TCP echo server on the host, which the guest reaches as 10.0.2.2:5555 (DNS on
 # 5556). The port is fixed in the test image, so runs needing it take turns (tools/with-echo-server.sh).
+# The suites run with virtio-vga (--gpu=2d), so the host's virtio-gpu self-tests (host.virtio_gpu_*) run under both
+# firmwares; the system test keeps the standard VGA, so the terminal on the firmware framebuffer stays covered.
 WITH_ECHO := tools/with-echo-server.sh 5555
 
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
-	$(WITH_ECHO) tools/qemu.sh --test --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
+	$(WITH_ECHO) tools/qemu.sh --test --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
 	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk-uefi.img
-	$(WITH_ECHO) tools/qemu.sh --test --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
+	$(WITH_ECHO) tools/qemu.sh --test --uefi --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk-uefi.img $(TEST_ISO)
 
 # The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another.
@@ -429,7 +434,14 @@ system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk-uefi.img
 	python3 -I tools/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log --disk=$(BUILD)/system-disk-uefi.img
 
-check: host-test test test-uefi system-test system-test-uefi
+# The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, tools/system-test.py --gpu): the console and
+# a test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
+# present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of `check`.
+gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/gpu-disk.img
+	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log --disk=$(BUILD)/gpu-disk.img
+
+check: host-test test test-uefi system-test system-test-uefi gpu-test
 
 # Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
 # server, and apps/Web's latency and throughput through the port forward (tools/system-test.py --bench).

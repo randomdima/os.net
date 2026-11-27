@@ -13,7 +13,7 @@ namespace OsNet.Host
 {
     /// <summary>One interactive session of the shell: reads commands from the console until <c>exit</c>, end of input or a stop.</summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        PciDeviceList devices, NetworkStack network, DnsResolver resolver)
+        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu)
     {
         public const string Prompt = "os.net> ";
 
@@ -57,6 +57,7 @@ namespace OsNet.Host
                     Console.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     Console.WriteLine("  devices     PCI functions and the drivers bound to them");
+                    GpuCommands.Help();
                     Console.WriteLine("  net         the network's configuration");
                     Console.WriteLine("  ping ADDR   send ICMP echo requests");
                     Console.WriteLine("  host NAME   resolve a name (DNS)");
@@ -109,6 +110,9 @@ namespace OsNet.Host
                 case "devices":
                     foreach (PciDevice device in devices.Devices)
                         Console.WriteLine($"  {device.Function}{(device.Driver != null ? $"  {device.Driver} {device.Name}" : "")}");
+                    return true;
+                case "gpu":
+                    gpu.Run(argument);
                     return true;
                 case "net":
                     ShowNetwork();

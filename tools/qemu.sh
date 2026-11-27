@@ -2,7 +2,7 @@
 # Boots an os.net image in QEMU.
 #
 #   qemu.sh [--test] [--uefi] [--gdb] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--symbols=ELF] [--disk=FILE]
-#           [--keep-disk-writes] <image.iso>
+#           [--keep-disk-writes] [--gpu=2d] <image.iso>
 #
 #   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
 #   --uefi     boot through OVMF instead of SeaBIOS
@@ -12,9 +12,12 @@
 #   --symbols  kernel ELF; on a failed test, panic stack frames from the log are symbolised against it
 #   --disk     raw disk image attached as a virtio-blk device (modern transport only); with --test, writes are
 #              discarded (snapshot) unless --keep-disk-writes
+#   --gpu=2d   virtio-vga instead of the standard VGA: the host's virtio-gpu driver (GPU-Plan.md V1) shows the console
+#              on its scanout, and resizing QEMU's window changes the mode; boot, panics and the recovery shell use
+#              its VGA side, as with the standard VGA
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 image=""
+test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 gpu="" image=""
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
@@ -26,6 +29,7 @@ for arg in "$@"; do
         --symbols=*) symbols=${arg#*=} ;;
         --disk=*) disk=${arg#*=} ;;
         --keep-disk-writes) keep_disk_writes=1 ;;
+        --gpu=2d) gpu=2d ;;
         -*) echo "unknown option: $arg" >&2; exit 2 ;;
         *) image=$arg ;;
     esac
@@ -54,6 +58,9 @@ if [[ -n "$disk" ]]; then
     drive="file=$disk,if=none,id=disk0,format=raw"
     (( test_mode && ! keep_disk_writes )) && drive+=",snapshot=on"
     args+=(-drive "$drive" -device virtio-blk-pci,drive=disk0,disable-legacy=on)
+fi
+if [[ $gpu == 2d ]]; then
+    args+=(-vga none -device virtio-vga,disable-legacy=on)
 fi
 if (( uefi )); then
     # Stateless (no NVRAM) firmware image; location differs per distro. Override with $OVMF.

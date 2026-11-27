@@ -32,6 +32,7 @@ namespace OsNet.Drivers.Virtio
         private const uint DeviceFeature = 4;
         private const uint DriverFeatureSelect = 8;
         private const uint DriverFeature = 12;
+        private const uint ConfigMsixVector = 16;
         private const uint DeviceStatus = 20;
         private const uint QueueSelect = 22;
         private const uint QueueSize = 24;
@@ -114,7 +115,8 @@ namespace OsNet.Drivers.Virtio
         /// an MSI-X entry of its own when the device and the nucleus allow, else none (<see cref="Virtqueue.Interrupt"/> is
         /// null, and the driver polls).
         /// </summary>
-        public Virtqueue CreateQueue(ushort index, ushort maxSize)
+        /// <param name="interrupt">False for a queue reclaimed lazily, which needs no line (and spends no MSI-X entry).</param>
+        public Virtqueue CreateQueue(ushort index, ushort maxSize, bool interrupt = true)
         {
             _common.Write16(QueueSelect, index);
             ushort size = _common.Read16(QueueSize);
@@ -127,22 +129,30 @@ namespace OsNet.Drivers.Virtio
             _common.Write64(QueueDescriptors, queue.DescriptorsPhysical);
             _common.Write64(QueueDriverArea, queue.AvailablePhysical);
             _common.Write64(QueueDeviceArea, queue.UsedPhysical);
-            queue.Interrupt = RouteInterrupt();
+            if (interrupt)
+                queue.Interrupt = RouteInterrupt(QueueMsixVector);
             _common.Write16(QueueEnable, 1);
             return queue;
         }
 
-        private InterruptLine RouteInterrupt()
+        /// <summary>
+        /// The line the device signals configuration changes on (virtio spec 4.1.5.1.2), with an MSI-X entry of its own;
+        /// null without one (the driver polls its configuration). Call before <see cref="Start"/>.
+        /// </summary>
+        public InterruptLine RouteConfigInterrupt() => RouteInterrupt(ConfigMsixVector);
+
+        /// <param name="vectorRegister">The common-configuration field naming the entry: the selected queue's, or the configuration's.</param>
+        private InterruptLine RouteInterrupt(uint vectorRegister)
         {
             ushort entry = (ushort)_nextMsixEntry;
             InterruptLine line = _pci.OpenMsiX(entry);
             if (line == null)
                 return null;
             _nextMsixEntry++;
-            _common.Write16(QueueMsixVector, entry);
-            if (_common.Read16(QueueMsixVector) == entry)
+            _common.Write16(vectorRegister, entry);
+            if (_common.Read16(vectorRegister) == entry)
                 return line;
-            _common.Write16(QueueMsixVector, NoVector);          // the device could not allocate it
+            _common.Write16(vectorRegister, NoVector);          // the device could not allocate it
             line.Dispose();
             return null;
         }

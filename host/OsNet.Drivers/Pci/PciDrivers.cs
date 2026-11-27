@@ -62,6 +62,19 @@ namespace OsNet.Drivers.Pci
         public object Start(PciFunction function, IServiceProvider services) => new VirtioNet(function);
     }
 
+    /// <summary>virtio-gpu displays (virtio-gpu-pci and virtio-vga) as <see cref="VirtioGpu"/>s named <c>gpu0</c>, <c>gpu1</c>, …</summary>
+    public sealed class VirtioGpuDriver : IPciDriver
+    {
+        public string Name => "virtio-gpu";
+        public string DevicePrefix => "gpu";
+        public Type ServiceType => typeof(VirtioGpu);
+
+        public bool Matches(PciFunctionInfo function)
+            => function.VendorId == VirtioPciTransport.VendorId && function.DeviceId == VirtioPciTransport.ModernDeviceIdBase + VirtioGpu.DeviceType;
+
+        public object Start(PciFunction function, IServiceProvider services) => new VirtioGpu(function);
+    }
+
     public static class PciServiceCollectionExtensions
     {
         /// <summary>

@@ -2,7 +2,7 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
-                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--commands=CMD;CMD...] [--pcap=FILE]
+                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--gpu] [--commands=CMD;CMD...] [--pcap=FILE]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -14,18 +14,23 @@ through isa-debug-exit with the success status.
 with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
 against the echo server, and HTTP latency and throughput of apps/Web through the port forward. --isolation-bench
 measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
-copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded.
+copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
+virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
+on its scanout through QEMU's screendump, the cursor, a mode change requested through QEMU's VNC server as a resized
+client window would, and present timings (`make gpu-test`).
 """
 import http.client
 import os
 import select
 import socket
+import struct
 import subprocess
 import statistics
 import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -45,8 +50,9 @@ def http_get(host_port, path):
         raise OSError(f"{e} after {time.monotonic() - started:.1f} s, body {e.read()[:500]!r}") from e
 
 
-def query_httpd(host_port):
+def query_httpd(machine):
     """Host to guest through QEMU's port forward: two pages, then /quit ends the app. Returns failures."""
+    host_port = machine.host_port
     failures = []
     for path in ["/", "/status"]:
         try:
@@ -64,8 +70,9 @@ def query_httpd(host_port):
     return failures
 
 
-def query_web(host_port):
+def query_web(machine):
     """ASP.NET Core (apps/Web) through the port forward: the root page, JSON, then /quit stops the host."""
+    host_port = machine.host_port
     failures = []
     for path, expected in [("/", "Hello from ASP.NET Core on os.net (request 1"), ("/json", '"os":"os.net"')]:
         try:
@@ -85,8 +92,10 @@ def query_web(host_port):
     return failures
 
 
-def web_bench(host_port, sequential=200, connections=8, seconds=10):
+def web_bench(machine, sequential=200, connections=8, seconds=10):
     """Latency of requests one at a time on a kept-alive connection, then throughput of several at once. Returns failures."""
+    host_port = machine.host_port
+
     def connect():
         return http.client.HTTPConnection("127.0.0.1", host_port, timeout=120)
 
@@ -144,6 +153,127 @@ def web_bench(host_port, sequential=200, connections=8, seconds=10):
         return [f"web bench: {e}"]
     return []
 
+
+CONSOLE_FOREGROUND = (0xD0, 0xD0, 0xD0)       # OsNet.Drivers.Display.TextScreen's colours
+CONSOLE_BACKGROUND = (0x10, 0x14, 0x18)
+COLOUR_BARS = [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
+
+
+def screendump(machine):
+    """The guest's screen through QEMU's monitor: (width, height, RGB bytes)."""
+    path = os.path.join(machine.work, "screen.ppm")
+    if os.path.exists(path):
+        os.remove(path)
+    machine.monitor(f"screendump {path}")
+    with open(path, "rb") as f:
+        data = f.read()
+    magic, width, height, maximum, pixels = data.split(maxsplit=4)
+    if magic != b"P6" or maximum != b"255":
+        raise OSError(f"screendump: unexpected header {data[:20]!r}")
+    return int(width), int(height), pixels
+
+
+def check_console(width, height):
+    """The screen has the console's size and colours: mostly background, with text in the foreground colour."""
+    def check(machine):
+        try:
+            w, h, pixels = screendump(machine)
+        except OSError as e:
+            return [f"screendump: {e}"]
+        stride = 3 * 7                              # every 7th pixel
+        sampled = len(pixels) // stride
+        foreground = sum(1 for i in range(0, len(pixels), stride) if tuple(pixels[i:i + 3]) == CONSOLE_FOREGROUND)
+        background = sum(1 for i in range(0, len(pixels), stride) if tuple(pixels[i:i + 3]) == CONSOLE_BACKGROUND)
+        print(f"system-test: screen {w}x{h}: {background * 100 // sampled}% background, {foreground * 1000 // sampled / 10}% text")
+        failures = []
+        if (w, h) != (width, height):
+            failures.append(f"screen is {w}x{h}, expected {width}x{height}")
+        if background < sampled // 2 or foreground == 0:
+            failures.append("the screen does not look like the console")
+        return failures
+    return check
+
+
+def check_pattern(machine):
+    """The colour bars `gpu pattern` shows, sampled in the middle of each bar."""
+    try:
+        w, h, pixels = screendump(machine)
+    except OSError as e:
+        return [f"screendump: {e}"]
+    failures = []
+    for i, expected in enumerate(COLOUR_BARS):
+        x = (2 * i + 1) * w // (2 * len(COLOUR_BARS))
+        offset = 3 * ((h // 2) * w + x)
+        if tuple(pixels[offset:offset + 3]) != expected:
+            failures.append(f"bar {i} at x={x}: {tuple(pixels[offset:offset + 3])}, expected {expected}")
+    print(f"system-test: colour bars on the {w}x{h} screen: {'ok' if not failures else 'wrong'}")
+    return failures
+
+
+def vnc_resize(width, height):
+    """
+    Asks for a new screen size through QEMU's VNC server (RFB 3.8, no authentication): a client that supports the
+    ExtendedDesktopSize pseudo-encoding sends SetDesktopSize, which QEMU passes to the display as a resized window would.
+    """
+    def resize(machine):
+        try:
+            with socket.socket(socket.AF_UNIX) as vnc:
+                vnc.settimeout(10)
+                vnc.connect(machine.vnc_path)
+
+                def receive(count):
+                    data = b""
+                    while len(data) < count:
+                        chunk = vnc.recv(count - len(data))
+                        if not chunk:
+                            raise OSError("the VNC server closed the connection")
+                        data += chunk
+                    return data
+
+                receive(12)
+                vnc.sendall(b"RFB 003.008\n")
+                types = receive(receive(1)[0])
+                if 1 not in types:
+                    return [f"VNC: no 'None' security type in {list(types)}"]
+                vnc.sendall(b"\x01")
+                if struct.unpack(">I", receive(4))[0] != 0:
+                    return ["VNC: security handshake failed"]
+                vnc.sendall(b"\x01")                                    # ClientInit: shared
+                receive(4 + 16)                                         # size, pixel format
+                receive(struct.unpack(">I", receive(4))[0])             # name
+                vnc.sendall(struct.pack(">BxHii", 2, 2, 0, -308))       # SetEncodings: raw, ExtendedDesktopSize
+                vnc.sendall(struct.pack(">BxHHBxIHHHHI", 251, width, height, 1, 0, 0, 0, width, height, 0))
+                time.sleep(1)                                           # let QEMU read it before the connection closes
+        except OSError as e:
+            return [f"VNC: {e}"]
+        print(f"system-test: asked for {width}x{height} through VNC")
+        return []
+    return resize
+
+
+# virtio-gpu's default mode is 1280x800 (QEMU's xres/yres); SeaBIOS gives Limine's framebuffer (VGA) 1024x768.
+GPU_STEPS = [
+    ("devices", ["1af4:1050 class 03.00.00  virtio-gpu gpu0"]),
+    ("gpu", ["display 0 asks for 1280x800", "edid: preferred 1280x800", "scanout 0: 1280x800", "mode changes, 0 errors", "errors 0,"]),
+    ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1280, 800))),
+    ("gpu pattern 3", ["gpu: pattern on screen 1280x800", "gpu: pattern done"], PROMPT, (b"gpu: pattern on screen", check_pattern)),
+    ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1280, 800))),
+    ("gpu cursor", ["gpu: cursor defined and moved 20 times; all consumed, 0 dropped"]),
+    ("gpu cursor hide", ["gpu: cursor hidden"]),
+    # The present path allocates nothing (GPU-Plan.md section 4.5a).
+    ("gpu bench", ["gpu: bench: full-screen present", "over 100; 0 B allocated", "gpu: bench: one text row present", "over 200; 0 B allocated",
+                   "gpu: bench: draw and present", "over 50; 0 B allocated"]),
+    ("gpu wait-mode 20", ["gpu: mode 1152x720 after"], PROMPT, (b"gpu: waiting for a mode change", vnc_resize(1152, 720))),
+    ("gpu", ["display 0 asks for 1152x720", "edid: preferred 1152x720", "scanout 0: 1152x720", "1 mode changes, 0 errors", "errors 0,"]),
+    ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1152, 720))),
+    ("gpu", ["errors 0,"]),
+    # Stopping the host resets the device, which hands the screen back to the VGA side and the nucleus's console.
+    ("recovery", ["recovery shell"], RECOVERY_PROMPT),
+    ("echo screen", ["screen"], RECOVERY_PROMPT, (b"\nscreen", check_console(1024, 768))),
+    ("init", ["starting OsNet.Host", "Shell ready", "os.net shell."]),
+    ("gpu", ["scanout 0: 1152x720", "0 mode changes, 0 errors"]),
+    ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1152, 720))),
+]
 
 BENCH_STEPS = [
     ("run net bench", ["net exited with 0"]),
@@ -241,7 +371,9 @@ def main():
     timeout = float(options.get("timeout", "120"))
     smp = options.get("smp", "4")
 
-    monitor_path = os.path.join(tempfile.mkdtemp(prefix="osnet-system-test-"), "monitor.sock")
+    work = tempfile.mkdtemp(prefix="osnet-system-test-")
+    monitor_path = os.path.join(work, "monitor.sock")
+    vnc_path = os.path.join(work, "vnc.sock")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         host_port = probe.getsockname()[1]
@@ -262,6 +394,8 @@ def main():
             print("system-test: no OVMF firmware found; set OVMF=<path>")
             return 2
         command += ["-bios", firmware]
+    if "gpu" in options:
+        command += ["-vga", "none", "-device", "virtio-vga,disable-legacy=on", "-vnc", f"unix:{vnc_path}"]
 
     started = time.monotonic()
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -299,19 +433,24 @@ def main():
             if not chunk:
                 raise OSError("the QEMU monitor closed")
             reply += chunk
+        return reply
 
-    def type_keys(text):
-        """Types `text` and Enter on the PS/2 keyboard through QEMU's monitor (sendkey), not the serial port."""
+    def monitor_command(line):
+        """Runs a command on QEMU's human monitor and returns its reply."""
         nonlocal monitor
         if monitor is None:
             monitor = socket.socket(socket.AF_UNIX)
             monitor.connect(monitor_path)
             monitor.settimeout(10)
             read_prompt(monitor)                            # the banner
+        monitor.sendall(line.encode() + b"\n")
+        return read_prompt(monitor).decode("ascii", "replace")
+
+    def type_keys(text):
+        """Types `text` and Enter on the PS/2 keyboard through QEMU's monitor (sendkey), not the serial port."""
         names = {" ": "spc", ".": "dot", "-": "minus", "/": "slash"}
         for key in [names.get(c, c) for c in text] + ["ret"]:
-            monitor.sendall(f"sendkey {key} 20\n".encode())
-            read_prompt(monitor)                            # keys go one at a time
+            monitor_command(f"sendkey {key} 20")            # keys go one at a time
 
     def send(line):
         if line.startswith("keys:"):
@@ -320,7 +459,9 @@ def main():
         qemu.stdin.write(line.encode() + b"\r")
         qemu.stdin.flush()
 
-    steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options else STEPS
+    machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command)
+    steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
+        else GPU_STEPS if "gpu" in options else STEPS
     if "commands" in options:                       # ad hoc commands, ';'-separated, each only waiting for the prompt
         steps = [(command, []) for command in options["commands"].split(";")]
     if "only" in options:
@@ -343,7 +484,7 @@ def main():
                 if before is None:
                     failures.append(f"{step!r}: no {marker!r}")
                     break
-                action_failures = [f"{step!r}: {f}" for f in run(host_port)]
+                action_failures = [f"{step!r}: {f}" for f in run(machine)]
                 failures += action_failures
                 if action_failures:
                     break                   # the app may never return to the prompt: dump threads now
@@ -355,7 +496,7 @@ def main():
                 break
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
-            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: "))
+            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")

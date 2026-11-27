@@ -19,8 +19,8 @@ namespace OsNet.Host
     /// the window: then the host stops with exit code 1 and the nucleus's recovery shell takes over.
     /// </summary>
     internal sealed class ShellService(IAppManager apps, IPowerControl power, IConfiguration configuration,
-        IHostApplicationLifetime lifetime, PciDeviceList devices, NetworkStack network, DnsResolver resolver, IOptions<ShellOptions> options,
-        ILogger<ShellService> logger) : IHostedService
+        IHostApplicationLifetime lifetime, PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu,
+        IOptions<ShellOptions> options, ILogger<ShellService> logger) : IHostedService
     {
         /// <summary>Apps run on the shell's thread, and RyuJIT compiles on the calling thread's stack (deeply, for Roslyn).</summary>
         private const int StackBytes = 1024 * 1024;
@@ -66,7 +66,7 @@ namespace OsNet.Host
                 {
                     try
                     {
-                        new ShellSession(apps, power, configuration, lifetime, devices, network, resolver).Run();
+                        new ShellSession(apps, power, configuration, lifetime, devices, network, resolver, gpu).Run();
                     }
                     catch (Exception e)
                     {

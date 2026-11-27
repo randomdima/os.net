@@ -18,7 +18,7 @@ namespace OsNet.Host
     /// The host's own checks of its drivers, run once it has started when the kernel command line has <c>test</c>
     /// (<c>make test</c>): each verdict goes to the nucleus's test run, which waits for them.
     /// </summary>
-    internal sealed class SelfTestService(IServiceProvider services, ILogger<SelfTestService> logger) : BackgroundService
+    internal sealed partial class SelfTestService(IServiceProvider services, ILogger<SelfTestService> logger) : BackgroundService
     {
         protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Run(async () =>
         {
@@ -37,6 +37,13 @@ namespace OsNet.Host
             await Check("host.app_crash_contained", AppCrashContained);
             await Check("host.isolated_uses_service", IsolatedUsesService);
             await Check("host.isolated_contained", IsolatedContained);
+            if (Gpu != null)
+            {
+                await Check("host.virtio_gpu_display", GpuDisplay);
+                await Check("host.virtio_gpu_presents", GpuPresents);
+                await Check("host.virtio_gpu_errors_reported", GpuErrorsReported);
+                await Check("host.virtio_gpu_cursor", GpuCursor);
+            }
             Nucleus.TestsDone();
         }, stoppingToken);
 
