@@ -1,0 +1,346 @@
+# GPU plan: managed AMD driver and Vulkan
+
+A GPU stack for os.net in which every piece of CPU-side code is IL:
+
+- a driver for AMD Radeon GPUs, running as a host service like virtio-blk and virtio-net;
+- a shader compiler from SPIR-V to the RDNA instruction set;
+- a Vulkan implementation that apps call.
+
+No Mesa, no LLVM, no native libraries. GPU firmware that runs on the GPU's own microcontrollers is the one non-IL input (§4.1).
+
+**The work runs as two tracks, in order.**
+
+- **Virtual track (V0–V5), first:** QEMU's virtual GPU. It brings up, under KVM and without passthrough:
+  - a virtio-gpu driver for 2D display;
+  - the 3D plumbing virtio-gpu offers;
+  - the Vulkan front end, with Venus as its first backend. Venus serialises Vulkan calls to the host's driver, RADV.
+- **Hardware track (G0–G10), second:** the managed AMD driver, shader compiler and native backend, which plug in under the same front end.
+
+The virtual track proves the parts the two tracks share: the platform plumbing, the front end, app binding and presentation. Its outputs then become the hardware track's interim display (virtio-gpu 2D) and its reference renderer (Venus, which runs on RADV).
+
+This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non-goal becomes "IL-only graphics; no UI toolkit": apps get Vulkan, and nothing above it is in scope. That change, and the per-milestone placement in OS-Plan §6, are open decisions (§8).
+
+## 1. Starting point
+
+**In the OS.**
+
+- The host owns PCI devices through the nucleus's capability API: MMIO, DMA, interrupt lines, port I/O and PCI config (P3, `src/Kernel/Platform/Capabilities.cs`, `host/OsNet.Drivers/`).
+- The display is the firmware's linear framebuffer (`host/OsNet.Drivers/Display/FramebufferScreen.cs`).
+- BAR mappings are not bounds-checked (Tech-Debt S28), and there are no write-combining mappings.
+- The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`tools/qemu.sh`).
+- QEMU runs under TCG today; KVM is pending the sandbox change in dev-toolbox.
+
+**On this machine** (read from `/sys/class/drm/card*/device/ip_discovery` on the host):
+
+| | Radeon RX 9070 (Navi 48) | Ryzen 9700X iGPU (Granite Ridge) |
+|---|---|---|
+| PCI id, slot | 1002:7550, 03:00.0, IOMMU group 25 | 1002:13c0, 0e:00.0, IOMMU group 14 |
+| Role on the host | drives both monitors (HDMI-A-1, HDMI-A-2) | no display connected |
+| Graphics (GC) | 12.0.1 (RDNA 4, gfx1201) | 10.3.6 (RDNA 2, 2 CUs) |
+| Security processor, PSP (MP0) | 14.0.3 | 13.0.5 |
+| Power/clock firmware, SMU (MP1) | 14.0.3 | 13.0.5 |
+| Copy engine (SDMA) | 7.0.1 (×2), plus a light SDMA (LSDMA) 7.0.1 | 5.2.6 |
+| Display (DMU/DCN) | 4.1.0 | 3.1.5 |
+| Memory hub (MMHUB), interrupts (OSSSYS) | 4.1.0, 7.0.0 | 2.4.1, 5.2.1 |
+| Memory | dedicated VRAM (UMC 8.14.0) | carve-out of system RAM (UMC 9.5.0) |
+
+- The host IOMMU is on.
+- The sandbox has the userspace graphics stack (`mesa-vulkan-drivers`, `vulkan-loader`), but not the GPU firmware: `/lib/firmware/amdgpu` is empty inside it.
+- QEMU 11.1.3 is installed but lacks the `virtio-gpu-gl` device, and `virglrenderer` is not installed. Its display backends are `none` and `gtk`.
+- Venus needs:
+  - virglrenderer 1.0 or later;
+  - a device configured like `-device virtio-gpu-gl,hostmem=…,blob=true,venus=true` with a GL-capable display ([Mesa Venus docs](https://docs.mesa3d.org/drivers/venus.html), [QEMU virtio-gpu docs](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)).
+- One reported pitfall: mapping host-memory blobs needed a KVM fix for compound pages ([QEMU series](https://lore.kernel.org/all/20231219075320.165227-1-ray.huang@amd.com/T/)).
+
+**References**, all freely licensed or published by AMD:
+
+- **ISA guides.** The RDNA 4 and RDNA 2 instruction-set guides ([RDNA 4 ISA](https://amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna4-instruction-set-architecture.pdf), [RDNA 2 ISA](https://www.amd.com/system/files/TechDocs/rdna2-shader-instruction-set-architecture.pdf)).
+- **Machine-readable ISA.** AMD's ISA in XML, covering instructions, encodings and operands ([GPUOpen](https://gpuopen.com/machine-readable-isa/)).
+- **The Linux driver.**
+  - The amdgpu kernel driver, organised by IP block, with IP discovery from the table at the top of VRAM ([kernel docs](https://dri.freedesktop.org/docs/drm/gpu/amdgpu.html), [core design](https://docs.kernel.org/gpu/amdgpu/driver-core.html)).
+  - Its MicroEngine Scheduler (MES) documentation ([MES](https://docs.kernel.org/gpu/amdgpu/gc/mes.html)).
+  - Its register headers (`drivers/gpu/drm/amd/include/asic_reg/`) and packet headers (`nvd.h`, `soc15d.h`).
+- **Mesa.**
+  - Register and packet databases: `src/amd/registers/gfx12.json`, `pkt3.json` ([tree](https://fuchsia.googlesource.com/third_party/mesa/+/refs/heads/main/src/amd/registers)).
+  - The ACO shader compiler ([README](https://android.googlesource.com/platform/external/mesa3d/+/b2fa2d99ae2/src/amd/compiler/README.md)) and the address library (`src/amd/addrlib`).
+- **tinygrad's AM driver.** A userspace driver for RDNA 3 and RDNA 4 that brings the GPU up without amdgpu ([AM docs](https://docs.tinygrad.org/developer/am/)). It is the closest precedent for this plan:
+  - one kernel page table (VMID 0);
+  - one compute queue bound directly to the compute engine (MEC) and one SDMA queue, bypassing MES;
+  - three handoff states (not initialized, initialized by amdgpu, initialized by AM), with a mode-1 reset for the second.
+- **A bring-up order seen in practice:** IP discovery, interrupt handler (IH), memory controller (GMC), PSP with its secure OS (sOS) and trusted memory region (TMR), firmware load, SMU, RLC, command processor (CP), MES, GFX, SDMA ([mac-amdgpu](https://github.com/lemonade-sdk/mac-amdgpu)). It is one project's order, not an authority.
+
+## 2. Goal and success criteria
+
+**Virtual track.** The criteria:
+
+- A managed virtio-gpu driver shows the console and test images in QEMU's window, with mode changes and damage-based flushes.
+- The managed Vulkan front end runs compute samples and a presented triangle through its Venus backend under KVM.
+- Those samples run unmodified through existing .NET Vulkan bindings.
+- An opt-in test target runs them, and checks their output against stored reference images.
+
+**Hardware track:**
+
+- **A managed driver initialises a real AMD GPU from power-on or from a reset.** That covers IP discovery, interrupts, memory, firmware through the PSP, power management, and graphics, compute and copy queues. It is all IL in `host/`, with no Linux code running anywhere in the guest.
+- **A managed shader compiler turns SPIR-V into RDNA machine code** for compute shaders first, then vertex and fragment shaders.
+- **A managed Vulkan implementation runs unmodified Vulkan app code:**
+  - compute dispatches;
+  - an offscreen triangle that matches a reference image;
+  - finally a swapchain presented on a monitor through the GPU's own display engine.
+- **Measured progress per milestone (§5):** each milestone is demonstrable on the hardware, and the driver's host-independent logic is tested on stock .NET (OS-Plan principle 8).
+- **Safety:**
+  - a GPU hang or fault caused by an app is detected, and it ends that app's GPU work without taking down the host (OS-Plan P6 semantics);
+  - the firmware keeps thermal and fan control throughout;
+  - the driver never overrides voltages or clocks.
+
+Not goals: Vulkan conformance certification, video decode (VCN), ray tracing, mesh shaders, colour compression (DCC), multi-GPU, and any UI toolkit or window system.
+
+## 3. Options considered
+
+### 3.0 Virtual first, or hardware first
+
+- **Virtual first. Chosen.**
+  - Iteration is a VM boot, not a passthrough reset that may need a host reboot.
+  - It tests the front end, app binding, presentation and platform plumbing before the hardware-only parts exist.
+  - It gives an early end-to-end result.
+  - It produces a reference renderer that runs inside os.net.
+  - **The cost:** the Venus protocol encoder, which only the virtual track needs.
+- **Hardware first.** It reaches the goal's hard parts sooner, but every front-end bug would be debugged on top of an unproven driver.
+
+### 3.1 First hardware target GPU
+
+- **A. The RX 9070 (RDNA 4) through VFIO passthrough. Recommended.** The monitors move to the motherboard's outputs so the iGPU drives the host desktop.
+  - **For:** it is the GPU worth driving; tinygrad's AM driver supports RDNA 4 as a working reference; and the RDNA 4 ISA guide is current.
+  - **Against:** the desktop changes; reset after a VM stops is widely reported as unreliable on Navi 48, with host freezes and stuck D3 states ([reports](https://forum.proxmox.com/threads/amd-radeon-gpu-passthrough-infamous-reset-bug.186112/)). The working practice is unbinding and rebinding around VM runs, or a host reboot.
+- **B. The iGPU (RDNA 2) through passthrough.**
+  - **For:** the host desktop is untouched.
+  - **Against:**
+    - it is an APU with carve-out memory and quirks of its own;
+    - passthrough needs the right firmware image (VBIOS) and graphics-driver ROM passed as `romfile`, and reset is unreliable there too ([reports](https://forum.proxmox.com/threads/solved-proxmox-8-3-5-kernel-6-11-11-1-unable-to-passthrough-amd-igpu-ryzen-7-9800x3d-granite-ridge-on-x870e-mobo.163873/latest));
+    - no managed-style reference driver exists for it, and its graphics core (GC 10.3) differs a lot from GC 12, so little of the work carries over.
+- **C. Bare metal, booting os.net from USB.**
+  - **For:** no virtualisation quirks.
+  - **Against:** every iteration reboots the workstation. Debugging is serial-only, or blind.
+  - **Keep it as the later real-hardware path** (OS-Plan "Later").
+
+### 3.2 Command submission
+
+- **Kernel queues bound directly to hardware queue slots. Recommended first.** The driver writes the queue descriptor (MQD) into a hardware queue slot (HQD) on the compute engine (MEC) and the graphics pipe, exactly as AM does. It is simple and deterministic.
+- **MES-managed queues:** the MES firmware maps and time-slices many queues. On GFX12 the graphics pipe has 8 queues: queue 0 for the kernel and 1–7 for MES ([patch](https://lists.freedesktop.org/archives/amd-gfx/2024-October/115841.html)). This is needed for many apps with their own queues; it comes later (milestone G10).
+
+### 3.3 Display
+
+- **Inherit the firmware's scanout.** Not viable as the final path. Once a native driver reinitialises the GPU, none of the firmware's display state survives, and modern links need training, so registers can't simply be restored ([amd-gfx thread](https://lists.freedesktop.org/archives/amd-gfx/2021-December/072430.html)). It may survive a bring-up that never resets the display block; a spike (G1) finds out.
+- **Interim presentation: copy into a virtio-gpu 2D resource.** The passthrough VM keeps a virtio-gpu device beside the 9070. The AMD driver renders offscreen, the frame is copied into a virtio-gpu 2D resource, and the changed region is flushed to QEMU's window. The virtual track's driver (V1) does the displaying, so it unblocks swapchain work on hardware long before the display engine exists. The inherited firmware framebuffer is only the fallback.
+- **The display engine (DCN 4.1 with its DMUB firmware). Final:** mode setting, link training, scanout from VRAM, vertical-blank interrupts, page flips. It is the largest single block of driver logic, so it gets its own milestone (G9), late.
+
+### 3.4 How apps reach Vulkan
+
+- **The C ABI.** Existing .NET Vulkan bindings (Silk.NET, Vortice) P/Invoke `vulkan-1`. Those calls bind to managed entry points, the way BCL P/Invokes bind to `[AbiExport]` methods (D18).
+  - **For:** unmodified Vulkan code.
+  - **Against:** every call marshals through pointers and structure chains; the entry points become app ABI under D19's privilege rules.
+- **A managed API contract,** the same object model exposed as interfaces in a contract assembly.
+  - **For:** no marshalling, and it fits D34's sharing rules.
+  - **Against:** it isn't "Vulkan" to existing code.
+- **Recommendation:** the C ABI as the compatibility surface, implemented over an internal managed core that a managed contract can expose later.
+
+### 3.5 Shader compiler
+
+- **Port ACO's architecture to C#. Recommended.** It is proven on RDNA, MIT-licensed and documented:
+  - SSA intermediate code with divergence analysis, so each value lands in a scalar register (SGPR) or a vector register (VGPR);
+  - a logical control-flow graph plus a linear one that models how the hardware executes divergent code;
+  - register allocation on SSA, with spilling to scratch memory;
+  - insertion of the counter waits (`s_waitcnt`) and wait states the hardware needs.
+- **The front end:** a SPIR-V reader with our own NIR-like intermediate code, much smaller than NIR.
+- **Instruction encodings:** generated from AMD's machine-readable ISA XML.
+- **Rejected: a hand-written RDNA assembler only.** It is fine for the first kernels (G4), but it does not scale.
+- **Later: compile IL to SPIR-V,** for shaders written in C#. A separate project.
+
+## 4. Key design decisions and constraints
+
+### 4.0 One Vulkan front end, two backends
+
+- **The front end owns everything an app sees:**
+  - the API surface;
+  - handles, object lifetimes and per-app ownership (P6);
+  - argument validation in debug builds;
+  - surfaces and swapchains;
+  - the app binding.
+- **Backends implement an internal interface below it.**
+  - **The Venus backend** forwards objects and commands to the host.
+  - **The AMD backend** implements the same interface with its own memory manager, command encoding and compiler.
+- **Design the interface around what the AMD backend needs, not around Venus.** That means:
+  - memory types and heaps;
+  - command recording into backend command buffers;
+  - submission on queues, signalled through fences;
+  - pipeline creation from SPIR-V.
+
+  Venus implements it at a higher level by forwarding. An interface shaped by Venus would hide what the native backend must control, and would have to be redone for G6.
+- **Presentation is a separate port with two implementations:**
+  - setting a virtio-gpu resource as the scanout and flushing it (virtual track, and interim on hardware);
+  - display-engine page flips (G9).
+
+  A swapchain sees only that port.
+
+### 4.1 Firmware
+
+The GPU does not run without AMD's firmware for the PSP, SMU, RLC, CP/MEC, MES, SDMA and DMUB. That firmware executes on the GPU's own microcontrollers, not on the CPU, so it is outside "all code is IL".
+
+- **Licence:** binary-only redistribution with no modification ([Debian's classification](https://metadata.ftp-master.debian.org/changelogs/non-free/f/firmware-nonfree/stable_firmware-amd-graphics.copyright)). So it is never committed to the public repo.
+- **The build takes it from `linux-firmware`.** Fedora ships it compressed, and the build decompresses it into the image's `/system` firmware directory.
+  - The sandbox needs the `amd-gpu-firmware` package in dev-toolbox's `Containerfile`.
+- **Integrity:** firmware is selected by IP version (§1 table) and checked against a manifest of hashes kept in the repo.
+
+### 4.2 Where things run
+
+- **The driver is host code**, in a new driver assembly next to `OsNet.Drivers`, built only on ports and capabilities (D21). The nucleus learns nothing about GPUs.
+- **New capability features:**
+  - large BAR mappings, bounds-checked (closes S28);
+  - write-combining and uncached caching modes, through the PAT;
+  - large DMA allocations, plus a scatter list for memory the GPU reaches through its system-memory page table (GART);
+  - several MSI-X vectors.
+- **VM layout:** a big enough 64-bit PCI window in QEMU for a full-size VRAM BAR (resizable BAR), and several GiB of guest RAM.
+
+### 4.3 Per-generation code without copy-paste
+
+- **IP discovery drives everything.** Each IP block (GMC, IH, PSP, SMU, GC, SDMA, DCN) is an interface with one implementation per hardware version.
+- **The selection table is data,** read from the discovery table, as in amdgpu.
+- **Registers, fields and packet layouts are generated into C# at build time** from the kernel's register headers or Mesa's JSON databases, both MIT. Hand-written register offsets are not allowed.
+- **Porting from the Linux amdgpu driver is allowed with notices.** Its files under `drivers/gpu/drm/amd` carry a permissive MIT-style licence; confirm per file.
+
+### 4.4 Memory and isolation
+
+- **VRAM:** a buddy allocator. CPU-visible VRAM goes through the BAR, and system memory through the GART.
+- **Page tables:** the kernel context uses VMID 0, as AM does.
+- **Apps get their own GPU address spaces (VMIDs) from G10.** Until then, only trusted apps may use the GPU, because a command buffer can reach any memory mapped for VMID 0.
+- **The GPU can write anywhere in guest memory it is given a mapping for.** The host IOMMU confines it to the guest, but inside the guest a driver bug can corrupt the nucleus. The mitigation is an allocation discipline: every GPU mapping is owned and revocable, and released memory is unmapped before it is reused.
+- **App stop (P6):** stopping an app waits for or cancels its GPU work, then frees its GPU memory. A GPU fault or hang attributed to an app ends that app.
+
+### 4.5 Synchronisation and errors
+
+- **Fences** are memory writes at end-of-pipe (`RELEASE_MEM`) plus an interrupt. Waits block on interrupt lines (D20).
+- **Hang detection:** a timeout per submission. Recovery escalates from resetting the queue, to a soft reset of the engine, to a mode-1 reset through the PSP/SMU.
+- **A state flag in a scratch register** says the GPU is already initialised by us, so a guest reboot can skip the full bring-up (AM's third state).
+
+### 4.5a Rules that keep later runtime-performance work transparent
+
+The GPU work runs before Runtime-Perf-Plan.md. These rules let that plan land later without re-examining GPU code:
+
+- **Device-visible memory never lives on the GC heap.** Anything a GPU or virtio-gpu reads or writes comes from DMA buffers. That covers command rings, resources, staging, fences, blobs and the host-visible region. A future compacting collector with precise roots (Runtime-Perf-Plan S4) then cannot move memory under a device.
+- **No allocations per frame or per submission:**
+  - command recording, submission, fence waits and presentation reuse pooled objects;
+  - collection pauses then cost headroom, never stutter.
+- **Ordinary code, not workarounds for the current JIT.** Use interfaces, generics and the default comparers where they fit; no manual devirtualisation. The JIT work (E13, the D40 tax) speeds this code up as written. Sealing classes is fine.
+- **The GPU work has its own baselines:** submission overhead, fence round trip, frame pacing, and copy throughput, recorded from V5 on. Runtime-performance changes show up there without anyone reading the GPU code.
+
+### 4.6 Vulkan scope
+
+- **Vulkan 1.3**, with the features a compute-plus-raster engine needs. Declared non-conformant.
+- **Images:** layouts and swizzle modes come from a port of AMD's address library (addrlib, MIT). The first images are linear or the simplest tiled mode.
+- **Graphics pipelines** go through next-generation geometry (NGG) primitive shaders, which GFX12 requires. There is no legacy geometry path to fall back on.
+- **Barriers** become cache flushes and invalidations through `ACQUIRE_MEM`/`RELEASE_MEM`.
+
+## 5. Milestones
+
+Each milestone is demonstrable and has its own decision record.
+
+### 5.1 Virtual track (first)
+
+| | Milestone | Shows | Gate |
+|---|---|---|---|
+| V0 | Environment | KVM; `virglrenderer` and the GL-capable virtio-gpu QEMU devices in the sandbox; Venus reachable from a Linux guest or virglrenderer's `vtest` to confirm the host side works | dev-toolbox packages; KVM grant |
+| V1 | virtio-gpu 2D | managed driver over the existing virtio transport: display info, 2D resources, attaching guest memory, transfer and flush, scanout, cursor, fenced commands; the console and test images in QEMU's window, including mode changes on window resize | V0; write-combining |
+| V2 | virtio-gpu 3D plumbing | 3D, context-init and blob features; list protocol capabilities and open a Venus context; blob resources; the host-visible memory region mapped as a large BAR (S28); fences per ring through interrupts | V1 |
+| V3 | Front end + Venus compute | the front end and backend interface (§4.0); Venus encoder generated from `vk.xml` and venus-protocol; instance, device, memory, buffers, descriptor sets, compute pipelines from SPIR-V, command buffers, fences and barriers; compute samples through unmodified bindings | V2 |
+| V4 | Venus graphics + presentation | images, render passes or dynamic rendering, graphics pipelines; swapchain over the presentation port with blob scanout; a presented, animated triangle | V3 |
+| V5 | Harness | sample apps plus reference images; an opt-in test target needing KVM and a host GPU; performance baselines (submission overhead, frame pacing) | V4 |
+
+The shader compiler (G5) can start on stock .NET during V3–V5, against recorded expectations and a managed RDNA wave interpreter (§7), since Venus doesn't need it.
+
+### 5.2 Hardware track (second)
+
+| | Milestone | Shows | Gate |
+|---|---|---|---|
+| G0 | Environment | the GPU passed through; firmware in the image; serial bring-up log | V5; firmware package; host VFIO setup; the sandbox's VFIO and locked-memory grants |
+| G1 | Probe | BARs mapped; discovery table parsed; IP versions match §1; spike: does the firmware framebuffer survive register reads? | S28, write-combining |
+| G2 | Interrupts and memory | interrupt handler ring + MSI-X; GMC, GART and VMID 0 page tables; VRAM allocator; CPU access through the BAR | G1 |
+| G3 | Firmware and power | PSP bootloader → secure OS (sOS), PSP ring, trusted memory region (TMR); SMU handshake and firmware feature enable; RLC, CP and SDMA microcode through the PSP | G2 |
+| G4 | First work | compute queue in a hardware slot, doorbell, `WRITE_DATA` and fence round trip; hand-assembled compute shader dispatch; SDMA copy | G3 |
+| G5 | Compiler v1 | SPIR-V compute subset → RDNA 4; results match G4's hand kernels and a CPU reference | G4 |
+| G6 | Vulkan compute | instance, device, queues, memory, buffers, descriptor sets, compute pipelines, command buffers, fences, barriers; compute samples through unmodified bindings | G5 |
+| G7 | Images and graphics | addrlib port; images, views, samplers; vertex and fragment shaders (NGG); colour and depth targets; offscreen triangle matching a reference image | G6 |
+| G8 | Interim presentation | swapchain over the presentation port: copy into a virtio-gpu 2D resource (V1) and flush; the same sample apps as V4 on the AMD backend; images compared with the Venus backend's output | G7 |
+| G9 | Display engine | DCN 4.1 with DMUB firmware: mode set, link training, scanout, vertical-blank interrupts, page flips; direct swapchain presentation | G7 |
+| G10 | Many apps, robustness | per-app VMIDs; MES user queues; fault and hang attribution and recovery; GPU memory accounting per app; the iGPU as a second target if wanted | G6 |
+
+G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unchanged; only a backend is added.
+
+## 6. Risks and failure modes
+
+- **Firmware handshakes are undocumented.** The PSP and SMU protocols are known only from driver source. The mitigation is to follow amdgpu and AM step by step, log every mailbox exchange, and stop at the first unexpected response rather than guess.
+- **Passthrough reset.** A failed reset can freeze the host or leave the card stuck until a host reboot. Mitigations:
+  - try amdgpu's own reset path (mode 1 through the PSP/SMU) from inside the guest before the VM exits;
+  - keep the GPU initialised across guest reboots (§4.5);
+  - script binding the card back to amdgpu on the host;
+  - budget for host reboots during G0–G3.
+- **The host desktop moves to the iGPU (option A).** Lower desktop performance for as long as the 9070 is passed through.
+- **Thermal and power.** If the SMU firmware is not running, fan control may be wrong. Mitigation: G3 brings the SMU up before any sustained load, the driver reads temperatures and stops work above a threshold, and it never writes voltage, clock or fan overrides.
+- **DMA corruption.** A wrong page-table entry or GART mapping makes the GPU overwrite guest memory, including the nucleus. Mitigations:
+  - map only memory owned by GPU allocations;
+  - poison freed GPU memory in debug builds;
+  - run the bring-up tests in a fresh guest each time.
+- **Scale.** amdgpu, RADV, ACO and addrlib are millions of lines, mostly generated register headers and the display engine. The plan stays tractable only by supporting one GPU generation first, generating everything that is table data, and cutting features (§2 non-goals).
+- **GFX12 specifics.** NGG is the only geometry path, there are new cache and memory-model rules, and new swizzle modes; RDNA 4 is newer than most public material. Mitigations: the RDNA 4 ISA guide, the current amdgpu and Mesa sources, and checking against RADV's output on the host.
+- **Conformance.** The Vulkan CTS is native C++, so it can't run in os.net. Correctness rests on our own tests (§7) and selected CTS cases ported to C#.
+- **TCG** cannot run any of this. KVM is a hard prerequisite.
+- **The virtual track's own risks:**
+  - **QEMU and virglrenderer versions and build options:** Venus support and the GL-capable devices must exist in the Fedora packages. Check in V0 before writing any code.
+  - **The KVM blob-mapping issue** reported for host-memory blobs (§1).
+  - **GTK with `gl=on` under Wayland inside the sandbox:** it needs `/dev/dri`, which is granted.
+- **Venus is optional for the goal.** If the encoder turns out larger than expected, the virtual track can stop after V2. V1 is still needed as the interim display, and the front end would then first run on hardware at G6.
+- **Sandbox grants for the hardware track:**
+  - VFIO device nodes for the 9070's IOMMU group (`/dev/vfio/vfio`, `/dev/vfio/25`);
+  - a locked-memory limit as large as guest RAM, since VFIO pins it.
+
+  Each grant follows dev-toolbox's rules: a reason comment in the quadlet, and a check in `tests/verify-sandbox.sh`.
+
+## 7. Test intentions
+
+**On stock .NET (part of `make check`):**
+
+- **IP discovery parser:** checked against discovery tables captured from both GPUs on this host.
+- **Generated registers and packets:** spot-checked against the kernel headers and Mesa's JSON.
+- **PM4 encoding:** packet streams for known commands match recorded streams that RADV produces for the same Vulkan calls, captured on the host.
+- **Shader compiler:** SPIR-V inputs produce disassembly checked against expectations. A managed interpreter of RDNA compute waves runs compute kernels without hardware, which tinygrad's mock GPU shows is practical.
+- **addrlib port:** surface layouts match tables produced by the native addrlib on the host at development time.
+
+**Virtual track (opt-in, needs KVM and a host GPU):**
+
+- virtio-gpu 2D:
+  - mode changes, damage flushes and the cursor;
+  - out-of-memory and invalid-resource errors are reported, not hung.
+- Venus:
+  - every sample app's output matches its reference image;
+  - stopping an app with work in flight releases its Venus objects and blob resources (P6 semantics);
+  - a lost context is reported to the app as device loss, not as a host panic.
+
+**On hardware (opt-in, e.g. a `gpu-check` target that needs the passed-through GPU):**
+
+- the same sample apps as the virtual track, on the AMD backend, with images compared against the Venus backend's output;
+- each bring-up stage logs and verifies its handshake;
+- a fence round trip, compute kernels against CPU results, and SDMA copies;
+- rendered images match reference images rendered by RADV on the host from the same SPIR-V and scene, within a tolerance;
+- an invalid command buffer is detected as a hang and recovered without rebooting the guest;
+- an app crash with GPU work in flight frees its GPU memory and queues (P6 semantics);
+- temperatures stay in range under a sustained compute load.
+
+## 8. Open decisions
+
+- **First target:** RX 9070 with the monitors moved to the iGPU (recommended), or the iGPU, or bare metal.
+- **Firmware:** confirm that GPU firmware is acceptable as the one non-IL input, loaded from `linux-firmware` at build time and never committed.
+- **App surface:** the C ABI only, or the C ABI plus a managed contract, and when.
+- **Queues:** when to move from fixed hardware queue slots to MES user queues.
+- **Copy path for interim presentation:** copying from the 9070 into the virtio-gpu resource either by CPU through the BAR, or by SDMA into guest memory that backs the virtio-gpu resource. Decide by measuring.
+- **Compiler intermediate code:** our own design or a closer port of ACO's; and whether IL→SPIR-V joins the plan.
+- **OS-Plan placement:** the non-goal change, the decision records, and whether G0–G10 become phases (P10 onwards, alongside Runtime-Perf-Plan.md) or a parallel track.
+- **Venus encoder coverage:** generate the whole API, or only what the samples use, growing it as needed.
+- **Virtual track in `make check`:** whether it is permanent (it needs KVM and a host GPU), or stays opt-in like the hardware track.
