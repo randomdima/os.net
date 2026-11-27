@@ -36,7 +36,10 @@ namespace OsNet.Drivers.Hardware
         public static extern int PciConfigWrite(nint pci, int offset, int width, uint value);
 
         [DllImport("osnet", EntryPoint = "OsNetCap_PciMapBar")]
-        public static extern byte* PciMapBar(nint pci, int bar, uint offset, uint length);
+        public static extern byte* PciMapBar(nint pci, int bar, ulong offset, ulong length, int caching);
+
+        [DllImport("osnet", EntryPoint = "OsNetCap_PciBar")]
+        public static extern int PciBar(nint pci, int bar, ulong* address, ulong* size);
 
         [DllImport("osnet", EntryPoint = "OsNetCap_PciMsiX")]
         public static extern nint PciMsiX(nint pci, int entry);

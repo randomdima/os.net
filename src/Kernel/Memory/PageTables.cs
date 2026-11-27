@@ -32,6 +32,7 @@ namespace OsNet.Kernel.Memory
         private const ulong CacheDisable = 1UL << 4;
         private const ulong HugePage = 1UL << 7;            // in PD/PDPT entries
         private const ulong Pat4K = 1UL << 7;               // in PT entries
+        private const ulong Pat2M = 1UL << 12;              // in PD entries with HugePage
         private const ulong GlobalBit = 1UL << 8;
         private const ulong NoExecute = 1UL << 63;
         private const ulong AddressMask = 0x000F_FFFF_FFFF_F000;
@@ -62,13 +63,13 @@ namespace OsNet.Kernel.Memory
             *entry = (physicalAddress & AddressMask) | LeafBits(flags) | CacheBits4K(cache);
         }
 
-        public void Map2M(ulong virtualAddress, ulong physicalAddress, PageFlags flags)
+        public void Map2M(ulong virtualAddress, ulong physicalAddress, PageFlags flags, CacheMode cache = CacheMode.WriteBack)
         {
             ulong* pd = Walk(virtualAddress, 2, create: true);
             ulong* entry = &pd[Index(virtualAddress, 2)];
             if ((*entry & Present) != 0)
                 Panic.Halt("2 MiB page already mapped");
-            *entry = (physicalAddress & AddressMask) | LeafBits(flags) | HugePage;
+            *entry = (physicalAddress & AddressMask) | LeafBits(flags) | HugePage | CacheBits2M(cache);
         }
 
         /// <summary>Creates the page table (level 1) covering <paramref name="virtualAddress"/> if it is missing.</summary>
@@ -181,6 +182,17 @@ namespace OsNet.Kernel.Memory
             {
                 case CacheMode.Uncached: return CacheDisable | WriteThrough;    // PAT3
                 case CacheMode.WriteCombining: return Pat4K | WriteThrough;      // PAT5
+                default: return 0;                                               // PAT0
+            }
+        }
+
+        /// <remarks>In a 2 MiB entry the PAT bit is bit 12 (bit 7 is the page-size bit).</remarks>
+        private static ulong CacheBits2M(CacheMode cache)
+        {
+            switch (cache)
+            {
+                case CacheMode.Uncached: return CacheDisable | WriteThrough;    // PAT3
+                case CacheMode.WriteCombining: return Pat2M | WriteThrough;      // PAT5
                 default: return 0;                                               // PAT0
             }
         }

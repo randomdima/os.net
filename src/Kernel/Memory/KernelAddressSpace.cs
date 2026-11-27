@@ -123,16 +123,36 @@ namespace OsNet.Kernel.Memory
             return start;
         }
 
-        /// <summary>Maps device registers; returns the virtual address corresponding to <paramref name="physical"/>.</summary>
+        /// <summary>
+        /// Maps device memory (registers, a BAR's memory); returns the virtual address corresponding to
+        /// <paramref name="physical"/>. A range of 2 MiB or more is mapped with 2 MiB pages wherever the physical
+        /// address allows, its virtual address congruent to the physical one modulo 2 MiB.
+        /// </summary>
         public static ulong MapMmio(ulong physical, ulong bytes, CacheMode cache = CacheMode.Uncached)
         {
             ulong first = PhysicalMemory.AlignDown(physical, PageTables.Size4K);
             ulong length = PhysicalMemory.AlignUp(physical + bytes, PageTables.Size4K) - first;
-            ulong virtualBase = ReserveRange(length);
-            InterruptGuard guard = InterruptGuard.Enter();
-            for (ulong offset = 0; offset < length; offset += PageTables.Size4K)
-                s_tables.Map4K(virtualBase + offset, first + offset, PageFlags.Writable, cache);
-            guard.Exit();
+            bool large = length >= PageTables.Size2M;
+            ulong virtualBase = ReserveRange(large ? length + PageTables.Size2M : length);
+            if (large)
+                virtualBase = PhysicalMemory.AlignUp(virtualBase, PageTables.Size2M) + (first & (PageTables.Size2M - 1));
+            ulong offset = 0;
+            while (offset < length)
+            {
+                // A page at a time with interrupts off: a BAR of a few GiB is thousands of entries (OS-Plan.md §5.1).
+                InterruptGuard guard = InterruptGuard.Enter();
+                if (large && ((first + offset) & (PageTables.Size2M - 1)) == 0 && length - offset >= PageTables.Size2M)
+                {
+                    s_tables.Map2M(virtualBase + offset, first + offset, PageFlags.Writable, cache);
+                    offset += PageTables.Size2M;
+                }
+                else
+                {
+                    s_tables.Map4K(virtualBase + offset, first + offset, PageFlags.Writable, cache);
+                    offset += PageTables.Size4K;
+                }
+                guard.Exit();
+            }
             return virtualBase + (physical - first);
         }
 

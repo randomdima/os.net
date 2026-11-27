@@ -72,6 +72,7 @@ namespace OsNet.Kernel.Drivers.Pci
                     if (*(ushort*)functionConfig == NoDevice)
                         continue;
                     var found = new PciDevice(bus, device, function, functionConfig);
+                    found.SizeBars();
                     s_devices.Add(found);
                     if (found.Class == ClassBridge && found.Subclass == SubclassPciBridge)
                     {

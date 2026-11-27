@@ -70,11 +70,30 @@ namespace OsNet.Drivers.Hardware
         public void EnableMemoryAndBusMaster()
             => Write16(CommandRegister, (ushort)(Read16(CommandRegister) | CommandMemorySpace | CommandBusMaster | CommandInterruptDisable));
 
-        /// <summary><paramref name="length"/> bytes at <paramref name="offset"/> into memory BAR <paramref name="bar"/>; null if it is not a memory BAR.</summary>
+        /// <summary>Registers: <paramref name="length"/> bytes at <paramref name="offset"/> into memory BAR <paramref name="bar"/>, uncached; null if it is not a memory BAR or the range is not inside it.</summary>
         public MmioRegion MapBar(int bar, uint offset, uint length)
         {
-            byte* mapped = Nucleus.PciMapBar(Handle, bar, offset, length);
+            byte* mapped = Nucleus.PciMapBar(Handle, bar, offset, length, (int)MemoryCaching.Uncached);
             return mapped == null ? null : new MmioRegion(mapped, length);
+        }
+
+        /// <summary>
+        /// Memory the CPU reads and writes like RAM: <paramref name="length"/> bytes at <paramref name="offset"/> into
+        /// memory BAR <paramref name="bar"/> with <paramref name="caching"/>; null if it is not a memory BAR or the range
+        /// is not inside it. Mapping the same range with the same caching again returns the same memory.
+        /// </summary>
+        public DeviceMemory MapMemory(int bar, ulong offset, ulong length, MemoryCaching caching)
+        {
+            byte* mapped = Nucleus.PciMapBar(Handle, bar, offset, length, (int)caching);
+            return mapped == null ? null : new DeviceMemory(mapped, length, caching);
+        }
+
+        /// <summary>Memory BAR <paramref name="bar"/>'s place and size, sized by the nucleus at enumeration; null if it is not a memory BAR.</summary>
+        public PciBar? Bar(int bar)
+        {
+            ulong address, size;
+            int flags = Nucleus.PciBar(Handle, bar, &address, &size);
+            return flags < 0 ? null : new PciBar(bar, address, size, (flags & 1) != 0, (flags & 2) != 0);
         }
 
         /// <summary>The interrupt line MSI-X table entry <paramref name="entry"/> signals; null without MSI-X or vectors.</summary>
@@ -90,6 +109,41 @@ namespace OsNet.Drivers.Hardware
             if (handle != 0)
                 Nucleus.PciClose(handle);
         }
+    }
+
+    /// <summary>A memory BAR: where the firmware placed it and how large it is.</summary>
+    public readonly record struct PciBar(int Index, ulong Address, ulong Size, bool Is64Bit, bool Prefetchable);
+
+    /// <summary>How the CPU caches a BAR mapping (the nucleus's page attributes).</summary>
+    public enum MemoryCaching
+    {
+        /// <summary>Registers: every access reaches the device, in order.</summary>
+        Uncached = 0,
+        /// <summary>Memory the CPU streams writes into (a framebuffer, VRAM): writes combine, reads are uncached.</summary>
+        WriteCombining = 1,
+        /// <summary>Host memory a virtual device exposes (virtio shared memory the host maps cached).</summary>
+        WriteBack = 2,
+    }
+
+    /// <summary>
+    /// A BAR's memory, mapped once for the driver's life and possibly larger than 4 GiB: plain memory accesses, bounds-checked
+    /// per request, never the GC heap (GPU-Plan.md §4.5a).
+    /// </summary>
+    public sealed unsafe class DeviceMemory(byte* address, ulong length, MemoryCaching caching)
+    {
+        public ulong Length => length;
+        public MemoryCaching Caching => caching;
+
+        /// <summary>The CPU's view of [<paramref name="offset"/>, <paramref name="offset"/> + <paramref name="bytes"/>).</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The range is not inside the mapping.</exception>
+        public byte* At(ulong offset, ulong bytes)
+        {
+            if (offset > length || bytes > length - offset)
+                throw new ArgumentOutOfRangeException(nameof(offset), "device memory access outside the mapping");
+            return address + offset;
+        }
+
+        public Span<byte> Span(ulong offset, int bytes) => new Span<byte>(At(offset, (ulong)bytes), bytes);
     }
 
     /// <summary>Device registers: volatile accesses of exactly the given width (OS-Plan.md §5.2), checked against the region.</summary>

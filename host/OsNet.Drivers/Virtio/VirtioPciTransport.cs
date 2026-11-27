@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using OsNet.Drivers.Hardware;
 
 namespace OsNet.Drivers.Virtio
@@ -20,6 +21,7 @@ namespace OsNet.Drivers.Virtio
         private const byte ConfigCommon = 1;
         private const byte ConfigNotify = 2;
         private const byte ConfigDevice = 4;
+        private const byte ConfigSharedMemory = 8;
 
         private const byte StatusAcknowledge = 1;
         private const byte StatusDriver = 2;
@@ -48,6 +50,7 @@ namespace OsNet.Drivers.Virtio
         private readonly MmioRegion _common;
         private readonly MmioRegion _notify;
         private readonly uint _notifyMultiplier;
+        private readonly List<VirtioSharedMemory> _sharedMemory = new List<VirtioSharedMemory>();
         private int _nextMsixEntry;
 
         public VirtioPciTransport(PciFunction pci)
@@ -73,6 +76,10 @@ namespace OsNet.Drivers.Virtio
                     case ConfigDevice when DeviceConfig == null:
                         DeviceConfig = pci.MapBar(bar, offset, length);
                         break;
+                    case ConfigSharedMemory:            // struct virtio_pci_cap64 (4.1.4.7): the high halves follow
+                        _sharedMemory.Add(new VirtioSharedMemory(pci.Read8(capability + 5), bar,
+                            offset | (ulong)pci.Read32(capability + 16) << 32, length | (ulong)pci.Read32(capability + 20) << 32));
+                        break;
                 }
             }
             if (_common == null || _notify == null)
@@ -81,6 +88,23 @@ namespace OsNet.Drivers.Virtio
 
         /// <summary>The device-specific configuration structure (e.g. virtio-blk's capacity).</summary>
         public MmioRegion DeviceConfig { get; }
+
+        /// <summary>The device's shared memory regions (virtio spec 2.10), as its capabilities describe them.</summary>
+        public IReadOnlyList<VirtioSharedMemory> SharedMemory => _sharedMemory;
+
+        /// <summary>Shared memory region <paramref name="id"/>, if the device has one.</summary>
+        public VirtioSharedMemory? FindSharedMemory(byte id)
+        {
+            foreach (VirtioSharedMemory region in _sharedMemory)
+            {
+                if (region.Id == id)
+                    return region;
+            }
+            return null;
+        }
+
+        /// <summary>Maps all of <paramref name="region"/>; null if the nucleus refuses (not inside its BAR).</summary>
+        public DeviceMemory Map(VirtioSharedMemory region, MemoryCaching caching) => _pci.MapMemory(region.Bar, region.Offset, region.Length, caching);
 
         /// <summary>
         /// Resets the device, acknowledges it, and accepts the subset of <paramref name="wanted"/> it offers
@@ -174,4 +198,7 @@ namespace OsNet.Drivers.Virtio
             throw new InvalidOperationException("virtio " + _pci.Address + ": " + reason);
         }
     }
+
+    /// <summary>A shared memory region: memory of the device's (the host's, for a virtual one) the driver maps through a BAR.</summary>
+    public readonly record struct VirtioSharedMemory(byte Id, int Bar, ulong Offset, ulong Length);
 }

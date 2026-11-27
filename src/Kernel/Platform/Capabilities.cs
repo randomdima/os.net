@@ -51,7 +51,7 @@ namespace OsNet.Kernel.Platform
         private static readonly HandleTable<InterruptGroup> s_groups = new HandleTable<InterruptGroup>();
         private static readonly HandleTable<PortRange> s_ports = new HandleTable<PortRange>();
         private static readonly Dictionary<ulong, ulong> s_dma = new Dictionary<ulong, ulong>();
-        private static readonly Dictionary<(ulong Physical, ulong Bytes), ulong> s_mappings = new Dictionary<(ulong, ulong), ulong>();
+        private static readonly Dictionary<(ulong Physical, ulong Bytes, CacheMode Cache), ulong> s_mappings = new Dictionary<(ulong, ulong, CacheMode), ulong>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
 
         // ---- PCI ----
@@ -109,27 +109,49 @@ namespace OsNet.Kernel.Platform
             return 0;
         }
 
-        /// <summary>OsNetCap_PciMapBar: <paramref name="length"/> bytes at <paramref name="offset"/> into memory BAR <paramref name="bar"/>, uncached; null if it is not a memory BAR.</summary>
+        /// <summary>
+        /// OsNetCap_PciMapBar: <paramref name="length"/> bytes at <paramref name="offset"/> into memory BAR
+        /// <paramref name="bar"/> with <paramref name="caching"/> (0 uncached, for registers; 1 write-combining, for memory
+        /// the CPU streams writes into; 2 write-back, for host memory a virtual device exposes); null if it is not a
+        /// memory BAR, or the range is not inside it.
+        /// </summary>
         /// <remarks>Mappings are kept and shared: mapping the same range again (a restarted driver) returns the same address.</remarks>
-        public static void* PciMapBar(nint pci, int bar, uint offset, uint length)
+        public static void* PciMapBar(nint pci, int bar, ulong offset, ulong length, int caching)
         {
             PciFunction function = s_pci.Get(pci);
             if (function == null || bar < 0 || bar > 5 || length == 0)
                 return null;
+            CacheMode cache = caching switch { 0 => CacheMode.Uncached, 1 => CacheMode.WriteCombining, 2 => CacheMode.WriteBack, _ => (CacheMode)(-1) };
             ulong physical = function.Device.BarAddress(bar);
-            if (physical == 0)
+            ulong size = function.Device.BarSize(bar);
+            if (physical == 0 || (int)cache < 0 || offset >= size || length > size - offset)
                 return null;
-            return (void*)Map(physical + offset, length);
+            return (void*)Map(physical + offset, length, cache);
         }
 
-        private static ulong Map(ulong physical, ulong bytes)
+        /// <summary>OsNetCap_PciBar: memory BAR <paramref name="bar"/>'s address and size; its flags (1: 64-bit, 2: prefetchable), or -1 if it is not a memory BAR.</summary>
+        public static int PciBar(nint pci, int bar, ulong* address, ulong* size)
+        {
+            PciFunction function = s_pci.Get(pci);
+            if (function == null || bar < 0 || bar > 5)
+                return -1;
+            ulong physical = function.Device.BarAddress(bar);
+            if (physical == 0)
+                return -1;
+            uint low = function.Device.ReadDword(0x10 + bar * 4);
+            *address = physical;
+            *size = function.Device.BarSize(bar);
+            return (((low >> 1) & 3) == 2 ? 1 : 0) | ((low & 8) != 0 ? 2 : 0);
+        }
+
+        private static ulong Map(ulong physical, ulong bytes, CacheMode cache)
         {
             lock (s_lock)
             {
-                if (!s_mappings.TryGetValue((physical, bytes), out ulong mapped))
+                if (!s_mappings.TryGetValue((physical, bytes, cache), out ulong mapped))
                 {
-                    mapped = KernelAddressSpace.MapMmio(physical, bytes);
-                    s_mappings.Add((physical, bytes), mapped);
+                    mapped = KernelAddressSpace.MapMmio(physical, bytes, cache);
+                    s_mappings.Add((physical, bytes, cache), mapped);
                 }
                 return mapped;
             }
