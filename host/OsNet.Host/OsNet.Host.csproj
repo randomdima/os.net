@@ -11,9 +11,12 @@
     <DebugType>none</DebugType>
     <!-- Options binding compiled ahead instead of by reflection: about 1.8 s less cold JIT at boot under TCG. -->
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <!-- Microsoft.Extensions.DependencyModel ships with the SDK (Makefile: DEPENDENCY_MODEL), not the shared frameworks. -->
+    <SdkDir Condition="'$(SdkDir)' == ''">$(NetCoreRoot)sdk/$(NETCoreSdkVersion)/</SdkDir>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Reference Include="Microsoft.Extensions.DependencyModel" HintPath="$(SdkDir)Microsoft.Extensions.DependencyModel.dll" Private="false" />
     <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
     <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" />
     <ProjectReference Include="../OsNet.Storage/OsNet.Storage.csproj" />

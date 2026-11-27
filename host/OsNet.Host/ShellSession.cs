@@ -45,6 +45,9 @@ namespace OsNet.Host
                 case "help":
                     Console.WriteLine("  apps        list the apps (ramdisk and /disk/apps)");
                     Console.WriteLine("  run APP ..  run an app with arguments and report its exit code");
+                    Console.WriteLine("  start APP . start an app in the background");
+                    Console.WriteLine("  ps          list the running apps");
+                    Console.WriteLine("  stop ID     stop a running app (by id or name)");
                     Console.WriteLine("  echo TEXT   print TEXT");
                     Console.WriteLine("  ls [DIR]    list a directory (default /)");
                     Console.WriteLine("  cat FILE    print a text file");
@@ -67,6 +70,15 @@ namespace OsNet.Host
                     return true;
                 case "run":
                     RunApp(argument);
+                    return true;
+                case "start":
+                    StartApp(argument);
+                    return true;
+                case "ps":
+                    ListRunning();
+                    return true;
+                case "stop":
+                    StopApp(argument);
                     return true;
                 case "echo":
                     Console.WriteLine(argument);
@@ -127,10 +139,59 @@ namespace OsNet.Host
             }
             string app = commandLine.Split(' ', 2)[0];
             var watch = Stopwatch.StartNew();
-            int exitCode = apps.Run(commandLine);
+            int exitCode;
+            try
+            {
+                exitCode = apps.Run(commandLine);
+            }
+            catch (InvalidOperationException e)
+            {
+                Console.WriteLine($"run: {e.Message}");
+                return;
+            }
             Console.WriteLine(exitCode == IAppManager.NotFound
                 ? $"no app named '{app}'"
                 : $"  {app} exited with {exitCode} after {watch.ElapsedMilliseconds} ms");
+        }
+
+        private void StartApp(string commandLine)
+        {
+            if (commandLine.Length == 0)
+            {
+                Console.WriteLine("usage: start APP [ARGUMENTS]");
+                return;
+            }
+            IRunningApp app;
+            try
+            {
+                app = apps.Start(commandLine);
+            }
+            catch (InvalidOperationException e)
+            {
+                Console.WriteLine($"start: {e.Message}");
+                return;
+            }
+            Console.WriteLine(app == null ? $"no app named '{commandLine.Split(' ', 2)[0]}'" : $"  started {app.Name} as {app.Id}");
+        }
+
+        private void ListRunning()
+        {
+            Console.WriteLine($"  {"ID",4}  {"NAME",-16} {"STATE",-10} {"UP",9}  FDS");
+            foreach (IRunningApp app in apps.Running)
+                Console.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s  {app.OpenDescriptors}");
+        }
+
+        private void StopApp(string id)
+        {
+            IRunningApp app = id.Length == 0 ? null : apps.Find(id);
+            if (app == null)
+            {
+                Console.WriteLine(id.Length == 0 ? "usage: stop ID|NAME" : $"no running app '{id}'");
+                return;
+            }
+            var watch = Stopwatch.StartNew();
+            int exitCode = app.StopAsync().GetAwaiter().GetResult();
+            Console.WriteLine($"  {app.Name} ({app.Id}) stopped with {exitCode} after {watch.ElapsedMilliseconds} ms");
         }
 
         private void ShowNetwork()

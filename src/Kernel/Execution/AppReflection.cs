@@ -321,7 +321,7 @@ namespace OsNet.Kernel.Execution
                 if (!s_typesByHandle.TryGetValue(handle, out location))
                     return null;
             }
-            EcmaModule module = ExecutionEngine.Context.LoadModule(location.Assembly, throwIfNotFound: false);
+            EcmaModule module = LoadContext.FindLoadedModule(location.Assembly);
             if (module == null)
                 return null;
             var type = (MetadataType)module.GetType(MetadataTokens.TypeDefinitionHandle(location.Row));

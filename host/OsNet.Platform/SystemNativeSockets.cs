@@ -131,7 +131,7 @@ namespace OsNet.Platform
                 int error = socket.Accept(out SocketDescriptor accepted);
                 if (error != 0)
                     return error;
-                *acceptedFd = Descriptors.Add(accepted);
+                *acceptedFd = Descriptors.Add(accepted, owner: socket.Owner);       // also when an engine thread accepts for the app
                 if (address != null && addressLength != null && *addressLength >= SockaddrInBytes)
                 {
                     WriteSockaddr(address, accepted.PeerAddress, accepted.PeerPort);
@@ -437,6 +437,8 @@ namespace OsNet.Platform
                 lock (_gate)
                     _signalled = false;
             }
+
+            public void SocketClosed(SocketDescriptor socket) => Notify();
 
             public bool Wait(int milliseconds)
             {

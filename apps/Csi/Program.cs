@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Emit;
+using Microsoft.Extensions.DependencyInjection;
+using OsNet.Apps;
 using OsNet.Apps.CSharp;
 using OsNet.Runtime;
 
 // Interactive C#. Each line is a program of its own: an expression is printed, statements run. Lines are compiled
-// here, by Roslyn, and run from memory as assemblies submission1, submission2, ... Exit code: the number of lines
+// here, by Roslyn, and run from memory as assemblies submission1, submission2, ... in csi's own load context, which
+// unloads with it. Exit code: the number of lines
 // that failed to compile or run.
 const string Usings = "using System;\nusing System.Collections.Generic;\nusing System.IO;\nusing System.Linq;\n#line 1\n";
 Console.WriteLine("C# on os.net: enter an expression or statements; 'exit' leaves.");
-var apps = new AppManager();
+IAppManager apps = App.Services.GetRequiredService<IAppManager>();
 int submissions = 0;
 int failures = 0;
 while (true)

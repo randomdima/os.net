@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Interactive C#: each line is compiled by Roslyn in this process and run from memory (OsNetApps_RunImage). -->
+  <!-- Interactive C#: each line is compiled by Roslyn here and run from memory in csi's load context (IAppManager.RunImage). -->
   <PropertyGroup>
     <AssemblyName>csi</AssemblyName>
     <OutputType>Exe</OutputType>

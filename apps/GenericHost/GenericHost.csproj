@@ -12,5 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
   </ItemGroup>
 </Project>

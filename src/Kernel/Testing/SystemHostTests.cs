@@ -51,11 +51,11 @@ namespace OsNet.Kernel.Testing
             }
         }
 
-        /// <summary>Runs a command line through <c>OsNet.Runtime.AppManager</c>, which finds apps on the data disk as the host's shell does.</summary>
+        /// <summary>Runs a command line through the host's app manager, which finds apps on the data disk as the host's shell does.</summary>
         public static int RunThroughAppManager(string commandLine)
         {
             Ensure();
-            var run = (delegate*<void*, int>)ExecutionEngine.Compile("OsNet.Runtime", "OsNet.Runtime", "AppManager", "RunCommandLine");
+            var run = (delegate*<void*, int>)ExecutionEngine.Compile("OsNet.Host", "OsNet.Host.Apps", "AppManager", "RunForNucleus");
             return run(AppObjects.NewString(commandLine));
         }
     }

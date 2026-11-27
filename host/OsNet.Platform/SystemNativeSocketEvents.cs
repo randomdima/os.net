@@ -41,6 +41,26 @@ namespace OsNet.Platform
 
             public object Gate => _gate;
 
+            /// <summary>Drops the closed socket's registrations: they would keep it, and its buffers, alive.</summary>
+            public void SocketClosed(SocketDescriptor socket)
+            {
+                lock (_gate)
+                {
+                    List<nint> stale = null;
+                    foreach (KeyValuePair<nint, Registration> entry in Registrations)
+                    {
+                        if (entry.Value.Socket == socket)
+                            (stale ??= new List<nint>()).Add(entry.Key);
+                    }
+                    if (stale != null)
+                    {
+                        foreach (nint fd in stale)
+                            Registrations.Remove(fd);
+                    }
+                }
+                Notify();
+            }
+
             public void Notify()
             {
                 lock (_gate)

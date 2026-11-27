@@ -5,7 +5,10 @@ using Internal.TypeSystem.Ecma;
 
 namespace OsNet.Kernel.Execution
 {
-    /// <summary>Runs IL apps from the ramdisk (OS-Plan.md M4). One app domain, created on first use, for now.</summary>
+    /// <summary>
+    /// Runs IL apps (OS-Plan.md M4): one type universe, created on first use, shared by the host and every app; each app's
+    /// own assemblies in a load context of its own (<see cref="LoadContext"/>).
+    /// </summary>
     internal static unsafe class ExecutionEngine
     {
         private static AppTypeSystemContext s_context;
@@ -102,6 +105,12 @@ namespace OsNet.Kernel.Execution
             Runtime.Finalization.EnableRequests();
             void* finalizerLoop = MethodEntryPoints.Code(CoreLib.Method("System.Runtime", "__Finalizer", "ProcessFinalizers"));
             Threading.Scheduler.Create(&RunFinalizerLoop, finalizerLoop, joinable: false);
+
+            // Contains an exception nothing handles on any app thread to its app (Tech-Debt C28).
+            MethodDesc install = (Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
+                ?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType)?.GetMethod("InstallUnhandledExceptionHandler"u8, null);
+            if (install != null)
+                ((delegate*<void>)MethodEntryPoints.Code(install))();
         }
 
         private static void RunFinalizerLoop(void* loop) => ((delegate* unmanaged<void>)loop)();
@@ -122,45 +131,92 @@ namespace OsNet.Kernel.Execution
             return words.Length == 0 ? -1 : Run(words[0], words.AsSpan(1).ToArray());
         }
 
-        /// <summary>Runs <paramref name="appName"/>'s entry point with <paramref name="arguments"/> as its <c>string[] args</c>.</summary>
+        /// <summary>
+        /// Runs <paramref name="appName"/>'s entry point with <paramref name="arguments"/> as its <c>string[] args</c>, in a
+        /// load context of its own that is unloaded once it is no longer referenced. A <c>/system</c> assembly (the system
+        /// host) runs in the shared context.
+        /// </summary>
         public static int Run(string appName, string[] arguments)
         {
-            EcmaModule module = Context.LoadModule(appName, throwIfNotFound: false);
-            return module == null ? -1 : RunModule(module, appName, arguments);
+            Boot.LimineFile* file = Boot.BootModules.Find(appName + ".dll");
+            if (file != null && Boot.BootModules.IsUnder(file, "/system/"))
+                return RunModule(Context.Shared.Load(appName, throwIfNotFound: true), appName, arguments, context: null);
+            LoadContext context = LoadContext.Create(appName);
+            try
+            {
+                EcmaModule module = context.Load(appName, throwIfNotFound: false);
+                return module == null ? -1 : RunModule(module, appName, arguments, context);
+            }
+            finally
+            {
+                context.RequestUnload();
+            }
         }
 
         /// <summary>
-        /// OsNetApps_RunImage: loads an assembly from <paramref name="image"/> (copied; kept for good, like every
-        /// module) and runs its entry point with the arguments in <paramref name="commandLine"/>. The assembly's
-        /// simple name must be new. Returns the exit code; -2 if the image is invalid or the name already loaded.
+        /// OsNetApps_RunImage: loads an assembly from <paramref name="image"/> (copied) into the calling app's load context,
+        /// or a new one when no app calls, and runs its entry point with the arguments in <paramref name="commandLine"/>.
+        /// The assembly's simple name must be new. Returns the exit code; -2 if the image is invalid or the name already loaded.
         /// </summary>
         public static int RunImage(byte* image, int length, char* commandLine, int commandLineLength)
+        {
+            LoadContext caller = LoadContext.OfCallingCode();
+            LoadContext context = caller ?? LoadContext.Create("image");
+            try
+            {
+                return RunImageIn(context, image, length, commandLine, commandLineLength);
+            }
+            finally
+            {
+                if (caller == null)
+                    context.RequestUnload();
+            }
+        }
+
+        public static int RunImageIn(LoadContext context, byte* image, int length, char* commandLine, int commandLineLength)
         {
             var copy = (byte*)Memory.NativeHeap.Allocate((ulong)length);
             new ReadOnlySpan<byte>(image, length).CopyTo(new Span<byte>(copy, length));
             EcmaModule module;
             try
             {
-                module = Context.LoadModuleFromImage(copy, length);
+                module = context.LoadFromImage(copy, length);
             }
             catch (Exception e) when (e is BadImageFormatException or InvalidOperationException or TypeSystemException)
             {
+                Memory.NativeHeap.Free(copy);
                 Diagnostics.Log.WriteLine("os.net: cannot load image: " + e.Message);
                 return -2;
             }
             string[] arguments = new string(commandLine, 0, commandLineLength).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return RunModuleSafely(module, module.Assembly.GetName().Name, arguments, context);
+        }
+
+        /// <summary><see cref="RunModule"/> for callers in app code: a kernel exception becomes exit code -2.</summary>
+        public static int RunModuleSafely(EcmaModule module, string appName, string[] arguments, LoadContext context)
+        {
             try
             {
-                return RunModule(module, module.Assembly.GetName().Name, arguments);
+                return RunModule(module, appName, arguments, context);
             }
-            catch (BadImageFormatException e)
+            catch (Exception e) when (e is BadImageFormatException or TypeSystemException or InvalidOperationException)
             {
-                Diagnostics.Log.WriteLine("os.net: cannot run image: " + e.Message);
+                Diagnostics.Log.WriteLine("os.net: cannot run " + appName + ": " + e.Message);
                 return -2;
             }
         }
 
-        private static int RunModule(EcmaModule module, string appName, string[] arguments)
+        /// <returns>The exit code; 255 if an exception nothing handled ended one of <paramref name="context"/>'s threads.</returns>
+        private static int RunModule(EcmaModule module, string appName, string[] arguments, LoadContext context)
+        {
+            int exitCode = RunEntryPoint(module, appName, arguments);
+            return context != null && context.Crashed ? UnhandledExceptionExitCode : exitCode;
+        }
+
+        /// <summary>As <c>OsNet.Runtime.AppHost</c>'s.</summary>
+        private const int UnhandledExceptionExitCode = 255;
+
+        private static int RunEntryPoint(EcmaModule module, string appName, string[] arguments)
         {
             MethodDesc main = module.EntryPoint ?? throw new BadImageFormatException(appName + " has no entry point");
             MethodSignature signature = main.Signature;
@@ -178,21 +234,29 @@ namespace OsNet.Kernel.Execution
             }
             bool returnsInt = !signature.ReturnType.IsVoid;
             bool takesArguments = signature.Length == 1;
-            void* argumentArray = takesArguments ? NewStringArray(arguments) : null;
-
-            MetadataType host = Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
-            if (host != null)
+            void** argumentHandle = takesArguments ? NewStringArray(arguments) : null;
+            void* argumentArray = argumentHandle == null ? null : *argumentHandle;
+            try
             {
-                string hostMethod = (returnsInt ? "Run" : "RunVoid") + (takesArguments ? "WithArguments" : "");
-                void* hostCode = MethodEntryPoints.Code(host.GetMethod(System.Text.Encoding.UTF8.GetBytes(hostMethod), null));
-                return takesArguments
-                    ? ((delegate*<void*, void*, int>)hostCode)(code, argumentArray)
-                    : ((delegate*<void*, int>)hostCode)(code);
-            }
+                MetadataType host = Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
+                if (host != null)
+                {
+                    string hostMethod = (returnsInt ? "Run" : "RunVoid") + (takesArguments ? "WithArguments" : "");
+                    void* hostCode = MethodEntryPoints.Code(host.GetMethod(System.Text.Encoding.UTF8.GetBytes(hostMethod), null));
+                    return takesArguments
+                        ? ((delegate*<void*, void*, int>)hostCode)(code, argumentArray)
+                        : ((delegate*<void*, int>)hostCode)(code);
+                }
 
-            if (takesArguments)
-                return returnsInt ? ((delegate*<void*, int>)code)(argumentArray) : CallVoid((delegate*<void*, void>)code, argumentArray);
-            return returnsInt ? ((delegate*<int>)code)() : CallVoid((delegate*<void>)code);
+                if (takesArguments)
+                    return returnsInt ? ((delegate*<void*, int>)code)(argumentArray) : CallVoid((delegate*<void*, void>)code, argumentArray);
+                return returnsInt ? ((delegate*<int>)code)() : CallVoid((delegate*<void>)code);
+            }
+            finally
+            {
+                if (argumentHandle != null)
+                    Runtime.RuntimeServices.FreeHandle(argumentHandle);
+            }
         }
 
         private static int CallVoid(delegate*<void> main)
@@ -205,22 +269,6 @@ namespace OsNet.Kernel.Execution
         {
             main(arguments);
             return 0;
-        }
-
-        /// <summary>OsNetApps_Run: runs another app from app code (same domain, same thread).</summary>
-        /// <returns>The exit code; -1 if there is no such app, -2 if it cannot run (no entry point, say).</returns>
-        public static int RunFromApp(char* name, int length)
-        {
-            string commandLine = new string(name, 0, length);
-            try
-            {
-                return RunCommandLine(commandLine);
-            }
-            catch (Exception e)         // a kernel exception: it must not unwind into the calling app's frames
-            {
-                Diagnostics.Log.WriteLine("os.net: cannot run " + commandLine + ": " + e.Message);
-                return -2;
-            }
         }
 
         /// <summary>OsNetApps_TypeName: the full name of an app object's type, into <paramref name="buffer"/>.</summary>
@@ -236,7 +284,7 @@ namespace OsNet.Kernel.Execution
             return length;
         }
 
-        /// <summary>OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>), newline-separated, into <paramref name="buffer"/>.</summary>
+        /// <summary>OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>, assemblies with an entry point), newline-separated, into <paramref name="buffer"/>.</summary>
         /// <returns>The list's full length: when over <paramref name="capacity"/>, only a prefix was written.</returns>
         /// <remarks>Apps on the data disk are the host's to list: the nucleus does not read the disk.</remarks>
         public static int ListApps(char* buffer, int capacity)
@@ -246,7 +294,7 @@ namespace OsNet.Kernel.Execution
             {
                 Boot.LimineFile* file = Boot.BootModules.Get(i);
                 string name = Boot.BootModules.FileName(file);
-                if (Boot.BootModules.IsUnder(file, "/apps/") && name.EndsWith(".dll", StringComparison.Ordinal))
+                if (Boot.BootModules.IsUnder(file, "/apps/") && name.EndsWith(".dll", StringComparison.Ordinal) && LoadContext.HasEntryPoint(file))
                     names.Add(name.Substring(0, name.Length - ".dll".Length));
             }
             string text = string.Join('\n', names);
@@ -256,41 +304,22 @@ namespace OsNet.Kernel.Execution
             return text.Length;
         }
 
-        /// <summary>
-        /// OsNetApps_ProvideImage: makes the assembly <paramref name="name"/> loadable from <paramref name="image"/>
-        /// (copied), unless the ramdisk has it or it is provided or loaded already. Provided assemblies never bind
-        /// privileged entry points (<see cref="NativeBinding"/>).
-        /// </summary>
-        /// <returns>1 if taken, 0 if not.</returns>
-        public static int ProvideImage(char* name, int nameLength, byte* image, int length)
-        {
-            try
-            {
-                return Context.Provide(new string(name, 0, nameLength), image, length) ? 1 : 0;
-            }
-            catch (Exception e)         // a kernel exception: it must not unwind into the calling app's frames
-            {
-                Diagnostics.Log.WriteLine("os.net: cannot take an image: " + e.Message);
-                return 0;
-            }
-        }
-
-        /// <summary>An app-world copy of <paramref name="items"/>, kept alive by a handle while app code may hold it only in registers.</summary>
-        private static void* NewStringArray(string[] items)
+        /// <summary>An app-world copy of <paramref name="items"/>, held by the returned handle while the entry point runs.</summary>
+        private static void** NewStringArray(string[] items)
         {
             TypeDesc arrayType = Context.GetWellKnownType(WellKnownType.String).MakeArrayType();
             void* array = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(arrayType), items.Length);
-            Runtime.RuntimeServices.AllocateHandle(array);
+            void** handle = Runtime.RuntimeServices.AllocateHandle(array);
             var elements = (void**)((byte*)array + 2 * sizeof(void*));         // after the MethodTable pointer and length
             for (int i = 0; i < items.Length; i++)
                 elements[i] = AppObjects.NewString(items[i]);              // the array is reachable: its elements are too
-            return array;
+            return handle;
         }
 
-        /// <summary>The compiled code of <paramref name="typeName"/>.<paramref name="methodName"/> in an app; for tests and diagnostics.</summary>
-        public static void* Compile(string appName, string typeNamespace, string typeName, string methodName)
+        /// <summary>The compiled code of <paramref name="typeName"/>.<paramref name="methodName"/> in a shared assembly; for tests and diagnostics.</summary>
+        public static void* Compile(string assemblyName, string typeNamespace, string typeName, string methodName)
         {
-            EcmaModule module = Context.LoadModule(appName, throwIfNotFound: true);
+            EcmaModule module = Context.LoadModule(assemblyName, throwIfNotFound: true);
             var type = (MetadataType)module.GetType(System.Text.Encoding.UTF8.GetBytes(typeNamespace), System.Text.Encoding.UTF8.GetBytes(typeName));
             MethodDesc method = type.GetMethod(System.Text.Encoding.UTF8.GetBytes(methodName), null)
                 ?? throw new MissingMethodException(typeName, methodName);

@@ -32,6 +32,9 @@ namespace OsNet.Host
             await Check("host.net_ping", PingsGatewayAndLoopback);
             await Check("host.net_dns", DnsResolves);
             await Check("host.virtio_net_interrupts", VirtioNetUsesInterrupts);
+            await Check("host.app_releases_descriptors", AppReleasesDescriptors);
+            await Check("host.apps_share_services", AppsShareServices);
+            await Check("host.app_crash_contained", AppCrashContained);
             Nucleus.TestsDone();
         }, stoppingToken);
 
@@ -51,6 +54,53 @@ namespace OsNet.Host
         }
 
         private IBlockDevice Disk => services.GetRequiredKeyedService<IBlockDevice>("disk0");
+
+        private Apps.AppManager AppManager => services.GetRequiredService<Apps.AppManager>();
+
+        /// <summary>
+        /// apps/Leaky opens files and sockets, ignores the stop request and blocks on a socket: stopping it closes all of them,
+        /// which wakes it, and its listener's port can be bound again.
+        /// </summary>
+        private async Task<bool> AppReleasesDescriptors()
+        {
+            OsNet.Apps.IRunningApp app = AppManager.Start("leaky");
+            for (int i = 0; i < 600 && app.OpenDescriptors < 6; i++)
+                await Task.Delay(100);
+            int held = app.OpenDescriptors;
+            int exitCode = await app.StopAsync();
+            int left = app.OpenDescriptors;
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 7777);
+            listener.Start();
+            logger.LogInformation("leaky held {Held} descriptors, {Left} left after stop (exit code {ExitCode}); port 7777 bound again", held, left, exitCode);
+            return held >= 6 && left == 0;
+        }
+
+        /// <summary>
+        /// apps/GreetServer exports a greeter; apps/GreetClient imports it, exchanges objects by reference, then keeps calling
+        /// while the server stops: its calls fail with ServiceRevokedException and it carries on to exit 0.
+        /// </summary>
+        private async Task<bool> AppsShareServices()
+        {
+            Apps.AppManager apps = AppManager;
+            OsNet.Apps.IRunningApp server = apps.Start("greetserver");
+            for (int i = 0; i < 600 && !apps.Exports.Exported().Any(export => export.Name == "greeter"); i++)
+                await Task.Delay(100);
+            int direct = apps.Run("greetclient");
+            OsNet.Apps.IRunningApp watcher = apps.Start("greetclient watch");
+            await Task.Delay(3000);
+            int serverExit = await server.StopAsync();
+            int watcherExit = await watcher.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+            logger.LogInformation("greetclient {Direct}, watching {Watcher}; greetserver stopped with {Server}", direct, watcherExit, serverExit);
+            return direct == 0 && watcherExit == 0 && serverExit == 0 && !apps.Exports.Exported().Any(export => export.Name == "greeter");
+        }
+
+        /// <summary>An exception nothing handles on one of an app's threads ends that app with 255; the host carries on.</summary>
+        private Task<bool> AppCrashContained()
+        {
+            int thread = AppManager.Run("fault thread");
+            int pool = AppManager.Run("fault pool");
+            return Task.FromResult(thread == OsNet.Apps.IAppManager.Crashed && pool == OsNet.Apps.IAppManager.Crashed && AppManager.Run("hello") == 0);
+        }
 
         /// <summary>The enumerator found the disk and the network interface and gave them to their virtio drivers.</summary>
         private Task<bool> PciDriversMatched()

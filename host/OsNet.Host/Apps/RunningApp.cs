@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using OsNet.Apps;
+using OsNet.Platform;
+using OsNet.Runtime;
+
+namespace OsNet.Host.Apps
+{
+    /// <summary>
+    /// One started app and its scope (OS-Plan.md §3.7): its load context (whose id is the app's), a cancellation token, a
+    /// service container, the descriptors it opens and the services it exports. The app's first thread runs its entry
+    /// point, or a host-aware app's hosted services, with <see cref="App.Current"/> set to this.
+    /// </summary>
+    internal sealed class RunningApp : IRunningApp, IAppEnvironment
+    {
+        /// <summary>RyuJIT compiles on the calling thread's stack, deeply for Roslyn; committed as it grows.</summary>
+        private const int StackBytes = 4 * 1024 * 1024;
+
+        private readonly AppManager _manager;
+        private readonly CancellationTokenSource _stopping = new CancellationTokenSource();
+        private readonly TaskCompletionSource<int> _completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly AppDescriptor _descriptor;
+        private ServiceProvider _services;
+        private int _state = (int)AppState.Running;
+        private int _scopeDisposed;
+        private Task<int> _stop;
+
+        public RunningApp(AppManager manager, int id, AppDescriptor descriptor, string commandLine)
+        {
+            _manager = manager;
+            _descriptor = descriptor;
+            Id = id;
+            CommandLine = commandLine;
+            StartedAt = Environment.TickCount64;
+        }
+
+        public int Id { get; }
+        public string Name => _descriptor.Name;
+        public string CommandLine { get; }
+        public string BaseDirectory => _descriptor.BaseDirectory;
+        public long StartedAt { get; }
+        public CancellationToken Stopping => _stopping.Token;
+        public Task<int> Completion => _completion.Task;
+        public IServiceProvider Services => _services;
+        public int OpenDescriptors => SystemAbi.Descriptors.CountOwnedBy(Id);
+        public IReadOnlyDictionary<string, string> RuntimeProperties => _descriptor.RuntimeProperties;
+
+        public AppState State
+        {
+            get
+            {
+                if ((AppState)Volatile.Read(ref _state) == AppState.Unloading && Nucleus.ContextState(Id) == 2)
+                    Volatile.Write(ref _state, (int)AppState.Unloaded);
+                return (AppState)Volatile.Read(ref _state);
+            }
+        }
+
+        /// <summary>Builds the app's container and starts its first thread, outside the caller's execution context.</summary>
+        public void Start(IServiceCollection hostFacades)
+        {
+            _services = hostFacades.BuildServiceProvider();
+            var thread = new Thread(Main, StackBytes) { Name = Name, IsBackground = true };
+            thread.UnsafeStart();
+        }
+
+        private void Main()
+        {
+            ThreadRoles.Set(ThreadRoles.Role.App);
+            int exitCode;
+            using (App.Enter(this))
+            {
+                try
+                {
+                    exitCode = Nucleus.RunContext(Id, CommandLine);
+                    if (exitCode == -3)
+                        exitCode = RunHostAware();
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine($"{Name}: {e.Message}");
+                    exitCode = IAppManager.Crashed;
+                }
+            }
+            _manager.Ended(this, exitCode);
+        }
+
+        /// <summary>
+        /// A host-aware app (<see cref="IAppStartup"/>): its registrations join the host's facades in its own container, and
+        /// its hosted services run until it is stopped.
+        /// </summary>
+        private int RunHostAware()
+        {
+            nint startupType = Nucleus.StartupType(Id, Name);
+            if (startupType == 0)
+            {
+                Console.WriteLine($"{Name}: no entry point and no [assembly: AppStartup]");
+                return IAppManager.Crashed;
+            }
+            var startup = (IAppStartup)Activator.CreateInstance(Type.GetTypeFromHandle(RuntimeTypeHandle.FromIntPtr(startupType)));
+            IServiceCollection services = _manager.HostFacades(this);
+            startup.ConfigureServices(services);
+            ServiceProvider facades = _services;
+            _services = services.BuildServiceProvider();
+            facades.Dispose();
+            var started = new List<IHostedService>();
+            try
+            {
+                foreach (IHostedService service in _services.GetServices<IHostedService>())
+                {
+                    service.StartAsync(Stopping).GetAwaiter().GetResult();
+                    started.Add(service);
+                }
+                Stopping.WaitHandle.WaitOne();
+            }
+            catch (OperationCanceledException) when (Stopping.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                for (int i = started.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        started[i].StopAsync(CancellationToken.None).Wait(TimeSpan.FromSeconds(5));
+                    }
+                    catch (Exception e)
+                    {
+                        Console.WriteLine($"{Name}: stopping {started[i].GetType().Name}: {e.Message}");
+                    }
+                }
+            }
+            return 0;
+        }
+
+        /// <summary>Asks the app to stop (its token), once.</summary>
+        public bool Cancel()
+        {
+            if (Interlocked.CompareExchange(ref _state, (int)AppState.Stopping, (int)AppState.Running) != (int)AppState.Running)
+                return false;
+            _stopping.Cancel();
+            return true;
+        }
+
+        public Task<int> StopAsync()
+        {
+            lock (_completion)
+                return _stop ??= _manager.StopAsync(this);
+        }
+
+        /// <summary>
+        /// Ends the scope: revokes the app's exports, closes its descriptors (waking threads blocked on them) and disposes
+        /// its container; then its load context may be unloaded.
+        /// </summary>
+        /// <returns>How many descriptors were closed.</returns>
+        public int DisposeScope()
+        {
+            if (Interlocked.Exchange(ref _scopeDisposed, 1) != 0)
+                return 0;
+            _manager.Exports.RevokeOwnedBy(Id);
+            int closed = SystemAbi.Descriptors.CloseOwnedBy(Id);
+            try
+            {
+                _services?.Dispose();
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"{Name}: disposing its services: {e.Message}");
+            }
+            return closed;
+        }
+
+        public void Complete(int exitCode)
+        {
+            Interlocked.CompareExchange(ref _state, (int)AppState.Stopping, (int)AppState.Running);
+            _completion.TrySetResult(exitCode);
+        }
+
+        public void MarkUnloading() => Volatile.Write(ref _state, (int)AppState.Unloading);
+    }
+}

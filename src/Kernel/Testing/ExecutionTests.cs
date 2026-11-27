@@ -332,7 +332,8 @@ namespace OsNet.Kernel.Testing
         /// <summary>A loop-free method starts at tier 0; calls through its entry point past the threshold get it recompiled optimized.</summary>
         private static void TieringPromotesHotMethods()
         {
-            var type = (Internal.TypeSystem.MetadataType)ExecutionEngine.Context.LoadModule("objects", throwIfNotFound: true)
+            LoadContext context = LoadContext.Create("objects-tiering");
+            var type = (Internal.TypeSystem.MetadataType)context.Load("objects", throwIfNotFound: true)
                 .GetType("OsNet.Apps.Objects"u8, "Program"u8);
             Internal.TypeSystem.MethodDesc points = type.GetMethod("Points"u8, null);
             var entry = (delegate*<int>)MethodEntryPoints.EntryPoint(points);
@@ -344,6 +345,7 @@ namespace OsNet.Kernel.Testing
             Assert.True(MethodEntryPoints.IsOptimized(points), "Points() recompiled optimized after 100 calls");
             Assert.Equal(30, (ulong)entry(), "same result from the optimized code");
             Assert.Equal(3000, (ulong)sum, "100 calls across the tiers");
+            context.RequestUnload();
         }
 
         private static void AppNotFound() => Assert.Equal(unchecked((ulong)-1), (ulong)(long)ExecutionEngine.Run("no-such-app"), "missing app");
@@ -355,11 +357,14 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
         }
 
-        /// <summary>An exception nothing catches on an app's own thread or a pool worker ends that thread only.</summary>
+        /// <summary>
+        /// An exception nothing catches on an app's own thread or a pool worker ends that thread, after its <c>finally</c>
+        /// blocks ran, and the app with 255 (Tech-Debt C28); the pool keeps its worker.
+        /// </summary>
         private static void AppThreadUnhandledException()
         {
-            Assert.Equal(3, (ulong)ExecutionEngine.Run("fault", new[] { "thread" }), "fault thread: Join returns, main continues");
-            Assert.Equal(4, (ulong)ExecutionEngine.Run("fault", new[] { "pool" }), "fault pool: the pool still runs work");
+            Assert.Equal(255, (ulong)ExecutionEngine.Run("fault", new[] { "thread" }), "fault thread: the app ends with 255");
+            Assert.Equal(255, (ulong)ExecutionEngine.Run("fault", new[] { "pool" }), "fault pool: the app ends with 255");
             Assert.Equal(0, (ulong)ExecutionEngine.Run("smoke"), "another app runs afterwards");
         }
 

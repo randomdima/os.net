@@ -1,0 +1,374 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using Internal.TypeSystem;
+using Internal.TypeSystem.Ecma;
+using OsNet.Kernel.Boot;
+
+namespace OsNet.Kernel.Execution
+{
+    internal enum LoadContextState
+    {
+        Live,
+        /// <summary>Stopped: reclaimed by the first collection that finds nothing outside it referencing its types or code.</summary>
+        Unloading,
+        Collected,
+    }
+
+    /// <summary>
+    /// A set of assemblies loaded together (OS-Plan.md §3.7, §3.11): the shared context (id 0) holds CoreLib, the framework,
+    /// the system assemblies and the shared libraries the host provides; each app gets a collectible context of its own for
+    /// its private assemblies, whose types, statics and code go away when it is unloaded.
+    /// </summary>
+    /// <remarks>
+    /// <para>Resolution from a collectible context: its own modules, then the shared context's (the ramdisk's <c>/system</c>,
+    /// then what the host provided for all apps), then its own images (provided, or the ramdisk's <c>/apps</c>), then the
+    /// host (<see cref="AssemblyRequests"/>). Shared names therefore always bind shared, and no app sees another's private
+    /// assemblies.</para>
+    /// <para>A private assembly name is loaded by one live context at a time: reflection maps metadata to types by assembly
+    /// name (<see cref="FindLoadedModule"/>).</para>
+    /// </remarks>
+    internal sealed unsafe class LoadContext : IModuleResolver
+    {
+        private static readonly List<LoadContext> s_contexts = new List<LoadContext>();
+        private static readonly System.Threading.Lock s_registryLock = new System.Threading.Lock();
+
+        private readonly AppTypeSystemContext _typeSystem;
+        private readonly Dictionary<string, EcmaModule> _modules = new Dictionary<string, EcmaModule>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (nint Image, int Length)> _provided = new Dictionary<string, (nint, int)>(StringComparer.OrdinalIgnoreCase);
+        private readonly System.Threading.Lock _lock = new System.Threading.Lock();
+
+        public readonly int Id;
+        public readonly string Name;
+        private volatile LoadContextState _state;
+
+        /// <summary>An exception nothing handled ended one of the context's threads: its app exits with 255.</summary>
+        public volatile bool Crashed;
+
+        private LoadContext(AppTypeSystemContext typeSystem, int id, string name)
+        {
+            _typeSystem = typeSystem;
+            Id = id;
+            Name = name;
+        }
+
+        public bool IsCollectible => Id != 0;
+        public LoadContextState State => _state;
+
+        /// <summary>The shared context of <paramref name="typeSystem"/>; id 0 for the engine's own.</summary>
+        public static LoadContext CreateShared(AppTypeSystemContext typeSystem) => new LoadContext(typeSystem, 0, "shared");
+
+        /// <summary>A new collectible context in the engine's type universe.</summary>
+        public static LoadContext Create(string name)
+        {
+            AppTypeSystemContext typeSystem = ExecutionEngine.Context;
+            lock (s_registryLock)
+            {
+                if (s_contexts.Count == 0)
+                    s_contexts.Add(typeSystem.Shared);
+                var context = new LoadContext(typeSystem, s_contexts.Count, name);
+                s_contexts.Add(context);
+                return context;
+            }
+        }
+
+        /// <summary>The context with <paramref name="id"/>; null if there is none or it was collected.</summary>
+        public static LoadContext Find(int id)
+        {
+            if (id == 0)
+                return ExecutionEngine.Context.Shared;
+            lock (s_registryLock)
+                return id > 0 && id < s_contexts.Count && s_contexts[id]._state != LoadContextState.Collected ? s_contexts[id] : null;
+        }
+
+        /// <summary>Every collectible context not yet collected.</summary>
+        public static List<LoadContext> Collectible()
+        {
+            var result = new List<LoadContext>();
+            lock (s_registryLock)
+            {
+                for (int i = 1; i < s_contexts.Count; i++)
+                {
+                    if (s_contexts[i]._state != LoadContextState.Collected)
+                        result.Add(s_contexts[i]);
+                }
+            }
+            return result;
+        }
+
+        // ---- ownership ----
+
+        /// <summary>The context of the module <paramref name="module"/> was loaded into.</summary>
+        public static LoadContext OfModule(ModuleDesc module)
+            => module is EcmaModule ecma ? ExecutionEngine.Context.ContextOf(ecma) : ExecutionEngine.Context.Shared;
+
+        /// <summary>
+        /// The context that owns <paramref name="type"/>: the collectible context of its definition or of any type it is
+        /// built from (<c>List&lt;AppType&gt;</c> is the app's), else the shared one.
+        /// </summary>
+        public static LoadContext Of(TypeDesc type)
+        {
+            switch (type)
+            {
+                case EcmaType ecma:
+                    return OfModule(ecma.Module);
+                case ParameterizedType parameterized:
+                    return Of(parameterized.ParameterType);
+                case InstantiatedType instantiated:
+                {
+                    LoadContext owner = Of(instantiated.GetTypeDefinition());
+                    foreach (TypeDesc argument in instantiated.Instantiation)
+                        owner = Combine(owner, Of(argument));
+                    return owner;
+                }
+                case FunctionPointerType pointer:
+                {
+                    LoadContext owner = Of(pointer.Signature.ReturnType);
+                    for (int i = 0; i < pointer.Signature.Length; i++)
+                        owner = Combine(owner, Of(pointer.Signature[i]));
+                    return owner;
+                }
+                default:
+                    return ExecutionEngine.Context.Shared;
+            }
+        }
+
+        /// <summary>The context that owns <paramref name="method"/>: its owning type's, or that of a type it is instantiated over.</summary>
+        public static LoadContext Of(MethodDesc method)
+        {
+            LoadContext owner = Of(method.OwningType);
+            foreach (TypeDesc argument in method.Instantiation)
+                owner = Combine(owner, Of(argument));
+            return owner;
+        }
+
+        private static LoadContext Combine(LoadContext first, LoadContext second) => first.IsCollectible ? first : second;
+
+        // ---- assemblies ----
+
+        /// <summary>
+        /// Makes <paramref name="simpleName"/> loadable here from a copy of <paramref name="image"/>, unless the context
+        /// has it already or, for a collectible one, the shared context does.
+        /// </summary>
+        /// <returns>True if the image was taken.</returns>
+        public bool Provide(string simpleName, byte* image, int length)
+        {
+            LimineFile* file = BootModules.Find(simpleName + ".dll");
+            if (file != null && (!IsCollectible || BootModules.IsUnder(file, "/system/")))
+                return false;
+            if (IsCollectible && _typeSystem.Shared.Has(simpleName))
+                return false;
+            lock (_lock)
+            {
+                if (_provided.ContainsKey(simpleName) || _modules.ContainsKey(simpleName))
+                    return false;
+                var copy = (byte*)Memory.NativeHeap.Allocate((ulong)length);
+                if (copy == null)
+                    throw new OutOfMemoryException();
+                new ReadOnlySpan<byte>(image, length).CopyTo(new Span<byte>(copy, length));
+                _provided.Add(simpleName, ((nint)copy, length));
+                return true;
+            }
+        }
+
+        /// <summary>Whether the context has <paramref name="simpleName"/> loaded or provided, or (shared) the ramdisk's <c>/system</c> has it.</summary>
+        private bool Has(string simpleName)
+        {
+            lock (_lock)
+            {
+                if (_modules.ContainsKey(simpleName) || _provided.ContainsKey(simpleName))
+                    return true;
+            }
+            if (IsCollectible)
+                return false;
+            LimineFile* file = BootModules.Find(simpleName + ".dll");
+            return file != null && BootModules.IsUnder(file, "/system/");
+        }
+
+        /// <summary>The assembly <paramref name="simpleName"/> as this context sees it, loaded on first use; null if nobody has it.</summary>
+        public EcmaModule Load(string simpleName, bool throwIfNotFound)
+        {
+            EcmaModule module = TryLoad(simpleName, includeRamdiskApps: true);
+            if (module == null && AssemblyRequests.Ask(this, simpleName))
+                module = TryLoad(simpleName, includeRamdiskApps: true);
+            if (module == null && throwIfNotFound)
+                ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, simpleName);
+            return module;
+        }
+
+        /// <param name="includeRamdiskApps">For the shared context: whether the ramdisk's <c>/apps</c> counts (its own loads, for diagnostics), not when an app's context looks there first.</param>
+        private EcmaModule TryLoad(string simpleName, bool includeRamdiskApps)
+        {
+            lock (_lock)
+            {
+                if (_modules.TryGetValue(simpleName, out EcmaModule loaded))
+                    return loaded;
+            }
+            if (IsCollectible)
+            {
+                EcmaModule shared = _typeSystem.Shared.TryLoad(simpleName, includeRamdiskApps: false);
+                if (shared != null)
+                    return shared;
+            }
+            lock (_lock)
+            {
+                if (_modules.TryGetValue(simpleName, out EcmaModule loaded))
+                    return loaded;
+                PEReader image = OpenImage(simpleName, includeRamdiskApps, out bool fromSystem);
+                if (image == null)
+                    return null;
+                if (IsCollectible)
+                {
+                    LoadContext holder = FindHolder(simpleName, this);
+                    if (holder != null)
+                        throw new InvalidOperationException("assembly " + simpleName + " is in use by app " + holder.Name + " (" + holder.Id.ToString() + ")");
+                }
+                EcmaModule module = EcmaModule.Create(_typeSystem, image, containingAssembly: null, customModuleResolver: this);
+                _modules.Add(simpleName, module);
+                _typeSystem.RegisterModule(module, this);
+                if (fromSystem)
+                    _typeSystem.MarkSystemModule(module);
+                return module;
+            }
+        }
+
+        /// <summary>
+        /// The PE image of <paramref name="simpleName"/><c>.dll</c> for this context: the shared context takes the ramdisk's
+        /// <c>/system</c> (and, for diagnostics, <c>/apps</c>) and what was provided to it; a collectible one what was provided
+        /// to it and the ramdisk's <c>/apps</c>. Images are read in place and never freed while the module lives.
+        /// </summary>
+        private PEReader OpenImage(string simpleName, bool includeRamdiskApps, out bool fromSystem)
+        {
+            fromSystem = false;
+            LimineFile* file = BootModules.Find(simpleName + ".dll");
+            bool inSystem = file != null && BootModules.IsUnder(file, "/system/");
+            if (!IsCollectible && inSystem)
+            {
+                fromSystem = true;
+                return new PEReader(file->Address, (int)file->Size);
+            }
+            if (_provided.TryGetValue(simpleName, out (nint Image, int Length) provided))
+                return new PEReader((byte*)provided.Image, provided.Length);
+            if (file != null && !inSystem && (IsCollectible || includeRamdiskApps))
+                return new PEReader(file->Address, (int)file->Size);
+            return null;
+        }
+
+        /// <summary>An assembly from memory, registered here under its own simple name.</summary>
+        /// <exception cref="InvalidOperationException">An assembly of that name is already loaded.</exception>
+        public EcmaModule LoadFromImage(byte* image, int length)
+        {
+            var reader = new PEReader(image, length);
+            MetadataReader metadata = reader.GetMetadataReader();
+            string name = metadata.GetString(metadata.GetAssemblyDefinition().Name);
+            lock (_lock)
+            {
+                if (_modules.ContainsKey(name) || _typeSystem.Shared.Has(name) || FindHolder(name, this) != null)
+                    throw new InvalidOperationException("an assembly named " + name + " is already loaded");
+                EcmaModule module = EcmaModule.Create(_typeSystem, reader, containingAssembly: null, customModuleResolver: this);
+                _modules.Add(name, module);
+                _typeSystem.RegisterModule(module, this);
+                return module;
+            }
+        }
+
+        /// <summary>Another live collectible context that has <paramref name="simpleName"/> loaded, or null.</summary>
+        private static LoadContext FindHolder(string simpleName, LoadContext except)
+        {
+            foreach (LoadContext context in Collectible())
+            {
+                if (context != except && context._state == LoadContextState.Live && context.HasLoaded(simpleName))
+                    return context;
+            }
+            return null;
+        }
+
+        private bool HasLoaded(string simpleName)
+        {
+            lock (_lock)
+                return _modules.ContainsKey(simpleName);
+        }
+
+        /// <summary>
+        /// The module named <paramref name="simpleName"/> reflection means: a live app's, else one stopped but not yet
+        /// collected, else the shared context's (loaded now if it can be).
+        /// </summary>
+        public static EcmaModule FindLoadedModule(string simpleName)
+        {
+            EcmaModule unloading = null;
+            foreach (LoadContext context in Collectible())
+            {
+                lock (context._lock)
+                {
+                    if (context._modules.TryGetValue(simpleName, out EcmaModule module))
+                    {
+                        if (context._state == LoadContextState.Live)
+                            return module;
+                        unloading ??= module;
+                    }
+                }
+            }
+            return unloading ?? ExecutionEngine.Context.Shared.Load(simpleName, throwIfNotFound: false);
+        }
+
+        /// <summary>The modules loaded into this context.</summary>
+        public List<EcmaModule> Modules()
+        {
+            lock (_lock)
+                return new List<EcmaModule>(_modules.Values);
+        }
+
+        public ModuleDesc ResolveAssembly(AssemblyNameInfo name, bool throwIfNotFound = true) => Load(name.Name, throwIfNotFound);
+
+        public ModuleDesc ResolveModule(IAssemblyDesc referencingModule, string fileName, bool throwIfNotFound = true)
+        {
+            if (throwIfNotFound)
+                ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, fileName);
+            return null;
+        }
+
+        /// <summary>Asks for the context to be unloaded once nothing outside it references its types or code.</summary>
+        public void RequestUnload()
+        {
+            if (IsCollectible && _state == LoadContextState.Live)
+                _state = LoadContextState.Unloading;
+        }
+
+        /// <summary>The innermost JIT-compiled frame of a collectible context on the calling thread's stack (a conservative scan), or null.</summary>
+        public static LoadContext OfCallingCode()
+        {
+            Threading.ThreadControlBlock* self = Threading.Scheduler.Current;
+            ulong here = (ulong)&self;
+            for (ulong* word = (ulong*)here; word < (ulong*)self->StackTop; word++)
+            {
+                if (!Runtime.Jit.CodeHeap.Contains((void*)*word))
+                    continue;
+                MethodDesc method = JitFrames.MethodAt(*word - 1);
+                if (method == null)
+                    continue;
+                LoadContext owner = Of(method);
+                if (owner.IsCollectible)
+                    return owner;
+            }
+            return null;
+        }
+
+        /// <summary>The collectible context whose JIT-compiled code contains <paramref name="address"/>, or null.</summary>
+        public static LoadContext OfCode(ulong address)
+        {
+            MethodDesc method = Runtime.Jit.CodeHeap.Contains((void*)address) ? JitFrames.MethodAt(address) : null;
+            if (method == null)
+                return null;
+            LoadContext owner = Of(method);
+            return owner.IsCollectible ? owner : null;
+        }
+
+        /// <summary>Whether the ramdisk's <c>/apps</c> image <paramref name="file"/> has an entry point: an app, not a library.</summary>
+        public static bool HasEntryPoint(LimineFile* file)
+        {
+            var reader = new PEReader(file->Address, (int)file->Size);
+            return reader.PEHeaders.CorHeader is { } header && header.EntryPointTokenOrRelativeVirtualAddress != 0;
+        }
+    }
+}

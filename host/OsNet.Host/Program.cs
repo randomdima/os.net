@@ -6,9 +6,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OsNet.Apps;
 using OsNet.Drivers.Pci;
+using OsNet.Host.Apps;
 using OsNet.Platform;
 using OsNet.Power;
-using OsNet.Runtime;
 
 namespace OsNet.Host
 {
@@ -31,7 +31,9 @@ namespace OsNet.Host
             builder.Logging.AddConfiguration(builder.Configuration.GetSection("Logging"));
             builder.Logging.AddNucleusLog();
             builder.Services.AddSingleton<IHostLifetime, MachineLifetime>();
-            builder.Services.AddSingleton<IAppManager, AppManager>();
+            builder.Services.AddSingleton<ServiceExports>();
+            builder.Services.AddSingleton<AppManager>();
+            builder.Services.AddSingleton<IAppManager>(services => services.GetRequiredService<AppManager>());
             builder.Services.AddSingleton<PowerControl>();
             builder.Services.AddSingleton<IPowerControl>(services => services.GetRequiredService<PowerControl>());
             builder.Services.AddSingleton(SystemAbi.FileSystem);
@@ -46,6 +48,8 @@ namespace OsNet.Host
             builder.Services.AddHostedService<TerminalService>();
             builder.Services.AddHostedService<StorageService>();
             builder.Services.AddHostedService<NetworkService>();
+            builder.Services.AddHostedService(services => services.GetRequiredService<AppManager>());
+            builder.Services.AddHostedService<AssemblyResolverService>();
             if (builder.Configuration.GetValue<bool>("test"))
                 builder.Services.AddHostedService<SelfTestService>();
             builder.Services.AddHostedService<ShellService>();

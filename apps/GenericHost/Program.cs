@@ -27,6 +27,7 @@ using IHost host = builder.Build();
 GreetingCounter counter = host.Services.GetRequiredService<GreetingCounter>();       // RunAsync disposes the services
 IHostApplicationLifetime lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
 lifetime.ApplicationStarted.Register(() => Console.WriteLine($"generichost: started in {started.ElapsedMilliseconds} ms"));
+OsNet.Runtime.App.Current?.Stopping.Register(lifetime.StopApplication);       // stopped by the app manager
 lifetime.ApplicationStopped.Register(() => Console.WriteLine("generichost: stopped"));
 await host.RunAsync();
 int greetings = counter.Value;

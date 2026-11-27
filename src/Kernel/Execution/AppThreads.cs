@@ -80,6 +80,24 @@ namespace OsNet.Kernel.Execution
             Scheduler.Exit();
         }
 
+        /// <summary>
+        /// OsNetApps_ExitThread: ends the calling thread now, as <c>Environment.FailFast</c> ends an app: no <c>finally</c> of
+        /// its frames runs. A boot-stack thread is not ended.
+        /// </summary>
+        public static void ExitCurrent()
+        {
+            if (Scheduler.Current->BorrowedStack)
+                return;
+            Diagnostics.Log.Write("os.net: app thread ");
+            Diagnostics.Log.WriteDecimal(Scheduler.Current->Id);
+            Diagnostics.Log.WriteLine(" ended by FailFast");
+            Detach();
+            Scheduler.Exit();
+        }
+
+        /// <summary>OsNetApps_FailFast: <c>Environment.FailFast</c> outside any app (the host's own code) stops the machine, as upstream stops the process.</summary>
+        public static void FailFast(char* message, int length) => Diagnostics.Panic.Halt("FailFast: " + new string(message, 0, length));
+
         /// <summary>RhGetThreadEntryPointAddress: the app CoreLib's [UnmanagedCallersOnly] Thread.ThreadEntryPoint.</summary>
         public static void* EntryPointAddress()
             => MethodEntryPoints.Code(CoreLib.Method("System.Threading", "Thread", "ThreadEntryPoint"));

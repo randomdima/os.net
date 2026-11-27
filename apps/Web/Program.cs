@@ -1,4 +1,4 @@
-// Serves until a request for /quit. The empty builder skips configuration files (and their file watchers) and
+// Serves until a request for /quit, or until the app manager stops it (its token). The empty builder skips configuration files (and their file watchers) and
 // logging; Kestrel and routing are added explicitly.
 var started = System.Diagnostics.Stopwatch.StartNew();
 var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { Args = args });
@@ -28,6 +28,7 @@ app.MapGet("/quit", (IHostApplicationLifetime lifetime) =>
     return "stopping";
 });
 
+OsNet.Runtime.App.Current?.Stopping.Register(app.Lifetime.StopApplication);
 app.Lifetime.ApplicationStarted.Register(() => Console.WriteLine($"web: listening on port 8080 (started in {started.ElapsedMilliseconds} ms)"));
 app.Run();
 Console.WriteLine($"web: stopped after {requests} requests");

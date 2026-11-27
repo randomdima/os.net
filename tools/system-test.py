@@ -147,7 +147,7 @@ BENCH_STEPS = [
     ("run web", ["web exited with 0"], PROMPT, (b"web: listening on port", web_bench)),
 ]
 
-# (command, substrings that must appear in its output[, prompt that follows[, (output marker, host action)]])
+# (command, substrings that must appear ("!text": must not) in its output[, prompt that follows[, (output marker, host action)]])
 # A host action runs once the marker is printed and returns a list of failures.
 STEPS = [
     ("help", ["apps", "recovery", "poweroff"]),
@@ -156,7 +156,7 @@ STEPS = [
     ("uptime", ["up ", " s"]),
     ("devices", ["1af4:1042 class 01.00.00  virtio-blk disk0", "1af4:1041 class 02.00.00  virtio-net net0"]),
     ("keys:echo typed on ps2 42", ["typed on ps2 42"]),
-    ("apps", ["hello", "fault", "diskhello"]),
+    ("apps", ["hello", "fault", "diskhello", "web", "csc", "!Microsoft.", "!OsNet.", "!missinglib"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
     ("run hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
@@ -172,9 +172,13 @@ STEPS = [
                          "generichost: stopped", "generichost: 3 greetings", "generichost exited with 3"]),
     ("run fault", ["Unhandled exception: System.InvalidOperationException: deliberate failure",
                    "at OsNet.Apps.Fault.Program.Fail(System.Int32)", "fault exited with 255"]),
-    ("run fault thread", ["Unhandled exception on thread", "(doomed): System.InvalidOperationException: deliberate failure",
-                          "fault: main thread continues after its thread failed", "fault exited with 3"]),
-    ("run fault pool", ["Unhandled exception on thread", "fault: the pool still runs work", "fault exited with 4"]),
+    ("run fault thread", ["Unhandled exception on thread", "(doomed) of app fault: System.InvalidOperationException: deliberate failure",
+                          "fault: main thread continues after its thread failed", "fault exited with 255"]),
+    ("run fault pool", ["Unhandled exception on thread", "of app fault: System.InvalidOperationException", "fault exited with 255"]),
+    ("start leaky", ["started leaky as"]),
+    ("ps", ["NAME", "leaky", "Running"]),
+    ("stop leaky", ["leaky (", ") stopped with"]),
+    ("ps", ["NAME", "!Running"]),
     ("run nosuchapp", ["no app named 'nosuchapp'"]),
     ("time", [" UTC"]),
     ("ls /disk", ["docs/", "readme.txt", "52 B"]),
@@ -323,7 +327,8 @@ def main():
             if output is None:
                 failures.append(f"{step!r}: no prompt after the command")
                 break
-            missing = [e for e in expected if e not in output]
+            # "!text" must not appear.
+            missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.startswith(("diskbench: ", "netbench: "))):
                 print(f"system-test: {measured}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")

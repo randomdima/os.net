@@ -6,7 +6,8 @@ namespace OsNet.Apps.Fault
 {
     /// <summary>
     /// Fails on purpose: on the main thread (no argument), on a thread of its own (<c>thread</c>) or on a thread-pool
-    /// worker (<c>pool</c>). The latter two must end only that thread.
+    /// worker (<c>pool</c>). Each ends the app with 255 (Tech-Debt C28); the failed thread unwinds first, and the pool
+    /// keeps running other work.
     /// </summary>
     public static class Program
     {

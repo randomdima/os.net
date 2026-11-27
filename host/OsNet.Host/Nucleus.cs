@@ -35,6 +35,70 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_TestsDone")]
         public static extern void TestsDone();
 
+        // ---- load contexts (OS-Plan.md §3.7): one per app ----
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_List")]
+        public static extern int ListRamdiskApps(char* buffer, int capacity);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_CreateContext")]
+        public static extern int CreateContext(char* name, int length);
+
+        /// <returns>1 if the image was taken.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ProvideImage")]
+        public static extern int ProvideImage(int context, char* name, int nameLength, byte* image, int length);
+
+        /// <returns>The exit code; -1 no such assembly; -2 it cannot load; -3 it has no entry point.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_RunContext")]
+        public static extern int RunContext(int context, char* commandLine, int length);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_RunContextImage")]
+        public static extern int RunContextImage(int context, byte* image, int length, char* arguments, int argumentsLength);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_StartupType")]
+        public static extern nint StartupType(int context, char* name, int length);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_UnloadContext")]
+        public static extern void UnloadContext(int context);
+
+        /// <returns>0 live, 1 unloading, 2 collected.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ContextState")]
+        public static extern int ContextState(int context);
+
+        /// <returns>The requested name's length, its context in <paramref name="context"/>; -1 if no request came in time.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_WaitAssemblyRequest")]
+        public static extern int WaitAssemblyRequest(int* context, char* buffer, int capacity, int milliseconds);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_AnswerAssemblyRequest")]
+        public static extern void AnswerAssemblyRequest(int found);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_StopAssemblyRequests")]
+        public static extern void StopAssemblyRequests();
+
+        public static int CreateContext(string name)
+        {
+            fixed (char* chars = name)
+                return CreateContext(chars, name.Length);
+        }
+
+        public static bool ProvideImage(int context, string name, byte[] image)
+        {
+            fixed (char* chars = name)
+            fixed (byte* bytes = image)
+                return ProvideImage(context, chars, name.Length, bytes, image.Length) != 0;
+        }
+
+        public static int RunContext(int context, string commandLine)
+        {
+            fixed (char* chars = commandLine)
+                return RunContext(context, chars, commandLine.Length);
+        }
+
+        public static nint StartupType(int context, string assembly)
+        {
+            fixed (char* chars = assembly)
+                return StartupType(context, chars, assembly.Length);
+        }
+
         /// <summary>Reports one self-test's verdict to the nucleus's test run.</summary>
         public static void TestResult(string name, bool passed)
         {

@@ -18,10 +18,6 @@ namespace OsNet.Kernel.Execution
     {
         public const string SystemModuleName = "System.Private.CoreLib";
 
-        /// <summary>Loaded assemblies by simple name; guarded by <see cref="_modulesLock"/> (JIT callbacks, reflection and app launches race).</summary>
-        private readonly Dictionary<string, EcmaModule> _modules = new Dictionary<string, EcmaModule>();
-        private readonly System.Threading.Lock _modulesLock = new System.Threading.Lock();
-
         // Layout and resolution as ILC computes them for NativeAOT (CompilerTypeSystemContext), so JIT-compiled
         // code and the runtime agree with the AOT world on object layout.
         private readonly MetadataFieldLayoutAlgorithm _metadataFieldLayout = new CompilerMetadataFieldLayoutAlgorithm();
@@ -45,94 +41,48 @@ namespace OsNet.Kernel.Execution
             _decimalFieldLayout = new DecimalFieldLayoutAlgorithm(_metadataFieldLayout);
             _repeatedFieldsLayout = new TypeWithRepeatedFieldsFieldLayoutAlgorithm(_metadataFieldLayout);
             _virtualMethods = CreateVirtualMethodAlgorithm();
+            Shared = LoadContext.CreateShared(this);
             SetSystemModule(LoadModule(SystemModuleName, throwIfNotFound: true));
         }
 
+        /// <summary>The shared load context: CoreLib, the framework, the system assemblies and the libraries shared by all apps.</summary>
+        public LoadContext Shared { get; }
 
-        /// <summary>Images handed to the engine by name (OsNetApps_ProvideImage): apps and libraries from the data disk.</summary>
-        private readonly Dictionary<string, (nint Image, int Length)> _provided = new Dictionary<string, (nint, int)>();
+
         /// <summary>Modules loaded from the ramdisk's <c>/system</c>: the framework and the system assemblies.</summary>
         private readonly HashSet<EcmaModule> _systemModules = new HashSet<EcmaModule>();
+        /// <summary>Every module's load context; guarded by <see cref="_moduleLock"/>.</summary>
+        private readonly Dictionary<EcmaModule, LoadContext> _moduleContexts = new Dictionary<EcmaModule, LoadContext>();
+        private readonly System.Threading.Lock _moduleLock = new System.Threading.Lock();
 
-        /// <summary>
-        /// The PE image of <paramref name="simpleName"/><c>.dll</c>: from the ramdisk, else one provided by the host
-        /// (<see cref="Provide"/>); null if neither has it. Images are read in place and never freed (the type system
-        /// keeps pointers into them).
-        /// </summary>
-        private PEReader OpenImage(string simpleName, out bool fromSystem)
+        public void RegisterModule(EcmaModule module, LoadContext context)
         {
-            LimineFile* file = BootModules.Find(simpleName + ".dll");
-            fromSystem = file != null && BootModules.IsUnder(file, "/system/");
-            if (file != null)
-                return new PEReader(file->Address, (int)file->Size);
-            return _provided.TryGetValue(simpleName, out (nint Image, int Length) provided)
-                ? new PEReader((byte*)provided.Image, provided.Length) : null;
+            lock (_moduleLock)
+                _moduleContexts.Add(module, context);
         }
 
-        /// <summary>
-        /// Makes <paramref name="simpleName"/> loadable from a copy of <paramref name="image"/>, unless the ramdisk has it
-        /// or it is provided already. The host's app manager provides an app from the data disk with what it references.
-        /// </summary>
-        /// <returns>True if the image was taken.</returns>
-        public bool Provide(string simpleName, byte* image, int length)
+        public void MarkSystemModule(EcmaModule module)
         {
-            if (BootModules.Find(simpleName + ".dll") != null)
-                return false;
-            lock (_modulesLock)
-            {
-                if (_provided.ContainsKey(simpleName) || _modules.ContainsKey(simpleName))
-                    return false;
-                var copy = (byte*)Memory.NativeHeap.Allocate((ulong)length);
-                if (copy == null)
-                    throw new System.OutOfMemoryException();
-                new System.ReadOnlySpan<byte>(image, length).CopyTo(new System.Span<byte>(copy, length));
-                _provided.Add(simpleName, ((nint)copy, length));
-                return true;
-            }
+            lock (_moduleLock)
+                _systemModules.Add(module);
+        }
+
+        /// <summary>The load context <paramref name="module"/> was loaded into.</summary>
+        public LoadContext ContextOf(EcmaModule module)
+        {
+            lock (_moduleLock)
+                return _moduleContexts.TryGetValue(module, out LoadContext context) ? context : Shared;
         }
 
         /// <summary>Whether <paramref name="module"/> came from the ramdisk's <c>/system</c>, not from an app, the disk or memory.</summary>
         public bool IsSystemModule(EcmaModule module)
         {
-            lock (_modulesLock)
+            lock (_moduleLock)
                 return _systemModules.Contains(module);
         }
 
-        /// <summary>The assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
-        public EcmaModule LoadModule(string simpleName, bool throwIfNotFound)
-        {
-            lock (_modulesLock)
-            {
-                if (_modules.TryGetValue(simpleName, out EcmaModule module))
-                    return module;
-                PEReader image = OpenImage(simpleName, out bool fromSystem);
-                if (image == null)
-                {
-                    if (throwIfNotFound)
-                        ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, simpleName);
-                    return null;
-                }
-                module = EcmaModule.Create(this, image, containingAssembly: null);
-                _modules.Add(simpleName, module);
-                if (fromSystem)
-                    _systemModules.Add(module);
-                return module;
-            }
-        }
-
-        /// <summary>An assembly from memory (not the ramdisk or disk), registered under its own simple name.</summary>
-        /// <exception cref="System.InvalidOperationException">An assembly of that name is already loaded.</exception>
-        public EcmaModule LoadModuleFromImage(byte* image, int length)
-        {
-            var module = EcmaModule.Create(this, new PEReader(image, length), containingAssembly: null);
-            string name = module.Assembly.GetName().Name;
-            lock (_modulesLock)
-            {
-                if (!_modules.TryAdd(name, module))
-                    throw new System.InvalidOperationException("an assembly named " + name + " is already loaded");
-            }
-            return module;
-        }
+        /// <summary>The shared context's assembly <paramref name="simpleName"/><c>.dll</c>, loaded on first use.</summary>
+        public EcmaModule LoadModule(string simpleName, bool throwIfNotFound) => Shared.Load(simpleName, throwIfNotFound);
 
         /// <summary>Shared generics over <c>__Canon</c>, as NativeAOT compiles them; no universal canonical form.</summary>
         public override bool SupportsCanon => true;
@@ -236,6 +186,6 @@ namespace OsNet.Kernel.Execution
         }
 
         public override ModuleDesc ResolveAssembly(AssemblyNameInfo name, bool throwIfNotFound = true)
-            => LoadModule(name.Name, throwIfNotFound);
+            => Shared.Load(name.Name, throwIfNotFound);
     }
 }

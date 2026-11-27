@@ -44,6 +44,9 @@ namespace OsNet.Platform
 
         /// <summary>Releases what the descriptor holds; 0 or a negative errno.</summary>
         public virtual int Close() => 0;
+
+        /// <summary>The app that opened it (OS-Plan.md §3.7), whose stop closes it; 0 for the host's own.</summary>
+        public int Owner { get; internal set; }
     }
 
     /// <summary>A file or directory of the VFS, with its own position.</summary>
@@ -181,13 +184,20 @@ namespace OsNet.Platform
 
     /// <summary>
     /// Open descriptors by number, one table for files, the console and sockets (OS-Plan.md §3.6). 0, 1 and 2 are the
-    /// console. Per app scope from P6; one for the whole system until then.
+    /// console. Numbers are not reused, and every descriptor but the console belongs to the app that opened it
+    /// (<see cref="OsNet.Runtime.App.CurrentId"/>, or the listener's for an accepted socket): stopping the app closes them
+    /// (<see cref="CloseOwnedBy"/>). One table, so a descriptor number means the same in every app (D31).
     /// </summary>
+    /// <remarks>
+    /// A host service that keeps a descriptor it opens while serving an app's call opens it under
+    /// <c>App.Enter(null)</c>, or it is the app's and closes when the app stops.
+    /// </remarks>
     public sealed class DescriptorTable
     {
         private const int FirstNumber = 3;
 
         private readonly Dictionary<nint, Descriptor> _open = new Dictionary<nint, Descriptor>();
+        private readonly Dictionary<int, HashSet<nint>> _owned = new Dictionary<int, HashSet<nint>>();
         private readonly Lock _lock = new Lock();
         private long _next = FirstNumber;
 
@@ -202,16 +212,27 @@ namespace OsNet.Platform
         /// <summary>A number no descriptor uses, for one about to be opened under it (<see cref="Install"/>).</summary>
         public nint Reserve() => (nint)Interlocked.Increment(ref _next) - 1;
 
-        public void Install(nint number, Descriptor descriptor)
+        /// <param name="owner">The owning app; null for the calling app.</param>
+        public void Install(nint number, Descriptor descriptor, int? owner = null)
         {
+            descriptor.Owner = owner ?? OsNet.Runtime.App.CurrentId;
             lock (_lock)
+            {
                 _open.Add(number, descriptor);
+                if (descriptor.Owner != 0)
+                {
+                    if (!_owned.TryGetValue(descriptor.Owner, out HashSet<nint> numbers))
+                        _owned.Add(descriptor.Owner, numbers = new HashSet<nint>());
+                    numbers.Add(number);
+                }
+            }
         }
 
-        public nint Add(Descriptor descriptor)
+        /// <param name="owner">The owning app; null for the calling app.</param>
+        public nint Add(Descriptor descriptor, int? owner = null)
         {
             nint number = Reserve();
-            Install(number, descriptor);
+            Install(number, descriptor, owner);
             return number;
         }
 
@@ -229,9 +250,43 @@ namespace OsNet.Platform
                 if (!_open.TryGetValue(number, out Descriptor descriptor))
                     return null;
                 if (descriptor is not ConsoleDescriptor)
+                {
                     _open.Remove(number);
+                    if (descriptor.Owner != 0 && _owned.TryGetValue(descriptor.Owner, out HashSet<nint> numbers))
+                        numbers.Remove(number);
+                }
                 return descriptor;
             }
+        }
+
+        /// <summary>How many descriptors app <paramref name="owner"/> has open.</summary>
+        public int CountOwnedBy(int owner)
+        {
+            lock (_lock)
+                return _owned.TryGetValue(owner, out HashSet<nint> numbers) ? numbers.Count : 0;
+        }
+
+        /// <summary>
+        /// Closes every descriptor app <paramref name="owner"/> has open, as its process exit would: threads blocked on one
+        /// wake with an error, sockets release their ports and buffers.
+        /// </summary>
+        /// <returns>How many were closed.</returns>
+        public int CloseOwnedBy(int owner)
+        {
+            List<Descriptor> closing = new List<Descriptor>();
+            lock (_lock)
+            {
+                if (!_owned.Remove(owner, out HashSet<nint> numbers))
+                    return 0;
+                foreach (nint number in numbers)
+                {
+                    if (_open.Remove(number, out Descriptor descriptor))
+                        closing.Add(descriptor);
+                }
+            }
+            foreach (Descriptor descriptor in closing)
+                descriptor.Close();
+            return closing.Count;
         }
     }
 }

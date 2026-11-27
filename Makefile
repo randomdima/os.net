@@ -81,9 +81,17 @@ HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
 DISKBENCH_DLL := $(BUILD)/bin/DiskBench/$(CONFIG)/net11.0/diskbench.dll
 SCHEDBENCH_DLL := $(BUILD)/bin/SchedBench/$(CONFIG)/net11.0/schedbench.dll
+LEAKY_DLL   := $(BUILD)/bin/Leaky/$(CONFIG)/net11.0/leaky.dll
+CHURN_DLL   := $(BUILD)/bin/Churn/$(CONFIG)/net11.0/churn.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
-DISK_APP_DLLS := $(DISKHELLO_DLL)
+# Two apps sharing a service by reference through a contract assembly (OS-Plan.md §3.11).
+GREETSERVER_DLL := $(BUILD)/bin/GreetServer/$(CONFIG)/net11.0/greetserver.dll
+GREETCLIENT_DLL := $(BUILD)/bin/GreetClient/$(CONFIG)/net11.0/greetclient.dll
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL)
+# Libraries every app shares (/disk/shared): loaded once, into the shared load context.
+GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
+DISK_SHARED_DLLS := $(GREETING_DLL)
 # The C# compiler: Roslyn from the SDK global.json selects and its host app, on the data disk. Their reflection
 # metadata goes in the image like everyone's: Roslyn formats enums and finds its resources by type name.
 SDK_VERSION := $(shell dotnet --version)
@@ -91,8 +99,8 @@ ROSLYN_DIR  := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/R
 CSC_DLL     := $(BUILD)/bin/Csc/$(CONFIG)/net11.0/csc.dll
 CSI_DLL     := $(BUILD)/bin/Csi/$(CONFIG)/net11.0/csi.dll
 # ASP.NET Core: a Kestrel app and a Generic Host app on the data disk, with what they reference of the shared framework
-# from the SDK installation (DISK_ASPNET_LIST), except what the system host needs to start (HOST_FRAMEWORK, in the
-# ramdisk): the disk is mounted by the host.
+# from the SDK installation (DISK_ASPNET_LIST) in /disk/shared/Microsoft.AspNetCore.App, loaded once for every app,
+# except what the system host needs to start (HOST_FRAMEWORK, in the ramdisk): the disk is mounted by the host.
 ASPNET_DIR  := $(dir $(realpath $(shell command -v dotnet)))shared/Microsoft.AspNetCore.App/11.0.0/
 # What the system host needs from the shared framework: the closure of Microsoft.Extensions.Hosting beyond the core
 # framework, which has only the abstractions. It goes in the ramdisk.
@@ -105,11 +113,13 @@ HOST_ASPNET_LIBS := Microsoft.Extensions.Configuration Microsoft.Extensions.Conf
                     Microsoft.Extensions.Logging.Console Microsoft.Extensions.Logging.Debug Microsoft.Extensions.Logging.EventLog \
                     Microsoft.Extensions.Logging.EventSource Microsoft.Extensions.Options.ConfigurationExtensions System.Diagnostics.EventLog
 HOST_FRAMEWORK := $(addprefix $(ASPNET_DIR),$(addsuffix .dll,$(HOST_ASPNET_LIBS)))
+# The host reads apps' deps.json with Microsoft.Extensions.DependencyModel, which ships with the SDK, not a shared framework.
+DEPENDENCY_MODEL := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Microsoft.Extensions.DependencyModel.dll
 WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
 DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL)
 
 # os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the framework's
 # by name (OS-Plan.md D6).
@@ -128,7 +138,7 @@ NETWORK_DLL  := $(BUILD)/bin/OsNet.Network/$(CONFIG)/net11.0/OsNet.Network.dll
 PLATFORM_DLL := $(BUILD)/bin/OsNet.Platform/$(CONFIG)/net11.0/OsNet.Platform.dll
 DRIVERS_DLL  := $(BUILD)/bin/OsNet.Drivers/$(CONFIG)/net11.0/OsNet.Drivers.dll
 HOST_SOURCES := $(shell find host -name '*.cs' -o -name '*.csproj')
-SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(HOST_FRAMEWORK)
+SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
 CONSOLE_FONT := third_party/fonts/terminus/ter-v16n.psf
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
@@ -169,13 +179,18 @@ DISK_ASPNET_LIST := $(BUILD)/disk-aspnet.list
 DISK_IMG := $(BUILD)/osnet-disk.img
 DISK_FILES := $(wildcard disk/*)
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
+# What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
+DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
+
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) Makefile
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
-	mmd -i $@ ::/docs ::/apps
-	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST)) ::/apps/
+	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App
+	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
+	mcopy -i $@ $$(cat $(DISK_ASPNET_LIST)) ::/shared/Microsoft.AspNetCore.App/
+	$(if $(DISK_SHARED_DLLS),mcopy -i $@ $(DISK_SHARED_DLLS) ::/shared/)
 	mcopy -i $@ $(DISK_FILES) ::/
 	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
 	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
@@ -195,8 +210,8 @@ $(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) Makefile
 	@dotnet $(METADATA_GEN) --closure-in=$(ASPNET_DIR) $(DISK_ASPNET_DLLS) | grep -vxF $(addprefix -e ,$(HOST_FRAMEWORK)) > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -238,13 +253,30 @@ $(DISKBENCH_DLL): $(wildcard apps/DiskBench/*.cs apps/DiskBench/*.csproj)
 $(SCHEDBENCH_DLL): $(wildcard apps/SchedBench/*.cs apps/SchedBench/*.csproj)
 	dotnet build apps/SchedBench -c $(CONFIG) --nologo -v q
 
+$(LEAKY_DLL): $(wildcard apps/Leaky/*.cs apps/Leaky/*.csproj)
+	dotnet build apps/Leaky -c $(CONFIG) --nologo -v q
+
+$(CHURN_DLL): $(wildcard apps/Churn/*.cs apps/Churn/*.csproj)
+	dotnet build apps/Churn -c $(CONFIG) --nologo -v q
+
+GENERATOR_SOURCES := $(wildcard framework/OsNet.Generators/*.cs framework/OsNet.Generators/*.csproj)
+
+$(GREETING_DLL): $(wildcard apps/Greeting/*.cs apps/Greeting/*.csproj) $(GENERATOR_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/Greeting -c $(CONFIG) --nologo -v q
+
+$(GREETSERVER_DLL): $(wildcard apps/GreetServer/*.cs apps/GreetServer/*.csproj) $(GREETING_DLL)
+	dotnet build apps/GreetServer -c $(CONFIG) --nologo -v q
+
+$(GREETCLIENT_DLL): $(wildcard apps/GreetClient/*.cs apps/GreetClient/*.csproj) $(GREETING_DLL)
+	dotnet build apps/GreetClient -c $(CONFIG) --nologo -v q
+
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
-$(WEB_DLL): $(wildcard apps/Web/*.cs apps/Web/*.csproj)
+$(WEB_DLL): $(wildcard apps/Web/*.cs apps/Web/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Web -c $(CONFIG) --nologo -v q
 
-$(GENERICHOST_DLL): $(wildcard apps/GenericHost/*.cs apps/GenericHost/*.csproj)
+$(GENERICHOST_DLL): $(wildcard apps/GenericHost/*.cs apps/GenericHost/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/GenericHost -c $(CONFIG) --nologo -v q
 
 $(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.cs) $(OSNET_FRAMEWORK_SOURCES)

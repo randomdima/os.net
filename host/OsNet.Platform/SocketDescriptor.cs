@@ -11,6 +11,9 @@ namespace OsNet.Platform
     {
         /// <summary>Must not block.</summary>
         void Notify();
+
+        /// <summary>The socket closed: forget it. Must not block on the socket.</summary>
+        void SocketClosed(SocketDescriptor socket);
     }
 
     /// <summary>
@@ -407,6 +410,14 @@ namespace OsNet.Platform
                 _stack.Close(Endpoint);
             ((NetEndpoint)Connection ?? (NetEndpoint)Listener ?? Endpoint)?.Wake();      // threads blocked on it see the close
             Notify();
+            ISocketObserver[] observers;
+            lock (_lock)
+            {
+                observers = _observers.ToArray();
+                _observers.Clear();
+            }
+            foreach (ISocketObserver observer in observers)
+                observer.SocketClosed(this);
             return 0;
         }
     }

@@ -29,7 +29,7 @@ namespace OsNet.Kernel.Execution
             if (il == null || method.HasInstantiation || method.OwningType is not MetadataType owner || owner.HasInstantiation)
                 return null;
             if (owner.Module == ExecutionEngine.Context.SystemModule)
-                return CoreLibRedirect(method, owner, il);
+                return AppRedirect(method, owner) ?? CoreLibRedirect(method, owner, il);
             if (Is(owner, "System.Net.Sockets", "SocketAsyncEngine") && Named(method, "EventLoop", 0)
                 && owner.Module.Assembly.GetName().Name == "System.Net.Sockets")
                 return Prologue(method, il, "MarkSocketEngine");
@@ -75,6 +75,40 @@ namespace OsNet.Kernel.Execution
                 return emitter.Link(method);
             }
             return null;
+        }
+
+        /// <summary>
+        /// What is per app rather than per process (OS-Plan.md §3.7): <c>AppContext.BaseDirectory</c> is the calling app's
+        /// directory, and <c>Environment.FailFast</c> ends the calling app, not the machine (<c>OsNet.Runtime.App</c>).
+        /// </summary>
+        private static MethodIL AppRedirect(MethodDesc method, MetadataType owner)
+        {
+            if (owner.ContainingType != null || !owner.Namespace.StringEquals("System") || !method.Signature.IsStatic)
+                return null;
+            if (owner.Name.StringEquals("AppContext") && Named(method, "get_BaseDirectory", 0))
+                return ForwardStatic(method, AppType(), "GetBaseDirectory");
+            if (owner.Name.StringEquals("Environment") && method.Name.StringEquals("FailFast") && method.Signature.Length is 1 or 2
+                && method.Signature[0].IsString)
+                return ForwardStatic(method, AppType(), method.Signature.Length == 1 ? "FailFast" : "FailFastWithException");
+            return null;
+        }
+
+        private static MetadataType AppType()
+            => ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
+                ?.GetType("OsNet.Runtime"u8, "App"u8, throwIfNotFound: false) as MetadataType
+               ?? throw Missing("OsNet.Runtime.App");
+
+        /// <summary>A static method's body as a call of <paramref name="type"/>.<paramref name="target"/> with its arguments.</summary>
+        private static MethodIL ForwardStatic(MethodDesc method, MetadataType type, string target)
+        {
+            MethodDesc callee = Required(type, target, method.Signature.Length);
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            for (int i = 0; i < method.Signature.Length; i++)
+                code.EmitLdArg(i);
+            code.Emit(ILOpcode.call, emitter.NewToken(callee));
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
         }
 
         /// <summary>Bodies the engine gives <c>ThreadRoles</c>' placeholders: calls into CoreLib internals.</summary>
