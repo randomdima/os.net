@@ -202,6 +202,64 @@ public sealed class FatTests : IDisposable
         AssertConsistent();
     }
 
+    /// <summary>
+    /// A large file written in one call to a temporary name, then renamed over an older copy, as the host writes the JIT
+    /// code cache: a fresh mount reads it back whole.
+    /// </summary>
+    [Fact]
+    public void ReplacesALargeFileByRename()
+    {
+        var files = new Vfs();
+        files.Mount(new FatFileSystem(FatVolume.Mount(_device)!, "disk", device: 2).Root);
+        VfsNode disk = files.Resolve("/disk", out _)!;
+        var expected = new byte[2_000_000];
+        new Random(7).NextBytes(expected);
+        foreach (int length in new[] { 1_500_000, expected.Length })
+        {
+            Assert.Equal(0, disk.Create("cache.new", directory: false, out _));
+            VfsNode written = files.Resolve("/disk/cache.new", out _)!;
+            Assert.Equal(0, written.Write(0, expected.AsSpan(0, length)));
+            Assert.Equal(0, written.MoveTo(disk, "cache.bin"));
+        }
+        var fresh = new Vfs();
+        fresh.Mount(new FatFileSystem(FatVolume.Mount(_device)!, "disk", device: 2).Root);
+        VfsNode reread = fresh.Resolve("/disk/cache.bin", out _)!;
+        var back = new byte[expected.Length];
+        Assert.Equal(expected.Length, reread.Read(0, back));
+        Assert.True(back.AsSpan().SequenceEqual(expected));
+        AssertConsistent();
+    }
+
+    [Fact]
+    public void ReplacesFilesAcrossMounts()
+    {
+        var random = new Random(8);
+        for (int mount = 0; mount < 3; mount++)
+        {
+            var files = new Vfs();
+            files.Mount(new FatFileSystem(FatVolume.Mount(_device)!, "disk", device: 2).Root);
+            VfsNode disk = files.Resolve("/disk", out _)!;
+            if (files.Resolve("/disk/cache", out _) == null)
+                Assert.Equal(0, disk.Create("cache", directory: true, out _));
+            VfsNode cache = files.Resolve("/disk/cache", out _)!;
+            foreach ((string name, int length) in new[] { ("a.jitcache", 512), ("shared.jitcache", 1_900_000 + mount * 100_000), ("g.jitcache", 31_001) })
+            {
+                if (files.Resolve("/disk/cache/" + name, out _) is VfsNode old)
+                {
+                    var previous = new byte[old.Length];
+                    Assert.Equal((int)old.Length, old.Read(0, previous));
+                }
+                Assert.Equal(0, cache.Create(name + ".new", directory: false, out _));
+                VfsNode written = files.Resolve("/disk/cache/" + name + ".new", out _)!;
+                var data = new byte[length];
+                random.NextBytes(data);
+                Assert.Equal(0, written.Write(0, data));
+                Assert.Equal(0, written.MoveTo(cache, name));
+            }
+            AssertConsistent();
+        }
+    }
+
     /// <summary>Two lookups of one file share its node: both writers extend one chain, renames show, unlink makes both stale.</summary>
     [Fact]
     public void HandlesShareAFile()

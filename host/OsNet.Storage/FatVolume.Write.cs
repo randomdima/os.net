@@ -301,6 +301,7 @@ namespace OsNet.Storage
         /// <summary>Rewrites the short entry's first cluster, size and modification time.</summary>
         private Entry UpdateEntry(Entry file, uint firstCluster, uint size)
         {
+            FlushFat();
             (ulong sector, int offset) = Locate(file.DirectoryCluster, file.ShortSlotOffset);
             var bytes = new byte[_bytesPerSector];
             _device.Read(sector, bytes);
@@ -319,7 +320,11 @@ namespace OsNet.Storage
 
         // ---- clusters ----
 
-        /// <summary>Sets a FAT entry in every copy: one read of the sector (none when cached), then one write per copy.</summary>
+        /// <summary>
+        /// Sets a FAT entry in the cached sector (one read, none when cached). Every copy of the sector is written when another
+        /// is cached or before a directory entry is (<see cref="FlushFat"/>): an operation's FAT changes reach the disk before
+        /// the entry that uses them, a sector at a time rather than an entry at a time (Tech-Debt S5).
+        /// </summary>
         private void SetFat(uint cluster, uint value)
         {
             InvalidateFsInfo();
@@ -336,8 +341,18 @@ namespace OsNet.Storage
             {
                 BinaryPrimitives.WriteUInt16LittleEndian(_fatSector.AsSpan(offset), (ushort)value);
             }
+            _fatSectorDirty = true;
+        }
+
+        /// <summary>Writes the cached FAT sector to every copy if it changed.</summary>
+        private void FlushFat()
+        {
+            if (!_fatSectorDirty)
+                return;
+            ulong sectorInFat = _fatSectorCached - _fatStart;
             for (int copy = 0; copy < _fats; copy++)
                 _device.Write(_fatStart + (ulong)copy * _fatSize + sectorInFat, _fatSector);
+            _fatSectorDirty = false;
         }
 
         /// <summary>Takes a free cluster, ends the chain there, and links it after <paramref name="previous"/> (0: none).</summary>
@@ -403,6 +418,7 @@ namespace OsNet.Storage
 
         private void WriteDirectoryBytes(uint directoryCluster, int offset, ReadOnlySpan<byte> bytes)
         {
+            FlushFat();
             _directories.Remove(directoryCluster);
             var sectorBytes = new byte[_bytesPerSector];
             int done = 0;

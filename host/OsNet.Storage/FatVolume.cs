@@ -36,6 +36,8 @@ namespace OsNet.Storage
         private readonly ulong _fsInfoSector;       // FAT32: the FSInfo sector, 0 if none
         private readonly byte[] _fatSector;
         private ulong _fatSectorCached = ulong.MaxValue;
+        /// <summary>The cached FAT sector has changes not yet on the disk.</summary>
+        private bool _fatSectorDirty;
         private readonly byte[] _clusterBuffer;
         /// <summary>Parsed directories by first cluster; dropped whenever the directory's bytes change.</summary>
         private readonly Dictionary<uint, List<Entry>> _directories = new Dictionary<uint, List<Entry>>();
@@ -361,6 +363,7 @@ namespace OsNet.Storage
         {
             if (sector == _fatSectorCached)
                 return;
+            FlushFat();
             _fatSectorCached = ulong.MaxValue;
             _device.Read(sector, _fatSector);
             _fatSectorCached = sector;
