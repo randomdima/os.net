@@ -71,6 +71,37 @@ namespace OsNet.Kernel.Memory
             *entry = (physicalAddress & AddressMask) | LeafBits(flags) | HugePage;
         }
 
+        /// <summary>Creates the page table (level 1) covering <paramref name="virtualAddress"/> if it is missing.</summary>
+        public void PrepareTable(ulong virtualAddress) => Walk(virtualAddress, 1, create: true);
+
+        /// <summary>
+        /// Maps <paramref name="physicalAddress"/> at <paramref name="virtualAddress"/> unless something is mapped there; the
+        /// leaf table must exist (<see cref="PrepareTable"/>). Allocation-free; true if it mapped.
+        /// </summary>
+        public bool TryMap4KInPreparedTable(ulong virtualAddress, ulong physicalAddress, PageFlags flags)
+        {
+            ulong* pt = Walk(virtualAddress, 1, create: false);
+            if (pt == null)
+                return false;
+            ulong* entry = &pt[Index(virtualAddress, 1)];
+            if ((*entry & Present) != 0)
+                return false;
+            *entry = (physicalAddress & AddressMask) | LeafBits(flags);
+            return true;
+        }
+
+        /// <summary>Removes a 4 KiB mapping without flushing any TLB; returns the physical address it mapped, or 0.</summary>
+        public ulong UnmapWithoutFlush(ulong virtualAddress)
+        {
+            ulong* pt = Walk(virtualAddress, 1, create: false);
+            if (pt == null)
+                return 0;
+            ulong* entry = &pt[Index(virtualAddress, 1)];
+            ulong physical = (*entry & Present) != 0 ? *entry & AddressMask : 0;
+            *entry = 0;
+            return physical;
+        }
+
         /// <summary>Removes a 4 KiB mapping and flushes it from this CPU's TLB; returns the physical address it mapped.</summary>
         public ulong Unmap4K(ulong virtualAddress)
         {

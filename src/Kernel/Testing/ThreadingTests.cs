@@ -19,6 +19,8 @@ namespace OsNet.Kernel.Testing
             run.Run("threads.event", &EventWakesWaiter);
             run.Run("threads.exceptions_per_thread", &ExceptionsStayOnTheirThread);
             run.Run("threads.churn_releases_memory", &ManyShortThreadsReleaseMemory);
+            run.Run("threads.stack_grows_on_demand", &StackGrowsOnDemand);
+            run.Run("threads.blocked_thread_cost", &BlockedThreadCost);
         }
 
         private static int s_counter;
@@ -176,6 +178,51 @@ namespace OsNet.Kernel.Testing
         }
 
         private static void Nothing(void* argument) { }
+
+        private static ulong s_deepSum;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static ulong Deep(int depth)
+        {
+            byte* frame = stackalloc byte[4000];
+            frame[depth % 4000] = (byte)depth;
+            return depth == 0 ? frame[0] : Deep(depth - 1) + frame[depth % 4000];
+        }
+
+        private static void UseDeepStack(void* argument) => s_deepSum = Deep(40);
+
+        /// <summary>A thread's stack is committed as it grows, through the page-fault handler on its own IST stack (Scheduling-Plan.md S6).</summary>
+        private static void StackGrowsOnDemand()
+        {
+            ulong committedBefore = KernelAddressSpace.StackBytesCommitted;
+            s_deepSum = 0;
+            ThreadControlBlock* thread = Scheduler.Create(&UseDeepStack, null, joinable: true);
+            Scheduler.Join(thread);
+            Assert.Equal(820, s_deepSum, "40 nested 4 KB frames ran");
+            Assert.True(KernelAddressSpace.StackBytesCommitted < committedBefore + 64 * 1024, "the thread's grown stack was given back");
+        }
+
+        private const int BlockedThreads = 100;
+        private static KernelEvent s_blockedRelease;
+
+        private static void WaitForRelease(void* argument) => s_blockedRelease.Wait();
+
+        /// <summary>A thread blocked on an event costs about 10 KiB of memory (Scheduling-Plan.md S6), not its whole stack.</summary>
+        private static void BlockedThreadCost()
+        {
+            s_blockedRelease = new KernelEvent(autoReset: false);
+            var threads = stackalloc ThreadControlBlock*[BlockedThreads];
+            KernelAddressSpace.TrimStackPool();
+            ulong before = PhysicalMemory.FreeBytes;
+            for (int i = 0; i < BlockedThreads; i++)
+                threads[i] = Scheduler.Create(&WaitForRelease, null, joinable: true);
+            Scheduler.Sleep(50);
+            ulong perThread = (before - PhysicalMemory.FreeBytes) / BlockedThreads;
+            s_blockedRelease.Set();
+            for (int i = 0; i < BlockedThreads; i++)
+                Scheduler.Join(threads[i]);
+            Assert.InRange(0, 16 * 1024, perThread, "bytes per blocked thread");
+        }
 
         private static void ManyShortThreadsReleaseMemory()
         {

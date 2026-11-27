@@ -42,11 +42,12 @@ namespace OsNet.Kernel.Threading
         }
 
         /// <summary>Allocates and initialises a TLS block; returns its thread pointer (the FS base to load).</summary>
+        /// <remarks>From the native heap, aligned by hand: a block is far smaller than the page it used to get.</remarks>
         public static ulong Create(out ulong blockStart)
         {
             ulong size = AlignedSize;
-            blockStart = KernelAddressSpace.AllocateZeroed(size + Alignment);
-            ulong threadPointer = blockStart + size;
+            blockStart = (ulong)NativeHeap.AllocateZeroed(size + 2 * Alignment);
+            ulong threadPointer = ((blockStart + Alignment - 1) & ~(Alignment - 1)) + size;
             byte* image = (byte*)threadPointer - size;
             ulong dataSize = (ulong)(s_template.DataEnd - s_template.Start);
             Runtime.MemoryOps.Move(image, s_template.Start, (nuint)dataSize);
@@ -54,8 +55,10 @@ namespace OsNet.Kernel.Threading
             return threadPointer;
         }
 
-        public static void Free(ulong blockStart) =>
-            KernelAddressSpace.FreeZeroed(blockStart, AlignedSize + Alignment);
+        public static void Free(ulong blockStart) => NativeHeap.Free((void*)blockStart);
+
+        /// <summary>Bytes of one thread's block.</summary>
+        public static ulong BlockBytes => AlignedSize + 2 * Alignment;
 
         public static void Activate(ulong threadPointer) => Cpu.WriteMsr(FsBaseMsr, threadPointer);
 

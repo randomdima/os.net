@@ -64,6 +64,9 @@ __security_cookie:
     /* Nonzero once CR4.OSXSAVE/XCR0 are set up: interrupt entry then uses XSAVE instead of FXSAVE. */
 osnet_irq_use_xsave:
     .quad 0
+    /* Stack bytes interrupt entry reserves for the extended state: the enabled state's size, 64-byte aligned. */
+osnet_irq_save_area_bytes:
+    .quad 4096
 
 /* ---- Entry ---- */
 
@@ -504,10 +507,11 @@ osnet_invlpg:
     invlpg [rdi]
     ret
 
-/* void osnet_set_xsave_mode(ulong enabled) */
+/* void osnet_set_xsave_mode(ulong enabled, ulong areaBytes) */
     .global osnet_set_xsave_mode
 osnet_set_xsave_mode:
     mov [rip + osnet_irq_use_xsave], rdi
+    mov [rip + osnet_irq_save_area_bytes], rsi
     ret
 
 /* ---- Descriptor tables ---- */
@@ -545,8 +549,6 @@ osnet_load_idt:
 /* Vectors for which the CPU pushes an error code. */
 #define HAS_ERROR_CODE(n) ((n) == 8 || (n) == 10 || (n) == 11 || (n) == 12 || (n) == 13 || (n) == 14 || (n) == 17 || (n) == 21 || (n) == 29 || (n) == 30)
 
-/* Upper bound for the XSAVE area; Xsave.cs panics at boot if the CPU needs more for the enabled XCR0. */
-#define EXTENDED_STATE_AREA 4096
 
     .macro ISR_STUB n
     .balign 16
@@ -588,7 +590,7 @@ isr_common:
     push r15
     mov rbx, rsp                        /* InterruptFrame*, callee-saved across the call */
 
-    sub rsp, EXTENDED_STATE_AREA
+    sub rsp, [rip + osnet_irq_save_area_bytes]
     and rsp, -64
     cmp qword ptr [rip + osnet_irq_use_xsave], 0
     je 1f

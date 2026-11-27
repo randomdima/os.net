@@ -35,6 +35,7 @@ namespace OsNet.Kernel.Threading
                 {
                     if (Smp.StopRequested)
                         Smp.Park();             // the owner is collecting: stay out until it is done
+                    Memory.TlbShootdown.Serve();    // the owner may be waiting for this CPU's TLB
                     Cpu.Pause();
                 }
             }

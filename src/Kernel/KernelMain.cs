@@ -48,6 +48,8 @@ namespace OsNet.Kernel
             var hhdm = (HhdmResponse*)s_boot->Hhdm.Response;
             PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
             KernelAddressSpace.Initialize(s_boot);
+            KernelAddressSpace.RefillFrameReserve(PerCpu.This);
+            TlbShootdown.Initialize();
             GcHeap.Initialize();
             NativeHeap.Initialize();
             Console.FramebufferConsole.Initialize(s_boot);
@@ -58,7 +60,7 @@ namespace OsNet.Kernel
             Runtime.Unwinding.FrameIterator.Initialize();
             Modules.Initialize();
 
-            s_bootStackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom);
+            s_bootStackTop = KernelAddressSpace.AllocateStack(BootStackBytes, out s_bootStackBottom, commitAll: true);
             Cpu.CallOnStack(s_bootStackTop, &MainOnKernelStack);
         }
 

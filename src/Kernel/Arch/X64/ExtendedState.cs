@@ -24,6 +24,7 @@ namespace OsNet.Kernel.Arch.X64
             if (!CpuFeatures.Xsave)
             {
                 SaveAreaBytes = 512;
+                Cpu.SetInterruptXsaveMode(0, SaveAreaBytes);
                 return;
             }
 
@@ -34,7 +35,8 @@ namespace OsNet.Kernel.Arch.X64
             if (SaveAreaBytes > InterruptSaveAreaBytes)
                 Panic.Halt("XSAVE area for the enabled state exceeds the interrupt save area");
 
-            Cpu.SetInterruptXsaveMode(1);
+            // Every interrupt reserves this much of the interrupted thread's stack: what the state needs, not a page.
+            Cpu.SetInterruptXsaveMode(1, (SaveAreaBytes + 63) & ~63u);
         }
 
         /// <summary>The same XSAVE setup on an application processor (CR4 and XCR0 are per CPU; allocation-free).</summary>

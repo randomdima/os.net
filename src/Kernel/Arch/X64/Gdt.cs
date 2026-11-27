@@ -4,8 +4,8 @@ namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>Kernel GDT and TSS: the bootstrap CPU's in static data (replacing the bootloader's), others' in memory the BSP prepares (<see cref="Smp"/>).</summary>
     /// <remarks>
-    /// IST stacks serve only #DF, NMI and #MC (see Interrupts.IstFor); other vectors use the interrupted
-    /// thread's stack. IstGeneral is kept for vectors that may need it later.
+    /// IST stacks serve only #DF, NMI, #MC and #PF (see Interrupts.IstFor); other vectors use the interrupted
+    /// thread's stack. #PF has its own because a thread's stack grows by page faults (Scheduling-Plan.md S6).
     /// </remarks>
     internal static unsafe class Gdt
     {
@@ -16,7 +16,7 @@ namespace OsNet.Kernel.Arch.X64
         public const byte IstDoubleFault = 1;
         public const byte IstNmi = 2;
         public const byte IstMachineCheck = 3;
-        public const byte IstGeneral = 4;
+        public const byte IstPageFault = 4;
 
         private const int EntryCount = 5;   // null, code, data, TSS (two slots)
 
@@ -25,7 +25,7 @@ namespace OsNet.Kernel.Arch.X64
         private const ulong TssAvailable64 = 0x89;
 
         private const int SmallIstBytes = 16 * 1024;
-        private const int GeneralIstBytes = 32 * 1024;
+        private const int PageFaultIstBytes = 32 * 1024;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Table { public fixed ulong Entries[EntryCount]; }
@@ -36,7 +36,7 @@ namespace OsNet.Kernel.Arch.X64
             public fixed byte DoubleFault[SmallIstBytes];
             public fixed byte Nmi[SmallIstBytes];
             public fixed byte MachineCheck[SmallIstBytes];
-            public fixed byte General[GeneralIstBytes];
+            public fixed byte PageFault[PageFaultIstBytes];
         }
 
 #pragma warning disable CS0169 // only accessed through `fixed`, which Roslyn does not count as a use
@@ -46,7 +46,7 @@ namespace OsNet.Kernel.Arch.X64
 #pragma warning restore CS0169
 
         /// <summary>Bytes of one CPU's GDT, TSS and IST stacks, as <see cref="Load"/> lays them out.</summary>
-        public static int PerCpuBytes => EntryCount * sizeof(ulong) + sizeof(TaskStateSegment) + 3 * SmallIstBytes + GeneralIstBytes + 16;
+        public static int PerCpuBytes => EntryCount * sizeof(ulong) + sizeof(TaskStateSegment) + 3 * SmallIstBytes + PageFaultIstBytes + 16;
 
         public static void Initialize()
         {
@@ -54,9 +54,9 @@ namespace OsNet.Kernel.Arch.X64
             fixed (byte* doubleFault = s_istStacks.DoubleFault)
             fixed (byte* nmi = s_istStacks.Nmi)
             fixed (byte* machineCheck = s_istStacks.MachineCheck)
-            fixed (byte* general = s_istStacks.General)
+            fixed (byte* pageFault = s_istStacks.PageFault)
             fixed (ulong* entries = s_table.Entries)
-                Load(entries, tss, doubleFault, nmi, machineCheck, general);
+                Load(entries, tss, doubleFault, nmi, machineCheck, pageFault);
         }
 
         /// <summary>Loads a GDT and TSS on the calling CPU from <see cref="PerCpuBytes"/> zeroed bytes at <paramref name="block"/>.</summary>
@@ -70,12 +70,12 @@ namespace OsNet.Kernel.Arch.X64
             Load(entries, tss, stacks, stacks + SmallIstBytes, stacks + 2 * SmallIstBytes, stacks + 3 * SmallIstBytes);
         }
 
-        private static void Load(ulong* entries, TaskStateSegment* tss, byte* doubleFault, byte* nmi, byte* machineCheck, byte* general)
+        private static void Load(ulong* entries, TaskStateSegment* tss, byte* doubleFault, byte* nmi, byte* machineCheck, byte* pageFault)
         {
             tss->SetIst(IstDoubleFault, StackTop(doubleFault, SmallIstBytes));
             tss->SetIst(IstNmi, StackTop(nmi, SmallIstBytes));
             tss->SetIst(IstMachineCheck, StackTop(machineCheck, SmallIstBytes));
-            tss->SetIst(IstGeneral, StackTop(general, GeneralIstBytes));
+            tss->SetIst(IstPageFault, StackTop(pageFault, PageFaultIstBytes));
             tss->IoMapBase = (ushort)sizeof(TaskStateSegment);
 
             entries[0] = 0;

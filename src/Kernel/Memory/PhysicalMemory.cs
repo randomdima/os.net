@@ -9,11 +9,18 @@ namespace OsNet.Kernel.Memory
     /// Only <see cref="MemmapType.Usable"/> memory is handed out. Bootloader-reclaimable memory still holds
     /// the Limine responses and the boot stack, and stays reserved until nothing references it.
     /// </remarks>
+    /// <remarks>
+    /// The bitmap has its own spinlock, not the kernel lock: stack growth takes frames in the page-fault handler, where the
+    /// kernel lock could park the CPU for a collection on the wrong stack.
+    /// </remarks>
     internal static unsafe class PhysicalMemory
     {
         public const ulong FrameSize = 4096;
 
         private static FrameBitmap s_frames;
+#pragma warning disable CS0649 // accessed through `fixed`
+        private static SpinLock s_lock;
+#pragma warning restore CS0649
         private static ulong s_hhdmOffset;
 
         public static ulong HhdmOffset => s_hhdmOffset;
@@ -55,12 +62,22 @@ namespace OsNet.Kernel.Memory
 
         public static ulong AllocateFrame()
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            bool allocated = s_frames.TryAllocate(out ulong frame);
-            guard.Exit();
-            if (!allocated)
+            ulong frame = TryAllocateFrame();
+            if (frame == 0)
                 Panic.Halt("out of physical memory");
-            return frame * FrameSize;
+            return frame;
+        }
+
+        /// <summary>A frame's physical address, or 0 when none is free. Safe with interrupts off and in exception handlers.</summary>
+        public static ulong TryAllocateFrame()
+        {
+            fixed (SpinLock* guard = &s_lock)
+            {
+                ulong flags = guard->Acquire();
+                bool allocated = s_frames.TryAllocate(out ulong frame);
+                guard->Release(flags);
+                return allocated ? frame * FrameSize : 0;
+            }
         }
 
         public static ulong AllocateZeroedFrame()
@@ -83,9 +100,14 @@ namespace OsNet.Kernel.Memory
         public static ulong TryAllocateContiguous(ulong frameCount, ulong alignmentBytes)
         {
             ulong alignmentFrames = alignmentBytes < FrameSize ? 1 : alignmentBytes / FrameSize;
-            InterruptGuard guard = InterruptGuard.Enter();
-            bool allocated = s_frames.TryAllocateContiguous(frameCount, alignmentFrames, out ulong first);
-            guard.Exit();
+            bool allocated;
+            ulong first;
+            fixed (SpinLock* guard = &s_lock)
+            {
+                ulong flags = guard->Acquire();
+                allocated = s_frames.TryAllocateContiguous(frameCount, alignmentFrames, out first);
+                guard->Release(flags);
+            }
             if (!allocated)
                 return 0;
             ulong physical = first * FrameSize;
@@ -95,9 +117,13 @@ namespace OsNet.Kernel.Memory
 
         public static void FreeFrame(ulong physical)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            bool freed = physical % FrameSize == 0 && s_frames.Free(physical / FrameSize);
-            guard.Exit();
+            bool freed;
+            fixed (SpinLock* guard = &s_lock)
+            {
+                ulong flags = guard->Acquire();
+                freed = physical % FrameSize == 0 && s_frames.Free(physical / FrameSize);
+                guard->Release(flags);
+            }
             if (!freed)
                 Panic.Halt("invalid or double free of a physical frame");
         }
@@ -127,6 +153,6 @@ namespace OsNet.Kernel.Memory
             return 0;
         }
 
-        private static void Zero(ulong virtualAddress, ulong bytes) => Runtime.MemoryOps.Zero((byte*)virtualAddress, (nuint)bytes);
+        public static void Zero(ulong virtualAddress, ulong bytes) => Runtime.MemoryOps.Zero((byte*)virtualAddress, (nuint)bytes);
     }
 }

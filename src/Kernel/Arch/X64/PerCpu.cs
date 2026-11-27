@@ -46,6 +46,11 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>When the one-shot timer is set to fire (ulong.MaxValue: not set).</summary>
         public ulong TimerDeadline;
         public ulong Switches;
+        /// <summary>The last TLB shootdown this CPU served (Memory.TlbShootdown).</summary>
+        public long TlbGeneration;
+        /// <summary>Zeroed frames for stack growth that faults under a spinlock (Memory.KernelAddressSpace.TryCommitStackPage).</summary>
+        public fixed ulong FrameReserve[Memory.KernelAddressSpace.FrameReserveSize];
+        public int FrameReserveCount;
 
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);

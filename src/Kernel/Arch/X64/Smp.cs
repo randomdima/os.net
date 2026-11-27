@@ -67,11 +67,12 @@ namespace OsNet.Kernel.Arch.X64
                 // kernel's own ranges (the native heap): one frame, addressed through the HHDM.
                 var start = (ApStart*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
                 start->Cr3 = Cpu.ReadCr3();
-                start->StackTop = KernelAddressSpace.AllocateStack(ApStackBytes, out ulong stackBottom);
+                start->StackTop = KernelAddressSpace.AllocateStack(ApStackBytes, out ulong stackBottom, commitAll: true);
                 start->Thread = Threading.Scheduler.PrepareApplicationProcessorThread(stackBottom, start->StackTop);
                 start->Entry = &ApMain;
                 start->Descriptors = (byte*)NativeHeap.AllocateZeroed((ulong)Gdt.PerCpuBytes);
                 start->Cpu = (PerCpu*)NativeHeap.AllocateZeroed((ulong)sizeof(PerCpu));
+                KernelAddressSpace.RefillFrameReserve(start->Cpu);
                 start->Index = nextIndex++;
                 cpu->ExtraArgument = (ulong)start;
                 Volatile.Write(ref cpu->GotoAddress, (ulong)(delegate*<void>)&ApEntryTrampoline);
@@ -99,6 +100,7 @@ namespace OsNet.Kernel.Arch.X64
             Interrupts.LoadOnThisCpu();
             LocalApic.EnableOnThisCpu();
             Time.Timer.StartOnThisCpu();
+            PerCpu.This->TlbGeneration = TlbShootdown.Generation;
             Interlocked.Increment(ref s_online);
             Threading.Scheduler.AdoptApplicationProcessor(start->Thread);
         }

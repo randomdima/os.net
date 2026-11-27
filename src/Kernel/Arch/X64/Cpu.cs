@@ -108,7 +108,7 @@ namespace OsNet.Kernel.Arch.X64
         public static extern void InvalidatePage(ulong virtualAddress);
 
         [RuntimeImport("osnet_set_xsave_mode"), MethodImpl(MethodImplOptions.InternalCall)]
-        public static extern void SetInterruptXsaveMode(ulong enabled);
+        public static extern void SetInterruptXsaveMode(ulong enabled, ulong areaBytes);
 
         [RuntimeImport("osnet_load_gdt"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern void LoadGdt(DescriptorTablePointer* gdtr, ushort codeSelector, ushort dataSelector, ushort tssSelector);

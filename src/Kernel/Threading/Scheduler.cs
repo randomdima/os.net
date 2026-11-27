@@ -102,7 +102,7 @@ namespace OsNet.Kernel.Threading
             AddLive(boot);
             SetCurrentThreadPointer(boot);
 
-            ThreadControlBlock* idle = CreateCore(&IdleLoop, null, joinable: false, ThreadRole.Idle, DefaultStackBytes);
+            ThreadControlBlock* idle = CreateCore(&IdleLoop, null, joinable: false, ThreadRole.Idle, DefaultStackBytes, commitStack: true);
             PerCpu.This->IdleThread = idle;
             Interrupts.SetHandler(WakeVector, &OnWakeInterrupt);
         }
@@ -178,14 +178,14 @@ namespace OsNet.Kernel.Threading
         }
 
         private static ThreadControlBlock* CreateCore(delegate*<void*, void> entry, void* argument, bool joinable,
-            ThreadRole role, ulong stackBytes)
+            ThreadRole role, ulong stackBytes, bool commitStack = false)
         {
             ThreadControlBlock* thread = AllocateBlock();
             thread->Role = role;
             thread->Entry = entry;
             thread->Argument = argument;
             thread->Joinable = joinable;
-            thread->StackTop = KernelAddressSpace.AllocateStack(stackBytes, out thread->StackBottom);
+            thread->StackTop = KernelAddressSpace.AllocateStack(stackBytes, out thread->StackBottom, commitStack);
             thread->ThreadPointer = ThreadLocalStorage.Create(out thread->TlsBlock);
 
             // Initial frame consumed by osnet_switch_context: r15, r14, r13, r12, rbx, rbp, then the return address.
@@ -758,12 +758,12 @@ namespace OsNet.Kernel.Threading
             if (!thread->BorrowedStack)
                 KernelAddressSpace.FreeStack(thread->StackBottom, thread->StackTop);
             ThreadLocalStorage.Free(thread->TlsBlock);
-            PhysicalMemory.FreeFrame(PhysicalMemory.FromVirtual((ulong)thread));
+            NativeHeap.Free(thread);
         }
 
         private static ThreadControlBlock* AllocateBlock()
         {
-            var thread = (ThreadControlBlock*)PhysicalMemory.ToVirtual(PhysicalMemory.AllocateZeroedFrame());
+            var thread = (ThreadControlBlock*)NativeHeap.AllocateZeroed((ulong)sizeof(ThreadControlBlock));
             thread->Id = Interlocked.Increment(ref s_nextId);
             thread->SleeperCpu = -1;
             return thread;

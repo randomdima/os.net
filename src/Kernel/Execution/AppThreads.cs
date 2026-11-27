@@ -31,6 +31,8 @@ namespace OsNet.Kernel.Execution
             start->Entry = entry;
             start->Parameter = parameter;
             ulong stackBytes = (ulong)stackSize > Scheduler.DefaultStackBytes ? (ulong)stackSize : Scheduler.DefaultStackBytes;
+            if (stackBytes > KernelAddressSpace.MaxStackBytes)
+                stackBytes = KernelAddressSpace.MaxStackBytes;      // committed on demand anyway: the size only bounds growth
             Scheduler.Create(&Run, start, joinable: false, stackBytes, ThreadRole.App);
             return true;
         }

@@ -83,6 +83,8 @@ namespace OsNet.Kernel.Arch.X64
                 case ExceptionVector.DoubleFault: return Gdt.IstDoubleFault;    // includes stack overflow into a guard page
                 case ExceptionVector.Nmi: return Gdt.IstNmi;
                 case ExceptionVector.MachineCheck: return Gdt.IstMachineCheck;
+                // Stack growth faults: the faulting stack has no room for the frame. The handler never switches threads.
+                case ExceptionVector.PageFault: return Gdt.IstPageFault;
                 default: return 0;
             }
         }
@@ -127,6 +129,10 @@ namespace OsNet.Kernel.Arch.X64
                 return;
             }
 
+            if (vector == ExceptionVector.PageFault && (frame->ErrorCode & PageFaultError.Present) == 0
+                && Memory.KernelAddressSpace.TryCommitStackPage(Cpu.ReadCr2()))
+                return;
+
             if (vector < ExceptionVector.Count && FaultProbe.TryRecover(frame))
                 return;
 
@@ -135,6 +141,9 @@ namespace OsNet.Kernel.Arch.X64
 
             if (vector == SpuriousVector)
                 return;
+
+            if (vector == ExceptionVector.PageFault && Memory.KernelAddressSpace.IsStackGuard(Cpu.ReadCr2()))
+                Log.WriteLine("os.net: stack overflow");
 
             Panic.Interrupt(frame);
         }

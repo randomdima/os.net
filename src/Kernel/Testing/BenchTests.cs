@@ -51,6 +51,7 @@ namespace OsNet.Kernel.Testing
         {
             s_release = new KernelEvent(autoReset: false);
             var threads = new ThreadControlBlock*[ParkedThreads];
+            KernelAddressSpace.TrimStackPool();
             ulong before = PhysicalMemory.FreeBytes;
             for (int i = 0; i < ParkedThreads; i++)
                 threads[i] = Scheduler.Create(&WaitForRelease, null, joinable: true);
@@ -66,6 +67,7 @@ namespace OsNet.Kernel.Testing
             start(4);                                       // compiles the thread start path before measuring
             release();
             Runtime.GarbageCollector.Collect();
+            KernelAddressSpace.TrimStackPool();
             before = PhysicalMemory.FreeBytes;
             ulong heapBefore = Runtime.GcHeap.CommittedBytes;
             Assert.Equal(ParkedThreads, (ulong)start(ParkedThreads), "app threads parked");
