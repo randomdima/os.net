@@ -72,6 +72,7 @@ namespace OsNet.Kernel.Runtime
         private static void CollectFromStackPointer(ulong currentStackPointer)
         {
             Smp.StopOthers();
+            GcHeap.RetireContexts();
             s_markCount = 0;
             s_markOverflow = false;
 

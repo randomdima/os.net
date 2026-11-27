@@ -17,6 +17,7 @@ namespace OsNet.Kernel.Testing
             run.Run("bench.alloc", &Alloc);
             run.Run("bench.blocking", &Blocking);
             run.Run("bench.blocked_thread_bytes", &BlockedThreadBytes);
+            run.Run("bench.memory", &MemoryPrimitives);
         }
 
         private const int Repeats = 3;
@@ -75,6 +76,34 @@ namespace OsNet.Kernel.Testing
             ulong heapBytes = Runtime.GcHeap.CommittedBytes - heapBefore;
             Assert.Equal(ParkedThreads, (ulong)release(), "app threads released");
             Report("app thread blocked in ManualResetEventSlim.Wait", appBytes, heapBytes);
+        }
+
+        /// <summary>memset and memmove (the asm primitives behind heap zeroing and CoreLib's large copies) over 16 MiB.</summary>
+        private static void MemoryPrimitives()
+        {
+            const ulong Bytes = 16 * 1024 * 1024;
+            byte* a = (byte*)KernelAddressSpace.AllocateZeroed(Bytes);
+            byte* b = (byte*)KernelAddressSpace.AllocateZeroed(Bytes);
+            for (int round = 0; round < Repeats; round++)
+            {
+                ulong start = Time.Tsc.NanosecondsSinceBoot;
+                Runtime.MemoryOps.Zero(a, (nuint)Bytes);
+                ulong zeroed = Time.Tsc.NanosecondsSinceBoot;
+                Runtime.MemoryOps.Move(b, a, (nuint)Bytes);
+                ulong copied = Time.Tsc.NanosecondsSinceBoot;
+                Runtime.MemoryOps.Move(a + 1, b + 3, (nuint)(Bytes - 3));
+                ulong unaligned = Time.Tsc.NanosecondsSinceBoot;
+                Log.Write("bench: memset ");
+                Log.WriteDecimal(Bytes * 1000 / (zeroed - start));
+                Log.Write(" MB/s, memmove ");
+                Log.WriteDecimal(Bytes * 1000 / (copied - zeroed));
+                Log.Write(" MB/s, unaligned memmove ");
+                Log.WriteDecimal(Bytes * 1000 / (unaligned - copied));
+                Log.WriteLine(" MB/s");
+            }
+            Assert.True(b[Bytes - 1] == 0 && a[0] == 0, "copies intact");
+            KernelAddressSpace.FreeZeroed((ulong)a, Bytes);
+            KernelAddressSpace.FreeZeroed((ulong)b, Bytes);
         }
 
         private static void Report(string what, ulong bytes, ulong heapBytes)

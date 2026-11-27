@@ -124,21 +124,28 @@ namespace OsNet.Kernel.Platform
         [RuntimeExport("SystemNative_GetLowResolutionTimestamp")]
         private static long GetLowResolutionTimestamp() => (long)(Tsc.NanosecondsSinceBoot / 1_000_000);
 
-        /// <summary>xorshift64* seeded from the TSC: adequate for hashing seeds, never for cryptography.</summary>
+        /// <summary>
+        /// splitmix64 over a shared counter seeded from the TSC: adequate for hashing seeds, never for cryptography. A call
+        /// claims its stretch of the sequence with one atomic add, so callers on other CPUs never wait (Tech-Debt R20).
+        /// </summary>
         [RuntimeExport("SystemNative_GetNonCryptographicallySecureRandomBytes")]
         private static void GetRandomBytes(byte* buffer, int length)
         {
-            InterruptGuard guard = InterruptGuard.Enter();
-            if (s_randomState == 0)
-                s_randomState = Tsc.Now | 1;
-            for (int i = 0; i < length; i++)
+            const ulong Golden = 0x9E37_79B9_7F4A_7C15;
+            if (System.Threading.Volatile.Read(ref s_randomState) == 0)
+                System.Threading.Interlocked.CompareExchange(ref s_randomState, Tsc.Now | 1, 0);
+            ulong words = (ulong)(length + 7) / 8;
+            ulong state = System.Threading.Interlocked.Add(ref s_randomState, words * Golden) - words * Golden;
+            for (int i = 0; i < length; i += 8)
             {
-                s_randomState ^= s_randomState >> 12;
-                s_randomState ^= s_randomState << 25;
-                s_randomState ^= s_randomState >> 27;
-                buffer[i] = (byte)((s_randomState * 0x2545_F491_4F6C_DD1D) >> 56);
+                state += Golden;
+                ulong z = state;
+                z = (z ^ (z >> 30)) * 0xBF58_476D_1CE4_E5B9;
+                z = (z ^ (z >> 27)) * 0x94D0_49BB_1331_11EB;
+                z ^= z >> 31;
+                for (int b = 0; b < 8 && i + b < length; b++)
+                    buffer[i + b] = (byte)(z >> (8 * b));
             }
-            guard.Exit();
         }
 
         /// <summary>The CPU's DRNG (RDRAND). Fails (-1) without one: there is no other entropy source yet.</summary>

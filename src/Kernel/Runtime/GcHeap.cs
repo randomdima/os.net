@@ -18,6 +18,10 @@ namespace OsNet.Kernel.Runtime
     /// an interior pointer to its object. Objects never move.</para>
     /// <para>Free blocks keep their free-list link in the header word. Live objects use bit 63 of the header
     /// as the collector's mark bit; the rest of the header stays unused.</para>
+    /// <para>Small objects come from a per-CPU allocation context (Tech-Debt R8): a zeroed chunk claimed under the kernel
+    /// lock, then bumped with interrupts off and no lock, so a collection, which stops every CPU by IPI, never sees half an
+    /// allocation. A collection first turns each context's unused rest into a free block (<see cref="RetireContexts"/>),
+    /// which keeps the heap walkable. This is deliberately minimal: upstream's GC brings its own contexts (P7).</para>
     /// </remarks>
     internal static unsafe class GcHeap
     {
@@ -30,6 +34,17 @@ namespace OsNet.Kernel.Runtime
 
         /// <summary>Smallest block: header, MethodTable pointer, and one more word (array length or a field).</summary>
         public const ulong MinBlockBytes = 24;
+
+        /// <summary>What an allocation context claims at a time.</summary>
+        private const ulong ChunkBytes = 32 * 1024;
+        /// <summary>Larger objects skip the contexts.</summary>
+        private const ulong ContextObjectLimit = 4 * 1024;
+
+        [RuntimeImport("osnet_save_flags_and_disable_interrupts"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern ulong SaveFlagsAndDisable();
+
+        [RuntimeImport("osnet_restore_flags"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void RestoreFlags(ulong flags);
 
         /// <summary>Allocation volume between automatic collections, until live data dominates.</summary>
         private const ulong MinCollectionBudget = 16 * 1024 * 1024;
@@ -56,7 +71,7 @@ namespace OsNet.Kernel.Runtime
         private static ulong s_largeBlocks;
         private static ulong s_allocatedSinceCollection;
         private static ulong s_collectionBudget;
-        private static bool s_collecting;
+        private static int s_collecting;
 
         /// <summary>Type of free blocks: an array of bytes, so a block's size is encoded like any array's.</summary>
         private static MethodTable* s_freeType;
@@ -71,7 +86,20 @@ namespace OsNet.Kernel.Runtime
         /// RyuJIT treats allocation helpers as free of observable side effects and may move a <c>new</c>
         /// across neighbouring calls and loads, so this count is only meaningful around non-inlined code.
         /// </remarks>
-        public static ulong ObjectCount => s_objectCount;
+        public static ulong ObjectCount
+        {
+            get
+            {
+                ulong count = s_objectCount;
+                for (int i = 0; i < Scheduler.CpuCount; i++)
+                {
+                    PerCpu* cpu = Scheduler.CpuAt(i);
+                    if (cpu != null)
+                        count += System.Threading.Volatile.Read(ref cpu->AllocObjects);
+                }
+                return count;
+            }
+        }
 
         /// <summary>Bytes allocated since the last collection (blocks, including headers).</summary>
         public static ulong AllocatedSinceCollection => s_allocatedSinceCollection;
@@ -130,8 +158,9 @@ namespace OsNet.Kernel.Runtime
             return obj;
         }
 
+        /// <remarks>Atomic: CPUs bumping their contexts set bits in shared words.</remarks>
         public static void SetBlockStart(ulong block) =>
-            s_startBits[(block - s_start) / ObjectAlignment / 64] |= 1UL << (int)((block - s_start) / ObjectAlignment % 64);
+            System.Threading.Interlocked.Or(ref s_startBits[(block - s_start) / ObjectAlignment / 64], 1UL << (int)((block - s_start) / ObjectAlignment % 64));
 
         public static void ClearBlockStart(ulong block) =>
             s_startBits[(block - s_start) / ObjectAlignment / 64] &= ~(1UL << (int)((block - s_start) / ObjectAlignment % 64));
@@ -164,6 +193,36 @@ namespace OsNet.Kernel.Runtime
             s_allocatedSinceCollection = 0;
             s_collectionBudget = liveBytes > MinCollectionBudget ? liveBytes : MinCollectionBudget;
             s_objectCount = liveObjects;
+            for (int i = 0; i < Scheduler.CpuCount; i++)
+            {
+                PerCpu* cpu = Scheduler.CpuAt(i);
+                if (cpu != null)
+                    cpu->AllocObjects = 0;
+            }
+        }
+
+        /// <summary>
+        /// With every other CPU stopped and the kernel lock held: each CPU's unused context rest becomes a free block, and
+        /// the contexts start over empty.
+        /// </summary>
+        public static void RetireContexts()
+        {
+            for (int i = 0; i < Scheduler.CpuCount; i++)
+            {
+                PerCpu* cpu = Scheduler.CpuAt(i);
+                if (cpu != null)
+                    Retire(cpu);
+            }
+        }
+
+        private static void Retire(PerCpu* cpu)
+        {
+            if (cpu->AllocChunkEnd != 0)
+            {
+                SetBlockStart(cpu->AllocPointer);
+                AddFreeBlock(cpu->AllocPointer, cpu->AllocChunkEnd - cpu->AllocPointer);
+            }
+            cpu->AllocPointer = cpu->AllocLimit = cpu->AllocChunkEnd = 0;
         }
 
         // ---- allocation ----
@@ -204,59 +263,135 @@ namespace OsNet.Kernel.Runtime
         /// <returns>The object reference: the address of its MethodTable pointer, just after the header.</returns>
         private static void* Allocate(MethodTable* type, ulong size, int length)
         {
-            if (Interrupts.InHandler)
-                Panic.Halt("managed allocation inside an interrupt handler");
-
             size = (size + ObjectAlignment - 1) & ~(ObjectAlignment - 1);
             if (size < MinBlockBytes)
                 size = MinBlockBytes;
 
-            if (NeedsCollection(size) && !s_collecting && GarbageCollector.CanCollect)
+            if (size <= ContextObjectLimit)
             {
-                s_collecting = true;
-                GarbageCollector.Collect();
-                s_collecting = false;
+                ulong flags = SaveFlagsAndDisable();
+                PerCpu* cpu = PerCpu.This;
+                ulong block = cpu->AllocPointer;
+                if (block + size <= cpu->AllocLimit && block != 0)
+                {
+                    cpu->AllocPointer = block + size;
+                    cpu->AllocObjects++;
+                    void* obj = Format(block, type, length);
+                    RestoreFlags(flags);
+                    return obj;
+                }
+                RestoreFlags(flags);
             }
+            return AllocateSlow(type, size, length);
+        }
 
-            InterruptGuard guard = InterruptGuard.Enter();
-            ulong block = TakeFromFreeList(size);
-            if (block == 0)
-            {
-                block = s_allocationPointer;
-                ulong end = block + size;
-                if (end > s_committedEnd)
-                    Commit(end);
-                if (block < s_highWater)
-                    MemoryOps.Zero((byte*)block, (nuint)((end < s_highWater ? end : s_highWater) - block));
-                else
-                    s_highWater = end;
-                if (end > s_highWater)
-                    s_highWater = end;
-                s_allocationPointer = end;
-            }
+        private static void* Format(ulong block, MethodTable* type, int length)
+        {
             SetBlockStart(block);
-            s_objectCount++;
-            s_allocatedSinceCollection += size;
-
             void* obj = (void*)(block + ObjectHeaderSize);
             *(MethodTable**)obj = type;
             if (type->HasComponentSize)
                 *(int*)((byte*)obj + sizeof(nint)) = length;
-            guard.Exit();
             return obj;
+        }
+
+        /// <summary>
+        /// Collects if the budget is spent, then gives a small object a fresh context chunk, zeroed outside the lock, and a
+        /// large one a block of its own.
+        /// </summary>
+        private static void* AllocateSlow(MethodTable* type, ulong size, int length)
+        {
+            if (Interrupts.InHandler)
+                Panic.Halt("managed allocation inside an interrupt handler");
+
+            ulong claim = size <= ContextObjectLimit ? ChunkBytes : size;
+            if (NeedsCollection(claim) && GarbageCollector.CanCollect
+                && System.Threading.Interlocked.CompareExchange(ref s_collecting, 1, 0) == 0)
+            {
+                GarbageCollector.Collect();
+                System.Threading.Volatile.Write(ref s_collecting, 0);
+            }
+
+            InterruptGuard guard = InterruptGuard.Enter();
+            if (size > ContextObjectLimit)
+            {
+                ulong large = TakeBlock(size, zero: true);
+                s_objectCount++;
+                s_allocatedSinceCollection += size;
+                void* obj = Format(large, type, length);
+                guard.Exit();
+                return obj;
+            }
+
+            // Interrupts stay off from here to the end, so no collection starts before the chunk is a context again.
+            PerCpu* cpu = PerCpu.This;
+            Retire(cpu);
+            bool dirty;
+            ulong chunk = TakeChunk(out dirty);
+            s_allocatedSinceCollection += ChunkBytes;
+            KernelLock.Release();
+            if (dirty)
+                MemoryOps.Zero((byte*)chunk, (nuint)ChunkBytes);
+            cpu->AllocChunkEnd = chunk + ChunkBytes;
+            cpu->AllocLimit = cpu->AllocChunkEnd - MinBlockBytes;
+            cpu->AllocPointer = chunk + size;
+            cpu->AllocObjects++;
+            void* first = Format(chunk, type, length);
+            KernelLock.Acquire();
+            guard.Exit();
+            return first;
+        }
+
+        /// <summary>A block of <see cref="ChunkBytes"/>, from the free list or the bump pointer; <paramref name="dirty"/> if it needs zeroing.</summary>
+        private static ulong TakeChunk(out bool dirty)
+        {
+            ulong block = TakeFromFreeList(ChunkBytes, zero: false);
+            if (block != 0)
+            {
+                dirty = true;
+                return block;
+            }
+            block = BumpBlock(ChunkBytes, out dirty);
+            return block;
+        }
+
+        private static ulong TakeBlock(ulong size, bool zero)
+        {
+            ulong block = TakeFromFreeList(size, zero);
+            if (block != 0)
+                return block;
+            block = BumpBlock(size, out bool dirty);
+            if (dirty && zero)
+                MemoryOps.Zero((byte*)block, (nuint)size);
+            return block;
+        }
+
+        /// <summary>Takes <paramref name="size"/> bytes from the bump pointer; <paramref name="dirty"/> if any lies below the high water.</summary>
+        private static ulong BumpBlock(ulong size, out bool dirty)
+        {
+            ulong block = s_allocationPointer;
+            ulong end = block + size;
+            if (end > s_committedEnd)
+                Commit(end);
+            dirty = block < s_highWater;
+            if (end > s_highWater)
+                s_highWater = end;
+            s_allocationPointer = end;
+            return block;
         }
 
         /// <summary>
         /// A zeroed free block of exactly <paramref name="size"/> bytes, or 0: the head of its size class, else a
         /// piece of a large block (first fit; the remainder goes back on its list).
         /// </summary>
-        private static ulong TakeFromFreeList(ulong size)
+        private static ulong TakeFromFreeList(ulong size, bool zero)
         {
             ulong block;
             if (size < SmallBlockLimit && (block = s_sizeClasses[size / ObjectAlignment]) != 0)
             {
                 s_sizeClasses[size / ObjectAlignment] = *(ulong*)block;
-                MemoryOps.Zero((byte*)block, (nuint)size);
+                if (zero)
+                    MemoryOps.Zero((byte*)block, (nuint)size);
                 return block;
             }
 
@@ -277,7 +412,8 @@ namespace OsNet.Kernel.Runtime
                     SetBlockStart(rest);
                     AddFreeBlock(rest, blockSize - size);
                 }
-                MemoryOps.Zero((byte*)block, (nuint)size);
+                if (zero)
+                    MemoryOps.Zero((byte*)block, (nuint)size);
                 return block;
             }
             return 0;
@@ -305,8 +441,19 @@ namespace OsNet.Kernel.Runtime
             }
         }
 
-        /// <summary>Checks the heap's structural invariants; returns the first violation, or null.</summary>
+        /// <summary>Checks the heap's structural invariants with every other CPU stopped; returns the first violation, or null.</summary>
         public static string Verify()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            Smp.StopOthers();
+            RetireContexts();
+            string problem = VerifyStopped();
+            Smp.ResumeOthers();
+            guard.Exit();
+            return problem;
+        }
+
+        private static string VerifyStopped()
         {
             ulong block = s_start;
             while (block < s_allocationPointer)

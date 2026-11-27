@@ -1283,37 +1283,112 @@ RhpStackProbe:
     pop rbp
     ret
 
-/* C library primitives used by ILC-generated code and CoreLib. */
+/* C library primitives used by ILC-generated code, CoreLib (Buffer.Memmove and span clears beyond their managed
+   thresholds) and the kernel (page and heap zeroing). Blocks of 32 bytes and more move in 16-byte SSE2 registers,
+   64 bytes per iteration with aligned stores; the ragged ends are covered by unaligned stores that may overlap.
+   xmm0-xmm5 are caller-saved, and interrupt entry saves the vector state, so these are safe in any context. */
     .global memmove
 memmove:
     mov rax, rdi
-    mov rcx, rdx
-    cmp rdi, rsi
-    jbe 1f
-    lea r8, [rsi + rdx]
-    cmp rdi, r8
-    jae 1f
-    /* destination overlaps above the source: copy backwards */
+    cmp rdx, 32
+    jb .Lmove_small
+    mov rcx, rdi
+    sub rcx, rsi
+    cmp rcx, rdx
+    jb .Lmove_backward              /* the destination starts inside the source: copy from the end */
+    mov rcx, rsi
+    sub rcx, rdi
+    cmp rcx, 64
+    jb .Lmove_bytes                 /* the source starts just above: blocks would overwrite what they read next */
+.Lmove_forward:
+    movdqu xmm5, [rsi + rdx - 16]   /* the last 16 bytes, read before any store can reach them */
+    movdqu xmm4, [rsi]
+    lea r8, [rdi + rdx - 16]        /* where the tail goes */
+    mov rcx, rdi
+    neg rcx
+    and rcx, 15                     /* bytes to the next 16-byte boundary of the destination */
+    movdqu [rdi], xmm4
+    add rdi, rcx
+    add rsi, rcx
+    sub rdx, rcx
+1:  cmp rdx, 64
+    jb 2f
+    movdqu xmm0, [rsi]
+    movdqu xmm1, [rsi + 16]
+    movdqu xmm2, [rsi + 32]
+    movdqu xmm3, [rsi + 48]
+    movdqa [rdi], xmm0
+    movdqa [rdi + 16], xmm1
+    movdqa [rdi + 32], xmm2
+    movdqa [rdi + 48], xmm3
+    add rsi, 64
+    add rdi, 64
+    sub rdx, 64
+    jmp 1b
+2:  cmp rdx, 16
+    jb 3f
+    movdqu xmm0, [rsi]
+    movdqa [rdi], xmm0
+    add rsi, 16
+    add rdi, 16
+    sub rdx, 16
+    jmp 2b
+3:  movdqu [r8], xmm5
+    ret
+.Lmove_backward:
     lea rsi, [rsi + rdx - 1]
     lea rdi, [rdi + rdx - 1]
+    mov rcx, rdx
     std
     rep movsb
     cld
     ret
-1:  rep movsb
-    ret
-
-    .global memcpy
-memcpy:
-    mov rax, rdi
+.Lmove_small:
+    mov rcx, rdi
+    sub rcx, rsi
+    cmp rcx, rdx
+    jb .Lmove_backward
+.Lmove_bytes:
     mov rcx, rdx
     rep movsb
     ret
 
+    .global memcpy
+memcpy:
+    jmp memmove
+
     .global memset
 memset:
     mov r8, rdi
-    mov eax, esi
+    movzx eax, sil
+    mov rcx, 0x0101010101010101
+    imul rax, rcx
+    cmp rdx, 32
+    jb .Lset_small
+    movq xmm0, rax
+    punpcklqdq xmm0, xmm0
+    movdqu [rdi], xmm0
+    movdqu [rdi + rdx - 16], xmm0
+    lea r9, [rdi + rdx - 16]        /* the last aligned store must end by here */
+    add rdi, 16
+    and rdi, -16
+1:  lea rcx, [rdi + 64]
+    cmp rcx, r9
+    ja 2f
+    movdqa [rdi], xmm0
+    movdqa [rdi + 16], xmm0
+    movdqa [rdi + 32], xmm0
+    movdqa [rdi + 48], xmm0
+    add rdi, 64
+    jmp 1b
+2:  cmp rdi, r9
+    jae 3f
+    movdqa [rdi], xmm0
+    add rdi, 16
+    jmp 2b
+3:  mov rax, r8
+    ret
+.Lset_small:
     mov rcx, rdx
     rep stosb
     mov rax, r8

@@ -52,6 +52,14 @@ namespace OsNet.Kernel.Arch.X64
         public fixed ulong FrameReserve[Memory.KernelAddressSpace.FrameReserveSize];
         public int FrameReserveCount;
 
+        // This CPU's allocation context (Runtime.GcHeap): small objects are bumped out of a claimed chunk.
+        public ulong AllocPointer;
+        /// <summary>Where bumping stops: the chunk's end less room for the free block its rest becomes.</summary>
+        public ulong AllocLimit;
+        public ulong AllocChunkEnd;
+        /// <summary>Objects bumped here since the last collection.</summary>
+        public ulong AllocObjects;
+
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);
 

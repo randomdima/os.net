@@ -8,6 +8,7 @@ namespace OsNet.Kernel.Testing
     {
         public static void Register(ref TestRun run)
         {
+            run.Run("runtime.memory_primitives", &MemoryPrimitivesMatchByteLoops);
             run.Run("runtime.allocate_objects", &AllocatesDistinctZeroedObjects);
             run.Run("runtime.allocate_arrays", &AllocatesArraysWithLengthAndElements);
             run.Run("runtime.reference_fields", &StoresAndReadsReferenceFields);
@@ -84,6 +85,62 @@ namespace OsNet.Kernel.Testing
         /// <summary>Allocation behind a call boundary, so it cannot be reordered with the count reads around it.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Node NewNode() => new Node();
+
+        /// <summary>memmove and memset against byte loops: sizes around the vector paths' edges, odd alignments, overlaps both ways.</summary>
+        private static void MemoryPrimitivesMatchByteLoops()
+        {
+            const int Span = 1024;
+            byte* actual = (byte*)Memory.NativeHeap.Allocate(3 * Span);
+            byte* expected = (byte*)Memory.NativeHeap.Allocate(3 * Span);
+            byte* scratch = (byte*)Memory.NativeHeap.Allocate(3 * Span);
+            int[] sizes = { 0, 1, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 79, 127, 128, 129, 200, 511, 700 };
+            int[] shifts = { -200, -65, -64, -63, -17, -16, -1, 1, 3, 16, 17, 63, 64, 65, 200 };
+            int failures = 0;
+            foreach (int size in sizes)
+            {
+                for (int destination = Span; destination < Span + 18; destination += 5)
+                {
+                    foreach (int shift in shifts)
+                    {
+                        int source = destination + shift;
+                        Fill(actual, 3 * Span, size + shift);
+                        Fill(expected, 3 * Span, size + shift);
+                        for (int i = 0; i < size; i++)
+                            scratch[i] = expected[source + i];
+                        for (int i = 0; i < size; i++)
+                            expected[destination + i] = scratch[i];
+                        MemoryOps.Move(actual + destination, actual + source, (nuint)size);
+                        failures += Differs(actual, expected, 3 * Span) ? 1 : 0;
+                    }
+                    Fill(actual, 3 * Span, size);
+                    Fill(expected, 3 * Span, size);
+                    for (int i = 0; i < size; i++)
+                        expected[destination + i] = 0;
+                    MemoryOps.Zero(actual + destination, (nuint)size);
+                    failures += Differs(actual, expected, 3 * Span) ? 1 : 0;
+                }
+            }
+            Assert.Equal(0, (ulong)failures, "memmove/memset results that differ from byte loops");
+            Memory.NativeHeap.Free(actual);
+            Memory.NativeHeap.Free(expected);
+            Memory.NativeHeap.Free(scratch);
+        }
+
+        private static void Fill(byte* buffer, int length, int seed)
+        {
+            for (int i = 0; i < length; i++)
+                buffer[i] = (byte)(i * 7 + seed + 1);
+        }
+
+        private static bool Differs(byte* a, byte* b, int length)
+        {
+            for (int i = 0; i < length; i++)
+            {
+                if (a[i] != b[i])
+                    return true;
+            }
+            return false;
+        }
 
         private static void AllocatesDistinctZeroedObjects()
         {

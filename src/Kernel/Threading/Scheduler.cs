@@ -151,6 +151,12 @@ namespace OsNet.Kernel.Threading
             while (count <= cpu->Index && Interlocked.CompareExchange(ref s_cpuCount, cpu->Index + 1, count) != count);
         }
 
+        /// <summary>CPUs that registered with the scheduler (indices 0 to <see cref="CpuCount"/> - 1).</summary>
+        public static int CpuCount => Volatile.Read(ref s_cpuCount);
+
+        /// <summary>CPU <paramref name="index"/>'s block; null for one not registered yet.</summary>
+        public static PerCpu* CpuAt(int index) => Cpu(index);
+
         private static PerCpu* Cpu(int index)
         {
             fixed (ulong* blocks = s_cpus.Blocks)
