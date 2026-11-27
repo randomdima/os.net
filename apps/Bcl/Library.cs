@@ -27,6 +27,7 @@ namespace OsNet.Apps.Bcl
             Check("Regex", Regexes);
             Check("GC under allocation pressure", AllocationPressure);
             Check("GC.Collect and WeakReference", WeakReferences);
+            Check("GC.GetAllocatedBytesForCurrentThread", AllocatedBytesForCurrentThread);
             Check("finalizers", Finalizers);
         }
 
@@ -158,6 +159,16 @@ namespace OsNet.Apps.Bcl
             GC.WaitForPendingFinalizers();
             bool collected = !toGarbage.IsAlive;
             return toStrong.IsAlive && toStrong.Target == strong && collected && GC.GetTotalMemory(false) > 0;
+        }
+
+        /// <summary>The count grows by what the thread allocates, and not without allocating.</summary>
+        public static bool AllocatedBytesForCurrentThread()
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long unchanged = GC.GetAllocatedBytesForCurrentThread();
+            byte[] block = new byte[100_000];
+            long after = GC.GetAllocatedBytesForCurrentThread();
+            return unchanged == before && after - before >= block.Length && after - before < 2 * block.Length;
         }
 
         private sealed class Finalizable

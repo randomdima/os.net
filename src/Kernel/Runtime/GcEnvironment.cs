@@ -221,6 +221,14 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhGetTotalAllocatedBytes")]
         private static long TotalAllocatedBytes() => (long)GcAllocatedBytes();
 
+        /// <summary>GC.GetAllocatedBytesForCurrentThread: what the GC handed the thread's context, less what is left of its range (upstream's formula).</summary>
+        [RuntimeExport("RhGetAllocatedBytesForCurrentThread")]
+        private static long AllocatedBytesForCurrentThread()
+        {
+            GcAllocContext* context = CurrentAllocContext();
+            return context->Bytes + context->BytesUoh - (long)(context->Limit - context->Pointer);
+        }
+
         // ---- IGCToCLR (native/gc/osnet_gc_ee.cpp) ----
 
         [RuntimeExport("osnet_gcee_cooperative")]
