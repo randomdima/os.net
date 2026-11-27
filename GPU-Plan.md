@@ -26,7 +26,7 @@ This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non
 
 - The host owns PCI devices through the nucleus's capability API: MMIO, DMA, interrupt lines, port I/O and PCI config (P3, `src/Kernel/Platform/Capabilities.cs`, `host/OsNet.Drivers/`).
 - The console draws on a display surface (`IDisplaySurface`, `host/OsNet.Drivers/Display/TextScreen.cs`): a virtio-gpu scanout when the machine has one (V1), else the firmware's linear framebuffer.
-- BAR mappings are not bounds-checked (Tech-Debt S28) and always uncached. The nucleus maps the firmware framebuffer write-combining for its own console, but the capability API offers no write-combining mode.
+- BAR mappings are checked against the BAR's size, which the nucleus probes at enumeration, and are uncached, write-combining or write-back, with 2 MiB pages for large ranges (V2, OS-Plan D47). A 64-bit prefetchable BAR of 4 GiB maps under both firmwares with QEMU's default q35 window.
 - The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`tools/qemu.sh`).
 - QEMU runs under KVM wherever `/dev/kvm` is writable (`tools/qemu.sh`, `tools/system-test.py`), which the sandbox now grants.
 
@@ -198,11 +198,11 @@ The GPU does not run without AMD's firmware for the PSP, SMU, RLC, CP/MEC, MES, 
 
 - **The driver is host code**, in a new driver assembly next to `OsNet.Drivers`, built only on ports and capabilities (D21). The nucleus learns nothing about GPUs.
 - **New capability features:**
-  - large BAR mappings, bounds-checked (closes S28);
-  - write-combining and uncached caching modes, through the PAT;
+  - large BAR mappings, bounds-checked (closes S28; done in V2);
+  - write-combining and uncached caching modes, through the PAT (done in V2, with write-back for host memory a virtual device exposes);
   - large DMA allocations, plus a scatter list for memory the GPU reaches through its system-memory page table (GART);
   - several MSI-X vectors.
-- **VM layout:** a big enough 64-bit PCI window in QEMU for a full-size VRAM BAR (resizable BAR), and several GiB of guest RAM.
+- **VM layout:** a big enough 64-bit PCI window in QEMU for a full-size VRAM BAR (resizable BAR), and several GiB of guest RAM. V2 found QEMU's default q35 window large enough for a 4 GiB BAR under SeaBIOS (placed at 0xfff00000000) and OVMF (0x380000000000); a 16 GiB VRAM BAR is G0's to check.
 
 ### 4.3 Per-generation code without copy-paste
 
@@ -311,6 +311,36 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
   - presents are synchronous, which is enough for the console; V4's swapchain needs awaitable completions.
   - one `make test` in seven panicked in the GC after an isolated app's teardown (C34): seen while V1 was tested, not obviously related to the GPU.
 
+**V2 result (done, 2026-11-27).** The driver runs virtio-gpu's 3D side on `virtio-gpu-gl-pci` with blobs, Venus and a host-visible region; `tools/qemu.sh --gpu=venus [--hostmem=SIZE]` (`make run GPU=venus`) boots it with memfd guest RAM and a GTK window with GL, or egl-headless for tests. Decision record: OS-Plan D47.
+
+- **Features and capsets.** VIRGL, EDID, RESOURCE_BLOB and CONTEXT_INIT are negotiated when offered; capsets are listed at start (GET_CAPSET_INFO) and read on demand (GET_CAPSET, with a DMA buffer for answers larger than a command slot). QEMU 11.1.3 with virglrenderer 1.3.0 offers virgl (version 1, 308 bytes), virgl2 (version 2, 1408 bytes) and venus (version 0, 160 bytes): wire format 1, vk.xml 1.4.334, VK_EXT_command_serialization 1, VK_MESA_venus_protocol 3, blob id 0, wait syncs and multiple timelines supported, no guest VRAM.
+- **Contexts and submission** (`VirtioGpuContext`). CTX_CREATE names the capset (context-init); SUBMIT_3D takes up to 2016 bytes in the command's slot, or a caller's DMA buffer. Every submission is fenced on a ring (the ring-index flag), and each ring is a fence timeline (`VirtioGpuFenceTimeline`): QEMU answers a fenced command only once its fence retired, so the answer is the completion, and the completion thread advances the ring. Callers block (`SubmitAndWait`) or await (`SubmitAsync`: a pooled waiter, its continuation on the thread pool); neither allocates. A failed or unanswered submission (5 s) fails its ring for good, as device loss. Fences are taken under the enqueue's lock, since the device retires every fence up to the signalled one on a ring.
+  - Venus retires ring 0's fences as soon as it consumed the submission; rings 1 and up need a VkQueue bound to them (V3). A fence on a ring without one ends the context in the render server: that fence retires, later ones never do (Tech-Debt S36).
+- **Blobs** (`VirtioGpuBlob`). Guest blobs are DMA memory in runs of 2 MiB; host blobs are the context's (for Venus, blob id 0 with only the mappable flag is shared memory, the reply stream's kind). Mapping picks room in the host-visible region (first fit, 4 KiB aligned; the guest chooses the offset), RESOURCE_MAP_BLOB, and points into a view of the whole region mapped once per caching mode the map info asks for (Venus's shared memory: cached, so write-back). Unmapping frees the room. A context owns its blobs; disposing it waits for its rings, destroys them, then the context. When the host stops, the device reset releases everything in the host and the driver frees what it holds in the guest (Tech-Debt S37 for per-app ownership).
+- **Capability API.** The nucleus sizes every BAR at enumeration (the write-ones probe, decoding off) and maps a BAR's memory uncached, write-combining or write-back (`OsNetCap_PciMapBar`), with 2 MiB pages, refusing any range outside the BAR; `OsNetCap_PciBar` reports a BAR's place, size and kind. The host's `PciFunction.MapMemory` returns a `DeviceMemory` that may exceed 4 GiB. Tech-Debt S28 is closed.
+- **Layout.** QEMU puts the region in BAR 4, 64-bit and prefetchable. Its default q35 window holds a 4 GiB region under SeaBIOS (at 0xfff00000000) and OVMF (at 0x380000000000); 512 MiB of guest RAM is enough, so the default machine is unchanged.
+- **The Venus round trip** (`VenusProbe`; layouts from venus-protocol's `VK_EXT_command_serialization.xml` and `VK_MESA_venus_protocol.xml` and its generator's rules for output pointers, checked against virglrenderer's `vkr_transport.c` and `vkr_context.c`): a host shared-memory blob is mapped as the reply stream; `vkSetReplyCommandStreamMESA`, `vkSeekReplyCommandStreamMESA` and `vkEnumerateInstanceVersion` with the reply flag go in one submission on ring 0, and the reply (`VK_SUCCESS`, version 1.4.350, the host's version capped by virglrenderer) is read through the mapping. Then the same command is written into the blob through the mapping and run by `vkExecuteCommandStreamsMESA`, so the renderer reads what the guest wrote and the guest reads what the renderer wrote. It is the smallest exchange that needs a reply: `vkEnumerateInstanceVersion` needs no instance, and Mesa's Venus driver sends it first, once its command ring exists (`vn_instance.c`).
+- **Shell.** `gpu` shows the 3D features, the region and its BAR, live contexts and blobs; `gpu caps` lists the capsets with the Venus fields; `gpu venus` runs the round trip; `gpu blob` writes 4 MiB through a mapping, unmaps it and reads it back mapped elsewhere; `gpu bench3d` measures.
+- **Tests.**
+  - `VirtioGpuTests` on stock .NET: the region allocator, the Venus encodings byte for byte, the capset parser, fence timelines (order, failure, cancellation, blocking), and that awaiting a fence allocates nothing.
+  - `host.virtio_gpu_*` self-tests when the device has 3D: capsets (every capset read at its size, the Venus fields, the region in a 64-bit prefetchable BAR); two contexts with blocking and awaited fences, none left after disposal; the Venus round trip both ways; a blob written, unmapped, mapped elsewhere and read back, a guest blob attached and detached, the region and every blob free afterwards; 64 submissions from four threads on one ring among commands on the device's own timeline, completed in order; errors reported promptly (a blob in a context of an unknown capset: ERR_UNSPEC; mapping an unknown resource: ERR_INVALID_RESOURCE_ID; mapping past the region: ERR_INVALID_PARAMETER; a command buffer too large for a slot) or by timeout (a fence on a context the render server ended, after 5 s), and Venus working afterwards. V1's error test is skipped there: virgl answers those 2D mistakes differently.
+  - `make venus-test`: the in-kernel suites with these self-tests, then `tools/system-test.py --venus`: the shell commands, `gpu bench3d` with 0 B allocated, and a host restart that finds no context or blob left and Venus working again.
+- **Baseline** (`gpu bench3d` in `make venus-test`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV):
+
+  | Measurement (ring 0 of a Venus context) | Median | p90 | Allocated |
+  |---|---|---|---|
+  | Submit and fence, blocking (16-byte command, no reply) | 0.083–0.094 ms | 0.113 ms | 0 B |
+  | Submit and fence, awaitable polled on one thread | 0.079–0.080 ms | 0.100–0.134 ms | 0 B |
+  | Submit and fence, awaited (continuation on the pool) | 0.099 ms | 0.126–0.135 ms | 24–33 KiB over 1000, all threads |
+  | Venus command and reply (`vkEnumerateInstanceVersion`, reply read through the mapping) | 0.090–0.100 ms | 0.112–0.131 ms | 0 B |
+  | Blob map and unmap (64 KiB) | 0.108–0.130 ms | 0.134–0.149 ms | 0 B |
+
+  Two runs of `make venus-test`.
+
+  The awaited line counts every thread's allocations, imprecisely (whole allocation contexts); the polled line takes the same pooled-waiter path on one thread and counts exactly, and the thread hop is checked on stock .NET.
+- **In `make check`? Recommendation: not yet.** The Venus run needs KVM, a host GPU's render node and a GL display, takes about 3 minutes, and QEMU crashes at exit whenever the device was reset during the run (host Mesa's GL driver destroying virgl's context; Tech-Debt T14), which the tests tolerate only by reading the guest's verdict. Keep it opt-in until the crash is fixed upstream and the V3 samples exist; `make check` keeps V1's 2D test, which already covers the driver's shared paths on virtio-vga.
+- **Left open:** a lost Venus context is seen only as timeouts, and each unanswered fence holds a command slot until a reset (S36); contexts and blobs are not owned by an app's scope yet (S37); QEMU's exit crash (T14).
+
 ### 5.2 Hardware track (second)
 
 | | Milestone | Shows | Gate |
@@ -350,7 +380,8 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 - **The virtual track's own risks:**
   - **QEMU and virglrenderer versions and build options:** Venus support and the GL-capable devices must exist in the Fedora packages. Checked in V0: they do (§1, §5.1).
   - **The KVM blob-mapping issue** reported for host-memory blobs (§1).
-  - **GTK with `gl=on` under Wayland inside the sandbox:** it needs `/dev/dri`, which is granted.
+  - **GTK with `gl=on` under Wayland inside the sandbox:** it needs `/dev/dri`, which is granted. It works since V2 (`make run GPU=venus`).
+  - **QEMU crashes at exit once its virtio-gpu-gl device was reset** (host Mesa's GL driver tearing down virgl's context; Tech-Debt T14). Every host restart resets the device, so the Venus test runs judge by the guest's verdict.
 - **Venus is optional for the goal.** If the encoder turns out larger than expected, the virtual track can stop after V2. V1 is still needed as the interim display, and the front end would then first run on hardware at G6.
 - **Sandbox grants for the hardware track:**
   - VFIO device nodes for the 9070's IOMMU group (`/dev/vfio/vfio`, `/dev/vfio/25`);
@@ -398,4 +429,4 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 - **Compiler intermediate code:** our own design or a closer port of ACO's; and whether IL→SPIR-V joins the plan.
 - **OS-Plan placement:** the non-goal change, the decision records, and whether G0–G10 become phases (P10 onwards, alongside Runtime-Perf-Plan.md) or a parallel track.
 - **Venus encoder coverage:** generate the whole API, or only what the samples use, growing it as needed.
-- **Virtual track in `make check`:** V1's virtio-gpu 2D tests are permanent (`make gpu-test`: no host GPU needed). Open for the Venus tests (V3 onwards), which need KVM and a host GPU: permanent, or opt-in like the hardware track.
+- **Virtual track in `make check`:** V1's virtio-gpu 2D tests are permanent (`make gpu-test`: no host GPU needed). Open for the Venus tests, which need KVM and a host GPU: permanent, or opt-in like the hardware track. Since V2 they exist as `make venus-test`, opt-in; V2 recommends keeping them out of `make check` until QEMU's exit crash after a device reset (Tech-Debt T14) is fixed and V3's samples exist (§5.1, V2 result).

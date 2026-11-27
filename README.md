@@ -19,10 +19,11 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 
 ## Status
 
-**virtio-gpu 2D (GPU-Plan V0–V1): done.** [GPU-Plan.md](GPU-Plan.md) starts with QEMU's virtual GPU.
+**virtio-gpu 2D and 3D plumbing (GPU-Plan V0–V2): done.** [GPU-Plan.md](GPU-Plan.md) starts with QEMU's virtual GPU.
 - V0: QEMU's Venus device runs under KVM with the host's RADV behind it, shown by a Linux reference guest (`tools/venus-guest.sh`).
 - V1: a managed virtio-gpu driver (`gpu0`) shows the console on its scanout, with damage-based presents, mode changes when QEMU's window is resized, the cursor, and errors reported as exceptions. The console draws on a display surface (`IDisplaySurface`): the GPU's scanout, or the firmware framebuffer without one.
 - `make run GPU=2d` boots with virtio-vga in QEMU's window; `gpu` in the shell shows the device, colour bars, the cursor and present timings. A full-screen present at 1280×800 takes about 0.1 ms under KVM and allocates nothing.
+- V2: with virtio-gpu-gl the driver lists the capsets (virgl, virgl2, venus), runs Venus contexts with a fence timeline per ring (blocking or awaitable, no allocations), and maps blob resources into the host-visible region, a 64-bit BAR the nucleus now maps bounds-checked and with a chosen caching mode. A Venus `vkEnumerateInstanceVersion` round trip through a mapped reply blob proves it end to end. `make run GPU=venus` shows it in a GTK window with GL; `gpu caps`, `gpu venus`, `gpu blob` and `gpu bench3d` in the shell; `make venus-test` (opt-in: KVM and a host GPU).
 
 **Optional hard isolation (OS-Plan P9): done, opt-in.** Apps are trusted native apps of the one runtime by default, sharing objects for performance; isolation is a mode reserved for later use with untrusted code.
 - An app runs isolated when asked: `run -i APP` or `start -i APP` in the host's shell, or every time if it is listed in `Apps:Isolated` (comma-separated, from the kernel command line as `Apps.Isolated=...`). `ps` marks it.
@@ -257,6 +258,8 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 | `make check` | Host tests, plus kernel and shell tests under BIOS and UEFI, and the virtio-gpu test |
 | `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`tools/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
 | `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`tools/qemu.sh --gpu=2d`) |
+| `make run GPU=venus` | Boot with virtio-gpu-gl, Venus and a 1 GiB host-visible region in a GTK window with GL (`tools/qemu.sh --gpu=venus [--hostmem=SIZE]`); no VGA, so boot is on serial until the host shows the console. Needs KVM and a host GPU |
+| `make venus-test` | Opt-in: the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors) and the shell's `gpu` 3D commands with submission timings (`tools/system-test.py --venus`), on virtio-gpu-gl with egl-headless. Needs KVM and a host GPU's render node |
 | `make test SMP=8` / `make test-smp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `SMP` applies to `run` and the system tests too. |
 | `make test-gcstress` | The runtime, GC, threading, exception and type suites, the engine's apps and unloading with a collection every `GCSTRESS` allocations (2000; generations 0, 1 and 2 in turn) and the GC's heap verification after each (`gcstress=N gc.HeapVerify=1` on the kernel command line). `TESTS` takes comma-separated prefixes. |
 | `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
