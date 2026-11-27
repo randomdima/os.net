@@ -31,10 +31,11 @@ namespace OsNet.Kernel.Execution
             Diagnostics.Profiler.DescribeCode = &JitFrames.Describe;
         }
 
-        private static void* s_lastReported;
+        /// <summary>Per thread: another thread's report must not silence this one's, nor a reused address.</summary>
+        [System.ThreadStatic] private static nint t_lastReported;
 
         /// <summary>Marks an app exception the kernel throws on purpose from its own frame, so it is not reported as escaping.</summary>
-        public static void ThrowingFromKernel(void* exception) => s_lastReported = exception;
+        public static void ThrowingFromKernel(void* exception) => t_lastReported = (nint)exception;
 
         [System.Runtime.RuntimeImport("RhpThrowEx"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
         private static extern void ThrowEx(void* exception);
@@ -58,9 +59,9 @@ namespace OsNet.Kernel.Execution
         /// <summary>Logs, once per exception, an app exception that app code did not handle and that is now unwinding kernel frames.</summary>
         private static void ReportEscape(void* exception)
         {
-            if (exception == s_lastReported)
+            if ((nint)exception == t_lastReported)
                 return;
-            s_lastReported = exception;
+            t_lastReported = (nint)exception;
             TypeDesc type = RuntimeTypes.TypeOf(*(Runtime.MethodTable**)exception);
             Diagnostics.Log.Write("os.net: app exception left app code: ");
             Diagnostics.Log.Write(type.ToString());

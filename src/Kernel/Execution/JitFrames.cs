@@ -58,7 +58,17 @@ namespace OsNet.Kernel.Execution
                 return s_methods[fde->JitMethod - 1];
         }
 
-        public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses)
+        /// <summary>Forgets an unloaded context's compiled methods (1-based indexes); their frames are unregistered.</summary>
+        public static void Forget(int[] indexes)
+        {
+            lock (s_methods)
+            {
+                foreach (int index in indexes)
+                    s_methods[index - 1] = null;
+            }
+        }
+
+        public static void Register(MethodIL il, byte* code, List<Region> regions, CORINFO_EH_CLAUSE[] clauses, LoadContext owner)
         {
             int method;
             lock (s_methods)
@@ -66,8 +76,9 @@ namespace OsNet.Kernel.Execution
                 s_methods.Add(il.OwningMethod);
                 method = s_methods.Count;
             }
+            owner.RecordFrameMethod(method);
 
-            byte* rootLsda = BuildRootLsda(il, clauses);
+            byte* rootLsda = BuildRootLsda(il, clauses, owner);
             foreach (Region region in regions)
             {
                 FrameDescription description = default;
@@ -75,7 +86,7 @@ namespace OsNet.Kernel.Execution
                 description.PcEnd = (ulong)(code + region.EndOffset);
                 description.Lsda = region.Kind == CorJitFuncKind.CORJIT_FUNC_ROOT
                     ? (ulong)rootLsda
-                    : (ulong)BuildFuncletLsda(rootLsda, region);
+                    : (ulong)BuildFuncletLsda(rootLsda, region, owner);
                 description.JitCfi = region.Cfi;
                 description.JitCfiCount = region.CfiCount;
                 description.JitMethod = method;
@@ -105,11 +116,11 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        private static byte* BuildRootLsda(MethodIL il, CORINFO_EH_CLAUSE[] clauses)
+        private static byte* BuildRootLsda(MethodIL il, CORINFO_EH_CLAUSE[] clauses, LoadContext owner)
         {
             if (clauses == null || clauses.Length == 0)
             {
-                var plain = (byte*)NativeHeap.AllocateZeroed(1);
+                var plain = (byte*)owner.AllocateNative(1);
                 *plain = KindRoot;
                 return plain;
             }
@@ -157,7 +168,7 @@ namespace OsNet.Kernel.Execution
             }
 
             // flags, relative pointer to the table, then the table itself.
-            var lsda = (byte*)NativeHeap.AllocateZeroed((ulong)(1 + sizeof(int) + table.Count));
+            var lsda = (byte*)owner.AllocateNative((ulong)(1 + sizeof(int) + table.Count));
             byte* tableStart = lsda + 1 + sizeof(int);
             lsda[0] = KindRoot | HasEhInfo;
             *(int*)(lsda + 1) = Relative(tableStart, lsda + 1);
@@ -191,9 +202,9 @@ namespace OsNet.Kernel.Execution
             => previous.TryOffset == clause.TryOffset && previous.TryLength == clause.TryLength
                 && (clause.Flags & CORINFO_EH_CLAUSE_FLAGS.CORINFO_EH_CLAUSE_SAMETRY) == 0;
 
-        private static byte* BuildFuncletLsda(byte* rootLsda, Region region)
+        private static byte* BuildFuncletLsda(byte* rootLsda, Region region, LoadContext owner)
         {
-            var lsda = (byte*)NativeHeap.AllocateZeroed(1 + 2 * sizeof(int));
+            var lsda = (byte*)owner.AllocateNative(1 + 2 * sizeof(int));
             lsda[0] = region.Kind == CorJitFuncKind.CORJIT_FUNC_FILTER ? KindFilter : KindHandler;
             *(int*)(lsda + 1) = Relative(rootLsda, lsda + 1);
             *(int*)(lsda + 1 + sizeof(int)) = (int)region.StartOffset;

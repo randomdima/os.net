@@ -67,6 +67,24 @@ namespace OsNet.Kernel.Execution
                 _systemModules.Add(module);
         }
 
+        /// <summary>Forgets an unloaded context's modules and delegate types.</summary>
+        public void Forget(List<EcmaModule> modules, TypeDesc[] types)
+        {
+            lock (_moduleLock)
+            {
+                foreach (EcmaModule module in modules)
+                {
+                    _moduleContexts.Remove(module);
+                    _systemModules.Remove(module);
+                }
+            }
+            lock (_delegateInfo)
+            {
+                foreach (TypeDesc type in types)
+                    _delegateInfo.Remove(type);
+            }
+        }
+
         /// <summary>The load context <paramref name="module"/> was loaded into.</summary>
         public LoadContext ContextOf(EcmaModule module)
         {

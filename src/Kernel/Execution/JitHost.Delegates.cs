@@ -96,7 +96,7 @@ namespace OsNet.Kernel.Execution
 
         public static GenericVirtualCell* NewGenericVirtualCell(MethodDesc method)
         {
-            var cell = (GenericVirtualCell*)OsNet.Kernel.Memory.NativeHeap.AllocateZeroed((ulong)sizeof(GenericVirtualCell));
+            var cell = (GenericVirtualCell*)t_owner.AllocateNative((ulong)sizeof(GenericVirtualCell));
             cell->Method = ObjectToHandle(method);
             return cell;
         }

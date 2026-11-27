@@ -17,6 +17,9 @@ namespace OsNet.Kernel.Execution
     /// </summary>
     /// <remarks>
     /// <para>Generic code is never shared, so each exact instantiation simply has its own statics.</para>
+    /// <para>Statics belong to their type's load context (<see cref="LoadContext.Of(TypeDesc)"/>). A shared type's GC
+    /// statics are rooted by a handle; an app type's by its context while it lives (<see cref="ContextCollector"/>), so
+    /// they go when it is unloaded, its thread statics on every thread with them.</para>
     /// <para>A type with a class constructor has NativeAOT's <c>StaticClassConstructionContext</c> just before its
     /// non-GC statics: the constructor's entry point while it has not completed, then 0. Compiled code tests it inline
     /// (getIsClassInitedFlagAddress) and calls the static-base helpers only while it is set. The helpers run the
@@ -58,6 +61,10 @@ namespace OsNet.Kernel.Execution
         private static readonly AddressMap<TypeStatics> s_byMethodTable = new AddressMap<TypeStatics>();
         private static readonly Lock s_lock = new Lock();
         private static int s_threadStaticTypes;
+        /// <summary>The load context id of each thread-static index's type; read by the collector without a lock.</summary>
+        private static NativeList s_threadStaticOwners;
+        /// <summary>Indexes of unloaded contexts' types, cleared on every thread: each thread's block stays as large as the indexes in use.</summary>
+        private static readonly Stack<int> s_freeThreadStaticIndexes = new Stack<int>();
 
         /// <summary>The app CoreLib's <c>ClassConstructorRunner.EnsureClassConstructorRun</c>, once its library is initialized.</summary>
         private static delegate*<nint*, void> s_classConstructorRunner;
@@ -180,34 +187,86 @@ namespace OsNet.Kernel.Execution
             {
                 if (s_types.TryGetValue(type, out TypeStatics statics))
                     return statics;
-                statics = new TypeStatics { Type = type };
-                int nonGCSize = type.NonGCStaticFieldSize.AsInt;
-                if (type.HasStaticConstructor)
-                {
-                    // The context word sits just before the base; the prefix keeps the base aligned.
-                    int alignment = Math.Max(type.NonGCStaticFieldAlignment.AsInt, sizeof(nint));
-                    var block = (byte*)NativeHeap.AllocateAligned((ulong)alignment, (ulong)(alignment + nonGCSize));
-                    new Span<byte>(block, alignment + nonGCSize).Clear();
-                    statics.NonGCBase = block + alignment;
-                    statics.Context = (nint*)statics.NonGCBase - 1;
-                    *statics.Context = (nint)MethodEntryPoints.EntryPoint(type.GetStaticConstructor());
-                }
-                else if (nonGCSize != 0)
-                {
-                    statics.NonGCBase = (byte*)NativeHeap.AllocateAligned((ulong)type.NonGCStaticFieldAlignment.AsInt, (ulong)nonGCSize);
-                    new Span<byte>(statics.NonGCBase, nonGCSize).Clear();
-                }
-                if (type.GCStaticFieldSize.AsInt != 0)
-                {
-                    void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: false));
-                    statics.GCSlot = RuntimeServices.AllocateHandle(holder);
-                    statics.GCBase = (byte*)holder;
-                }
-                if (type.ThreadNonGcStaticFieldSize.AsInt != 0 || type.ThreadGcStaticFieldSize.AsInt != 0)
-                    statics.ThreadStaticIndex = s_threadStaticTypes++;
-                s_types.Add(type, statics);
-                return statics;
             }
+            LoadContext owner = LoadContext.Of(type);
+            owner.BeginUse();
+            try
+            {
+                lock (s_lock)
+                {
+                    if (s_types.TryGetValue(type, out TypeStatics statics))
+                        return statics;
+                    statics = new TypeStatics { Type = type };
+                    int nonGCSize = type.NonGCStaticFieldSize.AsInt;
+                    if (type.HasStaticConstructor)
+                    {
+                        // The context word sits just before the base; the prefix keeps the base aligned.
+                        int alignment = Math.Max(type.NonGCStaticFieldAlignment.AsInt, sizeof(nint));
+                        byte* block = owner.AllocateTypeMemory((ulong)(alignment + nonGCSize), (ulong)alignment);
+                        statics.NonGCBase = block + alignment;
+                        statics.Context = (nint*)statics.NonGCBase - 1;
+                        *statics.Context = (nint)MethodEntryPoints.EntryPoint(type.GetStaticConstructor());
+                    }
+                    else if (nonGCSize != 0)
+                    {
+                        statics.NonGCBase = owner.AllocateTypeMemory((ulong)nonGCSize, (ulong)Math.Max(type.NonGCStaticFieldAlignment.AsInt, 1));
+                    }
+                    if (type.GCStaticFieldSize.AsInt != 0)
+                    {
+                        void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: false));
+                        if (owner.IsCollectible)
+                        {
+                            statics.GCSlot = (void**)owner.AllocateTypeMemory((ulong)sizeof(void*));
+                            *statics.GCSlot = holder;
+                            owner.AddStaticRoot(statics.GCSlot);
+                        }
+                        else
+                        {
+                            statics.GCSlot = RuntimeServices.AllocateHandle(holder);
+                        }
+                        statics.GCBase = (byte*)holder;
+                    }
+                    if (type.ThreadNonGcStaticFieldSize.AsInt != 0 || type.ThreadGcStaticFieldSize.AsInt != 0)
+                    {
+                        if (s_freeThreadStaticIndexes.TryPop(out int reused))
+                        {
+                            statics.ThreadStaticIndex = reused;
+                            s_threadStaticOwners.Set(reused, owner.Id);
+                        }
+                        else
+                        {
+                            statics.ThreadStaticIndex = s_threadStaticTypes++;
+                            s_threadStaticOwners.Add(owner.Id);
+                        }
+                    }
+                    s_types.Add(type, statics);
+                    return statics;
+                }
+            }
+            finally
+            {
+                owner.EndUse();
+            }
+        }
+
+        /// <summary>Forgets the statics of an unloaded context's types; their memory goes with the context.</summary>
+        public static void Forget(TypeDesc[] types)
+        {
+            var methodTables = new HashSet<nint>();
+            lock (s_lock)
+            {
+                foreach (TypeDesc type in types)
+                {
+                    if (!s_types.Remove(type, out TypeStatics statics))
+                        continue;
+                    if (statics.ThreadStaticIndex >= 0)
+                        s_freeThreadStaticIndexes.Push(statics.ThreadStaticIndex);
+                    nint methodTable = RuntimeTypes.TryGetExisting(type);
+                    if (methodTable != 0)
+                        methodTables.Add(methodTable);
+                }
+            }
+            s_byMethodTable.Remove(methodTables);
         }
 
         /// <summary>Initialized data of an RVA field, read in place from the module image (boot modules are never freed).</summary>
@@ -305,11 +364,56 @@ namespace OsNet.Kernel.Execution
             if (type.ThreadGcStaticFieldSize.AsInt != 0)
             {
                 void* holder = GcHeap.AllocatePinned(RuntimeTypes.GCStaticsHolder(type, threadStatics: true));
-                entry->Handle = RuntimeServices.AllocateHandle(holder);
+                // An app type's: rooted through its thread while its context lives (ScanThreadStatics), not a handle.
                 entry->GCBase = (byte*)holder;
+                if (s_threadStaticOwners[index] == 0)
+                    entry->Handle = RuntimeServices.AllocateHandle(holder);
             }
             entry->Allocated = true;
             return entry;
+        }
+
+        /// <summary>
+        /// With the world stopped: marks the GC thread statics of app types on <paramref name="thread"/> whose context
+        /// <paramref name="include"/> takes (a shared type's have a handle).
+        /// </summary>
+        public static void ScanThreadStatics(ThreadControlBlock* thread, delegate*<void*, void> mark, delegate*<int, bool> include)
+        {
+            var block = (ThreadStaticsBlock*)thread->AppThreadStatics;
+            if (block == null)
+                return;
+            for (int i = 0; i < block->Capacity; i++)
+            {
+                ThreadStaticsEntry* entry = &ThreadStaticsBlock.Entries(block)[i];
+                if (entry->Allocated && entry->Handle == null && entry->GCBase != null && include((int)s_threadStaticOwners[i]))
+                    mark(entry->GCBase);
+            }
+        }
+
+        private static int s_clearing;
+
+        /// <summary>With the world stopped: drops the thread statics of context <paramref name="id"/> on every thread.</summary>
+        public static void ClearThreadStatics(int id)
+        {
+            s_clearing = id;
+            Scheduler.ForEachThread(&ClearThreadStatics);
+        }
+
+        private static void ClearThreadStatics(ThreadControlBlock* thread)
+        {
+            var block = (ThreadStaticsBlock*)thread->AppThreadStatics;
+            if (block == null)
+                return;
+            for (int i = 0; i < block->Capacity; i++)
+            {
+                ThreadStaticsEntry* entry = &ThreadStaticsBlock.Entries(block)[i];
+                if (entry->Allocated && s_threadStaticOwners[i] == s_clearing)
+                {
+                    if (entry->NonGCBase != null)
+                        NativeHeap.FreeAligned(entry->NonGCBase);
+                    *entry = default;
+                }
+            }
         }
 
         /// <summary>Frees the current thread's thread statics; it runs no more app code.</summary>

@@ -29,6 +29,13 @@ namespace OsNet.Kernel.Memory
         private static ulong s_end;
         private static ulong s_committedEnd;
         private static FreeBlock* s_free;
+        private static ulong s_used;
+
+        /// <summary>Bytes in allocated blocks, headers included.</summary>
+        public static ulong UsedBytes => System.Threading.Volatile.Read(ref s_used);
+
+        /// <summary>The size of the block <paramref name="pointer"/> starts, header included.</summary>
+        public static ulong SizeOf(void* pointer) => pointer == null ? 0 : *(ulong*)((ulong)pointer - HeaderBytes);
 
         public static void Initialize()
         {
@@ -59,6 +66,7 @@ namespace OsNet.Kernel.Memory
                 s_end = end;
                 *(ulong*)block = size;
             }
+            s_used += *(ulong*)block;
             guard.Exit();
             return (void*)(block + HeaderBytes);
         }
@@ -101,6 +109,7 @@ namespace OsNet.Kernel.Memory
             InterruptGuard guard = InterruptGuard.Enter();
             var freed = (FreeBlock*)block;
             freed->Size = *(ulong*)block;
+            s_used -= freed->Size;
 
             FreeBlock* previous = null;
             FreeBlock* next = s_free;

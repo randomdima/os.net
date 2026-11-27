@@ -38,6 +38,7 @@ namespace OsNet.Kernel.Testing
             DeviceTests.Register(ref run);
             SystemHostTests.Register(ref run);
             ExecutionTests.Register(ref run);
+            UnloadTests.Register(ref run);
             BenchTests.Register(ref run);
 
             Diagnostics.Profiler.Report();

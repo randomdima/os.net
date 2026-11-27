@@ -54,11 +54,13 @@ namespace OsNet.Kernel.Runtime
         {
             if (!CanCollect)
                 Panic.Halt("garbage collection requested before the runtime can collect");
+            Execution.ContextCollector.Prepare();
             InterruptGuard guard = InterruptGuard.Enter();
             ulong started = Time.Tsc.NanosecondsSinceBoot;
             SpillRegistersAndCall(&CollectFromStackPointer);
             s_pauseNanoseconds += Time.Tsc.NanosecondsSinceBoot - started;
             guard.Exit();
+            Execution.ContextCollector.Finish();
         }
 
         [RuntimeExport("RhCollect")]
@@ -89,7 +91,14 @@ namespace OsNet.Kernel.Runtime
             Modules.ForEachStaticBaseSlot(&MarkSlot);
             RuntimeServices.ForEachStrongHandleSlot(&MarkSlot);
             Finalization.ForEachReadyObject(&MarkObject);
+            Execution.ContextCollector.MarkRoots(&MarkSlot);
             MarkReachable();
+
+            // Unloading app contexts: their statics were left out of the roots. One still referenced from outside keeps
+            // them; otherwise its objects and statics are swept now (OS-Plan.md §3.11).
+            bool candidates = Execution.ContextCollector.HasCandidates;
+            if (candidates && Execution.ContextCollector.FindReferences(currentStackPointer))
+                MarkReferencedContexts();
 
             // As the CLR orders it: short weak handles die with their target; finalizable objects are then
             // resurrected for their finalizer; long weak and dependent handles see the resurrected graph.
@@ -97,12 +106,26 @@ namespace OsNet.Kernel.Runtime
             if (Finalization.QueueUnreachable(&IsLive, &MarkObject))
                 MarkReachable();
             RuntimeServices.ClearDeadWeakHandles(&IsLive, trackResurrection: true);
+            if (candidates && Execution.ContextCollector.KeepResurrected())
+                MarkReferencedContexts();
 
             Sweep();
+            if (candidates)
+                Execution.ContextCollector.Decide();
             Smp.ResumeOthers();
             Finalization.SignalReady();
             s_collections++;
         }
+
+        private static void MarkReferencedContexts()
+        {
+            Execution.ContextCollector.MarkReferencedRoots(&MarkSlot);
+            Scheduler.ForEachThread(&ScanThreadStaticsOfReferenced);
+            MarkReachable();
+        }
+
+        private static void ScanThreadStaticsOfReferenced(ThreadControlBlock* thread)
+            => Execution.Statics.ScanThreadStatics(thread, &MarkObject, &Execution.ContextCollector.IsReferencedCandidate);
 
         /// <summary>Traces from everything marked so far, dependent handles included, to a fixed point.</summary>
         private static void MarkReachable()
@@ -136,6 +159,7 @@ namespace OsNet.Kernel.Runtime
         {
             MarkCandidate((ulong)thread->Argument);
             MarkCandidate((ulong)thread->ThreadStaticStorage);
+            Execution.Statics.ScanThreadStatics(thread, &MarkObject, &Execution.ContextCollector.IsRooted);
             if (thread->ThreadPointer != 0)
             {
                 ThreadLocalStorage.Range(thread->ThreadPointer, out ulong low, out ulong high);

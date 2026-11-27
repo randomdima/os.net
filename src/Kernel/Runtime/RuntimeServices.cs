@@ -325,5 +325,7 @@ namespace OsNet.Kernel.Runtime
         public static void Move(byte* destination, byte* source, nuint size) => MemMove(destination, source, size);
 
         public static void Zero(byte* destination, nuint size) => MemSet(destination, 0, size);
+
+        public static void Fill(byte* destination, byte value, nuint size) => MemSet(destination, value, size);
     }
 }

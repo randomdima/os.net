@@ -12,19 +12,32 @@ namespace OsNet.Kernel.Execution
     internal static unsafe class ExecutionEngine
     {
         private static AppTypeSystemContext s_context;
+        private static volatile bool s_initialized;
+        private static readonly System.Threading.Lock s_initializationLock = new System.Threading.Lock();
 
+        /// <summary>The app world's type universe, set up on first use.</summary>
+        /// <remarks>
+        /// Setting it up runs framework code that asks for the context again on the same thread: that thread sees it
+        /// before it is complete (the lock is recursive), every other thread waits until it is.
+        /// </remarks>
         public static AppTypeSystemContext Context
         {
             get
             {
-                if (s_context == null)
+                if (s_initialized)
+                    return s_context;
+                lock (s_initializationLock)
                 {
-                    s_context = new AppTypeSystemContext();
-                    AppClassLibrary.Install();
-                    ConfigureAppContext();
-                    InitializeLibraries();
+                    if (s_context == null)
+                    {
+                        s_context = new AppTypeSystemContext();
+                        AppClassLibrary.Install();
+                        ConfigureAppContext();
+                        InitializeLibraries();
+                        s_initialized = true;
+                    }
+                    return s_context;
                 }
-                return s_context;
             }
         }
 
@@ -181,6 +194,7 @@ namespace OsNet.Kernel.Execution
             try
             {
                 module = context.LoadFromImage(copy, length);
+                context.Track(copy);
             }
             catch (Exception e) when (e is BadImageFormatException or InvalidOperationException or TypeSystemException)
             {

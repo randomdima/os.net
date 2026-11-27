@@ -344,7 +344,7 @@ namespace OsNet.Kernel.Execution
                 EnsureLoaded();
                 uint handle = HandleOf(method);
                 Instantiation instantiation = method != method.GetMethodDefinition() ? method.Instantiation : Instantiation.Empty;
-                var block = (byte*)NativeHeap.AllocateZeroed((ulong)(2 * sizeof(nint) + instantiation.Length * sizeof(nint)));
+                var block = (byte*)LoadContext.Of(method).AllocateNative((ulong)(2 * sizeof(nint) + instantiation.Length * sizeof(nint)));
                 *(MethodTable**)block = RuntimeTypes.Get(method.OwningType);
                 *(int*)(block + sizeof(nint)) = (int)handle;
                 *(int*)(block + sizeof(nint) + sizeof(int)) = instantiation.Length;
@@ -353,6 +353,31 @@ namespace OsNet.Kernel.Execution
                 s_runtimeMethodHandles.Add(method, (nint)block);
                 return block;
             }
+        }
+
+        /// <summary>Forgets what reflection recorded for an unloaded context's modules, methods and fields.</summary>
+        public static void Forget(LoadContext context, List<EcmaModule> modules)
+        {
+            lock (s_lock)
+            {
+                foreach (EcmaModule module in modules)
+                    s_handles.Remove(module);
+                RemoveOwned(s_runtimeMethodHandles, method => LoadContext.Of(method) == context);
+                RemoveOwned(s_runtimeFieldHandles, field => LoadContext.Of(field.OwningType) == context);
+                RemoveOwned(s_virtualInvokeStubs, method => LoadContext.Of(method) == context);
+            }
+        }
+
+        private static void RemoveOwned<TKey, TValue>(Dictionary<TKey, TValue> map, Func<TKey, bool> owned)
+        {
+            var stale = new List<TKey>();
+            foreach (TKey key in map.Keys)
+            {
+                if (owned(key))
+                    stale.Add(key);
+            }
+            foreach (TKey key in stale)
+                map.Remove(key);
         }
 
         /// <summary>The metadata handle of the type definition <paramref name="methodTable"/> describes; 0 for other types.</summary>
@@ -428,7 +453,7 @@ namespace OsNet.Kernel.Execution
                 if (s_runtimeFieldHandles.TryGetValue(field, out nint existing))
                     return (void*)existing;
                 EnsureLoaded();
-                var block = (byte*)NativeHeap.AllocateZeroed((ulong)(2 * sizeof(nint)));
+                var block = (byte*)LoadContext.Of(field.OwningType).AllocateNative((ulong)(2 * sizeof(nint)));
                 *(MethodTable**)block = RuntimeTypes.Get(field.OwningType);
                 *(int*)(block + sizeof(nint)) = (int)HandleOf(field);
                 s_runtimeFieldHandles.Add(field, (nint)block);

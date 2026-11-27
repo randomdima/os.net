@@ -17,8 +17,9 @@ namespace OsNet.Kernel.Execution
     /// <para>Layout: [GCDesc] header(24) vtable[] interfaces[] typeManager writableData [dispatchMap] [finalizer]
     /// [genericDefinition genericComposition] dynamicTemplate dynamicFlags
     /// (<c>MethodTable.GetFieldOffset</c> in nativeaot/Common/src/Internal/Runtime/MethodTable.cs).</para>
-    /// <para>MethodTables are immortal. A type is registered before its references are filled in, so cycles
-    /// (String implements IEquatable&lt;String&gt;) resolve to the table under construction.</para>
+    /// <para>A MethodTable lives as long as its type's load context: a shared type's for good, an app type's in its
+    /// context's type memory until the context is unloaded. A type is registered before its references are filled in, so
+    /// cycles (String implements IEquatable&lt;String&gt;) resolve to the table under construction.</para>
     /// <para>Not yet: generic dictionaries. Sealed vtables hold only default interface methods.</para>
     /// </remarks>
     internal static unsafe class RuntimeTypes
@@ -38,7 +39,47 @@ namespace OsNet.Kernel.Execution
         public static MethodTable* Get(TypeDesc type)
         {
             lock (s_lock)
-                return GetLocked(type);
+            {
+                if (s_methodTables.TryGetValue(type, out nint existing))
+                    return (MethodTable*)existing;
+            }
+            LoadContext owner = LoadContext.Of(type);
+            owner.BeginUse();
+            try
+            {
+                lock (s_lock)
+                    return GetLocked(type);
+            }
+            finally
+            {
+                owner.EndUse();
+            }
+        }
+
+        /// <summary>The MethodTable built for <paramref name="type"/>; 0 if none was.</summary>
+        public static nint TryGetExisting(TypeDesc type)
+        {
+            lock (s_lock)
+                return s_methodTables.TryGetValue(type, out nint existing) ? existing : 0;
+        }
+
+        /// <summary>Forgets an unloaded context's types; their MethodTables go with its type memory.</summary>
+        public static void Forget(TypeDesc[] types)
+        {
+            var methodTables = new HashSet<nint>();
+            lock (s_lock)
+            {
+                foreach (TypeDesc type in types)
+                {
+                    if (s_methodTables.Remove(type, out nint methodTable))
+                    {
+                        methodTables.Add(methodTable);
+                        s_typeCount--;
+                    }
+                    s_vtableSlots.Remove(type);
+                }
+            }
+            s_types.Remove(methodTables);
         }
 
         /// <summary>The type a MethodTable built here describes.</summary>
@@ -60,7 +101,8 @@ namespace OsNet.Kernel.Execution
                 bool hasPointers = map.NumSeries != 0;
                 int gcDescBytes = hasPointers ? (map.NumSeries * 2 + 1) * sizeof(void*) : 0;
                 int bytes = gcDescBytes + HeaderBytes + 4 * sizeof(void*);
-                byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
+                LoadContext owner = LoadContext.Of(type);
+                byte* block = owner.AllocateTypeMemory((ulong)bytes);
                 byte* mt = block + gcDescBytes;
                 if (hasPointers)
                 {
@@ -73,7 +115,7 @@ namespace OsNet.Kernel.Execution
                 *(uint*)(mt + 4) = (uint)baseSize;
                 void** cursor = (void**)(mt + HeaderBytes);
                 *cursor++ = TypeManagerIndirection();
-                *cursor++ = NativeHeap.AllocateZeroed(16);
+                *cursor++ = owner.AllocateTypeMemory(16);
                 return (MethodTable*)mt;
             }
         }
@@ -104,6 +146,7 @@ namespace OsNet.Kernel.Execution
 
         private static MethodTable* Build(TypeDesc type)
         {
+            LoadContext owner = LoadContext.Of(type);
             bool hasInstances = !type.IsInterface && (type.IsDefType || type.IsArray);
             var continuation = type as AsyncContinuationType;
             GCPointerMap continuationMap = continuation != null ? ContinuationLayout.PointerMap(continuation) : default;
@@ -117,14 +160,14 @@ namespace OsNet.Kernel.Execution
             bool hasDispatchMap = !type.IsInterface && interfaces.Length != 0;
             DefType implementation = type.IsDefType || type.IsArray ? type.GetClosestDefType() : null;
             var sealedSlots = new List<MethodDesc>();
-            void* dispatchMap = hasDispatchMap ? BuildDispatchMap(implementation, interfaces, slots, sealedSlots, includeBaseImplementations: type.IsArray) : null;
+            void* dispatchMap = hasDispatchMap ? BuildDispatchMap(owner, implementation, interfaces, slots, sealedSlots, includeBaseImplementations: type.IsArray) : null;
             bool hasSealedSlots = sealedSlots.Count != 0;
 
             int optionalSlots = 2 + (hasDispatchMap ? 1 : 0) + (finalizable ? 1 : 0) + (hasSealedSlots ? 1 : 0) + (generic ? 2 : 0) + 2;
             int bytes = gcDescBytes + HeaderBytes + (emittedSlots + interfaces.Length + optionalSlots) * sizeof(void*);
-            byte* block = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
+            byte* block = owner.AllocateTypeMemory((ulong)bytes);
             byte* mt = block + gcDescBytes;
-            Register(type, mt);
+            Register(type, mt, owner);
 
             if (gcDescBytes != 0)
             {
@@ -162,28 +205,29 @@ namespace OsNet.Kernel.Execution
                 *cursor++ = GetLocked(interfaces[i]);
 
             *cursor++ = TypeManagerIndirection();
-            *cursor++ = NativeHeap.AllocateZeroed(16);                   // writable data
+            *cursor++ = owner.AllocateTypeMemory(16);                    // writable data
             if (hasDispatchMap)
                 *cursor++ = dispatchMap;
             if (finalizable)
                 *cursor++ = MethodEntryPoints.EntryPoint(type.GetFinalizer());
             if (hasSealedSlots)
-                *cursor++ = BuildSealedVTable(sealedSlots);
+                *cursor++ = BuildSealedVTable(owner, sealedSlots);
             if (generic)
             {
                 *cursor++ = GetLocked(type.GetTypeDefinition());
-                *cursor++ = GenericComposition(type.Instantiation);
+                *cursor++ = GenericComposition(owner, type.Instantiation);
             }
             *cursor++ = null;                                           // dynamic template type
             *cursor++ = null;                                           // dynamic type flags
             return (MethodTable*)mt;
         }
 
-        private static void Register(TypeDesc type, byte* mt)
+        private static void Register(TypeDesc type, byte* mt, LoadContext owner)
         {
             s_methodTables.Add(type, (nint)mt);
             s_types.GetOrAdd((nint)mt, type);
             s_typeCount++;
+            owner.Record(type);
         }
 
         /// <summary>
@@ -194,19 +238,20 @@ namespace OsNet.Kernel.Execution
         {
             bool variance = type.HasVariance;
             int bytes = HeaderBytes + (2 + (variance ? 1 : 0) + 2) * sizeof(void*);
-            byte* mt = (byte*)NativeHeap.AllocateZeroed((ulong)bytes);
-            Register(type, mt);
+            LoadContext owner = LoadContext.Of(type);
+            byte* mt = owner.AllocateTypeMemory((ulong)bytes);
+            Register(type, mt, owner);
 
             *(uint*)mt = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
             *(uint*)(mt + 4) = (uint)type.Instantiation.Length;
             *(int*)(mt + 20) = type.GetHashCode();
             void** cursor = (void**)(mt + HeaderBytes);
             *cursor++ = TypeManagerIndirection();
-            *cursor++ = NativeHeap.AllocateZeroed(16);
+            *cursor++ = owner.AllocateTypeMemory(16);
             if (variance)
             {
                 Instantiation parameters = type.Instantiation;
-                byte* varianceInfo = (byte*)NativeHeap.AllocateZeroed((ulong)parameters.Length);
+                byte* varianceInfo = owner.AllocateTypeMemory((ulong)parameters.Length);
                 for (int i = 0; i < parameters.Length; i++)
                     varianceInfo[i] = (byte)((GenericParameterDesc)parameters[i]).Variance;
                 *cursor++ = varianceInfo;
@@ -237,7 +282,7 @@ namespace OsNet.Kernel.Execution
         /// Also map interfaces a base type implements. Arrays need it: the runtime continues an array's search at
         /// the kernel's own System.Array (GetArrayEEType in an in-place runtime), not the app's.
         /// </param>
-        private static void* BuildDispatchMap(DefType type, DefType[] interfaces, MethodDesc[] vtable, List<MethodDesc> sealedSlots, bool includeBaseImplementations)
+        private static void* BuildDispatchMap(LoadContext owner, DefType type, DefType[] interfaces, MethodDesc[] vtable, List<MethodDesc> sealedSlots, bool includeBaseImplementations)
         {
             var standard = new List<ushort>();
             var defaults = new List<ushort>();
@@ -278,7 +323,7 @@ namespace OsNet.Kernel.Execution
                 }
             }
             int entries = standard.Count + defaults.Count;
-            var map = (ushort*)NativeHeap.AllocateZeroed((ulong)((4 + Math.Max(entries, 3)) * sizeof(ushort)));
+            var map = (ushort*)owner.AllocateTypeMemory((ulong)((4 + Math.Max(entries, 3)) * sizeof(ushort)));
             map[0] = (ushort)(standard.Count / 3);
             map[1] = (ushort)(defaults.Count / 3);
             for (int i = 0; i < standard.Count; i++)
@@ -303,9 +348,9 @@ namespace OsNet.Kernel.Execution
         /// The sealed vtable: 32-bit pointers relative to each entry (MethodTable.GetSealedVirtualSlot reads them
         /// relative even for dynamic types), so it lives in the code heap, within reach of the entry points.
         /// </summary>
-        private static void* BuildSealedVTable(List<MethodDesc> methods)
+        private static void* BuildSealedVTable(LoadContext owner, List<MethodDesc> methods)
         {
-            byte* writable = Runtime.Jit.CodeHeap.Allocate((ulong)(methods.Count * sizeof(int)), sizeof(int), out byte* table);
+            byte* writable = owner.AllocateCode((ulong)(methods.Count * sizeof(int)), sizeof(int), out byte* table);
             for (int i = 0; i < methods.Count; i++)
             {
                 long delta = (long)MethodEntryPoints.EntryPoint(methods[i]) - (long)(table + i * sizeof(int));
@@ -315,11 +360,11 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>One argument: the argument's MethodTable itself; more: a pointer to a list of them.</summary>
-        private static void* GenericComposition(Instantiation instantiation)
+        private static void* GenericComposition(LoadContext owner, Instantiation instantiation)
         {
             if (instantiation.Length == 1)
                 return GetLocked(instantiation[0]);
-            var list = (MethodTable**)NativeHeap.AllocateZeroed((ulong)(instantiation.Length * sizeof(void*)));
+            var list = (MethodTable**)owner.AllocateTypeMemory((ulong)(instantiation.Length * sizeof(void*)));
             for (int i = 0; i < instantiation.Length; i++)
                 list[i] = GetLocked(instantiation[i]);
             return list;
@@ -382,7 +427,7 @@ namespace OsNet.Kernel.Execution
             return s_typeManagerIndirection;
         }
 
-        /// <summary>Number of MethodTables built so far; grows only.</summary>
+        /// <summary>Number of MethodTables built so far, less those of unloaded contexts.</summary>
         public static int Count
         {
             get

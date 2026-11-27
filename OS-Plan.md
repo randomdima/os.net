@@ -31,7 +31,7 @@ These are the goals the design answers to. Each is followed by the refinement th
 7. **Apps are hosted components, not processes, in one shared runtime.** An app runs in its own DI scope, with its own load context, its own scheduler context and its own cancellation token.
    - Apps can pass each other ordinary managed objects (services, data, delegates), not only messages. That is the benefit of a shared runtime and is kept on purpose.
    - The app unit is the seed of isolation: lifetime, ownership and fault containment. It is not a memory boundary.
-   - How objects cross between apps without breaking unload or stop is a design question still to be settled (§3.11).
+   - How objects cross between apps without breaking unload or stop was settled in P6: shared types only, services and callbacks through revocable proxies (§3.11).
 8. **Hexagonal structure.** Ports are interfaces in a contracts assembly that depends on nothing os.net-specific. Adapters are drivers, platform code and the BCL ABI. OS service logic (FAT, TCP/IP) depends only on ports, so it is testable on stock .NET.
 
 **Non-goals for now:**
@@ -44,18 +44,18 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
-Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's.
+Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's. Since P6 apps are scoped components: each runs in a load context of its own, is stopped by cancellation, releases what it opened, is unloaded once nothing references it, and shares services with other apps through revocable proxies.
 
-**The remaining gap is the app model.** Apps share one domain with no scope of their own: what they open stays open when they end, and they cannot be stopped.
+**The remaining gaps are the GC and startup.** The collector is our conservative, non-moving mark-sweep (P7), and the host JIT-compiles itself at every boot (P8).
 
 | Area | Today | Target |
 |---|---|---|
 | Boot image | Nucleus only: storage and the terminal moved out in P3, the network in P5 | Nucleus only |
 | Services | Storage, the network, drivers and the terminal are DI services in the host, behind ports (P3, P5) | DI services in the host world behind ports |
-| BCL ABI (`SystemNative_*`) | Files, the console and sockets: host adapters over one global descriptor table (P3, P5) | Thin adapters onto host services; descriptor tables per app scope |
+| BCL ABI (`SystemNative_*`) | Files, the console and sockets: host adapters over one descriptor table whose descriptors belong to the app that opened them (P3, P5, P6) | Thin adapters onto host services; descriptors owned per app scope |
 | Interrupts | Interrupt-line capability with blocking and awaitable waits; virtio-blk's completion thread and virtio-net's receive thread block on their lines (P3, P5) | Every driver in the host on its lines |
 | Scheduling | Per-CPU run queues under spinlocks, one-shot timers, kernel-aware pool compensation, demand-committed stacks (P4) | Finer locks where measurement shows contention |
-| Apps | Share one domain; `AppHost` catches crashes | Scoped components with load context and cancellation, sharing managed objects under ownership rules |
+| Apps | Scoped components: load context, container, cancellation, descriptors; unloaded when unreferenced; services shared through revocable proxies (P6) | Optional hard isolation for untrusted apps (P9) |
 | GC | Non-moving mark-sweep, conservative stacks, 1 GiB on-demand heap | Whole-RAM heap; precise roots; generational and compacting |
 | Boot cost | Kernel code precompiled; apps JIT-compiled | Host and drivers JIT-compiled; persistent code cache |
 
@@ -194,9 +194,10 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
   - a scheduler context (a `TaskScheduler`/`SynchronizationContext` its work runs on, for accounting and for stopping);
   - a `CancellationToken` signalled on stop.
 - **Stopping an app.** Stop means cancel, then dispose the scope (which closes descriptors), then unload the load context once no code of the app is on any stack.
-- **Unloading is engine work.** The NativeAOT CoreLib has no collectible `AssemblyLoadContext`. Its prerequisites appear in [Tech-Debt.md](Tech-Debt.md): JIT handles and cells per load context, recorded relocations, and freeing compiled code.
+- **Unloading is engine work.** The NativeAOT CoreLib has no collectible `AssemblyLoadContext`, so the engine has its own load contexts (D32) and the collector decides when one goes (D33).
+- **Since P6:** the host's app manager (`OsNet.Host.Apps`) gives each app a load context (whose id is the app's), a container of host facades, a cancellation token and the descriptors it opens; `OsNet.Runtime.App.Current` is its scope, flowing with the execution context. There is no per-app `TaskScheduler`: the execution context tags work for attribution, and stop is cancellation plus closing descriptors (D36). A stopped app's context is unloaded by the collector and its memory reclaimed.
 - **What apps may inject.** Apps inject app-facing services: facades scoped to the app, so that the app's resources are tracked and released with it. Injecting a driver directly is reserved for system components.
-- **Apps share managed objects.** An app can export services and pass objects, delegates and data to other apps by reference. There is no copying and no serialization; that is the point of a shared runtime. The rules that keep stop and unload working are §3.11's to settle.
+- **Apps share managed objects.** An app can export services and pass objects, delegates and data to other apps by reference. There is no copying and no serialization; that is the point of a shared runtime. The rules that keep stop and unload working are in §3.11.
 - **Contract shape.** Cross-app contracts are interfaces and types from shared assemblies (the BCL, contract assemblies), not from an app's private assemblies. Operations that can take long are async; quick ones need not be.
 - **The shell** is a host component that starts, lists and stops apps through an app-manager service. Since P2 it is the host's `ShellService` over `IAppManager`; stopping apps comes with P6.
 
@@ -274,7 +275,7 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
 - **Engine hot paths the host hits hard** (DI, logging, async state machines) were reworked in P1: generic virtual methods are cached per call site, static bases are tested inline and thread statics live in a per-thread block, and the type loader asks the engine instead of ILC's mapping tables, which had to be rebuilt as types appeared.
 - **JIT strategy:** §3.12.
 
-### 3.11 Sharing objects between apps (open design)
+### 3.11 Sharing objects between apps (settled in P6)
 
 **The goal.** Apps in one runtime pass managed objects to each other directly: services, data, delegates. Channels are one tool among several, not the only path. Even so, stopping an app must release its resources, and unloading it must free its code and statics.
 
@@ -283,24 +284,33 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
 - **Stopped owner.** B can keep calling into A after A has stopped.
 - **Crashes.** A crash in A while B is mid-call, or mid-mutation of shared state, leaves that state as A left it.
 
-There is no memory boundary: any app can reach anything through `unsafe`. The design manages lifetime and ownership; it does not enforce security.
+There is no memory boundary: any app can reach anything through `unsafe`. The rules manage lifetime and ownership; they do not enforce security.
 
-**Candidate building blocks.** These are to be combined and settled in P6:
+**Load contexts.** Assemblies load into a *shared* context or an app's own *collectible* context (D32):
+- **Shared:** CoreLib and the framework (the ramdisk's `/system`) and libraries installed for every app (`/disk/shared`: shared frameworks such as ASP.NET Core, contract assemblies). Loaded once, never unloaded.
+- **Private:** the app's own assembly and what its `deps.json` or directory holds that no shared location has. A shared location always wins, so a type that crosses between apps is one type.
+- A type or method belongs to the collectible context of its definition or of any type it is instantiated over (`List<AppType>` is the app's); everything else is shared.
 
-| Mechanism | What it gives | Cost |
+**The rules** (D34):
+
+| Mechanism | Rule | How it is checked or built |
 |---|---|---|
-| **Shared-type rule.** Only types from shared load contexts (the BCL, contract assemblies, libraries loaded once for all apps) cross between apps; app-private types never do. | Unload stays possible: other apps hold no instance of A's private types. | A check where services are exported. Libraries used across apps must be loaded shared. |
-| **Immutable data by reference.** Strings, records and structs of shared types, frozen and immutable collections. | Zero-copy, no lifetime issue. | Discipline, or an analyzer. |
-| **Revocable service references.** An exported service, or a delegate, reaches other apps through a forwarding proxy for its contract interface. The engine can generate it at JIT time, or a source generator can. A stopped owner cuts the proxy, and later calls throw. | B never references A's private class, so A can unload; calls after stop fail cleanly. | One indirection per call, which tier-1 code can mostly inline. |
-| **Ownership transfer** (Singularity's exchange heap, `Channel<T>`): a mutable object is handed over and the sender gives it up. | Clear ownership for mutable data. | A convention, unless the engine enforces it. |
-| **Plain shared mutable objects of shared types** | Full shared-runtime convenience. | No guarantees: consistency after a crash is the apps' problem. Allowed and documented, as for trusted code. |
+| **Shared-type rule** | Only types of shared assemblies cross between apps; an app's private types never do. | At export, the contract must be an interface of a shared assembly (the engine knows each type's context). Generated proxies check every argument and result of a non-sealed reference type and throw `ArgumentException` for an object of a private type. What a task completes with is not checked. |
+| **Revocable service references** | A service crosses as a proxy for its contract interface, never as the exporter's object. Stopping the exporter cuts its proxies; calls in progress finish, later ones throw `ServiceRevokedException` (an `ObjectDisposedException`). | `IServiceExports` (`Export`, `Import`, `Wrap`); a source generator (`framework/OsNet.Generators`) writes the proxy of each `[ServiceContract]` interface into the contract's own assembly. A proxy forwards each call inside the owner's scope, so what the call opens belongs to the owner. |
+| **Callbacks and private objects** | An app hands one of its objects (a listener, a callback) to another as a revocable proxy too: `IServiceExports.Wrap`, cut when the app that wrapped it stops. | Same proxies, owned by the wrapping app. |
+| **Data by reference** | Objects of shared types pass by reference: strings, records and collections of shared types, immutable or not. | Nothing to check: no app owns their types. Consistency of shared mutable state after a crash is the apps' problem, as for trusted code. |
+| **Ownership transfer** | A convention for mutable data handed over (`Channel<T>`, a sender that stops using what it sent). | Not enforced. |
+
+**What unloading relies on.** A stopped app's context goes once the collector finds nothing outside it that references its types or code (D33): no live object of its MethodTables, no live delegate into its code, no stack word in its code, no engine operation for it. The rules above make that the normal case; an app that broke them (a private object handed out unwrapped, a handler left in a shared event or static, a timer still scheduled) is not unloaded, which is safe, and the host logs it.
+
+**Crashes.** An exception nothing handles on any of A's threads ends A (D35): the failed thread unwinds, running its `finally` blocks, A is stopped and its proxies cut. A call from B into A that fails gets the exception, as a call into any library would.
 
 **Path:**
-1. **Soft isolation (P6).** Per-app scope, load context, cancellation and descriptor ownership, plus the chosen sharing rules. A crash ends the app, its resources are released, its proxies are cut, and the system continues.
-2. **Optional hard isolation (P9).** For untrusted code: a separate type universe (its own CoreLib), where only proxies that *copy* or transfer data work. If contracts are proxy-shaped from P6 on, the same contracts serve both modes; only the proxy implementation changes.
+1. **Soft isolation (P6, done).** The rules above, with per-app scope, load context, cancellation and descriptor ownership. A crash ends the app, its resources are released, its proxies are cut, and the system continues.
+2. **Optional hard isolation (P9).** For untrusted code: a separate type universe (its own CoreLib), where only proxies that *copy* or transfer data work. Contracts are proxy-shaped since P6, so the same contracts serve both modes; only the proxy implementation changes.
 3. **Hardware isolation (later).** Ring 3 or per-domain page tables, behind the same contracts.
 
-An AsyncContext (`ExecutionContext`/`AsyncLocal`) alone is not an isolation unit. Work escapes it through unsafe queueing, timers, new threads and suppressed flow. It is not a resource owner, and it cannot stop running code. It is useful only *inside* the per-app unit, to tag work for accounting.
+An AsyncContext (`ExecutionContext`/`AsyncLocal`) alone is not an isolation unit: work escapes it through unsafe queueing, timers, new threads and suppressed flow, and it cannot stop running code. Inside the per-app unit it tags work (`OsNet.Runtime.App.Current`): descriptors and faults are attributed by it, and by the code on the stack when it is absent.
 
 ### 3.12 JIT strategy
 
@@ -387,10 +397,10 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D11 | **Nucleus plus a JIT-compiled host built as a Generic Host** | **New** | Principles 1, 6 and 8. |
 | D12 | **Async where it pays, blocking where simpler: the BCL thread pool plus dedicated threads, over a small preemptive 1:1 scheduler; the two layers are unified by information (kernel-aware blocking compensation, kernel-owned pool parking), not merged** | **New** | Principle 4 (§3.8, [Scheduling-Plan.md](Scheduling-Plan.md)). Rejected: a scheduler-free thread-per-core design (BCL code blocks; stop-the-world needs preemption); green threads / M:N (our threads already cost the same); async on green threads (breaks `Task` semantics or costs about 40× the memory); async everywhere (needs a rewritten BCL). A merged queue is deferred behind measurement. |
 | D13 | **Device interrupts are ordinary .NET waits (blocking or awaitable) behind an interrupt-line capability; CPU exceptions stay hardware traps** | **New** | Principle 5 (§3.5). Pure polling wastes a core per device, and badly so under QEMU. NAPI-style draining under load. |
-| D14 | **App = scope + load context + scheduler context + cancellation, in one shared runtime; apps share managed objects** | **New**; the sharing rules are open (§3.11) | Principle 7. Messages only would give up the shared runtime's benefit. An AsyncContext alone was rejected as the isolation unit. |
+| D14 | **App = scope + load context + scheduler context + cancellation, in one shared runtime; apps share managed objects** | Done (P6); the sharing rules are D34, and the scheduler context became execution-context tagging (D36) | Principle 7. Messages only would give up the shared runtime's benefit. An AsyncContext alone was rejected as the isolation unit. |
 | D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | **New** | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
 | D16 | **The host (`OsNet.Host`, in the ramdisk's `/system`) runs on the boot thread; when it returns, for any reason, the nucleus takes the console back and runs the recovery shell. The ports assembly is `OsNet.Abstractions`.** | Done (P2) | The boot thread has nothing else to do, and its return is the one signal that the host is gone. The shell's restarts are the host's business (a getty-like hosted service), so the nucleus needs no supervisor. The ports name follows `Microsoft.Extensions.*.Abstractions`. |
-| D17 | **Until P6, an unhandled exception on an app thread other than its main thread ends that thread only** | Done (P2) | With the host as init, upstream's fail-fast would take the machine down for one failed work item (Tech-Debt C28). Ending the owning app needs P6's per-app scope. |
+| D17 | **Until P6, an unhandled exception on an app thread other than its main thread ends that thread only** | Superseded by D35 (P6) | With the host as init, upstream's fail-fast would take the machine down for one failed work item (Tech-Debt C28). Ending the owning app needs P6's per-app scope. |
 | D18 | **BCL entry points bind to static methods of `OsNet.Platform` marked `[AbiExport(name)]`, called as ordinary managed methods** | Done (P3) | Option B of §3.3. The os.net ABI is blittable and P/Invokes are already compiled as plain calls, so a managed target with the P/Invoke's signature needs no transition and no stub. The engine indexes the attribute in one fixed system assembly; an entry point nobody implements still binds to the throwing stub. |
 | D19 | **What a P/Invoke may bind depends on its assembly: `System.Private.*` from `/system` binds anything, the system assemblies (`OsNet.Host`, `.Platform`, `.Drivers`, `.Storage`, from `/system`) also bind the privileged `OsNetHost_*`/`OsNetCap_*`, everything else binds `SystemNative_*`, `CryptoNative_*` and `OsNetApps_*` only** | Done (P3); `OsNetNet_*` gone in P5, and `OsNet.Network` binds nothing | Closes Tech-Debt E19. Trust follows where the module was loaded from, so an image from the disk or from memory never gains it by its name. Privileged entry points are not in the export table at all; `RuntimeImport` is the runtime layer's alone. |
 | D20 | **Interrupt lines are nucleus handles: an interrupt counts and signals; `Wait` blocks (count, timeout, -1 when closed); awaitable waits go through one host dispatcher thread on a nucleus interrupt group** | Done (P3) | §3.5. The completion thread per queue stays the default shape (virtio-blk's); the awaitable path costs one thread for all awaited lines, not one per line. |
@@ -404,6 +414,12 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D28 | **The network stack is one host service (`OsNet.Network`, ports only) under one sleeping lock. Received frames are handled on the interface's receive thread; every operation ends by delivering its loopback frames, waking the endpoints that changed outside the lock, then sending the acknowledgments it owes. Sending never blocks: unresolved neighbours queue frames, a full transmit ring drops them** | Done (P5) | §3.6, §3.8's sleeping mutex for the network. Per-connection locks would buy nothing at this scale: the lock is held for one frame or one call. Waking before acknowledging lets the woken caller run while the receive thread still works; a send that could block under the lock would stall every socket. |
 | D29 | **The socket ABI runs on one static stack and resolver (`OsNet.Platform.SystemNetwork`), as the file ABI runs on one static namespace; the host attaches its interface and configures it (`Network` section). Loopback works without the host** | Done (P5) | The ABI is bound statically (D18). Apps run without the host (the kernel's tests, the recovery shell) still get loopback sockets, as they get the ramdisk; the network on the wire is the host's, as the disk is, so the recovery shell lost `net`, `ping` and `host` to the host's shell. Descriptor ownership per app is P6's (S1). |
 | D30 | **Event ports take sockets only (EPERM otherwise, as epoll); poll takes every descriptor, but only sockets wake a waiting poll** | Done (P5) | Tech-Debt S25. Files are always ready, as POSIX has them; the console's input cannot be asked without waiting for a line (Tech-Debt S27). |
+| D31 | **One descriptor table for the system; every descriptor belongs to the app that opened it (its scope, or its listener's for an accepted socket), and stopping the app closes them** | Done (P6) | Tech-Debt S1. Ownership is what stop needs; a table per app would only renumber. One numbering keeps a descriptor meaningful to every app and host service, as objects are shared too. Closing wakes threads blocked on a descriptor, which is how a blocked app is stopped. |
+| D32 | **Load contexts: one shared context (the ramdisk's `/system`, `/disk/shared`) and one collectible context per app; a shared location wins over an app's copy; a private assembly name is loaded by one live context at a time; an assembly no context has is asked of the host's resolver thread** | Done (P6) | §3.11. Reflection maps metadata to types by assembly name (one image-wide metadata blob), so two live copies of a name would be ambiguous. The nucleus does not read the disk (D23): the host resolves, and the asking thread waits with a timeout, as it may hold engine locks the resolver's code needs. |
+| D33 | **A context is unloaded when a collection finds nothing outside it referencing its types or code; its MethodTables and statics live in its own chunks of a type heap whose addresses are never reused; its code returns to the code heap's free list; a reclaimer thread purges the engine's tables** | Done (P6) | §3.11. While a context unloads its statics are not roots; it stays if a live object has one of its MethodTables, a live delegate or any stack word points into its code, objects of its types wait for their finalizers, or the engine is building something of it. Never-reused MethodTable addresses make every cache keyed by MethodTable (cast, interface dispatch, generic virtual, reflection) safe without flushing. The context switch clears caller-saved registers, so an idle CPU's interrupt frame does not keep the last app's references in front of the conservative collector. The type system's own caches are not purged (Tech-Debt E23). |
+| D34 | **Sharing between apps: shared types only (checked at export and by proxies), services and callbacks through revocable proxies that a source generator writes into the contract assembly; a call after the exporter stopped throws `ServiceRevokedException`** | Done (P6) | §3.11, open decision 9. A generator needs no engine support and runs at build time; JIT-time proxies would need synthetic types in the engine. Proxies are the contract shape hard isolation (P9) will reuse with copying proxies. |
+| D35 | **An exception nothing handles on any app thread, work item or finalizer is caught at that boundary (`ExceptionHandling.SetUnhandledExceptionHandler`), the thread unwinds, and the app whose code threw is stopped with exit code 255; `Environment.FailFast` ends the calling thread and its app** | Done (P6) | Tech-Debt C28. Upstream ends the process; here the process is the app. The exception's recorded frames name the app, so attribution does not rely on the execution context. Unwinding releases the locks the failed frames held, which ending the thread in the first pass (D17) did not. |
+| D36 | **App model: an app is a classic `Main` or a host-aware `IAppStartup` (named by `[assembly: AppStartup]`) in a container of host facades; no per-app `TaskScheduler`** | Done (P6) | §3.7. The execution context already carries the app's scope to its threads, work items and continuations, which is what attribution needs; a scheduler of its own would not stop running code either. Stop is cancellation, then closing the app's descriptors. |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -660,6 +676,6 @@ Handed to implementation; each is decided when its phase starts.
 6. ~~Terminal split~~: settled in P3 (D22).
 7. **GC integration details** (§3.9): the C++ or ported-C# split of the `IGCToCLR` glue, and whether conservative mode ships before precise roots or only bridges the switch.
 8. **Code cache format and invalidation** (P8).
-9. **Object sharing between apps** (§3.11, P6): which building blocks to adopt; how the shared-type rule is checked; how proxies are generated (by the engine at JIT time, or a source generator); what a call into a stopped app throws.
+9. ~~Object sharing between apps~~: settled in P6 (§3.11, D34).
 10. **Hard-isolation proxies** (P9): copying or transferring proxies for the same contracts.
 11. ~~Whether the framebuffer console survives in the nucleus~~: it does, for boot, panics and recovery (D22).

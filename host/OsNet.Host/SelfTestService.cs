@@ -71,8 +71,18 @@ namespace OsNet.Host
             int left = app.OpenDescriptors;
             using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 7777);
             listener.Start();
-            logger.LogInformation("leaky held {Held} descriptors, {Left} left after stop (exit code {ExitCode}); port 7777 bound again", held, left, exitCode);
-            return held >= 6 && left == 0;
+            bool unloaded = await Unloaded(app);
+            logger.LogInformation("leaky held {Held} descriptors, {Left} left after stop (exit code {ExitCode}); port 7777 bound again; unloaded: {Unloaded}",
+                held, left, exitCode, unloaded);
+            return held >= 6 && left == 0 && unloaded;
+        }
+
+        /// <summary>Whether <paramref name="app"/>'s load context is reclaimed within half a minute of its stop.</summary>
+        private static async Task<bool> Unloaded(OsNet.Apps.IRunningApp app)
+        {
+            for (int i = 0; i < 300 && app.State != OsNet.Apps.AppState.Unloaded; i++)
+                await Task.Delay(100);
+            return app.State == OsNet.Apps.AppState.Unloaded;
         }
 
         /// <summary>
@@ -90,8 +100,10 @@ namespace OsNet.Host
             await Task.Delay(3000);
             int serverExit = await server.StopAsync();
             int watcherExit = await watcher.Completion.WaitAsync(TimeSpan.FromSeconds(60));
-            logger.LogInformation("greetclient {Direct}, watching {Watcher}; greetserver stopped with {Server}", direct, watcherExit, serverExit);
-            return direct == 0 && watcherExit == 0 && serverExit == 0 && !apps.Exports.Exported().Any(export => export.Name == "greeter");
+            bool unloaded = await Unloaded(server) && await Unloaded(watcher);
+            logger.LogInformation("greetclient {Direct}, watching {Watcher}; greetserver stopped with {Server}; both unloaded: {Unloaded}",
+                direct, watcherExit, serverExit, unloaded);
+            return direct == 0 && watcherExit == 0 && serverExit == 0 && unloaded && !apps.Exports.Exported().Any(export => export.Name == "greeter");
         }
 
         /// <summary>An exception nothing handles on one of an app's threads ends that app with 255; the host carries on.</summary>

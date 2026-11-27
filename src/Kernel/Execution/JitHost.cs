@@ -56,6 +56,8 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         private static object[][] s_handleChunks = new object[64][];
         private static int s_handleCount;
+        /// <summary>Indexes of unloaded contexts' handles: only their code embedded them, and it is gone.</summary>
+        private static readonly Stack<int> s_freeHandles = new Stack<int>();
         private const int HandleChunkShift = 12;
         private const int HandleChunkSize = 1 << HandleChunkShift;
 
@@ -68,6 +70,8 @@ namespace OsNet.Kernel.Execution
         [ThreadStatic] private static List<object> t_pinned;
 
         [ThreadStatic] private static MethodDesc s_methodBeingCompiled;
+        /// <summary>The load context of the method being compiled: it owns the code, unwind data and call cells made for it.</summary>
+        [ThreadStatic] private static LoadContext t_owner;
 
         /// <summary>The method the JIT is compiling on this thread, or null.</summary>
         public static MethodDesc MethodBeingCompiled => s_methodBeingCompiled;
@@ -104,6 +108,8 @@ namespace OsNet.Kernel.Execution
         /// </remarks>
         public static void* Compile(MethodDesc method, bool tier0, out bool producedTier0)
         {
+            LoadContext owner = LoadContext.Of(method);
+            owner.BeginUse();
             int active = System.Threading.Interlocked.Increment(ref s_activeCompilations);
             int peak;
             while (active > (peak = System.Threading.Volatile.Read(ref s_peakCompilations))
@@ -112,11 +118,14 @@ namespace OsNet.Kernel.Execution
             }
             try
             {
+                t_owner = owner;
                 return CompileOne(method, tier0, out producedTier0);
             }
             finally
             {
+                t_owner = null;
                 System.Threading.Interlocked.Decrement(ref s_activeCompilations);
+                owner.EndUse();
             }
         }
 
@@ -197,7 +206,7 @@ namespace OsNet.Kernel.Execution
                 DiscardFailedCompilation();
                 return false;
             }
-            JitFrames.Register(il, code, s_unwindRegions, s_ehClauses);
+            JitFrames.Register(il, code, s_unwindRegions, s_ehClauses, t_owner);
             entry = code;
             System.Threading.Interlocked.Increment(ref s_compiledMethods);
             System.Threading.Interlocked.Add(ref s_compiledBytes, size);
@@ -233,6 +242,7 @@ namespace OsNet.Kernel.Execution
                     return first;
                 s_methodIL.Add(method, il);
             }
+            LoadContext.Of(method).Record(method);
             return il;
         }
 
@@ -292,6 +302,11 @@ namespace OsNet.Kernel.Execution
             {
                 if (s_objectToHandle.TryGetValue(obj, out IntPtr handle))
                     return handle;
+                if (s_freeHandles.TryPop(out int reused))
+                {
+                    System.Threading.Volatile.Write(ref s_handleChunks[reused >> HandleChunkShift][reused & (HandleChunkSize - 1)], obj);
+                    return Recorded(obj, reused);
+                }
                 int index = s_handleCount;
                 object[][] chunks = s_handleChunks;
                 if ((index >> HandleChunkShift) == chunks.Length)
@@ -305,9 +320,66 @@ namespace OsNet.Kernel.Execution
                 chunk ??= new object[HandleChunkSize];
                 chunk[index & (HandleChunkSize - 1)] = obj;
                 System.Threading.Volatile.Write(ref s_handleCount, index + 1);
-                handle = (IntPtr)(HandleMultiplier * index + HandleBase);
-                s_objectToHandle.Add(obj, handle);
-                return handle;
+                return Recorded(obj, index);
+            }
+        }
+
+        /// <summary>Maps <paramref name="obj"/> to handle <paramref name="index"/>, owned by the context of what it describes.</summary>
+        private static IntPtr Recorded(object obj, int index)
+        {
+            IntPtr handle = (IntPtr)(HandleMultiplier * index + HandleBase);
+            s_objectToHandle.Add(obj, handle);
+            LoadContext owner = obj switch
+            {
+                TypeDesc type => LoadContext.Of(type),
+                MethodDesc method => LoadContext.Of(method),
+                FieldDesc field => LoadContext.Of(field.OwningType),
+                MethodIL il => LoadContext.Of(il.OwningMethod),
+                MethodSignature signature => LoadContext.Of(signature),
+                LocalVariableDefinition[] locals => LoadContext.Of(locals),
+                _ => null,
+            };
+            if (owner != null && owner.IsCollectible)
+                owner.RecordHandle(index);
+            return handle;
+        }
+
+        /// <summary>
+        /// Forgets what the engine recorded for an unloaded context: the JIT-EE handles of its types, methods and fields
+        /// (their indexes are reused: only its code embedded them), the IL of its methods, and the virtual targets resolved
+        /// for its types.
+        /// </summary>
+        public static void Forget(LoadContext context, int[] handles, MethodDesc[] methods)
+        {
+            var dead = new HashSet<nint>();
+            lock (s_handleLock)
+            {
+                object[][] chunks = s_handleChunks;
+                foreach (int index in handles)
+                {
+                    ref object slot = ref chunks[index >> HandleChunkShift][index & (HandleChunkSize - 1)];
+                    if (slot != null)
+                        s_objectToHandle.Remove(slot);
+                    slot = null;
+                    dead.Add((nint)(HandleMultiplier * index + HandleBase));
+                    s_freeHandles.Push(index);
+                }
+            }
+            lock (s_methodILLock)
+            {
+                foreach (MethodDesc method in methods)
+                    s_methodIL.Remove(method);
+            }
+            lock (s_dispatchLock)
+            {
+                var stale = new List<(nint, nint)>();
+                foreach ((nint Method, nint MethodTable) key in s_dispatchTargets.Keys)
+                {
+                    if (dead.Contains(key.Method) || context.OwnsTypeMemory(key.MethodTable))
+                        stale.Add(key);
+                }
+                foreach ((nint, nint) key in stale)
+                    s_dispatchTargets.Remove(key);
             }
         }
 

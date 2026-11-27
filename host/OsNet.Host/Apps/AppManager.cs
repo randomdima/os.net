@@ -222,7 +222,7 @@ namespace OsNet.Host.Apps
             app.MarkUnloading();
             _ = Task.Run(async () =>
             {
-                for (int attempt = 0; attempt < 8 && Nucleus.ContextState(app.Id) != 2; attempt++)
+                for (int attempt = 0; attempt < 5 && Nucleus.ContextState(app.Id) != 2; attempt++)
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();

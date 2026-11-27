@@ -162,6 +162,9 @@ namespace OsNet.Kernel.Runtime
             return 1;
         }
 
+        /// <summary>For kernel code: returns once the queue is empty and no finalizer is running.</summary>
+        public static void WaitForPending() => WaitForPendingFinalizers(0);
+
         /// <summary>GC.WaitForPendingFinalizers: returns once the queue is empty and no finalizer is running.</summary>
         [RuntimeExport("RhWaitForPendingFinalizers")]
         private static void WaitForPendingFinalizers(int allowReentrantWait)

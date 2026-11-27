@@ -65,7 +65,7 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         private static void* NewInterfaceDispatchCell(MethodDesc interfaceMethod)
         {
-            var cell = (nint*)OsNet.Kernel.Memory.NativeHeap.AllocateZeroed((ulong)(4 * sizeof(nint)));
+            var cell = (nint*)t_owner.AllocateNative((ulong)(4 * sizeof(nint)));
             cell[2] = (nint)RuntimeTypes.Get(interfaceMethod.OwningType);
             cell[3] = RuntimeTypes.InterfaceSlot(interfaceMethod);
             return cell;

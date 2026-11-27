@@ -91,7 +91,7 @@ namespace OsNet.Kernel.Execution
             for (uint i = 0; i < arguments->chunksCount; i++)
             {
                 AllocMemChunk* chunk = &arguments->chunks[i];
-                chunk->blockRW = CodeHeap.Allocate(chunk->size, Math.Max(chunk->alignment, 16u), out byte* block);
+                chunk->blockRW = t_owner.AllocateCode(chunk->size, Math.Max(chunk->alignment, 16u), out byte* block);
                 chunk->block = block;
                 s_codeChunks.Add(((nint)block, chunk->size));
             }
@@ -102,13 +102,19 @@ namespace OsNet.Kernel.Execution
 
         private static List<(nint Start, ulong Size)> s_codeChunks => t_codeChunks ??= new List<(nint, ulong)>();
 
-        /// <summary>Frees what a failed compilation allocated: its code (when nothing was allocated after it) and unwind copies.</summary>
+        /// <summary>
+        /// Frees what a failed compilation allocated: its code (when nothing was allocated after it) and unwind copies. An
+        /// app's stay with its load context, which frees them.
+        /// </summary>
         private static void DiscardFailedCompilation()
         {
-            for (int i = s_codeChunks.Count - 1; i >= 0; i--)
-                CodeHeap.ReleaseIfLast((byte*)s_codeChunks[i].Start, s_codeChunks[i].Size);
-            foreach (JitFrames.Region region in s_unwindRegions)
-                NativeHeap.Free(region.Cfi);
+            if (!t_owner.IsCollectible)
+            {
+                for (int i = s_codeChunks.Count - 1; i >= 0; i--)
+                    CodeHeap.ReleaseIfLast((byte*)s_codeChunks[i].Start, s_codeChunks[i].Size);
+                foreach (JitFrames.Region region in s_unwindRegions)
+                    NativeHeap.Free(region.Cfi);
+            }
             s_unwindRegions.Clear();
             s_codeChunks.Clear();
         }
@@ -118,7 +124,7 @@ namespace OsNet.Kernel.Execution
         /// <summary>One function or funclet: its range in the method's code and its CFI unwind codes (copied: the JIT frees its buffer).</summary>
         private static void AllocUnwindInfo(IntPtr self, IntPtr* exception, byte* hotCode, byte* coldCode, uint startOffset, uint endOffset, uint unwindSize, byte* unwindBlock, CorJitFuncKind kind)
         {
-            var cfi = (JitCfiCode*)NativeHeap.Allocate(unwindSize == 0 ? 1 : unwindSize);
+            var cfi = (JitCfiCode*)t_owner.Track(NativeHeap.Allocate(unwindSize == 0 ? 1 : unwindSize));
             Buffer.MemoryCopy(unwindBlock, cfi, unwindSize, unwindSize);
             s_unwindRegions.Add(new JitFrames.Region
             {
@@ -135,7 +141,8 @@ namespace OsNet.Kernel.Execution
         /// <summary>A clause with native offsets from the start of the method (funclets included).</summary>
         private static void SetEHInfo(IntPtr self, IntPtr* exception, uint index, CORINFO_EH_CLAUSE* clause) => s_ehClauses[index] = *clause;
 
-        private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size) => NativeHeap.Allocate(size);
+        /// <remarks>Not kept (Tech-Debt E7): an app's goes with its load context.</remarks>
+        private static void* AllocGCInfo(IntPtr self, IntPtr* exception, nuint size) => t_owner.Track(NativeHeap.Allocate(size));
 
         private static void* AllocateArray(IntPtr self, IntPtr* exception, nuint bytes) => NativeHeap.Allocate(bytes);
 

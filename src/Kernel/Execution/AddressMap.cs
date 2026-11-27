@@ -3,7 +3,7 @@ using System.Threading;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// An add-only map from non-zero addresses (MethodTables, cells) to objects, for the engine's hot paths: lookups
+    /// A map from non-zero addresses (MethodTables, cells) to objects, for the engine's hot paths: lookups
     /// take no lock; adds are serialised.
     /// </summary>
     /// <remarks>
@@ -65,6 +65,24 @@ namespace OsNet.Kernel.Execution
                 }
                 Insert(table, key, value);
                 return value;
+            }
+        }
+
+        /// <summary>Removes <paramref name="keys"/>: a new table without them is published whole.</summary>
+        public void Remove(System.Collections.Generic.HashSet<nint> keys)
+        {
+            if (keys.Count == 0)
+                return;
+            lock (_lock)
+            {
+                Table table = _table;
+                var rebuilt = new Table(table.Keys.Length);
+                for (int i = 0; i < table.Keys.Length; i++)
+                {
+                    if (table.Keys[i] != 0 && !keys.Contains(table.Keys[i]))
+                        Insert(rebuilt, table.Keys[i], table.Values[i]);
+                }
+                Volatile.Write(ref _table, rebuilt);
             }
         }
 

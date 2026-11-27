@@ -29,7 +29,7 @@ namespace OsNet.Kernel.Execution
     /// <para>A private assembly name is loaded by one live context at a time: reflection maps metadata to types by assembly
     /// name (<see cref="FindLoadedModule"/>).</para>
     /// </remarks>
-    internal sealed unsafe class LoadContext : IModuleResolver
+    internal sealed unsafe partial class LoadContext : IModuleResolver
     {
         private static readonly List<LoadContext> s_contexts = new List<LoadContext>();
         private static readonly System.Threading.Lock s_registryLock = new System.Threading.Lock();
@@ -69,6 +69,7 @@ namespace OsNet.Kernel.Execution
                     s_contexts.Add(typeSystem.Shared);
                 var context = new LoadContext(typeSystem, s_contexts.Count, name);
                 s_contexts.Add(context);
+                ContextCollector.Add(context);
                 return context;
             }
         }
@@ -79,7 +80,14 @@ namespace OsNet.Kernel.Execution
             if (id == 0)
                 return ExecutionEngine.Context.Shared;
             lock (s_registryLock)
-                return id > 0 && id < s_contexts.Count && s_contexts[id]._state != LoadContextState.Collected ? s_contexts[id] : null;
+                return id > 0 && id < s_contexts.Count && s_contexts[id] is { } context && context._state != LoadContextState.Collected ? context : null;
+        }
+
+        /// <summary>A reclaimed context leaves the registry; its id is not reused.</summary>
+        private static void Forget(LoadContext context)
+        {
+            lock (s_registryLock)
+                s_contexts[context.Id] = null;
         }
 
         /// <summary>Every collectible context not yet collected.</summary>
@@ -90,8 +98,8 @@ namespace OsNet.Kernel.Execution
             {
                 for (int i = 1; i < s_contexts.Count; i++)
                 {
-                    if (s_contexts[i]._state != LoadContextState.Collected)
-                        result.Add(s_contexts[i]);
+                    if (s_contexts[i] is { } context && context._state != LoadContextState.Collected)
+                        result.Add(context);
                 }
             }
             return result;
@@ -140,6 +148,24 @@ namespace OsNet.Kernel.Execution
             LoadContext owner = Of(method.OwningType);
             foreach (TypeDesc argument in method.Instantiation)
                 owner = Combine(owner, Of(argument));
+            return owner;
+        }
+
+        /// <summary>The context that owns a signature: that of a type in it, else the shared one.</summary>
+        public static LoadContext Of(MethodSignature signature)
+        {
+            LoadContext owner = Of(signature.ReturnType);
+            for (int i = 0; i < signature.Length; i++)
+                owner = Combine(owner, Of(signature[i]));
+            return owner;
+        }
+
+        /// <summary>The context that owns a method's locals: that of a local's type, else the shared one.</summary>
+        public static LoadContext Of(LocalVariableDefinition[] locals)
+        {
+            LoadContext owner = ExecutionEngine.Context.Shared;
+            foreach (LocalVariableDefinition local in locals)
+                owner = Combine(owner, Of(local.Type));
             return owner;
         }
 
@@ -331,8 +357,10 @@ namespace OsNet.Kernel.Execution
         /// <summary>Asks for the context to be unloaded once nothing outside it references its types or code.</summary>
         public void RequestUnload()
         {
-            if (IsCollectible && _state == LoadContextState.Live)
-                _state = LoadContextState.Unloading;
+            if (!IsCollectible || _state != LoadContextState.Live)
+                return;
+            ContextCollector.Unloading();
+            _state = LoadContextState.Unloading;
         }
 
         /// <summary>The innermost JIT-compiled frame of a collectible context on the calling thread's stack (a conservative scan), or null.</summary>

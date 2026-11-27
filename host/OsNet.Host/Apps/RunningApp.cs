@@ -21,7 +21,8 @@ namespace OsNet.Host.Apps
         private const int StackBytes = 4 * 1024 * 1024;
 
         private readonly AppManager _manager;
-        private readonly CancellationTokenSource _stopping = new CancellationTokenSource();
+        /// <summary>Dropped with the scope: registrations on it may be the app's delegates, which would keep its code.</summary>
+        private CancellationTokenSource _stopping = new CancellationTokenSource();
         private readonly TaskCompletionSource<int> _completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly AppDescriptor _descriptor;
         private ServiceProvider _services;
@@ -43,7 +44,7 @@ namespace OsNet.Host.Apps
         public string CommandLine { get; }
         public string BaseDirectory => _descriptor.BaseDirectory;
         public long StartedAt { get; }
-        public CancellationToken Stopping => _stopping.Token;
+        public CancellationToken Stopping => Volatile.Read(ref _stopping)?.Token ?? new CancellationToken(canceled: true);
         public Task<int> Completion => _completion.Task;
         public IServiceProvider Services => _services;
         public int OpenDescriptors => SystemAbi.Descriptors.CountOwnedBy(Id);
@@ -141,7 +142,7 @@ namespace OsNet.Host.Apps
         {
             if (Interlocked.CompareExchange(ref _state, (int)AppState.Stopping, (int)AppState.Running) != (int)AppState.Running)
                 return false;
-            _stopping.Cancel();
+            Volatile.Read(ref _stopping)?.Cancel();
             return true;
         }
 
@@ -153,7 +154,8 @@ namespace OsNet.Host.Apps
 
         /// <summary>
         /// Ends the scope: revokes the app's exports, closes its descriptors (waking threads blocked on them) and disposes
-        /// its container; then its load context may be unloaded.
+        /// its container; then its load context may be unloaded. Nothing the host keeps of the app references its objects
+        /// after this.
         /// </summary>
         /// <returns>How many descriptors were closed.</returns>
         public int DisposeScope()
@@ -170,6 +172,8 @@ namespace OsNet.Host.Apps
             {
                 Console.WriteLine($"{Name}: disposing its services: {e.Message}");
             }
+            _services = null;
+            Interlocked.Exchange(ref _stopping, null)?.Dispose();
             return closed;
         }
 

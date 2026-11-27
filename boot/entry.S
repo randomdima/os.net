@@ -225,7 +225,9 @@ osnet_interrupt_nesting:
 /* void osnet_switch_context(ulong* saveRsp, ulong loadRsp) — saves the callee-saved registers of the
    current thread on its stack, stores its RSP, and resumes the thread whose RSP is loadRsp. Caller-saved
    and vector registers need no saving at a call boundary (SysV); interrupted threads have their full state
-   on their stack, saved by isr_common. Called with interrupts disabled. */
+   on their stack, saved by isr_common. Called with interrupts disabled.
+   The caller-saved registers are cleared for the resumed thread: an idle CPU's interrupt frame would otherwise keep
+   the previous thread's last references in front of the conservative collector, keeping an app unloaded (P6). */
     .global osnet_switch_context
 osnet_switch_context:
     push rbp
@@ -242,6 +244,31 @@ osnet_switch_context:
     pop r12
     pop rbx
     pop rbp
+    xor eax, eax
+    xor ecx, ecx
+    xor edx, edx
+    xor esi, esi
+    xor edi, edi
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor r11d, r11d
+    pxor xmm0, xmm0
+    pxor xmm1, xmm1
+    pxor xmm2, xmm2
+    pxor xmm3, xmm3
+    pxor xmm4, xmm4
+    pxor xmm5, xmm5
+    pxor xmm6, xmm6
+    pxor xmm7, xmm7
+    pxor xmm8, xmm8
+    pxor xmm9, xmm9
+    pxor xmm10, xmm10
+    pxor xmm11, xmm11
+    pxor xmm12, xmm12
+    pxor xmm13, xmm13
+    pxor xmm14, xmm14
+    pxor xmm15, xmm15
     ret
 
 /* First instruction of every new thread: osnet_switch_context "returns" here with r12 = its control block.

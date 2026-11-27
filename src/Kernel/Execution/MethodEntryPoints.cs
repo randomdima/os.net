@@ -58,6 +58,7 @@ namespace OsNet.Kernel.Execution
         {
             public int Index;
             public MethodDesc Method;
+            public LoadContext Owner;
             public byte* Precode;
             public void* Code;
             public void* UnboxingStub;
@@ -85,7 +86,7 @@ namespace OsNet.Kernel.Execution
             {
                 if (entry.UnboxingStub == null)
                 {
-                    byte* writable = CodeHeap.Allocate(UnboxingStubBytes, 16, out byte* stub);
+                    byte* writable = entry.Owner.AllocateCode(UnboxingStubBytes, 16, out byte* stub);
                     writable[0] = 0x48; writable[1] = 0x83; writable[2] = 0xC7; writable[3] = 0x08;    // add rdi, 8
                     writable[4] = 0xFF; writable[5] = 0x25;                                             // jmp [rip+disp32] -> cell
                     *(int*)(writable + 6) = (int)(entry.Precode + CellOffset - (stub + 10));
@@ -111,7 +112,7 @@ namespace OsNet.Kernel.Execution
             ulong index = *(ulong*)(code + 18);
             lock (s_lock)
             {
-                if (index >= (ulong)s_byIndex.Count || s_byIndex[(int)index].Precode != code)
+                if (index >= (ulong)s_byIndex.Count || s_byIndex[(int)index]?.Precode != code)
                     return null;
                 return s_byIndex[(int)index].Method;
             }
@@ -127,16 +128,44 @@ namespace OsNet.Kernel.Execution
             {
                 if (s_entries.TryGetValue(method, out Entry entry))
                     return entry;
-                entry = new Entry { Index = s_byIndex.Count, Method = method, Precode = CreatePrecode(s_byIndex.Count) };
-                s_entries.Add(method, entry);
-                s_byIndex.Add(entry);
-                return entry;
+            }
+            LoadContext owner = LoadContext.Of(method);
+            owner.BeginUse();
+            try
+            {
+                lock (s_lock)
+                {
+                    if (s_entries.TryGetValue(method, out Entry entry))
+                        return entry;
+                    entry = new Entry { Index = s_byIndex.Count, Method = method, Owner = owner, Precode = CreatePrecode(owner, s_byIndex.Count) };
+                    s_entries.Add(method, entry);
+                    s_byIndex.Add(entry);
+                    owner.Record(method);
+                    return entry;
+                }
+            }
+            finally
+            {
+                owner.EndUse();
             }
         }
 
-        private static byte* CreatePrecode(int index)
+        /// <summary>Forgets an unloaded context's methods: their precodes and stubs go with its code, their indexes are not reused.</summary>
+        public static void Forget(MethodDesc[] methods)
         {
-            byte* writable = CodeHeap.Allocate(PrecodeBytes, 16, out byte* precode);
+            lock (s_lock)
+            {
+                foreach (MethodDesc method in methods)
+                {
+                    if (s_entries.Remove(method, out Entry entry))
+                        s_byIndex[entry.Index] = null;
+                }
+            }
+        }
+
+        private static byte* CreatePrecode(LoadContext owner, int index)
+        {
+            byte* writable = owner.AllocateCode(PrecodeBytes, 16, out byte* precode);
             writable[0] = 0xFF; writable[1] = 0x25;                         // jmp [rip+2]
             *(uint*)(writable + 2) = CellOffset - 6;
             writable[6] = 0xCC; writable[7] = 0xCC;
@@ -206,9 +235,9 @@ namespace OsNet.Kernel.Execution
 
         private static void* CreateCountingStub(Entry entry)
         {
-            var counter = (int*)Memory.NativeHeap.Allocate(sizeof(int));
+            var counter = (int*)entry.Owner.AllocateNative(sizeof(int));
             *counter = CallCountThreshold;
-            byte* writable = CodeHeap.Allocate(CountingStubBytes, 16, out byte* stub);
+            byte* writable = entry.Owner.AllocateCode(CountingStubBytes, 16, out byte* stub);
             writable[0] = 0x48; writable[1] = 0xB8;                         // mov rax, imm64
             *(ulong*)(writable + 2) = (ulong)counter;
             writable[10] = 0xF0; writable[11] = 0xFF; writable[12] = 0x08;  // lock dec dword [rax]
@@ -261,12 +290,18 @@ namespace OsNet.Kernel.Execution
                         if (!s_tierUpQueue.TryDequeue(out entry))
                             break;
                     }
+                    if (entry.Owner.State != LoadContextState.Live)
+                    {
+                        lock (s_lock)
+                            SetCell(entry, entry.Code);     // a stopped app's: not worth optimizing
+                        continue;
+                    }
                     void* code;
                     try
                     {
                         code = JitHost.Compile(entry.Method);
                     }
-                    catch (JitFailure)
+                    catch (System.Exception e) when (e is JitFailure or System.InvalidOperationException)
                     {
                         lock (s_lock)
                             SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)

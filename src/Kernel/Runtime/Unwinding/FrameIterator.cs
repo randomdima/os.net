@@ -132,7 +132,8 @@ namespace OsNet.Kernel.Runtime.Unwinding
 
         /// <summary>
         /// Frames of JIT-compiled code, sorted by address; grown by <see cref="RegisterDynamic"/> and read under the
-        /// kernel lock. The descriptions themselves never move and are never freed, so a found one stays valid after it.
+        /// kernel lock. The descriptions themselves never move, and are freed only with an unloaded app's code, so a found one
+        /// stays valid after it while its code may run.
         /// </summary>
         private static FrameDescription** s_dynamic;
         private static int s_dynamicCount;
@@ -212,6 +213,44 @@ namespace OsNet.Kernel.Runtime.Unwinding
             s_dynamic[index] = stable;
             s_dynamicCount++;
             guard.Exit();
+        }
+
+        /// <summary>
+        /// Drops the frame descriptions of code in the sorted (start, end) <paramref name="ranges"/>: an unloaded app's,
+        /// which no stack holds any more.
+        /// </summary>
+        public static void UnregisterDynamic(nint* ranges, int count)
+        {
+            if (count == 0)
+                return;
+            InterruptGuard guard = InterruptGuard.Enter();
+            int kept = 0;
+            for (int i = 0; i < s_dynamicCount; i++)
+            {
+                FrameDescription* fde = s_dynamic[i];
+                if (InRanges(ranges, count, (nint)fde->PcBegin))
+                    NativeHeap.Free(fde);
+                else
+                    s_dynamic[kept++] = fde;
+            }
+            s_dynamicCount = kept;
+            guard.Exit();
+        }
+
+        private static bool InRanges(nint* ranges, int count, nint address)
+        {
+            int low = 0, high = count - 1;
+            while (low <= high)
+            {
+                int mid = (low + high) / 2;
+                if (address < ranges[2 * mid])
+                    high = mid - 1;
+                else if (address >= ranges[2 * mid + 1])
+                    low = mid + 1;
+                else
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>The FDE covering <paramref name="pc"/>, or null.</summary>
