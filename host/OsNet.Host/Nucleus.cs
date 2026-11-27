@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.InteropServices;
 
 namespace OsNet.Host
@@ -34,6 +35,17 @@ namespace OsNet.Host
 
         [DllImport("osnet", EntryPoint = "OsNetHost_TestsDone")]
         public static extern void TestsDone();
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_GcStatistics")]
+        private static extern int GcStatisticsNative(char* buffer, int capacity, int reset);
+
+        /// <summary>Collections, pauses and fragmentation since the last reset, as one line; <paramref name="reset"/> starts a new window.</summary>
+        public static string GcStatistics(bool reset)
+        {
+            char* buffer = stackalloc char[256];
+            int length = GcStatisticsNative(buffer, 256, reset ? 1 : 0);
+            return new string(buffer, 0, Math.Min(length, 256));
+        }
 
         // ---- load contexts (OS-Plan.md §3.7): one per app ----
 

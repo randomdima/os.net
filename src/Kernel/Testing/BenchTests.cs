@@ -34,8 +34,10 @@ namespace OsNet.Kernel.Testing
 
         private static void Alloc()
         {
+            Runtime.GcStatistics.Reset();
             for (int i = 0; i < Repeats; i++)
                 Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "alloc", "48" }), "schedbench alloc exit code");
+            Runtime.GcStatistics.LogReport("bench.alloc: ");
         }
 
         private static void Blocking() =>

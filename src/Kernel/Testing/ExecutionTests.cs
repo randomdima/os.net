@@ -310,7 +310,9 @@ namespace OsNet.Kernel.Testing
         /// <summary>Roslyn, on the data disk, compiles /disk/greet.cs to /disk/apps/greet.dll, which then runs (exit code: 385 % 256).</summary>
         private static void CscCompilesAndRuns()
         {
+            Runtime.GcStatistics.Reset();
             Assert.Equal(0, (ulong)SystemHostTests.RunThroughAppManager("csc /disk/greet.cs"), "csc exit code");
+            Runtime.GcStatistics.LogReport("ee.csc_compiles_and_runs: ");
             Assert.Equal(129, (ulong)SystemHostTests.RunThroughAppManager("greet"), "greet.dll exit code");
         }
 

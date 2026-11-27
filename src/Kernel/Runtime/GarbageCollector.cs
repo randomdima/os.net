@@ -58,7 +58,9 @@ namespace OsNet.Kernel.Runtime
             InterruptGuard guard = InterruptGuard.Enter();
             ulong started = Time.Tsc.NanosecondsSinceBoot;
             SpillRegistersAndCall(&CollectFromStackPointer);
-            s_pauseNanoseconds += Time.Tsc.NanosecondsSinceBoot - started;
+            ulong pause = Time.Tsc.NanosecondsSinceBoot - started;
+            s_pauseNanoseconds += pause;
+            GcStatistics.Record(pause, 2, GcHeap.UsedBytes, s_lastLiveBytes);
             guard.Exit();
             Execution.ContextCollector.Finish();
         }

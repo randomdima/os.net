@@ -100,6 +100,7 @@ namespace OsNet.Kernel.Execution
             "OsNetHost_WaitForStop" => (delegate*<int, int>)&SystemHost.WaitForStop,
             "OsNetHost_TestResult" => (delegate*<char*, int, int, void>)&SystemHost.TestResult,
             "OsNetHost_TestsDone" => (delegate*<void>)&SystemHost.TestsDone,
+            "OsNetHost_GcStatistics" => (delegate*<char*, int, int, int>)&SystemHost.GcStatistics,
             "OsNetHost_RamdiskCount" => (delegate*<int>)&SystemHost.RamdiskCount,
             "OsNetHost_RamdiskFile" => (delegate*<int, byte**, byte**, ulong*, int>)&SystemHost.RamdiskFile,
             "OsNetHost_CreateContext" => (delegate*<char*, int, int>)&LoadContextExports.Create,

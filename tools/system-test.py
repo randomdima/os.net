@@ -144,7 +144,9 @@ def web_bench(host_port, sequential=200, connections=8, seconds=10):
 
 BENCH_STEPS = [
     ("run net bench", ["net exited with 0"]),
+    ("gc reset", ["gc: "]),
     ("run web", ["web exited with 0"], PROMPT, (b"web: listening on port", web_bench)),
+    ("gc", ["gc: "]),
 ]
 
 # (command, substrings that must appear ("!text": must not) in its output[, prompt that follows[, (output marker, host action)]])
@@ -329,8 +331,8 @@ def main():
                 break
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
-            for measured in (line for line in output.splitlines() if line.startswith(("diskbench: ", "netbench: "))):
-                print(f"system-test: {measured}")
+            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: "))):
+                print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
             if missing:
                 failures.append(f"{step!r}: missing {missing}")

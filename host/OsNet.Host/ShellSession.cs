@@ -53,6 +53,7 @@ namespace OsNet.Host
                     Console.WriteLine("  cat FILE    print a text file");
                     Console.WriteLine("  time        UTC wall-clock time");
                     Console.WriteLine("  uptime      time since boot");
+                    Console.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     Console.WriteLine("  devices     PCI functions and the drivers bound to them");
                     Console.WriteLine("  net         the network's configuration");
@@ -94,6 +95,9 @@ namespace OsNet.Host
                     return true;
                 case "uptime":
                     Console.WriteLine($"  up {Environment.TickCount64 / 1000.0:F3} s");
+                    return true;
+                case "gc":
+                    Console.WriteLine("  " + Nucleus.GcStatistics(argument == "reset"));
                     return true;
                 case "config":
                     ShowConfiguration(argument);

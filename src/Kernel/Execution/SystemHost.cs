@@ -136,6 +136,15 @@ namespace OsNet.Kernel.Execution
         /// <summary>OsNetHost_ConsoleRead: the next typed character, waiting for it; -1 while another thread owns the console.</summary>
         public static int ConsoleRead() => ConsoleInput.TryRead(out char c) ? c : -1;
 
+        /// <summary>OsNetHost_GcStatistics: the collections since the last reset (<see cref="Runtime.GcStatistics"/>), as one line.</summary>
+        public static int GcStatistics(char* buffer, int capacity, int reset)
+        {
+            int length = Runtime.GcStatistics.Format(buffer, capacity);
+            if (reset != 0)
+                Runtime.GcStatistics.Reset();
+            return length;
+        }
+
         /// <summary>OsNetHost_Started: every hosted service has started.</summary>
         public static void Started() => s_started.Set();
 
