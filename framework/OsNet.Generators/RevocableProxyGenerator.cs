@@ -97,8 +97,10 @@ namespace OsNet.Generators
                 source.Append("namespace ").Append(ns).Append("\n{\n");
             source.Append($$"""
                 /// <summary>The revocable proxy of <see cref="{{contract.ToDisplayString()}}"/>: forwards to an app's object until that app stops.</summary>
-                public sealed class {{proxy}}(global::OsNet.Runtime.Revocable<{{contractName}}> target) : {{contractName}}
+                public sealed class {{proxy}}(global::OsNet.Runtime.Revocable<{{contractName}}> target) : {{contractName}}, global::OsNet.Runtime.IRevocableProxy
                 {
+                    global::OsNet.Runtime.IRevocable global::OsNet.Runtime.IRevocableProxy.Revocable => target;
+
                 {{body}}}
 
                 """);

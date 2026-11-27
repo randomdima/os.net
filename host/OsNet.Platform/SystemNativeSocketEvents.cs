@@ -38,6 +38,8 @@ namespace OsNet.Platform
             private bool _signalled;
             public readonly Dictionary<nint, Registration> Registrations = new Dictionary<nint, Registration>();
             public bool Closed;
+            /// <summary>The isolated app whose socket engine made it; 0 for the trusted universe's, which every trusted app shares.</summary>
+            public int Owner;
 
             public object Gate => _gate;
 
@@ -134,19 +136,46 @@ namespace OsNet.Platform
                 return s_ports.TryGetValue(port, out EventPort eventPort) ? eventPort : null;
         }
 
+        /// <summary>
+        /// Whether app <paramref name="id"/> runs isolated (the host's app manager answers): its universe has a socket engine
+        /// of its own, whose event port is the app's, closed when it stops.
+        /// </summary>
+        public static System.Func<int, bool> IsIsolatedApp { get; set; }
+
         [AbiExport("SystemNative_CreateSocketEventPort")]
         public static int CreateSocketEventPort(nint* port)
         {
+            int app = OsNet.Runtime.App.CurrentId;
+            var eventPort = new EventPort { Owner = app != 0 && IsIsolatedApp?.Invoke(app) == true ? app : 0 };
             lock (s_lock)
             {
                 *port = s_nextPort++;
-                s_ports.Add(*port, new EventPort());
+                s_ports.Add(*port, eventPort);
             }
             return 0;
         }
 
         [AbiExport("SystemNative_CloseSocketEventPort")]
-        public static int CloseSocketEventPort(nint port)
+        public static int CloseSocketEventPort(nint port) => Close(port);
+
+        /// <summary>Closes the event ports isolated app <paramref name="owner"/> made, waking its socket engine; how many.</summary>
+        public static int CloseOwnedBy(int owner)
+        {
+            var owned = new List<nint>();
+            lock (s_lock)
+            {
+                foreach (KeyValuePair<nint, EventPort> entry in s_ports)
+                {
+                    if (entry.Value.Owner == owner)
+                        owned.Add(entry.Key);
+                }
+            }
+            foreach (nint port in owned)
+                Close(port);
+            return owned.Count;
+        }
+
+        private static int Close(nint port)
         {
             EventPort eventPort;
             lock (s_lock)

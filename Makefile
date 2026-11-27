@@ -94,7 +94,9 @@ DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 # Two apps sharing a service by reference through a contract assembly (OS-Plan.md §3.11).
 GREETSERVER_DLL := $(BUILD)/bin/GreetServer/$(CONFIG)/net11.0/greetserver.dll
 GREETCLIENT_DLL := $(BUILD)/bin/GreetClient/$(CONFIG)/net11.0/greetclient.dll
-DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL)
+# An untrusted app that misbehaves on purpose, run isolated by the host's tests (OS-Plan.md P9).
+HOSTILE_DLL := $(BUILD)/bin/Hostile/$(CONFIG)/net11.0/hostile.dll
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
 DISK_SHARED_DLLS := $(GREETING_DLL)
@@ -275,6 +277,9 @@ $(GREETSERVER_DLL): $(wildcard apps/GreetServer/*.cs apps/GreetServer/*.csproj) 
 
 $(GREETCLIENT_DLL): $(wildcard apps/GreetClient/*.cs apps/GreetClient/*.csproj) $(GREETING_DLL)
 	dotnet build apps/GreetClient -c $(CONFIG) --nologo -v q
+
+$(HOSTILE_DLL): $(wildcard apps/Hostile/*.cs apps/Hostile/*.csproj) $(GREETING_DLL)
+	dotnet build apps/Hostile -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)

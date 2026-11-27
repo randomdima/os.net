@@ -10,9 +10,11 @@ namespace OsNet.Kernel.Execution
     /// </remarks>
     internal static unsafe class AppObjects
     {
-        public static void* NewString(string text)
+        public static void* NewString(string text) => NewString(ExecutionEngine.Context, text);
+
+        public static void* NewString(AppTypeSystemContext universe, string text)
         {
-            MethodTable* stringType = RuntimeTypes.Get(ExecutionEngine.Context.GetWellKnownType(WellKnownType.String));
+            MethodTable* stringType = RuntimeTypes.Get(universe.GetWellKnownType(WellKnownType.String));
             byte* str = (byte*)GcHeap.NewArrayUnchecked(stringType, text.Length);
             char* chars = (char*)(str + sizeof(void*) + sizeof(int));     // after the MethodTable pointer and Length
             for (int i = 0; i < text.Length; i++)
@@ -21,16 +23,16 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>A new app-world exception of CoreLib type <paramref name="typeNamespace"/>.<paramref name="typeName"/>, made with its (string message) constructor.</summary>
-        public static void* NewException(string typeNamespace, string typeName, string message)
+        public static void* NewException(AppTypeSystemContext universe, string typeNamespace, string typeName, string message)
         {
-            MetadataType type = CoreLib.Type(typeNamespace, typeName);
+            MetadataType type = universe.CoreLibType(typeNamespace, typeName);
             TypeSystemContext context = type.Context;
             var signature = new MethodSignature(MethodSignatureFlags.None, 0, context.GetWellKnownType(WellKnownType.Void),
                 [context.GetWellKnownType(WellKnownType.String)]);
             MethodDesc constructor = type.GetMethod(".ctor"u8, signature)
                 ?? throw new System.MissingMethodException(type.ToString(), ".ctor(string)");
             void* obj = GcHeap.AllocatePinned(RuntimeTypes.Get(type));
-            ((delegate*<void*, void*, void>)MethodEntryPoints.Code(constructor))(obj, NewString(message));
+            ((delegate*<void*, void*, void>)MethodEntryPoints.Code(constructor))(obj, NewString(universe, message));
             return obj;
         }
 

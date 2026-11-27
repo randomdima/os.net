@@ -6,9 +6,9 @@ using Internal.TypeSystem;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// The app domain's class-library callbacks (exception objects for hardware faults, stack-trace recording,
-    /// first-chance and unhandled notifications, fail-fast): its own CoreLib's runtime exports, used by the
-    /// kernel's runtime whenever the exception type or faulting code belongs to the app world.
+    /// The app world's class-library callbacks (exception objects for hardware faults, stack-trace recording,
+    /// first-chance and unhandled notifications, fail-fast): the runtime exports of the CoreLib of the universe the
+    /// exception type or faulting code belongs to, used by the kernel's runtime whenever that is the app world.
     /// </summary>
     /// <remarks>
     /// <para>Exception objects for runtime-detected errors come from the kernel (<see cref="CreateRuntimeException"/>):
@@ -27,9 +27,15 @@ namespace OsNet.Kernel.Execution
             ClasslibFunctions.AppDomain.ForCode = &ForCode;
             ClasslibFunctions.AppDomain.ExceptionInKernelFrame = &ReportEscape;
             ClasslibFunctions.AppDomain.UnhandledException = &AppThreads.EndOnUnhandledException;
+            Runtime.Finalization.QueueOf = &FinalizerQueueOf;
+            Runtime.Finalization.UniverseOf = &UniverseOfObject;
             Diagnostics.ThreadDump.DescribeCode = &JitFrames.Describe;
             Diagnostics.Profiler.DescribeCode = &JitFrames.Describe;
         }
+
+        private static Runtime.FinalizerQueue FinalizerQueueOf(int universe) => Universes.Find(universe)?.Finalizers;
+
+        private static int UniverseOfObject(void* obj) => Universes.OfMethodTable(*(Runtime.MethodTable**)obj)?.Id ?? 0;
 
         /// <summary>Per thread: another thread's report must not silence this one's, nor a reused address.</summary>
         [System.ThreadStatic] private static nint t_lastReported;
@@ -51,10 +57,10 @@ namespace OsNet.Kernel.Execution
             ThrowEx(exception);
         }
 
-        /// <summary>Throws a new app <c>typeNamespace.typeName</c> built with its (string message) constructor.</summary>
+        /// <summary>Throws a new <c>typeNamespace.typeName</c> of <paramref name="universe"/>, built with its (string message) constructor.</summary>
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        public static void Throw(string typeNamespace, string typeName, string message) =>
-            Throw(AppObjects.NewException(typeNamespace, typeName, message));
+        public static void Throw(AppTypeSystemContext universe, string typeNamespace, string typeName, string message) =>
+            Throw(AppObjects.NewException(universe, typeNamespace, typeName, message));
 
         /// <summary>Logs, once per exception, an app exception that app code did not handle and that is now unwinding kernel frames.</summary>
         private static void ReportEscape(void* exception)
@@ -65,7 +71,7 @@ namespace OsNet.Kernel.Execution
             TypeDesc type = RuntimeTypes.TypeOf(*(Runtime.MethodTable**)exception);
             Diagnostics.Log.Write("os.net: app exception left app code: ");
             Diagnostics.Log.Write(type.ToString());
-            FieldDesc messageField = ((MetadataType)ExecutionEngine.Context.GetWellKnownType(WellKnownType.Exception)).GetField("_message"u8);
+            FieldDesc messageField = ((MetadataType)type.Context.GetWellKnownType(WellKnownType.Exception)).GetField("_message"u8);
             void* message = messageField == null ? null : *(void**)((byte*)exception + messageField.Offset.AsInt);
             if (message != null)
             {
@@ -79,15 +85,23 @@ namespace OsNet.Kernel.Execution
         }
 
         private static void* ForType(void* type, ClassLibFunctionId id)
-            => (*(uint*)type & DynamicTypeFlag) != 0 ? Function(id) : null;
+            => (*(uint*)type & DynamicTypeFlag) != 0 ? Function(Universes.OfMethodTable((Runtime.MethodTable*)type), id) : null;
 
         private static void* ForCode(nint address, ClassLibFunctionId id)
-            => CodeHeap.Contains((void*)address) ? Function(id) : null;
+            => CodeHeap.Contains((void*)address) ? Function(Universes.OfCode((ulong)address), id) : null;
 
-        private static void* Function(ClassLibFunctionId id)
+        /// <summary>The universe whose runtime exception the dispatcher is about to ask for (<see cref="CreateRuntimeExceptionForFault"/>).</summary>
+        [System.ThreadStatic] private static AppTypeSystemContext t_faultUniverse;
+
+        private static void* Function(AppTypeSystemContext universe, ClassLibFunctionId id)
         {
+            universe ??= ExecutionEngine.Context;
             if (id == ClassLibFunctionId.GetRuntimeException)
-                return (delegate*<int, void*>)&CreateRuntimeException;
+            {
+                // The dispatcher calls it at once, on this thread.
+                t_faultUniverse = universe;
+                return (delegate*<int, void*>)&CreateRuntimeExceptionForFault;
+            }
             string name = id switch
             {
                 ClassLibFunctionId.FailFast => "RuntimeFailFast",
@@ -97,12 +111,22 @@ namespace OsNet.Kernel.Execution
                 ClassLibFunctionId.OnUnhandledException => "OnUnhandledException",
                 _ => null,
             };
-            MethodDesc method = name == null ? null : NativeBinding.FindRuntimeExport(name);
+            MethodDesc method = name == null ? null : NativeBinding.FindRuntimeExport(universe, name);
             return method == null ? null : MethodEntryPoints.EntryPoint(method);
         }
 
-        /// <summary>The exception for an ExceptionIDs value (Runtime.Base ExceptionIDs), as CoreLib's GetRuntimeException maps them.</summary>
-        public static void* CreateRuntimeException(int id)
+        private static void* CreateRuntimeExceptionForFault(int id)
+        {
+            AppTypeSystemContext universe = t_faultUniverse ?? ExecutionEngine.Context;
+            t_faultUniverse = null;
+            return CreateRuntimeException(universe, id);
+        }
+
+        /// <summary>
+        /// <paramref name="universe"/>'s exception for an ExceptionIDs value (Runtime.Base ExceptionIDs), as CoreLib's
+        /// GetRuntimeException maps them.
+        /// </summary>
+        public static void* CreateRuntimeException(AppTypeSystemContext universe, int id)
         {
             string name = id switch
             {
@@ -120,7 +144,7 @@ namespace OsNet.Kernel.Execution
             };
             if (name == null)
                 return null;
-            return AppObjects.New(CoreLib.Type("System", name));
+            return AppObjects.New(universe.CoreLibType("System", name));
         }
     }
 }

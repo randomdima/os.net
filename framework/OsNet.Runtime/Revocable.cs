@@ -10,7 +10,7 @@ namespace OsNet.Runtime
     /// app stops. The proxy is of a shared type and the importer holds only it, so the exporting app's types and code stay
     /// unreferenced from outside, and it can be unloaded.
     /// </summary>
-    public sealed class Revocable<T> where T : class
+    public sealed class Revocable<T> : IRevocable where T : class
     {
         private T _target;
         private readonly IAppEnvironment _owner;
@@ -37,6 +37,31 @@ namespace OsNet.Runtime
 
         /// <summary>For one call: the owner's scope, so what the call opens belongs to the owner.</summary>
         public App.Scope Enter() => App.Enter(_owner);
+
+        object IRevocable.Target => Target;
+    }
+
+    /// <summary>A <see cref="Revocable{T}"/> whatever its contract: what a copying call (<see cref="CrossBroker"/>) dispatches to.</summary>
+    public interface IRevocable
+    {
+        string Name { get; }
+
+        IAppEnvironment Owner { get; }
+
+        bool IsRevoked { get; }
+
+        /// <exception cref="ServiceRevokedException">The owning app has stopped.</exception>
+        object Target { get; }
+
+        App.Scope Enter();
+
+        void Revoke();
+    }
+
+    /// <summary>A revocable proxy (written by <c>OsNet.Generators</c>): what an app's <c>IServiceExports.Wrap</c> handed out.</summary>
+    public interface IRevocableProxy
+    {
+        IRevocable Revocable { get; }
     }
 
     /// <summary>

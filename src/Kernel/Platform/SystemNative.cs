@@ -21,11 +21,11 @@ namespace OsNet.Kernel.Platform
         private static ulong s_randomState;
 
         [RuntimeExport("SystemNative_Malloc")]
-        private static void* Malloc(nuint size) => NativeHeap.Allocate(size);
+        internal static void* Malloc(nuint size) => NativeHeap.Allocate(size);
 
         /// <summary>NativeMemory.AllocZeroed; null when the product overflows.</summary>
         [RuntimeExport("SystemNative_Calloc")]
-        private static void* Calloc(nuint count, nuint size)
+        internal static void* Calloc(nuint count, nuint size)
         {
             if (size != 0 && count > nuint.MaxValue / size)
                 return null;
@@ -33,17 +33,17 @@ namespace OsNet.Kernel.Platform
         }
 
         [RuntimeExport("SystemNative_Free")]
-        private static void Free(void* pointer) => NativeHeap.Free(pointer);
+        internal static void Free(void* pointer) => NativeHeap.Free(pointer);
 
         [RuntimeExport("SystemNative_AlignedAlloc")]
-        private static void* AlignedAlloc(nuint alignment, nuint size) => NativeHeap.AllocateAligned(alignment, size);
+        internal static void* AlignedAlloc(nuint alignment, nuint size) => NativeHeap.AllocateAligned(alignment, size);
 
         [RuntimeExport("SystemNative_AlignedFree")]
-        private static void AlignedFree(void* pointer) => NativeHeap.FreeAligned(pointer);
+        internal static void AlignedFree(void* pointer) => NativeHeap.FreeAligned(pointer);
 
         /// <summary>Anonymous mappings only: mapping files is not supported (ENOTSUP).</summary>
         [RuntimeExport("SystemNative_MMap")]
-        private static void* MMap(void* address, ulong length, int protection, int flags, nint fd, long offset)
+        internal static void* MMap(void* address, ulong length, int protection, int flags, nint fd, long offset)
         {
             if (fd != -1)
             {
@@ -54,7 +54,7 @@ namespace OsNet.Kernel.Platform
         }
 
         [RuntimeExport("SystemNative_MUnmap")]
-        private static int MUnmap(void* address, ulong length)
+        internal static int MUnmap(void* address, ulong length)
         {
             KernelAddressSpace.FreeZeroed((ulong)address, length);
             return 0;

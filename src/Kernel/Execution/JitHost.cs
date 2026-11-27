@@ -79,6 +79,9 @@ namespace OsNet.Kernel.Execution
         /// <summary>The method the JIT is compiling on this thread, or null.</summary>
         public static MethodDesc MethodBeingCompiled => s_methodBeingCompiled;
 
+        /// <summary>The type universe of the method being compiled: every callback answers in it.</summary>
+        private static AppTypeSystemContext Compiling => (AppTypeSystemContext)s_methodBeingCompiled.Context;
+
         // What the JIT reports about the method being compiled, registered with the frame iterator afterwards.
         [ThreadStatic] private static List<JitFrames.Region> t_unwindRegions;
         [ThreadStatic] private static CORINFO_EH_CLAUSE[] s_ehClauses;
@@ -205,6 +208,7 @@ namespace OsNet.Kernel.Execution
                 t_recording = false;
                 FreePinned();
                 DiscardFailedCompilation();
+                Recorder.Reset();
                 error = e;
                 return false;
             }
@@ -214,6 +218,7 @@ namespace OsNet.Kernel.Execution
             if (result != CorJitResult.CORJIT_OK || exception != IntPtr.Zero)
             {
                 DiscardFailedCompilation();
+                Recorder.Reset();
                 return false;
             }
             JitFrames.Region[] regions = s_unwindRegions.ToArray();
@@ -222,6 +227,9 @@ namespace OsNet.Kernel.Execution
             t_record = Record(method, regions, caught);
             t_record.FrameMethod = frameMethod;
             t_record.Lsdas = lsdas;
+            // What the thread keeps between compilations must not keep an unloaded universe's entities.
+            Recorder.Reset();
+            s_ehClauses = null;
             entry = code;
             System.Threading.Interlocked.Increment(ref s_compiledMethods);
             System.Threading.Interlocked.Add(ref s_compiledBytes, size);
@@ -413,6 +421,7 @@ namespace OsNet.Kernel.Execution
                 MethodIL il => LoadContext.Of(il.OwningMethod),
                 MethodSignature signature => LoadContext.Of(signature),
                 LocalVariableDefinition[] locals => LoadContext.Of(locals),
+                ModuleDesc module => LoadContext.OfModule(module),
                 _ => null,
             };
             if (owner != null && owner.IsCollectible)
@@ -458,6 +467,48 @@ namespace OsNet.Kernel.Execution
                     s_dispatchTargets.Remove(key);
             }
         }
+
+        /// <summary>
+        /// Forgets whatever is left of an unloaded isolated universe: the JIT-EE handles of its entities and the IL of its
+        /// methods, compiled or only read (inlinees), whichever context recorded them.
+        /// </summary>
+        public static void ForgetUniverse(AppTypeSystemContext universe)
+        {
+            lock (s_handleLock)
+            {
+                object[][] chunks = s_handleChunks;
+                for (int index = 0; index < s_handleCount; index++)
+                {
+                    ref object slot = ref chunks[index >> HandleChunkShift][index & (HandleChunkSize - 1)];
+                    if (slot != null && ContextOf(slot) == universe)
+                    {
+                        s_objectToHandle.Remove(slot);
+                        slot = null;
+                        s_freeHandles.Push(index);
+                    }
+                }
+            }
+            lock (s_methodILLock)
+            {
+                var stale = new List<MethodDesc>();
+                foreach (MethodDesc method in s_methodIL.Keys)
+                {
+                    if (method.Context == universe)
+                        stale.Add(method);
+                }
+                foreach (MethodDesc method in stale)
+                    s_methodIL.Remove(method);
+            }
+        }
+
+        /// <summary>The type universe a JIT-EE handle's object belongs to; null if it has none.</summary>
+        private static TypeSystemContext ContextOf(object obj) => obj switch
+        {
+            TypeSystemEntity entity => entity.Context,
+            MethodIL il => il.OwningMethod.Context,
+            LocalVariableDefinition[] { Length: > 0 } locals => locals[0].Type.Context,
+            _ => null,
+        };
 
         private static object HandleToObject(void* handle)
         {

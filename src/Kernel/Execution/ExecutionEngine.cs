@@ -6,8 +6,9 @@ using Internal.TypeSystem.Ecma;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// Runs IL apps (OS-Plan.md M4): one type universe, created on first use, shared by the host and every app; each app's
-    /// own assemblies in a load context of its own (<see cref="LoadContext"/>).
+    /// Runs IL apps (OS-Plan.md M4): the trusted type universe, created on first use, shared by the host and every trusted
+    /// app, each app's own assemblies in a load context of its own (<see cref="LoadContext"/>); and an isolated universe per
+    /// untrusted app (<see cref="Isolation"/>).
     /// </summary>
     internal static unsafe class ExecutionEngine
     {
@@ -33,8 +34,7 @@ namespace OsNet.Kernel.Execution
                         s_context = new AppTypeSystemContext();
                         Caching.CodeCache.AttachBootImage(s_context.Shared);
                         AppClassLibrary.Install();
-                        ConfigureAppContext();
-                        InitializeLibraries();
+                        InitializeUniverse(s_context);
                         s_initialized = true;
                     }
                     return s_context;
@@ -63,25 +63,42 @@ namespace OsNet.Kernel.Execution
             ("System.Threading.ThreadPool.Blocking.ThreadsToAddWithoutDelay_ProcCountFactor", "8"),
         };
 
+        /// <summary>
+        /// Sets up <paramref name="universe"/>'s framework, as NativeAOT's startup does for a process: its AppContext, then
+        /// its libraries' initializers, its finalizer thread and its unhandled-exception handler. An isolated universe is set
+        /// up on a thread of its own, which its teardown may end.
+        /// </summary>
+        public static void InitializeUniverse(AppTypeSystemContext universe)
+        {
+            ConfigureAppContext(universe);
+            InitializeLibraries(universe);
+            universe.Initialized = true;
+        }
+
         /// <remarks>
         /// Then every <c>app.name=value</c> kernel command-line option becomes <c>AppContext.SetData(name, value)</c>, as a
         /// runtimeconfig.json property: e.g. <c>app.System.Threading.ThreadPool.MinThreads=8</c>.
         /// </remarks>
-        private static void ConfigureAppContext()
+        private static void ConfigureAppContext(AppTypeSystemContext universe)
         {
-            var setSwitch = (delegate*<void*, bool, void>)MethodEntryPoints.Code(CoreLib.Method("System", "AppContext", "SetSwitch"));
+            var setSwitch = (delegate*<void*, bool, void>)MethodEntryPoints.Code(universe.CoreLibMethod("System", "AppContext", "SetSwitch"));
             foreach ((string name, bool value) in s_switches)
-                setSwitch(AppObjects.NewString(name), value);
+                setSwitch(AppObjects.NewString(universe, name), value);
 
-            s_setData = (delegate*<void*, void*, void>)MethodEntryPoints.Code(CoreLib.Method("System", "AppContext", "SetData"));
+            t_setDataUniverse = universe;
+            t_setData = (delegate*<void*, void*, void>)MethodEntryPoints.Code(universe.CoreLibMethod("System", "AppContext", "SetData"));
             foreach ((string name, string value) in s_data)
                 SetData(name, value);
             Boot.CommandLine.ForEachOption("app", &SetData);
+            t_setData = null;
+            t_setDataUniverse = null;
         }
 
-        private static delegate*<void*, void*, void> s_setData;
+        [ThreadStatic] private static delegate*<void*, void*, void> t_setData;
+        [ThreadStatic] private static AppTypeSystemContext t_setDataUniverse;
 
-        private static void SetData(string name, string value) => s_setData(AppObjects.NewString(name), AppObjects.NewString(value));
+        private static void SetData(string name, string value)
+            => t_setData(AppObjects.NewString(t_setDataUniverse, name), AppObjects.NewString(t_setDataUniverse, value));
 
         /// <summary>
         /// Framework libraries whose initializers ILC's startup code runs, in this order. CoreLib's sets up its
@@ -96,10 +113,10 @@ namespace OsNet.Kernel.Execution
         /// framework libraries' initializers run, and the finalizer thread starts. Reflection data is produced only
         /// when first read.
         /// </summary>
-        private static void InitializeLibraries()
+        private static void InitializeLibraries(AppTypeSystemContext universe)
         {
-            MetadataType startup = CoreLib.Type("Internal.Runtime.CompilerHelpers", "StartupCodeHelpers");
-            TypeDesc handleArray = CoreLib.Type("Internal.Runtime", "TypeManagerHandle").MakeArrayType();
+            MetadataType startup = universe.CoreLibType("Internal.Runtime.CompilerHelpers", "StartupCodeHelpers");
+            TypeDesc handleArray = universe.CoreLibType("Internal.Runtime", "TypeManagerHandle").MakeArrayType();
             void* modules = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(handleArray), 1);
             *(void**)((byte*)modules + 2 * sizeof(void*)) = AppReflection.TypeManager;      // element 0, after MethodTable and length
             *(void**)Statics.FieldAddress(startup.GetField("s_modules"u8)) = modules;
@@ -107,22 +124,21 @@ namespace OsNet.Kernel.Execution
 
             foreach (string library in s_initializedLibraries)
             {
-                MethodDesc initializer = Context.LoadModule(library, throwIfNotFound: true)
+                MethodDesc initializer = universe.LoadModule(library, throwIfNotFound: true)
                     .GetType("Internal.Runtime.CompilerHelpers"u8, "LibraryInitializer"u8)
                     .GetMethod("InitializeLibrary"u8, null);
                 ((delegate*<void>)MethodEntryPoints.Code(initializer))();
                 if (library == "System.Private.CoreLib")
-                    Statics.UseClassConstructorRunner();
+                    Statics.UseClassConstructorRunner(universe);
             }
 
             // NativeAOT's runtime starts the finalizer thread at startup; it runs CoreLib's finalizer loop.
-            Runtime.Finalization.EnableRequests();
-            void* finalizerLoop = MethodEntryPoints.Code(CoreLib.Method("System.Runtime", "__Finalizer", "ProcessFinalizers"));
-            Threading.Scheduler.Create(&RunFinalizerLoop, finalizerLoop, joinable: false);
+            Runtime.Finalization.EnableRequests(universe.Finalizers, trusted: !universe.IsIsolated);
+            void* finalizerLoop = MethodEntryPoints.Code(universe.CoreLibMethod("System.Runtime", "__Finalizer", "ProcessFinalizers"));
+            Threading.Scheduler.Create(&RunFinalizerLoop, finalizerLoop, joinable: false, universe: universe.Id, pool: universe.Pool);
 
             // Contains an exception nothing handles on any app thread to its app (Tech-Debt C28).
-            MethodDesc install = (Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
-                ?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType)?.GetMethod("InstallUnhandledExceptionHandler"u8, null);
+            MethodDesc install = universe.OsNetRuntimeType("AppHost")?.GetMethod("InstallUnhandledExceptionHandler"u8, null);
             if (install != null)
                 ((delegate*<void>)MethodEntryPoints.Code(install))();
         }
@@ -241,6 +257,7 @@ namespace OsNet.Kernel.Execution
         private static int RunEntryPoint(EcmaModule module, string appName, string[] arguments)
         {
             MethodDesc main = module.EntryPoint ?? throw new BadImageFormatException(appName + " has no entry point");
+            var universe = (AppTypeSystemContext)module.Context;
             MethodSignature signature = main.Signature;
             if (signature.Length > 1)
                 throw new BadImageFormatException(appName + ": unsupported entry point signature");
@@ -256,11 +273,13 @@ namespace OsNet.Kernel.Execution
             }
             bool returnsInt = !signature.ReturnType.IsVoid;
             bool takesArguments = signature.Length == 1;
-            void** argumentHandle = takesArguments ? NewStringArray(arguments) : null;
+            void** argumentHandle = takesArguments ? NewStringArray(universe, arguments) : null;
+            if (argumentHandle != null && universe.IsIsolated)
+                Isolation.Track(argumentHandle, universe.Id);         // its teardown may end the thread before the finally
             void* argumentArray = argumentHandle == null ? null : *argumentHandle;
             try
             {
-                MetadataType host = Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?.GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
+                MetadataType host = universe.OsNetRuntimeType("AppHost");
                 if (host != null)
                 {
                     string hostMethod = (returnsInt ? "Run" : "RunVoid") + (takesArguments ? "WithArguments" : "");
@@ -277,7 +296,7 @@ namespace OsNet.Kernel.Execution
             finally
             {
                 if (argumentHandle != null)
-                    Runtime.RuntimeServices.FreeHandle(argumentHandle);
+                    Isolation.FreeHandle(argumentHandle);
             }
         }
 
@@ -326,15 +345,15 @@ namespace OsNet.Kernel.Execution
             return text.Length;
         }
 
-        /// <summary>An app-world copy of <paramref name="items"/>, held by the returned handle while the entry point runs.</summary>
-        private static void** NewStringArray(string[] items)
+        /// <summary>A copy of <paramref name="items"/> in <paramref name="universe"/>, held by the returned handle while the entry point runs.</summary>
+        private static void** NewStringArray(AppTypeSystemContext universe, string[] items)
         {
-            TypeDesc arrayType = Context.GetWellKnownType(WellKnownType.String).MakeArrayType();
+            TypeDesc arrayType = universe.GetWellKnownType(WellKnownType.String).MakeArrayType();
             void* array = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(arrayType), items.Length);
             void** handle = Runtime.RuntimeServices.AllocateHandle(array);
             var elements = (void**)((byte*)array + 2 * sizeof(void*));         // after the MethodTable pointer and length
             for (int i = 0; i < items.Length; i++)
-                elements[i] = AppObjects.NewString(items[i]);              // the array is reachable: its elements are too
+                elements[i] = AppObjects.NewString(universe, items[i]);    // the array is reachable: its elements are too
             return handle;
         }
 

@@ -86,6 +86,44 @@ namespace OsNet.Kernel.Execution
         public static TypeDesc TypeOf(MethodTable* methodTable)
             => s_types.Get((nint)methodTable) ?? throw new InvalidOperationException("not an app MethodTable");
 
+        /// <summary>The type a MethodTable built here describes; null for another (the kernel image's).</summary>
+        public static TypeDesc TryTypeOf(MethodTable* methodTable) => s_types.Get((nint)methodTable);
+
+        /// <summary>
+        /// Forgets what is left of an unloaded isolated universe: vtable layouts computed for its types that never got a
+        /// MethodTable. Its MethodTables went with its context (<see cref="Forget"/>).
+        /// </summary>
+        public static void ForgetUniverse(AppTypeSystemContext universe)
+        {
+            var methodTables = new HashSet<nint>();
+            lock (s_lock)
+            {
+                var stale = new List<TypeDesc>();
+                foreach (TypeDesc type in s_vtableSlots.Keys)
+                {
+                    if (type.Context == universe)
+                        stale.Add(type);
+                }
+                foreach (TypeDesc type in stale)
+                    s_vtableSlots.Remove(type);
+                stale.Clear();
+                foreach (KeyValuePair<TypeDesc, nint> entry in s_methodTables)
+                {
+                    if (entry.Key.Context == universe)
+                    {
+                        stale.Add(entry.Key);
+                        methodTables.Add(entry.Value);
+                    }
+                }
+                foreach (TypeDesc type in stale)
+                {
+                    s_methodTables.Remove(type);
+                    s_typeCount--;
+                }
+            }
+            s_types.Remove(methodTables);
+        }
+
         /// <summary>
         /// MethodTable of the object holding <paramref name="type"/>'s GC statics (or one thread's GC thread statics):
         /// no slots, a GCDesc over the static reference fields (ILC's GC static EEType). Field offsets already count

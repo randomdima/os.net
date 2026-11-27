@@ -50,8 +50,9 @@ namespace OsNet.Host
             builder.Services.AddHostedService<CodeCacheService>();
             builder.Services.AddHostedService<NetworkService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<AppManager>());
+            builder.Services.AddHostedService<IsolationBroker>();
             builder.Services.AddHostedService<AssemblyResolverService>();
-            if (builder.Configuration.GetValue<bool>("test"))
+            if (builder.Configuration.GetValue<bool>("test") && builder.Configuration.GetValue("SelfTests", true))
                 builder.Services.AddHostedService<SelfTestService>();
             builder.Services.AddHostedService<ShellService>();
 

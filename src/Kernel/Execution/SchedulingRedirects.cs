@@ -28,7 +28,7 @@ namespace OsNet.Kernel.Execution
         {
             if (il == null || method.HasInstantiation || method.OwningType is not MetadataType owner || owner.HasInstantiation)
                 return null;
-            if (owner.Module == ExecutionEngine.Context.SystemModule)
+            if (owner.Module == owner.Context.SystemModule)
                 return AppRedirect(method, owner) ?? CoreLibRedirect(method, owner, il);
             if (Is(owner, "System.Net.Sockets", "SocketAsyncEngine") && Named(method, "EventLoop", 0)
                 && owner.Module.Assembly.GetName().Name == "System.Net.Sockets")
@@ -86,17 +86,15 @@ namespace OsNet.Kernel.Execution
             if (owner.ContainingType != null || !owner.Namespace.StringEquals("System") || !method.Signature.IsStatic)
                 return null;
             if (owner.Name.StringEquals("AppContext") && Named(method, "get_BaseDirectory", 0))
-                return ForwardStatic(method, AppType(), "GetBaseDirectory");
+                return ForwardStatic(method, AppType(Universes.Of(method)), "GetBaseDirectory");
             if (owner.Name.StringEquals("Environment") && method.Name.StringEquals("FailFast") && method.Signature.Length is 1 or 2
                 && method.Signature[0].IsString)
-                return ForwardStatic(method, AppType(), method.Signature.Length == 1 ? "FailFast" : "FailFastWithException");
+                return ForwardStatic(method, AppType(Universes.Of(method)), method.Signature.Length == 1 ? "FailFast" : "FailFastWithException");
             return null;
         }
 
-        private static MetadataType AppType()
-            => ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
-                ?.GetType("OsNet.Runtime"u8, "App"u8, throwIfNotFound: false) as MetadataType
-               ?? throw Missing("OsNet.Runtime.App");
+        private static MetadataType AppType(AppTypeSystemContext universe)
+            => universe.OsNetRuntimeType("App") ?? throw Missing("OsNet.Runtime.App");
 
         /// <summary>A static method's body as a call of <paramref name="type"/>.<paramref name="target"/> with its arguments.</summary>
         private static MethodIL ForwardStatic(MethodDesc method, MetadataType type, string target)
@@ -117,7 +115,7 @@ namespace OsNet.Kernel.Execution
             bool blocked = Named(method, "NotifyBlocked", 0);
             if (blocked || Named(method, "NotifyUnblocked", 0))
             {
-                MetadataType pool = CoreLib.Type("System.Threading", "PortableThreadPool");
+                MetadataType pool = Universes.Of(method).CoreLibType("System.Threading", "PortableThreadPool");
                 FieldDesc instance = pool.GetField("ThreadPoolInstance"u8) ?? throw Missing("PortableThreadPool.ThreadPoolInstance");
                 MethodDesc notify = Required(pool, blocked ? "NotifyThreadBlocked" : "NotifyThreadUnblocked", 0);
                 var emitter = new ILEmitter();
@@ -129,7 +127,7 @@ namespace OsNet.Kernel.Execution
             }
             if (Named(method, "MarkPoolThread", 1))
             {
-                MethodDesc setter = Required(CoreLib.Type("System.Threading", "Thread"), "set_IsThreadPoolThread", 1);
+                MethodDesc setter = Required(Universes.Of(method).CoreLibType("System.Threading", "Thread"), "set_IsThreadPoolThread", 1);
                 var emitter = new ILEmitter();
                 ILCodeStream code = emitter.NewCodeStream();
                 code.EmitLdArg(0);
@@ -144,7 +142,7 @@ namespace OsNet.Kernel.Execution
         /// <summary>An instance method's body as a call of <c>ThreadRoles.<paramref name="target"/></c> with its arguments (not <c>this</c>).</summary>
         private static MethodIL Forward(MethodDesc method, string target)
         {
-            MethodDesc callee = Required(ThreadRoles(), target, method.Signature.Length);
+            MethodDesc callee = Required(ThreadRoles(Universes.Of(method)), target, method.Signature.Length);
             var emitter = new ILEmitter();
             ILCodeStream code = emitter.NewCodeStream();
             for (int i = 1; i <= method.Signature.Length; i++)
@@ -155,12 +153,10 @@ namespace OsNet.Kernel.Execution
         }
 
         private static MethodIL Prologue(MethodDesc method, MethodIL il, string hook)
-            => new PrologueMethodIL(il, Required(ThreadRoles(), hook, 0));
+            => new PrologueMethodIL(il, Required(ThreadRoles(Universes.Of(method)), hook, 0));
 
-        private static MetadataType ThreadRoles()
-            => ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
-                ?.GetType("OsNet.Runtime"u8, "ThreadRoles"u8, throwIfNotFound: false) as MetadataType
-               ?? throw Missing("OsNet.Runtime.ThreadRoles");
+        private static MetadataType ThreadRoles(AppTypeSystemContext universe)
+            => universe.OsNetRuntimeType("ThreadRoles") ?? throw Missing("OsNet.Runtime.ThreadRoles");
 
         private static MethodDesc Required(MetadataType type, string name, int parameters)
         {

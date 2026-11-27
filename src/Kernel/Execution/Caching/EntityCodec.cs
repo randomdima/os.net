@@ -17,6 +17,9 @@ namespace OsNet.Kernel.Execution.Caching
 
         /// <exception cref="CacheFormatException">No such module, or it is not the one the unit was made with.</exception>
         EcmaModule ModuleAt(int index);
+
+        /// <summary>The type universe the unit's entities are named in (OS-Plan.md D43): every module here is of it.</summary>
+        AppTypeSystemContext Universe { get; }
     }
 
     /// <summary>
@@ -33,8 +36,6 @@ namespace OsNet.Kernel.Execution.Caching
             MethodAsyncVariant = 5, MethodReturnDropping = 6, MethodResumptionStub = 7, MethodSynthetic = 8;
 
         private const byte FieldDefinition = 1, FieldOnInstantiatedType = 2;
-
-        private static AppTypeSystemContext Context => ExecutionEngine.Context;
 
         // ---- writing ----
 
@@ -114,13 +115,13 @@ namespace OsNet.Kernel.Execution.Caching
                     return;
                 case AsyncMethodVariant:
                     output.Byte(MethodAsyncVariant);
-                    WriteMethod(output, modules, Context.GetTargetOfAsyncVariantMethod(method));
+                    WriteMethod(output, modules, modules.Universe.GetTargetOfAsyncVariantMethod(method));
                     return;
                 case ReturnDroppingAsyncThunk:
                     output.Byte(MethodReturnDropping);
-                    WriteMethod(output, modules, Context.GetTargetOfReturnDroppingThunk(method));
+                    WriteMethod(output, modules, modules.Universe.GetTargetOfReturnDroppingThunk(method));
                     return;
-                case AsyncResumptionStub stub when stub.OwningType == Context.GeneratedAssembly.GetGlobalModuleType():
+                case AsyncResumptionStub stub when stub.OwningType == modules.Universe.GeneratedAssembly.GetGlobalModuleType():
                     output.Byte(MethodResumptionStub);
                     WriteMethod(output, modules, stub.TargetMethod);
                     return;
@@ -195,27 +196,27 @@ namespace OsNet.Kernel.Execution.Caching
                 case TypeDefinition:
                     return Definition<TypeDesc>(ref input, modules);
                 case TypeInstantiated:
-                    return Context.GetInstantiatedType((MetadataType)ReadType(ref input, modules), ReadInstantiation(ref input, modules));
+                    return modules.Universe.GetInstantiatedType((MetadataType)ReadType(ref input, modules), ReadInstantiation(ref input, modules));
                 case TypeSzArray:
-                    return Context.GetArrayType(ReadType(ref input, modules));
+                    return modules.Universe.GetArrayType(ReadType(ref input, modules));
                 case TypeMdArray:
                 {
                     TypeDesc element = ReadType(ref input, modules);
-                    return Context.GetArrayType(element, input.Count(32));
+                    return modules.Universe.GetArrayType(element, input.Count(32));
                 }
                 case TypeByRef:
-                    return Context.GetByRefType(ReadType(ref input, modules));
+                    return modules.Universe.GetByRefType(ReadType(ref input, modules));
                 case TypePointer:
-                    return Context.GetPointerType(ReadType(ref input, modules));
+                    return modules.Universe.GetPointerType(ReadType(ref input, modules));
                 case TypeFunctionPointer:
-                    return Context.GetFunctionPointerType(ReadSignature(ref input, modules));
+                    return modules.Universe.GetFunctionPointerType(ReadSignature(ref input, modules));
                 case TypeContinuation:
                 {
                     int cells = input.Count(1 << 20);
                     var builder = new GCPointerMapBuilder(cells * sizeof(long), sizeof(long));
                     for (int cell = input.Count(cells); cell != 0; cell = input.Count(cells))
                         builder.MarkGCPointer((cell - 1) * sizeof(long));
-                    return Context.GetContinuationType(builder.ToGCMap());
+                    return modules.Universe.GetContinuationType(builder.ToGCMap());
                 }
                 default:
                     throw new CacheFormatException("bad type tag " + tag.ToString());
@@ -232,12 +233,12 @@ namespace OsNet.Kernel.Execution.Caching
                 case MethodOnInstantiatedType:
                 {
                     var owner = (InstantiatedType)ReadType(ref input, modules);
-                    return Context.GetMethodForInstantiatedType(ReadMethod(ref input, modules), owner);
+                    return modules.Universe.GetMethodForInstantiatedType(ReadMethod(ref input, modules), owner);
                 }
                 case MethodInstantiated:
                 {
                     MethodDesc definition = ReadMethod(ref input, modules);
-                    return Context.GetInstantiatedMethod(definition, ReadInstantiation(ref input, modules));
+                    return modules.Universe.GetInstantiatedMethod(definition, ReadInstantiation(ref input, modules));
                 }
                 case MethodArray:
                 {
@@ -245,11 +246,11 @@ namespace OsNet.Kernel.Execution.Caching
                     return array.GetArrayMethod((ArrayMethodKind)input.Count(64));
                 }
                 case MethodAsyncVariant:
-                    return Context.GetAsyncVariantMethod(ReadMethod(ref input, modules));
+                    return modules.Universe.GetAsyncVariantMethod(ReadMethod(ref input, modules));
                 case MethodReturnDropping:
-                    return Context.GetReturnDroppingAsyncVariantMethod(ReadMethod(ref input, modules));
+                    return modules.Universe.GetReturnDroppingAsyncVariantMethod(ReadMethod(ref input, modules));
                 case MethodResumptionStub:
-                    return Context.GetAsyncResumptionStub(ReadMethod(ref input, modules), Context.GeneratedAssembly.GetGlobalModuleType());
+                    return modules.Universe.GetAsyncResumptionStub(ReadMethod(ref input, modules), modules.Universe.GeneratedAssembly.GetGlobalModuleType());
                 case MethodSynthetic:
                 {
                     var owner = (EcmaType)ReadType(ref input, modules);
@@ -271,7 +272,7 @@ namespace OsNet.Kernel.Execution.Caching
                 case FieldOnInstantiatedType:
                 {
                     var owner = (InstantiatedType)ReadType(ref input, modules);
-                    return Context.GetFieldForInstantiatedType(ReadField(ref input, modules), owner);
+                    return modules.Universe.GetFieldForInstantiatedType(ReadField(ref input, modules), owner);
                 }
                 default:
                     throw new CacheFormatException("bad field tag " + tag.ToString());

@@ -76,7 +76,7 @@ namespace OsNet.Kernel.Execution
         private static CORINFO_CLASS_STRUCT_* GetBuiltinClass(IntPtr self, IntPtr* exception, CorInfoClassId id)
         {
             if (id == CorInfoClassId.CLASSID_RUNTIME_TYPE)
-                return ObjectToHandle(CoreLib.Type("System", "RuntimeType"));
+                return ObjectToHandle(Compiling.CoreLibType("System", "RuntimeType"));
             WellKnownType type = id switch
             {
                 CorInfoClassId.CLASSID_SYSTEM_OBJECT => WellKnownType.Object,
@@ -87,7 +87,7 @@ namespace OsNet.Kernel.Execution
                 CorInfoClassId.CLASSID_STRING => WellKnownType.String,
                 _ => throw new NotSupportedException("builtin class not supported: " + id.ToString()),
             };
-            return ObjectToHandle(ExecutionEngine.Context.GetWellKnownType(type));
+            return ObjectToHandle(Compiling.GetWellKnownType(type));
         }
 
         private static byte IsIntrinsicType(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)

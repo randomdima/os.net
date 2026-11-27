@@ -118,7 +118,7 @@ namespace OsNet.Kernel.Execution.Caching
             CacheUnit unit;
             try
             {
-                byte* payload = CacheImage.Open(image, length, out int payloadLength);
+                byte* payload = CacheImage.Open(image, length, context.Universe.CacheKey, out int payloadLength);
                 unit = new CacheUnit(name, context, payload, payloadLength);
             }
             catch (CacheFormatException e)
@@ -339,9 +339,9 @@ namespace OsNet.Kernel.Execution.Caching
                 case SymbolKind.GenericVirtualCell:
                     return (nint)JitHost.NewGenericVirtualCell((MethodDesc)symbol.Payload, owner);
                 case SymbolKind.Helper:
-                    return (nint)JitHost.HelperAddress((CorInfoHelpFunc)symbol.Number);
+                    return (nint)JitHost.HelperAddress(owner.Universe, (CorInfoHelpFunc)symbol.Number);
                 case SymbolKind.StringLiteral:
-                    return JitHost.StringLiteralHandle((string)symbol.Payload);
+                    return JitHost.StringLiteralHandle(owner.Universe, (string)symbol.Payload);
                 case SymbolKind.StaticField:
                     return (nint)Statics.FieldAddress((FieldDesc)symbol.Payload);
                 case SymbolKind.StaticBase:

@@ -29,14 +29,19 @@ namespace OsNet.Kernel.Diagnostics
 
         private static Snapshot* s_snapshots;
         private static int s_count;
+        private static int s_universe = -1;
 
         /// <remarks>
         /// Stacks are walked under the thread list's spinlock and named after it: naming a JIT-compiled frame takes the
         /// kernel lock, which is never taken under a spinlock.
         /// </remarks>
-        public static void All()
+        public static void All() => Universe(-1);
+
+        /// <summary>The threads of type universe <paramref name="universe"/> (-1: every thread).</summary>
+        public static void Universe(int universe)
         {
             Log.WriteLine("os.net: thread dump");
+            s_universe = universe;
             if (s_snapshots == null)
                 s_snapshots = (Snapshot*)Memory.NativeHeap.Allocate((ulong)(MaxThreads * sizeof(Snapshot)));
             s_count = 0;
@@ -51,7 +56,7 @@ namespace OsNet.Kernel.Diagnostics
         /// </remarks>
         private static void Take(ThreadControlBlock* thread)
         {
-            if (s_count == MaxThreads)
+            if (s_count == MaxThreads || s_universe >= 0 && thread->UniverseId != s_universe)
                 return;
             Snapshot* snapshot = &s_snapshots[s_count++];
             snapshot->Id = thread->Id;

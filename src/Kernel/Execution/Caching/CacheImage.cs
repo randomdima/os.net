@@ -12,14 +12,14 @@ namespace OsNet.Kernel.Execution.Caching
     /// </summary>
     /// <remarks>
     /// Header, little-endian: magic, format version, header size, the kernel's build id (20 bytes), the JIT's instruction-set
-    /// fingerprint, the GC configuration, payload length and FNV-1a checksum. Any difference means the code may not run
-    /// here: the image is refused whole. Code bytes are stored with every relocation site zeroed: no address of this boot
+    /// fingerprint, the GC configuration, the universe key's FNV-1a hash (OS-Plan.md D43), payload length and FNV-1a
+    /// checksum. Any difference means the code may not run here: the image is refused whole. Code bytes are stored with every relocation site zeroed: no address of this boot
     /// (a MethodTable, a static holder, a string handle) is written out.
     /// </remarks>
     internal static unsafe class CacheImage
     {
         private const ulong Magic = 0x3130_5449_4A4E_534F;      // "OSNJIT01"
-        private const uint FormatVersion = 2;
+        private const uint FormatVersion = 3;
         public const int HeaderBytes = 64;
 
         private struct Header
@@ -30,14 +30,14 @@ namespace OsNet.Kernel.Execution.Caching
             public fixed byte Engine[20];
             public uint Isa;
             public uint Gc;
-            public uint Reserved;
+            public uint Universe;
             public ulong PayloadLength;
             public ulong Checksum;
         }
 
-        /// <summary>The payload of a valid image for this engine.</summary>
+        /// <summary>The payload of a valid image for this engine and the universe keyed <paramref name="universeKey"/>.</summary>
         /// <exception cref="CacheFormatException">It is not one.</exception>
-        public static byte* Open(byte* image, long length, out int payloadLength)
+        public static byte* Open(byte* image, long length, string universeKey, out int payloadLength)
         {
             if (length < HeaderBytes)
                 throw new CacheFormatException("too short");
@@ -49,6 +49,8 @@ namespace OsNet.Kernel.Execution.Caching
                 throw new CacheFormatException("made by another engine");
             if (header->Isa != CodeCache.IsaFingerprint || header->Gc != CodeCache.GcConfiguration)
                 throw new CacheFormatException("made for another instruction set or GC configuration");
+            if (header->Universe != KeyHash(universeKey))
+                throw new CacheFormatException("made in another universe");
             if (header->PayloadLength != (ulong)(length - HeaderBytes) || header->PayloadLength > int.MaxValue)
                 throw new CacheFormatException("length mismatch");
             payloadLength = (int)header->PayloadLength;
@@ -59,14 +61,22 @@ namespace OsNet.Kernel.Execution.Caching
 
         public static string NameOf(EcmaModule module) => module.Assembly.GetName().Name;
 
+        private static uint KeyHash(string key)
+        {
+            fixed (char* chars = key)
+                return (uint)Fnv.Hash((byte*)chars, key.Length * sizeof(char));
+        }
+
         public static Guid MvidOf(EcmaModule module)
             => module.MetadataReader.GetGuid(module.MetadataReader.GetModuleDefinition().Mvid);
 
         // ---- writing ----
 
         /// <summary>The modules an image being written names, in order of first use.</summary>
-        private sealed class WriterModules : IModuleTable
+        private sealed class WriterModules(AppTypeSystemContext universe) : IModuleTable
         {
+            public AppTypeSystemContext Universe => universe;
+
             public readonly List<EcmaModule> Modules = new List<EcmaModule>();
             private readonly Dictionary<EcmaModule, int> _indexes = new Dictionary<EcmaModule, int>();
 
@@ -94,7 +104,7 @@ namespace OsNet.Kernel.Execution.Caching
         /// </remarks>
         public static byte* Write(List<MethodRecord> records, out int length, out int written, out int skipped)
         {
-            var modules = new WriterModules();
+            var modules = new WriterModules(records.Count == 0 ? ExecutionEngine.Context : Universes.Of(records[0].Method));
             using var symbols = new ByteWriter();
             int symbolCount = 0;
             var symbolIndexes = new Dictionary<CacheSymbol, int>();
@@ -155,7 +165,7 @@ namespace OsNet.Kernel.Execution.Caching
             CodeCache.EngineId.CopyTo(new Span<byte>(header->Engine, 20));
             header->Isa = CodeCache.IsaFingerprint;
             header->Gc = CodeCache.GcConfiguration;
-            header->Reserved = 0;
+            header->Universe = KeyHash(modules.Universe.CacheKey);
             header->PayloadLength = (ulong)payloadLength;
             header->Checksum = Fnv.Hash(start + HeaderBytes, payloadLength);
             return start;

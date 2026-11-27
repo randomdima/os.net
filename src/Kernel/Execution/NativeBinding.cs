@@ -12,9 +12,12 @@ namespace OsNet.Kernel.Execution
     /// P/Invokes into the os.net ABI (OS-Plan.md D6, §3.3).
     /// </summary>
     /// <remarks>
-    /// <para>A RuntimeImport binds first to the app domain's own CoreLib method exported under that name
-    /// (<c>[RuntimeExport]</c>, as ILC links NativeAOT's Runtime.Base into CoreLib), so each domain keeps its own
+    /// <para>A RuntimeImport binds first to its own universe's CoreLib method exported under that name
+    /// (<c>[RuntimeExport]</c>, as ILC links NativeAOT's Runtime.Base into CoreLib), so each universe keeps its own
     /// managed runtime layer. Otherwise it binds to a kernel export.</para>
+    /// <para>The BCL's P/Invokes bind to the trusted universe's host methods in every universe: the host's descriptor
+    /// table, file systems and network serve all apps, over a blittable ABI that no object crosses. An isolated universe's
+    /// own waits bind to variants that end the thread when its universe is torn down (<see cref="Isolation"/>).</para>
     /// <para>A P/Invoke binds by entry point, whatever library it names (there are no native libraries in os.net apps),
     /// to the first of: a host method that implements it (<see cref="HostAbiAssembly"/>), the engine's per-domain
     /// implementation, a privileged nucleus entry point, a kernel export.</para>
@@ -37,7 +40,6 @@ namespace OsNet.Kernel.Execution
             Runtime,
         }
 
-        private static Dictionary<string, MethodDesc> s_runtimeExports;
         private static Dictionary<string, MethodDesc> s_hostAbi;
         private static readonly HashSet<string> s_reportedMissing = new HashSet<string>();
 
@@ -45,6 +47,12 @@ namespace OsNet.Kernel.Execution
         /// Entry points the app world gets from the engine instead of the kernel's exports: per-domain state that
         /// must not be shared with, or overwrite, the kernel's own.
         /// </summary>
+        private static void* AppDomainImplementation(string name, AppTypeSystemContext universe)
+        {
+            void* isolated = universe.IsIsolated ? Isolation.Implementation(name) : null;
+            return isolated != null ? isolated : AppDomainImplementation(name);
+        }
+
         private static void* AppDomainImplementation(string name) => name switch
         {
             // NativeAOT's EventPipe sinks: all return void, so one no-op serves every signature (SysV callee
@@ -84,6 +92,10 @@ namespace OsNet.Kernel.Execution
             "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddress,
             "RhGetDefaultStackSize" => (delegate*<nint>)&AppThreads.DefaultStackSize,
             "RhSetThreadExitCallback" => (delegate*<delegate* unmanaged<void>, void>)&AppThreads.SetExitCallback,
+            "OsNetApps_CrossCall" => (delegate*<int, byte*, int, byte**, int*, int>)&CrossCalls.Call,
+            "OsNetApps_CrossReceive" => (delegate*<byte**, int*, int*, int, long>)&CrossCalls.RefuseReceive,
+            "OsNetApps_CrossReply" => (delegate*<long, byte*, int, void>)&CrossCalls.Reply,
+            "OsNetApps_CrossFree" => (delegate*<byte*, void>)&CrossCalls.Free,
             _ => null,
         };
 
@@ -109,6 +121,10 @@ namespace OsNet.Kernel.Execution
             "OsNetHost_RunContextImage" => (delegate*<int, byte*, int, char*, int, int>)&LoadContextExports.RunImage,
             "OsNetHost_StartupType" => (delegate*<int, char*, int, Runtime.MethodTable*>)&LoadContextExports.StartupType,
             "OsNetHost_UnloadContext" => (delegate*<int, void>)&LoadContextExports.Unload,
+            "OsNetHost_CreateIsolated" => (delegate*<char*, int, int>)&Isolation.Create,
+            "OsNetHost_RunIsolated" => (delegate*<int, char*, int, char*, int, int>)&Isolation.Run,
+            "OsNetHost_TeardownIsolated" => (delegate*<int, int>)&Isolation.Teardown,
+            "OsNetHost_CrossReceive" => (delegate*<byte**, int*, int*, int, long>)&CrossCalls.ReceiveForHost,
             "OsNetHost_ContextState" => (delegate*<int, int>)&LoadContextExports.State,
             "OsNetHost_WaitAssemblyRequest" => (delegate*<int*, char*, int, int, int>)&AssemblyRequests.Wait,
             "OsNetHost_AnswerAssemblyRequest" => (delegate*<int, void>)&AssemblyRequests.Answer,
@@ -167,7 +183,7 @@ namespace OsNet.Kernel.Execution
                 // The host's own P/Invokes reach the nucleus: what it implements, it implements over the nucleus.
                 if (HostAbi().TryGetValue(entryPoint, out MethodDesc hostMethod) && ModuleOf(method) != ModuleOf(hostMethod))
                     target = MethodEntryPoints.EntryPoint(hostMethod);
-                target = target != null ? target : AppDomainImplementation(entryPoint);
+                target = target != null ? target : AppDomainImplementation(entryPoint, Universes.Of(method));
                 if (target == null && trust >= Trust.System)
                     target = PrivilegedImplementation(entryPoint);
                 if (target == null && (trust == Trust.Runtime || IsAppAbi(entryPoint)))
@@ -189,7 +205,7 @@ namespace OsNet.Kernel.Execution
                         Diagnostics.Log.WriteLine(refused ? " from an app assembly; calling it throws EntryPointNotFoundException"
                             : "; calling it throws EntryPointNotFoundException");
                     }
-                    target = (delegate*<void>)&ThrowEntryPointNotFound;
+                    target = Universes.Of(method).IsIsolated ? (delegate*<void>)&ThrowEntryPointNotFoundIsolated : (delegate*<void>)&ThrowEntryPointNotFound;
                 }
                 return target;
             }
@@ -198,9 +214,9 @@ namespace OsNet.Kernel.Execution
                 ?? throw new InvalidOperationException("internal call without a RuntimeImport: " + method.ToString());
             if (trust != Trust.Runtime)
                 throw new EntryPointNotFoundException("RuntimeImport " + name + " outside the runtime layer: " + method.ToString());
-            if (RuntimeExports().TryGetValue(name, out MethodDesc managed))
+            if (RuntimeExports(Universes.Of(method)).TryGetValue(name, out MethodDesc managed))
                 return MethodEntryPoints.EntryPoint(managed);
-            void* kernel = AppDomainImplementation(name);
+            void* kernel = AppDomainImplementation(name, Universes.Of(method));
             if (kernel == null)
                 kernel = KernelExports.Find(name);
             if (kernel == null)
@@ -214,7 +230,7 @@ namespace OsNet.Kernel.Execution
         private static Trust TrustOf(MethodDesc method)
         {
             EcmaModule module = ModuleOf(method);
-            if (module == null || !ExecutionEngine.Context.IsSystemModule(module))
+            if (module == null || !((AppTypeSystemContext)module.Context).IsSystemModule(module))
                 return Trust.App;
             string name = module.Assembly.GetName().Name;
             if (name.StartsWith("System.Private.", StringComparison.Ordinal))
@@ -222,14 +238,18 @@ namespace OsNet.Kernel.Execution
             return Array.IndexOf(s_systemAssemblies, name) >= 0 ? Trust.System : Trust.App;
         }
 
-        /// <summary>Stands in for a P/Invoke with no os.net export: throws the app domain's EntryPointNotFoundException.</summary>
-        private static void ThrowEntryPointNotFound() => AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(11));
+        /// <summary>Stands in for a P/Invoke with no os.net export: throws the trusted universe's EntryPointNotFoundException.</summary>
+        private static void ThrowEntryPointNotFound() => AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(ExecutionEngine.Context, 11));
+
+        /// <summary>The same in an isolated universe, whose code runs only on its own threads.</summary>
+        private static void ThrowEntryPointNotFoundIsolated() => AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(Universes.OfCurrentThread(), 11));
 
         /// <summary>For void entry points whose effect os.net does not need.</summary>
         private static void Ignore() { }
 
-        /// <summary>The app CoreLib's method exported as <paramref name="name"/>, or null.</summary>
-        public static MethodDesc FindRuntimeExport(string name) => RuntimeExports().TryGetValue(name, out MethodDesc method) ? method : null;
+        /// <summary><paramref name="universe"/>'s CoreLib method exported as <paramref name="name"/>, or null.</summary>
+        public static MethodDesc FindRuntimeExport(AppTypeSystemContext universe, string name)
+            => RuntimeExports(universe).TryGetValue(name, out MethodDesc method) ? method : null;
 
         /// <summary>The entry point named by <c>[RuntimeImport(entry)]</c> or <c>[RuntimeImport(library, entry)]</c>.</summary>
         private static string RuntimeImportName(MethodDesc method)
@@ -243,9 +263,9 @@ namespace OsNet.Kernel.Execution
             return (string)arguments[arguments.Length - 1].Value;
         }
 
-        /// <summary>The app CoreLib's methods marked <c>[RuntimeExport(name)]</c>, read straight from its metadata.</summary>
-        private static Dictionary<string, MethodDesc> RuntimeExports()
-            => s_runtimeExports ??= MethodsByAttribute((EcmaModule)ExecutionEngine.Context.SystemModule, "System.Runtime", "RuntimeExportAttribute");
+        /// <summary>The universe's CoreLib methods marked <c>[RuntimeExport(name)]</c>, read straight from its metadata.</summary>
+        private static Dictionary<string, MethodDesc> RuntimeExports(AppTypeSystemContext universe)
+            => universe.RuntimeExports ??= MethodsByAttribute((EcmaModule)universe.SystemModule, "System.Runtime", "RuntimeExportAttribute");
 
         /// <summary>
         /// The host's implementations of BCL entry points (OS-Plan.md §3.3, option B): static methods of

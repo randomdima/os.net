@@ -15,6 +15,10 @@ namespace OsNet.Host.Apps
     /// service container, the descriptors it opens and the services it exports. The app's first thread runs its entry
     /// point, or a host-aware app's hosted services, with <see cref="App.Current"/> set to this.
     /// </summary>
+    /// <remarks>
+    /// An isolated app (§3.11) has no container here: its universe has its own scope, which it reaches the host's services
+    /// from by copying proxies. Its id is its universe's; its first thread is the engine's, in that universe.
+    /// </remarks>
     internal sealed class RunningApp : IRunningApp, IAppEnvironment
     {
         /// <summary>RyuJIT compiles on the calling thread's stack, deeply for Roslyn; committed as it grows.</summary>
@@ -30,16 +34,18 @@ namespace OsNet.Host.Apps
         private int _scopeDisposed;
         private Task<int> _stop;
 
-        public RunningApp(AppManager manager, int id, AppDescriptor descriptor, string commandLine)
+        public RunningApp(AppManager manager, int id, AppDescriptor descriptor, string commandLine, bool isolated)
         {
             _manager = manager;
             _descriptor = descriptor;
             Id = id;
             CommandLine = commandLine;
+            Isolated = isolated;
             StartedAt = Environment.TickCount64;
         }
 
         public int Id { get; }
+        public bool Isolated { get; }
         public string Name => _descriptor.Name;
         public string CommandLine { get; }
         public string BaseDirectory => _descriptor.BaseDirectory;
@@ -63,7 +69,8 @@ namespace OsNet.Host.Apps
         /// <summary>Builds the app's container and starts its first thread, outside the caller's execution context.</summary>
         public void Start(IServiceCollection hostFacades)
         {
-            _services = hostFacades.BuildServiceProvider();
+            if (!Isolated)
+                _services = hostFacades.BuildServiceProvider();
             var thread = new Thread(Main, StackBytes) { Name = Name, IsBackground = true };
             thread.UnsafeStart();
         }
@@ -76,9 +83,14 @@ namespace OsNet.Host.Apps
             {
                 try
                 {
-                    exitCode = Nucleus.RunContext(Id, CommandLine);
-                    if (exitCode == -3)
-                        exitCode = RunHostAware();
+                    if (Isolated)
+                        exitCode = Nucleus.RunIsolated(Id, CommandLine, BaseDirectory);
+                    else
+                    {
+                        exitCode = Nucleus.RunContext(Id, CommandLine);
+                        if (exitCode == -3)
+                            exitCode = RunHostAware();
+                    }
                 }
                 catch (Exception e)
                 {
@@ -143,7 +155,23 @@ namespace OsNet.Host.Apps
             if (Interlocked.CompareExchange(ref _state, (int)AppState.Stopping, (int)AppState.Running) != (int)AppState.Running)
                 return false;
             Volatile.Read(ref _stopping)?.Cancel();
+            if (Isolated)
+                _ = Task.Run(AskToStop);
             return true;
+        }
+
+        /// <summary>An isolated app's token is its universe's: its broker cancels it when asked.</summary>
+        private void AskToStop()
+        {
+            try
+            {
+                var request = new CrossWriter(Id);
+                request.WriteInt32(CrossBroker.StopRequest);
+                CrossChannel.Call(Id, request.Written, Name);
+            }
+            catch (Exception e) when (e is ServiceRevokedException or TimeoutException or InvalidOperationException)
+            {
+            }
         }
 
         public Task<int> StopAsync()
@@ -164,6 +192,11 @@ namespace OsNet.Host.Apps
                 return 0;
             _manager.Exports.RevokeOwnedBy(Id);
             int closed = SystemAbi.Descriptors.CloseOwnedBy(Id);
+            if (Isolated)
+            {
+                CrossBroker.Local.Forget(Id);
+                closed += SystemNativeSocketEvents.CloseOwnedBy(Id);
+            }
             try
             {
                 _services?.Dispose();

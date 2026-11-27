@@ -1,26 +1,46 @@
+using System.Runtime.InteropServices;
+
 namespace OsNet.Kernel.Threading
 {
     /// <summary>
-    /// The kernel's side of the app world's thread pool (Scheduling-Plan.md S2–S4): thread roles, idle workers parked
-    /// here instead of on futexes, and the count of workers blocked in anything else, which the pool learns through
+    /// One type universe's thread pool as the kernel sees it: its parked idle workers and the count of its workers blocked
+    /// in anything else. Each universe runs a pool of its own CoreLib (OS-Plan.md §3.11), so neither may release, or be
+    /// compensated for, the other's workers. Zeroed native memory is an empty domain.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PoolDomain
+    {
+        public SpinLock ParkLock;
+        public SpinLock CompensatorsLock;
+        public WaitQueue Parked;
+        /// <summary>Releases that found no parked worker; the next to park takes one instead of waiting.</summary>
+        public int WakeTokens;
+        public WaitQueue Compensators;
+        public int BlockedWorkers;
+        public int ReportedBlocked;
+    }
+
+    /// <summary>
+    /// The kernel's side of the app world's thread pools (Scheduling-Plan.md S2–S4): thread roles, idle workers parked
+    /// here instead of on futexes, and the count of workers blocked in anything else, which a pool learns through
     /// <c>OsNet.Runtime.ThreadRoles</c>' compensation thread (the engine wires both in: <c>Execution.SchedulingRedirects</c>).
+    /// Every call works on the calling thread's <see cref="PoolDomain"/>: the trusted universe's, or its isolated universe's.
     /// </summary>
     internal static unsafe class PoolScheduling
     {
 #pragma warning disable CS0649 // accessed through `fixed`
-        private static SpinLock s_parkLock;
-        private static SpinLock s_compensatorsLock;
+        private static PoolDomain s_trusted;
 #pragma warning restore CS0649
-        private static WaitQueue s_parked;
-        /// <summary>Releases that found no parked worker; the next to park takes one instead of waiting.</summary>
-        private static int s_wakeTokens;
 
-        private static WaitQueue s_compensators;
-        private static int s_blockedWorkers;
-        private static int s_reportedBlocked;
+        /// <summary>The trusted universe's pool workers now blocked other than idle.</summary>
+        public static int BlockedWorkers => System.Threading.Volatile.Read(ref s_trusted.BlockedWorkers);
 
-        /// <summary>Pool workers now blocked other than idle.</summary>
-        public static int BlockedWorkers => System.Threading.Volatile.Read(ref s_blockedWorkers);
+        private static PoolDomain* Trusted
+        {
+            get { fixed (PoolDomain* domain = &s_trusted) return domain; }
+        }
+
+        private static PoolDomain* DomainOf(ThreadControlBlock* thread) => thread->Pool != null ? thread->Pool : Trusted;
 
         /// <summary>OsNetApps_SetThreadRole: what the calling thread is for.</summary>
         public static void SetRole(int role)
@@ -48,19 +68,20 @@ namespace OsNet.Kernel.Threading
         /// </remarks>
         public static int Park(int timeoutMilliseconds)
         {
-            ulong flags = ParkLock->Acquire();
+            PoolDomain* pool = DomainOf(Scheduler.Current);
+            ulong flags = pool->ParkLock.Acquire();
             bool released = true;
-            if (s_wakeTokens > 0)
-                s_wakeTokens--;
+            if (pool->WakeTokens > 0)
+                pool->WakeTokens--;
             else if (timeoutMilliseconds < 0)
-                Scheduler.Block(Parked, ParkLock, WaitKind.IdlePark, lastInFirstOut: true);
-            else if (!Scheduler.BlockWithTimeout(Parked, ParkLock, (ulong)timeoutMilliseconds, WaitKind.IdlePark, lastInFirstOut: true))
+                Scheduler.Block(&pool->Parked, &pool->ParkLock, WaitKind.IdlePark, lastInFirstOut: true);
+            else if (!Scheduler.BlockWithTimeout(&pool->Parked, &pool->ParkLock, (ulong)timeoutMilliseconds, WaitKind.IdlePark, lastInFirstOut: true))
             {
-                released = s_wakeTokens > 0;
+                released = pool->WakeTokens > 0;
                 if (released)
-                    s_wakeTokens--;
+                    pool->WakeTokens--;
             }
-            ParkLock->Release(flags);
+            pool->ParkLock.Release(flags);
             return released ? 1 : 0;
         }
 
@@ -70,64 +91,45 @@ namespace OsNet.Kernel.Threading
         /// </summary>
         public static void Unpark()
         {
-            ulong flags = ParkLock->Acquire();
+            PoolDomain* pool = DomainOf(Scheduler.Current);
+            ulong flags = pool->ParkLock.Acquire();
             bool released = false;
-            for (ThreadControlBlock* worker = s_parked.Head; worker != null && !released; )
+            for (ThreadControlBlock* worker = pool->Parked.Head; worker != null && !released; )
             {
                 ThreadControlBlock* next = worker->Next;
                 if (Scheduler.IsIdle(worker->Cpu))
                 {
-                    s_parked.Remove(worker);
+                    pool->Parked.Remove(worker);
                     released = Scheduler.TryWake(worker);
                 }
                 worker = next;
             }
-            if (!released && !Scheduler.WakeOne(Parked))
-                s_wakeTokens++;
-            ParkLock->Release(flags);
-        }
-
-        private static SpinLock* ParkLock
-        {
-            get { fixed (SpinLock* l = &s_parkLock) return l; }
-        }
-
-        private static SpinLock* CompensatorsLock
-        {
-            get { fixed (SpinLock* l = &s_compensatorsLock) return l; }
-        }
-
-        private static WaitQueue* Parked
-        {
-            get { fixed (WaitQueue* queue = &s_parked) return queue; }
-        }
-
-        private static WaitQueue* Compensators
-        {
-            get { fixed (WaitQueue* queue = &s_compensators) return queue; }
+            if (!released && !Scheduler.WakeOne(&pool->Parked))
+                pool->WakeTokens++;
+            pool->ParkLock.Release(flags);
         }
 
         /// <summary>From the scheduler, interrupts off: a pool worker starts a wait other than an idle park.</summary>
         internal static void OnWorkerBlocked(ThreadControlBlock* worker)
         {
             worker->CountedBlocked = true;
-            Changed(+1);
+            Changed(DomainOf(worker), +1);
         }
 
         /// <summary>From the scheduler, interrupts off: that wait ended.</summary>
         internal static void OnWorkerUnblocked(ThreadControlBlock* worker)
         {
             worker->CountedBlocked = false;
-            Changed(-1);
+            Changed(DomainOf(worker), -1);
         }
 
-        private static void Changed(int delta)
+        private static void Changed(PoolDomain* pool, int delta)
         {
-            CompensatorsLock->AcquireWithInterruptsOff();
-            s_blockedWorkers += delta;
-            if (s_blockedWorkers != s_reportedBlocked)
-                Scheduler.WakeAll(Compensators);
-            CompensatorsLock->ReleaseKeepingInterruptsOff();
+            pool->CompensatorsLock.AcquireWithInterruptsOff();
+            pool->BlockedWorkers += delta;
+            if (pool->BlockedWorkers != pool->ReportedBlocked)
+                Scheduler.WakeAll(&pool->Compensators);
+            pool->CompensatorsLock.ReleaseKeepingInterruptsOff();
         }
 
         /// <summary>
@@ -136,12 +138,13 @@ namespace OsNet.Kernel.Threading
         /// </summary>
         public static int BlockedWait(int reported)
         {
-            ulong flags = CompensatorsLock->Acquire();
-            s_reportedBlocked = reported;
-            while (s_blockedWorkers == reported)
-                Scheduler.Block(Compensators, CompensatorsLock, WaitKind.IdlePark);
-            int blocked = s_blockedWorkers;
-            CompensatorsLock->Release(flags);
+            PoolDomain* pool = DomainOf(Scheduler.Current);
+            ulong flags = pool->CompensatorsLock.Acquire();
+            pool->ReportedBlocked = reported;
+            while (pool->BlockedWorkers == reported && Scheduler.Current->Doomed == 0)
+                Scheduler.Block(&pool->Compensators, &pool->CompensatorsLock, WaitKind.IdlePark);
+            int blocked = pool->BlockedWorkers;
+            pool->CompensatorsLock.Release(flags);
             return blocked;
         }
     }

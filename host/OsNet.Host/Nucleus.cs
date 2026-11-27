@@ -86,6 +86,37 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_StopAssemblyRequests")]
         public static extern void StopAssemblyRequests();
 
+        // ---- isolated universes (OS-Plan.md §3.11, P9) ----
+
+        /// <returns>The universe's id (its root context's); -1 if it could not be created.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_CreateIsolated")]
+        private static extern int CreateIsolatedNative(char* name, int length);
+
+        /// <returns>The exit code (255 failed, 143 ended by its teardown); -1 no such universe or assembly.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_RunIsolated")]
+        private static extern int RunIsolatedNative(int universe, char* commandLine, int length, char* baseDirectory, int baseDirectoryLength);
+
+        /// <returns>How many of its threads were still alive.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_TeardownIsolated")]
+        public static extern int TeardownIsolated(int universe);
+
+        /// <returns>The call's id; 0 on timeout; -1 if refused.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_CrossReceive")]
+        public static extern long CrossReceive(byte** request, int* length, int* source, int timeoutMilliseconds);
+
+        public static int CreateIsolated(string name)
+        {
+            fixed (char* chars = name)
+                return CreateIsolatedNative(chars, name.Length);
+        }
+
+        public static int RunIsolated(int universe, string commandLine, string baseDirectory)
+        {
+            fixed (char* command = commandLine)
+            fixed (char* directory = baseDirectory)
+                return RunIsolatedNative(universe, command, commandLine.Length, directory, baseDirectory.Length);
+        }
+
         // ---- the JIT code cache (OS-Plan.md P8) ----
 
         /// <returns>The methods the image holds; -1 if the engine refused it; -2 if caching is off or the context is gone.</returns>

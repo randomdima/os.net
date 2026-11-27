@@ -44,8 +44,8 @@ namespace OsNet.Host
             {
                 case "help":
                     Console.WriteLine("  apps        list the apps (ramdisk and /disk/apps)");
-                    Console.WriteLine("  run APP ..  run an app with arguments and report its exit code");
-                    Console.WriteLine("  start APP . start an app in the background");
+                    Console.WriteLine("  run APP ..  run an app with arguments and report its exit code (-i APP: isolated)");
+                    Console.WriteLine("  start APP . start an app in the background (-i APP: isolated)");
                     Console.WriteLine("  ps          list the running apps");
                     Console.WriteLine("  stop ID     stop a running app (by id or name)");
                     Console.WriteLine("  echo TEXT   print TEXT");
@@ -145,7 +145,7 @@ namespace OsNet.Host
                 Console.WriteLine("usage: run APP [ARGUMENTS]");
                 return;
             }
-            string app = commandLine.Split(' ', 2)[0];
+            string app = Apps.AppManager.WithoutFlags(commandLine, out _).Split(' ', 2)[0];
             var watch = Stopwatch.StartNew();
             int exitCode;
             try
@@ -179,14 +179,15 @@ namespace OsNet.Host
                 Console.WriteLine($"start: {e.Message}");
                 return;
             }
-            Console.WriteLine(app == null ? $"no app named '{commandLine.Split(' ', 2)[0]}'" : $"  started {app.Name} as {app.Id}");
+            Console.WriteLine(app == null ? $"no app named '{Apps.AppManager.WithoutFlags(commandLine, out _).Split(' ', 2)[0]}'"
+                : $"  started {app.Name} as {app.Id}{(app.Isolated ? " (isolated)" : "")}");
         }
 
         private void ListRunning()
         {
             Console.WriteLine($"  {"ID",4}  {"NAME",-16} {"STATE",-10} {"UP",9}  FDS");
             foreach (IRunningApp app in apps.Running)
-                Console.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s  {app.OpenDescriptors}");
+                Console.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s  {app.OpenDescriptors}{(app.Isolated ? "  isolated" : "")}");
         }
 
         private void StopApp(string id)

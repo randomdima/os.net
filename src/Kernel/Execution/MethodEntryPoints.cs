@@ -71,6 +71,8 @@ namespace OsNet.Kernel.Execution
 
         private static readonly Dictionary<MethodDesc, Entry> s_entries = new Dictionary<MethodDesc, Entry>();
         private static readonly List<Entry> s_byIndex = new List<Entry>();
+        /// <summary>Indexes of collected contexts' methods: nothing reaches them any more (their precodes went with their code).</summary>
+        private static readonly Stack<int> s_freeIndexes = new Stack<int>();
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
 
         /// <summary>The stable entry point of <paramref name="method"/>: its precode, or the native code it is bound to.</summary>
@@ -151,9 +153,13 @@ namespace OsNet.Kernel.Execution
                 {
                     if (s_entries.TryGetValue(method, out Entry entry))
                         return entry;
-                    entry = new Entry { Index = s_byIndex.Count, Method = method, Owner = owner, Precode = CreatePrecode(owner, s_byIndex.Count) };
+                    int index = s_freeIndexes.TryPop(out int reused) ? reused : s_byIndex.Count;
+                    entry = new Entry { Index = index, Method = method, Owner = owner, Precode = CreatePrecode(owner, index) };
                     s_entries.Add(method, entry);
-                    s_byIndex.Add(entry);
+                    if (index == s_byIndex.Count)
+                        s_byIndex.Add(entry);
+                    else
+                        s_byIndex[index] = entry;
                     owner.Record(method);
                     return entry;
                 }
@@ -164,16 +170,38 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        /// <summary>Forgets an unloaded context's methods: their precodes and stubs go with its code, their indexes are not reused.</summary>
+        /// <summary>Forgets a collected context's methods: their precodes and stubs went with its code, their indexes are reused.</summary>
         public static void Forget(MethodDesc[] methods)
         {
             lock (s_lock)
             {
                 foreach (MethodDesc method in methods)
+                    Remove(method);
+            }
+        }
+
+        private static void Remove(MethodDesc method)
+        {
+            if (s_entries.Remove(method, out Entry entry))
+            {
+                s_byIndex[entry.Index] = null;
+                s_freeIndexes.Push(entry.Index);
+            }
+        }
+
+        /// <summary>Forgets the entry points of an unloaded isolated universe's methods that its context did not record.</summary>
+        public static void ForgetUniverse(AppTypeSystemContext universe)
+        {
+            lock (s_lock)
+            {
+                var stale = new List<MethodDesc>();
+                foreach (KeyValuePair<MethodDesc, Entry> entry in s_entries)
                 {
-                    if (s_entries.Remove(method, out Entry entry))
-                        s_byIndex[entry.Index] = null;
+                    if (entry.Key.Context == universe)
+                        stale.Add(entry.Key);
                 }
+                foreach (MethodDesc method in stale)
+                    Remove(method);
             }
         }
 
@@ -412,7 +440,7 @@ namespace OsNet.Kernel.Execution
             }
             // Thrown from here, outside the kernel's own dispatch, it unwinds through the prestub into the caller:
             // the app sees the failure as its own exception type, which it can catch.
-            AppClassLibrary.Throw(failure.AppExceptionNamespace, failure.AppExceptionName, failure.Message);
+            AppClassLibrary.Throw(Universes.Of(entry.Method), failure.AppExceptionNamespace, failure.AppExceptionName, failure.Message);
             return null;
         }
     }

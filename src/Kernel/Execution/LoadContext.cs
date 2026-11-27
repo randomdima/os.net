@@ -28,6 +28,9 @@ namespace OsNet.Kernel.Execution
     /// assemblies.</para>
     /// <para>A private assembly name is loaded by one live context at a time: reflection maps metadata to types by assembly
     /// name (<see cref="FindLoadedModule"/>).</para>
+    /// <para>An isolated universe (<see cref="Isolation"/>) has one context, its root: collectible like an app's, it loads the
+    /// framework from <c>/system</c> as the shared context does (never the host's own assemblies) and everything provided to
+    /// it, whatever names other universes hold.</para>
     /// </remarks>
     internal sealed unsafe partial class LoadContext : IModuleResolver
     {
@@ -59,18 +62,35 @@ namespace OsNet.Kernel.Execution
         public bool IsCollectible => Id != 0;
         public LoadContextState State => _state;
 
-        /// <summary>The shared context of <paramref name="typeSystem"/>; id 0 for the engine's own.</summary>
-        public static LoadContext CreateShared(AppTypeSystemContext typeSystem) => new LoadContext(typeSystem, 0, "shared");
+        /// <summary>The type universe the context's assemblies are loaded into.</summary>
+        public AppTypeSystemContext Universe => _typeSystem;
 
-        /// <summary>A new collectible context in the engine's type universe.</summary>
-        public static LoadContext Create(string name)
+        /// <summary>
+        /// Whether this is its universe's root: the trusted shared context, or an isolated universe's one context, which
+        /// loads the framework from <c>/system</c> itself.
+        /// </summary>
+        public bool IsUniverseRoot { get; private set; }
+
+        /// <summary>An isolated universe's root: collectible, and the whole universe.</summary>
+        public bool IsIsolated => IsUniverseRoot && IsCollectible;
+
+        /// <summary>The shared context of <paramref name="typeSystem"/>; id 0 for the engine's own.</summary>
+        public static LoadContext CreateShared(AppTypeSystemContext typeSystem) => new LoadContext(typeSystem, 0, "shared") { IsUniverseRoot = true };
+
+        /// <summary>A new collectible context in the trusted universe.</summary>
+        public static LoadContext Create(string name) => Register(ExecutionEngine.Context, name, root: false);
+
+        /// <summary>The root context of the new isolated universe <paramref name="typeSystem"/>, collectible like an app's.</summary>
+        public static LoadContext CreateIsolatedRoot(AppTypeSystemContext typeSystem, string name) => Register(typeSystem, name, root: true);
+
+        private static LoadContext Register(AppTypeSystemContext typeSystem, string name, bool root)
         {
-            AppTypeSystemContext typeSystem = ExecutionEngine.Context;
+            AppTypeSystemContext trusted = root ? ExecutionEngine.Context : typeSystem;
             lock (s_registryLock)
             {
                 if (s_contexts.Count == 0)
-                    s_contexts.Add(typeSystem.Shared);
-                var context = new LoadContext(typeSystem, s_contexts.Count, name);
+                    s_contexts.Add(trusted.Shared);
+                var context = new LoadContext(typeSystem, s_contexts.Count, name) { IsUniverseRoot = root };
                 s_contexts.Add(context);
                 ContextCollector.Add(context);
                 return context;
@@ -112,7 +132,7 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>The context of the module <paramref name="module"/> was loaded into.</summary>
         public static LoadContext OfModule(ModuleDesc module)
-            => module is EcmaModule ecma ? ExecutionEngine.Context.ContextOf(ecma) : ExecutionEngine.Context.Shared;
+            => module is EcmaModule ecma ? ((AppTypeSystemContext)ecma.Context).ContextOf(ecma) : ((AppTypeSystemContext)module.Context).Shared;
 
         /// <summary>
         /// The context that owns <paramref name="type"/>: the collectible context of its definition or of any type it is
@@ -141,7 +161,7 @@ namespace OsNet.Kernel.Execution
                     return owner;
                 }
                 default:
-                    return ExecutionEngine.Context.Shared;
+                    return Universes.Of(type).Shared;
             }
         }
 
@@ -163,10 +183,10 @@ namespace OsNet.Kernel.Execution
             return owner;
         }
 
-        /// <summary>The context that owns a method's locals: that of a local's type, else the shared one.</summary>
+        /// <summary>The context that owns a method's locals: that of a local's type, else its universe's root (the trusted one's without locals).</summary>
         public static LoadContext Of(LocalVariableDefinition[] locals)
         {
-            LoadContext owner = ExecutionEngine.Context.Shared;
+            LoadContext owner = locals.Length == 0 ? ExecutionEngine.Context.Shared : Universes.Of(locals[0].Type).Shared;
             foreach (LocalVariableDefinition local in locals)
                 owner = Combine(owner, Of(local.Type));
             return owner;
@@ -186,7 +206,7 @@ namespace OsNet.Kernel.Execution
             LimineFile* file = BootModules.Find(simpleName + ".dll");
             if (file != null && (!IsCollectible || BootModules.IsUnder(file, "/system/")))
                 return false;
-            if (IsCollectible && _typeSystem.Shared.Has(simpleName))
+            if (IsCollectible && !IsUniverseRoot && _typeSystem.Shared.Has(simpleName))
                 return false;
             lock (_lock)
             {
@@ -209,10 +229,10 @@ namespace OsNet.Kernel.Execution
                 if (_modules.ContainsKey(simpleName) || _provided.ContainsKey(simpleName))
                     return true;
             }
-            if (IsCollectible)
+            if (IsCollectible && !IsUniverseRoot)
                 return false;
             LimineFile* file = BootModules.Find(simpleName + ".dll");
-            return file != null && BootModules.IsUnder(file, "/system/");
+            return file != null && BootModules.IsUnder(file, "/system/") && !IsHostOnly(simpleName);
         }
 
         /// <summary>The assembly <paramref name="simpleName"/> as this context sees it, loaded on first use; null if nobody has it.</summary>
@@ -234,7 +254,7 @@ namespace OsNet.Kernel.Execution
                 if (_modules.TryGetValue(simpleName, out EcmaModule loaded))
                     return loaded;
             }
-            if (IsCollectible)
+            if (IsCollectible && !IsUniverseRoot)
             {
                 EcmaModule shared = _typeSystem.Shared.TryLoad(simpleName, includeRamdiskApps: false);
                 if (shared != null)
@@ -252,7 +272,7 @@ namespace OsNet.Kernel.Execution
 
         private EcmaModule TryLoadLocked(string simpleName, bool includeRamdiskApps)
         {
-            if (IsCollectible)
+            if (IsCollectible && !IsUniverseRoot)
             {
                 lock (_lock)
                 {
@@ -296,8 +316,10 @@ namespace OsNet.Kernel.Execution
             fromSystem = false;
             LimineFile* file = BootModules.Find(simpleName + ".dll");
             bool inSystem = file != null && BootModules.IsUnder(file, "/system/");
-            if (!IsCollectible && inSystem)
+            if (IsUniverseRoot && inSystem)
             {
+                if (IsCollectible && IsHostOnly(simpleName))
+                    return null;
                 fromSystem = true;
                 return new PEReader(file->Address, (int)file->Size);
             }
@@ -318,7 +340,7 @@ namespace OsNet.Kernel.Execution
             lock (s_privateLoadLock)
             lock (_lock)
             {
-                if (_modules.ContainsKey(name) || _typeSystem.Shared.Has(name) || FindHolder(name, this) != null)
+                if (_modules.ContainsKey(name) || _typeSystem.Shared.Has(name) || !IsUniverseRoot && FindHolder(name, this) != null)
                     throw new InvalidOperationException("an assembly named " + name + " is already loaded");
                 EcmaModule module = EcmaModule.Create(_typeSystem, reader, containingAssembly: null, customModuleResolver: this);
                 _modules.Add(name, module);
@@ -332,7 +354,7 @@ namespace OsNet.Kernel.Execution
         {
             foreach (LoadContext context in Collectible())
             {
-                if (context != except && context._state == LoadContextState.Live && context.HasLoaded(simpleName))
+                if (context != except && !context.IsIsolated && context._state == LoadContextState.Live && context.HasLoaded(simpleName))
                     return context;
             }
             return null;
@@ -345,14 +367,19 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
-        /// The module named <paramref name="simpleName"/> reflection means: a live app's, else one stopped but not yet
-        /// collected, else the shared context's (loaded now if it can be).
+        /// The module named <paramref name="simpleName"/> reflection in <paramref name="universe"/> means. In the trusted
+        /// universe: a live app's, else one stopped but not yet collected, else the shared context's (loaded now if it can
+        /// be). In an isolated one, its own.
         /// </summary>
-        public static EcmaModule FindLoadedModule(string simpleName)
+        public static EcmaModule FindLoadedModule(string simpleName, AppTypeSystemContext universe)
         {
+            if (universe.IsIsolated)
+                return universe.Shared.Load(simpleName, throwIfNotFound: false);
             EcmaModule unloading = null;
             foreach (LoadContext context in Collectible())
             {
+                if (context.IsIsolated)
+                    continue;
                 lock (context._lock)
                 {
                     if (context._modules.TryGetValue(simpleName, out EcmaModule module))
@@ -389,6 +416,22 @@ namespace OsNet.Kernel.Execution
                 return;
             _state = LoadContextState.Unloading;
             ContextCollector.Unloading(this);
+        }
+
+        /// <summary>
+        /// The host's own assemblies, which an isolated universe never loads: they serve the trusted universe (the BCL ABI
+        /// binds there) and some bind privileged entry points (OS-Plan.md D19).
+        /// </summary>
+        private static readonly string[] s_hostOnly = { "OsNet.Host", "OsNet.Platform", "OsNet.Drivers", "OsNet.Storage", "OsNet.Network" };
+
+        private static bool IsHostOnly(string simpleName)
+        {
+            foreach (string name in s_hostOnly)
+            {
+                if (string.Equals(name, simpleName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>The innermost JIT-compiled frame of a collectible context on the calling thread's stack (a conservative scan), or null.</summary>

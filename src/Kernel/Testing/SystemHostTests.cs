@@ -17,6 +17,8 @@ namespace OsNet.Kernel.Testing
         private const string Options = "Shell.Enabled=false Network.WaitForAddress=true Network.Dns.Server=10.0.2.2 Network.Dns.Port=5556";
 
         private static bool s_started;
+        /// <summary>The host's self-tests ran in this boot: a host started again (after the scripted shell test) skips them.</summary>
+        private static bool s_selfTested;
 
         public static void Register(ref TestRun run) => run.Run("host.self_tests", &SelfTests);
 
@@ -26,7 +28,8 @@ namespace OsNet.Kernel.Testing
             if (s_started)
                 return;
             s_started = true;
-            SystemHost.StartInBackground(Options);
+            SystemHost.StartInBackground(s_selfTested ? Options + " SelfTests=false" : Options);
+            s_selfTested = true;
             Assert.True(SystemHost.WaitStarted(180_000), "the system host started");
         }
 

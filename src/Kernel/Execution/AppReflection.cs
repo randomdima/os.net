@@ -220,7 +220,7 @@ namespace OsNet.Kernel.Execution
                 return false;
 
             bool unboxing = owner.IsValueType && !method.Signature.IsStatic;
-            MethodDesc thunk = ExecutionEngine.Context.GetDynamicInvokeThunk(method.Signature, unboxing);
+            MethodDesc thunk = Universes.Of(method).GetDynamicInvokeThunk(method.Signature, unboxing);
             *entryPoint = unboxing ? MethodEntryPoints.UnboxingStub(method)
                 : virtualCall ? MethodEntryPoints.EntryPoint(VirtualInvokeStubFor(method))
                 : MethodEntryPoints.EntryPoint(method);
@@ -299,7 +299,7 @@ namespace OsNet.Kernel.Execution
             {
                 if (!s_virtualInvokeStubs.TryGetValue(method, out MethodDesc stub))
                 {
-                    stub = new VirtualInvokeStub(ExecutionEngine.Context.GeneratedAssembly.GetGlobalModuleType(), method);
+                    stub = new VirtualInvokeStub(Universes.Of(method).GeneratedAssembly.GetGlobalModuleType(), method);
                     s_virtualInvokeStubs.Add(method, stub);
                 }
                 return stub;
@@ -309,9 +309,10 @@ namespace OsNet.Kernel.Execution
         /// <summary>
         /// The MethodTable of the type definition with metadata handle <paramref name="handle"/>, built now if no code
         /// has needed it yet; null if the handle names no type. Reflection asks this for types it meets in metadata
-        /// (custom attribute types, <c>Type.GetType</c>), which ILC would have compiled into the image.
+        /// (custom attribute types, <c>Type.GetType</c>), which ILC would have compiled into the image. The metadata is the
+        /// same for every universe: the type is <paramref name="universe"/>'s.
         /// </summary>
-        public static MethodTable* TypeForMetadata(uint handle)
+        public static MethodTable* TypeForMetadata(AppTypeSystemContext universe, uint handle)
         {
             (string Assembly, int Row) location;
             lock (s_lock)
@@ -321,7 +322,7 @@ namespace OsNet.Kernel.Execution
                 if (!s_typesByHandle.TryGetValue(handle, out location))
                     return null;
             }
-            EcmaModule module = LoadContext.FindLoadedModule(location.Assembly);
+            EcmaModule module = LoadContext.FindLoadedModule(location.Assembly, universe);
             if (module == null)
                 return null;
             var type = (MetadataType)module.GetType(MetadataTokens.TypeDefinitionHandle(location.Row));

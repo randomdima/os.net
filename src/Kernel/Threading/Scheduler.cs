@@ -172,10 +172,14 @@ namespace OsNet.Kernel.Threading
 
         /// <summary>Creates a ready thread running <paramref name="entry"/>(<paramref name="argument"/>).</summary>
         /// <param name="joinable">If true, exactly one <see cref="Join"/> must follow; it releases the thread.</param>
+        /// <param name="universe">The type universe the thread runs code of (<see cref="ThreadControlBlock.UniverseId"/>).</param>
+        /// <param name="pool">That universe's thread pool; null for the trusted one.</param>
         public static ThreadControlBlock* Create(delegate*<void*, void> entry, void* argument, bool joinable,
-            ulong stackBytes = DefaultStackBytes, ThreadRole role = ThreadRole.Nucleus)
+            ulong stackBytes = DefaultStackBytes, ThreadRole role = ThreadRole.Nucleus, int universe = 0, PoolDomain* pool = null)
         {
             ThreadControlBlock* thread = CreateCore(entry, argument, joinable, role, stackBytes);
+            thread->UniverseId = universe;
+            thread->Pool = pool;
             ulong flags = SaveFlagsAndDisable();
             thread->Cpu = PerCpu.This->Index;
             MakeReady(thread, woken: false);
@@ -663,6 +667,46 @@ namespace OsNet.Kernel.Threading
             thread->NextSleeper = null;
             thread->PreviousSleeper = null;
             thread->Sleeping = false;
+        }
+
+        /// <summary>
+        /// Teardown of isolated universe <paramref name="universe"/>: marks each of its threads doomed and ends the wait of
+        /// those waiting for that universe's code (<see cref="ThreadControlBlock.IsolatedWait"/>), as a timeout would; each
+        /// then ends itself where its wait returns.
+        /// </summary>
+        /// <returns>How many of its threads have not exited.</returns>
+        /// <remarks>
+        /// A wait object's, a timer and a run-queue lock are taken under the thread list's, against the usual order: safe
+        /// because nothing takes the thread list's lock while holding one of those. The list's lock keeps each block alive.
+        /// </remarks>
+        public static int InterruptUniverse(int universe)
+        {
+            int alive = 0;
+            ulong flags = s_threadsLock.Acquire();
+            for (ThreadControlBlock* thread = s_live; thread != null; thread = thread->NextLive)
+            {
+                if (thread->UniverseId != universe || thread->State == ThreadState.Exited)
+                    continue;
+                alive++;
+                thread->Doomed = 1;
+                if (Volatile.Read(ref thread->IsolatedWait) != 0 && Interlocked.CompareExchange(ref thread->WaitState, Claimed, Waiting) == Waiting)
+                {
+                    WaitQueue* queue = thread->WaitingOn;
+                    if (queue != null)
+                    {
+                        SpinLock* held = thread->WaitLock;
+                        held->AcquireWithInterruptsOff();
+                        queue->Remove(thread);
+                        thread->WaitingOn = null;
+                        held->ReleaseKeepingInterruptsOff();
+                    }
+                    CancelSleep(thread);
+                    thread->TimedOut = true;
+                    MakeReady(thread, woken: true);
+                }
+            }
+            s_threadsLock.Release(flags);
+            return alive;
         }
 
         /// <summary>Visits every live thread (GC stack roots, diagnostics). The visitor must not take a kernel lock.</summary>

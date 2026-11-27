@@ -344,6 +344,8 @@ namespace OsNet.Kernel.Execution
                 _provided.TrimExcess();
             }
             Forget(this);
+            if (IsIsolated)
+                Isolation.Reclaimed(_typeSystem);
         }
     }
 }

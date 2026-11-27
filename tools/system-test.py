@@ -2,7 +2,7 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
-                   [--only=COMMAND,...] [--bench] [--pcap=FILE]
+                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--pcap=FILE]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -12,7 +12,9 @@ through isa-debug-exit with the success status.
 
 --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
 with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
-against the echo server, and HTTP latency and throughput of apps/Web through the port forward.
+against the echo server, and HTTP latency and throughput of apps/Web through the port forward. --isolation-bench
+measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
+copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded.
 """
 import http.client
 import os
@@ -150,6 +152,21 @@ BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
+ISOLATION_BENCH_STEPS = [
+    ("run hello", ["hello exited with 0"]),
+    ("run hello", ["hello exited with 0"]),
+    ("run -i hello", ["hello exited with 0"]),
+    ("run -i hello", ["hello exited with 0"]),
+    ("run -i hello", ["hello exited with 0"]),
+    ("start greetserver", ["started greetserver"]),
+    ("run greetclient bench 10000", ["us per call (forwarding proxy)"]),
+    ("run greetclient bench 10000", ["us per call (forwarding proxy)"]),
+    ("run -i greetclient bench 10000", ["us per call (copying proxy)"]),
+    ("run -i greetclient bench 10000", ["us per call (copying proxy)"]),
+    ("stop greetserver", ["stopped with"]),
+    ("gc", ["gc: "]),
+]
+
 # (command, substrings that must appear ("!text": must not) in its output[, prompt that follows[, (output marker, host action)]])
 # A host action runs once the marker is printed and returns a list of failures.
 STEPS = [
@@ -179,6 +196,8 @@ STEPS = [
     ("run fault thread", ["Unhandled exception on thread", "(doomed) of app fault: System.InvalidOperationException: deliberate failure",
                           "fault: main thread continues after its thread failed", "fault exited with 255"]),
     ("run fault pool", ["Unhandled exception on thread", "of app fault: System.InvalidOperationException", "fault exited with 255"]),
+    ("run -i hello", ["Hello from IL on os.net!", "42", "hello exited with 0"]),
+    ("run -i fault thread", ["of app fault: System.InvalidOperationException: deliberate failure", "fault exited with 255"]),
     ("start leaky", ["started leaky as"]),
     ("ps", ["NAME", "leaky", "Running"]),
     ("stop leaky", ["leaky (", ") stopped with"]),
@@ -301,7 +320,7 @@ def main():
         qemu.stdin.write(line.encode() + b"\r")
         qemu.stdin.flush()
 
-    steps = BENCH_STEPS if "bench" in options else STEPS
+    steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options else STEPS
     if "only" in options:
         prefixes = tuple(options["only"].split(","))
         steps = [s for s in steps if s[0].startswith(prefixes)]
@@ -334,7 +353,8 @@ def main():
                 break
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
-            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: "))):
+            for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: "))
+                             or "isolation-bench" in options and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
             if missing:

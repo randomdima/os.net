@@ -66,13 +66,13 @@ namespace OsNet.Kernel.Execution
         /// <summary>Indexes of unloaded contexts' types, cleared on every thread: each thread's block stays as large as the indexes in use.</summary>
         private static readonly Stack<int> s_freeThreadStaticIndexes = new Stack<int>();
 
-        /// <summary>The app CoreLib's <c>ClassConstructorRunner.EnsureClassConstructorRun</c>, once its library is initialized.</summary>
-        private static delegate*<nint*, void> s_classConstructorRunner;
-
-        /// <summary>Called once the app CoreLib's library initializer ran: class constructors go through its runner from now on.</summary>
-        public static void UseClassConstructorRunner()
-            => s_classConstructorRunner = (delegate*<nint*, void>)MethodEntryPoints.Code(
-                CoreLib.Method("System.Runtime.CompilerServices", "ClassConstructorRunner", "EnsureClassConstructorRun"));
+        /// <summary>
+        /// Called once <paramref name="universe"/>'s CoreLib library initializer ran: its class constructors go through
+        /// that CoreLib's runner from now on.
+        /// </summary>
+        public static void UseClassConstructorRunner(AppTypeSystemContext universe)
+            => universe.ClassConstructorRunner = (delegate*<nint*, void>)MethodEntryPoints.Code(
+                universe.CoreLibMethod("System.Runtime.CompilerServices", "ClassConstructorRunner", "EnsureClassConstructorRun"));
 
         /// <summary>The address of a static field's storage; allocates the type's statics, does not initialize them.</summary>
         public static byte* FieldAddress(FieldDesc field)
@@ -123,13 +123,14 @@ namespace OsNet.Kernel.Execution
         {
             if (statics.Initialized)
                 return;
-            if (s_classConstructorRunner != null && !IsCoreLibType(statics.Type))
-                s_classConstructorRunner(statics.Context);
+            delegate*<nint*, void> runner = Universes.Of(statics.Type).ClassConstructorRunner;
+            if (runner != null && !IsCoreLibType(statics.Type))
+                runner(statics.Context);
             else
                 RunInKernel(statics);
         }
 
-        private static bool IsCoreLibType(MetadataType type) => type.Module == ExecutionEngine.Context.SystemModule;
+        private static bool IsCoreLibType(MetadataType type) => type.Module == type.Context.SystemModule;
 
         /// <summary>
         /// The engine's own constructor protocol, for the app CoreLib's types (and every type before its runner is
@@ -154,7 +155,7 @@ namespace OsNet.Kernel.Execution
                     }
                 }
                 if (state == InitState.Failed)
-                    AppClassLibrary.Throw("System", "TypeInitializationException", "The type initializer for '" + statics.Type.ToString() + "' threw an exception.");
+                    AppClassLibrary.Throw(Universes.Of(statics.Type), "System", "TypeInitializationException", "The type initializer for '" + statics.Type.ToString() + "' threw an exception.");
                 Scheduler.Yield();
             }
 
@@ -236,6 +237,7 @@ namespace OsNet.Kernel.Execution
                         }
                     }
                     s_types.Add(type, statics);
+                    owner.Record(type);
                     return statics;
                 }
             }

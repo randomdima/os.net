@@ -216,8 +216,8 @@ namespace OsNet.Kernel.Testing
         /// <summary>The app domain's exception objects for runtime-detected errors (hardware faults in app code).</summary>
         private static void AppRuntimeException()
         {
-            Assert.True(AppClassLibrary.CreateRuntimeException(4) != null, "DivideByZeroException created");
-            Assert.True(AppClassLibrary.CreateRuntimeException(8) != null, "NullReferenceException created");
+            Assert.True(AppClassLibrary.CreateRuntimeException(ExecutionEngine.Context, 4) != null, "DivideByZeroException created");
+            Assert.True(AppClassLibrary.CreateRuntimeException(ExecutionEngine.Context, 8) != null, "NullReferenceException created");
         }
 
         private static void ObjectsExceptions()

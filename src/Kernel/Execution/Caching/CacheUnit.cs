@@ -346,6 +346,8 @@ namespace OsNet.Kernel.Execution.Caching
             private readonly bool[] _stale;
             private readonly Dictionary<string, int> _byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
+            public AppTypeSystemContext Universe => _context.Universe;
+
             public Modules(LoadContext context, string[] names, Guid[] mvids)
             {
                 _context = context;

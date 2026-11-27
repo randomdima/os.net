@@ -114,7 +114,13 @@ namespace OsNet.Kernel.Runtime
                 CollectForStress();
             void* obj = GcAlloc(&PerCpu.ReadCurrentThread()->AllocContext, (nuint)size, flags);
             if (obj == null)
+            {
+                LeaveCooperative(saved);
+                // The engine throws an isolated app's own OutOfMemoryException, where the thread holds no kernel lock to unwind through.
+                if (OutOfMemory != null && PerCpu.This->KernelLockDepth == 0 && PerCpu.This->SpinLockDepth == 0)
+                    OutOfMemory(type);
                 Panic.Halt("managed heap exhausted");
+            }
             *(MethodTable**)obj = type;
             if (type->HasComponentSize)
                 *(int*)((byte*)obj + sizeof(nint)) = length;
@@ -123,6 +129,12 @@ namespace OsNet.Kernel.Runtime
             LeaveCooperative(saved);
             return obj;
         }
+
+        /// <summary>
+        /// The engine's, given an allocation of <c>type</c> the heap cannot satisfy even after a collection: throws the app
+        /// world's exception when it may, else returns and the machine halts.
+        /// </summary>
+        public static delegate*<MethodTable*, void> OutOfMemory;
 
         /// <summary>A blocking collection of <paramref name="generation"/> (-1: the GC chooses; 2: everything).</summary>
         public static void Collect(int generation = 2)
@@ -307,7 +319,7 @@ namespace OsNet.Kernel.Runtime
 
         private static void ScanFromHere(ulong stackPointer)
         {
-            Execution.ContextCollector.Scanning(Scheduler.Current->Id);
+            Execution.ContextCollector.Scanning(Scheduler.Current);
             ScanRange(stackPointer, Scheduler.Current->StackTop);
         }
 
@@ -322,7 +334,7 @@ namespace OsNet.Kernel.Runtime
             }
             if (thread == Scheduler.Current || thread->State == Threading.ThreadState.Exited || thread->StackTop == 0)
                 return;
-            Execution.ContextCollector.Scanning(thread->Id);
+            Execution.ContextCollector.Scanning(thread);
             // A thread running on a parked CPU: its registers are spilled below SuspendedRsp; SavedRsp is stale.
             ScanRange(thread->SuspendedRsp != 0 ? thread->SuspendedRsp : thread->SavedRsp, thread->StackTop);
         }

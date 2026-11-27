@@ -230,6 +230,35 @@ public sealed class FatTests : IDisposable
         AssertConsistent();
     }
 
+    /// <summary>
+    /// A private directory (the host's JIT code cache) is out of reach for callers the predicate refuses, by any path or
+    /// spelling of it, and reachable for the others.
+    /// </summary>
+    [Fact]
+    public void PrivateDirectoryRefusesOthers()
+    {
+        var files = new Vfs();
+        files.Mount(new FatFileSystem(FatVolume.Mount(_device)!, "disk", device: 2).Root);
+        VfsNode disk = files.Resolve("/disk", out _)!;
+        Assert.Equal(0, disk.Create("cache", directory: true, out _));
+        VfsNode cache = files.Resolve("/disk/cache", out _)!;
+        Assert.Equal(0, cache.Create("shared.jitcache", directory: false, out _));
+        bool host = false;
+        files.MayEnterPrivate = () => host;
+        files.MakePrivate(cache);
+        foreach (string path in new[] { "/disk/cache", "/disk/CACHE/shared.jitcache", "/disk/./x/../cache/shared.jitcache", "disk//cache" })
+        {
+            Assert.Null(files.Resolve(path, out int error));
+            Assert.Equal(Errno.EACCES, error);
+        }
+        Assert.Null(files.ResolveParent("/disk/cache/planted.jitcache", out _, out int parentError));
+        Assert.Equal(Errno.EACCES, parentError);
+        Assert.NotNull(files.Resolve("/disk", out _));
+        host = true;
+        Assert.NotNull(files.Resolve("/disk/cache/shared.jitcache", out _));
+        AssertConsistent();
+    }
+
     [Fact]
     public void ReplacesFilesAcrossMounts()
     {

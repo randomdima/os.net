@@ -47,9 +47,6 @@ namespace OsNet.Kernel.Execution
         [RuntimeImport("memset"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void NativeMemset();
 
-        /// <summary>Interned string literals: each value maps to a GC handle holding one app-world string.</summary>
-        private static readonly Dictionary<string, nint> s_stringLiterals = new Dictionary<string, nint>();
-
         private static void RegisterObjectCallbacks()
         {
             Set(JitCallback.getClassSize, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, uint>)&GetClassSize);
@@ -353,7 +350,7 @@ namespace OsNet.Kernel.Execution
             WellKnownType type = token->hMethod != null ? WellKnownType.RuntimeMethodHandle
                 : token->hField != null ? WellKnownType.RuntimeFieldHandle
                 : WellKnownType.RuntimeTypeHandle;
-            return ObjectToHandle(ExecutionEngine.Context.GetWellKnownType(type));
+            return ObjectToHandle(Compiling.GetWellKnownType(type));
         }
 
         /// <remarks>
@@ -451,31 +448,33 @@ namespace OsNet.Kernel.Execution
         /// Runtime helpers: the kernel's runtime exports where ILC binds to them by name, and methods of the app
         /// domain's own CoreLib where ILC binds to managed code (JitHelper.GetEntryPoint).
         /// </summary>
-        /// <summary>Helper targets by helper id, resolved once (the CoreLib ones need a type-system lookup); racing threads resolve the same.</summary>
-        private static readonly void*[] s_helpers = new void*[(int)CorInfoHelpFunc.CORINFO_HELP_COUNT];
-
         private static void GetHelperFtn(IntPtr self, IntPtr* exception, CorInfoHelpFunc helper, CORINFO_CONST_LOOKUP* entryPoint, CORINFO_METHOD_STRUCT_** method)
         {
             entryPoint->accessType = InfoAccessType.IAT_VALUE;
-            entryPoint->addr = HelperAddress(helper);
+            entryPoint->addr = HelperAddress(Compiling, helper);
             Note(entryPoint->addr, SymbolKind.Helper, null, (long)helper);
             if (method != null)
                 *method = null;
         }
 
-        /// <summary>Where calls to <paramref name="helper"/> go.</summary>
-        public static void* HelperAddress(CorInfoHelpFunc helper)
+        /// <summary>Where calls to <paramref name="helper"/> go from code of <paramref name="universe"/>.</summary>
+        /// <remarks>Resolved once per universe (the CoreLib ones need a type-system lookup); racing threads resolve the same.</remarks>
+        public static void* HelperAddress(AppTypeSystemContext universe, CorInfoHelpFunc helper)
         {
-            if ((uint)helper >= (uint)s_helpers.Length)
+            void*[] helpers = universe.Helpers;
+            if ((uint)helper >= (uint)helpers.Length)
                 throw new NotSupportedException("JIT helper out of range");
-            void* target = s_helpers[(int)helper];
+            void* target = helpers[(int)helper];
             if (target == null)
-                s_helpers[(int)helper] = target = HelperTarget(helper);
+                helpers[(int)helper] = target = HelperTarget(universe, helper);
             return target;
         }
 
-        private static void* HelperTarget(CorInfoHelpFunc helper)
+        private static void* HelperTarget(AppTypeSystemContext universe, CorInfoHelpFunc helper)
         {
+            void* CoreLibEntryPoint(string typeNamespace, string typeName, string methodName)
+                => MethodEntryPoints.EntryPoint(universe.CoreLibMethod(typeNamespace, typeName, methodName));
+
             return helper switch
             {
                 CorInfoHelpFunc.CORINFO_HELP_NEWSFAST => (delegate*<void>)&NewFast,
@@ -564,9 +563,6 @@ namespace OsNet.Kernel.Execution
         /// <summary>CORINFO_HELP_FIELDDESC_TO_STUBRUNTIMEFIELD: <c>ldtoken</c> of a field.</summary>
         private static void* RuntimeFieldHandleOf(CORINFO_FIELD_STRUCT_* field) => AppReflection.RuntimeFieldHandle(HandleToObject(field));
 
-        private static void* CoreLibEntryPoint(string typeNamespace, string typeName, string methodName)
-            => MethodEntryPoints.EntryPoint(CoreLib.Method(typeNamespace, typeName, methodName));
-
         /// <summary>The literal's characters from <paramref name="startIndex"/>, for constant folding; returns the remaining length.</summary>
         private static int GetStringLiteral(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, char* buffer, int size, int startIndex)
         {
@@ -581,32 +577,56 @@ namespace OsNet.Kernel.Execution
         private static InfoAccessType ConstructStringLiteral(IntPtr self, IntPtr* exception, CORINFO_MODULE_STRUCT_* scope, uint token, void** value)
         {
             var text = (string)HandleToObject(scope).GetObject((int)token);
-            nint handle = StringLiteralHandle(text);
+            nint handle = StringLiteralHandle(Compiling, text);
             *value = (void*)handle;
             Note(*value, SymbolKind.StringLiteral, text);
             return InfoAccessType.IAT_PVALUE;
         }
 
-        /// <summary>The handle slot holding the interned app-world string <paramref name="text"/>.</summary>
-        public static nint StringLiteralHandle(string text)
+        /// <summary>The slot holding <paramref name="universe"/>'s interned string <paramref name="text"/>.</summary>
+        /// <remarks>
+        /// The trusted universe's is a strong GC handle. An isolated universe's literal must die with it: the string is
+        /// pinned, its slot is in the universe's type memory, and the universe's keeper roots it (as a static would be).
+        /// </remarks>
+        public static nint StringLiteralHandle(AppTypeSystemContext universe, string text)
         {
-            nint handle;
-            lock (s_stringLiterals)
-                LiteralHandle(text, out handle);
-            return handle;
-        }
-
-        private static void LiteralHandle(string text, out nint handle)
-        {
-            if (!s_stringLiterals.TryGetValue(text, out handle))
+            Dictionary<string, nint> literals = universe.StringLiterals;
+            nint slot;
+            lock (literals)
             {
-                MethodTable* stringType = RuntimeTypes.Get(ExecutionEngine.Context.GetWellKnownType(WellKnownType.String));
-                byte* str = (byte*)GcHeap.NewArrayUnchecked(stringType, text.Length);
-                char* chars = (char*)(str + sizeof(void*) + sizeof(int));     // after MethodTable* and Length
-                for (int i = 0; i < text.Length; i++)
-                    chars[i] = text[i];
-                handle = (nint)RuntimeServices.AllocateHandle(str);
-                s_stringLiterals.Add(text, handle);
+                if (literals.TryGetValue(text, out slot))
+                    return slot;
+            }
+            LoadContext owner = universe.Shared;
+            owner.BeginUse();
+            try
+            {
+                lock (literals)
+                {
+                    if (literals.TryGetValue(text, out slot))
+                        return slot;
+                    MethodTable* stringType = RuntimeTypes.Get(universe.GetWellKnownType(WellKnownType.String));
+                    byte* str = (byte*)(owner.IsCollectible ? GcHeap.NewPinnedArray(stringType, text.Length) : GcHeap.NewArrayUnchecked(stringType, text.Length));
+                    char* chars = (char*)(str + sizeof(void*) + sizeof(int));     // after MethodTable* and Length
+                    for (int i = 0; i < text.Length; i++)
+                        chars[i] = text[i];
+                    if (owner.IsCollectible)
+                    {
+                        slot = (nint)owner.AllocateTypeMemory((ulong)sizeof(void*));
+                        *(void**)slot = str;
+                        owner.AddStaticRoot(str);
+                    }
+                    else
+                    {
+                        slot = (nint)RuntimeServices.AllocateHandle(str);
+                    }
+                    literals.Add(text, slot);
+                    return slot;
+                }
+            }
+            finally
+            {
+                owner.EndUse();
             }
         }
 

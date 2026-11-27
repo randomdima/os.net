@@ -36,7 +36,7 @@ namespace OsNet.Kernel.Execution
                     {
                         if (!HasCallableAsyncVariant(method))
                             break;
-                        method = ExecutionEngine.Context.GetAsyncVariantMethod(method);
+                        method = Universes.Of(method).GetAsyncVariantMethod(method);
                     }
                     token->hMethod = ObjectToHandle(method);
                     token->hClass = ObjectToHandle(method.OwningType);

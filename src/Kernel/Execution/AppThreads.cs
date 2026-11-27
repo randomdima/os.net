@@ -5,12 +5,15 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// Threads of the app world: the runtime hooks behind the app CoreLib's <c>System.Threading.Thread</c>
+    /// Threads of the app world: the runtime hooks behind each universe's CoreLib <c>System.Threading.Thread</c>
     /// (NativeAOT's Thread.NativeAot.Unix.cs), backed by kernel scheduler threads.
     /// </summary>
     /// <remarks>
-    /// These bind by name for app code only (<see cref="NativeBinding"/>), so the app domain's thread-exit callback
-    /// never replaces the kernel's own.
+    /// These bind by name for app code only (<see cref="NativeBinding"/>), so no universe's thread-exit callback replaces
+    /// the kernel's own. A thread belongs to the universe whose CoreLib started it (<see cref="ThreadControlBlock.UniverseId"/>):
+    /// its exit callback is that universe's, and an isolated universe's teardown ends it (<see cref="Isolation"/>). Which
+    /// universe calls is told by the binding: the trusted one's code binds these, an isolated one's the variants that take
+    /// the calling thread's universe, as only its own threads run its code.
     /// </remarks>
     internal static unsafe class AppThreads
     {
@@ -20,20 +23,27 @@ namespace OsNet.Kernel.Execution
             public nint Parameter;
         }
 
-        private static delegate* unmanaged<void> s_exitCallback;
-
         /// <summary>SystemNative_CreateThread: runs <paramref name="entry"/>(<paramref name="parameter"/>) on a new kernel thread.</summary>
         /// <param name="stackSize">0 for the default. Smaller requests get the default: RyuJIT compiles on the calling thread's stack.</param>
         /// <remarks>Detached, as upstream's pthread: <c>Thread.Join</c> waits on a managed event.</remarks>
         public static bool Create(nint stackSize, delegate* unmanaged<nint, nint> entry, nint parameter)
+            => Create(ExecutionEngine.Context, stackSize, entry, parameter);
+
+        /// <summary>SystemNative_CreateThread as an isolated universe's code binds it.</summary>
+        public static bool CreateIsolated(nint stackSize, delegate* unmanaged<nint, nint> entry, nint parameter)
+            => Create(Universes.OfCurrentThread(), stackSize, entry, parameter);
+
+        private static bool Create(AppTypeSystemContext universe, nint stackSize, delegate* unmanaged<nint, nint> entry, nint parameter)
         {
+            if (universe.Doomed)
+                return false;
             var start = (Start*)NativeHeap.Allocate((ulong)sizeof(Start));
             start->Entry = entry;
             start->Parameter = parameter;
             ulong stackBytes = (ulong)stackSize > Scheduler.DefaultStackBytes ? (ulong)stackSize : Scheduler.DefaultStackBytes;
             if (stackBytes > KernelAddressSpace.MaxStackBytes)
                 stackBytes = KernelAddressSpace.MaxStackBytes;      // committed on demand anyway: the size only bounds growth
-            Scheduler.Create(&Run, start, joinable: false, stackBytes, ThreadRole.App);
+            Scheduler.Create(&Run, start, joinable: false, stackBytes, ThreadRole.App, universe.Id, universe.Pool);
             return true;
         }
 
@@ -45,29 +55,30 @@ namespace OsNet.Kernel.Execution
             Detach();
         }
 
+        /// <summary>The thread runs no more app code: its universe's CoreLib forgets it, its thread statics go.</summary>
         private static void Detach()
         {
-            if (s_exitCallback != null)
-                s_exitCallback();
+            ThreadControlBlock* self = Scheduler.Current;
+            if (self->Doomed == 0 && Universes.Find(self->UniverseId) is { ThreadExitCallback: not null } universe)
+                universe.ThreadExitCallback();
             Statics.ReleaseThreadStatics();
         }
 
         /// <summary>
-        /// An app exception nothing on this thread handles (dispatch is still in its first pass): reported through
-        /// <c>OsNet.Runtime.AppHost</c>, then only this thread ends, not the machine (Tech-Debt C28). Returns, so the
-        /// caller fails fast, on the boot thread, which nothing would replace.
+        /// An app exception nothing on this thread handles (dispatch is still in its first pass): reported through the
+        /// exception's universe's <c>OsNet.Runtime.AppHost</c>, then only this thread ends, not the machine (Tech-Debt C28).
+        /// Returns, so the caller fails fast, on the boot thread, which nothing would replace.
         /// </summary>
         /// <remarks>No <c>finally</c> of the abandoned frames runs: locks they hold stay held.</remarks>
         public static void EndOnUnhandledException(void* exception)
         {
             if (Scheduler.Current->BorrowedStack)
                 return;
-            MetadataType host = ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)?
-                .GetType("OsNet.Runtime"u8, "AppHost"u8, throwIfNotFound: false) as MetadataType;
-            MethodDesc report = host?.GetMethod("ReportUnhandledOnThread"u8, null);
+            AppTypeSystemContext universe = Universes.OfMethodTable(*(Runtime.MethodTable**)exception) ?? ExecutionEngine.Context;
+            MethodDesc report = universe.OsNetRuntimeType("AppHost")?.GetMethod("ReportUnhandledOnThread"u8, null);
             try
             {
-                if (report != null)
+                if (report != null && !universe.Doomed)
                     ((delegate*<void*, void>)MethodEntryPoints.Code(report))(exception);
             }
             catch (JitFailure)
@@ -95,17 +106,36 @@ namespace OsNet.Kernel.Execution
             Scheduler.Exit();
         }
 
+        /// <summary>
+        /// Ends the calling thread of a universe being torn down, from a wait its universe's code called directly: it holds
+        /// nothing of another universe's, and its own universe runs no more code, so neither its <c>finally</c> blocks
+        /// nor its CoreLib's exit callback run.
+        /// </summary>
+        public static void ExitDoomed()
+        {
+            Statics.ReleaseThreadStatics();
+            Scheduler.Exit();
+        }
+
         /// <summary>OsNetApps_FailFast: <c>Environment.FailFast</c> outside any app (the host's own code) stops the machine, as upstream stops the process.</summary>
         public static void FailFast(char* message, int length) => Diagnostics.Panic.Halt("FailFast: " + new string(message, 0, length));
 
-        /// <summary>RhGetThreadEntryPointAddress: the app CoreLib's [UnmanagedCallersOnly] Thread.ThreadEntryPoint.</summary>
-        public static void* EntryPointAddress()
-            => MethodEntryPoints.Code(CoreLib.Method("System.Threading", "Thread", "ThreadEntryPoint"));
+        /// <summary>RhGetThreadEntryPointAddress: the trusted CoreLib's [UnmanagedCallersOnly] Thread.ThreadEntryPoint.</summary>
+        public static void* EntryPointAddress() => EntryPointAddress(ExecutionEngine.Context);
+
+        /// <summary>RhGetThreadEntryPointAddress as an isolated universe's code binds it.</summary>
+        public static void* EntryPointAddressIsolated() => EntryPointAddress(Universes.OfCurrentThread());
+
+        private static void* EntryPointAddress(AppTypeSystemContext universe)
+            => MethodEntryPoints.Code(universe.CoreLibMethod("System.Threading", "Thread", "ThreadEntryPoint"));
 
         /// <summary>RhGetDefaultStackSize: every kernel thread gets the scheduler's stack size.</summary>
         public static nint DefaultStackSize() => (nint)Scheduler.DefaultStackBytes;
 
-        /// <summary>RhSetThreadExitCallback: called when an app thread's entry returns.</summary>
-        public static void SetExitCallback(delegate* unmanaged<void> callback) => s_exitCallback = callback;
+        /// <summary>RhSetThreadExitCallback: called when one of the trusted universe's threads ends.</summary>
+        public static void SetExitCallback(delegate* unmanaged<void> callback) => ExecutionEngine.Context.ThreadExitCallback = callback;
+
+        /// <summary>RhSetThreadExitCallback as an isolated universe's code binds it.</summary>
+        public static void SetExitCallbackIsolated(delegate* unmanaged<void> callback) => Universes.OfCurrentThread().ThreadExitCallback = callback;
     }
 }

@@ -46,7 +46,7 @@ namespace OsNet.Kernel.Threading
     /// <remarks>
     /// The first two fields are read by boot/entry.S (TCB_ExInfoHead); keep them in place.
     /// </remarks>
-    [StructLayout(LayoutKind.Explicit, Size = 0x140)]
+    [StructLayout(LayoutKind.Explicit, Size = 0x160)]
     internal unsafe struct ThreadControlBlock
     {
         /// <summary>Stack pointer saved by osnet_switch_context while the thread is not running.</summary>
@@ -126,6 +126,14 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0xF8)] public int EngineDepth;
         /// <summary>The thread's allocation context: small objects are bumped out of it (Runtime.GcHeap).</summary>
         [FieldOffset(0x100)] public Runtime.GcAllocContext AllocContext;
+        /// <summary>The type universe whose code the thread was started for (OS-Plan.md §3.11): 0 for the trusted one.</summary>
+        [FieldOffset(0x140)] public int UniverseId;
+        /// <summary>Set when the thread's isolated universe is torn down: its next wait from that universe's code ends it.</summary>
+        [FieldOffset(0x144)] public byte Doomed;
+        /// <summary>Nonzero while the thread waits on behalf of its isolated universe's code, where teardown may end it.</summary>
+        [FieldOffset(0x145)] public byte IsolatedWait;
+        /// <summary>The thread pool the thread's universe runs (<see cref="PoolScheduling"/>); null for the trusted one's.</summary>
+        [FieldOffset(0x148)] public PoolDomain* Pool;
     }
 
     /// <summary>FIFO of threads (a wait queue or a run queue), guarded by its owner's <see cref="SpinLock"/>.</summary>

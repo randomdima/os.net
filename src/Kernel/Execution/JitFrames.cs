@@ -43,6 +43,8 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>Compiled methods; a frame description's <see cref="FrameDescription.JitMethod"/> is an index here plus 1.</summary>
         private static readonly List<MethodDesc> s_methods = new List<MethodDesc>();
+        /// <summary>Indexes of collected contexts' methods, whose frames were unregistered: reused.</summary>
+        private static readonly Stack<int> s_freeIndexes = new Stack<int>();
 
         /// <summary>The JIT-compiled method a return address belongs to (it may point just past the method), for diagnostics; null if none.</summary>
         public static string Describe(ulong address) => MethodAt(address - 1)?.ToString();
@@ -63,7 +65,10 @@ namespace OsNet.Kernel.Execution
             lock (s_methods)
             {
                 foreach (int index in indexes)
+                {
                     s_methods[index - 1] = null;
+                    s_freeIndexes.Push(index);
+                }
             }
         }
 
@@ -76,8 +81,15 @@ namespace OsNet.Kernel.Execution
             int method;
             lock (s_methods)
             {
-                s_methods.Add(compiled);
-                method = s_methods.Count;
+                if (s_freeIndexes.TryPop(out method))
+                {
+                    s_methods[method - 1] = compiled;
+                }
+                else
+                {
+                    s_methods.Add(compiled);
+                    method = s_methods.Count;
+                }
             }
             owner.RecordFrameMethod(method);
 

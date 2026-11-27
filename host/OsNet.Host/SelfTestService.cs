@@ -35,6 +35,8 @@ namespace OsNet.Host
             await Check("host.app_releases_descriptors", AppReleasesDescriptors);
             await Check("host.apps_share_services", AppsShareServices);
             await Check("host.app_crash_contained", AppCrashContained);
+            await Check("host.isolated_uses_service", IsolatedUsesService);
+            await Check("host.isolated_contained", IsolatedContained);
             Nucleus.TestsDone();
         }, stoppingToken);
 
@@ -97,13 +99,120 @@ namespace OsNet.Host
                 await Task.Delay(100);
             int direct = apps.Run("greetclient");
             OsNet.Apps.IRunningApp watcher = apps.Start("greetclient watch");
-            await Task.Delay(3000);
+            await Watching(apps);
             int serverExit = await server.StopAsync();
             int watcherExit = await watcher.Completion.WaitAsync(TimeSpan.FromSeconds(60));
             bool unloaded = await Unloaded(server) && await Unloaded(watcher);
             logger.LogInformation("greetclient {Direct}, watching {Watcher}; greetserver stopped with {Server}; both unloaded: {Unloaded}",
                 direct, watcherExit, serverExit, unloaded);
             return direct == 0 && watcherExit == 0 && serverExit == 0 && unloaded && !apps.Exports.Exported().Any(export => export.Name == "greeter");
+        }
+
+        /// <summary>
+        /// apps/GreetClient, isolated (OS-Plan.md P9), uses apps/GreetServer's greeter through the same contract: strings, a
+        /// record, a list and its wrapped callback cross by copy, and a private object is refused. Then both proxies are
+        /// timed, forwarding and copying, and the isolated client survives the server's stop, as the trusted one does.
+        /// </summary>
+        private async Task<bool> IsolatedUsesService()
+        {
+            Apps.AppManager apps = AppManager;
+            OsNet.Apps.IRunningApp server = apps.Start("greetserver");
+            for (int i = 0; i < 600 && !apps.Exports.Exported().Any(export => export.Name == "greeter"); i++)
+                await Task.Delay(100);
+            int isolated = apps.Run("-i greetclient");
+            int forwarding = apps.Run("greetclient bench 2000");
+            int copying = apps.Run("-i greetclient bench 2000");
+            OsNet.Apps.IRunningApp watcher = apps.Start("-i greetclient watch");
+            await Watching(apps);
+            int serverExit = await server.StopAsync();
+            int watcherExit = await watcher.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+            bool unloaded = await Unloaded(server) && await Unloaded(watcher);
+            logger.LogInformation("isolated greetclient {Isolated}, benches {Forwarding}/{Copying}, watching {Watcher}; greetserver stopped with {Server}; unloaded: {Unloaded}",
+                isolated, forwarding, copying, watcherExit, serverExit, unloaded);
+            return isolated == 0 && forwarding == 0 && copying == 0 && watcherExit == 0 && serverExit == 0 && unloaded && watcher.Isolated;
+        }
+
+        /// <summary>
+        /// apps/Hostile, isolated, leaks descriptors, 32 MiB, threads, a timer and GC handles, hands the greeter a private
+        /// object and tries to write the code cache, then crashes. It ends with 255; its descriptors close, its port is free,
+        /// its universe is reclaimed with its memory, the cache is as it was, and the host, a trusted app and the greeter work.
+        /// </summary>
+        private async Task<bool> IsolatedContained()
+        {
+            Apps.AppManager apps = AppManager;
+            OsNet.Apps.IRunningApp server = apps.Start("greetserver");
+            for (int i = 0; i < 600 && !apps.Exports.Exported().Any(export => export.Name == "greeter"); i++)
+                await Task.Delay(100);
+            await CodeCacheService.SettleAsync(TimeSpan.FromSeconds(30));
+            string cacheBefore = CacheListing();
+            long liveBefore = LiveBytes();
+            OsNet.Apps.IRunningApp hostile = apps.Start("-i hostile");
+            int exitCode = await hostile.Completion.WaitAsync(TimeSpan.FromSeconds(120));
+            bool unloaded = await Unloaded(hostile);
+            int left = hostile.OpenDescriptors;
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 7778);
+            listener.Start();
+            long liveAfter = LiveBytes();
+            await CodeCacheService.SettleAsync(TimeSpan.FromSeconds(30));
+            bool cacheKept = CacheListing() == cacheBefore;
+            OsNet.Apps.IRunningApp aborting = apps.Start("-i hostile abort");
+            int abortExit = await aborting.Completion.WaitAsync(TimeSpan.FromSeconds(120));
+            bool abortUnloaded = await Unloaded(aborting);
+            bool trusted = apps.Run("hello") == 0 && apps.Run("greetclient") == 0;
+            int serverExit = await server.StopAsync();
+            bool serverUnloaded = await Unloaded(server);
+            logger.LogInformation("hostile ended with {ExitCode}; {Left} descriptors left; unloaded: {Unloaded}; GC heap live {Before} -> {After} KiB; cache unchanged: {Cache}; aborting hostile ended with {Abort}, unloaded: {AbortUnloaded}; trusted apps after: {Trusted}",
+                exitCode, left, unloaded, liveBefore / 1024, liveAfter / 1024, cacheKept, abortExit, abortUnloaded, trusted);
+            // Its 32 MiB of ballast went with it; the host itself grows meanwhile (code it compiled for the BCL ABI, records).
+            return exitCode == OsNet.Apps.IAppManager.Crashed && left == 0 && unloaded && liveAfter < liveBefore + 16 * 1024 * 1024
+                && cacheKept && abortExit == OsNet.Apps.IAppManager.Crashed && abortUnloaded && trusted && serverExit == 0 && serverUnloaded;
+        }
+
+        /// <summary>Live bytes in the GC heap after full collections, with finalizers run in between.</summary>
+        private static long LiveBytes()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            return GC.GetTotalMemory(forceFullCollection: true);
+        }
+
+        /// <summary>
+        /// What hostile tried to write in the code cache, as the host sees it: the files it targeted that the host had
+        /// written (size and hash), and whether its planted file exists. The host may write the app's own image meanwhile.
+        /// </summary>
+        private static string CacheListing()
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (string name in new[] { "shared.jitcache", "apps/hello.jitcache", "planted.jitcache" })
+            {
+                string file = CodeCacheService.Directory + "/" + name;
+                if (!System.IO.File.Exists(file))
+                {
+                    text.Append(name).Append(" absent\n");
+                    continue;
+                }
+                byte[] bytes = System.IO.File.ReadAllBytes(file);
+                text.Append(name).Append(' ').Append(bytes.Length).Append(' ').Append(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))).Append('\n');
+            }
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Until a watching greetclient has greeted a few times (an isolated one may take long to start), at most a minute.
+        /// The contract is a disk library the host does not reference: its greeting count is read by reflection.
+        /// </summary>
+        private static async Task Watching(Apps.AppManager apps)
+        {
+            Type contract = Type.GetType("OsNet.Samples.Greeting.IGreeter, OsNet.Samples.Greeting", throwOnError: true);
+            OsNet.Runtime.IRevocable greeter = apps.Exports.ImportRevocable("greeter", contract);
+            System.Reflection.PropertyInfo count = contract.GetProperty("Count");
+            int Count() => (int)count.GetValue(greeter.Target);
+            int before = Count();
+            for (int i = 0; i < 600 && Count() < before + 3; i++)
+                await Task.Delay(100);
         }
 
         /// <summary>An exception nothing handles on one of an app's threads ends that app with 255; the host carries on.</summary>

@@ -28,7 +28,7 @@ namespace OsNet.Kernel.Threading
 #pragma warning restore CS0169
 
         [RuntimeExport("SystemNative_LowLevelFutex_WaitOnAddress")]
-        private static void WaitOnAddress(int* address, int comparand)
+        internal static void WaitOnAddress(int* address, int comparand)
         {
             Bucket* bucket = BucketOf(address);
             ulong flags = bucket->Lock.Acquire();
@@ -43,7 +43,7 @@ namespace OsNet.Kernel.Threading
 
         /// <returns>1 if woken or the value already differed, 0 on timeout.</returns>
         [RuntimeExport("SystemNative_LowLevelFutex_WaitOnAddressTimeout")]
-        private static int WaitOnAddressTimeout(int* address, int comparand, int timeoutMilliseconds)
+        internal static int WaitOnAddressTimeout(int* address, int comparand, int timeoutMilliseconds)
         {
             bool woken = true;
             Bucket* bucket = BucketOf(address);
@@ -102,10 +102,10 @@ namespace OsNet.Kernel.Threading
         }
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Create")]
-        private static void* Create() => NativeHeap.AllocateZeroed((ulong)sizeof(Monitor));
+        internal static void* Create() => NativeHeap.AllocateZeroed((ulong)sizeof(Monitor));
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Destroy")]
-        private static void Destroy(Monitor* monitor) => NativeHeap.Free(monitor);
+        internal static void Destroy(void* monitor) => NativeHeap.Free(monitor);
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Acquire")]
         private static void Acquire(Monitor* monitor)
@@ -143,6 +143,48 @@ namespace OsNet.Kernel.Threading
             Lock(monitor);
             monitor->Lock.Release(flags);
             return signalled ? 1 : 0;
+        }
+
+        /// <summary>
+        /// <see cref="Acquire"/> for a thread of an isolated universe (<c>Execution.Isolation</c>): gives up, not holding the
+        /// monitor, once the thread is doomed.
+        /// </summary>
+        internal static bool AcquireOrDoom(void* handle)
+        {
+            var monitor = (Monitor*)handle;
+            ulong flags = monitor->Lock.Acquire();
+            bool locked = LockOrDoom(monitor);
+            monitor->Lock.Release(flags);
+            return locked;
+        }
+
+        /// <summary>
+        /// <see cref="Wait"/> (<paramref name="timeoutMilliseconds"/> -1) or <see cref="TimedWait"/> for a thread of an
+        /// isolated universe: a teardown ends the wait like a timeout, and the monitor is then not taken again.
+        /// </summary>
+        /// <returns>1 if signalled, 0 on timeout; -1 if the thread is doomed (the monitor is not held).</returns>
+        internal static int WaitOrDoom(void* handle, int timeoutMilliseconds)
+        {
+            var monitor = (Monitor*)handle;
+            ulong flags = monitor->Lock.Acquire();
+            Unlock(monitor);
+            ulong timeout = timeoutMilliseconds < 0 ? ulong.MaxValue : (ulong)timeoutMilliseconds;
+            bool signalled = Scheduler.BlockWithTimeout(&monitor->ConditionWaiters, &monitor->Lock, timeout, WaitKind.UserBlock);
+            int result = Scheduler.Current->Doomed != 0 || !LockOrDoom(monitor) ? -1 : signalled ? 1 : 0;
+            monitor->Lock.Release(flags);
+            return result;
+        }
+
+        private static bool LockOrDoom(Monitor* monitor)
+        {
+            while (monitor->Locked)
+            {
+                if (Scheduler.Current->Doomed != 0)
+                    return false;
+                Scheduler.Block(&monitor->LockWaiters, &monitor->Lock, WaitKind.UserBlock);
+            }
+            monitor->Locked = true;
+            return true;
         }
 
         [RuntimeExport("SystemNative_LowLevelMonitor_Signal_Release")]

@@ -52,6 +52,39 @@ namespace OsNet.Host.Apps
             return (TContract)Activator.CreateInstance(ProxyType(typeof(TContract)), export.Revocable);
         }
 
+        /// <summary>
+        /// Exports a service of an isolated app (OS-Plan.md §3.11): <paramref name="service"/> is a copying proxy to it, of
+        /// <paramref name="contract"/>; importers get a revocable proxy over it, cut when the isolated app stops.
+        /// </summary>
+        public void AddRemote(IAppEnvironment owner, string name, Type contract, object service)
+        {
+            ArgumentNullException.ThrowIfNull(service);
+            ProxyType(contract);
+            var revocable = (IRevocable)Activator.CreateInstance(typeof(Revocable<>).MakeGenericType(contract), service, owner, name);
+            var export = new Export(name, contract, revocable, revocable.Revoke, owner?.Id ?? 0);
+            lock (_gate)
+            {
+                if (!_byName.TryAdd(name, export))
+                    throw new InvalidOperationException($"a service named {name} is exported already");
+                _all.Add(export);
+            }
+        }
+
+        /// <summary>What <paramref name="name"/> is exported as, for a copying proxy in another universe; null if nothing is.</summary>
+        /// <exception cref="InvalidCastException">It is exported under another contract.</exception>
+        public IRevocable ImportRevocable(string name, Type contract)
+        {
+            Export export;
+            lock (_gate)
+            {
+                if (!_byName.TryGetValue(name, out export))
+                    return null;
+            }
+            if (export.Contract != contract)
+                throw new InvalidCastException($"{name} is exported as {export.Contract}, not {contract}");
+            return (IRevocable)export.Revocable;
+        }
+
         public TContract Wrap<TContract>(IAppEnvironment owner, TContract target) where TContract : class
         {
             ArgumentNullException.ThrowIfNull(target);

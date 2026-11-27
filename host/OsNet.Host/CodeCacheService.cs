@@ -6,6 +6,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OsNet.Power;
+using OsNet.Runtime;
+using OsNet.Storage;
 
 namespace OsNet.Host
 {
@@ -16,12 +18,15 @@ namespace OsNet.Host
     /// fails or is cut short costs a later boot that cache, nothing else.
     /// </summary>
     /// <remarks>
-    /// With <c>jitcache.train</c> on the kernel command line the host instead writes the shared context's code to
+    /// <para>With <c>jitcache.train</c> on the kernel command line the host instead writes the shared context's code to
     /// <c>/disk/cache/boot.jitcache</c> once it has started and settled, and powers off: the image build puts that file in
-    /// the ramdisk (<c>make</c>), so the boot itself does not compile what it always compiles.
+    /// the ramdisk (<c>make</c>), so the boot itself does not compile what it always compiles.</para>
+    /// <para>Images are trusted once their checksum holds, so only the host writes them (OS-Plan.md D43, Tech-Debt E26):
+    /// <c>/disk/cache</c> is private to the host's own code; apps, trusted or isolated, cannot open anything under it. An
+    /// isolated app's code is cached under <c>isolated/</c>, keyed to isolated universes.</para>
     /// </remarks>
     internal sealed class CodeCacheService(IConfiguration configuration, IHostApplicationLifetime lifetime, IPowerControl power,
-        ILogger<CodeCacheService> logger) : IHostedService
+        Vfs files, ILogger<CodeCacheService> logger) : IHostedService
     {
         public const string Directory = "/disk/cache";
         private const string SharedFile = Directory + "/shared.jitcache";
@@ -45,11 +50,30 @@ namespace OsNet.Host
         public Task StartAsync(CancellationToken cancellationToken)
         {
             s_instance = this;
+            Protect();
             if (Training)
                 lifetime.ApplicationStarted.Register(() => _ = Task.Run(TrainAsync));
             else
                 Import(SharedContext, "shared", SharedFile);
             return Task.CompletedTask;
+        }
+
+        /// <summary>Creates the cache directory if need be, and makes it private to the host.</summary>
+        private void Protect()
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(AppDirectory);
+                System.IO.Directory.CreateDirectory(AppDirectory + "/isolated");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning("Cannot create {Path}: {Message}", AppDirectory, e.Message);
+                return;
+            }
+            files.MayEnterPrivate = static () => App.CurrentId == 0;
+            if (files.Resolve(Directory, out _) is { } directory)
+                files.MakePrivate(directory);
         }
 
         /// <summary>The host is stopping, perhaps to power off: the shared code compiled since boot goes to the disk first.</summary>
@@ -63,7 +87,14 @@ namespace OsNet.Host
         }
 
         /// <summary>Before app <paramref name="name"/> runs in context <paramref name="context"/>: its code from an earlier run.</summary>
-        public static void BeforeApp(string name, int context) => s_instance?.Import(context, name, AppFile(name));
+        /// <remarks>Read outside the caller, which may be an app starting another: the cache is the host's.</remarks>
+        public static void BeforeApp(string name, int context)
+        {
+            if (s_instance is not { } service)
+                return;
+            using (ExecutionContext.SuppressFlow())
+                Task.Run(() => service.Import(context, name, AppFile(name))).GetAwaiter().GetResult();
+        }
 
         /// <summary>
         /// Once app <paramref name="name"/> ended, before its context is collected: its code, for its next run. Read now, written
@@ -97,6 +128,13 @@ namespace OsNet.Host
         }
 
         private static string AppFile(string name) => AppDirectory + "/" + name + ".jitcache";
+
+        /// <summary>Waits until the app images being written are written (tests), at most <paramref name="timeout"/>.</summary>
+        public static async Task SettleAsync(TimeSpan timeout)
+        {
+            for (var waited = TimeSpan.Zero; s_instance != null && Volatile.Read(ref s_instance._pending) != 0 && waited < timeout; waited += TimeSpan.FromMilliseconds(50))
+                await Task.Delay(50);
+        }
 
         /// <remarks>Read into native memory, as exports are written from it: the GC heap is every app's.</remarks>
         private unsafe void Import(int context, string name, string path)

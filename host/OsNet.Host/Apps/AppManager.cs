@@ -19,6 +19,11 @@ namespace OsNet.Host.Apps
     /// on a thread of its own. Stopping it cancels its token, waits a while, closes its descriptors (which wakes threads
     /// blocked on them), disposes its scope and unloads its context. An app whose thread fails is stopped the same way.
     /// </summary>
+    /// <remarks>
+    /// An untrusted app (<c>-i</c> before its name, or listed in <c>Apps:Isolated</c>) runs isolated (§3.11, P9): in a type
+    /// universe of its own, given every assembly it references, reaching services through copying proxies
+    /// (<see cref="IsolationBroker"/>); its end tears the universe down, which ends whatever threads it left.
+    /// </remarks>
     internal sealed class AppManager : IAppManager, IHostedService
     {
         /// <summary>How long a stopped app gets to return by itself, before and after its descriptors close.</summary>
@@ -40,6 +45,7 @@ namespace OsNet.Host.Apps
             _logger = loggers.CreateLogger<AppManager>();
             s_instance = this;
             AppHost.OnCrash(OnCrash);
+            OsNet.Platform.SystemNativeSocketEvents.IsIsolatedApp = id => FindRunning(id) is { Isolated: true };
         }
 
         public ServiceExports Exports { get; }
@@ -66,8 +72,24 @@ namespace OsNet.Host.Apps
                 : running.FirstOrDefault(app => app.Name == id && app.State == AppState.Running);
         }
 
+        /// <summary>The flag before an app's name that runs it isolated.</summary>
+        public const string IsolatedFlag = "-i";
+
+        /// <summary><paramref name="commandLine"/> without a leading <see cref="IsolatedFlag"/>, and whether it had one.</summary>
+        public static string WithoutFlags(string commandLine, out bool isolated)
+        {
+            string trimmed = commandLine.TrimStart();
+            isolated = trimmed == IsolatedFlag || trimmed.StartsWith(IsolatedFlag + " ", StringComparison.Ordinal);
+            return isolated ? trimmed.Substring(IsolatedFlag.Length).TrimStart() : commandLine;
+        }
+
+        private bool IsUntrusted(string name)
+            => _configuration["Apps:Isolated"] is { } list
+                && list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(name, StringComparer.OrdinalIgnoreCase);
+
         public IRunningApp Start(string commandLine)
         {
+            commandLine = WithoutFlags(commandLine, out bool isolated);
             string name = commandLine.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries) is [string first, ..] ? first : "";
             AppDescriptor descriptor = name.Length == 0 ? null : _catalog.Find(name);
             if (descriptor == null)
@@ -77,11 +99,14 @@ namespace OsNet.Host.Apps
                 if (!_catalog.HasFramework(framework))
                     throw new InvalidOperationException($"{name} needs the shared framework {framework}, which is not in {AppCatalog.SharedDirectory}");
             }
-            int id = Nucleus.CreateContext(name);
+            isolated |= IsUntrusted(name);
+            int id = isolated ? Nucleus.CreateIsolated(name) : Nucleus.CreateContext(name);
+            if (id < 0)
+                throw new InvalidOperationException($"cannot create a universe for {name}");
             if (!descriptor.InRamdisk)
-                ProvideReferences(descriptor, id);
-            CodeCacheService.BeforeApp(name, id);
-            var app = new RunningApp(this, id, descriptor, commandLine);
+                ProvideReferences(descriptor, id, isolated);
+            CodeCacheService.BeforeApp(CacheName(name, isolated), id);
+            var app = new RunningApp(this, id, descriptor, commandLine, isolated);
             lock (_running)
                 _running.Add(app);
             app.Start(HostFacades(app));
@@ -112,6 +137,15 @@ namespace OsNet.Host.Apps
             }
         }
 
+        /// <summary>An isolated app's code is cached apart: a unit is linked only into the universe kind it was made in (OS-Plan.md D43).</summary>
+        private static string CacheName(string name, bool isolated) => isolated ? "isolated/" + name : name;
+
+        public RunningApp FindRunning(int id)
+        {
+            lock (_running)
+                return _running.FirstOrDefault(candidate => candidate.Id == id);
+        }
+
         /// <summary>What every app's container starts with: the host's app-facing services, as facades bound to the app.</summary>
         public IServiceCollection HostFacades(RunningApp app)
         {
@@ -127,10 +161,10 @@ namespace OsNet.Host.Apps
 
         /// <summary>
         /// Hands the engine the app's assemblies from the disk before it runs, following static references: shared ones to
-        /// the shared context, private ones to the app's. Assemblies it loads by name alone are asked for later
-        /// (<see cref="Resolve"/>).
+        /// the shared context, private ones to the app's; an isolated app's universe gets both. Assemblies it loads by name
+        /// alone are asked for later (<see cref="Resolve"/>).
         /// </summary>
-        private void ProvideReferences(AppDescriptor descriptor, int context)
+        private void ProvideReferences(AppDescriptor descriptor, int context, bool isolated)
         {
             var pending = new Stack<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -141,7 +175,7 @@ namespace OsNet.Host.Apps
                 if (!seen.Add(assembly) || File.Exists("/system/" + assembly + ".dll"))
                     continue;
                 byte[] image = ReadAssembly(descriptor, assembly, out int target);
-                if (image == null || !ProvideImage(target == 0 ? 0 : context, assembly, image))
+                if (image == null || !ProvideImage(target == 0 && !isolated ? 0 : context, assembly, image))
                     continue;                   // not on the disk, or provided before with its references
                 foreach (string reference in AppCatalog.References(image))
                     pending.Push(reference);
@@ -166,12 +200,10 @@ namespace OsNet.Host.Apps
         /// <summary>An assembly the engine could not find for context <paramref name="context"/> (S26); true if one was provided.</summary>
         public bool Resolve(int context, string name)
         {
-            RunningApp app;
-            lock (_running)
-                app = _running.FirstOrDefault(candidate => candidate.Id == context);
+            RunningApp app = FindRunning(context);
             AppDescriptor descriptor = app == null ? null : _catalog.Find(app.Name);
             byte[] image = ReadAssembly(descriptor, name, out int target);
-            return image != null && ProvideImage(target == 0 ? 0 : context, name, image);
+            return image != null && ProvideImage(target == 0 && app is not { Isolated: true } ? 0 : context, name, image);
         }
 
         /// <summary>
@@ -185,8 +217,11 @@ namespace OsNet.Host.Apps
             if (closed != 0)
                 _logger.LogInformation("App {Name} ({Id}) ended with {Count} descriptors open; closed them", app.Name, app.Id, closed);
             app.Complete(exitCode);
-            Nucleus.UnloadContext(app.Id);
-            CodeCacheService.AfterApp(app.Name, app.Id);
+            if (app.Isolated)
+                Nucleus.TeardownIsolated(app.Id);
+            else
+                Nucleus.UnloadContext(app.Id);
+            CodeCacheService.AfterApp(CacheName(app.Name, app.Isolated), app.Id);
             Unload(app);
         }
 
@@ -200,6 +235,13 @@ namespace OsNet.Host.Apps
             _logger.LogInformation("App {Name} ({Id}) did not stop within {Seconds} s; closed its {Count} descriptors", app.Name, app.Id, GracePeriod.TotalSeconds, closed);
             if (await Finished(app))
                 return await app.Completion;
+            if (app.Isolated)
+            {
+                int alive = Nucleus.TeardownIsolated(app.Id);
+                _logger.LogInformation("App {Name} ({Id}) did not stop: its universe is torn down ({Alive} threads ended as they wait)", app.Name, app.Id, alive);
+                if (await Finished(app))
+                    return await app.Completion;
+            }
             _logger.LogWarning("App {Name} ({Id}) still runs: its code stays loaded until its threads end", app.Name, app.Id);
             app.Complete(IAppManager.StoppedExitCode);
             Unload(app);
@@ -225,11 +267,12 @@ namespace OsNet.Host.Apps
         /// </summary>
         private void Unload(RunningApp app)
         {
-            Nucleus.UnloadContext(app.Id);
+            if (!app.Isolated)
+                Nucleus.UnloadContext(app.Id);         // an isolated universe asks for it once its last thread ended
             app.MarkUnloading();
             _ = Task.Run(async () =>
             {
-                for (int attempt = 0; attempt < 5 && Nucleus.ContextState(app.Id) != 2; attempt++)
+                for (int attempt = 0; attempt < (app.Isolated ? 8 : 5) && Nucleus.ContextState(app.Id) != 2; attempt++)
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
@@ -242,11 +285,9 @@ namespace OsNet.Host.Apps
             });
         }
 
-        private void OnCrash(int id)
+        public void OnCrash(int id)
         {
-            RunningApp app;
-            lock (_running)
-                app = _running.FirstOrDefault(candidate => candidate.Id == id);
+            RunningApp app = FindRunning(id);
             if (app != null)
                 _ = Task.Run(() => app.StopAsync());
         }

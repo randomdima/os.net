@@ -150,6 +150,9 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhpNewPtrArrayFast")]
         private static void* NewReferenceArray(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length, 0);
 
+        /// <summary>An array (or string) that never moves, for runtime callers that validated <paramref name="length"/>.</summary>
+        public static void* NewPinnedArray(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length, PinnedObjectHeapFlag);
+
         /// <summary>Array allocation for runtime callers that already validated <paramref name="length"/> as non-negative.</summary>
         public static void* NewArrayUnchecked(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length, 0);
 

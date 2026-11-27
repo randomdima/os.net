@@ -25,6 +25,9 @@ namespace OsNet.Apps
 
         string CommandLine { get; }
 
+        /// <summary>Whether it runs isolated: in a type universe of its own, reaching other apps' services by copy (OS-Plan.md §3.11).</summary>
+        bool Isolated { get; }
+
         AppState State { get; }
 
         /// <summary>When it started, in <see cref="Environment.TickCount64"/> milliseconds.</summary>

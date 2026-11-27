@@ -23,6 +23,8 @@
     <!-- Service logic over ports runs here unchanged (OS-Plan.md §7). -->
     <ProjectReference Include="../../host/OsNet.Storage/OsNet.Storage.csproj" />
     <ProjectReference Include="../../host/OsNet.Network/OsNet.Network.csproj" />
+    <!-- A contract assembly with its generated proxies: copying calls are encoded and dispatched without the kernel. -->
+    <ProjectReference Include="../../apps/Greeting/Greeting.csproj" />
   </ItemGroup>
 
   <ItemGroup>

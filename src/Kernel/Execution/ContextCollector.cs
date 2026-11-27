@@ -44,11 +44,19 @@ namespace OsNet.Kernel.Execution
             public bool Referenced;
             public int Reason;
             public ulong Detail;
+            /// <summary>For a stack word: the scanned thread's role and universe.</summary>
+            public ThreadRole Role;
+            public int Universe;
+            /// <summary>For a live object: its MethodTable.</summary>
+            public nint Type;
         }
 
         private const int ReasonInUse = 1, ReasonStack = 2, ReasonObject = 3, ReasonDelegate = 4;
 
         private static bool s_trace = Boot.CommandLine.HasFlag("unload-trace");
+
+        /// <summary><c>unload-trace</c>: what keeps a context is logged.</summary>
+        public static bool Tracing => s_trace;
 
         /// <summary>Every collectible context not yet reclaimed; replaced whole when it changes.</summary>
         private static volatile LoadContext[] s_contexts = System.Array.Empty<LoadContext>();
@@ -58,7 +66,7 @@ namespace OsNet.Kernel.Execution
         private static int s_candidateCount;
         private static bool s_collectedAny;
         private static nint s_delegateType;
-        private static ulong s_scanningThread;
+        private static ThreadControlBlock* s_scanningThread;
         private static readonly KernelEvent s_reclaim = new KernelEvent(autoReset: true);
         private static bool s_reclaimerStarted;
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
@@ -175,7 +183,7 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>The thread whose stack is being scanned, for the trace.</summary>
-        public static void Scanning(ulong threadId) => s_scanningThread = threadId;
+        public static void Scanning(ThreadControlBlock* thread) => s_scanningThread = thread;
 
         /// <summary>A stack word outside the heap: if it points into an unloading context's code, that context stays.</summary>
         public static void NoteCodeWord(ulong word, delegate*<void**, void> report)
@@ -189,7 +197,11 @@ namespace OsNet.Kernel.Execution
                 if (InCode(candidate->Snapshot, (nint)word))
                 {
                     if (!candidate->Referenced)
-                        Keep(candidate, ReasonStack, s_scanningThread);
+                    {
+                        Keep(candidate, ReasonStack, s_scanningThread->Id);
+                        candidate->Role = s_scanningThread->Role;
+                        candidate->Universe = s_scanningThread->UniverseId;
+                    }
                     void* keeper = candidate->Keeper;
                     report(&keeper);
                 }
@@ -214,7 +226,10 @@ namespace OsNet.Kernel.Execution
                 if (candidate->Id == owner)
                 {
                     if (!candidate->Referenced)
+                    {
                         Keep(candidate, ReasonObject, (ulong)obj);
+                        candidate->Type = type;
+                    }
                     return candidate->Keeper;
                 }
             }
@@ -329,7 +344,9 @@ namespace OsNet.Kernel.Execution
                     LoadContext context = s_keptContexts[i];
                     if (context != null)
                         Diagnostics.Log.WriteLine("os.net: " + context.Name + " (" + context.Id.ToString() + ") kept: "
-                            + Describe(s_kept[i].Reason) + " 0x" + s_kept[i].Detail.ToString("x"));
+                            + Describe(s_kept[i].Reason) + " 0x" + s_kept[i].Detail.ToString("x")
+                            + (s_kept[i].Reason == ReasonStack ? " (" + Diagnostics.ThreadDump.Name(s_kept[i].Role) + ", universe " + s_kept[i].Universe.ToString() + ")" : "")
+                            + (s_kept[i].Reason == ReasonObject ? " (" + (RuntimeTypes.TryTypeOf((MethodTable*)s_kept[i].Type)?.ToString() ?? "?") + ")" : ""));
                     s_keptContexts[i] = null;
                 }
                 s_keptCount = 0;
@@ -337,11 +354,13 @@ namespace OsNet.Kernel.Execution
                 {
                     if (context.State != LoadContextState.Collected)
                         continue;
+                    ulong started = Time.Tsc.NanosecondsSinceBoot;
                     context.Reclaim();
                     Diagnostics.Log.WriteLine("os.net: unloaded " + context.Name + " (" + context.Id.ToString() + "): "
                         + (context.FreedCode / 1024).ToString() + " KiB code, " + (context.FreedTypes / 1024).ToString() + " KiB types and statics, "
                         + (context.FreedNative / 1024).ToString() + " KiB native; " + context.ForgottenTypes.ToString() + " types, "
-                        + context.ForgottenMethods.ToString() + " methods, " + context.ForgottenHandles.ToString() + " handles");
+                        + context.ForgottenMethods.ToString() + " methods, " + context.ForgottenHandles.ToString() + " handles; "
+                        + ((Time.Tsc.NanosecondsSinceBoot - started) / 1_000_000).ToString() + " ms");
                     lock (s_lock)
                     {
                         var remaining = new List<LoadContext>(s_contexts);

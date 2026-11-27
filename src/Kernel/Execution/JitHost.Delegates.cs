@@ -31,10 +31,10 @@ namespace OsNet.Kernel.Execution
         {
             TypeDesc delegateType = HandleToObject(delegateClass);
             MethodDesc target = HandleToObject(targetHandle);
-            DelegateInfo info = ExecutionEngine.Context.GetDelegateInfo(delegateType.GetTypeDefinition());
+            DelegateInfo info = Universes.Of(delegateType).GetDelegateInfo(delegateType.GetTypeDefinition());
             int targetParameters = target.Signature.Length + (target.Signature.IsStatic ? 0 : 1);
             bool closed = info.Signature.Length + 1 == targetParameters;
-            MetadataType systemDelegate = (MetadataType)ExecutionEngine.Context.GetWellKnownType(WellKnownType.MulticastDelegate).BaseType;
+            MetadataType systemDelegate = (MetadataType)delegateType.Context.GetWellKnownType(WellKnownType.MulticastDelegate).BaseType;
 
             if (!target.Signature.IsStatic)
             {
@@ -45,7 +45,7 @@ namespace OsNet.Kernel.Execution
 
             MethodDesc thunk = info.Thunks[closed ? DelegateThunkKind.ClosedStaticThunk : DelegateThunkKind.OpenStaticThunk];
             if (delegateType is InstantiatedType instantiated)
-                thunk = ExecutionEngine.Context.GetMethodForInstantiatedType(thunk, instantiated);
+                thunk = delegateType.Context.GetMethodForInstantiatedType(thunk, instantiated);
             data->pArg3 = MethodEntryPoints.EntryPoint(thunk);
             Note(data->pArg3, SymbolKind.MethodEntry, thunk);
             return ObjectToHandle(systemDelegate.GetMethod(closed ? "InitializeClosedStaticThunk"u8 : "InitializeOpenStaticThunk"u8, null));
@@ -109,7 +109,7 @@ namespace OsNet.Kernel.Execution
         public static void* GenericVirtualLookup(void* obj, GenericVirtualCell* cell)
         {
             if (obj == null)
-                AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
+                AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(Universes.Of((MethodDesc)HandleToObject(cell->Method)), 8));
             nint methodTable = *(nint*)obj;
             nint* cache = (nint*)System.Threading.Volatile.Read(ref *(nint*)&cell->Cache);
             int count = cache == null ? 0 : (int)cache[0];
@@ -155,7 +155,7 @@ namespace OsNet.Kernel.Execution
         public static void* VirtualFunctionPointer(void* obj, MethodTable* declaringType, CORINFO_METHOD_STRUCT_* method)
         {
             if (obj == null)
-                AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(8));     // the app domain's NullReferenceException
+                AppClassLibrary.Throw(AppClassLibrary.CreateRuntimeException(Universes.Of(HandleToObject(method)), 8));
             var key = ((nint)method, *(nint*)obj);
             lock (s_dispatchLock)
             {
@@ -190,7 +190,7 @@ namespace OsNet.Kernel.Execution
                 Log.Write(target.ToString());
                 Log.Write(" on ");
                 Log.WriteLine(objectType.ToString());
-                AppClassLibrary.Throw("System", "EntryPointNotFoundException", objectType.ToString() + " does not implement " + target.ToString());
+                AppClassLibrary.Throw(Universes.Of(objectType), "System", "EntryPointNotFoundException", objectType.ToString() + " does not implement " + target.ToString());
             }
             implementation = implementation.MakeInstantiatedMethod(target.Instantiation);
             return implementation.OwningType.IsValueType

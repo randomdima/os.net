@@ -8,11 +8,26 @@ namespace OsNet.Storage
     /// The file namespace: a root whose children are mounted file systems (<c>/system</c>, <c>/apps</c>, <c>/disk</c>).
     /// Paths are Unix-style; relative paths start at <c>/</c>, the only working directory.
     /// </summary>
+    /// <remarks>
+    /// A private directory (<see cref="MakePrivate"/>) and everything under it is reached only by callers
+    /// <see cref="MayEnterPrivate"/> admits; others get EACCES, by whatever path or spelling they name it.
+    /// </remarks>
     public sealed class Vfs
     {
         private readonly MountRoot _root;
         private readonly Lock _lock = new Lock();
         private Dictionary<string, VfsNode> _mounts = new Dictionary<string, VfsNode>();
+        private HashSet<(long Device, long Inode)> _private = new HashSet<(long, long)>();
+
+        /// <summary>Whether the calling code may reach private directories; null admits everyone.</summary>
+        public Func<bool> MayEnterPrivate { get; set; }
+
+        /// <summary>Makes <paramref name="directory"/> private, by its identity (device and inode).</summary>
+        public void MakePrivate(VfsNode directory)
+        {
+            lock (_lock)
+                _private = new HashSet<(long, long)>(_private) { (directory.Device, directory.Inode) };
+        }
 
         public Vfs() => _root = new MountRoot(this);
 
@@ -75,6 +90,11 @@ namespace OsNet.Storage
                 if (current == null)
                 {
                     error = Errno.ENOENT;
+                    return null;
+                }
+                if (_private.Count != 0 && _private.Contains((current.Device, current.Inode)) && MayEnterPrivate?.Invoke() == false)
+                {
+                    error = Errno.EACCES;
                     return null;
                 }
             }

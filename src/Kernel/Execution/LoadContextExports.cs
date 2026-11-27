@@ -128,7 +128,7 @@ namespace OsNet.Kernel.Execution
         {
             try
             {
-                MetadataType type = (MetadataType)ExecutionEngine.Context.GetWellKnownType(WellKnownType.Exception);
+                MetadataType type = (MetadataType)(Universes.OfMethodTable(*(MethodTable**)exception) ?? ExecutionEngine.Context).GetWellKnownType(WellKnownType.Exception);
                 FieldDesc trace = type.GetField("_corDbgStackTrace"u8);
                 FieldDesc count = type.GetField("_idxFirstFreeStackTraceEntry"u8);
                 void* ips = trace == null ? null : *(void**)((byte*)exception + trace.Offset.AsInt);

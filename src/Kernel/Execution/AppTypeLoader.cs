@@ -57,22 +57,22 @@ namespace OsNet.Kernel.Execution
                 if (method.Name.StringEquals("TryGetFieldAccessMetadataFromFieldAccessMap") && method.Signature.Length == 3)
                     return FieldAccessMetadataIL(method);
                 if (method.Name.StringEquals("GetStaticClassConstructionContext") && method.Signature.Length == 1)
-                    return ForwardArgumentsIL(method, TypeServicesMethod("StaticClassConstructionContext"));
+                    return ForwardArgumentsIL(method, TypeServicesMethod(Universes.Of(method), "StaticClassConstructionContext"));
                 return null;
             }
             if (method.Name.StringEquals("CanInstantiationsShareCode") && method.Signature.Length == 3)
                 return ExactInstantiationsIL(method);
             if (method.Name.StringEquals("TryGetNonGcStaticFieldData") && method.Signature.Length == 1)
-                return ForwardArgumentsIL(method, TypeServicesMethod("NonGCStaticBase"));
+                return ForwardArgumentsIL(method, TypeServicesMethod(Universes.Of(method), "NonGCStaticBase"));
             if (method.Name.StringEquals("TryGetGcStaticFieldData") && method.Signature.Length == 1)
-                return ForwardArgumentsIL(method, TypeServicesMethod("GCStaticSlot"));
+                return ForwardArgumentsIL(method, TypeServicesMethod(Universes.Of(method), "GCStaticSlot"));
             if (method.Name.StringEquals("TryGetDefaultConstructorForType") && method.Signature.Length == 1
                 && method.Signature[0] is MetadataType { Name: var parameterName } && parameterName.StringEquals("RuntimeTypeHandle"))
-                return ForwardArgumentsIL(method, TypeServicesMethod("DefaultConstructor"));
+                return ForwardArgumentsIL(method, TypeServicesMethod(Universes.Of(method), "DefaultConstructor"));
             string name = Array.Find(s_redirected, candidate => method.Name.StringEquals(candidate));
             if (name == null)
                 return null;
-            return ForwardArgumentsIL(method, TypeServicesMethod(name));
+            return ForwardArgumentsIL(method, TypeServicesMethod(Universes.Of(method), name));
         }
 
         /// <summary>IL for a method that passes its arguments (not <c>this</c>) to the static <paramref name="target"/> and returns its result.</summary>
@@ -124,7 +124,7 @@ namespace OsNet.Kernel.Execution
         private static MethodIL NamedTypeForMetadataIL(MethodDesc method)
         {
             FieldDesc handleField = method.Signature[0].GetField("_handle"u8);
-            MethodDesc target = TypeServicesMethod("TryGetNamedTypeForMetadata");
+            MethodDesc target = TypeServicesMethod(Universes.Of(method), "TryGetNamedTypeForMetadata");
             if (handleField == null || target == null)
                 return null;
             var emitter = new ILEmitter();
@@ -157,8 +157,8 @@ namespace OsNet.Kernel.Execution
             var moduleList = (MetadataType)((MetadataType)method.OwningType).Module.GetType("Internal.Runtime.TypeLoader"u8, "ModuleList"u8, throwIfNotFound: false);
             MethodDesc instance = moduleList?.GetMethod("get_Instance"u8, null);
             MethodDesc readerForModule = moduleList?.GetMethod("GetMetadataReaderForModule"u8, null);
-            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
-            MethodDesc handleOf = TypeServicesMethod("MetadataHandleForType");
+            MethodDesc moduleOfType = Universes.Of(method).CoreLibType("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc handleOf = TypeServicesMethod(Universes.Of(method), "MetadataHandleForType");
             if (readerField == null || handleField == null || instance == null || readerForModule == null || moduleOfType == null || handleOf == null)
                 return null;
             var emitter = new ILEmitter();
@@ -207,12 +207,12 @@ namespace OsNet.Kernel.Execution
             var qMethod = (MetadataType)((ByRefType)method.Signature[2]).ParameterType;
             var typeHandle = (MetadataType)((ByRefType)method.Signature[1]).ParameterType;
             MethodDesc fromObjectAndInt = qMethod.GetMethod("FromObjectAndInt"u8, null);
-            var moduleList = (MetadataType)ExecutionEngine.Context.LoadModule("System.Private.TypeLoader", throwIfNotFound: false)
+            var moduleList = (MetadataType)Universes.Of(method).LoadModule("System.Private.TypeLoader", throwIfNotFound: false)
                 ?.GetType("Internal.Runtime.TypeLoader"u8, "ModuleList"u8, throwIfNotFound: false);
             MethodDesc instance = moduleList?.GetMethod("get_Instance"u8, null);
             MethodDesc readerForModule = moduleList?.GetMethod("GetMetadataReaderForModule"u8, null);
-            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
-            MethodDesc lookup = TypeServicesMethod(lookupName);
+            MethodDesc moduleOfType = Universes.Of(method).CoreLibType("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc lookup = TypeServicesMethod(Universes.Of(method), lookupName);
             if (fromObjectAndInt == null || instance == null || readerForModule == null || moduleOfType == null || lookup == null)
                 return null;
             var emitter = new ILEmitter();
@@ -267,8 +267,8 @@ namespace OsNet.Kernel.Execution
             FieldDesc cookieField = metadataType.GetField("Cookie"u8);
             FieldDesc flagsField = metadataType.GetField("Flags"u8);
             FieldDesc offsetField = metadataType.GetField("Offset"u8);
-            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
-            MethodDesc lookup = TypeServicesMethod("TryGetFieldAccess");
+            MethodDesc moduleOfType = Universes.Of(method).CoreLibType("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc lookup = TypeServicesMethod(Universes.Of(method), "TryGetFieldAccess");
             if (valueField == null || moduleField == null || cookieField == null || flagsField == null || offsetField == null
                 || moduleOfType == null || lookup == null)
                 return null;
@@ -338,8 +338,8 @@ namespace OsNet.Kernel.Execution
             var moduleList = (MetadataType)environment.Module.GetType("Internal.Runtime.TypeLoader"u8, "ModuleList"u8, throwIfNotFound: false);
             MethodDesc instance = moduleList?.GetMethod("get_Instance"u8, null);
             MethodDesc moduleInfo = moduleList?.GetMethod("GetModuleInfoByHandle"u8, null);
-            MethodDesc moduleOfType = CoreLib.Type("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
-            MethodDesc lookup = TypeServicesMethod("TryGetMethodInvoke");
+            MethodDesc moduleOfType = Universes.Of(method).CoreLibType("Internal.Runtime.Augments", "RuntimeAugments").GetMethod("GetModuleFromTypeHandle"u8, null);
+            MethodDesc lookup = TypeServicesMethod(Universes.Of(method), "TryGetMethodInvoke");
             if (handleField == null || moduleField == null || entryField == null || rawEntryField == null || cookieField == null
                 || flagsField == null || instance == null || moduleInfo == null || moduleOfType == null || lookup == null)
                 return null;
@@ -390,7 +390,7 @@ namespace OsNet.Kernel.Execution
         /// <summary><c>CanInstantiationsShareCode(first, second, kind)</c> as exact equality (<c>TypeServices</c>): nothing is shared.</summary>
         private static MethodIL ExactInstantiationsIL(MethodDesc method)
         {
-            MethodDesc target = TypeServicesMethod("CanInstantiationsShareCode");
+            MethodDesc target = TypeServicesMethod(Universes.Of(method), "CanInstantiationsShareCode");
             if (target == null)
                 return null;
             var emitter = new ILEmitter();
@@ -406,10 +406,8 @@ namespace OsNet.Kernel.Execution
         public static int MethodInvoke(MethodTable* declaringType, int methodHandle, MethodTable** instantiation, int count, void** entryPoint, uint* invokeThunk, int* flags)
             => AppReflection.MethodInvoke(declaringType, (uint)methodHandle, instantiation, count, entryPoint, invokeThunk, flags) ? 1 : 0;
 
-        private static MethodDesc TypeServicesMethod(string name)
-            => (ExecutionEngine.Context.LoadModule("OsNet.Runtime", throwIfNotFound: false)
-                ?.GetType("OsNet.Runtime"u8, "TypeServices"u8, throwIfNotFound: false) as MetadataType)
-                ?.GetMethod(System.Text.Encoding.UTF8.GetBytes(name), null);
+        private static MethodDesc TypeServicesMethod(AppTypeSystemContext universe, string name)
+            => universe.OsNetRuntimeType("TypeServices")?.GetMethod(System.Text.Encoding.UTF8.GetBytes(name), null);
 
         /// <summary>OsNetApps_MethodForAddress (<see cref="AppReflection.MethodForAddress"/>).</summary>
         public static int MethodForAddress(void* address, int typeDefinition, MethodTable** declaringType, int* methodHandle, MethodTable** instantiation, int capacity)
@@ -438,7 +436,10 @@ namespace OsNet.Kernel.Execution
         public static void* DefaultConstructor(MethodTable* type) => AppReflection.DefaultConstructor(type);
 
         /// <summary>OsNetApps_TypeForMetadata: the MethodTable for a type definition in reflection metadata, or null.</summary>
-        public static MethodTable* TypeForMetadata(int handle) => AppReflection.TypeForMetadata((uint)handle);
+        public static MethodTable* TypeForMetadata(int handle) => AppReflection.TypeForMetadata(ExecutionEngine.Context, (uint)handle);
+
+        /// <summary>OsNetApps_TypeForMetadata as an isolated universe's code binds it.</summary>
+        public static MethodTable* TypeForMetadataIsolated(int handle) => AppReflection.TypeForMetadata(Universes.OfCurrentThread(), (uint)handle);
 
         /// <summary>OsNetApps_MakeType: the array (kind 1: single-dimensional, 2: rank-dimensional), pointer (3) or byref (4) type of a component; null if it cannot exist.</summary>
         public static MethodTable* MakeType(MethodTable* component, int kind, int rank)

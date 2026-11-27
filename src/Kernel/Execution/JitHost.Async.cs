@@ -59,13 +59,13 @@ namespace OsNet.Kernel.Execution
 
         private static void GetAsyncInfo(IntPtr self, IntPtr* exception, CORINFO_ASYNC_INFO* info)
         {
-            DefType continuation = ExecutionEngine.Context.ContinuationType;
+            DefType continuation = Compiling.ContinuationType;
             info->continuationClsHnd = ObjectToHandle(continuation);
             info->continuationNextFldHnd = ObjectToHandle(RequiredField(continuation, "Next"u8));
             info->continuationResumeInfoFldHnd = ObjectToHandle(RequiredField(continuation, "ResumeInfo"u8));
             info->continuationStateFldHnd = ObjectToHandle(RequiredField(continuation, "State"u8));
             info->continuationFlagsFldHnd = ObjectToHandle(RequiredField(continuation, "Flags"u8));
-            DefType asyncHelpers = ExecutionEngine.Context.SystemModule.GetType("System.Runtime.CompilerServices"u8, "AsyncHelpers"u8);
+            DefType asyncHelpers = Compiling.SystemModule.GetType("System.Runtime.CompilerServices"u8, "AsyncHelpers"u8);
             info->captureExecutionContextMethHnd = ObjectToHandle(RequiredMethod(asyncHelpers, "CaptureExecutionContext"u8, null));
             info->captureContinuationContextMethHnd = ObjectToHandle(RequiredMethod(asyncHelpers, "CaptureContinuationContext"u8, null));
             info->captureContextsMethHnd = ObjectToHandle(RequiredMethod(asyncHelpers, "CaptureContexts"u8, null));
@@ -121,13 +121,13 @@ namespace OsNet.Kernel.Execution
                 if (objRefs[i])
                     builder.MarkGCPointer((int)i * sizeof(void*));
             }
-            return ObjectToHandle(ExecutionEngine.Context.GetContinuationType(builder.ToGCMap()));
+            return ObjectToHandle(Compiling.GetContinuationType(builder.ToGCMap()));
         }
 
         /// <summary>The resumption stub of the method being compiled (ILC's AsyncResumptionStub), by its entry point.</summary>
         private static CORINFO_METHOD_STRUCT_* GetAsyncResumptionStub(IntPtr self, IntPtr* exception, void** entryPoint)
         {
-            CompilerTypeSystemContext context = ExecutionEngine.Context;
+            CompilerTypeSystemContext context = Compiling;
             MethodDesc stub = context.GetAsyncResumptionStub(s_methodBeingCompiled, context.GeneratedAssembly.GetGlobalModuleType());
             *entryPoint = MethodEntryPoints.EntryPoint(stub);
             Note(*entryPoint, SymbolKind.MethodEntry, stub);

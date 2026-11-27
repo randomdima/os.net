@@ -14,6 +14,9 @@ namespace OsNet.Runtime
     {
         private static readonly AsyncLocal<IAppEnvironment> s_current = new AsyncLocal<IAppEnvironment>();
 
+        /// <summary>In an isolated universe, its one app: every thread of the universe runs for it (<see cref="Isolated"/>).</summary>
+        private static IAppEnvironment s_universeApp;
+
         [DllImport("osnet", EntryPoint = "OsNetApps_CallerContext")]
         private static extern int CallerContext();
 
@@ -24,7 +27,16 @@ namespace OsNet.Runtime
         private static extern void FailFastNative(char* message, int length);
 
         /// <summary>The calling app's scope; null in system code outside any app.</summary>
-        public static IAppEnvironment Current => s_current.Value;
+        public static IAppEnvironment Current => s_current.Value ?? s_universeApp;
+
+        /// <summary>
+        /// Whether the calling app runs isolated (OS-Plan.md §3.11): in a type universe of its own, where services from other
+        /// apps are copying proxies and objects cross by value, not by reference.
+        /// </summary>
+        public static bool Isolated => s_universeApp != null;
+
+        /// <summary>Once, by <see cref="OsNet.Runtime.Isolated.Enter"/>: the isolated universe's app.</summary>
+        internal static void SetUniverseApp(IAppEnvironment app) => s_universeApp = app;
 
         /// <summary>The calling app's services (<see cref="IAppEnvironment.Services"/>).</summary>
         public static IServiceProvider Services => Current?.Services ?? throw new InvalidOperationException("not called from an app");
