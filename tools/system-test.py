@@ -2,7 +2,7 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
-                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--pcap=FILE]
+                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--commands=CMD;CMD...] [--pcap=FILE]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -153,12 +153,12 @@ BENCH_STEPS = [
 ]
 
 ISOLATION_BENCH_STEPS = [
+    ("start greetserver", ["started greetserver"]),          # exported while hello runs below
     ("run hello", ["hello exited with 0"]),
     ("run hello", ["hello exited with 0"]),
     ("run -i hello", ["hello exited with 0"]),
     ("run -i hello", ["hello exited with 0"]),
     ("run -i hello", ["hello exited with 0"]),
-    ("start greetserver", ["started greetserver"]),
     ("run greetclient bench 10000", ["us per call (forwarding proxy)"]),
     ("run greetclient bench 10000", ["us per call (forwarding proxy)"]),
     ("run -i greetclient bench 10000", ["us per call (copying proxy)"]),
@@ -321,6 +321,8 @@ def main():
         qemu.stdin.flush()
 
     steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options else STEPS
+    if "commands" in options:                       # ad hoc commands, ';'-separated, each only waiting for the prompt
+        steps = [(command, []) for command in options["commands"].split(";")]
     if "only" in options:
         prefixes = tuple(options["only"].split(","))
         steps = [s for s in steps if s[0].startswith(prefixes)]
@@ -354,7 +356,7 @@ def main():
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: "))
-                             or "isolation-bench" in options and " exited with " in line):
+                             or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
             if missing:
