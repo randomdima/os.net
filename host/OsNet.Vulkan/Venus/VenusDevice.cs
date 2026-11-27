@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using OsNet.Drivers.Virtio;
 using OsNet.Vulkan.Backend;
 using static OsNet.Vulkan.Venus.VenusProtocol;
@@ -18,6 +19,9 @@ namespace OsNet.Vulkan.Venus
         Pipeline,
         CommandPool,
         Fence,
+        Image,
+        ImageView,
+        Semaphore,
     }
 
     /// <summary>A host object named by its front-end handle, which is its Venus object id.</summary>
@@ -175,6 +179,116 @@ namespace OsNet.Vulkan.Venus
                 Connection.EndCall();
             }
             Check(result, "vkBindBufferMemory");
+        }
+
+        public IGpuObject CreateImage(VkImageCreateInfo* info, ulong image)
+        {
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkCreateImage(enc, VenusConnection.Flags(true), handle, info, null, &image);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkCreateImage_reply(Connection.Call(), handle, info, null, &image);
+                Connection.EndCall();
+            }
+            Check(result, "vkCreateImage");
+            return new VenusObject(image, VenusKind.Image);
+        }
+
+        public void GetImageMemoryRequirements(IGpuObject image, VkMemoryRequirements* requirements)
+        {
+            ulong id = image.Handle;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkGetImageMemoryRequirements(enc, VenusConnection.Flags(true), handle, id, requirements);
+                }
+                while (Connection.Retry());
+                vn_decode_vkGetImageMemoryRequirements_reply(Connection.Call(), handle, id, requirements);
+                Connection.EndCall();
+            }
+        }
+
+        public void BindImageMemory(IGpuObject image, IGpuMemory memory, ulong offset)
+        {
+            ulong id = image.Handle, memoryId = memory.Handle;
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkBindImageMemory(enc, VenusConnection.Flags(true), handle, id, memoryId, offset);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkBindImageMemory_reply(Connection.Call(), handle, id, memoryId, offset);
+                Connection.EndCall();
+            }
+            Check(result, "vkBindImageMemory");
+        }
+
+        public void GetImageSubresourceLayout(IGpuObject image, VkImageSubresource* subresource, VkSubresourceLayout* layout)
+        {
+            ulong id = image.Handle;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkGetImageSubresourceLayout(enc, VenusConnection.Flags(true), handle, id, subresource, layout);
+                }
+                while (Connection.Retry());
+                vn_decode_vkGetImageSubresourceLayout_reply(Connection.Call(), handle, id, subresource, layout);
+                Connection.EndCall();
+            }
+        }
+
+        public IGpuObject CreateImageView(VkImageViewCreateInfo* info, ulong view)
+        {
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkCreateImageView(enc, VenusConnection.Flags(true), handle, info, null, &view);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkCreateImageView_reply(Connection.Call(), handle, info, null, &view);
+                Connection.EndCall();
+            }
+            Check(result, "vkCreateImageView");
+            return new VenusObject(view, VenusKind.ImageView);
+        }
+
+        public IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong semaphore)
+        {
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkCreateSemaphore(enc, VenusConnection.Flags(true), handle, info, null, &semaphore);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkCreateSemaphore_reply(Connection.Call(), handle, info, null, &semaphore);
+                Connection.EndCall();
+            }
+            Check(result, "vkCreateSemaphore");
+            return new VenusObject(semaphore, VenusKind.Semaphore);
         }
 
         public IGpuObject CreateDescriptorSetLayout(VkDescriptorSetLayoutCreateInfo* info, ulong layout)
@@ -348,6 +462,25 @@ namespace OsNet.Vulkan.Venus
             return new VenusObject(pipeline, VenusKind.Pipeline);
         }
 
+        public IGpuObject CreateGraphicsPipeline(VkGraphicsPipelineCreateInfo* info, ulong pipeline)
+        {
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkCreateGraphicsPipelines(enc, VenusConnection.Flags(true), handle, 0, 1, info, null, &pipeline);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkCreateGraphicsPipelines_reply(Connection.Call(), handle, 0, 1, info, null, &pipeline);
+                Connection.EndCall();
+            }
+            Check(result, "vkCreateGraphicsPipelines");
+            return new VenusObject(pipeline, VenusKind.Pipeline);
+        }
+
         public IGpuObject CreateCommandPool(VkCommandPoolCreateInfo* info, ulong pool)
         {
             VkResult result;
@@ -510,6 +643,15 @@ namespace OsNet.Vulkan.Venus
                         case VenusKind.Fence:
                             vn_encode_vkDestroyFence(enc, 0, handle, id, null);
                             break;
+                        case VenusKind.Image:
+                            vn_encode_vkDestroyImage(enc, 0, handle, id, null);
+                            break;
+                        case VenusKind.ImageView:
+                            vn_encode_vkDestroyImageView(enc, 0, handle, id, null);
+                            break;
+                        case VenusKind.Semaphore:
+                            vn_encode_vkDestroySemaphore(enc, 0, handle, id, null);
+                            break;
                     }
                 }
                 while (Connection.Retry());
@@ -556,6 +698,9 @@ namespace OsNet.Vulkan.Venus
         public ulong Handle => handle;
         public ulong Size => size;
 
+        /// <summary>The blob: the renderer exports host-visible memory as a dma-buf, which QEMU's virgl device scans out (SET_SCANOUT_BLOB).</summary>
+        public ulong ScanoutResource => blob?.Id ?? 0;
+
         public byte* Map()
         {
             if (blob == null)
@@ -589,33 +734,58 @@ namespace OsNet.Vulkan.Venus
         public ulong Handle => handle;
         public int Ring => ring;
 
-        public void Submit(ReadOnlySpan<IGpuCommandBuffer> commandBuffers, IGpuFence fence)
+        /// <summary>Above this many handles a submission's id arrays come from the heap rather than the stack.</summary>
+        private const int StackIds = 256;
+
+        public void Submit(in GpuSubmission submission, IGpuFence fence)
         {
             VenusConnection connection = device.Session.Connection;
-            ulong* buffers = stackalloc ulong[commandBuffers.Length];
-            for (int i = 0; i < commandBuffers.Length; i++)
-                buffers[i] = commandBuffers[i].Handle;
-            var submit = new VkSubmitInfo
-            {
-                sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                commandBufferCount = (uint)commandBuffers.Length,
-                pCommandBuffers = buffers,
-            };
+            ReadOnlySpan<GpuBatch> batches = submission.Batches;
+            int idCount = submission.CommandBuffers.Length + submission.Waits.Length + submission.Signals.Length;
+            Span<ulong> ids = idCount <= StackIds ? stackalloc ulong[StackIds] : new ulong[idCount];
+            Span<VkSubmitInfo> infos = batches.Length <= 16 ? stackalloc VkSubmitInfo[16] : new VkSubmitInfo[batches.Length];
+            int waitsAt = 0, buffersAt = submission.Waits.Length, signalsAt = buffersAt + submission.CommandBuffers.Length;
+            for (int i = 0; i < submission.Waits.Length; i++)
+                ids[waitsAt + i] = submission.Waits[i].Handle;
+            for (int i = 0; i < submission.CommandBuffers.Length; i++)
+                ids[buffersAt + i] = submission.CommandBuffers[i].Handle;
+            for (int i = 0; i < submission.Signals.Length; i++)
+                ids[signalsAt + i] = submission.Signals[i].Handle;
             ulong fenceId = fence?.Handle ?? 0;
             var venusFence = (VenusFence)fence;
-            lock (connection.Sync)
+            fixed (ulong* pIds = ids)
+            fixed (uint* stages = submission.WaitStages)
+            fixed (VkSubmitInfo* pInfos = infos)
             {
-                VnEncoder* enc;
-                do
+                for (int i = 0; i < batches.Length; i++)
                 {
-                    enc = connection.Begin(reply: false);
-                    vn_encode_vkQueueSubmit(enc, 0, handle, commandBuffers.Length != 0 ? 1u : 0u, &submit, fenceId);
+                    GpuBatch batch = batches[i];
+                    pInfos[i] = new VkSubmitInfo
+                    {
+                        sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                        waitSemaphoreCount = (uint)batch.WaitCount,
+                        pWaitSemaphores = batch.WaitCount != 0 ? pIds + waitsAt + batch.FirstWait : null,
+                        pWaitDstStageMask = batch.WaitCount != 0 ? stages + batch.FirstWait : null,
+                        commandBufferCount = (uint)batch.CommandBufferCount,
+                        pCommandBuffers = batch.CommandBufferCount != 0 ? pIds + buffersAt + batch.FirstCommandBuffer : null,
+                        signalSemaphoreCount = (uint)batch.SignalCount,
+                        pSignalSemaphores = batch.SignalCount != 0 ? pIds + signalsAt + batch.FirstSignal : null,
+                    };
                 }
-                while (connection.Retry());
-                connection.Commit();
-                long submitted = connection.Fence(ring);
-                Volatile.Write(ref _last, submitted);
-                venusFence?.Submitted(_timeline, submitted);
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkQueueSubmit(enc, 0, handle, (uint)batches.Length, batches.Length != 0 ? pInfos : null, fenceId);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                    long submitted = connection.Fence(ring);
+                    Volatile.Write(ref _last, submitted);
+                    venusFence?.Submitted(_timeline, submitted);
+                }
             }
         }
 
@@ -674,6 +844,23 @@ namespace OsNet.Vulkan.Venus
         }
 
         public bool IsPending => Volatile.Read(ref _fence) != 0 && Status == GpuWait.Timeout;
+
+        /// <summary>The host's fence stays unsignalled, which a later reset and submission expect anyway.</summary>
+        public void Signal()
+        {
+            Volatile.Write(ref _fence, 0);
+            _signaled = true;
+        }
+
+        public ValueTask WaitAsync(CancellationToken cancellationToken = default)
+        {
+            if (Status != GpuWait.Timeout)
+                return default;
+            long fence = Volatile.Read(ref _fence);
+            if (fence == 0)
+                return new ValueTask(Task.Run(() => Wait(ulong.MaxValue), cancellationToken));     // not submitted yet: rare, may allocate
+            return Volatile.Read(ref _timeline).WaitAsync(fence, cancellationToken);
+        }
 
         public GpuWait Wait(ulong timeoutNanoseconds)
         {
@@ -828,10 +1015,12 @@ namespace OsNet.Vulkan.Venus
             }
         }
 
-        public void PipelineBarrier(uint sourceStages, uint destinationStages, uint dependencyFlags, ReadOnlySpan<VkMemoryBarrier> memory, ReadOnlySpan<VkBufferMemoryBarrier> buffers)
+        public void PipelineBarrier(uint sourceStages, uint destinationStages, uint dependencyFlags, ReadOnlySpan<VkMemoryBarrier> memory,
+            ReadOnlySpan<VkBufferMemoryBarrier> buffers, ReadOnlySpan<VkImageMemoryBarrier> images)
         {
             fixed (VkMemoryBarrier* pMemory = memory)
             fixed (VkBufferMemoryBarrier* pBuffers = buffers)
+            fixed (VkImageMemoryBarrier* pImages = images)
             {
                 lock (connection.Sync)
                 {
@@ -840,11 +1029,26 @@ namespace OsNet.Vulkan.Venus
                     {
                         enc = connection.Begin(reply: false);
                         vn_encode_vkCmdPipelineBarrier(enc, 0, handle, sourceStages, destinationStages, dependencyFlags, (uint)memory.Length, pMemory,
-                            (uint)buffers.Length, pBuffers, 0, null);
+                            (uint)buffers.Length, pBuffers, (uint)images.Length, pImages);
                     }
                     while (connection.Retry());
                     connection.Commit();
                 }
+            }
+        }
+
+        public void PipelineBarrier2(VkDependencyInfo* dependency)
+        {
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdPipelineBarrier2(enc, 0, handle, dependency);
+                }
+                while (connection.Retry());
+                connection.Commit();
             }
         }
 
@@ -899,6 +1103,215 @@ namespace OsNet.Vulkan.Venus
                     while (connection.Retry());
                     connection.Commit();
                 }
+            }
+        }
+
+        public void ClearColorImage(IGpuObject image, VkImageLayout layout, VkClearColorValue* color, ReadOnlySpan<VkImageSubresourceRange> ranges)
+        {
+            ulong id = image.Handle;
+            fixed (VkImageSubresourceRange* pRanges = ranges)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdClearColorImage(enc, 0, handle, id, layout, color, (uint)ranges.Length, pRanges);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void CopyBufferToImage(IGpuObject source, IGpuObject destination, VkImageLayout layout, ReadOnlySpan<VkBufferImageCopy> regions)
+        {
+            ulong sourceId = source.Handle, destinationId = destination.Handle;
+            fixed (VkBufferImageCopy* pRegions = regions)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdCopyBufferToImage(enc, 0, handle, sourceId, destinationId, layout, (uint)regions.Length, pRegions);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void CopyImageToBuffer(IGpuObject source, VkImageLayout layout, IGpuObject destination, ReadOnlySpan<VkBufferImageCopy> regions)
+        {
+            ulong sourceId = source.Handle, destinationId = destination.Handle;
+            fixed (VkBufferImageCopy* pRegions = regions)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdCopyImageToBuffer(enc, 0, handle, sourceId, layout, destinationId, (uint)regions.Length, pRegions);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void CopyImage(IGpuObject source, VkImageLayout sourceLayout, IGpuObject destination, VkImageLayout destinationLayout, ReadOnlySpan<VkImageCopy> regions)
+        {
+            ulong sourceId = source.Handle, destinationId = destination.Handle;
+            fixed (VkImageCopy* pRegions = regions)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdCopyImage(enc, 0, handle, sourceId, sourceLayout, destinationId, destinationLayout, (uint)regions.Length, pRegions);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void BeginRendering(VkRenderingInfo* info)
+        {
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdBeginRendering(enc, 0, handle, info);
+                }
+                while (connection.Retry());
+                connection.Commit();
+            }
+        }
+
+        public void EndRendering()
+        {
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdEndRendering(enc, 0, handle);
+                }
+                while (connection.Retry());
+                connection.Commit();
+            }
+        }
+
+        public void SetViewports(uint first, ReadOnlySpan<VkViewport> viewports)
+        {
+            fixed (VkViewport* pViewports = viewports)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdSetViewport(enc, 0, handle, first, (uint)viewports.Length, pViewports);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void SetScissors(uint first, ReadOnlySpan<VkRect2D> scissors)
+        {
+            fixed (VkRect2D* pScissors = scissors)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdSetScissor(enc, 0, handle, first, (uint)scissors.Length, pScissors);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void BindVertexBuffers(uint firstBinding, ReadOnlySpan<IGpuObject> buffers, ReadOnlySpan<ulong> offsets)
+        {
+            ulong* ids = stackalloc ulong[buffers.Length];
+            for (int i = 0; i < buffers.Length; i++)
+                ids[i] = buffers[i].Handle;
+            fixed (ulong* pOffsets = offsets)
+            {
+                lock (connection.Sync)
+                {
+                    VnEncoder* enc;
+                    do
+                    {
+                        enc = connection.Begin(reply: false);
+                        vn_encode_vkCmdBindVertexBuffers(enc, 0, handle, firstBinding, (uint)buffers.Length, ids, pOffsets);
+                    }
+                    while (connection.Retry());
+                    connection.Commit();
+                }
+            }
+        }
+
+        public void BindIndexBuffer(IGpuObject buffer, ulong offset, VkIndexType type)
+        {
+            ulong id = buffer.Handle;
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdBindIndexBuffer(enc, 0, handle, id, offset, type);
+                }
+                while (connection.Retry());
+                connection.Commit();
+            }
+        }
+
+        public void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance)
+        {
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdDraw(enc, 0, handle, vertexCount, instanceCount, firstVertex, firstInstance);
+                }
+                while (connection.Retry());
+                connection.Commit();
+            }
+        }
+
+        public void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset, uint firstInstance)
+        {
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdDrawIndexed(enc, 0, handle, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+                }
+                while (connection.Retry());
+                connection.Commit();
             }
         }
     }

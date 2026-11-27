@@ -349,6 +349,280 @@ static void descriptor_layouts(void)
     emit("vkCreateDescriptorPool", &enc);
 }
 
+static void images(void)
+{
+    const VkImageCreateInfo image_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_B8G8R8A8_UNORM,
+        .extent = { 1280, 800, 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_LINEAR,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VkImage image = H(VkImage, 0xa001);
+    struct vn_cs_encoder enc = begin();
+    vn_encode_vkCreateImage(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), &image_info, NULL, &image);
+    emit("vkCreateImage", &enc);
+
+    const VkImageViewCreateInfo view_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = H(VkImage, 0xa001),
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = VK_FORMAT_B8G8R8A8_UNORM,
+        .components = { VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ONE },
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+    };
+    VkImageView view = H(VkImageView, 0xa002);
+    enc = begin();
+    vn_encode_vkCreateImageView(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), &view_info, NULL, &view);
+    emit("vkCreateImageView", &enc);
+
+    VkMemoryRequirements requirements;
+    memset(&requirements, 0x5A, sizeof(requirements));
+    enc = begin();
+    vn_encode_vkGetImageMemoryRequirements(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), H(VkImage, 0xa001), &requirements);
+    emit("vkGetImageMemoryRequirements", &enc);
+
+    enc = begin();
+    vn_encode_vkBindImageMemory(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), H(VkImage, 0xa001), H(VkDeviceMemory, 0x9001), 4096);
+    emit("vkBindImageMemory", &enc);
+
+    const VkImageSubresource subresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 };
+    VkSubresourceLayout layout;
+    memset(&layout, 0x5A, sizeof(layout));
+    enc = begin();
+    vn_encode_vkGetImageSubresourceLayout(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), H(VkImage, 0xa001), &subresource, &layout);
+    emit("vkGetImageSubresourceLayout", &enc);
+
+    const VkSemaphoreCreateInfo semaphore_info = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    VkSemaphore semaphore = H(VkSemaphore, 0xb001);
+    enc = begin();
+    vn_encode_vkCreateSemaphore(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), &semaphore_info, NULL, &semaphore);
+    emit("vkCreateSemaphore", &enc);
+}
+
+static void image_commands(void)
+{
+    const VkImageMemoryBarrier image_barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = 0,
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = H(VkImage, 0xa001),
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+    };
+    struct vn_cs_encoder enc = begin();
+    vn_encode_vkCmdPipelineBarrier(&enc, 0, H(VkCommandBuffer, 0x7001), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1, &image_barrier);
+    emit("vkCmdPipelineBarrier.image", &enc);
+
+    const VkImageMemoryBarrier2 barrier2 = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+        .dstAccessMask = 0,
+        .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = H(VkImage, 0xa001),
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+    };
+    const VkMemoryBarrier2 memory2 = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+        .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
+    };
+    const VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &memory2,
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &barrier2,
+    };
+    enc = begin();
+    vn_encode_vkCmdPipelineBarrier2(&enc, 0, H(VkCommandBuffer, 0x7001), &dependency);
+    emit("vkCmdPipelineBarrier2", &enc);
+
+    const VkClearColorValue colour = { .float32 = { 0.25f, 0.5f, 0.75f, 1.0f } };
+    const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    enc = begin();
+    vn_encode_vkCmdClearColorImage(&enc, 0, H(VkCommandBuffer, 0x7001), H(VkImage, 0xa001), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &colour, 1, &range);
+    emit("vkCmdClearColorImage", &enc);
+
+    const VkBufferImageCopy copy = {
+        .bufferOffset = 256,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .imageOffset = { 8, 16, 0 },
+        .imageExtent = { 64, 32, 1 },
+    };
+    enc = begin();
+    vn_encode_vkCmdCopyImageToBuffer(&enc, 0, H(VkCommandBuffer, 0x7001), H(VkImage, 0xa001), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, H(VkBuffer, 0x4001), 1, &copy);
+    emit("vkCmdCopyImageToBuffer", &enc);
+    enc = begin();
+    vn_encode_vkCmdCopyBufferToImage(&enc, 0, H(VkCommandBuffer, 0x7001), H(VkBuffer, 0x4001), H(VkImage, 0xa001), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    emit("vkCmdCopyBufferToImage", &enc);
+}
+
+static void graphics(void)
+{
+    const VkPipelineShaderStageCreateInfo stages[2] = {
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = H(VkShaderModule, 0x6001), .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = H(VkShaderModule, 0x6004), .pName = "main" },
+    };
+    const VkVertexInputBindingDescription binding = { 0, 24, VK_VERTEX_INPUT_RATE_VERTEX };
+    const VkVertexInputAttributeDescription attributes[2] = {
+        { 0, 0, VK_FORMAT_R32G32_SFLOAT, 0 },
+        { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 8 },
+    };
+    const VkPipelineVertexInputStateCreateInfo vertex_input = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &binding,
+        .vertexAttributeDescriptionCount = 2,
+        .pVertexAttributeDescriptions = attributes,
+    };
+    const VkPipelineInputAssemblyStateCreateInfo input_assembly = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+    };
+    const VkPipelineViewportStateCreateInfo viewport = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .scissorCount = 1,
+    };
+    const VkPipelineRasterizationStateCreateInfo rasterization = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+        .lineWidth = 1.0f,
+    };
+    const VkPipelineMultisampleStateCreateInfo multisample = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+    };
+    const VkPipelineColorBlendAttachmentState blend_attachment = { .colorWriteMask = 0xF };
+    const VkPipelineColorBlendStateCreateInfo blend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &blend_attachment,
+    };
+    const VkDynamicState dynamic_states[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    const VkPipelineDynamicStateCreateInfo dynamic = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 2,
+        .pDynamicStates = dynamic_states,
+    };
+    const VkFormat colour_format = VK_FORMAT_B8G8R8A8_UNORM;
+    const VkPipelineRenderingCreateInfo rendering = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &colour_format,
+    };
+    const VkGraphicsPipelineCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &rendering,
+        .stageCount = 2,
+        .pStages = stages,
+        .pVertexInputState = &vertex_input,
+        .pInputAssemblyState = &input_assembly,
+        .pViewportState = &viewport,
+        .pRasterizationState = &rasterization,
+        .pMultisampleState = &multisample,
+        .pColorBlendState = &blend,
+        .pDynamicState = &dynamic,
+        .layout = H(VkPipelineLayout, 0x6002),
+        .basePipelineIndex = -1,
+    };
+    VkPipeline pipeline = H(VkPipeline, 0x6005);
+    struct vn_cs_encoder enc = begin();
+    vn_encode_vkCreateGraphicsPipelines(&enc, VK_COMMAND_GENERATE_REPLY_BIT_EXT, H(VkDevice, 0x3001), VK_NULL_HANDLE, 1, &info, NULL, &pipeline);
+    emit("vkCreateGraphicsPipelines", &enc);
+
+    const VkRenderingAttachmentInfo colour = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = H(VkImageView, 0xa002),
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue = { .color = { .float32 = { 0.1f, 0.2f, 0.3f, 1.0f } } },
+    };
+    const VkRenderingInfo rendering_info = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea = { { 0, 0 }, { 1280, 800 } },
+        .layerCount = 1,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colour,
+    };
+    enc = begin();
+    vn_encode_vkCmdBeginRendering(&enc, 0, H(VkCommandBuffer, 0x7001), &rendering_info);
+    emit("vkCmdBeginRendering", &enc);
+
+    const VkViewport viewport_value = { 0, 0, 1280, 800, 0, 1 };
+    enc = begin();
+    vn_encode_vkCmdSetViewport(&enc, 0, H(VkCommandBuffer, 0x7001), 0, 1, &viewport_value);
+    emit("vkCmdSetViewport", &enc);
+
+    const VkRect2D scissor = { { 0, 0 }, { 1280, 800 } };
+    enc = begin();
+    vn_encode_vkCmdSetScissor(&enc, 0, H(VkCommandBuffer, 0x7001), 0, 1, &scissor);
+    emit("vkCmdSetScissor", &enc);
+
+    const VkBuffer buffers[2] = { H(VkBuffer, 0x4001), H(VkBuffer, 0x4002) };
+    const VkDeviceSize offsets[2] = { 0, 96 };
+    enc = begin();
+    vn_encode_vkCmdBindVertexBuffers(&enc, 0, H(VkCommandBuffer, 0x7001), 0, 2, buffers, offsets);
+    emit("vkCmdBindVertexBuffers", &enc);
+
+    enc = begin();
+    vn_encode_vkCmdBindIndexBuffer(&enc, 0, H(VkCommandBuffer, 0x7001), H(VkBuffer, 0x4003), 16, VK_INDEX_TYPE_UINT16);
+    emit("vkCmdBindIndexBuffer", &enc);
+
+    enc = begin();
+    vn_encode_vkCmdDraw(&enc, 0, H(VkCommandBuffer, 0x7001), 3, 1, 0, 0);
+    emit("vkCmdDraw", &enc);
+
+    enc = begin();
+    vn_encode_vkCmdDrawIndexed(&enc, 0, H(VkCommandBuffer, 0x7001), 6, 2, 3, -1, 1);
+    emit("vkCmdDrawIndexed", &enc);
+
+    enc = begin();
+    vn_encode_vkCmdEndRendering(&enc, 0, H(VkCommandBuffer, 0x7001));
+    emit("vkCmdEndRendering", &enc);
+
+    const VkSemaphore waits[1] = { H(VkSemaphore, 0xb001) };
+    const VkPipelineStageFlags stages_mask[1] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+    const VkSemaphore signals[1] = { H(VkSemaphore, 0xb002) };
+    const VkCommandBuffer command_buffers[1] = { H(VkCommandBuffer, 0x7001) };
+    const VkSubmitInfo submit = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = waits,
+        .pWaitDstStageMask = stages_mask,
+        .commandBufferCount = 1,
+        .pCommandBuffers = command_buffers,
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = signals,
+    };
+    enc = begin();
+    vn_encode_vkQueueSubmit(&enc, 0, H(VkQueue, 0x3002), 1, &submit, VK_NULL_HANDLE);
+    emit("vkQueueSubmit.semaphores", &enc);
+}
+
 int main(void)
 {
     printf("// <auto-generated>\n");
@@ -375,6 +649,9 @@ int main(void)
     execute_command_streams();
     small_commands();
     descriptor_layouts();
+    images();
+    image_commands();
+    graphics();
     printf("        };\n    }\n}\n");
     return 0;
 }

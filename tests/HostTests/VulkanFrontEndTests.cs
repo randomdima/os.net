@@ -308,6 +308,269 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Equal(0, driver.LiveObjects);
     }
 
+    private static nint CommandBuffer(nint device, out ulong pool)
+    {
+        var poolInfo = new VkCommandPoolCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, flags = 2 };     // resettable buffers
+        ulong created;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateCommandPool(device, &poolInfo, null, &created));
+        pool = created;
+        var allocate = new VkCommandBufferAllocateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, commandPool = pool, commandBufferCount = 1 };
+        nint buffer;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAllocateCommandBuffers(device, &allocate, &buffer));
+        return buffer;
+    }
+
+    private static void Begin(nint buffer)
+    {
+        var begin = new VkCommandBufferBeginInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkBeginCommandBuffer(buffer, &begin));
+    }
+
+    private static ulong Image(nint device, uint width = 64, uint height = 32, VkImageTiling tiling = VkImageTiling.VK_IMAGE_TILING_OPTIMAL)
+    {
+        var info = new VkImageCreateInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            imageType = VkImageType.VK_IMAGE_TYPE_2D,
+            format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            extent = new VkExtent3D { width = width, height = height, depth = 1 },
+            mipLevels = 1,
+            arrayLayers = 1,
+            samples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT,
+            tiling = tiling,
+            usage = (uint)(VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+        };
+        ulong image;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateImage(device, &info, null, &image));
+        return image;
+    }
+
+    private static ulong Semaphore(nint device)
+    {
+        var info = new VkSemaphoreCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        ulong semaphore;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateSemaphore(device, &info, null, &semaphore));
+        return semaphore;
+    }
+
+    [Fact]
+    public void ImagesAreCheckedAndCopiesStayInsideThem()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        ulong image = Image(device);
+        var info = new VkImageCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, mipLevels = 1, arrayLayers = 1, samples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT, usage = 1 };
+        ulong none;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateImage(device, &info, null, &none));      // no extent
+
+        var view = new VkImageViewCreateInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            image = image,
+            viewType = VkImageViewType.VK_IMAGE_VIEW_TYPE_2D,
+            format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            subresourceRange = new VkImageSubresourceRange { aspectMask = 1, baseMipLevel = 1, levelCount = 1, layerCount = 1 },
+        };
+        ulong created;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateImageView(device, &view, null, &created));    // one mip level only
+        view.subresourceRange.baseMipLevel = 0;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateImageView(device, &view, null, &created));
+
+        VkImageSubresource subresource = new VkImageSubresource { aspectMask = 1 };
+        VkSubresourceLayout layout = default;
+        long invalid = VulkanDriver.Current.InvalidCalls;
+        VulkanAbi.vkGetImageSubresourceLayout(device, image, &subresource, &layout);          // optimal: no layout to tell
+        Assert.Equal(invalid + 1, VulkanDriver.Current.InvalidCalls);
+        VulkanAbi.vkGetImageSubresourceLayout(device, Image(device, tiling: VkImageTiling.VK_IMAGE_TILING_LINEAR), &subresource, &layout);
+        Assert.Equal(256ul, layout.rowPitch);
+
+        var bufferInfo = new VkBufferCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, size = 64 * 32 * 4, usage = 2 };
+        ulong buffer;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateBuffer(device, &bufferInfo, null, &buffer));
+        nint commands = CommandBuffer(device, out _);
+        Begin(commands);
+        var copy = new VkBufferImageCopy
+        {
+            imageSubresource = new VkImageSubresourceLayers { aspectMask = 1, layerCount = 1 },
+            imageExtent = new VkExtent3D { width = 64, height = 32, depth = 1 },
+        };
+        VulkanAbi.vkCmdCopyImageToBuffer(commands, image, VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEndCommandBuffer(commands));
+        Assert.Contains("copy to buffer", _backend.Device.Calls);
+
+        Begin(commands);
+        copy.bufferOffset = 4;                                  // one texel too far: the last row overruns the buffer
+        VulkanAbi.vkCmdCopyImageToBuffer(commands, image, VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(commands));
+        Begin(commands);
+        copy.bufferOffset = 0;
+        copy.imageOffset.x = 1;                                 // past the image's right edge
+        VulkanAbi.vkCmdCopyImageToBuffer(commands, image, VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(commands));
+        Assert.Single(_backend.Device.Calls, "copy to buffer");
+    }
+
+    [Fact]
+    public void PresentLayoutsReachTheHostAsGeneral()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        ulong image = Image(device);
+        nint commands = CommandBuffer(device, out _);
+        Begin(commands);
+        var barrier = new VkImageMemoryBarrier
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            oldLayout = VkImageLayout.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            newLayout = VkImageLayout.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            image = image,
+            subresourceRange = new VkImageSubresourceRange { aspectMask = 1, levelCount = 1, layerCount = 1 },
+        };
+        VulkanAbi.vkCmdPipelineBarrier(commands, 1, 1, 0, 0, null, 0, null, 1, &barrier);
+        var barrier2 = new VkImageMemoryBarrier2
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            newLayout = VkImageLayout.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            image = image,
+            subresourceRange = new VkImageSubresourceRange { aspectMask = 1, levelCount = VkConstants.VK_REMAINING_MIP_LEVELS, layerCount = VkConstants.VK_REMAINING_ARRAY_LAYERS },
+        };
+        var dependency = new VkDependencyInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &barrier2 };
+        VulkanAbi.vkCmdPipelineBarrier2(commands, &dependency);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEndCommandBuffer(commands));
+        Assert.Equal([VkImageLayout.VK_IMAGE_LAYOUT_GENERAL, VkImageLayout.VK_IMAGE_LAYOUT_GENERAL], _backend.Device.BarrierLayouts);
+    }
+
+    [Fact]
+    public void GraphicsPipelinesReachTheBackendWithIgnoredStateCleared()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        var moduleInfo = new VkShaderModuleCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, codeSize = 20 };
+        uint* code = stackalloc uint[5] { 0x07230203, 0, 0, 0, 0 };
+        moduleInfo.pCode = code;
+        ulong module, layout;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateShaderModule(device, &moduleInfo, null, &module));
+        var layoutInfo = new VkPipelineLayoutCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreatePipelineLayout(device, &layoutInfo, null, &layout));
+        fixed (byte* main = "main\0"u8)
+        {
+            VkPipelineShaderStageCreateInfo* stages = stackalloc VkPipelineShaderStageCreateInfo[]
+            {
+                new VkPipelineShaderStageCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = VkShaderStageFlagBits.VK_SHADER_STAGE_VERTEX_BIT, module = module, pName = main },
+                new VkPipelineShaderStageCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = VkShaderStageFlagBits.VK_SHADER_STAGE_FRAGMENT_BIT, module = module, pName = main },
+            };
+            var input = new VkPipelineVertexInputStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+            var assembly = new VkPipelineInputAssemblyStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+            var viewport = new VkPipelineViewportStateCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+                viewportCount = 1,
+                pViewports = (VkViewport*)0xBAD0,               // dynamic: may be garbage
+                scissorCount = 1,
+                pScissors = (VkRect2D*)0xBAD1,
+            };
+            var raster = new VkPipelineRasterizationStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, lineWidth = 1 };
+            var multisample = new VkPipelineMultisampleStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, rasterizationSamples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT };
+            var attachment = new VkPipelineColorBlendAttachmentState { colorWriteMask = 0xF };
+            var blend = new VkPipelineColorBlendStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, attachmentCount = 1, pAttachments = &attachment };
+            VkDynamicState* states = stackalloc VkDynamicState[] { VkDynamicState.VK_DYNAMIC_STATE_VIEWPORT, VkDynamicState.VK_DYNAMIC_STATE_SCISSOR };
+            var dynamic = new VkPipelineDynamicStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, dynamicStateCount = 2, pDynamicStates = states };
+            VkFormat format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM;
+            var rendering = new VkPipelineRenderingCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, colorAttachmentCount = 1, pColorAttachmentFormats = &format };
+            var info = new VkGraphicsPipelineCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                pNext = &rendering,
+                stageCount = 2,
+                pStages = stages,
+                pVertexInputState = &input,
+                pInputAssemblyState = &assembly,
+                pTessellationState = (VkPipelineTessellationStateCreateInfo*)0xBAD2,     // no tessellation stages: ignored
+                pViewportState = &viewport,
+                pRasterizationState = &raster,
+                pMultisampleState = &multisample,
+                pDepthStencilState = (VkPipelineDepthStencilStateCreateInfo*)0xBAD3,      // no depth attachment: ignored
+                pColorBlendState = &blend,
+                pDynamicState = &dynamic,
+                layout = layout,
+            };
+            ulong pipeline;
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateGraphicsPipelines(device, 0, 1, &info, null, &pipeline));
+            VkGraphicsPipelineCreateInfo seen = _backend.Device.LastPipeline;
+            Assert.True(seen.pTessellationState == null && seen.pDepthStencilState == null && seen.pNext != null);
+            Assert.True(_backend.Device.LastViewport.pViewports == null && _backend.Device.LastViewport.pScissors == null);
+
+            info.renderPass = 0x1234;                                                   // render passes are not implemented
+            Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateGraphicsPipelines(device, 0, 1, &info, null, &pipeline));
+            info.renderPass = 0;
+            stages[1].stage = VkShaderStageFlagBits.VK_SHADER_STAGE_VERTEX_BIT;         // twice
+            Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateGraphicsPipelines(device, 0, 1, &info, null, &pipeline));
+        }
+    }
+
+    [Fact]
+    public void DrawsNeedRenderingAndAGraphicsPipeline()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        ulong image = Image(device);
+        var viewInfo = new VkImageViewCreateInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            image = image,
+            viewType = VkImageViewType.VK_IMAGE_VIEW_TYPE_2D,
+            format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            subresourceRange = new VkImageSubresourceRange { aspectMask = 1, levelCount = 1, layerCount = 1 },
+        };
+        ulong view;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateImageView(device, &viewInfo, null, &view));
+        nint commands = CommandBuffer(device, out _);
+        Begin(commands);
+        VulkanAbi.vkCmdDraw(commands, 3, 1, 0, 0);                                   // outside rendering
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(commands));
+        Assert.Equal(0, _backend.Device.Draws);
+
+        Begin(commands);
+        var colour = new VkRenderingAttachmentInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            imageView = view,
+            imageLayout = VkImageLayout.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            resolveImageView = 0xBAD,                                                // no resolve: ignored
+        };
+        var rendering = new VkRenderingInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_RENDERING_INFO, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &colour };
+        VulkanAbi.vkCmdBeginRendering(commands, &rendering);
+        VulkanAbi.vkCmdDraw(commands, 3, 1, 0, 0);                                   // no pipeline bound
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(commands));
+        Assert.Equal(["begin rendering", "end rendering"], _backend.Device.Calls);  // the host's recording stays well formed
+        Assert.Equal(0, _backend.Device.Draws);
+    }
+
+    [Fact]
+    public void SemaphoreWaitsNeedASignalAndAcquiredOnesAreDropped()
+    {
+        (_, _, nint device, nint queue) = CreateDevice();
+        ulong first = Semaphore(device), second = Semaphore(device);
+        uint stage = 0x400;
+        var waitFirst = new VkSubmitInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO, waitSemaphoreCount = 1, pWaitSemaphores = &first, pWaitDstStageMask = &stage };
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkQueueSubmit(queue, 1, &waitFirst, 0));     // nothing signals it: the host would hang
+
+        VkSubmitInfo* batches = stackalloc VkSubmitInfo[]
+        {
+            new VkSubmitInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO, signalSemaphoreCount = 1, pSignalSemaphores = &first },
+            waitFirst,
+        };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkQueueSubmit(queue, 2, batches, 0));                         // signalled earlier in the same call
+        Assert.Equal([first], _backend.Device.Batches[^1].Waits);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkQueueSubmit(queue, 1, &waitFirst, 0));     // consumed
+
+        var signalBoth = new VkSubmitInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO, signalSemaphoreCount = 1, pSignalSemaphores = &second };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkQueueSubmit(queue, 1, &signalBoth, 0));
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkQueueSubmit(queue, 1, &signalBoth, 0));    // still pending: signalling again is invalid
+        int submitted = _backend.Device.Batches.Count;
+        VkSubmitInfo* refused = stackalloc VkSubmitInfo[] { waitFirst with { pWaitSemaphores = &second }, waitFirst };
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkQueueSubmit(queue, 2, refused, 0));        // the second batch fails: nothing moves
+        Assert.Equal(submitted, _backend.Device.Batches.Count);
+        var waitSecond = waitFirst with { pWaitSemaphores = &second };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkQueueSubmit(queue, 1, &waitSecond, 0));
+    }
+
     private sealed class FakeApp(int id) : IAppEnvironment
     {
         public int Id => id;
@@ -367,6 +630,12 @@ public unsafe class VulkanFrontEndTests : IDisposable
         }
 
         public void GetFormatProperties(VkFormat format, VkFormatProperties* properties) => *properties = default;
+
+        public VkResult GetImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, uint usage, uint flags, VkImageFormatProperties* properties)
+        {
+            *properties = default;
+            return VkResult.VK_SUCCESS;
+        }
         public int GetExtensions(Span<VkExtensionProperties> extensions) => 0;
         public IGpuDevice CreateDevice(VkDeviceCreateInfo* info, ulong handle) => backend.Device = new FakeDevice(handle, session);
     }
@@ -376,11 +645,12 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public ulong Handle => handle;
     }
 
-    private sealed unsafe class FakeMemory(ulong handle) : IGpuMemory
+    private sealed unsafe class FakeMemory(ulong handle, ulong scanout = 0) : IGpuMemory
     {
         public static readonly byte* Base = (byte*)NativeMemory.AllocZeroed(8192);
         public ulong Handle => handle;
         public ulong Size => 4096;
+        public ulong ScanoutResource => scanout;
         public byte* Map() => Base;
     }
 
@@ -391,6 +661,8 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public GpuWait Status => session.IsLost ? GpuWait.Lost : Signalled ? GpuWait.Signaled : GpuWait.Timeout;
         public bool IsPending => false;
         public GpuWait Wait(ulong timeoutNanoseconds) => Status;
+        public ValueTask WaitAsync(CancellationToken cancellationToken = default) => default;
+        public void Signal() => Signalled = true;
     }
 
     private sealed class FakeDevice(ulong handle, FakeSession session) : IGpuDevice, IGpuQueue, IGpuCommandBuffer
@@ -398,6 +670,13 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public List<VkWriteDescriptorSet> Writes { get; } = new List<VkWriteDescriptorSet>();
         public int Dispatches { get; private set; }
         public int Submitted { get; private set; }
+        public int Draws { get; private set; }
+        public List<string> Calls { get; } = new List<string>();
+        /// <summary>The semaphores each submitted batch waited on and signalled, as handles.</summary>
+        public List<(ulong[] Waits, ulong[] Signals)> Batches { get; } = new List<(ulong[], ulong[])>();
+        public VkGraphicsPipelineCreateInfo LastPipeline;
+        public VkPipelineViewportStateCreateInfo LastViewport;
+        public List<VkImageLayout> BarrierLayouts { get; } = new List<VkImageLayout>();
         public ulong Handle => handle;
 
         public IGpuQueue OpenQueue(uint family, uint index, uint flags, ulong queue) => this;
@@ -420,6 +699,24 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public IGpuObject CreatePipelineLayout(VkPipelineLayoutCreateInfo* info, ulong layout) => new FakeObject(layout);
         public IGpuObject CreateShaderModule(VkShaderModuleCreateInfo* info, ulong module) => new FakeObject(module);
         public IGpuObject CreateComputePipeline(VkComputePipelineCreateInfo* info, ulong pipeline) => new FakeObject(pipeline);
+
+        public IGpuObject CreateGraphicsPipeline(VkGraphicsPipelineCreateInfo* info, ulong pipeline)
+        {
+            LastPipeline = *info;
+            if (info->pViewportState != null)
+                LastViewport = *info->pViewportState;
+            return new FakeObject(pipeline);
+        }
+
+        public IGpuObject CreateImage(VkImageCreateInfo* info, ulong image) => new FakeObject(image);
+        public void GetImageMemoryRequirements(IGpuObject image, VkMemoryRequirements* requirements) => *requirements = new VkMemoryRequirements { size = 4096, alignment = 256, memoryTypeBits = 3 };
+        public void BindImageMemory(IGpuObject image, IGpuMemory memory, ulong offset) { }
+
+        public void GetImageSubresourceLayout(IGpuObject image, VkImageSubresource* subresource, VkSubresourceLayout* layout)
+            => *layout = new VkSubresourceLayout { rowPitch = 256, size = 4096 };
+
+        public IGpuObject CreateImageView(VkImageViewCreateInfo* info, ulong view) => new FakeObject(view);
+        public IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong semaphore) => new FakeObject(semaphore);
         public IGpuObject CreateCommandPool(VkCommandPoolCreateInfo* info, ulong pool) => new FakeObject(pool);
         public void ResetCommandPool(IGpuObject pool, uint flags) { }
 
@@ -442,7 +739,17 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public void WaitIdle() { }
         public void DestroyDevice() { }
 
-        public void Submit(ReadOnlySpan<IGpuCommandBuffer> commandBuffers, IGpuFence fence) => Submitted += commandBuffers.Length;
+        public void Submit(in GpuSubmission submission, IGpuFence fence)
+        {
+            Submitted += submission.CommandBuffers.Length;
+            foreach (GpuBatch batch in submission.Batches)
+            {
+                Batches.Add((submission.Waits.Slice(batch.FirstWait, batch.WaitCount).ToArray().Select(w => w.Handle).ToArray(),
+                    submission.Signals.Slice(batch.FirstSignal, batch.SignalCount).ToArray().Select(w => w.Handle).ToArray()));
+            }
+            if (fence is FakeFence signalled)
+                signalled.Signalled = true;
+        }
 
         public void Begin(VkCommandBufferBeginInfo* info) { }
         public void End() { }
@@ -451,9 +758,33 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public void BindDescriptorSets(VkPipelineBindPoint bindPoint, IGpuObject layout, uint firstSet, ReadOnlySpan<IGpuObject> sets, ReadOnlySpan<uint> dynamicOffsets) { }
         public void PushConstants(IGpuObject layout, uint stages, uint offset, ReadOnlySpan<byte> values) { }
         public void Dispatch(uint x, uint y, uint z) => Dispatches++;
-        public void PipelineBarrier(uint sourceStages, uint destinationStages, uint dependencyFlags, ReadOnlySpan<VkMemoryBarrier> memory, ReadOnlySpan<VkBufferMemoryBarrier> buffers) { }
+        public void PipelineBarrier(uint sourceStages, uint destinationStages, uint dependencyFlags, ReadOnlySpan<VkMemoryBarrier> memory,
+            ReadOnlySpan<VkBufferMemoryBarrier> buffers, ReadOnlySpan<VkImageMemoryBarrier> images)
+        {
+            foreach (VkImageMemoryBarrier barrier in images)
+                BarrierLayouts.Add(barrier.newLayout);
+        }
+
+        public void PipelineBarrier2(VkDependencyInfo* dependency)
+        {
+            for (uint i = 0; i < dependency->imageMemoryBarrierCount; i++)
+                BarrierLayouts.Add(dependency->pImageMemoryBarriers[i].newLayout);
+        }
+
         public void CopyBuffer(IGpuObject source, IGpuObject destination, ReadOnlySpan<VkBufferCopy> regions) { }
         public void FillBuffer(IGpuObject destination, ulong offset, ulong size, uint data) { }
         public void UpdateBuffer(IGpuObject destination, ulong offset, ReadOnlySpan<byte> data) { }
+        public void ClearColorImage(IGpuObject image, VkImageLayout layout, VkClearColorValue* color, ReadOnlySpan<VkImageSubresourceRange> ranges) => Calls.Add("clear");
+        public void CopyBufferToImage(IGpuObject source, IGpuObject destination, VkImageLayout layout, ReadOnlySpan<VkBufferImageCopy> regions) => Calls.Add("copy to image");
+        public void CopyImageToBuffer(IGpuObject source, VkImageLayout layout, IGpuObject destination, ReadOnlySpan<VkBufferImageCopy> regions) => Calls.Add("copy to buffer");
+        public void CopyImage(IGpuObject source, VkImageLayout sourceLayout, IGpuObject destination, VkImageLayout destinationLayout, ReadOnlySpan<VkImageCopy> regions) => Calls.Add("copy image");
+        public void BeginRendering(VkRenderingInfo* info) => Calls.Add("begin rendering");
+        public void EndRendering() => Calls.Add("end rendering");
+        public void SetViewports(uint first, ReadOnlySpan<VkViewport> viewports) { }
+        public void SetScissors(uint first, ReadOnlySpan<VkRect2D> scissors) { }
+        public void BindVertexBuffers(uint firstBinding, ReadOnlySpan<IGpuObject> buffers, ReadOnlySpan<ulong> offsets) { }
+        public void BindIndexBuffer(IGpuObject buffer, ulong offset, VkIndexType type) { }
+        public void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance) => Draws++;
+        public void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset, uint firstInstance) => Draws++;
     }
 }

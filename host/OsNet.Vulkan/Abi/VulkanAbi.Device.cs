@@ -186,8 +186,9 @@ namespace OsNet.Vulkan.Abi
         }
 
         /// <summary>
-        /// Runs the command buffers of every batch in order, then signals the fence. Semaphores are not part of V3: a
-        /// batch that waits on or signals one is refused, so the batches flatten into one submission.
+        /// Runs the batches in order, then signals the fence. Binary semaphores are tracked: a wait needs a signal
+        /// submitted before it (else the host's queue would wait forever), and a wait on a semaphore an image acquisition
+        /// signalled is dropped, since that image was free already. Allocates nothing once the queue's scratch has grown.
         /// </summary>
         public static VkResult vkQueueSubmit(nint queue, uint submitCount, VkSubmitInfo* pSubmits, ulong fence)
         {
@@ -202,41 +203,45 @@ namespace OsNet.Vulkan.Abi
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 if (submitCount != 0 && pSubmits == null)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
-                int total = 0;
+                int buffers = 0, waits = 0, signals = 0;
                 for (uint i = 0; i < submitCount; i++)
                 {
                     VkSubmitInfo* submit = &pSubmits[i];
-                    if (submit->sType != VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO || submit->waitSemaphoreCount != 0 || submit->signalSemaphoreCount != 0
-                        || (submit->commandBufferCount != 0 && submit->pCommandBuffers == null))
+                    if (submit->sType != VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO || (submit->commandBufferCount != 0 && submit->pCommandBuffers == null)
+                        || (submit->waitSemaphoreCount != 0 && (submit->pWaitSemaphores == null || submit->pWaitDstStageMask == null))
+                        || (submit->signalSemaphoreCount != 0 && submit->pSignalSemaphores == null))
                         return VkResult.VK_ERROR_VALIDATION_FAILED;
-                    total += (int)submit->commandBufferCount;
+                    buffers += (int)submit->commandBufferCount;
+                    waits += (int)submit->waitSemaphoreCount;
+                    signals += (int)submit->signalSemaphoreCount;
                 }
-                if (target.Scratch.Length < total)
-                    target.Scratch = new IGpuCommandBuffer[Math.Max(total, target.Scratch.Length * 2)];
-                IGpuCommandBuffer[] buffers = target.Scratch;
-                int count = 0;
-                for (uint i = 0; i < submitCount; i++)
+                Grow(ref target.Batches, (int)submitCount);
+                Grow(ref target.Buffers, buffers);
+                Grow(ref target.Waits, waits);
+                Grow(ref target.WaitStages, waits);
+                Grow(ref target.Signals, signals);
+                Grow(ref target.Touched, waits + signals);
+                Grow(ref target.Before, waits + signals);
+                var batch = new SubmissionBuilder(target);
+                VkResult result = VkResult.VK_SUCCESS;
+                for (uint i = 0; i < submitCount && result == VkResult.VK_SUCCESS; i++)
                 {
                     VkSubmitInfo* submit = &pSubmits[i];
-                    for (uint j = 0; j < submit->commandBufferCount; j++)
-                    {
-                        CommandBuffer buffer = Driver.Get<CommandBuffer>(submit->pCommandBuffers[j]);
-                        if (buffer == null || buffer.Device != device || buffer.State != CommandBufferState.Executable
-                            || buffer.Level != VkCommandBufferLevel.VK_COMMAND_BUFFER_LEVEL_PRIMARY || buffer.Pool.Family != target.Family)
-                        {
-                            Array.Clear(buffers, 0, count);
-                            return VkResult.VK_ERROR_VALIDATION_FAILED;
-                        }
-                        buffers[count++] = buffer.Backend;
-                    }
+                    result = batch.Add(device, submit->waitSemaphoreCount, submit->pWaitSemaphores, submit->pWaitDstStageMask, submit->commandBufferCount,
+                        submit->pCommandBuffers, submit->signalSemaphoreCount, submit->pSignalSemaphores);
+                }
+                if (result != VkResult.VK_SUCCESS)
+                {
+                    batch.Undo();
+                    return result;
                 }
                 try
                 {
-                    target.Backend.Submit(new ReadOnlySpan<IGpuCommandBuffer>(buffers, 0, count), signal?.Signal);
+                    target.Backend.Submit(batch.Submission, signal?.Signal);
                 }
                 finally
                 {
-                    Array.Clear(buffers, 0, count);
+                    batch.Clear();
                 }
                 for (uint i = 0; i < submitCount; i++)
                 {
@@ -252,6 +257,83 @@ namespace OsNet.Vulkan.Abi
             catch (Exception e)
             {
                 return Failed(e);
+            }
+        }
+
+        private static void Grow<T>(ref T[] array, int count)
+        {
+            if (array.Length < count)
+                array = new T[Math.Max(count, array.Length * 2)];
+        }
+
+        /// <summary>
+        /// Builds a submission in a queue's scratch arrays, moving each semaphore's state as the host will see it; a
+        /// refused batch undoes the moves, so nothing changes for a refused call.
+        /// </summary>
+        private ref struct SubmissionBuilder(Queue queue)
+        {
+            private int _batches, _buffers, _waits, _signals, _touched;
+
+            public readonly GpuSubmission Submission => new GpuSubmission(new ReadOnlySpan<GpuBatch>(queue.Batches, 0, _batches),
+                new ReadOnlySpan<IGpuCommandBuffer>(queue.Buffers, 0, _buffers), new ReadOnlySpan<IGpuObject>(queue.Waits, 0, _waits),
+                new ReadOnlySpan<uint>(queue.WaitStages, 0, _waits), new ReadOnlySpan<IGpuObject>(queue.Signals, 0, _signals));
+
+            public VkResult Add(Device device, uint waitCount, ulong* waits, uint* stages, uint bufferCount, ulong* buffers, uint signalCount, ulong* signals)
+            {
+                int firstWait = _waits, firstBuffer = _buffers, firstSignal = _signals;
+                for (uint i = 0; i < waitCount; i++)
+                {
+                    Semaphore semaphore = ChildOf<Semaphore>(device, waits[i]);
+                    if (semaphore == null || semaphore.State == SemaphoreState.Unsignaled)
+                        return VkResult.VK_ERROR_VALIDATION_FAILED;
+                    Touch(semaphore);
+                    bool host = semaphore.State == SemaphoreState.Pending;
+                    semaphore.State = SemaphoreState.Unsignaled;
+                    if (!host)
+                        continue;
+                    queue.WaitStages[_waits] = stages[i];
+                    queue.Waits[_waits++] = semaphore.Backend;
+                }
+                for (uint i = 0; i < bufferCount; i++)
+                {
+                    CommandBuffer buffer = Driver.Get<CommandBuffer>(buffers[i]);
+                    if (buffer == null || buffer.Device != device || buffer.State != CommandBufferState.Executable
+                        || buffer.Level != VkCommandBufferLevel.VK_COMMAND_BUFFER_LEVEL_PRIMARY || buffer.Pool.Family != queue.Family)
+                        return VkResult.VK_ERROR_VALIDATION_FAILED;
+                    queue.Buffers[_buffers++] = buffer.Backend;
+                }
+                for (uint i = 0; i < signalCount; i++)
+                {
+                    Semaphore semaphore = ChildOf<Semaphore>(device, signals[i]);
+                    if (semaphore == null || semaphore.State != SemaphoreState.Unsignaled)
+                        return VkResult.VK_ERROR_VALIDATION_FAILED;
+                    Touch(semaphore);
+                    semaphore.State = SemaphoreState.Pending;
+                    queue.Signals[_signals++] = semaphore.Backend;
+                }
+                queue.Batches[_batches++] = new GpuBatch(firstWait, _waits - firstWait, firstBuffer, _buffers - firstBuffer, firstSignal, _signals - firstSignal);
+                return VkResult.VK_SUCCESS;
+            }
+
+            private void Touch(Semaphore semaphore)
+            {
+                queue.Touched[_touched] = semaphore;
+                queue.Before[_touched++] = semaphore.State;
+            }
+
+            public void Undo()
+            {
+                for (int i = _touched - 1; i >= 0; i--)
+                    queue.Touched[i].State = queue.Before[i];
+                Clear();
+            }
+
+            public void Clear()
+            {
+                Array.Clear(queue.Buffers, 0, _buffers);
+                Array.Clear(queue.Waits, 0, _waits);
+                Array.Clear(queue.Signals, 0, _signals);
+                Array.Clear(queue.Touched, 0, _touched);
             }
         }
 

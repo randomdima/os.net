@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Compiles GLSL compute shaders to SPIR-V with glslc and writes them as uint arrays of a C# class, so an app carries
+# Compiles GLSL shaders (compute, vertex, fragment: the stage from the extension) to SPIR-V with glslc and writes them as uint arrays of a C# class, so an app carries
 # its shaders as SPIR-V in its own IL (GPU-Plan.md V3): no resource files, no GLSL in the image.
 #
 #   tools/spirv-cs.py OUT.cs CLASS SHADER.comp...
@@ -20,6 +20,8 @@ def main():
                                check=True, capture_output=True, text=True).stdout
         words = [w for w in re.split(r'[\s,]+', words) if w]
         field = ''.join(part.capitalize() for part in re.split(r'[_\-]', shader.stem))
+        if shader.suffix != '.comp':
+            field += shader.suffix[1:].capitalize()             # triangle.vert, triangle.frag: TriangleVert, TriangleFrag
         lines.append('        /// <summary>%s, compiled by glslc.</summary>' % shader.name)
         lines.append('        public static readonly uint[] %s =' % field)
         lines.append('        {')

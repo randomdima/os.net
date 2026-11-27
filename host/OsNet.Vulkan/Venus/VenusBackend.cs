@@ -258,6 +258,23 @@ namespace OsNet.Vulkan.Venus
             }
         }
 
+        public VkResult GetImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, uint usage, uint flags, VkImageFormatProperties* properties)
+        {
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkGetPhysicalDeviceImageFormatProperties(enc, VenusConnection.Flags(true), handle, format, type, tiling, usage, flags, properties);
+                }
+                while (Connection.Retry());
+                VkResult result = vn_decode_vkGetPhysicalDeviceImageFormatProperties_reply(Connection.Call(), handle, format, type, tiling, usage, flags, properties);
+                Connection.EndCall();
+                return result;
+            }
+        }
+
         /// <summary>None: the front end exposes no device extension yet, so the host's are not asked for.</summary>
         public int GetExtensions(Span<VkExtensionProperties> extensions) => 0;
 

@@ -627,6 +627,8 @@ namespace OsNet.Vulkan.Abi
                 buffer.Backend.Begin(&info);
                 buffer.State = CommandBufferState.Recording;
                 buffer.RecordingFailed = false;
+                buffer.Rendering = false;
+                buffer.GraphicsBound = false;
                 buffer.OneTimeSubmit = (info.flags & (uint)VkCommandBufferUsageFlagBits.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) != 0;
                 return VkResult.VK_SUCCESS;
             }
@@ -645,6 +647,12 @@ namespace OsNet.Vulkan.Abi
                     return VkResult.VK_ERROR_DEVICE_LOST;
                 if (buffer.State != CommandBufferState.Recording)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
+                if (buffer.Rendering)
+                {
+                    buffer.Backend.EndRendering();      // keep the host's recording well formed; the recording fails anyway
+                    buffer.Rendering = false;
+                    buffer.RecordingFailed = true;
+                }
                 buffer.Backend.End();
                 buffer.State = buffer.RecordingFailed ? CommandBufferState.Invalid : CommandBufferState.Executable;
                 return buffer.RecordingFailed ? VkResult.VK_ERROR_VALIDATION_FAILED : VkResult.VK_SUCCESS;
@@ -715,6 +723,8 @@ namespace OsNet.Vulkan.Abi
             try
             {
                 buffer.Backend.BindPipeline(pipelineBindPoint, target.Backend);
+                if (pipelineBindPoint == VkPipelineBindPoint.VK_PIPELINE_BIND_POINT_GRAPHICS)
+                    buffer.GraphicsBound = true;
             }
             catch (Exception e)
             {
@@ -790,7 +800,7 @@ namespace OsNet.Vulkan.Abi
             }
         }
 
-        /// <summary>Memory and buffer barriers; image barriers wait for images (V4).</summary>
+        /// <summary>Memory, buffer and image barriers; a swapchain image's present layout becomes the host's (GENERAL).</summary>
         public static void vkCmdPipelineBarrier(nint commandBuffer, uint srcStageMask, uint dstStageMask, uint dependencyFlags, uint memoryBarrierCount,
             VkMemoryBarrier* pMemoryBarriers, uint bufferMemoryBarrierCount, VkBufferMemoryBarrier* pBufferMemoryBarriers, uint imageMemoryBarrierCount,
             VkImageMemoryBarrier* pImageMemoryBarriers)
@@ -798,7 +808,7 @@ namespace OsNet.Vulkan.Abi
             CommandBuffer buffer = Recording(commandBuffer, nameof(vkCmdPipelineBarrier));
             if (buffer == null)
                 return;
-            bool valid = imageMemoryBarrierCount == 0 && srcStageMask != 0 && dstStageMask != 0
+            bool valid = srcStageMask != 0 && dstStageMask != 0
                          && (memoryBarrierCount == 0 || pMemoryBarriers != null) && (bufferMemoryBarrierCount == 0 || pBufferMemoryBarriers != null);
             for (uint i = 0; valid && i < memoryBarrierCount; i++)
                 valid = pMemoryBarriers[i].sType == VkStructureType.VK_STRUCTURE_TYPE_MEMORY_BARRIER && pMemoryBarriers[i].pNext == null;
@@ -809,7 +819,7 @@ namespace OsNet.Vulkan.Abi
                 valid = barrier->sType == VkStructureType.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER && barrier->pNext == null && target != null
                         && barrier->offset < target.Size && (barrier->size == VkConstants.VK_WHOLE_SIZE || (barrier->size != 0 && barrier->size <= target.Size - barrier->offset));
             }
-            if (!valid)
+            if (!valid || !ImageBarriers(buffer, imageMemoryBarrierCount, pImageMemoryBarriers))
             {
                 Refuse(buffer, nameof(vkCmdPipelineBarrier));
                 return;
@@ -817,7 +827,8 @@ namespace OsNet.Vulkan.Abi
             try
             {
                 buffer.Backend.PipelineBarrier(srcStageMask, dstStageMask, dependencyFlags, new ReadOnlySpan<VkMemoryBarrier>(pMemoryBarriers, (int)memoryBarrierCount),
-                    new ReadOnlySpan<VkBufferMemoryBarrier>(pBufferMemoryBarriers, (int)bufferMemoryBarrierCount));
+                    new ReadOnlySpan<VkBufferMemoryBarrier>(pBufferMemoryBarriers, (int)bufferMemoryBarrierCount),
+                    new ReadOnlySpan<VkImageMemoryBarrier>(buffer.ImageBarriers, 0, (int)imageMemoryBarrierCount));
             }
             catch (Exception e)
             {

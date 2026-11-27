@@ -305,6 +305,8 @@ VENUS_STEPS = [
                                   "vkcompute bench: record + submit + fence (one dispatch): median", "vkcompute exited with 0"]),
     ("run mandelbrot 3 --check", ["on the screen", "0 present errors", "the last frame matches the CPU", "mandelbrot exited with 0"]),
     ("run text3d 3 --check", ["on the screen", "0 present errors", " 0 B allocated over the ", "the first frame shows the word where it belongs", "text3d exited with 0"]),
+    # Graphics (GPU-Plan.md V4): a graphics pipeline with dynamic rendering, its first frame read back and checked.
+    ("run triangle 2 --check", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)", "vulkan on venus: instances 0, objects 0"]),
     # A host stopped with contexts and blobs live: the device reset releases them, and the restarted host's driver starts clean.
     ("recovery", ["recovery shell"], RECOVERY_PROMPT),
@@ -549,7 +551,7 @@ def main():
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ",
-                                                                                             "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame "))
+                                                                                             "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame ", "triangle: frame "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")

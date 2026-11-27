@@ -77,10 +77,38 @@ vkCmdCopyBuffer
 vkCmdFillBuffer
 vkCmdUpdateBuffer
 
-# Fences
+# Fences and semaphores
 vkCreateFence
 vkDestroyFence
 vkResetFences
+vkCreateSemaphore
+vkDestroySemaphore
+
+# Images (GPU-Plan.md V4)
+vkGetPhysicalDeviceImageFormatProperties
+vkCreateImage
+vkDestroyImage
+vkGetImageMemoryRequirements
+vkBindImageMemory
+vkGetImageSubresourceLayout
+vkCreateImageView
+vkDestroyImageView
+vkCmdPipelineBarrier2
+vkCmdClearColorImage
+vkCmdCopyBufferToImage
+vkCmdCopyImageToBuffer
+vkCmdCopyImage
+
+# Graphics: dynamic rendering (Vulkan 1.3 core), no render passes
+vkCreateGraphicsPipelines
+vkCmdBeginRendering
+vkCmdEndRendering
+vkCmdSetViewport
+vkCmdSetScissor
+vkCmdBindVertexBuffers
+vkCmdBindIndexBuffer
+vkCmdDraw
+vkCmdDrawIndexed
 
 # pNext structures
 VkDeviceQueueTimelineInfoMESA
@@ -91,7 +119,19 @@ VkPhysicalDeviceVulkan11Properties
 VkPhysicalDeviceVulkan12Properties
 VkPhysicalDeviceVulkan13Properties
 VkPhysicalDeviceDriverProperties
+VkPipelineRenderingCreateInfo
 
 # Structures the front end reads or writes itself, never forwarded
 VkMappedMemoryRange
 VkLayerProperties
+VkSemaphoreTypeCreateInfo
+VkSurfaceCapabilitiesKHR
+VkSurfaceFormatKHR
+VkSwapchainCreateInfoKHR
+VkPresentInfoKHR
+VkDisplayPropertiesKHR
+VkDisplayPlanePropertiesKHR
+VkDisplayModePropertiesKHR
+VkDisplayModeCreateInfoKHR
+VkDisplayPlaneCapabilitiesKHR
+VkDisplaySurfaceCreateInfoKHR

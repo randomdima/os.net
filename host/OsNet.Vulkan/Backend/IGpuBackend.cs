@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace OsNet.Vulkan.Backend
 {
@@ -69,6 +71,9 @@ namespace OsNet.Vulkan.Backend
 
         void GetFormatProperties(VkFormat format, VkFormatProperties* properties);
 
+        /// <summary>What images of this kind support; VK_ERROR_FORMAT_NOT_SUPPORTED when none can be made.</summary>
+        VkResult GetImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, uint usage, uint flags, VkImageFormatProperties* properties);
+
         /// <summary>The device extensions it offers; <paramref name="extensions"/> may be shorter than the count returned.</summary>
         int GetExtensions(Span<VkExtensionProperties> extensions);
 
@@ -92,6 +97,13 @@ namespace OsNet.Vulkan.Backend
         void GetBufferMemoryRequirements(IGpuObject buffer, VkMemoryRequirements* requirements);
         void BindBufferMemory(IGpuObject buffer, IGpuMemory memory, ulong offset);
 
+        IGpuObject CreateImage(VkImageCreateInfo* info, ulong handle);
+        void GetImageMemoryRequirements(IGpuObject image, VkMemoryRequirements* requirements);
+        void BindImageMemory(IGpuObject image, IGpuMemory memory, ulong offset);
+        /// <summary>Where a subresource of a linear image lies in its memory (the front end checked the subresource).</summary>
+        void GetImageSubresourceLayout(IGpuObject image, VkImageSubresource* subresource, VkSubresourceLayout* layout);
+        IGpuObject CreateImageView(VkImageViewCreateInfo* info, ulong handle);
+
         IGpuObject CreateDescriptorSetLayout(VkDescriptorSetLayoutCreateInfo* info, ulong handle);
         IGpuObject CreateDescriptorPool(VkDescriptorPoolCreateInfo* info, ulong handle);
         /// <summary>One set per layout in <paramref name="info"/>, named by <paramref name="handles"/>.</summary>
@@ -105,6 +117,11 @@ namespace OsNet.Vulkan.Backend
         /// <summary>From SPIR-V words the front end checked for the magic number and whole words.</summary>
         IGpuObject CreateShaderModule(VkShaderModuleCreateInfo* info, ulong handle);
         IGpuObject CreateComputePipeline(VkComputePipelineCreateInfo* info, ulong handle);
+        /// <summary>
+        /// With dynamic rendering: no render pass; the attachment formats come in a VkPipelineRenderingCreateInfo, the
+        /// only structure in the chain. State the pipeline ignores is null (the front end clears it).
+        /// </summary>
+        IGpuObject CreateGraphicsPipeline(VkGraphicsPipelineCreateInfo* info, ulong handle);
 
         IGpuObject CreateCommandPool(VkCommandPoolCreateInfo* info, ulong handle);
         void ResetCommandPool(IGpuObject pool, uint flags);
@@ -115,6 +132,9 @@ namespace OsNet.Vulkan.Backend
         IGpuFence CreateFence(VkFenceCreateInfo* info, ulong handle);
         /// <summary>Unsignals fences whose work completed (the front end checked none is pending).</summary>
         void ResetFences(ReadOnlySpan<ulong> fences);
+
+        /// <summary>A binary semaphore; the front end tracks its state, so every wait it forwards has a signal before it.</summary>
+        IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong handle);
 
         /// <summary>Destroys an object made on this device (not a queue, command buffer or descriptor set: those go with their parent).</summary>
         void Destroy(IGpuObject obj);
@@ -130,15 +150,42 @@ namespace OsNet.Vulkan.Backend
     {
         ulong Size { get; }
 
+        /// <summary>
+        /// What a presentation port shows in place when an image bound at offset 0 of this memory is presented (for
+        /// virtio-gpu, the blob resource the memory is exported as; for a display engine, its address); 0 when this
+        /// memory cannot be scanned out and must be copied.
+        /// </summary>
+        ulong ScanoutResource { get; }
+
         /// <summary>The whole allocation as the CPU sees it, until freed.</summary>
         byte* Map();
+    }
+
+    /// <summary>
+    /// One batch of a submission, as ranges of the submission's arrays: its waits (with their stages), its command
+    /// buffers, and the semaphores it signals.
+    /// </summary>
+    public readonly record struct GpuBatch(int FirstWait, int WaitCount, int FirstCommandBuffer, int CommandBufferCount, int FirstSignal, int SignalCount);
+
+    /// <summary>
+    /// A queue submission the front end validated: every semaphore waited on has a signal submitted before it (waits
+    /// on semaphores an image acquisition signalled are already dropped), every command buffer is executable.
+    /// </summary>
+    public readonly ref struct GpuSubmission(ReadOnlySpan<GpuBatch> batches, ReadOnlySpan<IGpuCommandBuffer> commandBuffers,
+        ReadOnlySpan<IGpuObject> waits, ReadOnlySpan<uint> waitStages, ReadOnlySpan<IGpuObject> signals)
+    {
+        public ReadOnlySpan<GpuBatch> Batches { get; } = batches;
+        public ReadOnlySpan<IGpuCommandBuffer> CommandBuffers { get; } = commandBuffers;
+        public ReadOnlySpan<IGpuObject> Waits { get; } = waits;
+        public ReadOnlySpan<uint> WaitStages { get; } = waitStages;
+        public ReadOnlySpan<IGpuObject> Signals { get; } = signals;
     }
 
     /// <summary>A queue: submissions run in order and signal a fence when done.</summary>
     public interface IGpuQueue : IGpuObject
     {
-        /// <summary>Runs <paramref name="commandBuffers"/> (executable, recorded on this device) in order, then signals <paramref name="fence"/> if any.</summary>
-        void Submit(ReadOnlySpan<IGpuCommandBuffer> commandBuffers, IGpuFence fence);
+        /// <summary>Runs the batches in order, then signals <paramref name="fence"/> if any. Allocates nothing.</summary>
+        void Submit(in GpuSubmission submission, IGpuFence fence);
 
         void WaitIdle();
     }
@@ -153,10 +200,28 @@ namespace OsNet.Vulkan.Backend
         void BindDescriptorSets(VkPipelineBindPoint bindPoint, IGpuObject layout, uint firstSet, ReadOnlySpan<IGpuObject> sets, ReadOnlySpan<uint> dynamicOffsets);
         void PushConstants(IGpuObject layout, uint stages, uint offset, ReadOnlySpan<byte> values);
         void Dispatch(uint x, uint y, uint z);
-        void PipelineBarrier(uint sourceStages, uint destinationStages, uint dependencyFlags, ReadOnlySpan<VkMemoryBarrier> memory, ReadOnlySpan<VkBufferMemoryBarrier> buffers);
+        void PipelineBarrier(uint sourceStages, uint destinationStages, uint dependencyFlags, ReadOnlySpan<VkMemoryBarrier> memory,
+            ReadOnlySpan<VkBufferMemoryBarrier> buffers, ReadOnlySpan<VkImageMemoryBarrier> images);
+        /// <summary>Synchronization2's barrier: the barriers carry their own stages; no chained structures.</summary>
+        void PipelineBarrier2(VkDependencyInfo* dependency);
         void CopyBuffer(IGpuObject source, IGpuObject destination, ReadOnlySpan<VkBufferCopy> regions);
         void FillBuffer(IGpuObject destination, ulong offset, ulong size, uint data);
         void UpdateBuffer(IGpuObject destination, ulong offset, ReadOnlySpan<byte> data);
+
+        void ClearColorImage(IGpuObject image, VkImageLayout layout, VkClearColorValue* color, ReadOnlySpan<VkImageSubresourceRange> ranges);
+        void CopyBufferToImage(IGpuObject source, IGpuObject destination, VkImageLayout layout, ReadOnlySpan<VkBufferImageCopy> regions);
+        void CopyImageToBuffer(IGpuObject source, VkImageLayout layout, IGpuObject destination, ReadOnlySpan<VkBufferImageCopy> regions);
+        void CopyImage(IGpuObject source, VkImageLayout sourceLayout, IGpuObject destination, VkImageLayout destinationLayout, ReadOnlySpan<VkImageCopy> regions);
+
+        /// <summary>Dynamic rendering (Vulkan 1.3): the attachments are image views; members the attachments ignore are cleared.</summary>
+        void BeginRendering(VkRenderingInfo* info);
+        void EndRendering();
+        void SetViewports(uint first, ReadOnlySpan<VkViewport> viewports);
+        void SetScissors(uint first, ReadOnlySpan<VkRect2D> scissors);
+        void BindVertexBuffers(uint firstBinding, ReadOnlySpan<IGpuObject> buffers, ReadOnlySpan<ulong> offsets);
+        void BindIndexBuffer(IGpuObject buffer, ulong offset, VkIndexType type);
+        void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance);
+        void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset, uint firstInstance);
     }
 
     /// <summary>What waiting for a fence found.</summary>
@@ -178,5 +243,17 @@ namespace OsNet.Vulkan.Backend
 
         /// <summary>Waits up to <paramref name="timeoutNanoseconds"/> (<see cref="ulong.MaxValue"/>: forever) for its signal. Allocates nothing.</summary>
         GpuWait Wait(ulong timeoutNanoseconds);
+
+        /// <summary>
+        /// Completes when the fence signals, or faults when the device is lost first; the continuation runs on the thread
+        /// pool. Pooled: allocates nothing once warm.
+        /// </summary>
+        ValueTask WaitAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Signals the fence with no GPU work behind it: an acquired swapchain image that is already free. A later reset
+        /// and submission must still work.
+        /// </summary>
+        void Signal();
     }
 }

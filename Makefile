@@ -106,9 +106,11 @@ HOSTILE_DLL := $(BUILD)/bin/Hostile/$(CONFIG)/net11.0/hostile.dll
 VKCOMPUTE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/vkcompute.dll
 MANDELBROT_DLL := $(BUILD)/bin/Mandelbrot/$(CONFIG)/net11.0/mandelbrot.dll
 TEXT3D_DLL := $(BUILD)/bin/Text3D/$(CONFIG)/net11.0/text3d.dll
+# Vulkan graphics presented through a swapchain (GPU-Plan.md V4).
+TRIANGLE_DLL := $(BUILD)/bin/Triangle/$(CONFIG)/net11.0/triangle.dll
 VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
 VULKAN_SAMPLE_SOURCES := $(wildcard apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/*.targets apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
-DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL)
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
 DISK_SHARED_DLLS := $(GREETING_DLL) $(VORTICE_DLL)
@@ -303,6 +305,9 @@ $(MANDELBROT_DLL): $(wildcard apps/Mandelbrot/*.cs apps/Mandelbrot/*.csproj) $(V
 
 $(TEXT3D_DLL): $(wildcard apps/Text3D/*.cs apps/Text3D/*.csproj apps/Text3D/shaders/*.comp) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Text3D -c $(CONFIG) --nologo -v q
+
+$(TRIANGLE_DLL): $(wildcard apps/Triangle/*.cs apps/Triangle/*.csproj apps/Triangle/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/Triangle -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)

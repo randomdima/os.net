@@ -7,7 +7,8 @@ namespace OsNet.Samples.Vulkan;
 
 /// <summary>
 /// Plain Vulkan through an unmodified binding (Vortice.Vulkan): an instance, the first physical device with a compute
-/// queue, a device with one queue, and the few helpers compute samples share. Nothing here knows it runs on os.net.
+/// (or graphics) queue, a device with one queue, and the few helpers the samples share. Nothing here knows it runs on
+/// os.net.
 /// </summary>
 internal sealed unsafe class Gpu : IDisposable
 {
@@ -21,13 +22,17 @@ internal sealed unsafe class Gpu : IDisposable
     public readonly string Name;
     private readonly VkPhysicalDeviceMemoryProperties _memory;
 
-    public Gpu(string application)
+    /// <param name="graphics">A queue that draws too, and a device with dynamic rendering and synchronization2 enabled.</param>
+    /// <param name="instanceExtensions">Instance extensions to enable (a surface's).</param>
+    /// <param name="deviceExtensions">Device extensions to enable (VK_KHR_swapchain).</param>
+    public Gpu(string application, bool graphics = false, string[] instanceExtensions = null, string[] deviceExtensions = null)
     {
         Check(vkInitialize(), "vkInitialize");
+        using (var extensions = new VkStringArray(instanceExtensions ?? []))
         fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(application + "\0"))
         {
             var app = new VkApplicationInfo { pApplicationName = name, applicationVersion = new VkVersion(1, 0, 0), apiVersion = VkVersion.Version_1_3 };
-            var info = new VkInstanceCreateInfo { pApplicationInfo = &app };
+            var info = new VkInstanceCreateInfo { pApplicationInfo = &app, enabledExtensionCount = extensions.Length, ppEnabledExtensionNames = extensions };
             Check(vkCreateInstance(&info, out Instance), "vkCreateInstance");
         }
         InstanceApi = GetApi(Instance);
@@ -38,7 +43,7 @@ internal sealed unsafe class Gpu : IDisposable
             throw new InvalidOperationException("no Vulkan physical device");
         VkPhysicalDevice* devices = stackalloc VkPhysicalDevice[(int)count];
         Check(InstanceApi.vkEnumeratePhysicalDevices(&count, devices), "vkEnumeratePhysicalDevices");
-        PhysicalDevice = Pick(devices, count, out QueueFamily);
+        PhysicalDevice = Pick(devices, count, graphics ? VkQueueFlags.Graphics | VkQueueFlags.Compute : VkQueueFlags.Compute, out QueueFamily);
 
         VkPhysicalDeviceProperties properties;
         InstanceApi.vkGetPhysicalDeviceProperties(PhysicalDevice, &properties);
@@ -49,7 +54,16 @@ internal sealed unsafe class Gpu : IDisposable
 
         float priority = 1;
         var queue = new VkDeviceQueueCreateInfo { queueFamilyIndex = QueueFamily, queueCount = 1, pQueuePriorities = &priority };
-        var deviceInfo = new VkDeviceCreateInfo { queueCreateInfoCount = 1, pQueueCreateInfos = &queue };
+        var features13 = new VkPhysicalDeviceVulkan13Features { dynamicRendering = true, synchronization2 = true };
+        using var enabled = new VkStringArray(deviceExtensions ?? []);
+        var deviceInfo = new VkDeviceCreateInfo
+        {
+            pNext = graphics ? &features13 : null,
+            queueCreateInfoCount = 1,
+            pQueueCreateInfos = &queue,
+            enabledExtensionCount = enabled.Length,
+            ppEnabledExtensionNames = enabled,
+        };
         VkDevice device;
         Check(InstanceApi.vkCreateDevice(PhysicalDevice, &deviceInfo, null, &device), "vkCreateDevice");
         Device = device;
@@ -59,8 +73,8 @@ internal sealed unsafe class Gpu : IDisposable
         Queue = handle;
     }
 
-    /// <summary>A discrete GPU if there is one, else the first device; its first queue family that computes.</summary>
-    private VkPhysicalDevice Pick(VkPhysicalDevice* devices, uint count, out uint family)
+    /// <summary>A discrete GPU if there is one, else the first device; its first queue family with <paramref name="needed"/>.</summary>
+    private VkPhysicalDevice Pick(VkPhysicalDevice* devices, uint count, VkQueueFlags needed, out uint family)
     {
         VkQueueFamilyProperties* list = stackalloc VkQueueFamilyProperties[16];
         for (int pass = 0; pass < 2; pass++)
@@ -75,7 +89,7 @@ internal sealed unsafe class Gpu : IDisposable
                 InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, list);
                 for (uint f = 0; f < families; f++)
                 {
-                    if ((list[f].queueFlags & VkQueueFlags.Compute) != 0)
+                    if ((list[f].queueFlags & needed) == needed)
                     {
                         family = f;
                         return devices[i];
@@ -83,7 +97,7 @@ internal sealed unsafe class Gpu : IDisposable
                 }
             }
         }
-        throw new InvalidOperationException("no Vulkan device with a compute queue");
+        throw new InvalidOperationException("no Vulkan device with a " + needed + " queue");
     }
 
     public static void Check(VkResult result, string what)
@@ -103,13 +117,13 @@ internal sealed unsafe class Gpu : IDisposable
         return -1;
     }
 
-    /// <summary>A storage buffer with its own memory: host-visible and mapped, or device-local.</summary>
-    public GpuBuffer CreateBuffer(ulong size, bool hostVisible)
+    /// <summary>A storage (or vertex) buffer with its own memory: host-visible and mapped, or device-local.</summary>
+    public GpuBuffer CreateBuffer(ulong size, bool hostVisible, VkBufferUsageFlags usage = VkBufferUsageFlags.StorageBuffer)
     {
         var info = new VkBufferCreateInfo
         {
             size = size,
-            usage = VkBufferUsageFlags.StorageBuffer | VkBufferUsageFlags.TransferSrc | VkBufferUsageFlags.TransferDst,
+            usage = usage | VkBufferUsageFlags.TransferSrc | VkBufferUsageFlags.TransferDst,
             sharingMode = VkSharingMode.Exclusive,
         };
         VkBuffer buffer;

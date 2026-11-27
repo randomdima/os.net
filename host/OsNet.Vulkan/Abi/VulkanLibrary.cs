@@ -75,6 +75,7 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkGetPhysicalDeviceQueueFamilyProperties), (nint)(delegate*<nint, uint*, VkQueueFamilyProperties*, void>)&VulkanAbi.vkGetPhysicalDeviceQueueFamilyProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkGetPhysicalDeviceQueueFamilyProperties2), (nint)(delegate*<nint, uint*, VkQueueFamilyProperties2*, void>)&VulkanAbi.vkGetPhysicalDeviceQueueFamilyProperties2, Level.Instance);
             Add(nameof(VulkanAbi.vkGetPhysicalDeviceFormatProperties), (nint)(delegate*<nint, VkFormat, VkFormatProperties*, void>)&VulkanAbi.vkGetPhysicalDeviceFormatProperties, Level.Instance);
+            Add(nameof(VulkanAbi.vkGetPhysicalDeviceImageFormatProperties), (nint)(delegate*<nint, VkFormat, VkImageType, VkImageTiling, uint, uint, VkImageFormatProperties*, VkResult>)&VulkanAbi.vkGetPhysicalDeviceImageFormatProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkEnumerateDeviceExtensionProperties), (nint)(delegate*<nint, byte*, uint*, VkExtensionProperties*, VkResult>)&VulkanAbi.vkEnumerateDeviceExtensionProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkEnumerateDeviceLayerProperties), (nint)(delegate*<nint, uint*, VkLayerProperties*, VkResult>)&VulkanAbi.vkEnumerateDeviceLayerProperties, Level.Instance);
             Add(nameof(VulkanAbi.vkCreateDevice), (nint)(delegate*<nint, VkDeviceCreateInfo*, VkAllocationCallbacks*, nint*, VkResult>)&VulkanAbi.vkCreateDevice, Level.Instance);
@@ -131,6 +132,30 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkCmdCopyBuffer), (nint)(delegate*<nint, ulong, ulong, uint, VkBufferCopy*, void>)&VulkanAbi.vkCmdCopyBuffer, Level.Device);
             Add(nameof(VulkanAbi.vkCmdFillBuffer), (nint)(delegate*<nint, ulong, ulong, ulong, uint, void>)&VulkanAbi.vkCmdFillBuffer, Level.Device);
             Add(nameof(VulkanAbi.vkCmdUpdateBuffer), (nint)(delegate*<nint, ulong, ulong, ulong, void*, void>)&VulkanAbi.vkCmdUpdateBuffer, Level.Device);
+
+            Add(nameof(VulkanAbi.vkCreateSemaphore), (nint)(delegate*<nint, VkSemaphoreCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateSemaphore, Level.Device);
+            Add(nameof(VulkanAbi.vkDestroySemaphore), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySemaphore, Level.Device);
+            Add(nameof(VulkanAbi.vkCreateImage), (nint)(delegate*<nint, VkImageCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateImage, Level.Device);
+            Add(nameof(VulkanAbi.vkDestroyImage), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroyImage, Level.Device);
+            Add(nameof(VulkanAbi.vkGetImageMemoryRequirements), (nint)(delegate*<nint, ulong, VkMemoryRequirements*, void>)&VulkanAbi.vkGetImageMemoryRequirements, Level.Device);
+            Add(nameof(VulkanAbi.vkBindImageMemory), (nint)(delegate*<nint, ulong, ulong, ulong, VkResult>)&VulkanAbi.vkBindImageMemory, Level.Device);
+            Add(nameof(VulkanAbi.vkGetImageSubresourceLayout), (nint)(delegate*<nint, ulong, VkImageSubresource*, VkSubresourceLayout*, void>)&VulkanAbi.vkGetImageSubresourceLayout, Level.Device);
+            Add(nameof(VulkanAbi.vkCreateImageView), (nint)(delegate*<nint, VkImageViewCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateImageView, Level.Device);
+            Add(nameof(VulkanAbi.vkDestroyImageView), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroyImageView, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdPipelineBarrier2), (nint)(delegate*<nint, VkDependencyInfo*, void>)&VulkanAbi.vkCmdPipelineBarrier2, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdClearColorImage), (nint)(delegate*<nint, ulong, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void>)&VulkanAbi.vkCmdClearColorImage, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdCopyBufferToImage), (nint)(delegate*<nint, ulong, ulong, VkImageLayout, uint, VkBufferImageCopy*, void>)&VulkanAbi.vkCmdCopyBufferToImage, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdCopyImageToBuffer), (nint)(delegate*<nint, ulong, VkImageLayout, ulong, uint, VkBufferImageCopy*, void>)&VulkanAbi.vkCmdCopyImageToBuffer, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdCopyImage), (nint)(delegate*<nint, ulong, VkImageLayout, ulong, VkImageLayout, uint, VkImageCopy*, void>)&VulkanAbi.vkCmdCopyImage, Level.Device);
+            Add(nameof(VulkanAbi.vkCreateGraphicsPipelines), (nint)(delegate*<nint, ulong, uint, VkGraphicsPipelineCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateGraphicsPipelines, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdBeginRendering), (nint)(delegate*<nint, VkRenderingInfo*, void>)&VulkanAbi.vkCmdBeginRendering, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdEndRendering), (nint)(delegate*<nint, void>)&VulkanAbi.vkCmdEndRendering, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdSetViewport), (nint)(delegate*<nint, uint, uint, VkViewport*, void>)&VulkanAbi.vkCmdSetViewport, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdSetScissor), (nint)(delegate*<nint, uint, uint, VkRect2D*, void>)&VulkanAbi.vkCmdSetScissor, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdBindVertexBuffers), (nint)(delegate*<nint, uint, uint, ulong*, ulong*, void>)&VulkanAbi.vkCmdBindVertexBuffers, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdBindIndexBuffer), (nint)(delegate*<nint, ulong, ulong, VkIndexType, void>)&VulkanAbi.vkCmdBindIndexBuffer, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdDraw), (nint)(delegate*<nint, uint, uint, uint, uint, void>)&VulkanAbi.vkCmdDraw, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdDrawIndexed), (nint)(delegate*<nint, uint, uint, uint, int, uint, void>)&VulkanAbi.vkCmdDrawIndexed, Level.Device);
 
             return s_entries = entries;
         }

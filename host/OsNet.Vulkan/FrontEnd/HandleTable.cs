@@ -22,6 +22,13 @@ namespace OsNet.Vulkan.FrontEnd
         CommandPool,
         CommandBuffer,
         Fence,
+        Image,
+        ImageView,
+        Semaphore,
+        Display,
+        DisplayMode,
+        Surface,
+        Swapchain,
     }
 
     /// <summary>

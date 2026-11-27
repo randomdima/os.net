@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using OsNet.Vulkan.Backend;
@@ -71,8 +72,14 @@ namespace OsNet.Vulkan.FrontEnd
         public uint Index { get; } = index;
         public IGpuQueue Backend { get; set; }
 
-        /// <summary>Scratch for flattening a submission's command buffers; queues are externally synchronised (Vulkan's rule).</summary>
-        public IGpuCommandBuffer[] Scratch = new IGpuCommandBuffer[16];
+        /// <summary>Scratch for a submission's arrays; queues are externally synchronised (Vulkan's rule).</summary>
+        public IGpuCommandBuffer[] Buffers = new IGpuCommandBuffer[16];
+        public GpuBatch[] Batches = new GpuBatch[4];
+        public IGpuObject[] Waits = new IGpuObject[8];
+        public uint[] WaitStages = new uint[8];
+        public IGpuObject[] Signals = new IGpuObject[8];
+        public Semaphore[] Touched = new Semaphore[16];
+        public SemaphoreState[] Before = new SemaphoreState[16];
     }
 
     /// <summary>An object of a device whose backend object is all it needs.</summary>
@@ -141,6 +148,51 @@ namespace OsNet.Vulkan.FrontEnd
         public VkPipelineBindPoint BindPoint { get; } = bindPoint;
     }
 
+    internal sealed class Image(Device device, in VkImageCreateInfo info) : DeviceChild(device)
+    {
+        public override ObjectKind Kind => ObjectKind.Image;
+        public VkImageType Type { get; } = info.imageType;
+        public VkFormat Format { get; } = info.format;
+        public VkExtent3D Extent { get; } = info.extent;
+        public uint MipLevels { get; } = info.mipLevels;
+        public uint ArrayLayers { get; } = info.arrayLayers;
+        public uint Usage { get; } = info.usage;
+        public VkImageTiling Tiling { get; } = info.tiling;
+        public DeviceMemory Memory { get; set; }
+
+        /// <summary>The size of mip level <paramref name="level"/>.</summary>
+        public VkExtent3D Level(uint level) => new VkExtent3D
+        {
+            width = Math.Max(1, Extent.width >> (int)level),
+            height = Math.Max(1, Extent.height >> (int)level),
+            depth = Math.Max(1, Extent.depth >> (int)level),
+        };
+    }
+
+    internal sealed class ImageView(Device device, Image image) : DeviceChild(device)
+    {
+        public override ObjectKind Kind => ObjectKind.ImageView;
+        public Image Image { get; } = image;
+    }
+
+    /// <summary>What the front end knows of a binary semaphore's payload, so no wait reaches the host without a signal before it.</summary>
+    internal enum SemaphoreState
+    {
+        Unsignaled,
+
+        /// <summary>A submitted batch signals it in the host.</summary>
+        Pending,
+
+        /// <summary>An image acquisition signalled it; the image was free already, so the host semaphore was never touched.</summary>
+        Acquired,
+    }
+
+    internal sealed class Semaphore(Device device) : DeviceChild(device)
+    {
+        public override ObjectKind Kind => ObjectKind.Semaphore;
+        public SemaphoreState State { get; set; }
+    }
+
     internal sealed class CommandPool(Device device, uint flags, uint family) : DeviceChild(device)
     {
         public override ObjectKind Kind => ObjectKind.CommandPool;
@@ -171,8 +223,16 @@ namespace OsNet.Vulkan.FrontEnd
         /// <summary>A recording call was invalid: the recording is refused at vkEndCommandBuffer.</summary>
         public bool RecordingFailed { get; set; }
 
-        /// <summary>Scratch for a call's descriptor sets; command buffers are externally synchronised (Vulkan's rule).</summary>
+        /// <summary>Inside vkCmdBeginRendering .. vkCmdEndRendering.</summary>
+        public bool Rendering { get; set; }
+
+        /// <summary>A graphics pipeline is bound: draws without one would reach the host with no state.</summary>
+        public bool GraphicsBound { get; set; }
+
+        /// <summary>Scratch for a call's arrays; command buffers are externally synchronised (Vulkan's rule).</summary>
         public IGpuObject[] Sets = new IGpuObject[8];
+        public VkImageMemoryBarrier[] ImageBarriers = new VkImageMemoryBarrier[4];
+        public VkImageMemoryBarrier2[] ImageBarriers2 = new VkImageMemoryBarrier2[4];
     }
 
     internal sealed class Fence(Device device) : DeviceChild(device)

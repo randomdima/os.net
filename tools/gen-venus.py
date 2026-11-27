@@ -154,8 +154,10 @@ class Model:
         if category == VkType.HANDLE:
             self.handles.add(ty)
             return
-        if category not in (VkType.STRUCT, VkType.COMMAND):
+        if category not in (VkType.STRUCT, VkType.UNION, VkType.COMMAND):
             return
+        if category == VkType.UNION and ty.is_valid_union():
+            raise SystemExit('gen-venus: union %s with a selector' % ty.name)
         self._seen.add(ty)
         for var in ty.variables:
             if var.is_p_next():
@@ -163,6 +165,8 @@ class Model:
             self._add(var.ty.base)
         if ty.ret:
             self._add(ty.ret.ty.base)
+        if category == VkType.UNION:
+            self.structs.append(ty)
         if category == VkType.STRUCT:
             for next_ty in ty.p_next:
                 if next_ty in self.extras or next_ty in self._seen:
@@ -181,6 +185,22 @@ class Model:
                     if next_ty in self.extras and next_ty not in self._seen:
                         self._add(next_ty)
                         changed = True
+
+    def forwarded(self):
+        """The structures a command can carry to the renderer: only these need a codec; the rest are the front end's own."""
+        seen = set()
+        pending = list(self.commands)
+        while pending:
+            ty = pending.pop()
+            if ty in seen:
+                continue
+            seen.add(ty)
+            for var in ty.variables:
+                if not var.is_p_next() and var.ty.base.category in (VkType.STRUCT, VkType.UNION):
+                    pending.append(var.ty.base)
+            if ty.category == VkType.STRUCT:
+                pending.extend(self.chain(ty))
+        return seen
 
     def constant(self, name):
         if name.isdigit():
@@ -247,6 +267,8 @@ def cs(model, stmt, static_struct_arrays=()):
                  flags=re.M)
     for name in static_struct_arrays:
         out = re.sub(r'->%s\[([a-z])\]' % name, r'->%s[(int)\1]' % name, out)
+    # a sample count (an enum) as a number: "(val->rasterizationSamples + 31) / 32"
+    out = re.sub(r'\((val->\w+Samples) \+ 31\)', r'((uint)\1 + 31)', out)
     out = re.sub(r'\b(VK_[A-Z0-9_]+)\b', lambda m: qualify(model, m.group(1)), out)
     out = re.sub(r'(->|\(|&|\s|\[)(%s)\b' % '|'.join(CS_KEYWORDS), r'\1@\2', out)
     return out
@@ -364,13 +386,14 @@ def emit_types(model, out):
 
 
 def emit_struct(model, out, ty, arrays):
-    if ty.category == VkType.UNION:
-        raise SystemExit('gen-venus: union %s in the subset' % ty.name)
+    union = ty.category == VkType.UNION
     by_name = {var.name: var for var in ty.variables}
-    out('[StructLayout(LayoutKind.Sequential)]')
+    out('[StructLayout(LayoutKind.%s)]' % ('Explicit' if union else 'Sequential'))
     out.block('public unsafe struct %s' % ty.name)
     for name in model.member_order[ty.name]:
         var = by_name[name]
+        if union:
+            out('[FieldOffset(0)]')
         if var.ty.decor and var.ty.decor.bit_size:
             raise SystemExit('gen-venus: bit field %s.%s' % (ty.name, name))
         if var.ty.is_static_array():
@@ -441,8 +464,9 @@ def emit_protocol(model, out):
         out('public static void vn_decode_%s(VnDecoder* dec, ulong* val) => vn_decode_uint64_t(dec, val);' % ty.name)
     out()
 
+    forwarded = model.forwarded()
     for ty in model.structs:
-        if not gen.is_serializable(ty):
+        if ty not in forwarded or not gen.is_serializable(ty):
             continue
         emit_struct_codec(model, out, ty)
     for cmd in model.commands:
@@ -478,6 +502,9 @@ def emit_struct_codec(model, out, ty):
     if 'need_decode' in ty.attrs:
         variants.append(('decode', ''))
     out('// %s' % ty.name)
+    if ty.category == VkType.UNION:
+        emit_union_codec(model, out, ty, variants)
+        return
     for op, variant in variants:
         if ty.s_type:
             if op == 'encode':
@@ -513,6 +540,29 @@ def emit_struct_codec(model, out, ty):
                 out(stmt)
             out.end()
             out()
+
+
+def emit_union_codec(model, out, ty, variants):
+    """A union without a selector: encoded as its default member behind its tag, as venus-protocol does."""
+    tag = model.gen.UNION_DEFAULT_TAGS[ty.name]
+    cases = dict(ty.get_union_cases())
+    for op, variant in variants:
+        stream = 'VnEncoder* enc' if op == 'encode' else 'VnDecoder* dec'
+        out.block('public static void vn_%s_%s%s(%s, %s* val)' % (op, ty.name, variant, stream, ty.name))
+        if op == 'encode':
+            out('uint tag = %d; /* union with default tag */' % tag)
+            out('vn_encode_uint32_t(enc, &tag);')
+            out(cs(model, model.gen.encode_struct_member(ty, cases[tag], 'val->', '_partial' in variant)))
+        else:
+            out('uint tag;')
+            out('vn_decode_uint32_t(dec, &tag);')
+            out.block('if (tag != %d)' % tag)
+            out('vn_cs_decoder_set_fatal(dec);')
+            out('return;')
+            out.end()
+            out(cs(model, model.gen.decode_struct_member(ty, cases[tag], 'val->', False, False)))
+        out.end()
+        out()
 
 
 def emit_encode_pnext(model, out, ty, variant):

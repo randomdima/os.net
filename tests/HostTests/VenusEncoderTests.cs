@@ -348,6 +348,279 @@ public unsafe class VenusEncoderTests
         });
     }
 
+    private static readonly VkImageSubresourceRange ColourRange = new VkImageSubresourceRange { aspectMask = (uint)VkImageAspectFlagBits.VK_IMAGE_ASPECT_COLOR_BIT, levelCount = 1, layerCount = 1 };
+
+    [Fact]
+    public void Images()
+    {
+        Check("vkCreateImage", enc =>
+        {
+            var info = new VkImageCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                imageType = VkImageType.VK_IMAGE_TYPE_2D,
+                format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+                extent = new VkExtent3D { width = 1280, height = 800, depth = 1 },
+                mipLevels = 1,
+                arrayLayers = 1,
+                samples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT,
+                tiling = VkImageTiling.VK_IMAGE_TILING_LINEAR,
+                usage = (uint)(VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+                sharingMode = VkSharingMode.VK_SHARING_MODE_EXCLUSIVE,
+                initialLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED,
+            };
+            ulong image = 0xa001;
+            vn_encode_vkCreateImage(enc, Reply, 0x3001, &info, null, &image);
+        });
+        Check("vkCreateImageView", enc =>
+        {
+            var info = new VkImageViewCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                image = 0xa001,
+                viewType = VkImageViewType.VK_IMAGE_VIEW_TYPE_2D,
+                format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+                components = new VkComponentMapping { a = VkComponentSwizzle.VK_COMPONENT_SWIZZLE_ONE },
+                subresourceRange = ColourRange,
+            };
+            ulong view = 0xa002;
+            vn_encode_vkCreateImageView(enc, Reply, 0x3001, &info, null, &view);
+        });
+        Check("vkGetImageMemoryRequirements", enc =>
+        {
+            VkMemoryRequirements requirements;
+            new Span<byte>(&requirements, sizeof(VkMemoryRequirements)).Fill(0x5A);
+            vn_encode_vkGetImageMemoryRequirements(enc, Reply, 0x3001, 0xa001, &requirements);
+        });
+        Check("vkBindImageMemory", enc => vn_encode_vkBindImageMemory(enc, Reply, 0x3001, 0xa001, 0x9001, 4096));
+        Check("vkGetImageSubresourceLayout", enc =>
+        {
+            var subresource = new VkImageSubresource { aspectMask = (uint)VkImageAspectFlagBits.VK_IMAGE_ASPECT_COLOR_BIT };
+            VkSubresourceLayout layout;
+            new Span<byte>(&layout, sizeof(VkSubresourceLayout)).Fill(0x5A);
+            vn_encode_vkGetImageSubresourceLayout(enc, Reply, 0x3001, 0xa001, &subresource, &layout);
+        });
+        Check("vkCreateSemaphore", enc =>
+        {
+            var info = new VkSemaphoreCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+            ulong semaphore = 0xb001;
+            vn_encode_vkCreateSemaphore(enc, Reply, 0x3001, &info, null, &semaphore);
+        });
+    }
+
+    [Fact]
+    public void ImageCommands()
+    {
+        Check("vkCmdPipelineBarrier.image", enc =>
+        {
+            var barrier = new VkImageMemoryBarrier
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                dstAccessMask = (uint)VkAccessFlagBits.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                oldLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED,
+                newLayout = VkImageLayout.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                srcQueueFamilyIndex = VkConstants.VK_QUEUE_FAMILY_IGNORED,
+                dstQueueFamilyIndex = VkConstants.VK_QUEUE_FAMILY_IGNORED,
+                image = 0xa001,
+                subresourceRange = ColourRange,
+            };
+            vn_encode_vkCmdPipelineBarrier(enc, 0, 0x7001, (uint)VkPipelineStageFlagBits.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                (uint)VkPipelineStageFlagBits.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, null, 0, null, 1, &barrier);
+        });
+        Check("vkCmdPipelineBarrier2", enc =>
+        {
+            var image = new VkImageMemoryBarrier2
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                srcStageMask = (ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                srcAccessMask = (ulong)VkAccessFlagBits2.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                dstStageMask = (ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+                oldLayout = VkImageLayout.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                newLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL,
+                srcQueueFamilyIndex = VkConstants.VK_QUEUE_FAMILY_IGNORED,
+                dstQueueFamilyIndex = VkConstants.VK_QUEUE_FAMILY_IGNORED,
+                image = 0xa001,
+                subresourceRange = ColourRange,
+            };
+            var memory = new VkMemoryBarrier2
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                srcStageMask = (ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                srcAccessMask = (ulong)VkAccessFlagBits2.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                dstStageMask = (ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_HOST_BIT,
+                dstAccessMask = (ulong)VkAccessFlagBits2.VK_ACCESS_2_HOST_READ_BIT,
+            };
+            var dependency = new VkDependencyInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                memoryBarrierCount = 1,
+                pMemoryBarriers = &memory,
+                imageMemoryBarrierCount = 1,
+                pImageMemoryBarriers = &image,
+            };
+            vn_encode_vkCmdPipelineBarrier2(enc, 0, 0x7001, &dependency);
+        });
+        Check("vkCmdClearColorImage", enc =>
+        {
+            VkClearColorValue colour;
+            colour.float32[0] = 0.25f;
+            colour.float32[1] = 0.5f;
+            colour.float32[2] = 0.75f;
+            colour.float32[3] = 1;
+            VkImageSubresourceRange range = ColourRange;
+            vn_encode_vkCmdClearColorImage(enc, 0, 0x7001, 0xa001, VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &colour, 1, &range);
+        });
+        static VkBufferImageCopy Copy() => new VkBufferImageCopy
+        {
+            bufferOffset = 256,
+            imageSubresource = new VkImageSubresourceLayers { aspectMask = (uint)VkImageAspectFlagBits.VK_IMAGE_ASPECT_COLOR_BIT, layerCount = 1 },
+            imageOffset = new VkOffset3D { x = 8, y = 16 },
+            imageExtent = new VkExtent3D { width = 64, height = 32, depth = 1 },
+        };
+        Check("vkCmdCopyImageToBuffer", enc =>
+        {
+            VkBufferImageCopy copy = Copy();
+            vn_encode_vkCmdCopyImageToBuffer(enc, 0, 0x7001, 0xa001, VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0x4001, 1, &copy);
+        });
+        Check("vkCmdCopyBufferToImage", enc =>
+        {
+            VkBufferImageCopy copy = Copy();
+            vn_encode_vkCmdCopyBufferToImage(enc, 0, 0x7001, 0x4001, 0xa001, VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        });
+    }
+
+    [Fact]
+    public void Graphics()
+    {
+        byte* main = Utf8("main");
+        Check("vkCreateGraphicsPipelines", enc =>
+        {
+            VkPipelineShaderStageCreateInfo* stages = stackalloc VkPipelineShaderStageCreateInfo[]
+            {
+                new VkPipelineShaderStageCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = VkShaderStageFlagBits.VK_SHADER_STAGE_VERTEX_BIT, module = 0x6001, pName = main },
+                new VkPipelineShaderStageCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = VkShaderStageFlagBits.VK_SHADER_STAGE_FRAGMENT_BIT, module = 0x6004, pName = main },
+            };
+            var binding = new VkVertexInputBindingDescription { binding = 0, stride = 24, inputRate = VkVertexInputRate.VK_VERTEX_INPUT_RATE_VERTEX };
+            VkVertexInputAttributeDescription* attributes = stackalloc VkVertexInputAttributeDescription[]
+            {
+                new VkVertexInputAttributeDescription { location = 0, binding = 0, format = VkFormat.VK_FORMAT_R32G32_SFLOAT, offset = 0 },
+                new VkVertexInputAttributeDescription { location = 1, binding = 0, format = VkFormat.VK_FORMAT_R32G32B32A32_SFLOAT, offset = 8 },
+            };
+            var vertexInput = new VkPipelineVertexInputStateCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+                vertexBindingDescriptionCount = 1,
+                pVertexBindingDescriptions = &binding,
+                vertexAttributeDescriptionCount = 2,
+                pVertexAttributeDescriptions = attributes,
+            };
+            var inputAssembly = new VkPipelineInputAssemblyStateCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                topology = VkPrimitiveTopology.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+            };
+            var viewport = new VkPipelineViewportStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, viewportCount = 1, scissorCount = 1 };
+            var rasterization = new VkPipelineRasterizationStateCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                polygonMode = VkPolygonMode.VK_POLYGON_MODE_FILL,
+                cullMode = (uint)VkCullModeFlagBits.VK_CULL_MODE_NONE,
+                frontFace = VkFrontFace.VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                lineWidth = 1,
+            };
+            var multisample = new VkPipelineMultisampleStateCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                rasterizationSamples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT,
+            };
+            var blendAttachment = new VkPipelineColorBlendAttachmentState { colorWriteMask = 0xF };
+            var blend = new VkPipelineColorBlendStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, attachmentCount = 1, pAttachments = &blendAttachment };
+            VkDynamicState* states = stackalloc VkDynamicState[] { VkDynamicState.VK_DYNAMIC_STATE_VIEWPORT, VkDynamicState.VK_DYNAMIC_STATE_SCISSOR };
+            var dynamic = new VkPipelineDynamicStateCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, dynamicStateCount = 2, pDynamicStates = states };
+            VkFormat format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM;
+            var rendering = new VkPipelineRenderingCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, colorAttachmentCount = 1, pColorAttachmentFormats = &format };
+            var info = new VkGraphicsPipelineCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                pNext = &rendering,
+                stageCount = 2,
+                pStages = stages,
+                pVertexInputState = &vertexInput,
+                pInputAssemblyState = &inputAssembly,
+                pViewportState = &viewport,
+                pRasterizationState = &rasterization,
+                pMultisampleState = &multisample,
+                pColorBlendState = &blend,
+                pDynamicState = &dynamic,
+                layout = 0x6002,
+                basePipelineIndex = -1,
+            };
+            ulong pipeline = 0x6005;
+            vn_encode_vkCreateGraphicsPipelines(enc, Reply, 0x3001, 0, 1, &info, null, &pipeline);
+        });
+        Check("vkCmdBeginRendering", enc =>
+        {
+            var colour = new VkRenderingAttachmentInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                imageView = 0xa002,
+                imageLayout = VkImageLayout.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                loadOp = VkAttachmentLoadOp.VK_ATTACHMENT_LOAD_OP_CLEAR,
+                storeOp = VkAttachmentStoreOp.VK_ATTACHMENT_STORE_OP_STORE,
+            };
+            colour.clearValue.color.float32[0] = 0.1f;
+            colour.clearValue.color.float32[1] = 0.2f;
+            colour.clearValue.color.float32[2] = 0.3f;
+            colour.clearValue.color.float32[3] = 1;
+            var info = new VkRenderingInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_RENDERING_INFO,
+                renderArea = new VkRect2D { extent = new VkExtent2D { width = 1280, height = 800 } },
+                layerCount = 1,
+                colorAttachmentCount = 1,
+                pColorAttachments = &colour,
+            };
+            vn_encode_vkCmdBeginRendering(enc, 0, 0x7001, &info);
+        });
+        Check("vkCmdSetViewport", enc =>
+        {
+            var viewport = new VkViewport { width = 1280, height = 800, maxDepth = 1 };
+            vn_encode_vkCmdSetViewport(enc, 0, 0x7001, 0, 1, &viewport);
+        });
+        Check("vkCmdSetScissor", enc =>
+        {
+            var scissor = new VkRect2D { extent = new VkExtent2D { width = 1280, height = 800 } };
+            vn_encode_vkCmdSetScissor(enc, 0, 0x7001, 0, 1, &scissor);
+        });
+        Check("vkCmdBindVertexBuffers", enc =>
+        {
+            ulong* buffers = stackalloc ulong[] { 0x4001, 0x4002 };
+            ulong* offsets = stackalloc ulong[] { 0, 96 };
+            vn_encode_vkCmdBindVertexBuffers(enc, 0, 0x7001, 0, 2, buffers, offsets);
+        });
+        Check("vkCmdBindIndexBuffer", enc => vn_encode_vkCmdBindIndexBuffer(enc, 0, 0x7001, 0x4003, 16, VkIndexType.VK_INDEX_TYPE_UINT16));
+        Check("vkCmdDraw", enc => vn_encode_vkCmdDraw(enc, 0, 0x7001, 3, 1, 0, 0));
+        Check("vkCmdDrawIndexed", enc => vn_encode_vkCmdDrawIndexed(enc, 0, 0x7001, 6, 2, 3, -1, 1));
+        Check("vkCmdEndRendering", enc => vn_encode_vkCmdEndRendering(enc, 0, 0x7001));
+        Check("vkQueueSubmit.semaphores", enc =>
+        {
+            ulong wait = 0xb001, signal = 0xb002, buffer = 0x7001;
+            uint stage = (uint)VkPipelineStageFlagBits.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            var submit = new VkSubmitInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                waitSemaphoreCount = 1,
+                pWaitSemaphores = &wait,
+                pWaitDstStageMask = &stage,
+                commandBufferCount = 1,
+                pCommandBuffers = &buffer,
+                signalSemaphoreCount = 1,
+                pSignalSemaphores = &signal,
+            };
+            vn_encode_vkQueueSubmit(enc, 0, 0x3002, 1, &submit, 0);
+        });
+    }
+
     [Fact]
     public void OverflowStopsTheCommand()
     {
