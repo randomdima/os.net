@@ -44,9 +44,9 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
-Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's. Since P6 apps are scoped components: each runs in a load context of its own, is stopped by cancellation, releases what it opened, is unloaded once nothing references it, and shares services with other apps through revocable proxies. Since P7 the collector is upstream's: generational and compacting over a whole-RAM heap, with conservative stack roots.
+Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's. Since P6 apps are scoped components: each runs in a load context of its own, is stopped by cancellation, releases what it opened, is unloaded once nothing references it, and shares services with other apps through revocable proxies. Since P7 the collector is upstream's: generational and compacting over a whole-RAM heap, with conservative stack roots. Since P8 JIT-compiled code is cached: the boot set ships compiled in the ramdisk, the host keeps the rest on the disk, and tier-0 code is freed once replaced.
 
-**The remaining gaps are startup and precise roots.** The host JIT-compiles itself at every boot (P8); stacks are still scanned conservatively, which pins what they point at and keeps stop cooperative (D38).
+**The remaining gaps are precise roots and isolation.** Stacks are still scanned conservatively, which pins what they point at and keeps stop cooperative (D38); apps share one type universe (P9).
 
 | Area | Today | Target |
 |---|---|---|
@@ -57,7 +57,7 @@ Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's b
 | Scheduling | Per-CPU run queues under spinlocks, one-shot timers, kernel-aware pool compensation, demand-committed stacks (P4) | Finer locks where measurement shows contention |
 | Apps | Scoped components: load context, container, cancellation, descriptors; unloaded when unreferenced; services shared through revocable proxies (P6) | Optional hard isolation for untrusted apps (P9) |
 | GC | Upstream's standalone GC: generational, compacting, regions over a whole-RAM heap; conservative stacks, which pin (P7) | Precise roots; parallel collection |
-| Boot cost | Kernel code precompiled; apps JIT-compiled | Host and drivers JIT-compiled; persistent code cache |
+| Boot cost | Kernel code precompiled; the boot set's code cached in the ramdisk, the rest of the host's and apps' on the disk (P8) | Host and drivers JIT-compiled; persistent code cache |
 
 The reviews behind this plan also found correctness defects. Examples are an idle wake-up race, unsynchronised JIT frame tables, FAT nodes going stale after unlink, and a DHCP parser that can panic the kernel. They are listed in [Tech-Debt.md](Tech-Debt.md) and scheduled into phase P0 or into the phase that rewrites the affected code.
 
@@ -266,7 +266,7 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
 - **Boot JIT cost.** Moving services to the host world moves their compilation to boot time. The first app costs about 0.26 s under TCG (`ee.run_hello`); the Generic Host with its shell costs about 9 s (P2), and a network stack and a file system will add seconds under TCG and much less under KVM. Mitigations, in order:
   1. tiering, which exists;
   2. keep cold paths cold;
-  3. a persistent code cache (P8).
+  3. a persistent code cache (done in P8, D39–D42).
 - **DI.** The NativeAOT CoreLib reports no dynamic code, so `Microsoft.Extensions.DependencyInjection` activates services through reflection. That is slower to start but fine. Resolve services when a component is constructed, never per operation. A source-generated container is an option if startup shows it.
 - **Hot paths.**
   - Interface calls on hot paths are cheap once tier-1 code runs. Porting the JIT's devirtualisation callbacks (stubbed today in `Execution/JitHost.*.cs`) makes them cheaper.
@@ -322,12 +322,15 @@ An AsyncContext (`ExecutionContext`/`AsyncLocal`) alone is not an isolation unit
 CoreCLR is a runtime around it: type loader, GC, exception handling, stubs, interop. ILC (NativeAOT) and crossgen2 (ReadyToRun) are build-time hosts of the same compiler. os.net is a fourth host (`Execution/JitHost.*.cs`), modelled on ILC's `CorInfoImpl`, that compiles at run time inside the kernel. The object model is NativeAOT's, which is why kernel and app code share one runtime, and why CoreCLR's ReadyToRun code cannot run here.
 
 **Today:**
-- Every method starts as a precode; the first call compiles it at tier 0.
+- Every method starts as a precode; the first call links its code from a cache unit of its load context, or compiles it at tier 0 (P8).
 - Methods with loops compile optimised at once, because there is no on-stack replacement.
-- After 30 calls a background thread recompiles at tier 1 (`notiering` turns tiering off).
+- After 30 calls a background thread recompiles at tier 1 (`notiering` turns tiering off); the shared context's tier-0 code is freed once no stack holds it (P8).
 - Generics are never shared.
 - Compilations run concurrently, one per thread (P4); threads first calling one method wait for its single compilation.
-- Costs under TCG: `hello` takes 0.26 s; the first `HttpClient` request 3.5 s; cold Roslyn 54 s (75 s without tiering).
+- **Code cache (P8, D39–D42).** Code is compiled relocatable (`CORJIT_FLAG_RELOC`, as ILC compiles), and every relocation is recorded by what it names: a MethodTable, a method's cell or entry point, a static, a string literal, a helper, a JIT-EE handle, a per-call-site dispatch cell, a kernel-image address. A unit stores each method's code with its relocation sites zeroed, its unwind codes, EH clauses, GC info and the modules it depends on; linking resolves the symbols in this boot, allocates and patches the code and registers its frames.
+  - The boot set (about 2,000 shared methods) is compiled optimised by one boot at image build time (`jitcache.train`) and ships in the ramdisk (`/system/osnet.jitcache`, 1 MiB).
+  - The host keeps the rest on the disk: the shared context's further code (`/disk/cache/shared.jitcache`, written when the host stops) and each app's (`/disk/cache/apps/NAME.jitcache`, written when it ends, linked into its next context and freed with it).
+- Costs under TCG: see P8's results (§6).
 
 **Options:**
 
@@ -336,7 +339,7 @@ CoreCLR is a runtime around it: type loader, GC, exception handling, stubs, inte
 | Engine hot paths (generic-virtual-method cache, statics fast path, incremental reflection maps) | Less time in the host and in lookups; DI-heavy code benefits most | Small | P1 |
 | Concurrent compilation (per-compilation context) | Several CPUs compile at once | Real locks in the native glue | Done (P4) |
 | Optimisation callbacks (devirtualisation, static-readonly folding, type layout) | Faster tier-1 code | Port upstream `CorInfoImpl` logic one callback at a time | Any (Tech-Debt E13) |
-| **Persistent code cache**, pre-filled by one boot at image build time | Warm starts skip the JIT. This is the main answer to the boot cost of a JIT-compiled host. | Code must be relocatable: relocations recorded symbolically, handles not baked in | P8 |
+| **Persistent code cache**, pre-filled by one boot at image build time | Warm starts skip the JIT. This is the main answer to the boot cost of a JIT-compiled host. | Code must be relocatable: relocations recorded symbolically, handles not baked in | Done (P8) |
 | On-stack replacement | Methods with loops can start at tier 0 too | Patchpoints and frame transitions in the engine; RyuJIT's side exists | Later |
 | Dynamic PGO | Guarded devirtualisation of interface-heavy code | Instrumentation support in the host | After the optimisation callbacks |
 | Shared generics (canonical code plus dictionaries) | Fewer compilations when instantiations multiply | Large engine work; slower lookups at run time | Only if measurement shows a blow-up |
@@ -366,7 +369,7 @@ What dotnet/runtime provides and where it lands. Each item is verified against t
 | Standalone GC | `src/coreclr/gc` | The collector (§3.9) | In use (P7) |
 | NativeAOT GC glue, write barriers, suspension and hijack | `src/coreclr/nativeaot/Runtime`, `src/coreclr/runtime/amd64` | Ported: `StompWriteBarrier`, bulk-copy card marking, the barriers; hijack waits for precise roots | P7, Later |
 | GC info decoder | `src/coreclr/nativeaot/Runtime/gcinfodecoder.cpp` (C++), `ILCompiler.Reflection.ReadyToRun` (managed) | Precise roots in JIT-compiled frames | Later (D38) |
-| ILC object writer | `ILCompiler.Compiler` (`ObjectWriter`, managed, ELF with relocations) | Container format for the code cache | P8 |
+| ILC object writer | `ILCompiler.Compiler` (`ObjectWriter`, managed, ELF with relocations) | Considered for the code cache; not used (D39) | — |
 | EventPipe and the diagnostics server | `src/native/eventpipe` | `dotnet-trace`/`dotnet-counters` from the host over TCP | Later |
 | minipal | `src/native/minipal` | Replace parts of our JIT platform layer (`native/jit/osnet_pal.cpp`) | Any (Tech-Debt B19) |
 | OSR and tiering logic | `vm/jithelpers.cpp`, `tieredcompilation.cpp`, `callcounting.cpp` | Port the logic; the code is tied to the VM | Later |
@@ -422,6 +425,10 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D36 | **App model: an app is a classic `Main` or a host-aware `IAppStartup` (named by `[assembly: AppStartup]`) in a container of host facades; no per-app `TaskScheduler`** | Done (P6) | §3.7. The execution context already carries the app's scope to its threads, work items and continuations, which is what attribution needs; a scheduler of its own would not stop running code either. Stop is cancellation, then closing the app's descriptors. |
 | D37 | **The GC is upstream's standalone GC built into the nucleus with C++ glue forwarding to C# (`native/gc`, `Runtime/GcEnvironment`): regions over a premapped whole-RAM range in the lower half, handed over as large pages; cooperative mode is "interrupts off"; per-thread allocation contexts; suspension parks CPUs; collectible contexts use upstream's collectible types (a keeper per context, the Collectible flag on an unloading context's MethodTables and on every delegate type)** | Done (P7) | §3.9, open decision 7. The `BUILD_AS_STANDALONE` interface is the narrow one CoreCLR and NativeAOT both use; the glue stays thin because the kernel's C# owns threads, memory and the stack walk. Large pages are upstream's own "committed once, never decommitted" mode, which is the whole-RAM heap. Regions tell an offset from an address by sign, so the heap cannot be in the higher half. Interrupts-off cooperative mode keeps the stop IPI out of the allocator without GC polls. The unload check moved into marking because the GC exposes no point between marking and sweeping; keepers reproduce every condition of D33. |
 | D38 | **P7 ships with conservative stack roots; precise roots and safe points move to Later** | Done (P7) | Precise roots need, besides the GC info now kept: a C++ GC info decoder driven by the C# unwinder's register sets, ILC frames' GC info (or conservative scanning of them), transition frames, and threads stopped at safe points (return-address hijack from the stop IPI, or GC polls), since a thread stopped at an arbitrary instruction is precise only in fully interruptible code. That is a phase of its own; conservative mode already gives the generational, compacting collector its gains (P7 results). Tech-Debt R29, C30, C31. |
+| D39 | **The code cache's own flat image format, keyed to the engine: the kernel's build id, the JIT's instruction-set fingerprint and the GC configuration refuse an image whole; each module is checked against its MVID when first used, and a method whose dependencies changed or whose symbols no longer resolve is compiled instead** | Done (P8) | Open decision 8. ILC's object writer (ELF with relocations) was the candidate container; the cache needs lookup by a method's encoded identity, symbols that are type-system entities rather than linker names, and lazy linking per method, all of which ELF would only wrap. Units are checksummed (FNV-1a) against corruption, not signed: apps are trusted (D5, Tech-Debt E26). |
+| D40 | **Every compilation is relocatable and recorded; nothing the JIT is told depends on run-time state** | Done (P8) | Tech-Debt E17. `CORJIT_FLAG_RELOC` makes RyuJIT report every handle and address it embeds; each callback notes what the address it hands out stands for, so a relocation becomes a symbol. A class with a constructor is always reported needing initialisation (the inline check is a compare and a branch), since the constructor may not have run in the boot that runs the code. Code never embeds a GC-heap address: GC statics and string literals are reached through their holder or handle, re-resolved per boot; write barriers are helpers called by symbol. |
+| D41 | **The boot set's cache is made at image build time by a training boot and ships in the ramdisk; the rest of the shared context's code and each app's is cached on the data disk by the host. App code is cached per app and linked into the app's own context, so it is freed with it** | Done (P8) | The host compiles itself before it can mount the disk, so the boot set's cache must be in the ramdisk; one boot of the finished image (`jitcache.train`, no tiering, so the code is optimised) is the only way to produce it, since the engine runs only in the kernel. Units are per load context: an app unit's symbols resolve against the app's context, and its records and memory go at unload (D33). The shared disk unit is written when the host stops; an app's when it ends, after its context was asked to unload (its private assemblies are then free for the next app) and while the engine still holds it. |
+| D42 | **Tier-0 code of the shared context is freed once optimised code replaces it and a collection's conservative stack scan finds no word in it** | Done (P8) | Tech-Debt E14. After the precode's cell leads to the optimised code, only stacks (return addresses, saved registers) can still reach the tier-0 code or its counting stub, and the collector already scans every stack word. An app's tier-0 code goes with its context. The code heap grows by 64 MiB segments in the near-kernel range and throws `OutOfMemoryException` when that is used up. |
 
 Rejected for now, kept for reference:
 - an IL interpreter, our own IL compiler, Mono, LLVM- or WASM-based execution (§3.12);
@@ -641,19 +648,34 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - GC stress (collect every N allocations) passes;
   - pause times and heap fragmentation under the Roslyn and HTTP workloads are recorded and improved.
 
-### P8 — Boot and startup speed
+### P8 — Boot and startup speed (done)
+- **Result:** JIT-compiled code is cached and linked instead of compiled (D39–D42). The boot set (about 2,000 shared methods, optimised) ships in the ramdisk as `/system/osnet.jitcache` (0.9 MiB), made by one training boot of the finished image at build time; the host keeps the shared context's further code and each app's on the data disk. `make check` passes with `ee.cache_*` (the boot unit links, apps/Bcl runs from its exported image exactly as compiled, damaged, foreign and truncated images are refused, a changed module's methods are compiled) and `ee.tier0_code_reclaimed`. Under TCG, 4 CPUs, three runs each; cold is the same image with `jitcache=off`, warm adds the disk cache a run of the same workload left (P7's numbers, before P8, in brackets):
+  - **Boot to the host's shell, from QEMU start:** BIOS cold 8.9–9.1 s [8.5–8.6], warm 5.3 s, boot image's cache only 5.1–5.2 s; UEFI cold 8.9–10.1 s [8.5–9.2], warm 6.0–6.4 s, boot image only 5.7–6.1 s. After kernel entry (`Shell ready`): BIOS 5.6–5.8 s [5.4–5.5] → 2.1–2.2 s, UEFI 4.7–6.0 s [4.3–4.7] → 1.6–1.8 s.
+  - **First HTTP request to apps/Web** (`make net-bench`): BIOS cold 4.3–4.6 s [4.0–4.1] → warm 1.4–2.0 s, UEFI 4.4–4.7 s [3.9–4.2] → 1.2–1.5 s; with only the boot image's cache 4.2–5.0 s and 4.5–5.2 s, within noise of cold: the app's own code and the framework it uses are not in the boot set. Requests one at a time, median: 0.45–0.72 → 0.22–0.35 ms, the cached code being optimised.
+  - **Roslyn** (`ee.csc_compiles_and_runs` alone): cold 38.0–38.7 s [37.9–38.4], warm 20.2–20.8 s; Roslyn's own code is cached per app (`csc.jitcache`, 5.6 MiB).
+  - **`ee.run_net`** (alone, starting the host): cold 9.5–9.8 s [9.3–9.8], warm 3.1–3.2 s; its first `HttpClient` exchange 1.41–1.53 s [1.44–1.71] → 0.41–0.43 s.
+  - **Image:** ISO 53.6 → 55.0 MB, `/system` 37.3 → 38.2 MB (the boot image's cache), kernel 11.5 → 11.9 MB.
+  - **Cold costs:** recording every compilation, relocatable code and the class-initialisation checks no longer skipped cost about 0.3 s of boot and of the first HTTP request when nothing is cached. Exporting the shared context's 12,000 methods takes about 0.1 s, writing its 3 MiB image 15–80 ms. KVM was not available on the measuring machine: the KVM figures are owed (Tech-Debt T12).
+- **Calls made:**
+  - Own flat image format rather than ILC's object writer (D39); every compilation relocatable and recorded, run-time state never consulted by the JIT (D40, closing E17); the boot set's cache made by a training boot and kept in the ramdisk, the rest on the disk by the host, app code per app and freed with it (D41); tier-0 code freed by the conservative stack scan, shared context only (D42, closing E14 with code-heap segments).
+  - The training boot compiles without tiering, so the boot set is optimised from the start; `notiering` makes optimised code bind more P/Invokes than tier 0 (inlining), which prints harmless "no export" lines for globalization entry points never called.
+  - The shared disk image holds the code the last boot used beyond the boot set (Tech-Debt E27): carrying unused methods forward needs re-encoding without resolving, left for later. Images are checksummed, not signed (E26, P9).
+  - E23 (type-system caches per unloaded app) moves to P9: a type-system context per app is the machinery a separate type universe builds, and the engine and the cache's codec still assume one universe.
+  - Fixed on the way: FAT writes batch their FAT updates per sector (closing S5: a 5.5 MiB file took about a minute under TCG); a deadlock between two apps loading private assemblies at once; an O(n²) sort of an unloading context's code ranges (tens of seconds for Roslyn); the tier-up worker's stale code addresses keeping app contexts; the thread dump naming JIT frames under a spinlock; a racy counter in `threads.event`.
+  - New: Tech-Debt E24 (methods the cache cannot name), E25 (records' memory), E26, E27, S33 (a second run of an app in one boot fails four reflection checks, cache or not), T12, T13 (one unexplained `run generichost` hang in about twelve system-test runs).
 - **Scope:**
   - a persistent JIT code cache on disk, keyed by assembly identity and engine version, with ILC's object writer as the candidate container (§3.13);
   - relocations recorded symbolically so code can be reloaded;
   - reclaiming tier-0 code;
   - optionally, the host's boot set precompiled at image build time.
-- **Exit criteria:** a warm boot to the shell is measurably faster than a cold one under TCG and KVM.
+- **Exit criteria:** a warm boot to the shell is measurably faster than a cold one under TCG and KVM (met under TCG; KVM owed, T12).
 
 ### P9 — Optional hard isolation
 - **Scope:**
   - for untrusted apps only, a separate type universe;
   - the same contracts through proxies that copy or transfer data instead of forwarding;
-  - domain teardown.
+  - domain teardown;
+  - the code cache per universe: its units name entities by module MVID and token, which are the same in every universe, so a unit must be keyed to its universe too, and the cache's codec must take the universe instead of the engine's one (`ExecutionEngine.Context`). Images an untrusted app could write must not be trusted (Tech-Debt E26).
 
   Trusted apps keep sharing objects.
 - **Exit criteria:** an isolated app talks to shared services through the same contracts; its crash or leaks cannot affect the other apps or the host.
@@ -701,7 +723,7 @@ Handed to implementation; each is decided when its phase starts.
 5. **Ramdisk format and builder:** today Limine modules with a generated list. Decide whether the host closure warrants an archive format.
 6. ~~Terminal split~~: settled in P3 (D22).
 7. ~~GC integration details~~: settled in P7 (D37, D38).
-8. **Code cache format and invalidation** (P8).
+8. ~~Code cache format and invalidation~~: settled in P8 (D39, D41).
 9. ~~Object sharing between apps~~: settled in P6 (§3.11, D34).
 10. **Hard-isolation proxies** (P9): copying or transferring proxies for the same contracts.
 11. ~~Whether the framebuffer console survives in the nucleus~~: it does, for boot, panics and recovery (D22).
