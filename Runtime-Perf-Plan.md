@@ -20,7 +20,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - **Every collection has a high fixed cost** (R32). Every CPU is stopped and every stack is scanned word by word, conservatively (R29). P7 measured the HTTP median pause rising from 97–111 ms to 164–178 ms.
   - Conservative roots pin whatever they appear to point at, which limits compaction.
   - Collections are serial (R30), so parallel allocation scales only 1.6–2.8× on 4 CPUs.
-  - P7 tuned the gen0 budget (a sixteenth of the heap) under TCG only.
+  - P7 tuned the gen0 budget (a sixteenth of the heap) under TCG only (retuned under KVM in S4, §14).
 - **No profile-guided or loop-aware tiering** (OS-Plan §3.12): no dynamic PGO, so no guarded devirtualisation, and no on-stack replacement.
 - **Runtime helpers have never been compared with upstream.** These are casting, interface dispatch cells (`JitHost.Calls.cs`), generic dictionary lookup, allocation and the card-marking write barrier. They run millions of times per second under real workloads.
 - **The big kernel lock still guards the native heap** (R27), which JIT arenas and tier-up use while compilations run in parallel.
@@ -68,7 +68,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
   - The saved state is sized from CPUID on every path that saves it (context switch, interrupt entry, any nested save).
   - Cached code stays keyed to the ISA fingerprint, which P8 already does.
   - The kernel image keeps its v2 floor.
-- **S4: the fixed cost of each collection (R32), then precise roots (R29).**
+- **S4: the fixed cost of each collection (R32), then precise roots (R29).** R32's part is done (results in §14); precise roots have a sub-plan of their own ([GC-Roots-Plan.md](GC-Roots-Plan.md)).
   - **R32:** avoid the full collections the host triggers when an app stops where a younger generation suffices, and shrink stack scanning to what is live.
   - **R29:** keep the GC info P8 already stores, decode it with upstream's decoder, add transition frames for P/Invoke and helper calls, and add safe points or return-address hijacking. This also lets stop become preemptive (C30) and tightens unload timing (C31).
   - **Gen0 budget:** retune it on KVM.
@@ -116,7 +116,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if S1's run-time-dependent answers measure a gain they cannot get otherwise; call binding (E30, §10) did not need it.
 - ~~**The pool's spin before parking**~~: settled in §13 (OS-Plan D60). An idle worker parks without spinning, and an idle CPU under a hypervisor polls its queue for 50 µs before it halts, which makes a wake cheap.
 - ~~**AVX default**~~: settled in S3 (§12, OS-Plan D59). On by default, AVX-512 included, under TCG as under KVM (TCG offers AVX2 and no AVX-512, and its AVX2 code measured faster than its SSE code); `isa=v2` forces x86-64-v2, `isa=v3` caps at AVX2.
-- **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size.
+- **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size. Recommended after S4's measurements (§14, [GC-Roots-Plan.md](GC-Roots-Plan.md) §4): a phase of its own, with R30's parallel collection as its second half. Their gains are unloading, memory and stopping, not steady-state speed (up to 30 µs of a collection's pause), and their first speed gain needs R30.
 - **Where PGO data lives:** whether it persists in the code cache, if S5 goes ahead.
 - **OS-Plan numbering:** whether this becomes P10, and how its stages map onto commits.
 
@@ -863,3 +863,193 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 
 - New debt: R38 (what is left of the wake path), E38 (runtime-async methods have no tier-0 code). T20 stays open to watch, T13 is merged into it, R35 is closed.
 - By §8's order: S4 and S5.
+
+## 14. S4 (R32) result: the fixed cost of each collection
+
+S4's first part is done. Every collection's pause is now split into phases. Measured under KVM, the fixed cost per collection is small: stopping the CPUs, the GC's setup and the conservative scan loop take about 60 µs of a 0.35–0.9 ms young collection. What costs is work proportional to the heap:
+- marking, which in a young collection is mostly the old generation's cards;
+- compaction, which the GC chooses for nearly every collection;
+- in full collections, single-threaded marking of everything live.
+
+Two changes shipped:
+- **The gen0 budget is retuned for KVM** (OS-Plan D63). The allocation benchmark's share of time in collections fell from 26–29% to 17–21%, and apps/Web's run took 17 collections instead of 29, with Roslyn and HTTP unchanged. It costs cache locality: allocation microbenchmarks are 4–11% slower, so the benchmark's sequential wall time is unchanged and only its parallel runs gain (12%).
+- **Tech-Debt C36 is fixed** (D62): a barrier a collection interrupts has its card marked, and reference copies and clears can no longer be seen half-done.
+
+A region-aware write barrier was measured and not shipped. The host's induced collections at an app's end were found to be the minimum already. Precise roots have a sub-plan of their own ([GC-Roots-Plan.md](GC-Roots-Plan.md)), which recommends a phase of its own (§7).
+
+### Instrumentation
+
+- **The pause split** (`GcEnvironment`, `GcStatistics`). Each collection records:
+  - stop: until every other CPU parked;
+  - start: the GC's setup;
+  - mark: from every root, handle and card;
+    - roots: of mark, the kernel's roots;
+    - stacks: of roots, the conservative scan;
+  - plan: finalization and weak handles, planning, and the sweep when it does not compact;
+  - compact: relocation and compaction;
+  - finish: the GC's bookkeeping and the kernel's unload decision.
+- **The boundaries** are callbacks upstream's GC makes anyway (`BeforeGcScanRoots`, `AfterGcScanRoots`, the handle ageing after compaction or the sweep), stamped with the TSC.
+- **Counters per collection:**
+  - threads, words and heap-pointing words the scan read;
+  - why the GC ran, why it compacted, and how much survived pinned. These come from the GC's private state, read by `native/gc/osnet_gc_diag.cpp`, which specializes the GC's `cdac_data<gc_heap>` friend.
+- **`gc-roots-timed`** (kernel command line) also times the GC's promotion of each conservative root: `find_object` and the marking it starts. That separates the scan loop from marking.
+- **Reports:** the shell's `gc` and the suites' reports (`bench.alloc`, `ee.csc_compiles_and_runs`) print the summary line, which now also counts induced collections and the GC's share of the window, and a line per generation with p50/p99/max of each phase.
+- **Cost:** a dozen TSC reads per collection, and 139 KiB for the last 2,048 collections.
+- **For diagnosis only, not committed:**
+  - a patch of upstream's `fire_mark_event` (restored after use) timed the parts of marking: stack roots, finalization queue, handles, cards ("older"), dependent handles;
+  - a record of the interrupted RIP on a late stop.
+
+### Method
+
+- Host, guest and method as in §8–§13: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS.
+- Three boots per configuration, each cell the median with (min–max) across boots.
+- **Workloads, one boot each:**
+  - `make net-bench`: apps/Web under `tools/HttpLoad`; its GC window runs from `gc reset` before apps/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
+  - `bench.alloc` with `bench.alloc=512`, three repetitions of sequential and parallel, alone with `bench.primes`;
+  - Roslyn (`ee.csc_compiles_and_runs`) alone. Its window also holds the host's self-tests, whose stopped apps induce 4 full collections;
+  - churn run and stopped 6 times through the host's shell (`tools/system-test.py --commands`).
+- **Host load:** 0.4–0.5% busy in the 3 s before each "before" run. Later in the day 0.6–2.2%, once 5.6% (the first 64 MiB boot).
+- **Drift:** that later window moved HTTP latency on an unchanged image too. So the budget's effect is judged against a baseline measured alongside ("baseline 2"), and Roslyn and allocation also in boots interleaved by configuration.
+
+### Where a collection's pause went (before)
+
+Medians across boots of each phase's p50. Ranges are in the scratch data.
+
+| | apps/Web, young (gen1, 23 of 29) | apps/Web, full (5: 2 induced, 2 by large/pinned allocation) | allocation, young (gen0, 169 of 173) | Roslyn, young (gen0, 2 of 9) | Roslyn, full (7: 4 induced, 2 large) | churn stops, full (22, all induced) |
+|---|---:|---:|---:|---:|---:|---:|
+| pause | 0.90 ms (p99 25, after a full one) | 23.7 ms (max 40.6) | 0.34 ms (p99 1.7, max 8.5) | 57 ms | 29 ms (max 70) | 6.8 ms (max 12) |
+| stop | 0.019 | 0.022 | 0.038 (p99 1.50) | 0.039 | 0.019 | 0.021 |
+| start | 0.009 | 0.011 | 0.002 | 0.08 | 0.014 | 0.003 |
+| mark | 0.46 | 9.8 | 0.12 | 14.3 | 19.1 | 2.6 |
+| of it stacks (the loop alone) | 0.13 (0.03) | 8.6 (0.04) | 0.08 | 0.8 | 17.4 | 2.4 |
+| plan | 0.13 | 2.8 | 0.04 | 7.1 | 6.9 | 0.65 |
+| compact | 0.28 | 10.4 | 0.07 | 35.7 | 6.0 (p99 44) | 3.5 |
+| finish | 0.002 | 0.014 | 0.000 | 0.014 | 0.015 | 0.007 |
+| survived / of it pinned | 1.1 MiB / 33 KiB | 26.6 / 9.2 MiB | 112 / 10 KiB | 16.2 MiB / 20 KiB | 47.5 / 16.2 MiB | 9.9 / 4.9 MiB |
+| scanned | 66 threads, 42 KiB, 1,090 words into the heap | 46 threads, 39 KiB, 850 | 65 threads, 49 KiB, 1,070 | 57 threads, 48 KiB, 900 | 39 threads, 41 KiB, 850 | — |
+
+- **GC share of time:**
+  - apps/Web 0.4% (169 ms of collections over a 39 s run);
+  - allocation benchmark 29% (86 ms);
+  - Roslyn 7.3% (318 ms over 4.3 s);
+  - six churn stops: 128 ms of collections, 16 of them the host's.
+- **Fixed cost per collection.** Stop, start, the scan loop and finish add up to about 60 µs: 7% of an apps/Web young collection and 18% of an allocation one.
+  - The scan loop is 30–40 µs per collection for about 40 KiB of stack (`gc-roots-timed`: apps/Web's young stacks phase 68 µs, 41 µs of it inside the GC's promotion).
+  - The stop's median is 20–40 µs, an IPI and every CPU's interrupt entry under KVM. In the allocation benchmark's gen0 mode its p99 is 1.2–1.5 ms. On every late stop recorded, the last CPU to park left an interrupts-off section through `osnet_restore_flags` (Tech-Debt R39).
+- **Marking a young collection is mostly cards.** The diagnosis patch split an apps/Web gen1 collection's mark (0.46 ms):
+  - stack roots and what they reach: 0.1–0.17 ms;
+  - handles: 7–8 µs;
+  - finalization queues and dependent handles: a few µs;
+  - the old generation's cards: 0.27–0.34 ms (median 0.30), and 7–9 ms in the first two young collections after a full one.
+- **Full collections are marking and compaction.**
+  - The stack phase is 99% marking from what the stacks reach (8.48 of 8.52 ms with `gc-roots-timed`). Precise roots would reach the same objects.
+  - A third to a half of what survives a full collection survives pinned (the plugs around conservatively pinned objects).
+- **The GC compacts nearly every collection,** with the reason "high fragmentation": upstream's fragmentation limits for gen0–gen2 are 40,000–200,000 bytes, against generations of megabytes here.
+- **Full collections nobody asked for** come from the 3 MiB budgets of the large and pinned object heaps: apps/Web 2 per run, `net bench` 2.
+- **The allocation benchmark is bimodal from boot to boot.** In some boots every collection is gen1, 0.95 ms against 0.35 ms, and 36% of the time against 28%. gen1's dynamic budget decides, and its 256 KiB minimum is under one collection's survival.
+- **The host's induced collections at an app's end are already the minimum** (`unload-trace` on churn). The first finds the app's last finalizable objects and keeps the context through them ("a delegate to its code"); the second, after their finalizers, collects it. churn's own `GC.Collect` makes the third. apps/Web needs one or two, csc four (§11).
+
+### What was changed, and why
+
+- **The gen0 budget: an eighth of the heap, 8 to 32 MiB** (D63; was a sixteenth). With the fixed cost and the cards paid per collection, fewer collections pay them less often. 32 MiB at 512 MiB, 30 MiB under UEFI.
+  - Interleaved boots, a sixteenth (17.5 MiB), 24 MiB and 32 MiB:
+
+    | | 17.5 MiB | 24 MiB | 32 MiB |
+    |---|---|---|---|
+    | allocation benchmark: collections, total, share | 173, 89.6 ms (86.4–91.5), 28.5% (27.0–29.0) | 126, 66.1 ms (59.8–66.8), 22.3% (21.0–22.5) | 95, 55.9 ms (51.7–62.1), 18.7% (17.3–20.6) |
+    | Roslyn: compile, collections' total, peak heap | 4.04 s (4.00–4.14), 329 ms (322–358), 158 MiB | 4.04 s (4.02–4.05), 339 ms (319–350), 154–161 MiB | 4.05 s (4.02–4.05), 332 ms (326–337), 155–159 MiB |
+    | `bench.primes` | 8.41 s (8.40–8.47) | 8.40 s (8.36–8.42) | 8.46 s (8.38–8.48) |
+
+  - **The cost is the mutator's cache.** Allocation now sweeps 32 MiB between collections, the size of the host's L3. That costs allocation-bound code (interleaved boots, `runtimebench=alloc.`, the budget given on the command line):
+    - `alloc.list16` 17.9 ns against 16.5 ns (8%);
+    - `alloc.object24` 3.84 against 3.66 ns (5%);
+    - `alloc.bytes64` 5.1 against 4.8 ns.
+
+    The benchmark's sequential runs therefore take as long as before (54 against 55 ms interleaved): the collections saved pay for the misses. Its parallel runs, where the serial collections hold every thread, are 12% faster (29 against 33 ms interleaved). This is the trade upstream avoids by sizing gen0 from the L3 cache; it is kept here for the shorter time stopped and the fewer collections, and is Tech-Debt R40.
+  - 64 MiB took the benchmark to 14.5%. But apps/Web's young collections became 28 ms gen1 collections (median 13 ms against 0.9 ms), and Roslyn's compile time rose 3% (4.11 against 4.00 s), so the bound stays at 32 MiB.
+- **C36: barriers interrupted, and references copied or cleared, under a stop** (D62).
+  - The four write barriers keep rdi and rsi and lie in one range. `isr_common` marks the card of the saved rdi when it interrupts code in that range. The slot left in rdi is an interior pointer that pins the parent.
+  - `RhBulkMoveWithWriteBarrier` copies and marks each 16 KiB chunk with interrupts off. `RhpGcSafeZeroMemory` clears in such chunks: memmove's and memset's byte loops (overlapping moves, and anything under 32 bytes) wrote a reference a byte at a time, so a collection could have seen half of one.
+  - **Test `smp.barriers_complete_cleanly`:** one thread more than CPUs stores new objects into arrays already promoted, while young and full collections run every millisecond. Within its 2 s it reached 200 completed barriers in the BIOS suites and on 1 and 2 CPUs, 17–65 on 4 and 8 CPUs and under UEFI, and 0–3 under GC stress with heap verification. No stored object was lost.
+  - No negative control was run (the old barrier with the test). The failure it guards against needs a compaction inside a barrier's window, and none was seen before.
+  - Cost: none measurable. The barrier gained no instruction; a chunk adds a flags save and restore.
+
+### What was measured and not done
+
+- **A region-aware write barrier**, CoreCLR's region barrier in byte form: a card only when the GC's region-to-generation map says the reference is younger than the slot's region.
+  - With regions the ephemeral range is the whole heap, so the current barrier marks a card for every reference store into the heap.
+  - With the map checked (the map's pointer and shift passed through `StompWriteBarrier`, checked live), apps/Web's cards took the same 0.30 ms median per young collection, and Roslyn's young marking the same 14 ms.
+  - So the cards those collections scan are genuine old-to-young references, or set by the GC itself after compaction. Not shipped, by §2's rule.
+- **Younger or fewer induced collections:**
+  - A context's keeper lives in the pinned object heap and its objects can be in gen2, so only a full collection can decide an unload (D33).
+  - Each of the host's collections was needed (above).
+  - Sweeping instead of compacting would halve them (churn: 3.5 of 6.8 ms is compaction), but the GC has no way to be asked for it.
+- **A cheaper root scan:**
+  - The scan already reads only the live part of each stack (from the saved RSP), and the loop costs 30–40 µs.
+  - Skipping threads that did not run since the last scan is unsound with conservative roots: a demoted pinned object can stay in a condemned generation while only that stack references it.
+- **A cheaper stop:** the median is two hypervisor exits per CPU. The p99 waits for an interrupts-off section whose owner was not named (R39).
+
+### Before and after
+
+"Before" is the instrumentation's commit (`294361c`), measured first. "Baseline 2" is the same image measured with the candidates, later and on a busier host. "After" is the final code: C36's commit with the budget at 32 MiB given on the command line, the same configuration the last commit makes the default. That image was built again with the default and checked on the allocation benchmark: 95 collections, 13.8% (one boot).
+
+| | before | baseline 2 | after |
+|---|---|---|---|
+| HTTP closed loop: requests/s | 45,244 (45,044–45,494) | 44,800 (44,617–44,982) | 44,541 (44,501–44,555) |
+| … p50 / p99 / p99.9 | 0.167 / 0.385 / 0.505 ms | 0.170 / 0.386 / 0.508 ms | 0.171 / 0.387 / 0.500 ms |
+| HTTP 5,000 requests/s: p50 / p99 | 0.102 / 0.162 ms | 0.105 / 0.173 ms | 0.107 / 0.174 ms |
+| HTTP one connection p50; first request | 0.072 ms; 383 ms | 0.078 ms; 391 ms | 0.079 ms; 392 ms |
+| apps/Web's run: collections, total, median, p95, max | 29, 169 ms, 0.91, 25.3, 40.6 ms | 29, 175 ms, 0.94, 26.4, 41.7 ms | 17, 178 ms, 1.19, 42.6, 42.6 ms |
+| apps/Web young collections: count, p50 pause | 23, 0.90 ms | 23, 0.91 ms | 11, 0.91 ms |
+| allocation benchmark: sequential / parallel (9 runs) | 52 (49–83) / 30 (28–38) ms | 54 (51–84) / 30 (30–31) ms | 54 (53–83) / 30 (28–31) ms |
+| … collections, total, share | 173, 86.0 ms, 29.3% | 173, 79.5 ms, 26.3% | 95, 55.0 ms, 18.3% |
+| … pause p50 / p95 / max | 0.34 / 1.63 / 8.5 ms | 0.35 / 1.40 / 8.1 ms | 0.35 / 2.84 / 8.3 ms |
+| Roslyn compile; collections' total | 3.98 s; 318 ms | 4.00 s; 324 ms | 4.06 s; 336 ms |
+| churn, 6 stops: collections, total, p50 | 22, 128 ms, 6.75 ms | 23, 141 ms, 6.78 ms | 19, 123 ms, 7.19 ms |
+| `net bench` TCP via the host; shell prompt | 110 MiB/s; 1.3 s | 108 MiB/s; 1.3 s | 108 MiB/s; 1.3 s |
+| `bench.primes` (the test) | 8.33 s | 8.45 s | 8.43 s |
+| microbenchmarks (`bench.runtime`, 49, three boots each; "before" here is the session's start, `36859af`) | — | — | median change 0.0%; all within ±3.4% except `alloc.object24` +4.0% (3.73 → 3.88 ns) and `alloc.list16` +11.5% (16.1 → 17.9 ns) |
+
+- **The allocation benchmark** spends a third less time in collections: share 29 → 18%, total 86 → 55 ms. The same per-collection pause, paid half as often. Its p95 is higher because fewer, larger collections remain (the max is unchanged). Its wall time is unchanged sequentially and 12% shorter in parallel; allocation itself is 4–11% slower in the microbenchmarks (above).
+- **apps/Web** runs 17 collections instead of 29. Their total is unchanged, the young ones are the same, and the median and p95 rise because the full collections (5 in both) are a larger share of fewer.
+- **HTTP latency and throughput** against baseline 2 are within noise. Both are slower than "before" by the same few percent, which is the host's later load, not the change.
+- **Roslyn's compile** read 1.5% slower in the campaign and equal in the interleaved boots (4.04 against 4.05 s). The difference is drift.
+- **C36 alone** ("before" against C36's commit, three boots each): every row within noise. HTTP closed loop 45,244 → 45,458 requests/s, the allocation share 29.3 → 27.3%, Roslyn 3.98 → 3.97 s, churn 128 → 132 ms.
+
+### Tests
+
+- **Instrumentation's commit:**
+  - `make check` failed twice in pre-existing ways:
+    - a BIOS suite crashed csi in `mark_through_cards_for_uoh_objects` on a dead object of csc's unloaded context (Tech-Debt C34);
+    - the rerun's UEFI suite ran out of physical memory in `Isolation.MMap`.
+  - In both, csc's context had not been unloaded by the host's collections (a live object of its types kept it, C31), so its native memory overlapped csi's.
+  - The same retention appeared in 2 of 4 BIOS suites run on the unchanged tree (reserve at its fullest 24 MiB free, against 46–50 MiB without it), and 1 of 3 on the instrumented one.
+  - `make matrix` passed on its first run.
+- **C36's commit:** `make check` and `make matrix` passed on their first runs.
+- **The budget's commit:**
+  - `make check`'s BIOS suite hung in `ee.host_shell_scripted` (Tech-Debt T20, a new signature). The NMI dump shows:
+    - a collection induced by a pool worker on CPU 2 waiting in `StopOthers`;
+    - CPUs 0 and 3 parked;
+    - CPU 1 running a pool worker in the GC's `wait_for_gc_done` with interrupts on, but with the stop vector 0xF1 still in service in its local APIC, so neither the stop IPI nor its timer (0x20 requested) reached it.
+  - How 0xF1 stayed in service is not known: the stop handler acknowledges first.
+  - In the same run `make matrix` passed, except `make test-gcstress`: `smp.barriers_complete_cleanly` saw no interrupted barrier in its 2 s, its threads being mostly in the collections GC stress triggers. The test now requires a completed barrier only without GC stress (`6be559b`).
+- **On the final tree** (the budget and the test's fix), every gate passed on its first run:
+  - `make check`: unit, BIOS and UEFI suites (165 each), the system, GPU and UEFI system tests;
+  - `make matrix`: UEFI (165), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (165 each), `make test-gcstress` (61).
+  - The UEFI suites' reserve bottomed at 24.8 MiB free, against 15 MiB in §13's run.
+- **`make venus-test`** at the end passed on its second run: all twelve harness captures match their references, all thirteen measurements are within the baseline, the suites under virtio-gpu-gl pass (165), then QEMU's known crash at exit (Tech-Debt T14). The first run failed twice:
+  - `vkcompute bench 1000` counted 120 B allocated over its first 1,000 submissions where every other run counts 0 (Tech-Debt T21);
+  - `gpu wait-mode 20` missed its marker, split by the host's Mesa warning (T22).
+
+### Next
+
+- **New debt:**
+  - R39 (the stop's p99);
+  - R40 (the gen0 budget against the L3 cache);
+  - E39 (a code cache unit read while the previous run still wrote it, seen once);
+  - C31 and C34 updated with these numbers;
+  - R32 reduced to what is left: single-threaded full collections and compaction, the cards' share of young collections, the large and pinned objects' 3 MiB budgets, gen1's budget;
+  - C36 closed;
+  - T20 reopened with the stop-vector signature.
+- **Precise roots:** [GC-Roots-Plan.md](GC-Roots-Plan.md). From these numbers they would cut at most 30 µs of a collection's pause. Their gains are memory and unloading: a third to a half of a full collection's survivors pinned, and csc's context kept in half the suites. They also enable R30, whose parallel marking is the lever on full collections' 7–30 ms.
+- By §8's order: S5.
