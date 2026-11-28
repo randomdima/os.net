@@ -22,6 +22,9 @@ namespace OsNet.Ui
         public const int Id = 57, Class = 58, Href = 59, Src = 60, Rel = 61, Type = 62, Name = 63, Alt = 64;
         public const int Width = 65, Height = 66, Lang = 67, Content = 68, Charset = 69;
 
+        /// <summary>How many there are: <see cref="Css.CssKeywords"/> come next.</summary>
+        public const int Count = 70;
+
         public static readonly string[] Names =
         [
             "html", "head", "body", "title", "meta", "link", "style", "script", "base",

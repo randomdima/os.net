@@ -1,0 +1,92 @@
+# The UI engine's CSS properties (UI-Engine-Plan.md §4.4): the one place a property is defined. tools/gen-css-properties.py
+# turns it into Properties.g.cs (ids, names, inheritance, groups, grammars, initial values, keyword atoms, shorthands),
+# so nothing can drift apart; `make ui-test` checks the generated file is current. U1's subset is UI-Plan.md §4.5's.
+#
+# Longhands:   NAMES | inherited or not | GROUP | GRAMMAR | INITIAL
+#   NAMES may be several properties that share everything else. GROUP is the computed-style group (§4.5).
+#   GRAMMAR is a name CssValueParser knows, or "keyword: K..." for a property that takes only those keywords.
+#   INITIAL is CSS text, parsed with the property's own grammar.
+# Shorthands:  NAME = LONGHANDS | EXPANSION
+#   box4: one to four values, top right bottom left (corners: top-left top-right bottom-right bottom-left);
+#   pair: one or two values; any-order: each value to the first longhand whose grammar takes it, the rest initial;
+#   border: any-order over width, style and colour, set on every side; flex, font: their own grammars.
+# Keywords:    keywords: K...   (atoms that grammars use besides the keyword lists)
+
+# ---- box
+display | not | box | keyword: block inline inline-block flex inline-flex none | inline
+position | not | box | keyword: static relative absolute fixed | static
+top right bottom left | not | box | length-percentage-auto | auto
+width height | not | box | size | auto
+min-width min-height | not | box | min-size | auto
+max-width max-height | not | box | max-size | none
+margin-top margin-right margin-bottom margin-left | not | box | length-percentage-auto | 0
+padding-top padding-right padding-bottom padding-left | not | box | non-negative-length-percentage | 0
+box-sizing | not | box | keyword: content-box border-box | content-box
+overflow-x overflow-y | not | box | keyword: visible hidden clip scroll auto | visible
+z-index | not | box | integer-or-auto | auto
+vertical-align | not | box | vertical-align | baseline
+
+# ---- border
+border-top-width border-right-width border-bottom-width border-left-width | not | border | border-width | medium
+border-top-style border-right-style border-bottom-style border-left-style | not | border | keyword: none hidden solid dashed dotted double groove ridge inset outset | none
+border-top-color border-right-color border-bottom-color border-left-color | not | border | color | currentcolor
+border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | not | border | non-negative-length-percentage | 0
+
+# ---- background and visual effects
+background-color | not | background | color | transparent
+background-image | not | background | image | none
+opacity | not | visual | alpha | 1
+visibility | inherited | visual | keyword: visible hidden | visible
+
+# ---- text and fonts
+color | inherited | text | color | black
+text-align | inherited | text | keyword: start end left right center justify | start
+white-space | inherited | text | keyword: normal pre nowrap pre-wrap pre-line break-spaces | normal
+text-decoration-line | not | decoration | decoration-line | none
+text-decoration-color | not | decoration | color | currentcolor
+font-family | inherited | font | font-family | sans-serif
+font-size | inherited | font | font-size | medium
+font-weight | inherited | font | font-weight | normal
+font-style | inherited | font | keyword: normal italic oblique | normal
+line-height | inherited | font | line-height | normal
+
+# ---- flex
+flex-direction | not | flex | keyword: row row-reverse column column-reverse | row
+flex-wrap | not | flex | keyword: nowrap wrap wrap-reverse | nowrap
+justify-content | not | flex | keyword: normal flex-start flex-end start end center space-between space-around space-evenly stretch left right | normal
+align-items | not | flex | keyword: normal stretch flex-start flex-end start end center baseline self-start self-end | normal
+align-self | not | flex | keyword: auto normal stretch flex-start flex-end start end center baseline self-start self-end | auto
+align-content | not | flex | keyword: normal stretch flex-start flex-end start end center space-between space-around space-evenly | normal
+flex-grow | not | flex | non-negative-number | 0
+flex-shrink | not | flex | non-negative-number | 1
+flex-basis | not | flex | flex-basis | auto
+order | not | flex | integer | 0
+row-gap column-gap | not | flex | gap | normal
+
+# ---- shorthands
+margin = margin-top margin-right margin-bottom margin-left | box4
+padding = padding-top padding-right padding-bottom padding-left | box4
+inset = top right bottom left | box4
+border-width = border-top-width border-right-width border-bottom-width border-left-width | box4
+border-style = border-top-style border-right-style border-bottom-style border-left-style | box4
+border-color = border-top-color border-right-color border-bottom-color border-left-color | box4
+border-radius = border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | box4
+border-top = border-top-width border-top-style border-top-color | any-order
+border-right = border-right-width border-right-style border-right-color | any-order
+border-bottom = border-bottom-width border-bottom-style border-bottom-color | any-order
+border-left = border-left-width border-left-style border-left-color | any-order
+border = border-top-width border-top-style border-top-color border-right-width border-right-style border-right-color border-bottom-width border-bottom-style border-bottom-color border-left-width border-left-style border-left-color | border
+overflow = overflow-x overflow-y | pair
+gap = row-gap column-gap | pair
+flex-flow = flex-direction flex-wrap | any-order
+flex = flex-grow flex-shrink flex-basis | flex
+background = background-color background-image | any-order
+text-decoration = text-decoration-line text-decoration-color | any-order
+font = font-style font-weight font-size line-height font-family | font
+
+keywords: auto none normal medium thin thick bold bolder lighter smaller larger content currentcolor transparent
+keywords: xx-small x-small small large x-large xx-large xxx-large
+keywords: baseline sub super text-top text-bottom middle top bottom
+keywords: underline overline line-through
+keywords: serif sans-serif monospace cursive fantasy system-ui
+keywords: initial inherit unset revert to left right

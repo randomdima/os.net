@@ -10,7 +10,7 @@ namespace OsNet.Ui
     /// </summary>
     /// <remarks>
     /// Atoms are case-sensitive: the parser folds HTML's tag and attribute names to lower case before interning, and
-    /// ids and classes stay as written. Every table starts with <see cref="KnownAtoms"/>, so their ids are constants.
+    /// ids and classes stay as written. Every table starts with <see cref="KnownAtoms"/> and <see cref="Css.CssKeywords"/>, so their ids are constants.
     /// One UI thread uses a table (§3.2); it is not synchronised.
     /// </remarks>
     public sealed class AtomTable
@@ -38,6 +38,8 @@ namespace OsNet.Ui
             _strings = new string[capacity];
             _chars = new char[capacity * 8];
             foreach (string name in KnownAtoms.Names)
+                Intern(name);
+            foreach (string name in Css.CssKeywords.Names)
                 Intern(name);
         }
 

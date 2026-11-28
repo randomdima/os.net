@@ -124,7 +124,7 @@ flowchart LR
 
 - **A tokenizer and parser following CSS Syntax Level 3,** fully and not only as far as U1 needs. U6 reuses them unchanged; only the set of properties and selectors grows.
 - **A property registry is the one place a property is defined:** name, atom, inherited or not, initial value, value parser, how the computed value is derived, and which computed-style group holds it.
-  - Generated from a declarative list by a source generator (the repo has `framework/OsNet.Generators`), so ids, dispatch and computed-style fields cannot drift apart.
+  - Generated from a declarative list (`ui/OsNet.Ui/Css/properties.txt`), so ids, dispatch and computed-style fields cannot drift apart. U1.2 chose a Python generator with checked-in output (`tools/gen-css-properties.py`, checked by `make ui-test`) over a Roslyn one, like the repo's other generators: the generated code is reviewed in diffs.
   - Shorthands are registry entries that expand into longhands at parse time.
 - **Values are typed when parsed:** lengths with units, percentages, colours, keywords as atoms, and function values such as gradients, so the cascade does no parsing.
   - A declaration containing `var()` keeps its tokens and is parsed after substitution, at computed-value time, as the spec requires.
@@ -132,9 +132,7 @@ flowchart LR
   - New pseudo-classes (U3's `:hover`, `:focus`) are new kinds of simple tests that read element state flags.
 - **The user-agent stylesheet** is the subset of the WHATWG HTML rendering section's rules that U1's elements need. Ladybird's `Default.css` (BSD-2) is a reference that may be ported.
 - **U1's property and selector subset is UI-Plan §4.5's list.** Anything outside it produces a diagnostic naming the stylesheet location, and is otherwise ignored, as CSS ignores invalid declarations.
-- **Open details:**
-  - whether `!important` and `@media` (by viewport size) are in U1 (recommended: `!important` yes; `@media` with width and height only);
-  - `@font-face`, which needs the resource port and could be U1 or later.
+- **Decided in U1.2:** `!important` is in U1. `@media` and `@font-face` are not: every at-rule is reported and ignored until a reference page needs one, when it arrives with that page (§8, scope creep).
 
 ### 4.5 Style
 
@@ -356,7 +354,6 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **The font reader:** written fresh with stb_truetype as the reference, ported from StbTrueTypeSharp (MIT), or ported from Typography (MIT, once every file's licence is checked). U1.4 decides by size and speed.
 - **Which fonts' features** U1's shaper must cover (§4.6): only kerning, or standard ligatures too.
 - **Inflate:** the zlib shim for every app, or private to the engine.
-- **Whether U1 includes** `@media` by viewport size, `!important` and `@font-face` (§4.4).
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
 
 ## 11. Results
@@ -469,3 +466,25 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - Fast paths for the parser (appending without the tree walk, attributes without re-marking) took it from 0.79 to 0.55 ms on stock. Replacing the per-tag string comparisons changed nothing, so the rest is the model itself.
   - U1.9 profiles it against the revised budget before changing the model.
 - **Tests:** 40 in `tests/UiTests` (atoms, mutations and flags, the parser, the reference pages' trees).
+
+**U1.2 result (done, 2026-11-28).** The CSS layer, in three commits: syntax, selectors, then registry and values.
+
+- **Syntax** (`ui/OsNet.Ui/Css/CssTokenizer.cs`, `CssSyntax.cs`):
+  - all of CSS Syntax Level 3's tokenizer, including preprocessing, escapes, numbers and dimensions, strings, `url()` and comments, with token values as spans of the source;
+  - the parser into rules and declaration lists, with the spec's error recovery; every drop is a warning with file, line and column.
+- **Selectors** (`Selector.cs`, `SelectorParser.cs`):
+  - type, universal, id, class and attribute selectors (the six operators, the `i` and `s` flags), the structural pseudo-classes, and the four combinators;
+  - compiled subject first for right-to-left matching, with specificity, the ancestor atoms for §4.5's filter, and the bucket key.
+  - An invalid selector drops its rule, as CSS requires. Interactive pseudo-classes are reported as U3's.
+- **Registry** (`properties.txt` → `Properties.g.cs`):
+  - 67 longhands and 19 shorthands, each with inheritance, computed-style group, grammar and initial value.
+  - The keyword atoms follow `KnownAtoms` in every atom table, so keyword checks compare ints. A keyword that is also an element or attribute name (`pre`, `small`, `sub`, `content`) shares its atom.
+- **Values** (`CssValue.cs`, `CssValueParser.cs`):
+  - Typed when parsed: lengths in px, em, rem, vw and vh, percentages, numbers, keywords, colours, `linear-gradient()` and font-family lists.
+  - Colours are hex in all four lengths, the 148 named colours (valued by Chromium, `tools/gen-css-colors.py`), `rgb()` and `hsl()` in both syntaxes, `transparent` and `currentcolor`.
+  - Shorthands expand where they are written: four-sided, pairs, any-order, `border`, `flex` and `font`. Each longhand a shorthand leaves out is set to `initial`.
+  - The CSS-wide keywords are kept. A value with `var()` is kept as text, with its shorthand if it came through one, for substitution at computed-value time (U1.3). Custom properties keep their text.
+- **Stylesheets** (`CssStyleSheet.cs`): style rules with compiled selectors and typed declarations in source order; style attributes; at-rules reported and ignored.
+- **User-agent stylesheet** (`UserAgentStyleSheet.cs`): the WHATWG rendering rules for U1's elements, inside the subset. Lists are blocks without markers for now.
+- **Tests:** 134 in `tests/UiTests`, of which 94 are U1.2's. They cover the tokenizer's cases, the parser's recovery with locations, every selector kind and combinator matched on a parsed page, every initial value through its own grammar, the values and shorthands, and the invalid ones with their reasons. The user-agent sheet and every reference page's stylesheet parse with no diagnostics at all.
+- **For U1.3:** Chromium sizes `font-family: monospace` text at 13 px where the default is 16 px (its "fixed" default size). The style layer must do the same for geometry to match.
