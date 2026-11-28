@@ -24,7 +24,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - **No profile-guided or loop-aware tiering** (OS-Plan §3.12): no dynamic PGO, so no guarded devirtualisation, and no on-stack replacement.
 - **Runtime helpers have never been compared with upstream.** These are casting, interface dispatch cells (`JitHost.Calls.cs`), generic dictionary lookup, allocation and the card-marking write barrier. They run millions of times per second under real workloads.
 - **The big kernel lock still guards the native heap** (R27), which JIT arenas and tier-up use while compilations run in parallel.
-- **Every measurement so far is under TCG** (T12). TCG inflates memory-bound and helper costs and emulates AVX slowly, so rankings may change under KVM.
+- **Every measurement before S0 was under TCG.** TCG inflates memory-bound and helper costs and emulates AVX slowly, so rankings may change under KVM. S0 measured under KVM (§8).
 
 ## 2. Goal and success criteria
 
@@ -54,7 +54,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 
 ## 4. Stages and key design decisions
 
-- **S0: measure.** Build the microbenchmark app and its `bench` registration.
+- **S0: measure** (done: results and the new order in §8). Build the microbenchmark app and its `bench` registration.
   - Capture profiles of the four workloads with the existing sampling profiler (`src/Kernel/Diagnostics/Profiler.cs`, the `profile` flag, `tools/profile-report.py`).
   - Add a switch that measures the D40 tax, and record KVM numbers if a host allows it.
   - Output: a ranked list of where steady-state time goes. It may reorder S1–S6.
@@ -112,9 +112,229 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 
 ## 7. Open decisions
 
-- **Reference baseline:** whether to compare microbenchmarks against upstream .NET on the same CPU under KVM, which would give an absolute target, or only against this system's own earlier numbers.
-- **D40 resolution:** (a), (b) or (c), decided from S0's measurement.
+- ~~**Reference baseline**~~: settled in S0. Both are recorded: upstream .NET on the same CPU (in host user mode) is the absolute target, and this system's earlier numbers show progress (§8).
+- ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if call binding (Tech-Debt E30) or S1's run-time-dependent answers measure a gain they cannot get otherwise.
+- **The pool's spin before parking:** whether os.net keeps upstream's spin count, given that half of HTTP's busy time is spinning, parking and waking (§8), and what that does to latency.
 - **AVX default:** whether it is on when running under TCG, and whether there is a command-line switch to force v2.
 - **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size.
 - **Where PGO data lives:** whether it persists in the code cache, if S5 goes ahead.
 - **OS-Plan numbering:** whether this becomes P10, and how its stages map onto commits.
+
+## 8. S0 result
+
+S0 is done. Where steady-state time goes, measured under KVM: calls, then the engine's own costs (for workloads that compile), then allocation and the thread pool's waits. The D40 tax is too small to measure.
+
+### Environment and method
+
+- **Host:** AMD Ryzen 7 9700X (Zen 5, 8 cores, 16 threads, AVX2 and AVX-512), Fedora with Linux 7.3.4, QEMU with KVM (`-cpu max`). It is a shared desktop. Every run recorded the host's load: 0.2–1.9% busy over the 3 s before each run (load average 1.0–5.1, most of it the run before), so all numbers come from quiet windows.
+- **Guest:** 4 CPUs (others where noted), 512 MiB, BIOS, the image of this commit. The JIT's ISA is x86-64-v2 (D10).
+- **Reference:** stock .NET 11.0.0 on the same host, in Linux user mode, with every core and AVX-512. This answers §7's reference-baseline decision: both are recorded, and upstream is the absolute target.
+- **Ranges:** at least 3 runs (boots) per configuration. Each cell is the median of the runs, with (min–max) across runs. A microbenchmark's run is itself the median of 5 timed repetitions of a fixed iteration count, taken after warm-up.
+- **Configurations of os.net:**
+  - default (the boot image's code cache);
+  - `jitcache=off` (everything compiled in this boot);
+  - `jitcache=off jit.runtimestate`, the D40 switch (below). The tax is the difference between the last two.
+
+### Tooling added
+
+- **`apps/RuntimeBench`** (`runtimebench`): 49 microbenchmarks.
+  - On os.net: `make test TESTS=bench.runtime`, 5 timed runs each; `CMDLINE=runtimebench=PREFIX,...` selects some.
+  - On stock .NET: `dotnet run --project apps/RuntimeBench -c Release -- --runs=5`.
+  - Each benchmark returns a checksum of its work. The checksums were equal in all 18 runs on both runtimes, and a run whose checksum changes between repetitions exits 1.
+- **`bench.branches`:** what a direct, a register-indirect and a memory-indirect call cost in the nucleus at CPL 0.
+- **`jit.runtimestate`** (kernel command line, measurement only): compiles without `CORJIT_FLAG_RELOC` and reports a class whose constructor has completed as initialised. Such code is never cached (its record is marked uncacheable), so it cannot reach a cache image. It is ignored in the training boot.
+- **Profiler:**
+  - The host shell's `profile start|report` opens and reports a sampling window. `make net-bench PROFILE=1` uses it to profile apps/Web's warmed-up load alone.
+  - The tests' window now starts at the first test.
+  - Ticks fall on a fixed 2 ms grid. Before, a CPU the scheduler re-armed more often than every 10 ms was never sampled: the first HTTP profile had 51 samples in 15 s.
+  - `tools/profile-report.py` sums samples into categories by innermost frame.
+- **Other knobs:**
+  - `jit-code=TEXT` logs the code of matching methods in hex, for disassembly on the development machine.
+  - `bench.alloc=MIB` sets the allocation benchmark's size: P4's 48 MiB takes milliseconds under KVM.
+  - `CMDLINE` now reaches the system-test image (`make net-bench CMDLINE=...`).
+
+### Microbenchmarks (ns per operation)
+
+| benchmark | os.net | os.net, jitcache=off | os.net, jitcache=off jit.runtimestate | stock | stock, TieredPGO=0 | stock, EnableAVX=0 |
+|---|---:|---:|---:|---:|---:|---:|
+| `call.static` | 7.31 (7.31–7.32) | 7.31 (7.31–7.32) | 7.32 (7.31–7.32) | 1.33 (1.28–1.33) | 1.33 (1.32–1.33) | 1.09 (1.09–1.09) |
+| `call.virtual.sealed` | 10.8 (10.8–10.8) | 10.8 (10.8–10.8) | 10.6 (10.6–10.6) | 0.29 (0.29–0.29) | 0.29 (0.29–0.29) | 0.29 (0.29–0.29) |
+| `call.virtual.monomorphic` | 10.8 (10.8–10.8) | 10.8 (10.8–10.8) | 10.8 (10.8–10.8) | 0.29 (0.29–0.29) | 1.09 (1.09–1.10) | 0.29 (0.29–0.29) |
+| `call.virtual.polymorphic` | 12.2 (12.2–12.2) | 12.2 (12.2–12.2) | 12.2 (12.2–12.2) | 0.92 (0.92–0.92) | 1.28 (1.28–1.28) | 1.01 (0.96–1.01) |
+| `call.interface.monomorphic` | 7.23 (7.19–7.24) | 7.23 (7.17–7.23) | 7.31 (7.23–7.31) | 0.18 (0.18–0.18) | 0.91 (0.91–0.92) | 0.18 (0.18–0.18) |
+| `call.interface.polymorphic` | 10.7 (10.7–10.8) | 10.7 (10.5–11.0) | 10.7 (10.5–10.8) | 1.15 (1.07–1.24) | 1.29 (1.29–1.47) | 1.06 (1.06–1.24) |
+| `call.delegate.static` | 10.2 (10.2–10.2) | 10.2 (10.2–10.3) | 10.2 (10.2–10.2) | 0.24 (0.24–0.25) | 0.91 (0.91–0.91) | 0.24 (0.24–0.24) |
+| `call.delegate.instance` | 10.4 (10.4–10.4) | 10.4 (10.4–10.4) | 10.4 (10.4–10.4) | 0.22 (0.21–0.22) | 0.91 (0.91–0.91) | 0.21 (0.21–0.21) |
+| `static.plain` | 0.18 (0.18–0.18) | 0.18 (0.18–0.19) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) |
+| `static.cctor.beforefieldinit` | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.19) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) |
+| `static.cctor.precise` | 0.19 (0.19–0.20) | 0.19 (0.19–0.19) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) |
+| `static.readonly.int` | 0.25 (0.25–0.25) | 0.25 (0.25–0.25) | 0.25 (0.25–0.25) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) |
+| `static.readonly.object_call` | 11.9 (11.9–11.9) | 11.9 (11.9–11.9) | 11.5 (11.5–11.5) | 0.29 (0.29–0.29) | 0.29 (0.29–0.30) | 0.31 (0.29–0.31) |
+| `static.threadstatic` | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) | 0.18 (0.18–0.18) |
+| `dict.int.lookup` | 29.4 (29.4–29.4) | 29.4 (29.3–29.4) | 29.2 (29.2–29.2) | 1.37 (1.36–1.37) | 2.27 (2.27–2.28) | 1.36 (1.36–1.36) |
+| `dict.string.lookup` | 43.8 (43.8–43.9) | 43.8 (43.8–44.0) | 43.8 (43.8–43.9) | 5.09 (5.08–5.11) | 10.6 (10.4–10.6) | 4.88 (4.85–4.88) |
+| `dict.int.insert` | 12.6 (12.6–12.6) | 12.6 (12.6–12.7) | 12.6 (12.6–12.6) | 2.12 (2.11–2.15) | 4.23 (4.20–4.24) | 2.12 (2.09–2.17) |
+| `hashset.int.contains` | 17.5 (17.5–17.7) | 17.5 (17.5–17.6) | 17.6 (17.6–17.6) | 1.38 (1.38–1.38) | 2.24 (2.23–2.24) | 1.37 (1.37–1.38) |
+| `list.int64.contains` | 19.5 (19.5–19.5) | 19.1 (19.1–19.5) | 19.5 (19.5–19.9) | 1.98 (1.98–2.01) | 3.62 (3.61–3.71) | 3.65 (3.64–3.71) |
+| `list.string16.contains` | 255 (255–255) | 255 (255–255) | 253 (253–253) | 9.93 (9.89–10.0) | 34.1 (34.1–34.2) | 25.4 (25.2–25.8) |
+| `list.struct32.contains` | 22.3 (20.6–22.4) | 20.9 (20.9–22.2) | 20.3 (20.2–22.1) | 5.02 (5.02–5.22) | 8.43 (8.33–8.54) | 5.21 (4.98–5.22) |
+| `sort.int1000` | 131362 (131329–131499) | 131388 (131358–131417) | 131326 (131313–131341) | 3166 (3147–3243) | 3226 (3181–3251) | 3107 (3006–3163) |
+| `sort.string256.ordinal` | 48019 (47994–48039) | 48023 (47980–48093) | 48084 (48071–48085) | 4175 (4156–4275) | 7854 (7850–7959) | 4587 (4572–4593) |
+| `sort.class256.comparison` | 26117 (26065–26155) | 26048 (26029–26053) | 26092 (26085–26152) | 5158 (5024–5246) | 4517 (4387–4546) | 5093 (4981–5340) |
+| `sort.class256.icomparable` | 43225 (43171–43243) | 43240 (43234–43284) | 43256 (43241–43317) | 2452 (2445–2566) | 4761 (4727–4763) | 2411 (2373–2420) |
+| `cast.isinst.sealed` | 0.37 (0.33–0.37) | 0.37 (0.37–0.37) | 0.33 (0.33–0.34) | 0.37 (0.37–0.37) | 0.35 (0.35–0.35) | 0.37 (0.36–0.41) |
+| `cast.isinst.class` | 5.58 (5.58–5.58) | 5.59 (5.59–5.59) | 5.59 (5.59–5.60) | 1.12 (1.05–1.17) | 1.12 (1.12–1.15) | 1.10 (1.10–1.10) |
+| `cast.isinst.interface` | 5.90 (5.90–5.91) | 5.90 (5.90–5.91) | 5.91 (5.91–5.91) | 1.65 (1.52–1.71) | 1.66 (1.65–1.85) | 1.62 (1.51–1.64) |
+| `cast.castclass.class` | 10.1 (10.1–10.1) | 10.1 (10.1–10.1) | 10.1 (10.1–10.1) | 0.93 (0.87–1.28) | 1.10 (1.10–1.10) | 1.10 (0.87–1.28) |
+| `cast.array_store` | 12.6 (12.6–12.6) | 12.6 (12.6–12.6) | 12.4 (12.4–12.5) | 2.62 (2.12–3.39) | 2.03 (2.03–2.12) | 2.15 (2.15–2.20) |
+| `cast.unbox` | 0.35 (0.34–0.37) | 0.37 (0.37–0.37) | 0.37 (0.37–0.37) | 0.37 (0.37–0.37) | 0.37 (0.37–0.37) | 0.37 (0.31–0.37) |
+| `generic.static.shared` | 7.40 (7.39–7.41) | 7.40 (7.40–7.40) | 7.40 (7.40–7.40) | 1.65 (1.56–1.65) | 1.74 (1.74–1.74) | 1.65 (1.65–1.66) |
+| `generic.comparer.shared` | 22.5 (22.5–22.5) | 22.5 (22.5–22.5) | 22.3 (22.2–22.3) | 2.30 (2.13–2.30) | 2.94 (2.90–2.95) | 2.25 (2.16–2.28) |
+| `generic.virtual` | 8.60 (8.60–19.0) | 8.60 (8.60–8.60) | 9.26 (9.25–9.52) | 2.34 (2.33–2.36) | 2.58 (2.57–2.94) | 2.39 (2.34–2.39) |
+| `alloc.object24` | 19.7 (19.7–19.8) | 12.6 (12.6–12.6) | 12.4 (12.4–12.6) | 3.40 (3.39–3.42) | 3.39 (3.38–3.39) | 3.40 (3.39–3.43) |
+| `alloc.bytes64` | 14.9 (14.9–15.0) | 14.9 (14.9–14.9) | 14.8 (14.8–14.8) | 4.18 (4.17–4.23) | 4.19 (4.16–4.23) | 4.19 (4.17–4.34) |
+| `alloc.list16` | 30.7 (30.6–30.8) | 31.4 (31.2–32.1) | 30.8 (30.8–31.1) | 14.1 (13.7–24.1) | 13.7 (13.5–25.6) | 14.7 (13.4–25.9) |
+| `span.indexof.byte4k` | 76.0 (75.8–82.9) | 74.1 (74.1–74.2) | 76.9 (76.1–80.3) | 16.0 (16.0–16.0) | 17.2 (14.3–17.3) | 70.9 (68.4–71.5) |
+| `span.indexofany.char4k` | 109 (109–195) | 111 (110–194) | 194 (194–195) | 66.7 (66.6–66.9) | 66.6 (59.0–66.6) | 116 (106–147) |
+| `span.sequenceequal4k` | 74.4 (74.0–75.8) | 77.4 (77.3–79.5) | 75.5 (74.4–79.0) | 23.8 (23.8–24.6) | 20.3 (20.1–24.8) | 112 (73.5–112) |
+| `string.indexof.ordinal4k` | 280 (280–280) | 284 (282–285) | 281 (280–283) | 99.2 (87.5–99.8) | 109 (94.7–110) | 207 (193–207) |
+| `string.gethashcode64` | 47.2 (47.1–47.2) | 47.2 (47.2–47.3) | 45.7 (45.7–45.7) | 27.2 (27.2–27.2) | 27.1 (27.1–27.1) | 27.1 (27.1–27.3) |
+| `utf8.encode.ascii4k` | 146 (146–146) | 143 (143–143) | 144 (144–145) | 37.6 (36.2–37.9) | 36.3 (36.2–41.3) | 101 (101–101) |
+| `utf8.encode.mixed4k` | 1815 (1814–1834) | 1820 (1820–1822) | 1622 (1617–1695) | 1603 (1563–1616) | 1311 (1310–1313) | 1548 (1433–1588) |
+| `utf8.decode.ascii4k` | 145 (145–145) | 142 (142–144) | 142 (142–143) | 30.9 (30.7–31.5) | 32.1 (30.9–32.7) | 99.2 (99.2–99.5) |
+| `linq.where_sum256` | 4877 (4866–4882) | 4879 (4870–4880) | 4878 (4877–4880) | 234 (234–235) | 528 (528–530) | 234 (224–263) |
+| `lock.uncontended` | 38.1 (38.1–38.1) | 38.3 (38.3–38.3) | 38.0 (37.9–38.0) | 11.1 (11.1–11.1) | 10.6 (10.6–10.6) | 10.6 (10.6–10.6) |
+| `interlocked.add` | 3.65 (3.65–3.65) | 3.65 (3.65–3.65) | 3.65 (3.65–3.65) | 3.63 (3.63–3.63) | 3.63 (3.63–3.63) | 3.63 (3.63–3.63) |
+| `eh.throw_catch` | 563 (560–564) | 560 (554–570) | 564 (562–588) | 608 (604–626) | 589 (585–597) | 618 (613–619) |
+
+What the table says, os.net (default) against stock .NET:
+
+1. **Calls: 5–47 times as slow (7–12 ns per call).** Two causes compound.
+   - **Every call from JIT-compiled code is indirect** (Tech-Debt E30). A direct call goes `call [cell]`. A virtual call, a delegate and a function pointer reach the callee's precode, whose `jmp [cell]` is a second indirect branch. That gives 7.3 ns for a call that is not inlined, 7.2 ns for an interface call (dispatch cell, target cached) and 10–12 ns for virtual and delegate calls.
+   - **Nothing is devirtualised** (E13). So nothing upstream inlines after devirtualising is inlined: stock runs a sealed-type virtual call in 0.29 ns, and monomorphic interface, virtual and delegate calls in 0.18–0.29 ns through PGO's guarded devirtualisation (0.9–1.1 ns without PGO).
+   - **The environment makes indirect branches dear** (`bench.branches`, Tech-Debt T19).
+     - In the guest at CPL 0, a direct call costs 0.73 ns, an indirect call through a register 3.47 ns (the same with interrupts off) and one through memory 6.75 ns. Where the cell, the caller or the callee lies (code heap or kernel image) makes no difference.
+     - In host user mode the same loops cost 0.73, 1.10 and 1.10 ns.
+     - The guest's SPEC_CTRL and EFER.AIBRSE are 0. The host runs Automatic IBRS, STIBP always on and IBPB on VM exit. The cause is not known, and the cost may be smaller on bare metal or on another host.
+2. **Default-comparer paths: 4–41 times as slow** (E13: `GetDefaultEqualityComparerClass`, `GetDefaultComparerClass`).
+   - `Dictionary<int,int>` lookup 29.4 against 1.37 ns, `HashSet<int>.Contains` 17.5 against 1.38 ns, `List<string>.Contains` 255 against 9.9 ns.
+   - `Array.Sort` of 1000 ints takes 131 µs against 3.2 µs. NativeAOT's CoreLib relies on the JIT devirtualising `Comparer<T>.Default`. Without that, the sort runs `ArraySortHelper<int>` with a `Comparison<int>` over the default comparer: 53% of its samples are in `GenericComparer<int>.Compare` and 27% in precode stubs.
+   - LINQ (delegates and interface enumerators) is 21 times as slow.
+3. **Casts: 3.6–11 times as slow.** `isinst` and `castclass` to a class or an interface, and covariant array stores, call the app CoreLib's `TypeCast` at its precode. Sealed-type checks and unboxing are inline and equal to stock.
+4. **Generic code: 3.7–10 times as slow.** That is calls and comparers again: os.net compiles every instantiation exactly, so it does no generic-dictionary lookups. Its generic virtual call (lookup helper per call) takes 8.6 against 2.3 ns.
+5. **Allocation: 2.2–5.8 times as slow** (R33).
+   - 12.6–19.7 ns per 24-byte object against 3.4 ns. The helper saves the flags and disables interrupts around the bump allocation, and is reached through two calls.
+   - The default configuration is slower than `jitcache=off` here (19.7 against 12.6 ns): not explained.
+6. **Vectorised span and string paths: 1.6–4.8 times as slow.**
+   - Against stock with AVX off (≈ x86-64-v2), os.net is at 0.7–1.5 times. AVX (S3) is worth 1.7–4.7 times on these paths, and almost nothing elsewhere.
+   - Scalar UTF-8 transcoding of non-ASCII text is within 1.1 times.
+   - `span.indexofany.char4k` is bimodal on os.net (109–111 or 194 ns from boot to boot).
+7. **Equal or better:**
+   - static access with and without a class constructor (the inline initialisation check is hoisted out of the loop);
+   - `Interlocked.Add`;
+   - exceptions, where os.net is 7% faster.
+   A static readonly int is not folded (0.25 against 0.18 ns). A call on a static readonly object is neither folded nor devirtualised (11.9 against 0.29 ns, S1).
+8. **Uncontended `lock`:** 38 against 11 ns (calls again).
+9. **What PGO buys upstream** (stock with `TieredPGO=0`): 3–5 times on monomorphic virtual, interface and delegate calls, and 1.6–3.4 times on comparer-heavy collections, sorting and LINQ. Nothing else changes.
+
+### The D40 tax
+
+`jitcache=off` against `jitcache=off jit.runtimestate`:
+
+- **Microbenchmarks:** 40 of 49 are within ±3%, and the median difference is 0.0%. The others range from −11% to +8%, except `span.indexofany.char4k`, whose bimodal 194 ns came up in all three switched boots (it also appears without the switch). Neither the initialisation checks nor `CORJIT_FLAG_RELOC` costs anything measurable:
+  - the checks are a compare and a branch, hoisted out of loops;
+  - RELOC only changes immediate encodings and handle folding.
+- **Workloads:** the same within noise.
+  - Roslyn 4.71 (4.69–4.77) against 4.70 (4.69–4.76) s.
+  - Primes sequential 992 against 993 ms, `Parallel.For` 312 against 316 ms.
+  - Allocation (512 MiB) 130 against 130 ms sequential and 49 against 49 ms parallel.
+  - HTTP 17,178 against 17,028 requests/s, sequential median 0.19 against 0.16 ms, first request 409 against 401 ms.
+- **What the switch does not measure:** what code that is not cached could do with run-time facts beyond these two: bind calls to the callee's final code (E30), fold static readonly values, devirtualise on a field's current class. Those are gains of S1 and E30, which (a) would enable. They do not come from removing D40's two costs.
+
+### Workloads under KVM (4 CPUs, BIOS)
+
+| Workload | os.net | Stock .NET (4 cores, `taskset`) |
+|---|---|---|
+| Roslyn, `ee.csc_compiles_and_runs` (fresh disk: Roslyn compiled cold) | test 4.44 s (4.42–4.47), compile 4.04 s (4.02–4.07); `jitcache=off` 4.71 s | — (not comparable: stock Roslyn is ReadyToRun) |
+| Roslyn, warm (csc's cache on the disk) | test 3.09 s (3.09–3.10), compile 2.81 s (2.81–2.82) | — |
+| Unloading Roslyn's context afterwards | 1.57 s cold (1.56–1.57), 0.64 s warm (E31) | — |
+| apps/Primes 6,000,000, sequential | 993 ms (991–994) | 938 ms (937–938) |
+| apps/Primes, `Parallel.For` | 308 ms (285–329), 3.2x | 301 ms (292–301), 3.1x |
+| `schedbench primes`, one thread per CPU | 250 ms (250–251), 4.0x | — |
+| `schedbench alloc 512`, sequential | 133 ms (128–146), 174 collections in 3 runs, pauses 40–158 ms in all | 58 ms, 32 collections, 1 ms pauses per run |
+| `schedbench alloc 512`, parallel | 48 ms (44–65): 2.8x, 3.1x outside collections; 8 CPUs 2.6x, 5.1x outside collections; 1 CPU 1.0x | 20–22 ms, 2.6–2.9x |
+| HTTP against apps/Web, eight connections | 17,125 requests/s (16,984–17,209) | — (the client is the limit, below) |
+| HTTP, one at a time | median 0.17 ms (0.16–0.23), p90 0.18 ms | — |
+| apps/Web's collections during the run | 9, pauses total 124–166 ms, max 32–37 ms, median 12–24 ms | — |
+| Network, `net bench` | TCP via the host 94.9 MiB/s (90–99), 100 KB round trip 1.0 ms, TCP round trip 71 µs, UDP 72 µs | — |
+
+Notes on the table:
+- Primes is arithmetic in one method on both runtimes; os.net is 6% slower sequentially and equal in parallel.
+- The HTTP client is `tools/system-test.py`'s Python with 8 threads. During the run it used about 115% of one host core (its GIL), and QEMU 445% (the guest's 4 CPUs are busy, a quarter of it spinning, below). So requests per second measure the client and the slirp port forward at least as much as the guest.
+
+### Startup and boot under KVM (Tech-Debt T12, now closed)
+
+Three runs each. "Cold" is `jitcache=off`; "boot image" is a fresh data disk; "warm" adds the disk cache the previous run of the same workload left.
+
+| | BIOS | UEFI |
+|---|---|---|
+| Boot to the host's shell, from QEMU start | cold 1.6 s, boot image 1.4 s (1.3–1.4), warm 1.3 s | cold 5.1 s (5.1–5.2), boot image 5.0 s (4.9–5.0), warm 4.9 s |
+| `Shell ready` after kernel entry | cold 701 ms (697–708), boot image 499 ms (476–505), warm 433 ms (432–438) | cold 689 ms (688–700), boot image 485 ms (482–491), warm 436 ms (429–438) |
+| First HTTP request to apps/Web | cold 410 ms (408–411), boot image 404 ms (403–428), warm 171 ms (170–171) | cold 374 ms (358–374), boot image 404 ms (383–406), warm 167 ms (167–168) |
+| `ee.run_net` (alone, starts the host) | 562 ms (560–564) | — |
+
+- UEFI's extra 3.5 s from QEMU start is OVMF.
+- As under TCG, the boot image's cache does not help the first request: apps/Web's code is not in the boot set. The warm disk cache cuts it by 58%.
+- P8's exit criterion (warm faster than cold under KVM) holds.
+
+### Where steady-state time goes (profiles)
+
+Sampled at 2 ms on every CPU; the split is by innermost frame, as a share of busy samples.
+
+| Category | Roslyn cold | Roslyn warm | Primes | Alloc 512 MiB | HTTP (warmed up) | Microbenchmarks |
+|---|---:|---:|---:|---:|---:|---:|
+| JIT-compiled code | 2.9% | 7.0% | 99.1% | 13.1% | 51.4% | 79.6% |
+| Code-heap stubs (precodes) | 2.0% | 1.3% | 0.0% | 0.2% | 0.9% | 14.9% |
+| Runtime helpers (dispatch, casts, barriers, statics, EH) | 5.5% | 8.1% | 0.1% | 3.8% | 3.8% | 2.7% |
+| Allocation (fast and slow path) | 0.6% | 0.7% | — | 43.8% | 0.3% | 0.8% |
+| GC (collection code seen) | 0.0% | 0.1% | — | — | 0.1% | 0.0% |
+| Locks and spinning | 2.4% | 3.1% | 0.0% | 15.7% | 27.3% | 0.2% |
+| Scheduler, interrupts, timer | 2.0% | 2.7% | 0.0% | 0.3% | 14.5% | 0.0% |
+| Engine (JIT host, type system, metadata, code cache, unloading) | 50.2% | 65.0% | 0.4% | 6.2% | 0.7% | 0.8% |
+| RyuJIT | 17.7% | 2.7% | 0.2% | 10.6% | 0.1% | 0.3% |
+| Kernel memory (native and code heaps) | 11.4% | 3.3% | — | 0.2% | 0.1% | 0.0% |
+| Other (log, kernel-world CoreLib, ...) | 5.3% | 6.0% | 0.2% | 6.1% | 0.8% | 0.7% |
+| Busy share of all samples | 19% | 11% | 47% | 44% | 77% | 18% |
+
+- **Roslyn** is a startup workload even when warm. Its time is the engine: ILC's type system (`EcmaType.GetVirtualMethods`, metadata hash tables), RyuJIT, the native heap and unloading.
+  - `NativeHeap.Allocate` alone is 8.4% (first fit over a free list, R34).
+  - `LoadContext.Reclaim` is 12.4% cold and 6.2% warm (E31).
+  - `RhpInterfaceDispatch` is 3–5%: the kernel's own interface calls.
+  - Roslyn's own code is 3–7%.
+- **Primes** is all JIT-compiled code in `IsPrime`. Nothing in this plan changes it, except code quality in one loop, where os.net is within 6% of stock.
+- **Allocation:**
+  - `GcHeap.Allocate`'s fast path is 31%, the interrupt-flag save 15% and `GcEnvironment.Allocate`'s slow path 12%; the benchmark's own loop is 13% (R33).
+  - The collector itself is barely seen. It runs with interrupts off (cooperative mode), so its ticks land where interrupts come back on. The profile charges collections to their callers: GC time is undercounted here, and the GC's own statistics are the measure for it.
+- **HTTP:**
+  - Pool workers spin before they park: 27% in `osnet_pause`, under `LowLevelLifoSemaphore.WaitSlow`.
+  - Waking and parking them is a further 20–25%: `PoolScheduling.Unpark` 7.9%, `Park` 4.0%, `ThreadWaitInfo.TrySignalToSatisfyWait` 8.3%, `ThreadWaitInfo.Wait` 4.0%.
+  - The virtio-net send path is 5.3%. Kestrel's own code is spread thin.
+- **Microbenchmarks:** 15% of their time is in precodes, the second indirect branch of virtual and delegate calls.
+
+### Ranking, and what it means for S1–S6
+
+1. **Calls (S1, plus a new call-binding item).** This dominates every microbenchmark group except vectors, and every JIT-compiled-code-heavy path. The order of S1 stays: devirtualisation for sealed and exact types and the default comparers first. Those answers depend only on types, not on run-time state, so they need no D40 change.
+   - **Add E30 as a stage**, after S1's devirtualisation: point vtable slots, delegates and function pointers at final code (removing the precode hop, 15% of the microbenchmarks' samples), then bind call sites to final code directly.
+   - S1's run-time-dependent answers (static readonly folding, a field's current class) come last. They wait for evidence that they matter: here they are 0.07 ns on an int, and the readonly-object case is devirtualisation, which S1's type-based part mostly covers.
+2. **Thread-pool waiting (new, ahead of S4; Tech-Debt R35).** HTTP's busy time is half spinning, parking and waking. It is a scheduling and `WaitSubsystem` question (Scheduling-Plan territory, the pool's spin count against parking cost under os.net), not a runtime-helper one. It belongs to S6's "locks", but it is measured large enough to come first there.
+3. **The engine's own costs (outside S1–S6).** These are Roslyn's: the native heap (R34), unloading (E31), the type system's lookups, interface dispatch inside the kernel. They are P8-style startup costs, but they also run in steady state whenever code is compiled or a context unloaded. R34 is small and should be done with S6.
+4. **Allocation (S6, before S4).** The fast path (R33) is 3–6 times stock in microbenchmarks and most of the allocation benchmark's time. Collections are measured by the GC's statistics:
+   - allocation: 174 collections against stock's 32 for the same work, pauses 40–158 ms over 3 runs;
+   - HTTP: pause median 12–24 ms, max 32–37 ms.
+   So S4's fixed cost per collection and gen0 budget matter, but after the fast path.
+   - Server GC (R30) stays out: the allocation benchmark scales 2.8x on 4 CPUs and 2.6x on 8, against stock's 2.6–2.9x on 4. On 8 CPUs, serial collections halve what scaling outside them reaches (5.1x), but no target workload is allocation-bound.
+5. **AVX (S3).** It is worth 1.7–4.7 times on the vectorised span, string and UTF-8 paths and nothing elsewhere. These paths are small in the profiled workloads (`SpanHelpers.Memmove` 0.4% of HTTP), so S3 ranks lower than its place in §4, but it is isolated and not costly. It is not cut.
+6. **S5 (PGO, OSR).** Upstream's PGO is worth 3–5 times on monomorphic virtual, interface and delegate calls. It needs S1's devirtualisation first and is decided after it, as planned.
+7. **D40: resolution (c), accept the tax.** It is not measurable, on microbenchmarks or workloads. Revisit it as (a), tier-1 code recompiled with run-time facts and not persisted, only when E30's call binding or S1's run-time-dependent answers show a gain they cannot get otherwise.
+
+Recommended order: S1 (type-based devirtualisation, comparers), E30 call binding, the pool's spinning and parking, R33 and R34, then S4, S3, S5, and S1's run-time-dependent answers last. D40 is closed as (c). TCG was not used for any of this. All conclusions are from KVM on one host, and the call costs carry T19's caveat.
