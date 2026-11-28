@@ -99,51 +99,110 @@ internal static unsafe class Samples
     }
 
     /// <summary>
-    /// Baselines (GPU-Plan.md §4.5a): an empty submission and its fence through the whole stack, and a recorded dispatch
-    /// submitted and waited for; median and p90, and what each iteration allocated on this thread (front end included,
-    /// which runs on the caller's thread). Fails when steady-state iterations allocate.
+    /// Baselines (GPU-Plan.md §4.5a): an empty submission through the whole stack, the vkQueueSubmit call alone and with
+    /// its fence; a recorded dispatch submitted and waited for; buffer copies on the GPU. Median and p90, and what each
+    /// iteration allocated on this thread (front end included, which runs on the caller's thread). Fails when
+    /// steady-state iterations allocate.
     /// </summary>
     public static bool Bench(Gpu gpu, int iterations)
     {
+        const ulong CopyBytes = 64 << 20, ReadBackBytes = 16 << 20;
         using CommandRecorder recorder = gpu.CreateRecorder();
         using GpuBuffer data = gpu.CreateBuffer(256 * 4, hostVisible: true);
         using Kernel kernel = gpu.CreateKernel(Shaders.VectorAdd, bindings: 3, pushConstantBytes: 4);
+        using GpuBuffer source = gpu.CreateBuffer(CopyBytes, hostVisible: false), target = gpu.CreateBuffer(CopyBytes, hostVisible: false);
+        using GpuBuffer host = gpu.CreateBuffer(ReadBackBytes, hostVisible: true);
         kernel.Bind(0, data, data, data);
         uint* count = stackalloc uint[] { 256 };
         var times = new double[iterations];
 
         bool ok = true;
-        ok &= Measure("vkQueueSubmit + fence (empty command buffer)", times, () =>
+        ok &= Measure("vkQueueSubmit call (empty command buffer)", times, () =>
+        {
+            recorder.Begin();
+            recorder.End();
+            long start = Stopwatch.GetTimestamp();
+            recorder.Submit();
+            double submitted = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            recorder.Wait();
+            return submitted;
+        });
+        ok &= Measure("vkQueueSubmit + fence (empty command buffer)", times, Timed(() =>
         {
             recorder.Begin();
             recorder.End();
             recorder.SubmitAndWait();
-        });
-        ok &= Measure("record + submit + fence (one dispatch)", times, () =>
+        }));
+        ok &= Measure("record + submit + fence (one dispatch)", times, Timed(() =>
         {
             recorder.Begin();
             recorder.Dispatch(kernel, 0, count, 4, 1);
             recorder.End();
             recorder.SubmitAndWait();
-        });
+        }));
+        var copies = new double[Math.Max(iterations / 20, 10)];
+        ok &= Throughput("copy 64 MiB device-local to device-local", CopyBytes, copies, Timed(() =>
+        {
+            recorder.Begin();
+            recorder.Copy(source, target, CopyBytes);
+            recorder.End();
+            recorder.SubmitAndWait();
+        }));
+        ok &= Throughput("copy 16 MiB device-local to host-visible", ReadBackBytes, copies, Timed(() =>
+        {
+            recorder.Begin();
+            recorder.Copy(source, host, ReadBackBytes);
+            recorder.End();
+            recorder.SubmitAndWait();
+        }));
         return ok;
     }
 
-    private static bool Measure(string name, double[] times, Action iteration)
+    /// <summary>An iteration that measures all of <paramref name="action"/>.</summary>
+    private static Func<double> Timed(Action action) => () =>
     {
-        for (int i = 0; i < 50; i++)
+        long start = Stopwatch.GetTimestamp();
+        action();
+        return Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    };
+
+    /// <summary>A measurement stops early after this long, so a host GPU busy with other work slows the run without stalling it.</summary>
+    /// <remarks>A constant: a static field's first read would initialise the class inside the measurement, which allocates.</remarks>
+    private const double BudgetMilliseconds = 10_000;
+
+    /// <summary>
+    /// Runs <paramref name="iteration"/> (which returns the milliseconds it measured) to warm up, then once per slot of
+    /// <paramref name="times"/> or until <see cref="BudgetMilliseconds"/> runs out. Returns the iterations measured, sorted at the
+    /// front of <paramref name="times"/>, and what they allocated.
+    /// </summary>
+    private static (int Count, long Allocated) Run(double[] times, Func<double> iteration)
+    {
+        for (int i = 0; i < 20; i++)
             iteration();
+        long started = Stopwatch.GetTimestamp();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < times.Length; i++)
-        {
-            long start = Stopwatch.GetTimestamp();
-            iteration();
-            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        }
+        int count = 0;
+        while (count < times.Length && (count < 10 || Stopwatch.GetElapsedTime(started).TotalMilliseconds < BudgetMilliseconds))
+            times[count++] = iteration();
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        Array.Sort(times);
-        Console.WriteLine($"vkcompute bench: {name}: median {times[times.Length / 2]:F3} ms, p90 {times[times.Length * 9 / 10]:F3} ms, " +
-            $"{allocated} B allocated over {times.Length}");
+        Array.Sort(times, 0, count);
+        return (count, allocated);
+    }
+
+    private static bool Measure(string name, double[] times, Func<double> iteration)
+    {
+        (int count, long allocated) = Run(times, iteration);
+        Console.WriteLine($"vkcompute bench: {name}: median {times[count / 2]:F3} ms, p90 {times[count * 9 / 10]:F3} ms, " +
+            $"{allocated} B allocated over {count}");
+        return allocated == 0;
+    }
+
+    private static bool Throughput(string name, ulong bytes, double[] times, Func<double> iteration)
+    {
+        (int count, long allocated) = Run(times, iteration);
+        double median = times[count / 2];
+        Console.WriteLine($"vkcompute bench: {name}: {bytes / (median / 1000) / (1 << 30):F1} GiB/s (median {median:F3} ms, p90 {times[count * 9 / 10]:F3} ms), " +
+            $"{allocated} B allocated over {count}");
         return allocated == 0;
     }
 

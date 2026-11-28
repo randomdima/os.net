@@ -12,7 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
+    <Compile Include="../Vulkan/Gpu.cs" Link="Gpu.cs" />
     <Shader Include="shaders/*.comp" />
   </ItemGroup>
-  <Import Project="Shaders.targets" />
+  <Import Project="../Vulkan/Shaders.targets" />
 </Project>

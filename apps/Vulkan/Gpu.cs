@@ -183,6 +183,66 @@ internal sealed unsafe class GpuBuffer(Gpu gpu, VkBuffer buffer, VkDeviceMemory 
     }
 }
 
+/// <summary>An optimally tiled 2D image in device-local memory, with a view of its one level and layer.</summary>
+internal sealed unsafe class GpuImage : IDisposable
+{
+    private readonly Gpu _gpu;
+    private readonly VkDeviceMemory _memory;
+
+    public GpuImage(Gpu gpu, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect)
+    {
+        _gpu = gpu;
+        Extent = extent;
+        var info = new VkImageCreateInfo
+        {
+            imageType = VkImageType.Image2D,
+            format = format,
+            extent = new VkExtent3D(extent.width, extent.height, 1),
+            mipLevels = 1,
+            arrayLayers = 1,
+            samples = VkSampleCountFlags.Count1,
+            tiling = VkImageTiling.Optimal,
+            usage = usage,
+            sharingMode = VkSharingMode.Exclusive,
+            initialLayout = VkImageLayout.Undefined,
+        };
+        VkImage image;
+        Gpu.Check(gpu.Api.vkCreateImage(&info, null, &image), "vkCreateImage");
+        Image = image;
+        VkMemoryRequirements requirements;
+        gpu.Api.vkGetImageMemoryRequirements(image, &requirements);
+        int type = gpu.MemoryType(requirements.memoryTypeBits, VkMemoryPropertyFlags.DeviceLocal);
+        if (type < 0)
+            throw new InvalidOperationException("no device-local memory for an image");
+        var allocate = new VkMemoryAllocateInfo { allocationSize = requirements.size, memoryTypeIndex = (uint)type };
+        VkDeviceMemory memory;
+        Gpu.Check(gpu.Api.vkAllocateMemory(&allocate, null, &memory), "vkAllocateMemory");
+        _memory = memory;
+        Gpu.Check(gpu.Api.vkBindImageMemory(image, memory, 0), "vkBindImageMemory");
+        var viewInfo = new VkImageViewCreateInfo
+        {
+            image = image,
+            viewType = VkImageViewType.Image2D,
+            format = format,
+            subresourceRange = new VkImageSubresourceRange(aspect, 0, 1, 0, 1),
+        };
+        VkImageView view;
+        Gpu.Check(gpu.Api.vkCreateImageView(&viewInfo, null, &view), "vkCreateImageView");
+        View = view;
+    }
+
+    public VkImage Image { get; }
+    public VkImageView View { get; }
+    public VkExtent2D Extent { get; }
+
+    public void Dispose()
+    {
+        _gpu.Api.vkDestroyImageView(View, null);
+        _gpu.Api.vkDestroyImage(Image, null);
+        _gpu.Api.vkFreeMemory(_memory, null);
+    }
+}
+
 /// <summary>A compute pipeline and descriptor sets of storage buffers for it.</summary>
 internal sealed unsafe class Kernel : IDisposable
 {
@@ -249,6 +309,17 @@ internal sealed unsafe class Kernel : IDisposable
 
     public VkDescriptorSet Set(int index) => _sets[index];
 
+    /// <summary>Binds the pipeline with set <paramref name="set"/> and dispatches into <paramref name="commands"/>, without a barrier.</summary>
+    public void Record(VkCommandBuffer commands, int set, void* pushConstants, uint pushBytes, uint x, uint y = 1, uint z = 1)
+    {
+        _gpu.Api.vkCmdBindPipeline(commands, VkPipelineBindPoint.Compute, Pipeline);
+        VkDescriptorSet descriptorSet = _sets[set];
+        _gpu.Api.vkCmdBindDescriptorSets(commands, VkPipelineBindPoint.Compute, Layout, 0, 1, &descriptorSet, 0, null);
+        if (pushBytes != 0)
+            _gpu.Api.vkCmdPushConstants(commands, Layout, VkShaderStageFlags.Compute, 0, pushBytes, pushConstants);
+        _gpu.Api.vkCmdDispatch(commands, x, y, z);
+    }
+
     /// <summary>Points set <paramref name="set"/>'s bindings at <paramref name="buffers"/>, in order.</summary>
     public void Bind(int set, params GpuBuffer[] buffers)
     {
@@ -306,12 +377,7 @@ internal sealed unsafe class CommandRecorder : IDisposable
     /// <summary>Binds <paramref name="kernel"/> with its set <paramref name="set"/> and dispatches; then a barrier makes its writes visible.</summary>
     public void Dispatch(Kernel kernel, int set, void* pushConstants, uint pushBytes, uint x, uint y = 1, uint z = 1)
     {
-        _gpu.Api.vkCmdBindPipeline(Buffer, VkPipelineBindPoint.Compute, kernel.Pipeline);
-        VkDescriptorSet descriptorSet = kernel.Set(set);
-        _gpu.Api.vkCmdBindDescriptorSets(Buffer, VkPipelineBindPoint.Compute, kernel.Layout, 0, 1, &descriptorSet, 0, null);
-        if (pushBytes != 0)
-            _gpu.Api.vkCmdPushConstants(Buffer, kernel.Layout, VkShaderStageFlags.Compute, 0, pushBytes, pushConstants);
-        _gpu.Api.vkCmdDispatch(Buffer, x, y, z);
+        kernel.Record(Buffer, set, pushConstants, pushBytes, x, y, z);
         var barrier = new VkMemoryBarrier { srcAccessMask = VkAccessFlags.ShaderWrite, dstAccessMask = VkAccessFlags.ShaderRead | VkAccessFlags.HostRead | VkAccessFlags.TransferRead };
         _gpu.Api.vkCmdPipelineBarrier(Buffer, VkPipelineStageFlags.ComputeShader, VkPipelineStageFlags.ComputeShader | VkPipelineStageFlags.Host | VkPipelineStageFlags.Transfer,
             0, 1, &barrier, 0, null, 0, null);
@@ -324,15 +390,37 @@ internal sealed unsafe class CommandRecorder : IDisposable
             Dispatch(kernel, set, push, (uint)sizeof(T), x, y, z);
     }
 
+    /// <summary>Copies the first <paramref name="bytes"/> of <paramref name="from"/> into <paramref name="to"/>; then a barrier makes them visible.</summary>
+    public void Copy(GpuBuffer from, GpuBuffer to, ulong bytes)
+    {
+        var region = new VkBufferCopy { size = bytes };
+        _gpu.Api.vkCmdCopyBuffer(Buffer, from.Buffer, to.Buffer, 1, &region);
+        var barrier = new VkMemoryBarrier { srcAccessMask = VkAccessFlags.TransferWrite, dstAccessMask = VkAccessFlags.HostRead | VkAccessFlags.TransferRead | VkAccessFlags.ShaderRead };
+        _gpu.Api.vkCmdPipelineBarrier(Buffer, VkPipelineStageFlags.Transfer, VkPipelineStageFlags.Host | VkPipelineStageFlags.Transfer | VkPipelineStageFlags.ComputeShader,
+            0, 1, &barrier, 0, null, 0, null);
+    }
+
     public void End() => Gpu.Check(_gpu.Api.vkEndCommandBuffer(Buffer), "vkEndCommandBuffer");
 
     /// <summary>Submits the recording and waits for the GPU to finish it.</summary>
     public void SubmitAndWait()
     {
+        Submit();
+        Wait();
+    }
+
+    /// <summary>Submits the recording, signalling the recorder's fence.</summary>
+    public void Submit()
+    {
         VkCommandBuffer buffer = Buffer;
         var submit = new VkSubmitInfo { commandBufferCount = 1, pCommandBuffers = &buffer };
+        Gpu.Check(_gpu.Api.vkQueueSubmit(_gpu.Queue, 1, &submit, _fence), "vkQueueSubmit");
+    }
+
+    /// <summary>Waits for the last submission and resets the fence.</summary>
+    public void Wait()
+    {
         VkFence fence = _fence;
-        Gpu.Check(_gpu.Api.vkQueueSubmit(_gpu.Queue, 1, &submit, fence), "vkQueueSubmit");
         Gpu.Check(_gpu.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue), "vkWaitForFences");
         Gpu.Check(_gpu.Api.vkResetFences(1, &fence), "vkResetFences");
     }

@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- A turning triangle drawn by Vulkan graphics through Vortice.Vulkan (GPU-Plan.md V4): a graphics pipeline with
        dynamic rendering, presented through a VK_KHR_display swapchain on the screen the host lends, or rendered off
-       screen. Frame times and pacing on the console. Shares the Vulkan helpers of vkcompute as source; the Vulkan glue
-       (Graphics.cs) is the unsafe part, the app itself is safe code. -->
+       screen. Frame times and pacing on the console. The Vulkan glue is shared with the other samples as source
+       (apps/Vulkan) and is the unsafe part; the app itself is safe code. -->
   <PropertyGroup>
     <AssemblyName>triangle</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -16,8 +16,8 @@
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
     <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
     <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <Compile Include="../VulkanCompute/Gpu.cs" Link="Gpu.cs" />
+    <Compile Include="../Vulkan/*.cs" LinkBase="Vulkan" />
     <Shader Include="shaders/triangle.vert;shaders/triangle.frag" />
   </ItemGroup>
-  <Import Project="../VulkanCompute/Shaders.targets" />
+  <Import Project="../Vulkan/Shaders.targets" />
 </Project>
