@@ -584,3 +584,34 @@ So the margin is a few tens of MiB, until R36 and E23 are done.
 - The parallel allocation's median rose 6 ms with ranges that overlap. On the T15 image alone, with the region size set on the command line and the three interleaved, 1, 2 and 4 MiB regions gave 53 (48–56), 51 (46–62) and 50 (43–60) ms: the region size is within noise there.
 - The other microbenchmarks moved as they move between images (§9, §10): `list.int64.contains` and `list.struct32.contains` swapped the values they had before and after E30, and `span.indexofany.char4k` came up in its fast mode.
 - `alloc.object24` in the default configuration and with `jitcache=off` now cost the same (7.82 against 7.81 ns), so S0's gap between them (19.7 against 12.6 ns) is gone. E30's baseline (S1's last image) had already measured 12.4 ns in the default configuration, with no change to allocation or the code cache since S0, so it was most likely layout of that one image, not something the cache does.
+
+### R33: allocation fast path
+
+**What was done (OS-Plan D57).**
+- `RhpNewFast` and `RhpNewArrayFast` (also `RhpNewPtrArrayFast` and `RhNewString`) are in `boot/entry.S`, and JIT-compiled code, the kernel and both CoreLibs call them directly. Each reads the thread's allocation context with one `gs`-relative load, bumps it with interrupts on, writes the MethodTable (and length) beyond the context's pointer, and commits with one store of the new pointer.
+- **Restartable, not interrupt-free.** `isr_common` checks, before it dispatches, whether the interrupted instruction lies between a fast path's first instruction and its commit, and if so moves it back to the first. A collection stops CPUs with an IPI, and the stopped thread restarts and rereads a context the GC may have retired. A preempted thread does the same when it runs again, on whatever CPU. Before the commit nothing the GC reads has changed, and after it the object is whole. Upstream reaches the same end by stopping threads only at safe points, which os.net does not have (R29); C36's barriers need the same kind of fix-up and can sit beside this one.
+- **What goes to C#:** a full context, an array of 85,000 bytes or more, a length outside 0 to 2³¹−1, and GC stress (`gcstress=N`), whose countdown moved into the fast path, so `make test-gcstress` runs it too. The C# path tries the bump again with interrupts off before the GC refills the context, as before.
+- **Test `smp.allocations_restart_cleanly`:** one thread more than CPUs allocates objects, `int[]`, `byte[]` and strings without pause and checks each batch, while collections run every millisecond. It passes once 200 fast paths were restarted (counted in `isr_common`), or after 2 s. On 4 CPUs it reached 200 in 1.2 s, on 1 CPU in 1.1 s, and under GC stress it saw 21 in 2 s.
+
+**Measured** (method as above; "before" is T15's commit, `68779f9`):
+
+| | before | R33 | stock .NET (§8) |
+|---|---|---|---|
+| `alloc.object24` | 7.82 ns (7.81–7.88) | 3.59 ns (3.59–3.62) | 3.40 ns |
+| `alloc.bytes64` | 9.68 ns (9.64–9.68) | 4.65 ns (4.63–4.65) | 4.18 ns |
+| `alloc.list16` | 24.7 ns (24.7–24.7) | 16.7 ns (16.7–16.8) | 14.1 ns |
+| `schedbench alloc 512`, sequential (9 runs) | 139 ms (126–140) | 51 ms (48–62) | 58 ms |
+| `schedbench alloc 512`, parallel (9 runs) | 54 ms (48–66), 2.5x | 30 ms (26–38), 1.8x | 20–22 ms, 2.6–2.9x |
+| Roslyn: test / compile / unload | 4.17 / 3.79 / 1.42 s | 4.15 s (4.14–4.20) / 3.78 s (3.77–3.82) / 1.41 s (1.40–1.43) | — |
+| HTTP, eight connections (boot image / warm / cold) | 17,268 / 17,435 / 17,176 requests/s | 17,446 / 17,271 / 17,207 requests/s | — |
+| `Shell ready`: cold / boot image / warm | 681 / 486 / 431 ms | 682 / 476 / 429 ms | — |
+| First HTTP request: cold / boot image / warm | 405 / 383 / 166 ms | 402 / 394 / 164 ms | — |
+| `net bench`, TCP via the host (boot image) | 102 MiB/s (99–102) | 103 MiB/s (99–104) | — |
+
+- Allocation is now within 6–18% of stock in the microbenchmarks. The sequential benchmark beats stock's 58 ms, since its collections are cheap here: small heap, young objects.
+- Parallel allocation is 1.8 times as fast in absolute terms, but scales less (1.8x against 2.5x): with the bump this cheap, the serial collections (R30) and the GC's refill lock take a larger share. Outside collections it scales 2.2x (2.2–2.6) against 2.8x.
+- The other microbenchmarks are within ±3%, apart from `cast.array_store` (+6%) and `list.struct32.contains` (−5%), which move between images (§10).
+
+**Tests.**
+- `make matrix` passed on its first run: UEFI (159), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (159 each, 200 restarts in each), `make test-gcstress` (58, 29 restarts).
+- `make check` passed on its second run: unit (140), BIOS and UEFI suites (159 each), the system, GPU and UEFI system tests. The first failed in the GPU test's `gpu bench`: "one text row present" counted 800 B allocated over 200 presents where it counts 0. It did not recur in three `make gpu-test` runs or in the rerun (Tech-Debt T21).

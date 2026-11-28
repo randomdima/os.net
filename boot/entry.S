@@ -573,6 +573,9 @@ osnet_load_idt:
  * only #DF, NMI and #MC have IST stacks (Interrupts.IstFor, Gdt.cs).
  */
 
+/* InterruptFrame.Rip: 15 saved registers, the vector and the error code below it. */
+#define FRAME_RIP (17 * 8)
+
 /* Vectors for which the CPU pushes an error code. */
 #define HAS_ERROR_CODE(n) ((n) == 8 || (n) == 10 || (n) == 11 || (n) == 12 || (n) == 13 || (n) == 14 || (n) == 17 || (n) == 21 || (n) == 29 || (n) == 30)
 
@@ -616,6 +619,24 @@ isr_common:
     push r14
     push r15
     mov rbx, rsp                        /* InterruptFrame*, callee-saved across the call */
+
+    /* An allocation fast path interrupted before its commit starts again (see "Allocation fast paths"). */
+    mov rax, [rbx + FRAME_RIP]
+    lea rcx, [rip + RhpNewFast]
+    cmp rax, rcx
+    jb 6f
+    lea rdx, [rip + osnet_new_object_committed]
+    cmp rax, rdx
+    jb 5f
+    lea rcx, [rip + RhpNewArrayFast]
+    cmp rax, rcx
+    jb 6f
+    lea rdx, [rip + osnet_new_array_committed]
+    cmp rax, rdx
+    jae 6f
+5:  mov [rbx + FRAME_RIP], rcx
+    lock inc qword ptr [rip + osnet_alloc_restarts]
+6:
 
     sub rsp, [rip + osnet_irq_save_area_bytes]
     and rsp, -64
@@ -667,6 +688,104 @@ isr_common:
     pop rax
     add rsp, 16                         /* vector + error code */
     iretq
+
+/* ---- Allocation fast paths (OS-Plan.md §3.9, D57) ----
+ *
+ * Small objects are bumped out of the current thread's allocation context (ThreadControlBlock.AllocContext) with
+ * interrupts on. From its first instruction to its commit, the store of the bumped pointer, a fast path reads the
+ * context and writes only the new object's MethodTable and length, which lie at or beyond the context's pointer and
+ * so belong to no object yet. isr_common moves a fast path interrupted before its commit back to its first
+ * instruction: a collection, which stops CPUs with an IPI and retires every context, never sees an allocation
+ * half-done, and a preempted thread rereads its context when it runs again. Arguments stay untouched until the
+ * commit. What the fast path cannot do (a full context, a large object, a GC stress collection due) goes to GcHeap's
+ * C# path. Under GC stress each allocation counts down to the next collection first (a restart may count twice).
+ */
+#define TCB_AllocPointer 0x100
+#define TCB_AllocLimit 0x108
+#define MT_BaseSize 4
+#define LARGE_OBJECT_BYTES 85000
+#define MAX_ARRAY_LENGTH 0x7FFFFFFF
+
+    .section .text
+    .balign 16
+/* void* RhpNewFast(MethodTable* type) */
+    .global RhpNewFast
+RhpNewFast:
+    cmp dword ptr [rip + osnet_alloc_stress], 0
+    jne 1f
+2:  mov rax, gs:[8]                     /* PerCpu.CurrentThread */
+    mov ecx, [rdi + MT_BaseSize]
+    mov rdx, [rax + TCB_AllocPointer]
+    add rcx, rdx
+    cmp rcx, [rax + TCB_AllocLimit]
+    ja osnet_new_object_slow
+    mov [rdx], rdi
+    mov [rax + TCB_AllocPointer], rcx
+    .global osnet_new_object_committed
+osnet_new_object_committed:
+    mov rax, rdx
+    ret
+1:  lock dec dword ptr [rip + osnet_alloc_stress_countdown]
+    jle osnet_new_object_slow
+    jmp 2b
+
+/* void* RhpNewArrayFast(MethodTable* type, nint length); also RhpNewPtrArrayFast and RhNewString */
+    .balign 16
+    .global RhpNewArrayFast
+    .global RhpNewPtrArrayFast
+    .global RhNewString
+RhpNewArrayFast:
+RhpNewPtrArrayFast:
+RhNewString:
+    cmp dword ptr [rip + osnet_alloc_stress], 0
+    jne 1f
+2:  cmp rsi, MAX_ARRAY_LENGTH
+    ja osnet_new_array_slow             /* negative too */
+    movzx ecx, word ptr [rdi]           /* component size */
+    imul rcx, rsi
+    mov edx, [rdi + MT_BaseSize]
+    lea rcx, [rcx + rdx + 7]
+    and rcx, -8
+    cmp rcx, LARGE_OBJECT_BYTES
+    jae osnet_new_array_slow
+    mov rax, gs:[8]
+    mov rdx, [rax + TCB_AllocPointer]
+    add rcx, rdx
+    cmp rcx, [rax + TCB_AllocLimit]
+    ja osnet_new_array_slow
+    mov [rdx], rdi
+    mov [rdx + 8], esi
+    mov [rax + TCB_AllocPointer], rcx
+    .global osnet_new_array_committed
+osnet_new_array_committed:
+    mov rax, rdx
+    ret
+1:  lock dec dword ptr [rip + osnet_alloc_stress_countdown]
+    jle osnet_new_array_slow
+    jmp 2b
+
+    .section .data
+    .balign 8
+    .global osnet_alloc_restarts
+osnet_alloc_restarts:
+    .quad 0
+    /* GC stress (GcEnvironment): whether it is on, and allocations left until its next collection. */
+osnet_alloc_stress:
+    .long 0
+osnet_alloc_stress_countdown:
+    .long 0
+    .section .text
+
+/* int* osnet_alloc_stress_state(void): the two ints above / ulong osnet_alloc_restart_count(void) */
+    .global osnet_alloc_stress_state
+osnet_alloc_stress_state:
+    lea rax, [rip + osnet_alloc_stress]
+    ret
+
+    .global osnet_alloc_restart_count
+osnet_alloc_restart_count:
+    mov rax, [rip + osnet_alloc_restarts]
+    ret
 
 /* ---- Fault probes ----
  * Memory accesses that may fault. The dispatcher recognises the probe instruction address and resumes

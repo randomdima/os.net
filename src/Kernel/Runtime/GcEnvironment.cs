@@ -89,9 +89,13 @@ namespace OsNet.Kernel.Runtime
         private static void* s_scanContext;
         private static bool s_promotion;
 
+        [RuntimeImport("osnet_alloc_stress_state"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int* AllocStressState();
+
         /// <summary>GC stress (<c>gcstress=N</c>): a collection every N allocations, of generation 0, 1 and 2 in turn.</summary>
         private static int s_stressInterval;
-        private static int s_stressCountdown;
+        /// <summary>boot/entry.S's: whether stress is on, and allocations left until its next collection.</summary>
+        private static int* s_stress;
         private static int s_stressCollections;
 
         /// <summary>Hands the whole-RAM heap to the GC; before the first managed allocation.</summary>
@@ -101,7 +105,9 @@ namespace OsNet.Kernel.Runtime
             if (mp != null && mp->CpuCount > 1)
                 s_cpuCount = (int)mp->CpuCount;
             s_stressInterval = (int)Boot.CommandLine.Number("gcstress", 0);
-            s_stressCountdown = s_stressInterval;
+            s_stress = AllocStressState();
+            s_stress[1] = s_stressInterval;
+            s_stress[0] = s_stressInterval != 0 ? 1 : 0;
             Jit.NativeSupport.RunStaticConstructors();
             if (GcInitialize() == 0)
                 Panic.Halt("the GC failed to initialize");
@@ -113,7 +119,7 @@ namespace OsNet.Kernel.Runtime
         public static void* Allocate(MethodTable* type, ulong size, int length, uint flags)
         {
             ulong saved = EnterCooperative();
-            if (s_stressInterval != 0 && Volatile.Read(ref s_stressCountdown) <= 0)
+            if (s_stressInterval != 0 && Volatile.Read(ref s_stress[1]) <= 0)
                 CollectForStress();
             void* obj = GcAlloc(&PerCpu.ReadCurrentThread()->AllocContext, (nuint)size, flags);
             int round = 0;
@@ -178,11 +184,11 @@ namespace OsNet.Kernel.Runtime
         }
 
         /// <summary>The fast path's countdown: false when a stress collection is due, which sends it to <see cref="Allocate"/>.</summary>
-        public static bool StressCountdown() => s_stressInterval == 0 || Interlocked.Decrement(ref s_stressCountdown) > 0;
+        public static bool StressCountdown() => s_stressInterval == 0 || Interlocked.Decrement(ref s_stress[1]) > 0;
 
         private static void CollectForStress()
         {
-            Volatile.Write(ref s_stressCountdown, s_stressInterval);
+            Volatile.Write(ref s_stress[1], s_stressInterval);
             int collection = Interlocked.Increment(ref s_stressCollections);
             GcCollect(collection % 8 == 0 ? 2 : collection % 2, 0);
         }

@@ -17,9 +17,6 @@ namespace OsNet.Kernel.Runtime
 
         public static delegate* unmanaged<void> ThreadExitCallback => s_threadExitCallback;
 
-        [RuntimeExport("RhNewString")]
-        private static void* NewString(MethodTable* stringType, nint length) => GcHeap.NewArrayUnchecked(stringType, (int)length);
-
         /// <summary>The current thread's stack range (RuntimeHelpers.EnsureSufficientExecutionStack).</summary>
         [RuntimeExport("RhGetCurrentThreadStackBounds")]
         private static void GetCurrentThreadStackBounds(nint* low, nint* high)

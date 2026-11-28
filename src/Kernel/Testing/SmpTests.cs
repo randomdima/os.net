@@ -14,6 +14,7 @@ namespace OsNet.Kernel.Testing
             run.Run("smp.application_processors_online", &ApplicationProcessorsOnline);
             run.Run("smp.threads_spread_over_cpus", &ThreadsSpreadOverCpus);
             run.Run("smp.collect_while_others_allocate", &CollectWhileOthersAllocate);
+            run.Run("smp.allocations_restart_cleanly", &AllocationsRestartCleanly);
         }
 
         /// <summary>Every CPU QEMU was given started and reported in.</summary>
@@ -96,6 +97,76 @@ namespace OsNet.Kernel.Testing
                 Scheduler.Join(threads[i]);
             Assert.Equal(0, (ulong)s_corrupt, "list nodes intact across collections");
             Assert.True((ulong)Runtime.GcEnvironment.CollectionCount(0) >= before + 5, "collections ran");
+        }
+
+        private static int s_stopAllocating;
+
+        /// <summary>Allocates objects, arrays and strings without pause, checking each batch after it is made.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AllocateAndCheck(void* argument)
+        {
+            int seed = (int)(nint)argument;
+            var batch = new object[64];
+            for (int round = 0; Volatile.Read(ref s_stopAllocating) == 0; round++)
+            {
+                for (int i = 0; i < batch.Length; i++)
+                {
+                    int key = seed * 1_000_000 + round * 64 + i;
+                    if ((i & 3) == 0)
+                        batch[i] = new Node { Value = key };
+                    else if ((i & 3) == 1)
+                    {
+                        var numbers = new int[(i & 15) + 1];
+                        numbers[0] = key;
+                        batch[i] = numbers;
+                    }
+                    else if ((i & 3) == 2)
+                        batch[i] = new string((char)('a' + (i & 15)), (i & 31) + 1);
+                    else
+                        batch[i] = new byte[(i & 63) + 1];
+                }
+                for (int i = 0; i < batch.Length; i++)
+                {
+                    int key = seed * 1_000_000 + round * 64 + i;
+                    bool intact = (i & 3) switch
+                    {
+                        0 => batch[i] is Node node && node.Value == key && node.Next == null,
+                        1 => batch[i] is int[] numbers && numbers.Length == (i & 15) + 1 && numbers[0] == key,
+                        2 => batch[i] is string text && text.Length == (i & 31) + 1 && text[0] == (char)('a' + (i & 15)),
+                        _ => batch[i] is byte[] bytes && bytes.Length == (i & 63) + 1 && bytes[0] == 0,
+                    };
+                    if (!intact)
+                        Interlocked.Increment(ref s_corrupt);
+                }
+            }
+        }
+
+        /// <summary>
+        /// More threads than CPUs allocate while collections stop them and the scheduler preempts them: fast paths cut off
+        /// before their commit start again (boot/entry.S), and every object comes out whole.
+        /// </summary>
+        private static void AllocationsRestartCleanly()
+        {
+            s_corrupt = 0;
+            s_stopAllocating = 0;
+            ulong restartsBefore = Runtime.GcHeap.FastPathRestarts;
+            int count = Smp.OnlineCount + 1;
+            var threads = stackalloc ThreadControlBlock*[count];
+            for (int i = 0; i < count; i++)
+                threads[i] = Scheduler.Create(&AllocateAndCheck, (void*)(nint)(i + 1), joinable: true);
+            ulong end = Tsc.NanosecondsSinceBoot + 2_000_000_000;
+            for (int i = 0; Tsc.NanosecondsSinceBoot < end && Runtime.GcHeap.FastPathRestarts - restartsBefore < 200; i++)
+            {
+                Runtime.GcEnvironment.Collect(i % 16 == 0 ? 2 : 0);
+                Scheduler.Sleep(1);
+            }
+            Volatile.Write(ref s_stopAllocating, 1);
+            for (int i = 0; i < count; i++)
+                Scheduler.Join(threads[i]);
+            ulong restarts = Runtime.GcHeap.FastPathRestarts - restartsBefore;
+            Diagnostics.Log.WriteLine("smp.allocations_restart_cleanly: " + restarts.ToString() + " fast-path restarts");
+            Assert.Equal(0, (ulong)s_corrupt, "objects, arrays and strings intact");
+            Assert.True(restarts > 0, "an interrupted fast path started again");
         }
     }
 }

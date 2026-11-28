@@ -29,8 +29,10 @@ namespace OsNet.Kernel.Runtime
     /// <para>At boot every free frame but a fixed reserve is mapped into one range and handed to the GC, which takes it
     /// as its regions range of "large pages": committed once, never decommitted. The reserve serves page tables, stacks,
     /// the native, code and type heaps, DMA and the GC's bookkeeping (<c>gc.Reserve</c>, MiB, on the kernel command line).</para>
-    /// <para>Small objects are bumped from the running thread's context with interrupts off, so no stop for a collection
-    /// lands between claiming the bytes and writing the MethodTable: the heap stays walkable. The GC refills the context in
+    /// <para>Small objects are bumped from the running thread's context by boot/entry.S's <c>RhpNewFast</c> and
+    /// <c>RhpNewArrayFast</c> with interrupts on: the interrupt entry restarts one interrupted before its commit, so no stop
+    /// for a collection lands between claiming the bytes and writing the MethodTable (OS-Plan.md D57). What they cannot do
+    /// comes here, where the bump is tried again with interrupts off before the GC refills the context in
     /// <see cref="GcEnvironment.Allocate"/>. Contexts are per thread, as upstream has them, not per CPU: the GC may let a
     /// thread wait, and move to another CPU, in the middle of refilling one.</para>
     /// </remarks>
@@ -137,18 +139,28 @@ namespace OsNet.Kernel.Runtime
         /// <summary>An object that never moves: static bases, whose addresses compiled code embeds.</summary>
         public static void* AllocatePinned(MethodTable* type) => GcEnvironment.Allocate(type, type->BaseSize, 0, PinnedObjectHeapFlag);
 
-        [RuntimeExport("RhpNewFast")]
-        private static void* NewObject(MethodTable* type) => Allocate(type, type->BaseSize, 0);
+        [RuntimeImport("osnet_alloc_restart_count"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern ulong RestartCount();
+
+        /// <summary>Fast-path allocations interrupted before their commit and started again (boot/entry.S).</summary>
+        public static ulong FastPathRestarts => RestartCount();
+
+        /// <summary>RhpNewFast's slow path: the context is full, or a stress collection is due.</summary>
+        [RuntimeExport("osnet_new_object_slow")]
+        private static void* NewObjectSlow(MethodTable* type) => Allocate(type, type->BaseSize, 0);
 
         [RuntimeExport("RhpNewFinalizable")]
         private static void* NewFinalizable(MethodTable* type)
             => GcEnvironment.Allocate(type, type->BaseSize, 0, type->IsDynamicType ? FinalizeFlag : 0);
 
-        [RuntimeExport("RhpNewArrayFast")]
-        private static void* NewArray(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length, 0);
-
-        [RuntimeExport("RhpNewPtrArrayFast")]
-        private static void* NewReferenceArray(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length, 0);
+        /// <summary>RhpNewArrayFast's (and RhNewString's) slow path: a large array, a full context, a length out of range.</summary>
+        [RuntimeExport("osnet_new_array_slow")]
+        private static void* NewArraySlow(MethodTable* arrayType, nint length)
+        {
+            if (length > int.MaxValue)
+                Panic.Halt("array length out of range");   // OverflowException once allocation can throw
+            return NewArrayCore(arrayType, (int)length, 0);
+        }
 
         /// <summary>An array (or string) that never moves, for runtime callers that validated <paramref name="length"/>.</summary>
         public static void* NewPinnedArray(MethodTable* arrayType, int length) => NewArrayCore(arrayType, length, PinnedObjectHeapFlag);
