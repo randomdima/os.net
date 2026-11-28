@@ -132,6 +132,27 @@ namespace OsNet.Kernel.Threading
             pool->CompensatorsLock.ReleaseKeepingInterruptsOff();
         }
 
+        /// <summary>The trusted pool's parked workers and counts, read without locks for the NMI hang dump.</summary>
+        internal static void DumpUnlocked()
+        {
+            Diagnostics.Log.Write("  pool: parked");
+            int parked = 0;
+            for (ThreadControlBlock* worker = s_trusted.Parked.Head; worker != null && parked < 256; worker = worker->Next, parked++)
+            {
+                Diagnostics.Log.Write(" ");
+                Diagnostics.Log.WriteDecimal(worker->Id);
+            }
+            if (parked == 0)
+                Diagnostics.Log.Write(" none");
+            Diagnostics.Log.Write(", wake tokens ");
+            Diagnostics.Log.WriteDecimal((ulong)s_trusted.WakeTokens);
+            Diagnostics.Log.Write(", blocked workers ");
+            Diagnostics.Log.WriteDecimal((ulong)s_trusted.BlockedWorkers);
+            Diagnostics.Log.Write(" (reported ");
+            Diagnostics.Log.WriteDecimal((ulong)s_trusted.ReportedBlocked);
+            Diagnostics.Log.WriteLine(")");
+        }
+
         /// <summary>
         /// OsNetApps_PoolBlockedWait: the pool has been told of <paramref name="reported"/> blocked workers; waits until the
         /// number differs and returns it.

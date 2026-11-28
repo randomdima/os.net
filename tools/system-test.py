@@ -902,13 +902,16 @@ def main():
     if not failures:
         send("poweroff")
     else:
-        # Ctrl+\ makes the kernel dump every thread's stack into the log, for diagnosing a hang.
+        # An NMI makes every CPU print its state and every thread's stack from its NMI handler, which works when no thread
+        # can run (Tech-Debt T20); the kernel then dumps the threads again with JIT-compiled frames named, if threads run.
         if qemu.poll() is None:
             deadline = time.monotonic() + 20         # first let the app report what failed
             read_until(b"\0never")
-            qemu.stdin.write(b"\x1c")
-            qemu.stdin.flush()
-            deadline = time.monotonic() + 10
+            try:
+                monitor_command("nmi")
+            except OSError as e:
+                print(f"system-test: nmi: {e}")
+            deadline = time.monotonic() + 15
             read_until(b"\0never")
         qemu.kill()                         # no clean shutdown to wait for after a failed step
     try:

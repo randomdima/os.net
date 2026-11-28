@@ -94,7 +94,9 @@ if (( test_mode )); then
     else
         args+=(-display none)
     fi
-    args+=(-monitor none -d guest_errors,cpu_reset -D "${image%.iso}.qemu.log")
+    # A run that times out gets an NMI first: every CPU prints its state and every thread's stack (Tech-Debt T20).
+    monitor="${image%.iso}.monitor"
+    args+=(-monitor "unix:$monitor,server=on,wait=off" -d guest_errors,cpu_reset -D "${image%.iso}.qemu.log")
 fi
 
 if [[ -n "$log" ]]; then
@@ -118,11 +120,44 @@ if (( ! test_mode )); then
     exec qemu-system-x86_64 "${args[@]}"
 fi
 
+send_nmi() {
+    python3 -I - "$1" <<'PYTHON'
+import socket, sys, time
+monitor = socket.socket(socket.AF_UNIX)
+monitor.settimeout(5)
+monitor.connect(sys.argv[1])
+monitor.recv(4096)
+monitor.sendall(b"nmi\n")
+time.sleep(0.5)
+PYTHON
+}
+
+# QEMU stays in this script's process group (no job control), so its stdio serial keeps the terminal (VS Code's
+# included) and Ctrl+C reaches it; `<&0` keeps stdin, which a background command would otherwise lose.
 status=0
-# In VS Code's terminal QEMU's stdio serial sets terminal modes, which stops it (SIGTTOU) outside the foreground group.
-timeout_args=()
-[[ ${TERM_PROGRAM:-} == vscode ]] && timeout_args+=(--foreground)
-timeout "${timeout_args[@]}" "$timeout_s" qemu-system-x86_64 "${args[@]}" || status=$?
+timed_out="${image%.iso}.timed-out"
+rm -f "$timed_out"
+qemu-system-x86_64 "${args[@]}" <&0 &
+qemu_pid=$!
+(
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    sleep "$timeout_s" &
+    sleeper=$!
+    wait "$sleeper"
+    touch "$timed_out"
+    send_nmi "$monitor" >/dev/null 2>&1 || true
+    sleep 10                            # the dump goes out over serial at 115200 baud
+    kill "$qemu_pid" 2>/dev/null || true
+) &
+watchdog_pid=$!
+wait "$qemu_pid" || status=$?
+kill "$watchdog_pid" 2>/dev/null || true
+wait "$watchdog_pid" 2>/dev/null || true
+if [[ -e "$timed_out" ]]; then
+    status=124
+    rm -f "$timed_out"
+fi
+rm -f "$monitor"
 
 # isa-debug-exit: QEMU status = (value << 1) | 1; values are OsNet.Kernel.Platform.QemuDebugExit.
 # Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (GPU-Plan.md V2): a

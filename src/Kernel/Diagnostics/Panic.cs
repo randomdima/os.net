@@ -20,6 +20,9 @@ namespace OsNet.Kernel.Diagnostics
 
         private static int s_owner;        // reporting CPU's index + 1
 
+        /// <summary>Whether a CPU has begun reporting a panic: an NMI then means "halt", not a hang dump.</summary>
+        public static bool InProgress => System.Threading.Volatile.Read(ref s_owner) != 0;
+
         [DoesNotReturn]
         public static void Halt(string message)
         {
@@ -92,7 +95,7 @@ namespace OsNet.Kernel.Diagnostics
 
         /// <summary>Stops the other CPUs, then signals failure to the host and halts.</summary>
         /// <remarks>
-        /// The NMI reaches them even with interrupts off; their dispatch finds no NMI handler and panics, which halts
+        /// The NMI reaches them even with interrupts off; their NMI handler sees the panic and panics too, which halts
         /// them in <see cref="Enter"/>. It is sent only after the report, which may need the kernel lock one of them
         /// holds (naming JIT-compiled frames).
         /// </remarks>

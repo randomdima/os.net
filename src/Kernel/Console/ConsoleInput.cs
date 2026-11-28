@@ -17,7 +17,6 @@ namespace OsNet.Kernel.Console
         private static int s_count;
         private static ulong s_dropped;
         private static KernelEvent s_available;
-        private static KernelEvent s_dumpRequested;
         private static ThreadControlBlock* s_owner;
 #pragma warning disable CS0649 // accessed through `fixed`
         private static SpinLock s_lock;
@@ -31,18 +30,6 @@ namespace OsNet.Kernel.Console
         {
             s_buffer = (char*)Memory.KernelAddressSpace.AllocateZeroed((ulong)(Capacity * sizeof(char)));
             s_available = new KernelEvent(autoReset: false, kind: WaitKind.Io);
-            s_dumpRequested = new KernelEvent(autoReset: true);
-            Scheduler.Create(&DumpOnRequest, null, joinable: false);
-        }
-
-        /// <summary>The dump runs on its own thread: interrupt handlers must not walk stacks or log at length.</summary>
-        private static void DumpOnRequest(void* argument)
-        {
-            while (true)
-            {
-                s_dumpRequested.Wait();
-                Diagnostics.ThreadDump.All();
-            }
         }
 
         /// <summary>Called from interrupt handlers (interrupts disabled); drops input when full.</summary>
@@ -52,7 +39,7 @@ namespace OsNet.Kernel.Console
                 return;
             if (c == DumpThreads)
             {
-                s_dumpRequested.Set();
+                Diagnostics.ThreadDump.Request();
                 return;
             }
             fixed (SpinLock* guard = &s_lock)

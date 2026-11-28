@@ -123,6 +123,7 @@ namespace OsNet.Kernel
         private static void StartBuiltInServices()
         {
             Drivers.Pci.PciBus.Initialize();
+            ThreadDump.Initialize();
             Console.ConsoleInput.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();

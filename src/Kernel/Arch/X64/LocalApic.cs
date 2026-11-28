@@ -7,9 +7,10 @@ namespace OsNet.Kernel.Arch.X64
     /// <summary>Each CPU's local APIC in xAPIC (MMIO) mode: end-of-interrupt, the one-shot timer and IPIs.</summary>
     /// <remarks>
     /// The timer counts down from a value computed with the frequency calibrated at boot; TSC-deadline mode would save the
-    /// conversion but is not universal under emulation. x2APIC is not used.
+    /// conversion but is not universal under emulation. x2APIC is not used. LINT1 is an unmasked NMI input on every CPU:
+    /// QEMU's monitor `nmi` reaches a CPU under KVM only through it, and the hang dump wants every CPU (Diagnostics.ThreadDump).
     /// </remarks>
-    internal static class LocalApic
+    internal static unsafe class LocalApic
     {
         private const ulong ApicBaseEnable = 1UL << 11;
         private const ulong ApicBaseAddressMask = 0x000F_FFFF_FFFF_F000;
@@ -18,7 +19,10 @@ namespace OsNet.Kernel.Arch.X64
         private const uint RegisterTaskPriority = 0x080;
         private const uint RegisterEndOfInterrupt = 0x0B0;
         private const uint RegisterSpurious = 0x0F0;
+        private const uint RegisterInService = 0x100;
+        private const uint RegisterInterruptRequest = 0x200;
         private const uint RegisterLvtTimer = 0x320;
+        private const uint RegisterLvtLint1 = 0x360;
         private const uint RegisterTimerInitialCount = 0x380;
         private const uint RegisterTimerCurrentCount = 0x390;
         private const uint RegisterTimerDivide = 0x3E0;
@@ -31,6 +35,7 @@ namespace OsNet.Kernel.Arch.X64
 
         private const uint SpuriousSoftwareEnable = 1u << 8;
         private const uint LvtMasked = 1u << 16;
+        private const uint LvtDeliveryNmi = 4u << 8;
         private const uint TimerDivideBy16 = 0x3;
 
         private const ulong CalibrationMicroseconds = 10_000;
@@ -50,6 +55,7 @@ namespace OsNet.Kernel.Arch.X64
             s_registers = KernelAddressSpace.MapMmio(apicBase & ApicBaseAddressMask, PageTables.Size4K);
             Write(RegisterTaskPriority, 0);
             Write(RegisterSpurious, SpuriousSoftwareEnable | Interrupts.SpuriousVector);
+            Write(RegisterLvtLint1, LvtDeliveryNmi);
         }
 
         /// <summary>
@@ -63,6 +69,7 @@ namespace OsNet.Kernel.Arch.X64
                 Cpu.WriteMsr(Msr.ApicBase, apicBase | ApicBaseEnable);
             Write(RegisterTaskPriority, 0);
             Write(RegisterSpurious, SpuriousSoftwareEnable | Interrupts.SpuriousVector);
+            Write(RegisterLvtLint1, LvtDeliveryNmi);
         }
 
         /// <summary>Measures the timer's frequency against the TSC (bootstrap CPU, once); the timer stays stopped.</summary>
@@ -132,6 +139,19 @@ namespace OsNet.Kernel.Arch.X64
         }
 
         public static void EndOfInterrupt() => Write(RegisterEndOfInterrupt, 0);
+
+        /// <summary>The calling CPU's in-service and requested vectors (256 bits each) and its timer: for hang diagnostics.</summary>
+        public static void ReadState(uint* inService, uint* requested, out uint timerCount, out uint lvtTimer, out uint taskPriority)
+        {
+            for (uint i = 0; i < 8; i++)
+            {
+                inService[i] = Read(RegisterInService + i * 0x10);
+                requested[i] = Read(RegisterInterruptRequest + i * 0x10);
+            }
+            timerCount = Read(RegisterTimerCurrentCount);
+            lvtTimer = Read(RegisterLvtTimer);
+            taskPriority = Read(RegisterTaskPriority);
+        }
 
         private static uint Read(uint register) => Cpu.MmioRead32(s_registers + register);
         private static void Write(uint register, uint value) => Cpu.MmioWrite32(s_registers + register, value);

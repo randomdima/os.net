@@ -718,6 +718,94 @@ namespace OsNet.Kernel.Threading
             s_threadsLock.Release(flags);
         }
 
+        /// <summary>The thread list's head, for the NMI hang dump only (every other CPU is held in its NMI handler).</summary>
+        internal static ThreadControlBlock* FirstLiveUnlocked => s_live;
+
+        /// <summary>
+        /// For the NMI hang dump, read without locks: each CPU's queues, timer and timed waits. Counts timed waits missing
+        /// from their CPU's list (lost timeouts) and ones in it more than <paramref name="overdueNanoseconds"/> past due (a
+        /// timer that does not fire).
+        /// </summary>
+        internal static void DumpUnlocked(ulong now, ulong overdueNanoseconds, out int missing, out int overdue)
+        {
+            const int MaxListed = 64;
+            Log.Write("  scheduler: idle mask ");
+            Log.WriteHex((ulong)Volatile.Read(ref s_idleMask));
+            Log.Write(", ");
+            Log.WriteDecimal(ContextSwitches);
+            Log.WriteLine(" switches");
+            for (int i = 0; i < CpuCount; i++)
+            {
+                PerCpu* cpu = Cpu(i);
+                if (cpu == null)
+                    continue;
+                Log.Write("  cpu ");
+                Log.WriteDecimal((ulong)i);
+                Log.Write(": queued ");
+                Log.WriteDecimal((ulong)cpu->Queued);
+                WriteQueue(" woken", cpu->Woken.Head, MaxListed);
+                WriteQueue(" ready", cpu->Ready.Head, MaxListed);
+                Log.Write(cpu->NeedsReschedule ? ", reschedule pending" : "");
+                Log.Write(", timer ");
+                ThreadDump.WriteRelativeMilliseconds(cpu->TimerDeadline, now);
+                Log.Write(", timed waits");
+                int listed = 0;
+                for (ThreadControlBlock* t = cpu->Sleepers; t != null && listed < MaxListed; t = t->NextSleeper, listed++)
+                {
+                    Log.Write(" ");
+                    Log.WriteDecimal(t->Id);
+                    Log.Write("(");
+                    ThreadDump.WriteRelativeMilliseconds(t->Deadline, now);
+                    Log.Write(")");
+                }
+                Log.WriteChar('\n');
+            }
+
+            missing = 0;
+            overdue = 0;
+            for (ThreadControlBlock* thread = s_live; thread != null; thread = thread->NextLive)
+            {
+                if (!thread->Sleeping || (uint)thread->SleeperCpu >= (uint)CpuCount)
+                    continue;
+                bool found = false;
+                int steps = 0;
+                for (ThreadControlBlock* t = Cpu(thread->SleeperCpu)->Sleepers; t != null && steps < 100_000 && !found; t = t->NextSleeper, steps++)
+                    found = t == thread;
+                if (!found)
+                {
+                    missing++;
+                    Log.Write("  LOST: thread ");
+                    Log.WriteDecimal(thread->Id);
+                    Log.Write(" waits timed on cpu ");
+                    Log.WriteDecimal((ulong)thread->SleeperCpu);
+                    Log.WriteLine(" but is not in its list: its timeout will never fire");
+                }
+                else if (thread->Deadline + overdueNanoseconds < now)
+                {
+                    overdue++;
+                    Log.Write("  OVERDUE: thread ");
+                    Log.WriteDecimal(thread->Id);
+                    Log.Write("'s timeout on cpu ");
+                    Log.WriteDecimal((ulong)thread->SleeperCpu);
+                    Log.Write(" was due ");
+                    ThreadDump.WriteRelativeMilliseconds(thread->Deadline, now);
+                    Log.WriteChar('\n');
+                }
+            }
+        }
+
+        private static void WriteQueue(string label, ThreadControlBlock* head, int max)
+        {
+            Log.Write(label);
+            if (head == null)
+                Log.Write(" none");
+            for (int n = 0; head != null && n < max; head = head->Next, n++)
+            {
+                Log.Write(" ");
+                Log.WriteDecimal(head->Id);
+            }
+        }
+
         private static void OnWakeInterrupt(InterruptFrame* frame) => LocalApic.EndOfInterrupt();
 
         /// <summary>Runs what is queued here or can be stolen; otherwise halts until an interrupt (a timeout or a wake IPI).</summary>
