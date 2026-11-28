@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # The UI engine's reference harness on the host (UI-Engine-Plan.md §9, U1.0): headless Chromium renders each page of
-# tests/ui-reference/pages with the vendored fonts only, and writes a screenshot and the geometry of every element and
-# text line, which the engine's tests compare against (geometry exactly, in Chromium's 1/64 px units).
+# tests/ui-reference/pages with the vendored fonts only, and writes a screenshot, the geometry of every element and
+# text line, and every element's computed style, which the engine's tests compare against (geometry exactly, in
+# Chromium's 1/64 px units).
 #
 #   tools/ui_reference.py references [NAMES]   render the references into tests/ui-reference (review before committing)
 #   tools/ui_reference.py check [NAMES]        render again into build/ui-reference and report what differs
@@ -34,15 +35,34 @@ FLAGS = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
          "--font-render-hinting=none", "--disable-font-subpixel-positioning", "--disable-lcd-text",
          "--force-device-scale-factor=1", "--force-color-profile=srgb"]
 
-# Walks the document in tree order. Elements: a path of tag:index among element siblings, the border box. Text nodes
-# with more than white space (not a style's, script's or title's): their text and one rectangle per line fragment. Written into a <script> element whose
-# text the DOM dump carries back; it is added after measuring, so it moves nothing.
+# The longhands of the engine's registry: Chromium's computed value of each is dumped for every element (U1.3's oracle).
+PROPERTIES = os.path.join(ROOT, "ui", "OsNet.Ui", "Css", "properties.txt")
+
+
+def longhands():
+    names = []
+    with open(PROPERTIES) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and not line.startswith("keywords:") and "|" in line and "=" not in line.split("|")[0]:
+                names += line.split("|")[0].split()
+    return names
+
+
+# Walks the document in tree order. Elements: a path of tag:index among element siblings, the border box, and the
+# computed value of every registry longhand. Text nodes with more than white space (not a style's, script's or title's):
+# their text and one rectangle per line fragment. Written into a <script> element whose text the DOM dump carries back;
+# it is added after measuring, so it moves nothing.
 GEOMETRY_SCRIPT = """<script>
 (function () {
+  const properties = %(properties)s;
   const out = [];
+  const styles = [];
   const box = r => [r.x, r.y, r.width, r.height];
   function walk(element, path) {
     out.push({ path: path, tag: element.localName, box: box(element.getBoundingClientRect()) });
+    const computed = getComputedStyle(element);
+    styles.push({ path: path, style: Object.fromEntries(properties.map(p => [p, computed.getPropertyValue(p)])) });
     const counts = {};
     let text = 0;
     for (const child of element.childNodes) {
@@ -64,11 +84,11 @@ GEOMETRY_SCRIPT = """<script>
   const result = document.createElement("script");
   result.type = "application/json";
   result.id = "%(id)s";
-  result.textContent = JSON.stringify(out);
+  result.textContent = JSON.stringify({ nodes: out, styles: styles });
   document.body.appendChild(result);
 })();
 </script>
-""" % {"id": GEOMETRY_ID}
+""" % {"id": GEOMETRY_ID, "properties": json.dumps(longhands())}
 
 
 def chromium():
@@ -110,8 +130,19 @@ def viewport(html):
     return (int(match.group(1)), int(match.group(2))) if match else DEFAULT_VIEWPORT
 
 
+# Chromium's font preferences, set to the engine's defaults: unstyled text is Liberation Sans, and monospace text has
+# the same 16 px default as any other (Chromium's own 13 px "fixed" default is a legacy the engine does not copy).
+PREFERENCES = {"webkit": {"webprefs": {
+    "fonts": {"standard": {"Zyyy": "Liberation Sans"}, "sansserif": {"Zyyy": "Liberation Sans"}, "serif": {"Zyyy": "Liberation Sans"},
+              "fixed": {"Zyyy": "Liberation Mono"}},
+    "default_font_size": 16, "default_fixed_font_size": 16}}}
+
+
 def run(browser, work, size, arguments):
     env = dict(os.environ, FONTCONFIG_FILE=fonts_config(work))
+    os.makedirs(os.path.join(work, "profile", "Default"), exist_ok=True)
+    with open(os.path.join(work, "profile", "Default", "Preferences"), "w") as f:
+        json.dump(PREFERENCES, f)
     command = [browser, *FLAGS, f"--user-data-dir={os.path.join(work, 'profile')}", f"--window-size={size[0]},{size[1]}", *arguments]
     return subprocess.run(command, capture_output=True, text=True, timeout=120, env=env)
 
@@ -140,7 +171,8 @@ def render(browser, name, out_dir, work):
     match = re.search(r'<script type="application/json" id="%s">(.*?)</script>' % GEOMETRY_ID, result.stdout, re.S)
     if not match:
         raise RuntimeError(f"{name}: the DOM dump has no geometry: {result.stderr[-500:]}")
-    nodes = json.loads(match.group(1))                 # a script's text is serialised raw, unescaped
+    dumped = json.loads(match.group(1))                # a script's text is serialised raw, unescaped
+    nodes, styles = dumped["nodes"], dumped["styles"]
     off_grid = [n["path"] for n in nodes for v in (n.get("box") or [c for line in n.get("lines", []) for c in line]) if v * 64 != int(v * 64)]
     if off_grid:
         raise ValueError(f"{name}: values off the 1/64 px grid at {off_grid[:5]}")
@@ -150,8 +182,13 @@ def render(browser, name, out_dir, work):
         f.write("{\n" + f'  "page": {json.dumps(name)},\n  "viewport": {json.dumps(list(size))},\n  "nodes": [\n')
         f.write(",\n".join("    " + json.dumps(n, ensure_ascii=False) for n in nodes))
         f.write("\n  ]\n}\n")
+    with open(os.path.join(out_dir, name + ".style.json"), "w") as f:
+        f.write("{\n" + f'  "page": {json.dumps(name)},\n  "elements": [\n')
+        f.write(",\n".join("    " + json.dumps(s, ensure_ascii=False) for s in styles))
+        f.write("\n  ]\n}\n")
     return {"viewport": list(size), "nodes": len(nodes), "png_sha256": hashlib.sha256(open(shot, "rb").read()).hexdigest(),
-            "geometry_sha256": hashlib.sha256(json.dumps(geometry, sort_keys=True).encode()).hexdigest()}
+            "geometry_sha256": hashlib.sha256(json.dumps(geometry, sort_keys=True).encode()).hexdigest(),
+            "style_sha256": hashlib.sha256(json.dumps(styles, sort_keys=True).encode()).hexdigest()}
 
 
 def page_names(names):
@@ -185,7 +222,7 @@ def references(names):
     if os.path.exists(manifest_path):
         with open(manifest_path) as f:
             manifest = json.load(f)
-    manifest.update({"chromium": version(browser), "flags": FLAGS, "fonts": font_digests()})
+    manifest.update({"chromium": version(browser), "flags": FLAGS, "preferences": PREFERENCES, "fonts": font_digests()})
     manifest["pages"].update(entries)
     with open(manifest_path, "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
@@ -203,7 +240,7 @@ def check(names):
     differing = []
     for name, entry in entries.items():
         reference = manifest["pages"].get(name)
-        what = [key.split("_")[0] for key in ("geometry_sha256", "png_sha256") if reference is None or reference[key] != entry[key]]
+        what = [key.split("_")[0] for key in ("geometry_sha256", "style_sha256", "png_sha256") if reference is None or reference.get(key) != entry[key]]
         if what:
             differing.append(name)
             print(f"ui-reference: {name}: {' and '.join(what)} differ from the reference")

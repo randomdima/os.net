@@ -24,6 +24,7 @@
       "geometry_sha256": "d83da5dc973d6ddce87ce31a6764b403cc08d5d4c5b0231f0a7f86eeb8cbeb85",
       "nodes": 17,
       "png_sha256": "9f21733db73199243cf20da5a9f11516b5c65c53644e3e9eb91580a9fb0ec6e5",
+      "style_sha256": "a48042e2078364ab63d3f84a2da4d080e887ae6196f6e2e5fd917355007528bf",
       "viewport": [
         640,
         520
@@ -33,6 +34,7 @@
       "geometry_sha256": "1f8e11721d63bed1b2ec145c34190ff16bbb843cd5fa90fcf712d8a50eee7509",
       "nodes": 34,
       "png_sha256": "f4d19afb0e1ae496338f6594a82da5a318b6236621d631d1e1264db584ce3a94",
+      "style_sha256": "052a1927494e8f1ddd63db906cd8cc2d2905aaa7008b34a13da47cfb5eb731f5",
       "viewport": [
         640,
         400
@@ -42,6 +44,7 @@
       "geometry_sha256": "c761b79b65197f991941b46ea8beaee903fc76e199c47a55f46848c02ac99f1f",
       "nodes": 33,
       "png_sha256": "bede019aa7382209b409039651eb9b609a2399efca3b22f71e4a75c6d343b400",
+      "style_sha256": "e4c1f321ca877c22c7f6ce0d44dee4003d56c7bcf81816451150772506e275f3",
       "viewport": [
         640,
         400
@@ -51,10 +54,33 @@
       "geometry_sha256": "e7d3c4e1815fcbf2da7120f3d219a6b461668388315a57d05787148d4ba6d6d7",
       "nodes": 39,
       "png_sha256": "0bb937f3a312f06c9bf742e4d4934a1a8522e0506b88fced32e9acb850e26d0b",
+      "style_sha256": "05117e9fd7bca4261c42c4f96cf5c2db5c3777be80f2b02a042dfed7d9a051e8",
       "viewport": [
         800,
         500
       ]
+    }
+  },
+  "preferences": {
+    "webkit": {
+      "webprefs": {
+        "default_fixed_font_size": 16,
+        "default_font_size": 16,
+        "fonts": {
+          "fixed": {
+            "Zyyy": "Liberation Mono"
+          },
+          "sansserif": {
+            "Zyyy": "Liberation Sans"
+          },
+          "serif": {
+            "Zyyy": "Liberation Sans"
+          },
+          "standard": {
+            "Zyyy": "Liberation Sans"
+          }
+        }
+      }
     }
   }
 }

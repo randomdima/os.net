@@ -682,7 +682,7 @@ namespace OsNet.Ui.Css
             "normal",
             "none",
             "currentcolor",
-            "sans-serif",
+            "Liberation Sans",
             "medium",
             "normal",
             "normal",

@@ -44,7 +44,7 @@ text-align | inherited | text | keyword: start end left right center justify | s
 white-space | inherited | text | keyword: normal pre nowrap pre-wrap pre-line break-spaces | normal
 text-decoration-line | not | decoration | decoration-line | none
 text-decoration-color | not | decoration | color | currentcolor
-font-family | inherited | font | font-family | sans-serif
+font-family | inherited | font | font-family | Liberation Sans
 font-size | inherited | font | font-size | medium
 font-weight | inherited | font | font-weight | normal
 font-style | inherited | font | keyword: normal italic oblique | normal
