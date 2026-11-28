@@ -86,6 +86,15 @@ namespace OsNet.Ui.Layout
         internal CollapsedMargin CollapsedTop;
         internal CollapsedMargin CollapsedBottom;
 
+        /// <summary>The baseline of the box's last line box, from its border-box top; -1 when it has none (CSS 2.1 §10.8.1: an inline-block then sits on its bottom margin edge).</summary>
+        internal int LastBaseline = -1;
+
+        /// <summary>An inline-block (or other atomic box) whose children are inline content: laid out as lines.</summary>
+        internal bool InlineContent;
+
+        /// <summary>Where an out-of-flow box would have been in flow, relative to its parent box (CSS 2.1 §10.3.7's static position).</summary>
+        internal int StaticX, StaticY;
+
         /// <summary>No border, padding, height or content: its top and bottom margins adjoin and collapse through it.</summary>
         internal bool CollapsesThrough;
 

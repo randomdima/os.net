@@ -49,7 +49,14 @@ namespace OsNet.Ui.Layout
         private readonly List<(int Position, bool Mandatory)> _breaks = new List<(int, bool)>();
 
         /// <summary>Lays out <paramref name="box"/>'s inline content <paramref name="width"/> wide; returns the content height.</summary>
+        /// <remarks>Each call works on state of its own: an inline-block's content is laid out while its line is.</remarks>
         public int Layout(LayoutBox box, int width)
+        {
+            var work = new InlineLayout(engine);
+            return work.BreakLines(box, work.Prepare(box), width);
+        }
+
+        private string Prepare(LayoutBox box)
         {
             _items.Clear();
             _text.Clear();
@@ -59,7 +66,65 @@ namespace OsNet.Ui.Layout
             string text = _text.ToString();
             Shape(text);
             engine.Text.FindBreaks(text, _breaks);
-            return BreakLines(box, text, width);
+            return text;
+        }
+
+        /// <summary>
+        /// The content's min-content width (its widest piece between break opportunities) and max-content width (its widest
+        /// line with only forced breaks), trailing spaces hanging, inline box edges and atomic inlines included.
+        /// </summary>
+        public (int Min, int Max) IntrinsicWidths(LayoutBox box) => new InlineLayout(engine).Intrinsic(box);
+
+        private (int Min, int Max) Intrinsic(LayoutBox box)
+        {
+            string text = Prepare(box);
+            Item[] items = _items.ToArray();
+            int max = 0, line = 0, min = 0, piece = 0;
+            int nextBreak = 0;
+            foreach (Item item in items)
+            {
+                switch (item.Kind)
+                {
+                    case ItemKind.Open:
+                        line += item.InlineStart;
+                        piece += item.InlineStart;
+                        continue;
+                    case ItemKind.Close:
+                        line += item.InlineEnd;
+                        piece += item.InlineEnd;
+                        continue;
+                    case ItemKind.ForcedBreak:
+                        max = Math.Max(max, line);
+                        min = Math.Max(min, piece);
+                        line = piece = 0;
+                        continue;
+                    case ItemKind.Atomic:
+                    {
+                        (int atomMin, int atomMax) = engine.Block.OuterIntrinsicWidths(item.Box);
+                        line += atomMax;
+                        piece += atomMin;
+                        continue;
+                    }
+                }
+                int from = item.Start;
+                while (nextBreak < _breaks.Count && _breaks[nextBreak].Position <= from)
+                    nextBreak++;
+                for (; nextBreak < _breaks.Count && _breaks[nextBreak].Position <= item.End; nextBreak++)
+                {
+                    int position = _breaks[nextBreak].Position;
+                    piece += TextWidth(item, from, position);
+                    min = Math.Max(min, piece - TrailingSpaces(item, from, position, text));
+                    piece = 0;
+                    from = position;
+                }
+                piece += TextWidth(item, from, item.End);
+                line += TextWidth(item, item.Start, item.End);
+                if (item == items[^1] || items[Array.IndexOf(items, item) + 1].Kind == ItemKind.ForcedBreak)
+                    line -= TrailingSpaces(item, item.Start, item.End, text);
+            }
+            max = Math.Max(max, line);
+            min = Math.Max(min, piece);
+            return (Math.Min(min, max), max);
         }
 
         // ---- items and white space ----
@@ -80,7 +145,9 @@ namespace OsNet.Ui.Layout
                         _items.Add(open);
                         if (child.Element?.Tag == KnownAtoms.Br)
                         {
-                            _items.Add(new Item { Kind = ItemKind.ForcedBreak, Box = child, Style = child.Style, Start = _text.Length, End = _text.Length });
+                            _items.Add(new Item { Kind = ItemKind.ForcedBreak, Box = child, Style = child.Style, Start = _text.Length, End = _text.Length + 1, SourceOffsets = [0] });
+                            _text.Append('\n');
+                            _sourceOffsets.Add(-1);
                             afterSpace = true;
                         }
                         Collect(child, ref afterSpace);
@@ -187,157 +254,142 @@ namespace OsNet.Ui.Layout
             public int X, Width;
         }
 
+        /// <summary>
+        /// Breaks the content into lines: positions in the container's text, an atomic inline being one character and a
+        /// forced break a line feed. A line ends at the furthest break opportunity whose content (trailing spaces hanging)
+        /// fits, else at the first, or at a forced break.
+        /// </summary>
         private int BreakLines(LayoutBox box, string text, int available)
         {
             int whiteSpace = box.Style[CssProperty.WhiteSpace].Keyword;
             bool wrap = whiteSpace is not (CssKeywords.Nowrap or CssKeywords.Pre);
-            var line = new List<Placed>();
-            int y = 0, itemIndex = 0, position = 0;
-            int breakIndex = 0;
-            while (itemIndex < _items.Count)
+            foreach (Item item in _items)
             {
-                line.Clear();
-                // Skip collapsible spaces at the line's start.
-                (itemIndex, position) = SkipLeadingSpaces(itemIndex, position, text);
-                if (itemIndex >= _items.Count)
+                if (item.Kind == ItemKind.Atomic)
+                    engine.Block.Layout(item.Box, available, -1, shrinkToFit: true);
+            }
+            var line = new List<Placed>();
+            int y = 0, start = SkipSpaces(0, text), breakIndex = 0;
+            while (start < text.Length || (start == text.Length && HasEdgesAt(start) && y == 0))
+            {
+                int end = -1;
+                // The opportunities after the start, then the text's end; without wrapping only forced breaks and the end count.
+                for (int b = breakIndex; b <= _breaks.Count; b++)
+                {
+                    (int position, bool mandatory) = b < _breaks.Count ? _breaks[b] : (text.Length, true);
+                    if (position <= start && b < _breaks.Count)
+                        continue;
+                    if (!wrap && !mandatory)
+                        continue;
+                    if (wrap && end >= 0 && Width(start, position, text, trimTrailing: true) > available)
+                        break;
+                    end = position;
+                    if (mandatory)
+                        break;
+                }
+                if (end < 0)
+                    end = text.Length;
+                while (breakIndex < _breaks.Count && _breaks[breakIndex].Position <= end)
+                    breakIndex++;
+                y += PlaceLine(box, Line(line, start, end, text), y, Offset(box, available, TrimTrailingSpaces(line, text)));
+                start = SkipSpaces(end, text);
+                if (end == text.Length)
                     break;
-                int lineStartItem = itemIndex, lineStartPosition = position;
-                (int endItem, int endPosition, bool forced) = FindLineEnd(lineStartItem, lineStartPosition, text, available, wrap, ref breakIndex);
-                // Place the items of the line.
-                int x = 0;
-                for (int i = lineStartItem; i <= endItem && i < _items.Count; i++)
-                {
-                    Item item = _items[i];
-                    switch (item.Kind)
-                    {
-                        case ItemKind.Text:
-                        {
-                            int from = i == lineStartItem ? lineStartPosition : item.Start;
-                            int to = i == endItem ? Math.Min(endPosition, item.End) : item.End;
-                            if (to < from)
-                                continue;
-                            int width = TextWidth(item, from, to);
-                            line.Add(new Placed { Item = item, From = from, To = to, X = x, Width = width });
-                            x += width;
-                            break;
-                        }
-                        case ItemKind.Open:
-                            line.Add(new Placed { Item = item, X = x });
-                            x += item.InlineStart;
-                            break;
-                        case ItemKind.Close:
-                            x += item.InlineEnd;
-                            line.Add(new Placed { Item = item, X = x });
-                            break;
-                        case ItemKind.Atomic:
-                        {
-                            LayoutBox atom = item.Box;
-                            engine.Block.Layout(atom, available, -1);
-                            line.Add(new Placed { Item = item, X = x + atom.MarginLeft, Width = atom.Width });
-                            x += atom.MarginLeft + atom.Width + atom.MarginRight;
-                            break;
-                        }
-                        case ItemKind.ForcedBreak:
-                            if (item.Box.Kind == BoxKind.Text)
-                                line.Add(new Placed { Item = item, From = item.Start, To = item.Start, X = x, Width = 0 });
-                            break;
-                    }
-                }
-                int lineWidth = TrimTrailingSpaces(line, text);
-                y += PlaceLine(box, line, y, Offset(box, available, lineWidth));
-                itemIndex = endItem;
-                position = endPosition;
-                if (forced)
-                {
-                    // Past the break item.
-                    itemIndex = endItem + 1;
-                    position = itemIndex < _items.Count ? _items[itemIndex].Start : position;
-                }
-                else if (itemIndex < _items.Count && position >= _items[itemIndex].End && _items[itemIndex].Kind == ItemKind.Text)
-                {
-                    itemIndex++;
-                    position = itemIndex < _items.Count ? _items[itemIndex].Start : position;
-                }
-                else if (itemIndex < _items.Count && _items[itemIndex].Kind != ItemKind.Text && endPosition >= _items[itemIndex].End)
-                    itemIndex++;
             }
             return y;
         }
 
-        private (int Item, int Position) SkipLeadingSpaces(int item, int position, string text)
+
+        private bool HasEdgesAt(int position) => _items.Exists(i => i.Kind is ItemKind.Open or ItemKind.Close && i.Start == position);
+
+        /// <summary>Past the collapsible spaces at a line's start.</summary>
+        private int SkipSpaces(int position, string text)
         {
-            while (item < _items.Count)
-            {
-                Item current = _items[item];
-                if (current.Kind != ItemKind.Text)
-                    return (item, position);
-                if (Collapsible(current))
-                {
-                    while (position < current.End && text[position] == ' ')
-                        position++;
-                }
-                if (position < current.End)
-                    return (item, position);
-                item++;
-                position = item < _items.Count ? _items[item].Start : position;
-            }
-            return (item, position);
+            while (position < text.Length && text[position] == ' ' && ItemAt(position) is Item item && item.Kind == ItemKind.Text && Collapsible(item))
+                position++;
+            return position;
         }
 
-        private static bool Collapsible(Item item) => item.Style[CssProperty.WhiteSpace].Keyword is not (CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces);
+        private Item ItemAt(int position)
+        {
+            foreach (Item item in _items)
+            {
+                if (item.End > item.Start && position >= item.Start && position < item.End)
+                    return item;
+            }
+            return null;
+        }
 
         /// <summary>
-        /// Where the line ends: the furthest break opportunity whose content (trailing spaces hanging) fits, else the first
-        /// one; a forced break ends it at once. Returns the item and position the next line starts at.
+        /// The width of positions [start, end): text, atomic inlines, and the edges of inline boxes that open at a position
+        /// inside it or close at one after its start; trailing spaces left out when asked.
         /// </summary>
-        private (int Item, int Position, bool Forced) FindLineEnd(int startItem, int startPosition, string text, int available, bool wrap, ref int breakIndex)
+        private int Width(int start, int end, string text, bool trimTrailing)
         {
             int width = 0;
-            int bestItem = -1, bestPosition = -1;
-            for (int i = startItem; i < _items.Count; i++)
+            foreach (Item item in _items)
             {
-                Item item = _items[i];
                 switch (item.Kind)
                 {
-                    case ItemKind.ForcedBreak:
-                        return (i, item.Start, true);
-                    case ItemKind.Open:
+                    case ItemKind.Open when item.Start >= start && item.Start < end:
                         width += item.InlineStart;
-                        continue;
-                    case ItemKind.Close:
-                        width += item.InlineEnd;
-                        continue;
-                }
-                int from = i == startItem ? startPosition : item.Start;
-                // The break opportunities inside this item, in order.
-                int segmentStart = from;
-                foreach ((int opportunity, bool mandatory) in _breaks)
-                {
-                    if (opportunity <= from || opportunity > item.End)
-                        continue;
-                    int candidate = width + Width(item, segmentStart, opportunity, text);
-                    int hanging = candidate - TrailingSpaces(item, segmentStart, opportunity, text);
-                    if (wrap && hanging > available && bestItem >= 0)
-                        return (bestItem, bestPosition, false);
-                    width = candidate;
-                    segmentStart = opportunity;
-                    {
-                        bestItem = i;
-                        bestPosition = opportunity;
-                    }
-                    if (mandatory && opportunity == item.End)
                         break;
+                    case ItemKind.Close when item.Start > start && item.Start <= end:
+                        width += item.InlineEnd;
+                        break;
+                    case ItemKind.Atomic when item.Start >= start && item.Start < end:
+                        width += item.Box.MarginLeft + item.Box.Width + item.Box.MarginRight;
+                        break;
+                    case ItemKind.Text when item.End > start && item.Start < end:
+                    {
+                        int from = Math.Max(start, item.Start), to = Math.Min(end, item.End);
+                        width += TextWidth(item, from, to);
+                        if (trimTrailing && to == end)
+                            width -= TrailingSpaces(item, from, to, text);
+                        break;
+                    }
                 }
-                width += Width(item, segmentStart, item.End, text);
-                if (wrap && width - TrailingSpaces(item, segmentStart, item.End, text) > available && bestItem >= 0)
-                    return (bestItem, bestPosition, false);
             }
-            return (_items.Count, int.MaxValue, false);
+            return width;
         }
 
-        private static int Width(Item item, int from, int to, string text) => item.Kind == ItemKind.Atomic
-            ? item.Box.MarginLeft + item.Box.Width + item.Box.MarginRight
-            : TextWidth(item, from, to);
+        /// <summary>The items of positions [start, end), placed left to right.</summary>
+        private List<Placed> Line(List<Placed> line, int start, int end, string text)
+        {
+            line.Clear();
+            int x = 0;
+            foreach (Item item in _items)
+            {
+                switch (item.Kind)
+                {
+                    case ItemKind.Open when item.Start >= start && item.Start < end || (item.Start == end && end == text.Length && item.Start == start):
+                        line.Add(new Placed { Item = item, X = x });
+                        x += item.InlineStart;
+                        break;
+                    case ItemKind.Close when item.Start > start && item.Start <= end || (item.Start == start && start == end):
+                        x += item.InlineEnd;
+                        line.Add(new Placed { Item = item, X = x });
+                        break;
+                    case ItemKind.Atomic when item.Start >= start && item.Start < end:
+                        line.Add(new Placed { Item = item, X = x + item.Box.MarginLeft, Width = item.Box.Width });
+                        x += item.Box.MarginLeft + item.Box.Width + item.Box.MarginRight;
+                        break;
+                    case ItemKind.ForcedBreak when item.Start >= start && item.Start < end:
+                        if (item.Box.Kind == BoxKind.Text)
+                            line.Add(new Placed { Item = item, From = item.Start, To = item.Start, X = x, Width = 0 });
+                        break;
+                    case ItemKind.Text when item.End > start && item.Start < end:
+                    {
+                        int from = Math.Max(start, item.Start), to = Math.Min(end, item.End);
+                        int width = TextWidth(item, from, to);
+                        line.Add(new Placed { Item = item, From = from, To = to, X = x, Width = width });
+                        x += width;
+                        break;
+                    }
+                }
+            }
+            return line;
+        }
 
         private static int TrailingSpaces(Item item, int from, int to, string text)
         {
@@ -348,6 +400,8 @@ namespace OsNet.Ui.Layout
                 end--;
             return end == to ? 0 : TextWidth(item, from, to) - TextWidth(item, from, end);
         }
+
+        private static bool Collapsible(Item item) => item.Style[CssProperty.WhiteSpace].Keyword is not (CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces);
 
         /// <summary>
         /// Removes the collapsible spaces at the line's end (CSS Text 3 §4.1.2): the text fragments that end it lose them,
@@ -404,8 +458,9 @@ namespace OsNet.Ui.Layout
             {
                 if (placed.Item.Kind == ItemKind.Atomic)
                 {
-                    LayoutBox atom = placed.Item.Box;
-                    ascent = Math.Max(ascent, atom.MarginTop + atom.Height + atom.MarginBottom);
+                    (int atomAscent, int atomDescent) = AtomicExtents(placed.Item.Box);
+                    ascent = Math.Max(ascent, atomAscent);
+                    descent = Math.Max(descent, atomDescent);
                     continue;
                 }
                 (int a, int d) = Extents(placed.Item.Style, placed.Item.Metrics);
@@ -439,9 +494,12 @@ namespace OsNet.Ui.Layout
                             inlineBoxes[item.Box] = (offset, offset + placed.X - item.Box.MarginRight);
                         break;
                     case ItemKind.Atomic:
+                    {
+                        (int atomAscent, _) = AtomicExtents(item.Box);
                         item.Box.X = container.ContentLeft + offset + placed.X;
-                        item.Box.Y = container.ContentTop + baseline - (item.Box.MarginTop + item.Box.Height + item.Box.MarginBottom) + item.Box.MarginTop;
+                        item.Box.Y = container.ContentTop + baseline - atomAscent + item.Box.MarginTop;
                         break;
+                    }
                 }
             }
             // Inline boxes: their content area around the baseline, border and padding outside it; open at the line's end if they continue.
@@ -455,7 +513,18 @@ namespace OsNet.Ui.Layout
                     r - left, contentHeight + inline.PaddingTop + inline.BorderTop + inline.PaddingBottom + inline.BorderBottom);
                 container.InlineRects.Add((inline, rect));
             }
+            container.LastBaseline = container.ContentTop + baseline;
             return ascent + descent;
+        }
+
+        /// <summary>An atomic inline's ascent and descent: about its last line's baseline, or its bottom margin edge when it has no lines.</summary>
+        private static (int Ascent, int Descent) AtomicExtents(LayoutBox atom)
+        {
+            int outer = atom.MarginTop + atom.Height + atom.MarginBottom;
+            if (atom.LastBaseline < 0)
+                return (outer, 0);
+            int ascent = atom.MarginTop + atom.LastBaseline;
+            return (ascent, outer - ascent);
         }
 
         /// <summary>An inline box's ascent and descent in the line: its font's, plus half the leading its line-height leaves, floored to whole pixels.</summary>

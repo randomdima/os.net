@@ -62,6 +62,8 @@ namespace OsNet.Ui.Layout
                 {
                     if (box.Kind == BoxKind.Block)
                         box.Kind = BoxKind.InlineContainer;
+                    else
+                        box.InlineContent = true;
                     Adopt(box, children);
                 }
                 return;

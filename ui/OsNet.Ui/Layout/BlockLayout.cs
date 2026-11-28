@@ -51,8 +51,12 @@ namespace OsNet.Ui.Layout
                    || (box.Parent?.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex);
         }
 
-        /// <summary>Lays out a block-level box in a containing block <paramref name="containingWidth"/> wide (and <paramref name="containingHeight"/> high, or -1).</summary>
-        public void Layout(LayoutBox box, int containingWidth, int containingHeight)
+        /// <summary>
+        /// Lays out a block-level box in a containing block <paramref name="containingWidth"/> wide (and <paramref name="containingHeight"/>
+        /// high, or -1). With <paramref name="shrinkToFit"/> (inline-blocks, absolutely positioned boxes), an auto width is
+        /// the content's preferred width within what is available (CSS 2.1 §10.3.5).
+        /// </summary>
+        public void Layout(LayoutBox box, int containingWidth, int containingHeight, bool shrinkToFit = false)
         {
             ComputedStyle style = box.Style;
             if (box.Element != null)
@@ -64,6 +68,11 @@ namespace OsNet.Ui.Layout
             bool autoLeft = box.Element != null && style[CssProperty.MarginLeft].IsKeyword(CssKeywords.Auto);
             bool autoRight = box.Element != null && style[CssProperty.MarginRight].IsKeyword(CssKeywords.Auto);
             int content = width ?? Math.Max(0, containingWidth - box.MarginLeft - box.MarginRight - horizontal);
+            if (width == null && shrinkToFit)
+            {
+                (int min, int max) = IntrinsicContentWidths(box);
+                content = Math.Min(Math.Max(min, content), max);
+            }
             content = ClampWidth(box, content, containingWidth, horizontal);
             if (width != null || content != containingWidth - box.MarginLeft - box.MarginRight - horizontal)
             {
@@ -83,7 +92,7 @@ namespace OsNet.Ui.Layout
             box.CollapsedTop = default(CollapsedMargin).With(box.MarginTop);
             box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
 
-            int contentHeight = box.Kind == BoxKind.InlineContainer
+            int contentHeight = box.Kind == BoxKind.InlineContainer || box.InlineContent
                 ? engine.Inline.Layout(box, content)
                 : LayoutChildren(box, content, DefiniteHeight(box, containingHeight));
             int? height = box.Element != null ? Resolve(style[CssProperty.Height], containingHeight) : null;
@@ -157,7 +166,10 @@ namespace OsNet.Ui.Layout
             {
                 if (engine.Positioned.IsOutOfFlow(child))
                 {
-                    engine.Positioned.Defer(child, box);
+                    // Its static position: where the next in-flow box's border edge would start.
+                    child.StaticX = box.ContentLeft;
+                    child.StaticY = y + (first && topAdjoins ? 0 : pending.Value);
+                    engine.Positioned.Defer(child);
                     continue;
                 }
                 Layout(child, contentWidth, contentHeight);
@@ -197,6 +209,42 @@ namespace OsNet.Ui.Layout
                 return y - box.ContentTop;
             }
             return y + pending.Value - box.ContentTop;
+        }
+
+        /// <summary>
+        /// The content's min-content and max-content widths (CSS Sizing 3 §5): of inline content, the widest unbreakable
+        /// piece and the widest line unwrapped; of blocks, the widest child with its own edges (or its fixed width).
+        /// </summary>
+        public (int Min, int Max) IntrinsicContentWidths(LayoutBox box)
+        {
+            if (box.Kind == BoxKind.InlineContainer || box.InlineContent)
+                return engine.Inline.IntrinsicWidths(box);
+            int min = 0, max = 0;
+            foreach (LayoutBox child in box.Children)
+            {
+                if (engine.Positioned.IsOutOfFlow(child))
+                    continue;
+                (int childMin, int childMax) = OuterIntrinsicWidths(child);
+                min = Math.Max(min, childMin);
+                max = Math.Max(max, childMax);
+            }
+            return (min, max);
+        }
+
+        /// <summary>A box's intrinsic widths with its margins, borders and padding (percentages of an unknown width count as 0).</summary>
+        public (int Min, int Max) OuterIntrinsicWidths(LayoutBox box)
+        {
+            if (box.Element != null)
+                BoxModel(box, 0);
+            int edges = box.MarginLeft + box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight + box.MarginRight;
+            int? fixedWidth = box.Element != null ? Resolve(box.Style[CssProperty.Width], -1) : null;
+            if (fixedWidth != null)
+            {
+                int inner = BorderBox(box.Style) ? fixedWidth.Value - (box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight) : fixedWidth.Value;
+                return (inner + edges, inner + edges);
+            }
+            (int min, int max) = IntrinsicContentWidths(box);
+            return (min + edges, max + edges);
         }
 
         /// <summary>Relative positioning (CSS 2.1 §9.4.3): an offset from where flow placed the box; left wins over right, top over bottom.</summary>
