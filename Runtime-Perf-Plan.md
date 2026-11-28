@@ -615,3 +615,47 @@ So the margin is a few tens of MiB, until R36 and E23 are done.
 **Tests.**
 - `make matrix` passed on its first run: UEFI (159), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (159 each, 200 restarts in each), `make test-gcstress` (58, 29 restarts).
 - `make check` passed on its second run: unit (140), BIOS and UEFI suites (159 each), the system, GPU and UEFI system tests. The first failed in the GPU test's `gpu bench`: "one text row present" counted 800 B allocated over 200 presents where it counts 0. It did not recur in three `make gpu-test` runs or in the rerun (Tech-Debt T21).
+
+### R34: native heap and code heap
+
+**Where the time was.** Timing the phases of `LoadContext.Reclaim` for csc's context (55,000 methods, 74,000 native blocks), it took 1.64 s:
+- 0.59 s unregistering the context's unwind records (`FrameIterator.UnregisterDynamic`);
+- 0.94 s freeing its native blocks;
+- 0.07 s freeing its code.
+
+Both of the first two are `NativeHeap.Free`, once per unwind record and once per block. Each free walked the address-ordered free list to its place, as each allocation walked it for a first fit, so the walks grew with the number of free blocks. That was E31's cost: the samples the symbolizer put in `Reclaim` were `NativeHeap.Free` inlined there.
+
+**What was done (OS-Plan D58).**
+- **`NativeHeap` is a two-level segregated fit (TLSF).** The 16-byte header now holds the block's size with a free bit and a previous-free bit, and the previous block's size while that one is free (a boundary tag), so a free block merges with both neighbours at once. Free blocks sit in doubly linked lists by size: 16 classes per power of two, 16-byte steps below 256 bytes. Two bitmaps find the first non-empty list that fits. Allocation takes the first block of the size's own list if it fits, else the next list up, and splits off the rest. The block at the end of the range is never free: freeing it moves the end back.
+- **`CodeHeap.Free`** finds a range's place in its address-ordered list by binary search and moves the tail with one memmove. Allocation stays first fit (0.4–0.5% of busy samples).
+- **Not done:** a per-CPU cache, or moving the native heap off the kernel lock (R27). Locks and spinning stayed at 2.3–3.1% of Roslyn's busy samples.
+- **Test `memory.native_heap_reuses_and_merges`:** 600 blocks across the size classes freed in a scrambled order keep the others' contents and give every byte back; three freed neighbours merge into one block that a request of their total size gets.
+
+**Measured** (method as above; "before" is R33's commit, `90242e7`):
+
+| | before | R34 |
+|---|---|---|
+| Unloading Roslyn's context (`ee.csc_compiles_and_runs`) | 1.41 s (1.40–1.43) | 61 ms (59–61) |
+| Roslyn: test / compile | 4.15 s (4.14–4.20) / 3.78 s (3.77–3.82) | 4.14 s (4.14–4.15) / 3.76 s (3.76–3.77) |
+| Roslyn's busy samples (one profile each, `ee.csc_compiles_and_runs`) | 5,595: `NativeHeap.Allocate` 4.9%, `CodeHeap.Allocate` 1.2%, the reclaimer 14.0% | 4,517–4,863: 1.4–2.5%, 0.4–0.5%, 4.1–6.4% |
+| `Shell ready`: cold / boot image / warm | 682 / 476 / 429 ms | 683 / 477 / 432 ms |
+| First HTTP request: cold / boot image / warm | 402 / 394 / 164 ms | 394 / 362 (362–391) / 165 ms |
+| HTTP, eight connections (boot image / warm / cold) | 17,446 / 17,271 / 17,207 requests/s | 17,291 / 17,348 / 17,103 requests/s |
+| `schedbench alloc 512`, sequential / parallel | 51 / 30 ms | 50 / 29 ms |
+| `net bench`, TCP via the host (boot image) | 103 MiB/s | 102 MiB/s |
+| Reserve at its fullest in the BIOS suite | 48 MiB free | 48 MiB free |
+
+- All 49 microbenchmarks are within ±3%.
+- What is left of an unload is the type system's and the engine's tables (`Forget`, 20–40 ms) and the code heap's frees (40 ms for 55,000 ranges, each filled with `int3`).
+- The context's unwind records are freed one by one under the kernel lock; that no longer shows.
+
+**Tests.**
+- `make check` and `make matrix` passed on their first runs: unit (140), BIOS and UEFI suites (160 each), the system, GPU and UEFI system tests, `make test-smp` on 1, 2, 4 and 8 CPUs (160 each) and `make test-gcstress` (58).
+- Unload reclaim per cycle as before: `ee.unload_reclaims` GC live +95 KB, native +3.0 KB, code 0; `ee.isolated_reclaims` −248 KB GC live, 666 ms per run.
+- One earlier BIOS suite measured `ee.isolated_reclaims` before the last isolated universe of the test (`hello`) was reclaimed, so its per-cycle figures looked worse (−162 against −248 KB). That is a race in what the test measures, not in what is reclaimed: two reruns gave −182 KB from a different start, with every heap back at its base.
+
+### After the three items
+
+- `make venus-test` passed on its second run: every harness scene against its reference image, every measurement within its baseline (13), the suites under virtio-gpu-gl (160), then QEMU's known crash at exit (T14). The first run failed in `gpu wait-mode 20` when a host Mesa warning on QEMU's stderr split the step's marker in the harness's merged stream (Tech-Debt T22).
+- New debt: R36 (the GC's range is the heap), T21 (one-off allocation count in `gpu bench`), T22 (the Venus harness's merged stream). E23 is retagged Any with its Roslyn numbers; E31 and T15 are closed.
+- **Next**, by §8's order: the pool's spinning and parking (R35), then S4 (the fixed cost of each collection, which now weighs more in parallel allocation), S3 and S5. On memory: R36 and E23, which together decide how much headroom the 512 MiB guests keep.

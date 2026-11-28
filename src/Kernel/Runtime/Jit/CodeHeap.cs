@@ -166,17 +166,10 @@ namespace OsNet.Kernel.Runtime.Jit
                 s_free = grown;
                 s_freeCapacity = capacity;
             }
-            int at = 0;
-            while (at < s_freeCount && s_free[2 * at] < address)
-                at++;
-            for (int i = s_freeCount; i > at; i--)
-            {
-                s_free[2 * i] = s_free[2 * (i - 1)];
-                s_free[2 * i + 1] = s_free[2 * (i - 1) + 1];
-            }
+            int at = FirstFreeAtOrAfter(address);
+            Shift(at, 1);
             s_free[2 * at] = address;
             s_free[2 * at + 1] = size;
-            s_freeCount++;
             // Segments are not contiguous with each other, but adjacent ranges in one segment are; ranges in different
             // segments never touch, since a segment is followed by other reservations.
             if (at + 1 < s_freeCount && address + size == s_free[2 * (at + 1)])
@@ -190,12 +183,32 @@ namespace OsNet.Kernel.Runtime.Jit
         private static void Merge(int at)
         {
             s_free[2 * at + 1] += s_free[2 * (at + 1) + 1];
-            for (int i = at + 1; i < s_freeCount - 1; i++)
+            Remove(at + 1);
+        }
+
+        /// <summary>The index of the first free range starting at or after <paramref name="address"/>.</summary>
+        private static int FirstFreeAtOrAfter(ulong address)
+        {
+            int low = 0, high = s_freeCount;
+            while (low < high)
             {
-                s_free[2 * i] = s_free[2 * (i + 1)];
-                s_free[2 * i + 1] = s_free[2 * (i + 1) + 1];
+                int mid = (low + high) / 2;
+                if (s_free[2 * mid] < address)
+                    low = mid + 1;
+                else
+                    high = mid;
             }
-            s_freeCount--;
+            return low;
+        }
+
+        /// <summary>Moves the ranges from <paramref name="from"/> on by <paramref name="by"/> places (±1), adjusting the count.</summary>
+        /// <remarks>An unloaded app frees each method's code on its own: tens of thousands of ranges for Roslyn.</remarks>
+        private static void Shift(int from, int by)
+        {
+            int moved = s_freeCount - from;
+            if (moved > 0)
+                MemoryOps.Move((byte*)(s_free + 2 * (from + by)), (byte*)(s_free + 2 * from), (nuint)moved * 2 * sizeof(ulong));
+            s_freeCount += by;
         }
 
         /// <summary>The first freed range that starts aligned and fits; its address, or 0.</summary>
@@ -222,15 +235,7 @@ namespace OsNet.Kernel.Runtime.Jit
             return 0;
         }
 
-        private static void Remove(int index)
-        {
-            for (int i = index; i < s_freeCount - 1; i++)
-            {
-                s_free[2 * i] = s_free[2 * (i + 1)];
-                s_free[2 * i + 1] = s_free[2 * (i + 1) + 1];
-            }
-            s_freeCount--;
-        }
+        private static void Remove(int index) => Shift(index + 1, -1);
 
         private static byte* WritableAliasLocked(ulong executable)
         {

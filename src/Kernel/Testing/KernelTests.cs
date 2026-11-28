@@ -22,6 +22,7 @@ namespace OsNet.Kernel.Testing
             run.Run("interrupts.extended_state_preserved", &ExtendedStatePreservedAcrossInterrupt);
             run.Run("memory.frames_distinct_and_reusable", &FramesAreDistinctAndReusable);
             run.Run("memory.contiguous_frames_aligned", &ContiguousFramesAreAligned);
+            run.Run("memory.native_heap_reuses_and_merges", &NativeHeapReusesAndMerges);
             run.Run("paging.map_unmap", &MapAndUnmap);
             run.Run("paging.kernel_image_protection", &KernelImageIsWriteProtectedAndNx);
             run.Run("paging.no_execute_data", &DataPagesAreNotExecutable);
@@ -146,6 +147,65 @@ namespace OsNet.Kernel.Testing
             for (ulong i = 0; i < 8; i++)
                 PhysicalMemory.FreeFrame(first + i * PhysicalMemory.FrameSize);
             Assert.Equal(freeBefore, PhysicalMemory.FreeBytes, "free bytes restored");
+        }
+
+        /// <summary>
+        /// Blocks of sizes across the heap's classes, freed in a scrambled order: the rest keep their contents, every size
+        /// class hands back what it got; three freed neighbours merge into one block.
+        /// </summary>
+        private static void NativeHeapReusesAndMerges()
+        {
+            const int Count = 600;
+            var blocks = stackalloc byte*[Count];
+            var sizes = stackalloc ulong[Count];
+            ulong usedBefore = NativeHeap.UsedBytes;
+            uint random = 12345;
+            for (int i = 0; i < Count; i++)
+            {
+                random = random * 1103515245 + 12345;
+                sizes[i] = (i % 3) switch { 0 => 1 + (random >> 16) % 240, 1 => 256 + (random >> 12) % 4096, _ => 4096 + (random >> 8) % 70000 };
+                blocks[i] = (byte*)NativeHeap.Allocate(sizes[i]);
+                Assert.True(blocks[i] != null && ((ulong)blocks[i] & 15) == 0, "16-byte aligned block");
+                Assert.True(NativeHeap.SizeOf(blocks[i]) >= sizes[i] + 16, "size includes the header");
+                Runtime.MemoryOps.Fill(blocks[i], (byte)i, (nuint)sizes[i]);
+            }
+            for (int step = 0; step < Count; step++)
+            {
+                int victim = (int)((ulong)step * 7919 % Count);
+                NativeHeap.Free(blocks[victim]);
+                blocks[victim] = null;
+                if (step % 50 != 0)
+                    continue;
+                for (int i = 0; i < Count; i++)
+                {
+                    if (blocks[i] != null && (blocks[i][0] != (byte)i || blocks[i][sizes[i] - 1] != (byte)i))
+                        Assert.True(false, "a live block kept its contents");
+                }
+                int refill = (int)((ulong)step * 31 % Count);
+                if (blocks[refill] == null)
+                {
+                    blocks[refill] = (byte*)NativeHeap.Allocate(sizes[refill]);
+                    Runtime.MemoryOps.Fill(blocks[refill], (byte)refill, (nuint)sizes[refill]);
+                    NativeHeap.Free(blocks[refill]);
+                    blocks[refill] = null;
+                }
+            }
+            Assert.Equal(usedBefore, NativeHeap.UsedBytes, "every byte given back");
+
+            // Larger than any block free so early: taken from the end, one after another.
+            const ulong Big = 2 * 1024 * 1024;
+            byte* first = (byte*)NativeHeap.Allocate(Big), second = (byte*)NativeHeap.Allocate(Big), third = (byte*)NativeHeap.Allocate(Big);
+            byte* guard = (byte*)NativeHeap.Allocate(Big);
+            ulong span = NativeHeap.SizeOf(first);
+            Assert.True(second == first + span && third == second + span, "fresh blocks follow each other");
+            NativeHeap.Free(first);
+            NativeHeap.Free(third);
+            NativeHeap.Free(second);
+            byte* whole = (byte*)NativeHeap.Allocate(3 * span - 16);
+            Assert.True(whole == first, "three freed neighbours merged into one block");
+            NativeHeap.Free(whole);
+            NativeHeap.Free(guard);
+            Assert.Equal(usedBefore, NativeHeap.UsedBytes, "the merged block given back");
         }
 
         // ---- paging ----

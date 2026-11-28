@@ -1,14 +1,21 @@
+using System.Numerics;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Memory
 {
     /// <summary>
-    /// Unmanaged allocations (CoreLib's NativeMemory, OS-ABI malloc, runtime structures): first-fit over an
-    /// address-ordered free list with coalescing, in a reserved range committed on demand.
+    /// Unmanaged allocations (CoreLib's NativeMemory, OS-ABI malloc, runtime structures): a two-level segregated fit
+    /// (TLSF) over a reserved range committed on demand, with free blocks coalesced at once.
     /// </summary>
     /// <remarks>
-    /// <para>Every block has a 16-byte header holding its size, so payloads are 16-byte aligned.</para>
+    /// <para>Every block has a 16-byte header: its size, which includes the header and is a multiple of 16, with
+    /// <see cref="FreeFlag"/> and <see cref="PreviousFreeFlag"/> in its low bits, then the size of the block before it,
+    /// valid while that one is free. Payloads are 16-byte aligned. A free block keeps its list links in its payload.</para>
+    /// <para>Free blocks sit in lists by size: 16 classes per power of two (16-byte steps below 256 bytes), found through
+    /// two bitmaps, so allocating and freeing cost the same however many blocks are free (Tech-Debt R34). Allocation
+    /// takes the first block of the size's own list if it fits, else the first list whose every block fits. The block
+    /// that ends at the range's end is never free: freeing it moves the end back instead.</para>
     /// <para>The range is near the kernel image, with the JIT code heap: NativeAOT's runtime data structures hold 32-bit
     /// relative pointers between MethodTables, LSDAs, reflection tables and code, all of which live in one of these.</para>
     /// </remarks>
@@ -17,25 +24,46 @@ namespace OsNet.Kernel.Memory
         private const ulong ReservedBytes = 256UL * 1024 * 1024;
         private const ulong HeaderBytes = 16;
         private const ulong Granule = 16;
+        private const ulong MinBlockBytes = HeaderBytes + 2 * sizeof(ulong);
         private const ulong CommitChunkBytes = 64 * 1024;
 
-        private struct FreeBlock
+        private const ulong FreeFlag = 1;
+        private const ulong PreviousFreeFlag = 2;
+        private const ulong FlagMask = Granule - 1;
+
+        /// <summary>Second-level classes per power of two (log2), and the first size split by power of two.</summary>
+        private const int ClassBits = 4;
+        private const ulong SmallBytes = Granule << ClassBits;
+        private const int SmallShift = 8;               // log2(SmallBytes)
+        private const int FirstLevels = 28 - SmallShift + 2;
+
+        private struct Block
         {
-            public ulong Size;          // including the header
-            public FreeBlock* Next;
+            public ulong SizeAndFlags;
+            public ulong PreviousSize;
+            public Block* NextFree;
+            public Block* PreviousFree;
+        }
+
+        /// <summary>Inline tables, so the heap needs no class constructor (it serves the GC's and the JIT's own allocations).</summary>
+        private struct FreeLists
+        {
+            public uint FirstLevelMap;
+            public fixed ushort SecondLevelMaps[FirstLevels];
+            public fixed ulong Heads[FirstLevels << ClassBits];
         }
 
         private static ulong s_start;
         private static ulong s_end;
         private static ulong s_committedEnd;
-        private static FreeBlock* s_free;
+        private static FreeLists s_lists;
         private static ulong s_used;
 
         /// <summary>Bytes in allocated blocks, headers included.</summary>
         public static ulong UsedBytes => System.Threading.Volatile.Read(ref s_used);
 
         /// <summary>The size of the block <paramref name="pointer"/> starts, header included.</summary>
-        public static ulong SizeOf(void* pointer) => pointer == null ? 0 : *(ulong*)((ulong)pointer - HeaderBytes);
+        public static ulong SizeOf(void* pointer) => pointer == null ? 0 : *(ulong*)((ulong)pointer - HeaderBytes) & ~FlagMask;
 
         public static void Initialize()
         {
@@ -47,12 +75,14 @@ namespace OsNet.Kernel.Memory
         public static void* Allocate(ulong bytes)
         {
             ulong size = ((bytes + Granule - 1) & ~(Granule - 1)) + HeaderBytes;
+            if (size < MinBlockBytes)
+                size = MinBlockBytes;
             InterruptGuard guard = InterruptGuard.Enter();
-            ulong block = TakeFree(size);
-            if (block == 0)
+            Block* block = TakeFree(size);
+            if (block == null)
             {
-                block = s_end;
-                ulong end = block + size;
+                block = (Block*)s_end;
+                ulong end = s_end + size;
                 if (end > s_start + ReservedBytes)
                 {
                     guard.Exit();
@@ -64,11 +94,11 @@ namespace OsNet.Kernel.Memory
                     s_committedEnd += CommitChunkBytes;
                 }
                 s_end = end;
-                *(ulong*)block = size;
+                block->SizeAndFlags = size;         // the block before it is never free (see remarks)
             }
-            s_used += *(ulong*)block;
+            s_used += block->SizeAndFlags & ~FlagMask;
             guard.Exit();
-            return (void*)(block + HeaderBytes);
+            return (byte*)block + HeaderBytes;
         }
 
         public static void* AllocateZeroed(ulong bytes)
@@ -102,70 +132,142 @@ namespace OsNet.Kernel.Memory
         {
             if (pointer == null)
                 return;
-            ulong block = (ulong)pointer - HeaderBytes;
-            if (block < s_start || block >= s_end)
-                Panic.Halt("NativeHeap.Free of a pointer it did not allocate");
-
+            var block = (Block*)((ulong)pointer - HeaderBytes);
             InterruptGuard guard = InterruptGuard.Enter();
-            var freed = (FreeBlock*)block;
-            freed->Size = *(ulong*)block;
-            s_used -= freed->Size;
+            ulong header = block->SizeAndFlags;
+            ulong size = header & ~FlagMask;
+            if ((ulong)block < s_start || (ulong)block + size > s_end || size < MinBlockBytes || (header & FreeFlag) != 0)
+                Panic.Halt("NativeHeap.Free of a pointer it did not allocate");
+            s_used -= size;
 
-            FreeBlock* previous = null;
-            FreeBlock* next = s_free;
-            while (next != null && (ulong)next < block)
+            var next = (Block*)((ulong)block + size);
+            if ((ulong)next < s_end && (next->SizeAndFlags & FreeFlag) != 0)
             {
-                previous = next;
-                next = next->Next;
+                Unlink(next);
+                size += next->SizeAndFlags & ~FlagMask;
             }
-            freed->Next = next;
-            if (next != null && block + freed->Size == (ulong)next)
+            if ((header & PreviousFreeFlag) != 0)
             {
-                freed->Size += next->Size;
-                freed->Next = next->Next;
+                var previous = (Block*)((ulong)block - block->PreviousSize);
+                Unlink(previous);
+                size += block->PreviousSize;
+                block = previous;
             }
-            if (previous != null && (ulong)previous + previous->Size == block)
-            {
-                previous->Size += freed->Size;
-                previous->Next = freed->Next;
-            }
-            else if (previous != null)
-            {
-                previous->Next = freed;
-            }
+            if ((ulong)block + size == s_end)
+                s_end = (ulong)block;
             else
-            {
-                s_free = freed;
-            }
+                Insert(block, size);
             guard.Exit();
         }
 
-        private static ulong TakeFree(ulong size)
+        /// <summary>Marks <paramref name="block"/> free, files it under its size and tells the block after it.</summary>
+        private static void Insert(Block* block, ulong size)
         {
-            fixed (FreeBlock** head = &s_free)
+            block->SizeAndFlags = size | FreeFlag;      // a free block's neighbours are never free: they would have merged
+            var next = (Block*)((ulong)block + size);
+            next->SizeAndFlags |= PreviousFreeFlag;
+            next->PreviousSize = size;
+
+            Classify(size, out int first, out int second);
+            ulong* head = &((ulong*)Heads())[(first << ClassBits) + second];
+            block->PreviousFree = null;
+            block->NextFree = (Block*)*head;
+            if (block->NextFree != null)
+                block->NextFree->PreviousFree = block;
+            *head = (ulong)block;
+            s_lists.FirstLevelMap |= 1u << first;
+            SecondLevelMaps()[first] |= (ushort)(1 << second);
+        }
+
+        private static void Unlink(Block* block)
+        {
+            Classify(block->SizeAndFlags & ~FlagMask, out int first, out int second);
+            if (block->NextFree != null)
+                block->NextFree->PreviousFree = block->PreviousFree;
+            if (block->PreviousFree != null)
             {
-                for (FreeBlock** link = head; *link != null; link = &(*link)->Next)
-                {
-                    FreeBlock* block = *link;
-                    if (block->Size < size)
-                        continue;
-                    if (block->Size - size >= HeaderBytes + Granule)
-                    {
-                        var rest = (FreeBlock*)((ulong)block + size);
-                        rest->Size = block->Size - size;
-                        rest->Next = block->Next;
-                        *link = rest;
-                    }
-                    else
-                    {
-                        size = block->Size;
-                        *link = block->Next;
-                    }
-                    *(ulong*)block = size;
-                    return (ulong)block;
-                }
+                block->PreviousFree->NextFree = block->NextFree;
+                return;
             }
-            return 0;
+            ulong* head = &((ulong*)Heads())[(first << ClassBits) + second];
+            *head = (ulong)block->NextFree;
+            if (*head == 0)
+            {
+                SecondLevelMaps()[first] &= (ushort)~(1 << second);
+                if (SecondLevelMaps()[first] == 0)
+                    s_lists.FirstLevelMap &= ~(1u << first);
+            }
+        }
+
+        /// <summary>A free block of at least <paramref name="size"/> bytes, unlinked and marked used, split if worth it; or null.</summary>
+        private static Block* TakeFree(ulong size)
+        {
+            Classify(size, out int first, out int second);
+            if (first >= FirstLevels)
+                return null;
+            var block = (Block*)((ulong*)Heads())[(first << ClassBits) + second];
+            if (block == null || (block->SizeAndFlags & ~FlagMask) < size)
+            {
+                // The next class up, where every block fits.
+                ulong rounded = size;
+                if (size >= SmallBytes)
+                    rounded += (1UL << (BitOperations.Log2(size) - ClassBits)) - 1;
+                Classify(rounded, out first, out second);
+                if (first >= FirstLevels)
+                    return null;
+                uint secondMap = SecondLevelMaps()[first] & (~0u << second);
+                if (secondMap == 0)
+                {
+                    uint firstMap = s_lists.FirstLevelMap & (first + 1 < 32 ? ~0u << (first + 1) : 0);
+                    if (firstMap == 0)
+                        return null;
+                    first = BitOperations.TrailingZeroCount(firstMap);
+                    secondMap = SecondLevelMaps()[first];
+                }
+                second = BitOperations.TrailingZeroCount(secondMap);
+                block = (Block*)((ulong*)Heads())[(first << ClassBits) + second];
+            }
+            Unlink(block);
+
+            ulong available = block->SizeAndFlags & ~FlagMask;
+            var next = (Block*)((ulong)block + available);
+            if (available - size >= MinBlockBytes)
+            {
+                block->SizeAndFlags = size;
+                Insert((Block*)((ulong)block + size), available - size);
+            }
+            else
+            {
+                block->SizeAndFlags = available;
+                next->SizeAndFlags &= ~PreviousFreeFlag;
+            }
+            return block;
+        }
+
+        /// <summary>The free list for blocks of <paramref name="size"/> bytes: below 256 one per 16 bytes, then 16 per power of two.</summary>
+        private static void Classify(ulong size, out int first, out int second)
+        {
+            if (size < SmallBytes)
+            {
+                first = 0;
+                second = (int)(size / Granule);
+                return;
+            }
+            int log = BitOperations.Log2(size);
+            first = log - SmallShift + 1;
+            second = (int)(size >> (log - ClassBits)) & ((1 << ClassBits) - 1);
+        }
+
+        private static ushort* SecondLevelMaps()
+        {
+            fixed (ushort* maps = s_lists.SecondLevelMaps)
+                return maps;
+        }
+
+        private static ulong* Heads()
+        {
+            fixed (ulong* heads = s_lists.Heads)
+                return heads;
         }
     }
 }
