@@ -111,6 +111,14 @@ def generate():
     out += [f'            {"true" if p["inherited"] else "false"},' for p in longhands]
     out += ['        ];', '', '        private static readonly CssGroup[] Groups =', '        [']
     out += [f'            CssGroup.{pascal(p["group"])},' for p in longhands]
+    slots, counts = [], {}
+    for p in longhands:
+        slots.append(counts.get(p['group'], 0))
+        counts[p['group']] = slots[-1] + 1
+    out += ['        ];', '', '        /// <summary>Each property\'s place in its group\'s values.</summary>', '        private static readonly byte[] Slots =', '        [']
+    out += [f'            {slot},' for slot in slots]
+    out += ['        ];', '', '        /// <summary>How many properties each group holds.</summary>', '        private static readonly byte[] GroupSizes =', '        [']
+    out += [f'            {counts[g]},' for g in groups]
     out += ['        ];', '', '        private static readonly CssGrammar[] Grammars =', '        [']
     out += [f'            CssGrammar.{pascal(p["grammar"])},' for p in longhands]
     out += ['        ];', '', '        private static readonly string[] InitialTexts =', '        [']
