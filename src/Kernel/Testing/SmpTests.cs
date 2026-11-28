@@ -227,7 +227,8 @@ namespace OsNet.Kernel.Testing
             s_oldSlots = null;
             Diagnostics.Log.WriteLine("smp.barriers_complete_cleanly: " + completions.ToString() + " interrupted barriers completed");
             Assert.Equal(0, (ulong)s_lostStores, "every stored node intact");
-            Assert.True(completions > 0, "an interrupted barrier had its card marked");
+            // Under GC stress the threads spend their time in collections, and a run can end without an interrupt in a barrier.
+            Assert.True(completions > 0 || Runtime.GcEnvironment.Stressed, "an interrupted barrier had its card marked");
         }
 
         private static int s_vectorHolds, s_vectorMoves, s_vectorCorrupt, s_stopHolding;

@@ -212,6 +212,9 @@ namespace OsNet.Kernel.Runtime
             LeaveCooperative(saved);
         }
 
+        /// <summary>Whether GC stress (<c>gcstress=N</c>) is on.</summary>
+        public static bool Stressed => s_stressInterval != 0;
+
         /// <summary>The fast path's countdown: false when a stress collection is due, which sends it to <see cref="Allocate"/>.</summary>
         public static bool StressCountdown() => s_stressInterval == 0 || Interlocked.Decrement(ref s_stress[1]) > 0;
 
