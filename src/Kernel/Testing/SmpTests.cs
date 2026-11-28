@@ -19,6 +19,7 @@ namespace OsNet.Kernel.Testing
             run.Run("smp.collect_while_others_allocate", &CollectWhileOthersAllocate);
             run.Run("smp.allocations_restart_cleanly", &AllocationsRestartCleanly);
             run.Run("smp.vector_state_survives_preemption", &VectorStateSurvivesPreemption);
+            run.Run("smp.timed_waits_race_wakes", &TimedWaitsRaceWakes);
         }
 
         /// <summary>Every CPU QEMU was given started and reported in.</summary>
@@ -243,6 +244,108 @@ namespace OsNet.Kernel.Testing
             Assert.True(s_vectorHolds > count, "every thread held its registers repeatedly");
             if (Smp.OnlineCount > 1)
                 Assert.True(s_vectorMoves > 0, "a hold was interrupted on one CPU and resumed on another");
+        }
+        private const int MaxRacers = 64;
+        private static KernelEvent[] s_raceEvents;
+        private static int s_raceStop, s_raceExited, s_raceEarly;
+        private static long s_raceWaits, s_raceTimeouts, s_raceSets;
+
+        /// <summary>Waits 1 ms at a time on its own event until told to stop; a timeout must not come early.</summary>
+        private static void WaitTimedRepeatedly(void* argument)
+        {
+            KernelEvent own = s_raceEvents[(int)(nint)argument];
+            long waits = 0, timeouts = 0;
+            while (Volatile.Read(ref s_raceStop) == 0)
+            {
+                ulong start = Tsc.NanosecondsSinceBoot;
+                if (!own.Wait(1))
+                {
+                    timeouts++;
+                    if (Tsc.NanosecondsSinceBoot - start < 1_000_000)
+                        Interlocked.Increment(ref s_raceEarly);
+                }
+                waits++;
+            }
+            Interlocked.Add(ref s_raceWaits, waits);
+            Interlocked.Add(ref s_raceTimeouts, timeouts);
+            Interlocked.Increment(ref s_raceExited);
+        }
+
+        /// <summary>Sets random waiters' events 0–255 µs apart, so about as many waits end by a wake as by a timeout.</summary>
+        private static void SetRandomEvents(void* argument)
+        {
+            uint state = (uint)(nint)argument * 2654435761u;
+            int count = s_raceEvents.Length;
+            long sets = 0;
+            while (Volatile.Read(ref s_raceStop) == 0)
+            {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                s_raceEvents[(int)(state % (uint)count)].Set();
+                sets++;
+                Tsc.SpinMicroseconds(state >> 24);
+            }
+            Interlocked.Add(ref s_raceSets, sets);
+        }
+
+        /// <summary>Keeps a CPU busy for 300 µs at a time between 1 ms sleeps, so woken waiters go to whichever CPU idles.</summary>
+        private static void SpinThenSleep(void* argument)
+        {
+            while (Volatile.Read(ref s_raceStop) == 0)
+            {
+                Tsc.SpinMicroseconds(300);
+                Scheduler.Sleep(1);
+            }
+        }
+
+        /// <summary>
+        /// Tech-Debt T13/T20: four waiters per CPU wait 1 ms at a time on events that setters on other CPUs set at random,
+        /// so wakes race timeouts on every CPU while spinners keep some CPUs busy and others idle. Every timed wait must end
+        /// by its wake or its timeout, never early, and after the setters stop every waiter must time out and leave: a
+        /// waiter still waiting has lost its timeout.
+        /// </summary>
+        private static void TimedWaitsRaceWakes()
+        {
+            int waiters = System.Math.Min(MaxRacers, 4 * Smp.OnlineCount);
+            int setters = System.Math.Max(1, Smp.OnlineCount / 2);
+            int spinners = System.Math.Max(1, Smp.OnlineCount / 2);
+            s_raceEvents = new KernelEvent[waiters];
+            for (int i = 0; i < waiters; i++)
+                s_raceEvents[i] = new KernelEvent(autoReset: true);
+            s_raceStop = s_raceExited = s_raceEarly = 0;
+            s_raceWaits = s_raceTimeouts = s_raceSets = 0;
+            int count = waiters + setters + spinners;
+            var threads = stackalloc ThreadControlBlock*[count];
+            for (int i = 0; i < waiters; i++)
+                threads[i] = Scheduler.Create(&WaitTimedRepeatedly, (void*)(nint)i, joinable: true);
+            for (int i = 0; i < setters; i++)
+                threads[waiters + i] = Scheduler.Create(&SetRandomEvents, (void*)(nint)(i + 1), joinable: true);
+            for (int i = 0; i < spinners; i++)
+                threads[waiters + setters + i] = Scheduler.Create(&SpinThenSleep, null, joinable: true);
+            Scheduler.Sleep(2000);
+            Volatile.Write(ref s_raceStop, 1);
+            for (int i = waiters; i < count; i++)
+                Scheduler.Join(threads[i]);
+            ulong giveUp = Tsc.NanosecondsSinceBoot + 2_000_000_000;
+            while (Volatile.Read(ref s_raceExited) < waiters && Tsc.NanosecondsSinceBoot < giveUp)
+                Scheduler.Sleep(10);
+            int stuck = waiters - Volatile.Read(ref s_raceExited);
+            if (stuck != 0)
+                Diagnostics.ThreadDump.All();
+            for (int round = 0; Volatile.Read(ref s_raceExited) < waiters && round < 1000; round++)
+            {
+                for (int i = 0; i < waiters; i++)
+                    s_raceEvents[i].Set();
+                Scheduler.Sleep(1);
+            }
+            for (int i = 0; i < waiters; i++)
+                Scheduler.Join(threads[i]);
+            Diagnostics.Log.WriteLine("smp.timed_waits_race_wakes: " + waiters.ToString() + " waiters, " + s_raceWaits.ToString() + " waits, "
+                + s_raceTimeouts.ToString() + " timed out, " + s_raceSets.ToString() + " sets");
+            Assert.Equal(0, (ulong)stuck, "waiters whose timeout never fired");
+            Assert.Equal(0, (ulong)s_raceEarly, "timed waits that ended early");
+            Assert.True(s_raceTimeouts > 0 && s_raceWaits > s_raceTimeouts, "waits both timed out and were woken");
         }
     }
 }

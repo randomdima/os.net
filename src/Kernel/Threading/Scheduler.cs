@@ -383,11 +383,9 @@ namespace OsNet.Kernel.Threading
             return true;
         }
 
-        /// <summary>A timed wait ran out (timer interrupt, no lock held): unless a wake won, the thread leaves its queue and runs.</summary>
+        /// <summary>A timed wait ran out and the timer claimed it (no lock held): the thread leaves its queue and runs.</summary>
         private static void TimeOut(ThreadControlBlock* thread)
         {
-            if (Interlocked.CompareExchange(ref thread->WaitState, Claimed, Waiting) != Waiting)
-                return;
             WaitQueue* queue = thread->WaitingOn;
             if (queue != null)
             {
@@ -550,6 +548,10 @@ namespace OsNet.Kernel.Threading
             {
                 ThreadControlBlock* thread = cpu->Sleepers;
                 UnlinkSleeper(cpu, thread);
+                // Claimed under the lock (Tech-Debt T13, T20): a wake that won instead may run the thread at once on another
+                // CPU, whose next timed wait relinks NextSleeper, which chains the due threads here.
+                if (Interlocked.CompareExchange(ref thread->WaitState, Claimed, Waiting) != Waiting)
+                    continue;
                 thread->NextSleeper = due;
                 due = thread;
             }
