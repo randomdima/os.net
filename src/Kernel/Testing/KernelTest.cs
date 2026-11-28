@@ -82,6 +82,13 @@ namespace OsNet.Kernel.Testing
             Log.Write(" passed, ");
             Log.WriteDecimal((ulong)Failed);
             Log.WriteLine(" failed");
+            Log.Write("[test] memory: reserve beside the GC heap at its fullest ");
+            Log.WriteDecimal(Memory.PhysicalMemory.LowestFreeBytes / 1024);
+            Log.Write(" KiB free; GC heap ");
+            Log.WriteDecimal(Runtime.GcHeap.Bytes / 1024);
+            Log.Write(" KiB, ");
+            Log.WriteDecimal(Runtime.GcEnvironment.BytesInUse / 1024);
+            Log.WriteLine(" KiB in use");
             if (Passed + Failed == 0)
                 Log.WriteLine("[test] no test matched tests=" + s_filter);
         }

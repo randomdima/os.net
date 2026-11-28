@@ -76,6 +76,9 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_gc_scan_is_promotion"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern int GcScanIsPromotion(void* scanContext);
 
+        [RuntimeImport("osnet_gc_report_oom"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcReportOutOfMemory();
+
         private static int s_cpuCount = 1;
         private static ulong s_suspendedAt;
         private static ulong s_pauseNanoseconds;
@@ -113,12 +116,30 @@ namespace OsNet.Kernel.Runtime
             if (s_stressInterval != 0 && Volatile.Read(ref s_stressCountdown) <= 0)
                 CollectForStress();
             void* obj = GcAlloc(&PerCpu.ReadCurrentThread()->AllocContext, (nuint)size, flags);
+            int round = 0;
+            for (; obj == null && round < UnloadRounds && MayWaitForUnloads(saved); round++)
+            {
+                LeaveCooperative(saved);
+                Finalization.WaitForPending(1000);
+                Collect();
+                saved = EnterCooperative();
+                obj = GcAlloc(&PerCpu.ReadCurrentThread()->AllocContext, (nuint)size, flags);
+            }
+            if (round != 0)
+            {
+                Log.Write("os.net: an allocation of ");
+                Log.WriteDecimal(size);
+                Log.Write(" bytes waited for unloading contexts through ");
+                Log.WriteDecimal((ulong)round);
+                Log.WriteLine(obj != null ? " full collections" : " full collections in vain");
+            }
             if (obj == null)
             {
                 LeaveCooperative(saved);
                 // The engine throws an isolated app's own OutOfMemoryException, where the thread holds no kernel lock to unwind through.
                 if (OutOfMemory != null && PerCpu.This->KernelLockDepth == 0 && PerCpu.This->SpinLockDepth == 0)
                     OutOfMemory(type);
+                GcReportOutOfMemory();
                 Panic.Halt("managed heap exhausted");
             }
             *(MethodTable**)obj = type;
@@ -129,6 +150,18 @@ namespace OsNet.Kernel.Runtime
             LeaveCooperative(saved);
             return obj;
         }
+
+        /// <summary>Full collections an allocation the heap refused may wait for, each after the finalizers they queued ran.</summary>
+        private const int UnloadRounds = 3;
+
+        /// <summary>
+        /// Whether a refused allocation may wait for unloading contexts to go first: the GC collected before refusing, but
+        /// a context whose last references are finalizable objects of its types (weak references, conditional weak
+        /// tables) goes only once their finalizers ran, one collection later. Not where the thread cannot wait.
+        /// </summary>
+        private static bool MayWaitForUnloads(ulong saved)
+            => (saved & InterruptFlag) != 0 && PerCpu.This->KernelLockDepth == 0 && PerCpu.This->SpinLockDepth == 0
+               && Scheduler.IsRunning && Execution.ContextCollector.HasUnloading;
 
         /// <summary>
         /// The engine's, given an allocation of <c>type</c> the heap cannot satisfy even after a collection: throws the app

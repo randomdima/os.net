@@ -139,6 +139,20 @@ namespace OsNet.Kernel.Execution
             return false;
         }
 
+        /// <summary>Whether a context waits for the collection that frees it: memory a full collection may still give back.</summary>
+        public static bool HasUnloading
+        {
+            get
+            {
+                foreach (LoadContext context in s_contexts)
+                {
+                    if (context.State == LoadContextState.Unloading && !context.Unreclaimable)
+                        return true;
+                }
+                return false;
+            }
+        }
+
         /// <summary>Contexts reclaimed so far.</summary>
         public static ulong Reclaimed { get; private set; }
 

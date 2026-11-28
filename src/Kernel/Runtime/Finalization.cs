@@ -201,6 +201,22 @@ namespace OsNet.Kernel.Runtime
         /// <summary>For kernel code: returns once the queue is empty and no finalizer is running.</summary>
         public static void WaitForPending() => WaitForPendingFinalizers(0);
 
+        /// <summary>As <see cref="WaitForPending()"/>, for at most about <paramref name="milliseconds"/>; false if that ran out.</summary>
+        /// <remarks>Bounded for callers that may be what a finalizer waits for (the finalizer thread itself, or a lock's holder).</remarks>
+        public static bool WaitForPending(int milliseconds)
+        {
+            if (s_trusted == null)
+                return true;
+            FinalizerQueue mine = Mine;
+            for (int waited = 0; (GcFinalizableCount() != 0 || s_trusted.Draining || mine.Draining || mine.HasRouted) && Scheduler.Current->Doomed == 0; waited++)
+            {
+                if (waited >= milliseconds)
+                    return false;
+                Scheduler.Sleep(1);
+            }
+            return true;
+        }
+
         /// <summary>
         /// GC.WaitForPendingFinalizers: returns once the GC's queue is empty, the trusted loop (which routes the other
         /// universes' objects) is not running, and neither the caller's universe's loop nor what was routed to it.

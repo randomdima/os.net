@@ -536,3 +536,51 @@ Primes' inner loop calls a method that is not inlined, so it is 4.5% faster sequ
 ### Next
 
 E30 is closed: what is left of call costs is one indirect call through memory per virtual, interface or delegate call (Tech-Debt E34) and what devirtualisation cannot reach without profile data (S5). The order of §8 continues: the pool's spinning and parking (R35), R33 and R34, then S4, S3 and S5.
+
+## 11. Memory and allocation: T15, R33, R34
+
+Item 4 of §8's order, with Tech-Debt T15 first: it had stopped almost every `make check` and `make matrix` under UEFI.
+
+### T15: "managed heap exhausted" after Roslyn
+
+**Cause.** Measured with a dump of the GC's region allocator, commit accounting and generations at the failure, and a census of live objects by type (both temporary). Four things add up, the first the largest:
+
+1. **The GC wasted its range in regions.** The range the GC places regions in is the heap itself (D37), 240 MiB under UEFI, while upstream sizes its 4 MiB regions for a range at least twice the memory it may use. Each generation keeps at least one region, and LOH and POH a 32 MiB large region each: POH held 59 KiB in its 32 MiB. A free basic region backs a large one only once the GC has returned it to the range, which a workstation GC does gradually. At the failure the range was used up to 212 of 240 MiB, 32 MiB of it in free basic regions, the 28 MiB tail too small for a large region, and an 8.5 MiB array failed with "no LOH space" (the GC's `oom_loh`).
+2. **csc's context was still loaded when csi started.** csc keeps its 191 reference images (60 MiB of LOH arrays) to the end. Its context needed four full collections to go: the first while the code cache exported it, then one for each layer of finalizable objects of its types (a `WeakReference<IAssemblySymbolInternal>`, a `ConditionalWeakTable` container), which keep the context until their finalizers ran. The host spaced those collections 100, 200 and 400 ms apart, so csc's memory went 1.1–1.2 s after it ended, while csi, started 0.1 s after, read its own 60 MiB of references at once.
+3. **Each Roslyn leaves type-system records behind (Tech-Debt E23).** A census after full collections: 24.6 MiB live before csc, 54.7 MiB once csc's context was reclaimed, 70.0 MiB once csi's was too. The rest is ILC's records of the contexts' types and methods (signatures, methods on instantiated types, instantiation arrays, Ecma methods, fields and types) and tables grown for them. So the suites carry 45 MiB more live data after Roslyn than before.
+4. **UEFI has 49 MiB less free memory at boot** (462 against 511 MiB; OVMF keeps the rest), so its heap is 240 MiB against BIOS's 280 MiB. That is why the failures were under UEFI. The reserve's 3/8 is not the cause: at its fullest it had 10–19 MiB of 139 MiB free under UEFI (48 of 164 MiB under BIOS), when csc's and csi's contexts overlap (30 MiB native and 7 MiB code each).
+
+**Fix (OS-Plan D56).**
+- **Regions sized from the heap:** a 256th of it, 1 to 4 MiB, so 1 MiB (8 MiB large regions) at 512 MiB of RAM. The regions' floor drops from 76 to 19 MiB, and after csc the range is used up to 177–188 MiB instead of 208–212 MiB.
+- **The host collects an ended app three times at once** before backing off. csc's context is now collected 0.4 s after csc ends, against 1.2 s.
+- **A refused allocation waits for unloading contexts.** If the GC refuses an allocation while a context is unloading, and the thread may block (interrupts were on, no kernel lock or spinlock), the kernel runs up to three more full collections, each after the finalizers the previous one queued, before it counts the heap as exhausted. With the heap cut to 148 MiB, csi's 19.9 MiB array waited through two collections and was then allocated. The wait is bounded (1 s per round), since a finalizer may be waiting for the allocating thread.
+- **Diagnostics stay.** A refused allocation logs the GC's reason, the size asked for, heap and committed bytes (`os.net: GC: out of memory (no LOH space) allocating ...`). `mem` and the suites' `[test] memory` line report the reserve's fullest point since boot (R31).
+- **Not done:**
+  - giving test guests more RAM: the workload fits in 512 MiB;
+  - shrinking the reserve: it is nearly full at the same moment;
+  - E23: purging ILC's records needs every writer of the type system stopped, or a type gets two identities; it stays a debt item, now measured and retagged Any.
+
+**What is left (Tech-Debt R36).** The range is still the heap. With the heap cut to 188 MiB (`gc.Reserve=199`), a suite fails with "no LOH space" for 8.5 MiB while 99 MiB of objects sit in 182 MiB committed, mostly free basic regions. Upstream gives a large-page heap a range twice its limit; doing that here means frames mapped on commit and returned on decommit, which D37 avoided.
+
+**Evidence that it no longer reproduces.** Before the fix, the first UEFI suite run with the dump failed in `ee.csi_runs_lines` (8.5 MiB, "no LOH space"), as four of the five previous first runs of `make check` and `make matrix` had. After it, every full UEFI suite at the normal heap passed: five with the final build (`make check`'s, `make matrix`'s, three more `make test-uefi`) and five with parts of the fix or the dump. With smaller heaps (`gc.Reserve`) the margin shows:
+- 208 MiB: one pass (final fix) and one failure (before the refused-allocation wait existed);
+- 188 MiB and 168 MiB: failures with "no LOH space" after csc's context had gone, the range full of free basic regions (R36);
+- `ee.csc_*` and `ee.csi_*` alone at 148 MiB: csi's 19.9 MiB array waited through two collections and was allocated; a later 1.2 MiB one failed with nothing left to wait for.
+
+So the margin is a few tens of MiB, until R36 and E23 are done.
+
+**Cost (no regression).** Host, guest and method as in §8–§10: KVM, 4 CPUs, 512 MiB, BIOS, three boots per configuration unless noted, median (min–max). The host was 0.3–1.1% busy over the 3 s before each run. "Before" is commit `8d48293`.
+
+| | before | T15 |
+|---|---|---|
+| Roslyn, `ee.csc_compiles_and_runs`: test / compile / unload | 4.22 s (4.22–4.28) / 3.84 s (3.83–3.89) / 1.43 s (1.43–1.45) | 4.17 s (4.17–4.17) / 3.79 s (3.79–3.79) / 1.42 s (1.40–1.44) |
+| `schedbench alloc 512`, sequential / parallel (15 runs) | 131 ms (125–142) / 47 ms (44–61) | 133 ms (126–140) / 53 ms (48–66) |
+| `alloc.object24` / `alloc.bytes64` / `alloc.list16` | 8.01 / 10.2 / 25.2 ns | 7.82 / 9.68 / 24.7 ns |
+| HTTP, eight connections (boot image / warm / cold) | 17,338 / 17,233 / 17,065 requests/s | 17,268 / 17,435 / 17,176 requests/s |
+| `Shell ready` after kernel entry: cold / boot image / warm | 693 / 481 / 435 ms | 681 / 486 / 431 ms |
+| First HTTP request: cold / boot image / warm | 409 / 400 / 169 ms | 405 / 383 / 166 ms |
+| Unload reclaim per cycle (`ee.unload_reclaims`, `ee.isolated_reclaims`, BIOS) | GC live +96 KB, native +3.0 KB / GC live −249 KB | +95 KB, +2.8 KB / −248 KB |
+
+- The parallel allocation's median rose 6 ms with ranges that overlap. On the T15 image alone, with the region size set on the command line and the three interleaved, 1, 2 and 4 MiB regions gave 53 (48–56), 51 (46–62) and 50 (43–60) ms: the region size is within noise there.
+- The other microbenchmarks moved as they move between images (§9, §10): `list.int64.contains` and `list.struct32.contains` swapped the values they had before and after E30, and `span.indexofany.char4k` came up in its fast mode.
+- `alloc.object24` in the default configuration and with `jitcache=off` now cost the same (7.82 against 7.81 ns), so S0's gap between them (19.7 against 12.6 ns) is gone. E30's baseline (S1's last image) had already measured 12.4 ns in the default configuration, with no change to allocation or the code cache since S0, so it was most likely layout of that one image, not something the cache does.

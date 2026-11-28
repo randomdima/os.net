@@ -101,7 +101,9 @@ namespace OsNet.Kernel.Console
             Log.WriteDecimal(PhysicalMemory.FreeBytes / 1024);
             Log.Write(" KiB free of ");
             Log.WriteDecimal(PhysicalMemory.ManagedBytes / 1024);
-            Log.WriteLine(" KiB, besides the heap");
+            Log.Write(" KiB, besides the heap; fewest free since boot ");
+            Log.WriteDecimal(PhysicalMemory.LowestFreeBytes / 1024);
+            Log.WriteLine(" KiB");
             Log.Write("  heap: ");
             Log.WriteDecimal(GcEnvironment.BytesInUse / 1024);
             Log.Write(" KiB in use of ");

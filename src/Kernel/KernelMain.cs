@@ -54,6 +54,7 @@ namespace OsNet.Kernel
             ulong gcStart = Cpu.ReadTimestampCounter();
             GcHeap.Initialize();                    // every free frame but the reserve: before anything else takes frames
             s_gcHeapTicks = Cpu.ReadTimestampCounter() - gcStart;
+            PhysicalMemory.ResetLowestFree();
             NativeHeap.Initialize();
             Console.FramebufferConsole.Initialize(s_boot);
             ThreadLocalStorage.Initialize();

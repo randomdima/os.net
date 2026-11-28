@@ -292,20 +292,28 @@ namespace OsNet.Host.Apps
         /// Asks the engine to unload the app's context, then collects until it is reclaimed: the first collection that finds
         /// nothing outside the app referencing its types or code frees them (finalizers of its objects run in between).
         /// </summary>
+        /// <remarks>
+        /// The first collections follow each other at once: each finalizable object of the app's types (a weak reference,
+        /// a conditional weak table's container) keeps the context for one collection while its finalizer runs. Roslyn's
+        /// context needed four collections, which the delays spread over 1.1 s while the next app already needed its
+        /// memory. Later attempts back off, for threads still ending.
+        /// </remarks>
         private void Unload(RunningApp app)
         {
             if (!app.Isolated)
                 Nucleus.UnloadContext(app.Id);         // an isolated universe asks for it once its last thread ended
             app.MarkUnloading();
+            const int ImmediateAttempts = 3;
             _ = Task.Run(async () =>
             {
-                for (int attempt = 0; attempt < (app.Isolated ? 8 : 5) && Nucleus.ContextState(app.Id) != 2; attempt++)
+                for (int attempt = 0; attempt < (app.Isolated ? 8 : 5) + ImmediateAttempts && Nucleus.ContextState(app.Id) != 2; attempt++)
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
                     if (Nucleus.ContextState(app.Id) == 2)
                         break;
-                    await Task.Delay(100 << attempt);
+                    if (attempt >= ImmediateAttempts)
+                        await Task.Delay(100 << (attempt - ImmediateAttempts));
                 }
                 if (app.State != AppState.Unloaded)
                     _logger.LogWarning("App {Name} ({Id}) is not unloaded: something outside it still references its types or code", app.Name, app.Id);

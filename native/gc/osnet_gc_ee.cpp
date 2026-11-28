@@ -19,6 +19,7 @@ extern "C"
     bool g_sw_ww_enabled_for_gc_heap;
 }
 
+extern "C" int snprintf(char* buffer, size_t capacity, const char* format, ...);
 extern "C" HRESULT GC_Initialize(IGCToCLR* clrToGC, IGCHeap** gcHeap, IGCHandleManager** gcHandleManager, GcDacVars* gcDacVars);
 extern "C" void GC_VersionInfo(VersionInfo* info);
 
@@ -173,6 +174,18 @@ public:
             *value = 1;
         else if (strcmp(privateKey, "GCRegionRange") == 0)
             *value = (int64_t)size;
+        else if (strcmp(privateKey, "GCRegionSize") == 0)
+        {
+            // A 256th of the heap, 1 to 4 MiB. Upstream sizes regions for a range at least twice the memory it may use;
+            // here the range is the memory, so what regions waste is lost: each generation holds at least one region and
+            // LOH and POH a large one (8 units) each, 76 MiB of a 240 MiB heap at upstream's 4 MiB, and free basic
+            // regions back a large one only once the GC has returned them to the range, which it does gradually, not
+            // when a large allocation fails (OS-Plan D56).
+            size_t region = (size_t)1 << 20;
+            while (region < ((size_t)4 << 20) && region * 2 * 256 <= size)
+                region *= 2;
+            *value = (int64_t)region;
+        }
         else if (strcmp(privateKey, "GCgen0size") == 0)
         {
             // A sixteenth of the heap, 8 to 32 MiB: from the cache size the GC would take about 3 MiB, and every
@@ -250,6 +263,26 @@ extern "C"
         s_heap->GetMemoryInfo(&highLoad, &totalAvailable, &memLoad, heapBytes, fragmentedBytes, &committed, &promoted,
                               &pinned, &finalizing, &index, generation, &pausePct, &compaction, &concurrent, genInfo, pauseInfo, 0);
         *compacted = compaction ? 1 : 0;
+    }
+
+    // Why the GC refused an allocation: its last OOM record and where its heap went (logged before the kernel halts).
+    void osnet_gc_report_oom()
+    {
+        static const char* const reasons[] = { "none", "budget", "can't commit", "can't reserve", "no LOH space", "low memory", "unproductive full GC" };
+        const oom_history* oom = s_dacVars.oom_info;
+        uint64_t highLoad, totalAvailable, memLoad, heapBytes, fragmentedBytes, committed, promoted, pinned, finalizing, index;
+        uint32_t generation, pausePct;
+        bool compaction, concurrent;
+        uint64_t genInfo[5 * 4] = {};
+        uint64_t pauseInfo[2] = {};
+        s_heap->GetMemoryInfo(&highLoad, &totalAvailable, &memLoad, &heapBytes, &fragmentedBytes, &committed, &promoted,
+                              &pinned, &finalizing, &index, &generation, &pausePct, &compaction, &concurrent, genInfo, pauseInfo, 0);
+        char line[200];
+        snprintf(line, sizeof line, "out of memory (%s) allocating %zu bytes: heap %llu KiB, %llu KiB of it free between objects, %llu KiB committed of %llu KiB",
+                 (unsigned)oom->reason < sizeof reasons / sizeof *reasons ? reasons[oom->reason] : "?", oom->alloc_size,
+                 (unsigned long long)(heapBytes >> 10), (unsigned long long)(fragmentedBytes >> 10),
+                 (unsigned long long)(committed >> 10), (unsigned long long)(totalAvailable >> 10));
+        osnet_gcos_log(line);
     }
 
     void* osnet_gc_handle_alloc(Object* obj, int type) { NoStop noStop; return s_store->CreateHandleOfType(obj, (HandleType)type); }

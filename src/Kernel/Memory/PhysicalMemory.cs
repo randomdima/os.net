@@ -22,9 +22,12 @@ namespace OsNet.Kernel.Memory
         private static SpinLock s_lock;
 #pragma warning restore CS0649
         private static ulong s_hhdmOffset;
+        private static ulong s_lowestFreeFrames = ulong.MaxValue;
 
         public static ulong HhdmOffset => s_hhdmOffset;
         public static ulong FreeBytes => s_frames.FreeCount * FrameSize;
+        /// <summary>The fewest frames free since <see cref="ResetLowestFree"/>: how much of the reserve beside the GC heap was used at most.</summary>
+        public static ulong LowestFreeBytes => (s_lowestFreeFrames == ulong.MaxValue ? s_frames.FreeCount : s_lowestFreeFrames) * FrameSize;
         public static ulong ManagedBytes => s_frames.FrameCount * FrameSize;
 
         public static void Initialize(MemmapResponse* memmap, ulong hhdmOffset)
@@ -75,6 +78,7 @@ namespace OsNet.Kernel.Memory
             {
                 ulong flags = guard->Acquire();
                 bool allocated = s_frames.TryAllocate(out ulong frame);
+                NoteFree();
                 guard->Release(flags);
                 return allocated ? frame * FrameSize : 0;
             }
@@ -106,6 +110,7 @@ namespace OsNet.Kernel.Memory
             {
                 ulong flags = guard->Acquire();
                 allocated = s_frames.TryAllocateContiguous(frameCount, alignmentFrames, out first);
+                NoteFree();
                 guard->Release(flags);
             }
             if (!allocated)
@@ -126,6 +131,15 @@ namespace OsNet.Kernel.Memory
             }
             if (!freed)
                 Panic.Halt("invalid or double free of a physical frame");
+        }
+
+        /// <summary>Starts the low-water mark once the GC heap is carved out.</summary>
+        public static void ResetLowestFree() => s_lowestFreeFrames = s_frames.FreeCount;
+
+        private static void NoteFree()
+        {
+            if (s_frames.FreeCount < s_lowestFreeFrames)
+                s_lowestFreeFrames = s_frames.FreeCount;
         }
 
         public static bool IsAllocated(ulong physical) => !s_frames.IsFree(physical / FrameSize);
