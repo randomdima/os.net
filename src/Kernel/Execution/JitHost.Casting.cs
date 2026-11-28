@@ -21,7 +21,7 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.getBoxHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetBoxHelper);
             Set(JitCallback.getUnBoxHelper, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CorInfoHelpFunc>)&GetUnBoxHelper);
             Set(JitCallback.getDefaultComparerClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetDefaultComparerClass);
-            Set(JitCallback.getDefaultEqualityComparerClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetDefaultComparerClass);
+            Set(JitCallback.getDefaultEqualityComparerClass, (delegate*<IntPtr, IntPtr*, CORINFO_CLASS_STRUCT_*, CORINFO_CLASS_STRUCT_*>)&GetDefaultEqualityComparerClass);
             Set(JitCallback.getCastingHelper, (delegate*<IntPtr, IntPtr*, CORINFO_RESOLVED_TOKEN*, byte, CorInfoHelpFunc>)&GetCastingHelper);
         }
 
@@ -97,8 +97,26 @@ namespace OsNet.Kernel.Execution
         private static CorInfoHelpFunc GetUnBoxHelper(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* type)
             => HandleToObject(type).IsNullable ? CorInfoHelpFunc.CORINFO_HELP_UNBOX_NULLABLE : CorInfoHelpFunc.CORINFO_HELP_UNBOX;
 
-        /// <remarks>Unknown: no devirtualization of <c>Comparer&lt;T&gt;.Default</c> / <c>EqualityComparer&lt;T&gt;.Default</c>.</remarks>
-        private static CORINFO_CLASS_STRUCT_* GetDefaultComparerClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* elementType) => null;
+        /// <summary>The exact class <c>Comparer&lt;T&gt;.Default</c> returns (upstream getDefaultComparerClass).</summary>
+        /// <remarks>
+        /// The answer is the type ILC's IL for <c>Comparer&lt;T&gt;.Create</c> instantiates (the IL provider's), decided by
+        /// T's metadata alone, so it holds in every boot. Null for a canonical T.
+        /// </remarks>
+        private static CORINFO_CLASS_STRUCT_* GetDefaultComparerClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* elementType)
+            => DefaultComparer(HandleToObject(elementType), equality: false);
+
+        /// <summary>The exact class <c>EqualityComparer&lt;T&gt;.Default</c> returns (upstream getDefaultEqualityComparerClass).</summary>
+        private static CORINFO_CLASS_STRUCT_* GetDefaultEqualityComparerClass(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* elementType)
+            => DefaultComparer(HandleToObject(elementType), equality: true);
+
+        private static CORINFO_CLASS_STRUCT_* DefaultComparer(TypeDesc comparand, bool equality)
+        {
+            DependOnHierarchy(comparand.IsNullable ? comparand.Instantiation[0] : comparand);
+            TypeDesc comparer = equality
+                ? Internal.IL.Stubs.ComparerIntrinsics.GetEqualityComparerForType(comparand)
+                : Internal.IL.Stubs.ComparerIntrinsics.GetComparerForType(comparand);
+            return comparer != null ? ObjectToHandle(comparer) : null;
+        }
 
         /// <remarks>The specialized helpers ILC picks (CorInfoImpl.RyuJit getCastingHelper); all are CoreLib's TypeCast.</remarks>
         private static CorInfoHelpFunc GetCastingHelper(IntPtr self, IntPtr* exception, CORINFO_RESOLVED_TOKEN* token, byte throwing)

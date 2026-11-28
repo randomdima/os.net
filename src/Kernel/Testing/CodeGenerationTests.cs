@@ -4,8 +4,8 @@ namespace OsNet.Kernel.Testing
 {
     /// <summary>
     /// What the JIT is told about types to optimize with (Runtime-Perf-Plan.md S1): devirtualized calls reach the method
-    /// dispatch would, per shape. Against <c>objects.dll</c>'s <c>Devirtualization</c>, compiled optimized in the shared
-    /// context.
+    /// dispatch would, per shape, and the default comparers it is told of are the ones CoreLib creates. Against
+    /// <c>objects.dll</c>'s <c>Devirtualization</c> and <c>Comparers</c>, compiled optimized in the shared context.
     /// </summary>
     internal static unsafe class CodeGenerationTests
     {
@@ -23,6 +23,11 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.devirt_reabstraction", &Reabstraction);
             run.Run("ee.devirt_value_types", &ValueTypes);
             run.Run("ee.devirt_later_subclass", &LaterSubclass);
+            run.Run("ee.comparers_enum", &ComparersEnum);
+            run.Run("ee.comparers_nullable", &ComparersNullable);
+            run.Run("ee.comparers_string", &ComparersString);
+            run.Run("ee.comparers_equatable", &ComparersEquatable);
+            run.Run("ee.comparers_overridden_equals", &ComparersOverriddenEquals);
         }
 
         /// <summary>Compiles and calls <c>typeName.method</c> on this thread; <paramref name="devirtualized"/> counts the calls the JIT had resolved.</summary>
@@ -73,5 +78,15 @@ namespace OsNet.Kernel.Testing
             Assert.Equal(24500, (ulong)Call("Devirtualization", "WarmDispatch", out _), "Dispatch against objects.dll's own types");
             Assert.Equal(1656, (ulong)ExecutionEngine.Run("derived"), "derived.dll exit code: Dispatch reaches the later app's overrides");
         }
+
+        private static void ComparersEnum() => Check("Comparers", "Enums", 127, "enum comparers (bits of the checks that hold)", resolves: true);
+
+        private static void ComparersNullable() => Check("Comparers", "Nullables", 63, "nullable comparers (bits)", resolves: true);
+
+        private static void ComparersString() => Check("Comparers", "Strings", 63, "string comparers (bits)", resolves: true);
+
+        private static void ComparersEquatable() => Check("Comparers", "Equatables", 63, "IEquatable and IComparable comparers (bits)", resolves: true);
+
+        private static void ComparersOverriddenEquals() => Check("Comparers", "OverriddenEquals", 31, "comparers of a class overriding Equals (bits)", resolves: true);
     }
 }
