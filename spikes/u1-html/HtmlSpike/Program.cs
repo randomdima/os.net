@@ -7,7 +7,8 @@ using AngleSharp.Html.Parser;
 using HtmlSpike;
 using Mini = HtmlSpike.Mini;
 
-// htmlspike [SCALE] [ITERATIONS]: the U1 spike's document and style workloads (UI-Plan.md §3.2).
+// htmlspike [SCALE] [ITERATIONS] [parse]: the U1 spike's document and style workloads (UI-Plan.md §3.2); with "parse",
+// only the prototype's parser against the engine's (UI-Engine-Plan.md U1.1).
 int scale = args.Length > 0 ? int.Parse(args[0]) : 4;
 int iterations = args.Length > 1 ? int.Parse(args[1]) : 9;
 const string P = "htmlspike";
@@ -15,6 +16,18 @@ const string P = "htmlspike";
 var corpus = new Corpus(scale);
 Console.WriteLine($"{P}: {corpus.ElementCount} elements, {corpus.RuleCount} rules, html {corpus.Html.Length / 1024} KiB, " +
                   $"css {corpus.Css.Length / 1024} KiB, {Environment.ProcessorCount} CPUs");
+
+if (args.Length > 2 && args[2] == "parse")
+{
+    Bench.Run(P, "mini.parse_html", iterations, () => Mini.HtmlParser.Parse(corpus.Html, new Mini.Atoms()).ElementCount);
+    Bench.Run(P, "ui.parse_html", iterations, () =>
+    {
+        var diagnostics = new OsNet.Ui.Diagnostics();
+        OsNet.Ui.Dom.Document parsed = OsNet.Ui.Parsing.MarkupParser.Parse(corpus.Html, "corpus", new OsNet.Ui.AtomTable(), diagnostics);
+        return parsed != null ? diagnostics.Count : throw new InvalidOperationException(diagnostics[0].ToString());
+    });
+    return 0;
+}
 
 // AngleSharp: parsing only, then the stylesheet alone, then a document with CSS enabled and every element's computed style.
 var htmlParser = new HtmlParser();

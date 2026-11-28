@@ -4,4 +4,7 @@
   <PropertyGroup>
     <RootNamespace>OsNet.Ui</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OsNet.Ui.Tests" />
+  </ItemGroup>
 </Project>

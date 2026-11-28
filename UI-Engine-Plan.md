@@ -99,7 +99,8 @@ flowchart LR
 - **The atom table is our own.** It is an open-addressing table over spans, with its hash computed inline. The spike's parse cost was `Dictionary<string, int>`'s interface calls (finding 5).
 - **Dense atoms let buckets, filters and keyword dispatch be arrays,** not hash maps. That was the basis of the spike's 1.1-times-stock result.
 - **Atoms of the user-agent stylesheet and of the property and keyword registries are static,** so they stay the same in every document.
-- **Open details:** whether atoms are case-folded at intern time (HTML names) or compared case-sensitively (ids and classes, by spec); what the per-document table bounds.
+- **Decided in U1.1:** atoms are case-sensitive; the parser folds tag and attribute names to ASCII lower case before interning, and ids and classes stay as written. The well-known names (`KnownAtoms`: U1's elements, then the attributes it reads) are interned first in every table, so their atoms are constants.
+- **Open detail:** what bounds a table that many documents share (U5).
 
 ### 4.2 Document
 
@@ -108,7 +109,7 @@ flowchart LR
 - **The document API is .NET-shaped, not the W3C IDL.** It covers creating, inserting, removing and moving nodes, and setting attributes, classes and text. Every mutation sets dirty state (§3.3).
   - U4's authoring layer and U6's script bindings are built on this API; neither changes it.
 - **Element behaviour** (what `img`, `a` or later `input` do beyond being styled) lives in per-tag behaviour objects found through a registry, not in subclasses of element. In U1 only `img` has one (its source and intrinsic size).
-- **Open details:** whether text nodes keep `string` or a slice of the source; comment retention.
+- **Decided in U1.1:** text nodes keep a `string` (the source's characters, references decoded); comments are kept as nodes, so a document round-trips, and never render. The DOM's text class is `TextNode`, since `Text` would clash with the `OsNet.Ui.Text` namespace.
 
 ### 4.3 Markup parser
 
@@ -117,7 +118,7 @@ flowchart LR
 - **Linked stylesheets** (`<link rel="stylesheet">`) and images load through the resource port.
 - **It feeds the document through the same construction API that U6's spec parser will use,** so the two parsers are interchangeable.
 - **Spike:** 0.69 ms for 133 KiB in the guest. With our own atom table it should be close to stock's 0.23 ms.
-- **Open details:** whether unknown elements are errors or plain elements (recommended: plain elements, with a diagnostic).
+- **Decided in U1.1:** an unknown element is a plain element with a warning, and so is a `script`, which never runs.
 
 ### 4.4 CSS syntax and stylesheets
 
@@ -441,3 +442,30 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - `ui/OsNet.Ui.Text` has the first piece of the font reader: the table directory, refusing CFF outlines and tables that lie outside the file or fail their checksums.
   - `ui/OsNet.Ui.Vulkan` is empty until U1.8. `apps/HtmlView` takes the viewer's command line and says the engine does not render yet; it is not on the disk until U1.9.
   - `tests/UiTests` is in `make unit`. Its 9 tests cover the vendored fonts' tables, damaged files, diagnostics, and the reference set's completeness, its grid and its fonts.
+
+**U1.1 result (done, 2026-11-28).** The document layer: atoms, the DOM with its mutation API, the strict parser.
+
+- **Atom table** (`ui/OsNet.Ui/AtomTable.cs`): open addressing over spans with an inline FNV-1a hash, names in one char buffer, strings made only when asked for. The well-known names are constants (`KnownAtoms`).
+- **Document** (`ui/OsNet.Ui/Dom`):
+  - sealed `Element`, `TextNode` and `Comment` under `Node` and `ParentNode`, and `Document`;
+  - `AppendChild`, `InsertBefore` (it also moves nodes), `RemoveChild`, `SetAttribute`, `RemoveAttribute`, `TextNode.Data`, each setting §3.3's dirty flags and the "child" flags up the tree;
+  - the id and classes kept as atoms in step with their attributes;
+  - the previous and next element sibling, found by walking the siblings.
+- **Strict parser** (`ui/OsNet.Ui/Parsing/MarkupParser.cs`):
+  - It accepts what §4.3 lists: the doctype, comments, void elements with or without `/>`, the raw text of `style` and `script`, the escapable raw text of `title` and `textarea`, quoted and boolean attributes, and references ending in `;`.
+  - It folds names to lower case, turns line breaks into LF, and drops the line break after `<pre>` and `<textarea>`, as HTML does.
+  - It stops at the first error, with file, line and column. Eighteen malformed cases are tested, each with its exact location.
+  - The 2,125 named references are generated from WHATWG's table (`tools/gen-entities.py`, checked by `make ui-test`).
+- **Against Chromium:** each reference page parses without a diagnostic into Chromium's own tree: the same elements by path and the same text, in order (white-space-only text aside, which HTML5's tree builder moves where nothing renders it).
+- **Budget** (§7: parse markup ≤ 0.5 ms in the guest), on the spike's 2,852-element page (`htmlspike 4 25 parse`), with the host busy with other work:
+
+  | | Stock .NET, optimised | Guest, warm code cache | Allocated |
+  |---|---:|---:|---:|
+  | Engine parser | 0.55 ms (min 0.52) | 0.55–0.60 ms (min 0.51) | 1.0 MiB |
+  | Spike prototype (`Dictionary` atoms) | 0.36 ms | 0.71 ms | 0.56 MiB |
+
+  - The atom table did what finding 5 predicted: the guest now parses at stock's speed, where the prototype ran at twice stock. The guest's first parse takes 1.4 ms with the code cache warm, and 10 ms cold.
+  - The parser misses the target by about 10 %. It does more than the prototype did, keeping every attribute value and linking nodes both ways, and allocates twice as much.
+  - Fast paths for the parser (appending without the tree walk, attributes without re-marking) took it from 0.79 to 0.55 ms on stock. Replacing the per-tag string comparisons changed nothing, so the rest is the model itself.
+  - U1.9 profiles it against the revised budget before changing the model.
+- **Tests:** 40 in `tests/UiTests` (atoms, mutations and flags, the parser, the reference pages' trees).

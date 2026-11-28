@@ -520,6 +520,7 @@ venus-kernel: $(TEST_ISO) $(DISK_IMG)
 
 # The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
 ui-test:
+	python3 -I tools/gen-entities.py --check
 	dotnet test tests/UiTests --nologo -v q
 
 # The UI engine's Chromium references (tests/ui-reference): screenshots and geometry of tests/ui-reference/pages, rendered
