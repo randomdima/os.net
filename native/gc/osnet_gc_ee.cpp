@@ -192,10 +192,11 @@ public:
         }
         else if (strcmp(privateKey, "GCgen0size") == 0)
         {
-            // A sixteenth of the heap, 8 to 32 MiB: from the cache size the GC would take about 3 MiB, and every
-            // collection stops every CPU (measured on the allocation benchmark, 8 CPUs: 133 collections, 0.6-1.3x;
-            // with 16 MiB, 15 collections, 1.8-4.0x).
-            size_t gen0 = size / 16;
+            // An eighth of the heap, 8 to 32 MiB (32 MiB at 512 MiB of RAM). From the cache size the GC would take
+            // about 3 MiB under TCG, and each collection has a fixed cost (every CPU stopped, the old generation's cards
+            // scanned): under KVM a sixteenth gave the allocation benchmark 173 collections and 28% of its time in
+            // them, an eighth 95 and 18%, with Roslyn, HTTP and their heaps unchanged (Runtime-Perf-Plan.md §14).
+            size_t gen0 = size / 8;
             *value = (int64_t)(gen0 < ((size_t)8 << 20) ? ((size_t)8 << 20) : gen0 > ((size_t)32 << 20) ? ((size_t)32 << 20) : gen0);
         }
         else if (strcmp(privateKey, "GCHeapHardLimit") == 0)
