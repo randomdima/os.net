@@ -15,8 +15,21 @@ namespace OsNet.Vulkan.Abi
         [ThreadStatic]
         private static VkWriteDescriptorSet[] t_writes;
 
+        /// <summary>The image writes' infos, copied once from the app and checked and cleared in the copy.</summary>
+        [ThreadStatic]
+        private static VkDescriptorImageInfo[] t_imageInfos;
+
+        /// <summary>Image descriptors one vkUpdateDescriptorSets may write: bounds the scratch a call can make the front end allocate.</summary>
+        private const int MaxImageInfosPerUpdate = 1 << 16;
+
         private static bool IsBufferDescriptor(VkDescriptorType type) => type is VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER or VkDescriptorType.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
             or VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC or VkDescriptorType.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+
+        /// <summary>Input attachments are not among them: they need render passes (or dynamic rendering local read), which the front end lacks.</summary>
+        private static bool IsImageDescriptor(VkDescriptorType type) => type is VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER or VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+            or VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE or VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+
+        private static bool HasSampler(VkDescriptorType type) => type is VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER or VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 
         // ---- descriptors ----
 
@@ -28,18 +41,27 @@ namespace OsNet.Vulkan.Abi
                 if (target == null)
                     return VkResult.VK_ERROR_DEVICE_LOST;
                 if (pCreateInfo == null || pSetLayout == null || pCreateInfo->sType != VkStructureType.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
-                    || pCreateInfo->flags != 0 || (pCreateInfo->bindingCount != 0 && pCreateInfo->pBindings == null))
+                    || pCreateInfo->flags != 0 || (pCreateInfo->bindingCount != 0 && pCreateInfo->pBindings == null) || pCreateInfo->bindingCount > MaxBinding)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 uint size = 0;
                 for (uint i = 0; i < pCreateInfo->bindingCount; i++)
                 {
                     VkDescriptorSetLayoutBinding* binding = &pCreateInfo->pBindings[i];
-                    if (binding->binding >= MaxBinding || !IsBufferDescriptor(binding->descriptorType) || binding->pImmutableSamplers != null)
+                    if (binding->binding >= MaxBinding || !(IsBufferDescriptor(binding->descriptorType) || IsImageDescriptor(binding->descriptorType)))
                         return VkResult.VK_ERROR_VALIDATION_FAILED;
+                    if (HasSampler(binding->descriptorType) && binding->pImmutableSamplers != null)
+                    {
+                        for (uint s = 0; s < binding->descriptorCount; s++)
+                        {
+                            if (ChildOf<Sampler>(target, binding->pImmutableSamplers[s]) == null)
+                                return VkResult.VK_ERROR_VALIDATION_FAILED;
+                        }
+                    }
                     size = Math.Max(size, binding->binding + 1);
                 }
                 var types = new VkDescriptorType[size];
                 var counts = new uint[size];
+                var immutable = new bool[size];
                 for (uint i = 0; i < pCreateInfo->bindingCount; i++)
                 {
                     VkDescriptorSetLayoutBinding* binding = &pCreateInfo->pBindings[i];
@@ -47,13 +69,23 @@ namespace OsNet.Vulkan.Abi
                         return VkResult.VK_ERROR_VALIDATION_FAILED;
                     types[binding->binding] = binding->descriptorType;
                     counts[binding->binding] = binding->descriptorCount;
+                    immutable[binding->binding] = HasSampler(binding->descriptorType) && binding->pImmutableSamplers != null && binding->descriptorCount != 0;
                 }
-                var layout = new DescriptorSetLayout(target, types, counts);
+                var layout = new DescriptorSetLayout(target, types, counts, immutable);
                 Driver.Add(layout);
                 try
                 {
+                    // pImmutableSamplers is ignored for types without a sampler, and Venus would follow it.
+                    VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[(int)pCreateInfo->bindingCount];
+                    for (uint i = 0; i < pCreateInfo->bindingCount; i++)
+                    {
+                        bindings[i] = pCreateInfo->pBindings[i];
+                        if (!HasSampler(bindings[i].descriptorType))
+                            bindings[i].pImmutableSamplers = null;
+                    }
                     VkDescriptorSetLayoutCreateInfo info = *pCreateInfo;
-                    info.pNext = null;                  // binding flags: none in V3
+                    info.pNext = null;                  // binding flags: none
+                    info.pBindings = pCreateInfo->bindingCount != 0 ? bindings : null;
                     layout.Backend = target.Backend.CreateDescriptorSetLayout(&info, layout.Handle);
                 }
                 catch
@@ -237,9 +269,14 @@ namespace OsNet.Vulkan.Abi
         }
 
         /// <summary>
-        /// Checks every write against its set's layout and the buffers it names, then hands the backend copies whose
-        /// members the descriptor type ignores are null: the spec lets an app leave garbage there, and Venus would follow it.
+        /// Checks every write against its set's layout and the objects it names, then hands the backend copies whose
+        /// members the descriptor type ignores are null (or VK_NULL_HANDLE): the spec lets an app leave garbage there,
+        /// and Venus would follow it.
         /// </summary>
+        /// <remarks>
+        /// Each write, and each image write's infos, is read from the app once into scratch and checked there: the app
+        /// may change its arrays meanwhile from another thread. Buffer infos are checked in place (V3's rule).
+        /// </remarks>
         public static void vkUpdateDescriptorSets(nint device, uint descriptorWriteCount, VkWriteDescriptorSet* pDescriptorWrites, uint descriptorCopyCount, VkCopyDescriptorSet* pDescriptorCopies)
         {
             Device target = DeviceOf(device);
@@ -251,19 +288,82 @@ namespace OsNet.Vulkan.Abi
             VkWriteDescriptorSet[] writes = t_writes;
             if (writes == null || writes.Length < descriptorWriteCount)
                 t_writes = writes = new VkWriteDescriptorSet[Math.Max(descriptorWriteCount, 16)];
+            long imageCount = 0;
             for (uint i = 0; i < descriptorWriteCount; i++)
             {
                 VkWriteDescriptorSet write = pDescriptorWrites[i];
-                if (!ValidWrite(target, &write))
+                if (!ValidTarget(target, &write))
                 {
                     Driver.Invalid("vkUpdateDescriptorSets with an invalid write");
                     return;
                 }
-                write.pNext = null;
-                write.pImageInfo = null;
-                write.pTexelBufferView = null;
+                if (IsImageDescriptor(write.descriptorType))
+                    imageCount += write.descriptorCount;
                 writes[i] = write;
             }
+            if (imageCount > MaxImageInfosPerUpdate)
+            {
+                Driver.Invalid("vkUpdateDescriptorSets with more image descriptors than " + MaxImageInfosPerUpdate);
+                return;
+            }
+            VkDescriptorImageInfo[] images = t_imageInfos;
+            if (images == null || images.Length < imageCount)
+                t_imageInfos = images = new VkDescriptorImageInfo[Math.Max((int)imageCount, 16)];
+            fixed (VkDescriptorImageInfo* imageInfos = images)
+            fixed (VkWriteDescriptorSet* snapshot = writes)
+            {
+                VkDescriptorImageInfo* next = imageInfos;
+                for (uint i = 0; i < descriptorWriteCount; i++)
+                {
+                    VkWriteDescriptorSet* write = &snapshot[i];
+                    write->pNext = null;
+                    write->pTexelBufferView = null;
+                    bool valid;
+                    if (IsImageDescriptor(write->descriptorType))
+                    {
+                        // The set may have gone since ValidTarget: freeing it now is the app's race, not a crash of the front end.
+                        DescriptorSet set = ChildOf<DescriptorSet>(target, write->dstSet);
+                        valid = set != null && write->pImageInfo != null;
+                        if (valid)
+                        {
+                            int count = (int)write->descriptorCount;
+                            new ReadOnlySpan<VkDescriptorImageInfo>(write->pImageInfo, count).CopyTo(new Span<VkDescriptorImageInfo>(next, count));
+                            write->pImageInfo = next;
+                            write->pBufferInfo = null;
+                            next += count;
+                            valid = ValidImageWrite(target, set.Layout, write);
+                        }
+                    }
+                    else
+                    {
+                        write->pImageInfo = null;
+                        valid = ValidBufferWrite(target, write);
+                    }
+                    if (!valid)
+                    {
+                        Driver.Invalid("vkUpdateDescriptorSets with an invalid write");
+                        return;
+                    }
+                }
+                if (!ValidCopies(target, descriptorCopyCount, pDescriptorCopies))
+                {
+                    Driver.Invalid("vkUpdateDescriptorSets with an invalid copy");
+                    return;
+                }
+                try
+                {
+                    target.Backend.UpdateDescriptorSets(new ReadOnlySpan<VkWriteDescriptorSet>(writes, 0, (int)descriptorWriteCount),
+                        new ReadOnlySpan<VkCopyDescriptorSet>(pDescriptorCopies, (int)descriptorCopyCount));
+                }
+                catch (Exception e)
+                {
+                    Ignored(nameof(vkUpdateDescriptorSets), e);
+                }
+            }
+        }
+
+        private static bool ValidCopies(Device target, uint descriptorCopyCount, VkCopyDescriptorSet* pDescriptorCopies)
+        {
             for (uint i = 0; i < descriptorCopyCount; i++)
             {
                 VkCopyDescriptorSet* copy = &pDescriptorCopies[i];
@@ -272,33 +372,30 @@ namespace OsNet.Vulkan.Abi
                 if (copy->sType != VkStructureType.VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET || source == null || destination == null
                     || !InBinding(source.Layout, copy->srcBinding, copy->srcArrayElement, copy->descriptorCount)
                     || !InBinding(destination.Layout, copy->dstBinding, copy->dstArrayElement, copy->descriptorCount)
-                    || source.Layout.Types[copy->srcBinding] != destination.Layout.Types[copy->dstBinding])
-                {
-                    Driver.Invalid("vkUpdateDescriptorSets with an invalid copy");
-                    return;
-                }
+                    || source.Layout.Types[copy->srcBinding] != destination.Layout.Types[copy->dstBinding]
+                    || (destination.Layout.Types[copy->dstBinding] == VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER && destination.Layout.ImmutableSamplers[copy->dstBinding]))
+                    return false;
             }
-            try
-            {
-                target.Backend.UpdateDescriptorSets(new ReadOnlySpan<VkWriteDescriptorSet>(writes, 0, (int)descriptorWriteCount),
-                    new ReadOnlySpan<VkCopyDescriptorSet>(pDescriptorCopies, (int)descriptorCopyCount));
-            }
-            catch (Exception e)
-            {
-                Ignored(nameof(vkUpdateDescriptorSets), e);
-            }
+            return true;
         }
 
         private static bool InBinding(DescriptorSetLayout layout, uint binding, uint element, uint count)
             => binding < layout.Counts.Length && count != 0 && element < layout.Counts[binding] && count <= layout.Counts[binding] - element;
 
-        private static bool ValidWrite(Device device, VkWriteDescriptorSet* write)
+        /// <summary>The write's set, binding range and type agree with the set's layout.</summary>
+        private static bool ValidTarget(Device device, VkWriteDescriptorSet* write)
         {
-            if (write->sType != VkStructureType.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET || !IsBufferDescriptor(write->descriptorType) || write->pBufferInfo == null)
+            if (write->sType != VkStructureType.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
+                || !(IsBufferDescriptor(write->descriptorType) || IsImageDescriptor(write->descriptorType)))
                 return false;
             DescriptorSet set = ChildOf<DescriptorSet>(device, write->dstSet);
-            if (set == null || !InBinding(set.Layout, write->dstBinding, write->dstArrayElement, write->descriptorCount)
-                || set.Layout.Types[write->dstBinding] != write->descriptorType)
+            return set != null && InBinding(set.Layout, write->dstBinding, write->dstArrayElement, write->descriptorCount)
+                   && set.Layout.Types[write->dstBinding] == write->descriptorType;
+        }
+
+        private static bool ValidBufferWrite(Device device, VkWriteDescriptorSet* write)
+        {
+            if (write->pBufferInfo == null)
                 return false;
             for (uint i = 0; i < write->descriptorCount; i++)
             {
@@ -310,6 +407,47 @@ namespace OsNet.Vulkan.Abi
             }
             return true;
         }
+
+        /// <summary>
+        /// Checks the write's image infos (the front end's own copy) and clears what its type ignores: the image of a
+        /// sampler, the sampler of an image, and a sampler the binding's immutable samplers replace. Samplers must be the
+        /// device's; views must be of the device's images, with the usage their type needs, in a layout it may be read
+        /// (or, for storage, written) in.
+        /// </summary>
+        private static bool ValidImageWrite(Device device, DescriptorSetLayout layout, VkWriteDescriptorSet* write)
+        {
+            VkDescriptorType type = write->descriptorType;
+            bool immutable = layout.ImmutableSamplers[write->dstBinding];
+            if (type == VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER && immutable)
+                return false;
+            bool sampler = HasSampler(type) && !immutable, image = type != VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER;
+            bool storage = type == VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            uint usage = (uint)(storage ? VkImageUsageFlagBits.VK_IMAGE_USAGE_STORAGE_BIT : VkImageUsageFlagBits.VK_IMAGE_USAGE_SAMPLED_BIT);
+            for (uint i = 0; i < write->descriptorCount; i++)
+            {
+                VkDescriptorImageInfo* info = &write->pImageInfo[i];
+                if (!sampler)
+                    info->sampler = 0;
+                else if (ChildOf<Sampler>(device, info->sampler) == null)
+                    return false;
+                if (!image)
+                {
+                    info->imageView = 0;
+                    info->imageLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED;
+                    continue;
+                }
+                ImageView view = ChildOf<ImageView>(device, info->imageView);
+                if (view == null || (view.Image.Usage & usage) == 0
+                    || !(storage ? info->imageLayout == VkImageLayout.VK_IMAGE_LAYOUT_GENERAL : IsReadLayout(info->imageLayout)))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool IsReadLayout(VkImageLayout layout) => layout is VkImageLayout.VK_IMAGE_LAYOUT_GENERAL or VkImageLayout.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+            or VkImageLayout.VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL or VkImageLayout.VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            or VkImageLayout.VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL or VkImageLayout.VK_IMAGE_LAYOUT_STENCIL_READ_ONLY_OPTIMAL
+            or VkImageLayout.VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL or VkImageLayout.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL;
 
         // ---- pipelines ----
 

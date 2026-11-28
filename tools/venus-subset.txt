@@ -99,6 +99,10 @@ vkCmdCopyBufferToImage
 vkCmdCopyImageToBuffer
 vkCmdCopyImage
 
+# Samplers and image descriptors (Tech-Debt.md S38)
+vkCreateSampler
+vkDestroySampler
+
 # Graphics: dynamic rendering (Vulkan 1.3 core), no render passes
 vkCreateGraphicsPipelines
 vkCmdBeginRendering

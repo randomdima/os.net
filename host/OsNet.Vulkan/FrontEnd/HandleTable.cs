@@ -29,6 +29,7 @@ namespace OsNet.Vulkan.FrontEnd
         DisplayMode,
         Surface,
         Swapchain,
+        Sampler,
     }
 
     /// <summary>

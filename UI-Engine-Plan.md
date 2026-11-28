@@ -357,3 +357,23 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Whether U1 includes** `@media` by viewport size, `!important` and `@font-face` (§4.4).
 - **Reference geometry:** extracted with `--dump-dom` and an inline script, or through the DevTools protocol (U1.0).
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
+
+## 11. Results
+
+**S38 result (done, 2026-11-28).** The Vulkan front end has samplers and image descriptors; a sample samples three ways and matches the host's own driver bit for bit.
+
+- **Protocol.** `vkCreateSampler` and `vkDestroySampler` joined `tools/venus-subset.txt`; the generated encoder already carried image descriptor infos. New reference streams from venus-protocol's C encoder (`tools/venus-vectors`) match the C# encoder byte for byte: a sampler with every member set, its destruction, a layout with immutable samplers, a sampled image and a storage image, and a write of combined image samplers.
+- **Front end** (`host/OsNet.Vulkan`):
+  - **Samplers:** core Vulkan 1.0 samplers, a new handle kind and backend call. Filters, address modes, border colours and compare operations stay within core 1.0, anisotropy needs the device's `samplerAnisotropy` feature (now recorded at `vkCreateDevice`) and stays within its limit, the LOD bias within `maxSamplerLodBias`, and unnormalised coordinates follow their rules. A chained structure (reduction mode, Y'CbCr conversion, custom border colour) is refused rather than dropped, since dropping it would change what the sampler does.
+  - **Layouts:** combined image samplers, sampled images, samplers and storage images, with immutable samplers checked to be the device's. `pImmutableSamplers` is cleared for types without a sampler, because Venus would follow it. Input attachments stay refused: they need render passes, which the front end does not have.
+  - **Writes:** each write and its image infos are read from the app once into scratch, then checked and cleared there, since the app may change its arrays from another thread meanwhile. Samplers must be the device's unless the binding's are immutable. Views must be the device's, with `SAMPLED` (or `STORAGE`) usage, in a read-only or `GENERAL` layout (storage: `GENERAL` only). What a type ignores reaches Venus as `VK_NULL_HANDLE`. One call writes at most 65,536 image descriptors. Copies into an immutable sampler binding are refused.
+  - **Image views** need their image bound to memory, as the specification requires.
+- **Sample** `apps/Textures` (`run textures`):
+  - It draws three quads: a 4×4 palette uploaded through a staging buffer with padded rows (`vkCmdCopyBufferToImage`), magnified through a combined image sampler (linear, clamped); the same palette tiled through a sampled image and a separate sampler (nearest, repeated, scrolling); and a 64×64 pattern a compute shader writes once as a storage image, sampled in `GENERAL` through an immutable sampler.
+  - `--check` compares 24 probes with the same sampling done on the CPU.
+  - Harness scene `textures` (frame 60, `RASTER`): off screen, from the swapchain and on the scanout, all bit-identical to the reference rendered by host RADV. The other scenes are unchanged, and nothing is allocated per frame.
+- **Tests:** host tests 144 (three new front-end tests for samplers, image writes and layouts; the encoder vectors). `make venus-test` passes. Its timing baselines were mostly unjudged because the host GPU was 92–100% busy during the run; the two judged (ring-0 fence, Venus reply) are within their baselines.
+- **Not covered, and why:**
+  - The front end does not check that an image's format supports sampling or storage (`VkFormatFeatureFlags`); the host driver decides.
+  - Descriptors do not keep their views and samplers alive, as they never kept buffers alive: destroying one while a set still names it is the app's error, contained in its own Venus context.
+  - Buffer infos and immutable sampler arrays are still checked in place in app memory, as since V3.

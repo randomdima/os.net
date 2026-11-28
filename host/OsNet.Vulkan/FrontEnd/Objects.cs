@@ -63,6 +63,10 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>The surface formats its swapchains offer, asked of the backend once.</summary>
         public VkSurfaceFormatKHR[] SurfaceFormats { get; set; }
+
+        /// <summary>The sampler limits its samplers are checked against.</summary>
+        public float MaxSamplerAnisotropy { get; set; }
+        public float MaxSamplerLodBias { get; set; }
     }
 
     internal sealed class Device(Instance instance, PhysicalDevice physicalDevice) : VkObject(instance)
@@ -74,6 +78,9 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>VK_KHR_swapchain was enabled.</summary>
         public bool Swapchains { get; set; }
+
+        /// <summary>The samplerAnisotropy feature was enabled.</summary>
+        public bool SamplerAnisotropy { get; set; }
     }
 
     internal sealed class Queue(Device device, uint family, uint index) : VkObject(device.Instance)
@@ -122,13 +129,16 @@ namespace OsNet.Vulkan.FrontEnd
         public DeviceMemory Memory { get; set; }
     }
 
-    internal sealed class DescriptorSetLayout(Device device, VkDescriptorType[] types, uint[] counts) : DeviceChild(device)
+    internal sealed class DescriptorSetLayout(Device device, VkDescriptorType[] types, uint[] counts, bool[] immutableSamplers) : DeviceChild(device)
     {
         public override ObjectKind Kind => ObjectKind.DescriptorSetLayout;
 
         /// <summary>By binding number; a binding not in the layout has count 0.</summary>
         public VkDescriptorType[] Types { get; } = types;
         public uint[] Counts { get; } = counts;
+
+        /// <summary>By binding number: the layout fixes the binding's samplers, so writes leave them alone.</summary>
+        public bool[] ImmutableSamplers { get; } = immutableSamplers;
     }
 
     internal sealed class DescriptorPool(Device device, uint flags) : DeviceChild(device)
@@ -188,6 +198,11 @@ namespace OsNet.Vulkan.FrontEnd
     {
         public override ObjectKind Kind => ObjectKind.ImageView;
         public Image Image { get; } = image;
+    }
+
+    internal sealed class Sampler(Device device) : DeviceChild(device)
+    {
+        public override ObjectKind Kind => ObjectKind.Sampler;
     }
 
     /// <summary>What the front end knows of a binary semaphore's payload, so no wait reaches the host without a signal before it.</summary>

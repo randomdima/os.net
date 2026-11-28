@@ -204,7 +204,7 @@ namespace OsNet.Vulkan.Abi
                 if (pCreateInfo == null || pView == null || pCreateInfo->sType != VkStructureType.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 Image image = ChildOf<Image>(target, pCreateInfo->image);
-                if (image == null || !InRange(image, pCreateInfo->subresourceRange))
+                if (image == null || image.Memory == null || !InRange(image, pCreateInfo->subresourceRange))
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 var view = new ImageView(target, image);
                 Driver.Add(view);
@@ -230,6 +230,67 @@ namespace OsNet.Vulkan.Abi
 
         public static void vkDestroyImageView(nint device, ulong imageView, VkAllocationCallbacks* pAllocator)
             => DestroyChild<ImageView>(device, imageView, nameof(vkDestroyImageView));
+
+        // ---- samplers ----
+
+        /// <summary>
+        /// Core Vulkan 1.0 samplers: no chained structures (reduction modes, Y'CbCr conversions, custom border colours),
+        /// no flags, no mirror-clamp-to-edge (a 1.2 feature) or cubic filtering.
+        /// </summary>
+        public static VkResult vkCreateSampler(nint device, VkSamplerCreateInfo* pCreateInfo, VkAllocationCallbacks* pAllocator, ulong* pSampler)
+        {
+            try
+            {
+                Device target = DeviceOf(device);
+                if (target == null)
+                    return VkResult.VK_ERROR_DEVICE_LOST;
+                if (pCreateInfo == null || pSampler == null || pCreateInfo->sType != VkStructureType.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO || pCreateInfo->pNext != null
+                    || !ValidSampler(target, pCreateInfo))
+                    return VkResult.VK_ERROR_VALIDATION_FAILED;
+                var sampler = new Sampler(target);
+                Driver.Add(sampler);
+                try
+                {
+                    sampler.Backend = target.Backend.CreateSampler(pCreateInfo, sampler.Handle);
+                }
+                catch
+                {
+                    Driver.Remove(sampler);
+                    throw;
+                }
+                *pSampler = sampler.Handle;
+                return VkResult.VK_SUCCESS;
+            }
+            catch (Exception e)
+            {
+                return Failed(e);
+            }
+        }
+
+        private static bool ValidSampler(Device device, VkSamplerCreateInfo* info)
+        {
+            static bool Filter(VkFilter filter) => filter is VkFilter.VK_FILTER_NEAREST or VkFilter.VK_FILTER_LINEAR;
+            static bool Address(VkSamplerAddressMode mode) => mode is >= VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_REPEAT and <= VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+            static bool Clamped(VkSamplerAddressMode mode) => mode is VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE or VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+
+            PhysicalDevice physical = device.PhysicalDevice;
+            if (info->flags != 0 || !Filter(info->magFilter) || !Filter(info->minFilter)
+                || info->mipmapMode is not (VkSamplerMipmapMode.VK_SAMPLER_MIPMAP_MODE_NEAREST or VkSamplerMipmapMode.VK_SAMPLER_MIPMAP_MODE_LINEAR)
+                || !Address(info->addressModeU) || !Address(info->addressModeV) || !Address(info->addressModeW)
+                || info->borderColor is < VkBorderColor.VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK or > VkBorderColor.VK_BORDER_COLOR_INT_OPAQUE_WHITE
+                || !(Math.Abs(info->mipLodBias) <= physical.MaxSamplerLodBias) || !(info->minLod <= info->maxLod))
+                return false;
+            if (info->anisotropyEnable != 0 && (!device.SamplerAnisotropy || !(info->maxAnisotropy >= 1 && info->maxAnisotropy <= physical.MaxSamplerAnisotropy)))
+                return false;
+            if (info->compareEnable != 0 && info->compareOp is < VkCompareOp.VK_COMPARE_OP_NEVER or > VkCompareOp.VK_COMPARE_OP_ALWAYS)
+                return false;
+            return info->unnormalizedCoordinates == 0
+                   || (info->minFilter == info->magFilter && info->mipmapMode == VkSamplerMipmapMode.VK_SAMPLER_MIPMAP_MODE_NEAREST && info->minLod == 0 && info->maxLod == 0
+                       && Clamped(info->addressModeU) && Clamped(info->addressModeV) && info->anisotropyEnable == 0 && info->compareEnable == 0);
+        }
+
+        public static void vkDestroySampler(nint device, ulong sampler, VkAllocationCallbacks* pAllocator)
+            => DestroyChild<Sampler>(device, sampler, nameof(vkDestroySampler));
 
         // ---- semaphores ----
 

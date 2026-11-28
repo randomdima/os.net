@@ -159,6 +159,8 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkGetImageSubresourceLayout), (nint)(delegate*<nint, ulong, VkImageSubresource*, VkSubresourceLayout*, void>)&VulkanAbi.vkGetImageSubresourceLayout, Level.Device);
             Add(nameof(VulkanAbi.vkCreateImageView), (nint)(delegate*<nint, VkImageViewCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateImageView, Level.Device);
             Add(nameof(VulkanAbi.vkDestroyImageView), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroyImageView, Level.Device);
+            Add(nameof(VulkanAbi.vkCreateSampler), (nint)(delegate*<nint, VkSamplerCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateSampler, Level.Device);
+            Add(nameof(VulkanAbi.vkDestroySampler), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySampler, Level.Device);
             Add(nameof(VulkanAbi.vkCmdPipelineBarrier2), (nint)(delegate*<nint, VkDependencyInfo*, void>)&VulkanAbi.vkCmdPipelineBarrier2, Level.Device);
             Add(nameof(VulkanAbi.vkCmdClearColorImage), (nint)(delegate*<nint, ulong, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void>)&VulkanAbi.vkCmdClearColorImage, Level.Device);
             Add(nameof(VulkanAbi.vkCmdCopyBufferToImage), (nint)(delegate*<nint, ulong, ulong, VkImageLayout, uint, VkBufferImageCopy*, void>)&VulkanAbi.vkCmdCopyBufferToImage, Level.Device);

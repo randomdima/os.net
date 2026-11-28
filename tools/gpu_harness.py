@@ -60,9 +60,11 @@ SCENES = {
     # Q4.28 fixed point with exact products: every pixel is reproducible.
     "mandelbrot": Scene("mandelbrot", 240, EXACT),
     "text3d": Scene("text3d", 90, RASTER),
+    # Linear filtering of a magnified texture: a GPU's sub-texel precision moves values, not edges.
+    "textures": Scene("textures", 60, RASTER),
 }
 
-APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot", "text3d": "Text3D"}
+APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot", "text3d": "Text3D", "textures": "Textures"}
 
 
 def scene_arguments(name):

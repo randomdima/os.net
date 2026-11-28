@@ -89,6 +89,8 @@ namespace OsNet.Vulkan.Venus
         VK_COMMAND_TYPE_vkCmdCopyBufferToImage_EXT = 115,
         VK_COMMAND_TYPE_vkCmdCopyImageToBuffer_EXT = 116,
         VK_COMMAND_TYPE_vkCmdCopyImage_EXT = 113,
+        VK_COMMAND_TYPE_vkCreateSampler_EXT = 70,
+        VK_COMMAND_TYPE_vkDestroySampler_EXT = 71,
         VK_COMMAND_TYPE_vkCreateGraphicsPipelines_EXT = 65,
         VK_COMMAND_TYPE_vkCmdBeginRendering_EXT = 213,
         VK_COMMAND_TYPE_vkCmdEndRendering_EXT = 214,
@@ -126,6 +128,10 @@ namespace OsNet.Vulkan.Venus
         public static void vn_decode_VkBlendOp(VnDecoder* dec, VkBlendOp* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkBlendOp_array(VnEncoder* enc, VkBlendOp* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
         public static void vn_decode_VkBlendOp_array(VnDecoder* dec, VkBlendOp* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkBorderColor(VnEncoder* enc, VkBorderColor* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkBorderColor(VnDecoder* dec, VkBorderColor* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkBorderColor_array(VnEncoder* enc, VkBorderColor* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkBorderColor_array(VnDecoder* dec, VkBorderColor* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
         public static void vn_encode_VkBufferCreateFlagBits(VnEncoder* enc, VkBufferCreateFlagBits* val) => vn_encode_int32_t(enc, (int*)val);
         public static void vn_decode_VkBufferCreateFlagBits(VnDecoder* dec, VkBufferCreateFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkBufferCreateFlagBits_array(VnEncoder* enc, VkBufferCreateFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
@@ -218,6 +224,10 @@ namespace OsNet.Vulkan.Venus
         public static void vn_decode_VkFenceCreateFlagBits(VnDecoder* dec, VkFenceCreateFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkFenceCreateFlagBits_array(VnEncoder* enc, VkFenceCreateFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
         public static void vn_decode_VkFenceCreateFlagBits_array(VnDecoder* dec, VkFenceCreateFlagBits* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkFilter(VnEncoder* enc, VkFilter* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkFilter(VnDecoder* dec, VkFilter* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkFilter_array(VnEncoder* enc, VkFilter* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkFilter_array(VnDecoder* dec, VkFilter* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
         public static void vn_encode_VkFormat(VnEncoder* enc, VkFormat* val) => vn_encode_int32_t(enc, (int*)val);
         public static void vn_decode_VkFormat(VnDecoder* dec, VkFormat* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkFormat_array(VnEncoder* enc, VkFormat* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
@@ -366,6 +376,18 @@ namespace OsNet.Vulkan.Venus
         public static void vn_decode_VkSampleCountFlagBits(VnDecoder* dec, VkSampleCountFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkSampleCountFlagBits_array(VnEncoder* enc, VkSampleCountFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
         public static void vn_decode_VkSampleCountFlagBits_array(VnDecoder* dec, VkSampleCountFlagBits* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkSamplerAddressMode(VnEncoder* enc, VkSamplerAddressMode* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkSamplerAddressMode(VnDecoder* dec, VkSamplerAddressMode* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkSamplerAddressMode_array(VnEncoder* enc, VkSamplerAddressMode* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkSamplerAddressMode_array(VnDecoder* dec, VkSamplerAddressMode* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkSamplerCreateFlagBits(VnEncoder* enc, VkSamplerCreateFlagBits* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkSamplerCreateFlagBits(VnDecoder* dec, VkSamplerCreateFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkSamplerCreateFlagBits_array(VnEncoder* enc, VkSamplerCreateFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkSamplerCreateFlagBits_array(VnDecoder* dec, VkSamplerCreateFlagBits* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkSamplerMipmapMode(VnEncoder* enc, VkSamplerMipmapMode* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkSamplerMipmapMode(VnDecoder* dec, VkSamplerMipmapMode* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkSamplerMipmapMode_array(VnEncoder* enc, VkSamplerMipmapMode* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkSamplerMipmapMode_array(VnDecoder* dec, VkSamplerMipmapMode* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
         public static void vn_encode_VkSemaphoreType(VnEncoder* enc, VkSemaphoreType* val) => vn_encode_int32_t(enc, (int*)val);
         public static void vn_decode_VkSemaphoreType(VnDecoder* dec, VkSemaphoreType* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkSemaphoreType_array(VnEncoder* enc, VkSemaphoreType* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
@@ -3607,6 +3629,40 @@ namespace OsNet.Vulkan.Venus
             vn_encode_VkExtent3D(enc, &val->extent);
         }
 
+        // VkSamplerCreateInfo
+        public static void vn_encode_VkSamplerCreateInfo_pnext(VnEncoder* enc, void* val)
+        {
+            vn_encode_simple_pointer(enc, null);
+        }
+
+        public static void vn_encode_VkSamplerCreateInfo_self(VnEncoder* enc, VkSamplerCreateInfo* val)
+        {
+            vn_encode_VkFlags(enc, &val->flags);
+            vn_encode_VkFilter(enc, &val->magFilter);
+            vn_encode_VkFilter(enc, &val->minFilter);
+            vn_encode_VkSamplerMipmapMode(enc, &val->mipmapMode);
+            vn_encode_VkSamplerAddressMode(enc, &val->addressModeU);
+            vn_encode_VkSamplerAddressMode(enc, &val->addressModeV);
+            vn_encode_VkSamplerAddressMode(enc, &val->addressModeW);
+            vn_encode_float(enc, &val->mipLodBias);
+            vn_encode_VkBool32(enc, &val->anisotropyEnable);
+            vn_encode_float(enc, &val->maxAnisotropy);
+            vn_encode_VkBool32(enc, &val->compareEnable);
+            vn_encode_VkCompareOp(enc, &val->compareOp);
+            vn_encode_float(enc, &val->minLod);
+            vn_encode_float(enc, &val->maxLod);
+            vn_encode_VkBorderColor(enc, &val->borderColor);
+            vn_encode_VkBool32(enc, &val->unnormalizedCoordinates);
+        }
+
+        public static void vn_encode_VkSamplerCreateInfo(VnEncoder* enc, VkSamplerCreateInfo* val)
+        {
+            VkStructureType stype = VkStructureType.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+            vn_encode_VkStructureType(enc, &stype);
+            vn_encode_VkSamplerCreateInfo_pnext(enc, val->pNext);
+            vn_encode_VkSamplerCreateInfo_self(enc, val);
+        }
+
         // VkVertexInputBindingDescription
         public static void vn_encode_VkVertexInputBindingDescription(VnEncoder* enc, VkVertexInputBindingDescription* val)
         {
@@ -6732,6 +6788,66 @@ namespace OsNet.Vulkan.Venus
             /* skip dstImageLayout */
             /* skip regionCount */
             /* skip pRegions */
+        }
+
+        // vkCreateSampler
+        public static void vn_encode_vkCreateSampler(VnEncoder* enc, uint cmd_flags, ulong device, VkSamplerCreateInfo* pCreateInfo, VkAllocationCallbacks* pAllocator, ulong* pSampler)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkCreateSampler_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkDevice(enc, &device);
+            if (vn_encode_simple_pointer(enc, pCreateInfo))
+                vn_encode_VkSamplerCreateInfo(enc, pCreateInfo);
+            if (vn_encode_simple_pointer(enc, pAllocator))
+                vn_unsupported();
+            if (vn_encode_simple_pointer(enc, pSampler))
+                vn_encode_VkSampler(enc, pSampler);
+        }
+
+        public static VkResult vn_decode_vkCreateSampler_reply(VnDecoder* dec, ulong device, VkSamplerCreateInfo* pCreateInfo, VkAllocationCallbacks* pAllocator, ulong* pSampler)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkCreateSampler_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            VkResult ret = default;
+            vn_decode_VkResult(dec, &ret);
+            /* skip device */
+            /* skip pCreateInfo */
+            /* skip pAllocator */
+            if (vn_decode_simple_pointer(dec))
+            {
+                vn_decode_VkSampler(dec, pSampler);
+            }
+            else
+            {
+                pSampler = null;
+            }
+            return ret;
+        }
+
+        // vkDestroySampler
+        public static void vn_encode_vkDestroySampler(VnEncoder* enc, uint cmd_flags, ulong device, ulong sampler, VkAllocationCallbacks* pAllocator)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkDestroySampler_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkDevice(enc, &device);
+            vn_encode_VkSampler(enc, &sampler);
+            if (vn_encode_simple_pointer(enc, pAllocator))
+                vn_unsupported();
+        }
+
+        public static void vn_decode_vkDestroySampler_reply(VnDecoder* dec, ulong device, ulong sampler, VkAllocationCallbacks* pAllocator)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkDestroySampler_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            /* skip device */
+            /* skip sampler */
+            /* skip pAllocator */
         }
 
         // vkCreateGraphicsPipelines

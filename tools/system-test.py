@@ -646,6 +646,9 @@ VENUS_STEPS = [
     # Depth, indexed and instanced draws, and blending (V5).
     ("run cubes 3 --check", ["on the screen", "the first frame shows the cubes in depth under the band", " 0 B allocated over the ",
                              "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "cubes exited with 0"]),
+    # Samplers, sampled and storage images, an upload through vkCmdCopyBufferToImage (Tech-Debt.md S38).
+    ("run textures 3 --check", ["on the screen", "the palette filtered, tiled and the pattern sampled where they belong", " 0 B allocated over the ",
+                                "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "textures exited with 0"]),
     ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console_vnc(1280, 800))),
     ("run triangle 1 --check --offscreen", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
     # The V3 way, for comparison: the swapchain copies each frame into the screen's 2D resource and presents it.
@@ -998,7 +1001,7 @@ def main():
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ",
                                                                                              "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame ", "triangle: frame ",
-                                                                                             "cubes: frame ", "vulkan: swapchain "))
+                                                                                             "cubes: frame ", "textures: frame ", "vulkan: swapchain "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
             print(f"system-test: {command!r} {'ok' if not missing else 'FAILED'}")

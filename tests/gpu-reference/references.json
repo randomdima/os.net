@@ -39,6 +39,19 @@
         400
       ]
     },
+    "textures": {
+      "command": "textures 1 --offscreen --frame 60 --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "9770fa578422534a502cd5b9567834fb1cb4ea6636a530035dfeaf2ca7c6b064",
+      "size": [
+        640,
+        400
+      ]
+    },
     "triangle": {
       "command": "triangle 1 --offscreen --frame 40 --size 640x400 --dump FILE",
       "renderer": {

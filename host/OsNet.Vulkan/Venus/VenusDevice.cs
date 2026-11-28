@@ -22,6 +22,7 @@ namespace OsNet.Vulkan.Venus
         Image,
         ImageView,
         Semaphore,
+        Sampler,
     }
 
     /// <summary>A host object named by its front-end handle, which is its Venus object id.</summary>
@@ -270,6 +271,25 @@ namespace OsNet.Vulkan.Venus
             }
             Check(result, "vkCreateImageView");
             return new VenusObject(view, VenusKind.ImageView);
+        }
+
+        public IGpuObject CreateSampler(VkSamplerCreateInfo* info, ulong sampler)
+        {
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkCreateSampler(enc, VenusConnection.Flags(true), handle, info, null, &sampler);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkCreateSampler_reply(Connection.Call(), handle, info, null, &sampler);
+                Connection.EndCall();
+            }
+            Check(result, "vkCreateSampler");
+            return new VenusObject(sampler, VenusKind.Sampler);
         }
 
         public IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong semaphore)
@@ -651,6 +671,9 @@ namespace OsNet.Vulkan.Venus
                             break;
                         case VenusKind.Semaphore:
                             vn_encode_vkDestroySemaphore(enc, 0, handle, id, null);
+                            break;
+                        case VenusKind.Sampler:
+                            vn_encode_vkDestroySampler(enc, 0, handle, id, null);
                             break;
                     }
                 }

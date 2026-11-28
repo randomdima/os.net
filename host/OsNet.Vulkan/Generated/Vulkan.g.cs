@@ -277,6 +277,18 @@ namespace OsNet.Vulkan
         VK_BLEND_OP_BLUE_EXT = 1000148045,
     }
 
+    public enum VkBorderColor : int
+    {
+        VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK = 0,
+        VK_BORDER_COLOR_INT_TRANSPARENT_BLACK = 1,
+        VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK = 2,
+        VK_BORDER_COLOR_INT_OPAQUE_BLACK = 3,
+        VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE = 4,
+        VK_BORDER_COLOR_INT_OPAQUE_WHITE = 5,
+        VK_BORDER_COLOR_FLOAT_CUSTOM_EXT = 1000287003,
+        VK_BORDER_COLOR_INT_CUSTOM_EXT = 1000287004,
+    }
+
     [System.Flags]
     public enum VkBufferCreateFlagBits : uint
     {
@@ -663,6 +675,14 @@ namespace OsNet.Vulkan
     public enum VkFenceCreateFlagBits : uint
     {
         VK_FENCE_CREATE_SIGNALED_BIT = 0x00000001,
+    }
+
+    public enum VkFilter : int
+    {
+        VK_FILTER_NEAREST = 0,
+        VK_FILTER_LINEAR = 1,
+        VK_FILTER_CUBIC_IMG = 1000015000,
+        VK_FILTER_CUBIC_EXT = 1000015000,
     }
 
     public enum VkFormat : int
@@ -1786,6 +1806,32 @@ namespace OsNet.Vulkan
         VK_SAMPLE_COUNT_16_BIT = 0x00000010,
         VK_SAMPLE_COUNT_32_BIT = 0x00000020,
         VK_SAMPLE_COUNT_64_BIT = 0x00000040,
+    }
+
+    public enum VkSamplerAddressMode : int
+    {
+        VK_SAMPLER_ADDRESS_MODE_REPEAT = 0,
+        VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT = 1,
+        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE = 2,
+        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER = 3,
+        VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE = 4,
+        VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE_KHR = 4,
+    }
+
+    [System.Flags]
+    public enum VkSamplerCreateFlagBits : uint
+    {
+        VK_SAMPLER_CREATE_SUBSAMPLED_BIT_EXT = 0x00000001,
+        VK_SAMPLER_CREATE_SUBSAMPLED_COARSE_RECONSTRUCTION_BIT_EXT = 0x00000002,
+        VK_SAMPLER_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT = 0x00000008,
+        VK_SAMPLER_CREATE_NON_SEAMLESS_CUBE_MAP_BIT_EXT = 0x00000004,
+        VK_SAMPLER_CREATE_IMAGE_PROCESSING_BIT_QCOM = 0x00000010,
+    }
+
+    public enum VkSamplerMipmapMode : int
+    {
+        VK_SAMPLER_MIPMAP_MODE_NEAREST = 0,
+        VK_SAMPLER_MIPMAP_MODE_LINEAR = 1,
     }
 
     public enum VkSemaphoreType : int
@@ -4555,6 +4601,29 @@ namespace OsNet.Vulkan
         public VkImageSubresourceLayers dstSubresource;
         public VkOffset3D dstOffset;
         public VkExtent3D extent;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkSamplerCreateInfo
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public uint flags;
+        public VkFilter magFilter;
+        public VkFilter minFilter;
+        public VkSamplerMipmapMode mipmapMode;
+        public VkSamplerAddressMode addressModeU;
+        public VkSamplerAddressMode addressModeV;
+        public VkSamplerAddressMode addressModeW;
+        public float mipLodBias;
+        public uint anisotropyEnable;
+        public float maxAnisotropy;
+        public uint compareEnable;
+        public VkCompareOp compareOp;
+        public float minLod;
+        public float maxLod;
+        public VkBorderColor borderColor;
+        public uint unnormalizedCoordinates;
     }
 
     [StructLayout(LayoutKind.Sequential)]

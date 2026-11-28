@@ -112,9 +112,10 @@ TEXT3D_DLL := $(BUILD)/bin/Text3D/$(CONFIG)/net11.0/text3d.dll
 # share their Vulkan glue as source (apps/Vulkan).
 TRIANGLE_DLL := $(BUILD)/bin/Triangle/$(CONFIG)/net11.0/triangle.dll
 CUBES_DLL := $(BUILD)/bin/Cubes/$(CONFIG)/net11.0/cubes.dll
+TEXTURES_DLL := $(BUILD)/bin/Textures/$(CONFIG)/net11.0/textures.dll
 VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
 VULKAN_SAMPLE_SOURCES := $(wildcard apps/Vulkan/*.cs apps/Vulkan/*.targets apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
-DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL)
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
 DISK_SHARED_DLLS := $(GREETING_DLL) $(VORTICE_DLL)
@@ -322,6 +323,9 @@ $(TRIANGLE_DLL): $(wildcard apps/Triangle/*.cs apps/Triangle/*.csproj apps/Trian
 $(CUBES_DLL): $(wildcard apps/Cubes/*.cs apps/Cubes/*.csproj apps/Cubes/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Cubes -c $(CONFIG) --nologo -v q
 
+$(TEXTURES_DLL): $(wildcard apps/Textures/*.cs apps/Textures/*.csproj apps/Textures/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/Textures -c $(CONFIG) --nologo -v q
+
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
@@ -518,7 +522,7 @@ venus-kernel: $(TEST_ISO) $(DISK_IMG)
 # own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before
 # committing them.
 SCENES ?=
-gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL)
+gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TEXTURES_DLL)
 	python3 -I tools/gpu_harness.py references $(SCENES)
 
 # Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline (tests/gpu-baseline.json);

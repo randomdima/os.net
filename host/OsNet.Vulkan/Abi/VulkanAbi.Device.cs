@@ -57,7 +57,11 @@ namespace OsNet.Vulkan.Abi
                     seen |= 1u << (int)queue->queueFamilyIndex;
                 }
                 VulkanDriver driver = Driver;
-                var device = new Device(physical.Instance, physical) { Swapchains = pCreateInfo->enabledExtensionCount != 0 };
+                var device = new Device(physical.Instance, physical)
+                {
+                    Swapchains = pCreateInfo->enabledExtensionCount != 0,
+                    SamplerAnisotropy = EnabledFeatures(pCreateInfo).samplerAnisotropy != 0,
+                };
                 driver.Add(device);
                 try
                 {
@@ -93,6 +97,19 @@ namespace OsNet.Vulkan.Abi
             {
                 return Failed(e);
             }
+        }
+
+        /// <summary>The core features <paramref name="info"/> enables, from pEnabledFeatures or a VkPhysicalDeviceFeatures2 in its chain.</summary>
+        private static VkPhysicalDeviceFeatures EnabledFeatures(VkDeviceCreateInfo* info)
+        {
+            if (info->pEnabledFeatures != null)
+                return *info->pEnabledFeatures;
+            for (var next = (VkBaseStructure*)info->pNext; next != null; next = (VkBaseStructure*)next->pNext)
+            {
+                if (next->sType == VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                    return ((VkPhysicalDeviceFeatures2*)next)->features;
+            }
+            return default;
         }
 
         /// <summary>Destroys the device and every object still made on it (the app should have destroyed them).</summary>

@@ -156,6 +156,8 @@ namespace OsNet.Vulkan.Abi
                 VkPhysicalDeviceProperties properties;
                 device.Adapter.GetProperties(&properties);
                 device.ApiVersion = Math.Min(properties.apiVersion, ApiVersion);
+                device.MaxSamplerAnisotropy = properties.limits.maxSamplerAnisotropy;
+                device.MaxSamplerLodBias = properties.limits.maxSamplerLodBias;
                 fixed (VkPhysicalDeviceMemoryProperties* memory = &device.Memory)
                     device.Adapter.GetMemoryProperties(memory);
                 var families = new VkQueueFamilyProperties[device.Adapter.GetQueueFamilies(Span<VkQueueFamilyProperties>.Empty)];

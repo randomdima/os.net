@@ -103,6 +103,8 @@ namespace OsNet.Vulkan.Backend
         /// <summary>Where a subresource of a linear image lies in its memory (the front end checked the subresource).</summary>
         void GetImageSubresourceLayout(IGpuObject image, VkImageSubresource* subresource, VkSubresourceLayout* layout);
         IGpuObject CreateImageView(VkImageViewCreateInfo* info, ulong handle);
+        /// <summary>A core sampler without chained structures; the front end checked it against the device's features and limits.</summary>
+        IGpuObject CreateSampler(VkSamplerCreateInfo* info, ulong handle);
 
         IGpuObject CreateDescriptorSetLayout(VkDescriptorSetLayoutCreateInfo* info, ulong handle);
         IGpuObject CreateDescriptorPool(VkDescriptorPoolCreateInfo* info, ulong handle);

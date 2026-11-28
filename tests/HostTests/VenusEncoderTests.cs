@@ -622,6 +622,64 @@ public unsafe class VenusEncoderTests
     }
 
     [Fact]
+    public void SamplersAndImageDescriptors()
+    {
+        Check("vkCreateSampler", enc =>
+        {
+            var info = new VkSamplerCreateInfo
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                magFilter = VkFilter.VK_FILTER_LINEAR,
+                minFilter = VkFilter.VK_FILTER_NEAREST,
+                mipmapMode = VkSamplerMipmapMode.VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                addressModeU = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                addressModeV = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                addressModeW = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+                mipLodBias = 0.5f,
+                anisotropyEnable = 1,
+                maxAnisotropy = 4,
+                compareOp = VkCompareOp.VK_COMPARE_OP_LESS,
+                maxLod = 1000,                                  // VK_LOD_CLAMP_NONE
+                borderColor = VkBorderColor.VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE,
+            };
+            ulong sampler = 0xb001;
+            vn_encode_vkCreateSampler(enc, Reply, 0x3001, &info, null, &sampler);
+        });
+        Check("vkDestroySampler", enc => vn_encode_vkDestroySampler(enc, 0, 0x3001, 0xb001, null));
+        Check("vkCreateDescriptorSetLayout.images", enc =>
+        {
+            ulong* immutable = stackalloc ulong[] { 0xb001, 0xb002 };
+            uint fragment = (uint)VkShaderStageFlagBits.VK_SHADER_STAGE_FRAGMENT_BIT;
+            VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[]
+            {
+                new VkDescriptorSetLayoutBinding { binding = 0, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount = 2, stageFlags = fragment, pImmutableSamplers = immutable },
+                new VkDescriptorSetLayoutBinding { binding = 1, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, descriptorCount = 1, stageFlags = fragment },
+                new VkDescriptorSetLayoutBinding { binding = 2, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, descriptorCount = 1, stageFlags = (uint)VkShaderStageFlagBits.VK_SHADER_STAGE_COMPUTE_BIT },
+            };
+            var info = new VkDescriptorSetLayoutCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 3, pBindings = bindings };
+            ulong layout = 0x5004;
+            vn_encode_vkCreateDescriptorSetLayout(enc, Reply, 0x3001, &info, null, &layout);
+        });
+        Check("vkUpdateDescriptorSets.images", enc =>
+        {
+            VkDescriptorImageInfo* images = stackalloc VkDescriptorImageInfo[]
+            {
+                new VkDescriptorImageInfo { imageView = 0xa002, imageLayout = VkImageLayout.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+                new VkDescriptorImageInfo { sampler = 0xb001, imageView = 0xa003, imageLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL },
+            };
+            var write = new VkWriteDescriptorSet
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                dstSet = 0x5005,
+                descriptorCount = 2,
+                descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                pImageInfo = images,
+            };
+            vn_encode_vkUpdateDescriptorSets(enc, 0, 0x3001, 1, &write, 0, null);
+        });
+    }
+
+    [Fact]
     public void OverflowStopsTheCommand()
     {
         byte* small = stackalloc byte[16];

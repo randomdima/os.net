@@ -35,7 +35,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         return instance;
     }
 
-    private static (nint Instance, nint Physical, nint Device, nint Queue) CreateDevice()
+    private static (nint Instance, nint Physical, nint Device, nint Queue) CreateDevice(VkPhysicalDeviceFeatures* features = null)
     {
         nint instance = CreateInstance();
         uint count = 1;
@@ -43,7 +43,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         VulkanAbi.vkEnumeratePhysicalDevices(instance, &count, &physical);
         float priority = 1;
         var queue = new VkDeviceQueueCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, queueCount = 1, pQueuePriorities = &priority };
-        var info = new VkDeviceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, queueCreateInfoCount = 1, pQueueCreateInfos = &queue };
+        var info = new VkDeviceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, queueCreateInfoCount = 1, pQueueCreateInfos = &queue, pEnabledFeatures = features };
         nint device, handle;
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDevice(physical, &info, null, &device));
         VulkanAbi.vkGetDeviceQueue(device, 0, 0, &handle);
@@ -235,6 +235,165 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Single(_backend.Device.Writes);
     }
 
+    private static VkSamplerCreateInfo LinearSampler() => new VkSamplerCreateInfo
+    {
+        sType = VkStructureType.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        magFilter = VkFilter.VK_FILTER_LINEAR,
+        minFilter = VkFilter.VK_FILTER_LINEAR,
+        addressModeU = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        addressModeV = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        addressModeW = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        maxLod = 1,
+    };
+
+    [Fact]
+    public void SamplersAreCheckedAgainstTheDevicesFeaturesAndLimits()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        VkSamplerCreateInfo info = LinearSampler();
+        ulong sampler;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateSampler(device, &info, null, &sampler));
+        Assert.Equal(1, _backend.Device.Samplers);
+
+        info.anisotropyEnable = 1;                              // the feature was not enabled
+        info.maxAnisotropy = 4;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateSampler(device, &info, null, &sampler));
+        var features = new VkPhysicalDeviceFeatures { samplerAnisotropy = 1 };
+        (_, _, nint anisotropic, _) = CreateDevice(&features);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateSampler(anisotropic, &info, null, &sampler));
+        info.maxAnisotropy = 32;                                // beyond the limit
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateSampler(anisotropic, &info, null, &sampler));
+
+        info = LinearSampler();
+        info.unnormalizedCoordinates = 1;                       // needs one filter for both, no mip levels
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateSampler(device, &info, null, &sampler));
+        info.maxLod = 0;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateSampler(device, &info, null, &sampler));
+        info = LinearSampler();
+        info.addressModeU = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateSampler(device, &info, null, &sampler));
+        info = LinearSampler();
+        var reduction = new VkBaseStructure { sType = (VkStructureType)1000130001 };       // VkSamplerReductionModeCreateInfo: not forwarded, so refused
+        info.pNext = &reduction;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateSampler(device, &info, null, &sampler));
+        Assert.Equal(1, _backend.Device.Samplers);
+        VulkanAbi.vkDestroySampler(device, sampler, null);
+    }
+
+    /// <summary>A set of a combined image sampler (binding 0), a sampled image (1), a sampler (2), a storage image (3) and a combined image sampler with an immutable sampler (4).</summary>
+    private static ulong ImageSet(nint device, ulong immutable, out ulong layout)
+    {
+        uint fragment = (uint)VkShaderStageFlagBits.VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[]
+        {
+            new VkDescriptorSetLayoutBinding { binding = 0, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount = 1, stageFlags = fragment },
+            new VkDescriptorSetLayoutBinding { binding = 1, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, descriptorCount = 1, stageFlags = fragment,
+                                               pImmutableSamplers = (ulong*)0xBAD0 },               // ignored for an image without a sampler
+            new VkDescriptorSetLayoutBinding { binding = 2, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER, descriptorCount = 1, stageFlags = fragment },
+            new VkDescriptorSetLayoutBinding { binding = 3, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, descriptorCount = 1, stageFlags = fragment },
+            new VkDescriptorSetLayoutBinding { binding = 4, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount = 1, stageFlags = fragment,
+                                               pImmutableSamplers = &immutable },
+        };
+        var layoutInfo = new VkDescriptorSetLayoutCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 5, pBindings = bindings };
+        ulong created, pool, set;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDescriptorSetLayout(device, &layoutInfo, null, &created));
+        layout = created;
+        var size = new VkDescriptorPoolSize { type = VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount = 8 };
+        var poolInfo = new VkDescriptorPoolCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, maxSets = 1, poolSizeCount = 1, pPoolSizes = &size };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDescriptorPool(device, &poolInfo, null, &pool));
+        var allocate = new VkDescriptorSetAllocateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = pool, descriptorSetCount = 1, pSetLayouts = &created };
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAllocateDescriptorSets(device, &allocate, &set));
+        return set;
+    }
+
+    [Fact]
+    public void ImageDescriptorsNeedTheirSamplersViewsUsageAndLayouts()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        VkSamplerCreateInfo samplerInfo = LinearSampler();
+        ulong sampler, immutable;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateSampler(device, &samplerInfo, null, &sampler));
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateSampler(device, &samplerInfo, null, &immutable));
+        ulong set = ImageSet(device, immutable, out _);
+        Assert.True(_backend.Device.LayoutBindings[1].pImmutableSamplers == null);
+        Assert.True(_backend.Device.LayoutBindings[4].pImmutableSamplers != null);
+
+        uint sampled = (uint)(VkImageUsageFlagBits.VK_IMAGE_USAGE_SAMPLED_BIT | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        ulong texture = View(device, Image(device, usage: sampled));
+        ulong storage = View(device, Image(device, usage: (uint)VkImageUsageFlagBits.VK_IMAGE_USAGE_STORAGE_BIT));
+        ulong attachment = View(device, Image(device));
+
+        VkImageLayout readOnly = VkImageLayout.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, general = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL;
+        VkDescriptorImageInfo* infos = stackalloc VkDescriptorImageInfo[]
+        {
+            new VkDescriptorImageInfo { sampler = sampler, imageView = texture, imageLayout = readOnly },
+            new VkDescriptorImageInfo { sampler = 0xBAD1, imageView = texture, imageLayout = readOnly },        // the sampler is ignored
+            new VkDescriptorImageInfo { sampler = sampler, imageView = 0xBAD2, imageLayout = (VkImageLayout)77 },   // the image is ignored
+            new VkDescriptorImageInfo { sampler = 0xBAD3, imageView = storage, imageLayout = general },
+            new VkDescriptorImageInfo { sampler = 0xBAD4, imageView = texture, imageLayout = readOnly },        // the immutable sampler stands
+        };
+        VkDescriptorType[] types =
+        [
+            VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER,
+            VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        ];
+        VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[5];
+        for (int i = 0; i < 5; i++)
+        {
+            writes[i] = new VkWriteDescriptorSet
+            {
+                sType = VkStructureType.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                dstSet = set,
+                dstBinding = (uint)i,
+                descriptorCount = 1,
+                descriptorType = types[i],
+                pImageInfo = &infos[i],
+                pBufferInfo = (VkDescriptorBufferInfo*)0xBAD5,      // ignored for an image descriptor
+            };
+        }
+        VulkanAbi.vkUpdateDescriptorSets(device, 5, writes, 0, null);
+        Assert.Equal(5, _backend.Device.Writes.Count);
+        Assert.All(_backend.Device.Writes, w => Assert.True(w.pBufferInfo == null && w.pTexelBufferView == null));
+        List<VkDescriptorImageInfo> seen = _backend.Device.ImageInfos;
+        Assert.Equal((sampler, texture), (seen[0].sampler, seen[0].imageView));
+        Assert.Equal((0ul, texture), (seen[1].sampler, seen[1].imageView));
+        Assert.Equal((sampler, 0ul, VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED), (seen[2].sampler, seen[2].imageView, seen[2].imageLayout));
+        Assert.Equal((0ul, storage), (seen[3].sampler, seen[3].imageView));
+        Assert.Equal((0ul, texture), (seen[4].sampler, seen[4].imageView));
+
+        long invalid = VulkanDriver.Current.InvalidCalls;
+        void Refused(int binding, VkDescriptorImageInfo info)
+        {
+            VkDescriptorImageInfo copy = info;
+            VkWriteDescriptorSet write = writes[binding];
+            write.pImageInfo = &copy;
+            VulkanAbi.vkUpdateDescriptorSets(device, 1, &write, 0, null);
+            Assert.Equal(5, _backend.Device.Writes.Count);
+            Assert.Equal(++invalid, VulkanDriver.Current.InvalidCalls);
+        }
+        Refused(0, new VkDescriptorImageInfo { sampler = 0xBAD6, imageView = texture, imageLayout = readOnly });       // no such sampler
+        Refused(0, new VkDescriptorImageInfo { sampler = sampler, imageView = attachment, imageLayout = readOnly });   // not a sampled image
+        Refused(1, new VkDescriptorImageInfo { imageView = texture, imageLayout = VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL });
+        Refused(3, new VkDescriptorImageInfo { imageView = storage, imageLayout = readOnly });                         // storage is written: GENERAL
+        Refused(3, new VkDescriptorImageInfo { imageView = texture, imageLayout = general });                          // not a storage image
+    }
+
+    [Fact]
+    public void LayoutsRefuseUnknownImmutableSamplersAndInputAttachments()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        ulong forged = 0xBAD7;
+        var binding = new VkDescriptorSetLayoutBinding { binding = 0, descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER, descriptorCount = 1, pImmutableSamplers = &forged };
+        var info = new VkDescriptorSetLayoutCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 1, pBindings = &binding };
+        ulong layout;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateDescriptorSetLayout(device, &info, null, &layout));
+        binding.pImmutableSamplers = null;
+        binding.descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateDescriptorSetLayout(device, &info, null, &layout));
+        binding.descriptorType = VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDescriptorSetLayout(device, &info, null, &layout));
+    }
+
     [Fact]
     public void RecordingStateIsTrackedAndInvalidCallsFailTheRecording()
     {
@@ -327,7 +486,10 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkBeginCommandBuffer(buffer, &begin));
     }
 
-    private static ulong Image(nint device, uint width = 64, uint height = 32, VkImageTiling tiling = VkImageTiling.VK_IMAGE_TILING_OPTIMAL)
+    private const uint AttachmentUsage = (uint)(VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+
+    /// <summary>A 2D image, bound to device-local memory of its own unless <paramref name="bound"/> is false.</summary>
+    private static ulong Image(nint device, uint width = 64, uint height = 32, VkImageTiling tiling = VkImageTiling.VK_IMAGE_TILING_OPTIMAL, uint usage = AttachmentUsage, bool bound = true)
     {
         var info = new VkImageCreateInfo
         {
@@ -339,11 +501,32 @@ public unsafe class VulkanFrontEndTests : IDisposable
             arrayLayers = 1,
             samples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT,
             tiling = tiling,
-            usage = (uint)(VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+            usage = usage,
         };
         ulong image;
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateImage(device, &info, null, &image));
+        if (!bound)
+            return image;
+        var allocate = new VkMemoryAllocateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, allocationSize = 4096, memoryTypeIndex = 0 };
+        ulong memory;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAllocateMemory(device, &allocate, null, &memory));
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkBindImageMemory(device, image, memory, 0));
         return image;
+    }
+
+    private static ulong View(nint device, ulong image)
+    {
+        var info = new VkImageViewCreateInfo
+        {
+            sType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            image = image,
+            viewType = VkImageViewType.VK_IMAGE_VIEW_TYPE_2D,
+            format = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            subresourceRange = new VkImageSubresourceRange { aspectMask = 1, levelCount = 1, layerCount = 1 },
+        };
+        ulong view;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateImageView(device, &info, null, &view));
+        return view;
     }
 
     private static ulong Semaphore(nint device)
@@ -373,6 +556,10 @@ public unsafe class VulkanFrontEndTests : IDisposable
         };
         ulong created;
         Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateImageView(device, &view, null, &created));    // one mip level only
+        view.subresourceRange.baseMipLevel = 0;
+        view.image = Image(device, bound: false);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateImageView(device, &view, null, &created));    // no memory yet
+        view.image = image;
         view.subresourceRange.baseMipLevel = 0;
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateImageView(device, &view, null, &created));
 
@@ -901,7 +1088,12 @@ public unsafe class VulkanFrontEndTests : IDisposable
 
     private sealed class FakeAdapter(FakeBackend backend, FakeSession session) : IGpuAdapter
     {
-        public void GetProperties(VkPhysicalDeviceProperties* properties) => *properties = new VkPhysicalDeviceProperties { apiVersion = VkConstants.VK_API_VERSION_1_4 };
+        public void GetProperties(VkPhysicalDeviceProperties* properties)
+            => *properties = new VkPhysicalDeviceProperties
+            {
+                apiVersion = VkConstants.VK_API_VERSION_1_4,
+                limits = new VkPhysicalDeviceLimits { maxSamplerAnisotropy = 16, maxSamplerLodBias = 15 },
+            };
         public void GetProperties2(VkPhysicalDeviceProperties2* properties) => GetProperties(&properties->properties);
         public void GetFeatures(VkPhysicalDeviceFeatures* features) => *features = default;
         public void GetFeatures2(VkPhysicalDeviceFeatures2* features) => features->features = default;
@@ -978,7 +1170,12 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public IGpuObject CreateBuffer(VkBufferCreateInfo* info, ulong buffer) => new FakeObject(buffer);
         public void GetBufferMemoryRequirements(IGpuObject buffer, VkMemoryRequirements* requirements) => *requirements = new VkMemoryRequirements { size = 256, alignment = 64, memoryTypeBits = 3 };
         public void BindBufferMemory(IGpuObject buffer, IGpuMemory memory, ulong offset) { }
-        public IGpuObject CreateDescriptorSetLayout(VkDescriptorSetLayoutCreateInfo* info, ulong layout) => new FakeObject(layout);
+        public IGpuObject CreateDescriptorSetLayout(VkDescriptorSetLayoutCreateInfo* info, ulong layout)
+        {
+            for (uint i = 0; i < info->bindingCount; i++)
+                LayoutBindings.Add(info->pBindings[i]);
+            return new FakeObject(layout);
+        }
         public IGpuObject CreateDescriptorPool(VkDescriptorPoolCreateInfo* info, ulong pool) => new FakeObject(pool);
 
         public void AllocateDescriptorSets(VkDescriptorSetAllocateInfo* info, ReadOnlySpan<ulong> handles, Span<IGpuObject> sets)
@@ -989,7 +1186,26 @@ public unsafe class VulkanFrontEndTests : IDisposable
 
         public void FreeDescriptorSets(IGpuObject pool, ReadOnlySpan<ulong> sets) { }
         public void ResetDescriptorPool(IGpuObject pool) { }
-        public void UpdateDescriptorSets(ReadOnlySpan<VkWriteDescriptorSet> writes, ReadOnlySpan<VkCopyDescriptorSet> copies) => Writes.AddRange(writes.ToArray());
+        /// <summary>The image infos of the writes, as the backend saw them during the call.</summary>
+        public List<VkDescriptorImageInfo> ImageInfos { get; } = new List<VkDescriptorImageInfo>();
+        public List<VkDescriptorSetLayoutBinding> LayoutBindings { get; } = new List<VkDescriptorSetLayoutBinding>();
+        public int Samplers { get; private set; }
+
+        public void UpdateDescriptorSets(ReadOnlySpan<VkWriteDescriptorSet> writes, ReadOnlySpan<VkCopyDescriptorSet> copies)
+        {
+            Writes.AddRange(writes.ToArray());
+            foreach (VkWriteDescriptorSet write in writes)
+            {
+                for (uint i = 0; write.pImageInfo != null && i < write.descriptorCount; i++)
+                    ImageInfos.Add(write.pImageInfo[i]);
+            }
+        }
+
+        public IGpuObject CreateSampler(VkSamplerCreateInfo* info, ulong sampler)
+        {
+            Samplers++;
+            return new FakeObject(sampler);
+        }
         public IGpuObject CreatePipelineLayout(VkPipelineLayoutCreateInfo* info, ulong layout) => new FakeObject(layout);
         public IGpuObject CreateShaderModule(VkShaderModuleCreateInfo* info, ulong module) => new FakeObject(module);
         public IGpuObject CreateComputePipeline(VkComputePipelineCreateInfo* info, ulong pipeline) => new FakeObject(pipeline);
