@@ -18,6 +18,7 @@ namespace OsNet.Kernel.Testing
             run.Run("smp.threads_spread_over_cpus", &ThreadsSpreadOverCpus);
             run.Run("smp.collect_while_others_allocate", &CollectWhileOthersAllocate);
             run.Run("smp.allocations_restart_cleanly", &AllocationsRestartCleanly);
+            run.Run("smp.barriers_complete_cleanly", &BarriersCompleteCleanly);
             run.Run("smp.vector_state_survives_preemption", &VectorStateSurvivesPreemption);
             run.Run("smp.timed_waits_race_wakes", &TimedWaitsRaceWakes);
         }
@@ -174,6 +175,61 @@ namespace OsNet.Kernel.Testing
             Assert.True(restarts > 0, "an interrupted fast path started again");
         }
     
+        private static int s_stopStoring, s_lostStores;
+        private static Node[][] s_oldSlots;
+
+        /// <summary>Stores new nodes into an array that is already old, through the write barrier, and checks each one.</summary>
+        private static void StoreAndCheck(void* argument)
+        {
+            int seed = (int)(nint)argument;
+            Node[] slots = s_oldSlots[seed];
+            for (int round = 0; Volatile.Read(ref s_stopStoring) == 0; round++)
+            {
+                for (int i = 0; i < slots.Length; i++)
+                    slots[i] = new Node { Value = seed * 1_000_000 + round * 512 + i };
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (slots[i] is not { Next: null } node || node.Value != seed * 1_000_000 + round * 512 + i)
+                        Interlocked.Increment(ref s_lostStores);
+                }
+            }
+        }
+
+        /// <summary>
+        /// More threads than CPUs store young objects into old arrays while young and full collections stop them and the
+        /// scheduler preempts them: a barrier interrupted after its store has its card marked by the interrupt entry
+        /// (boot/entry.S, Tech-Debt C36), so no young collection misses a stored object.
+        /// </summary>
+        private static void BarriersCompleteCleanly()
+        {
+            s_lostStores = 0;
+            s_stopStoring = 0;
+            int count = Smp.OnlineCount + 1;
+            s_oldSlots = new Node[count + 1][];
+            for (int i = 1; i <= count; i++)
+                s_oldSlots[i] = new Node[512];
+            Runtime.GcEnvironment.Collect();
+            Runtime.GcEnvironment.Collect();
+            ulong completionsBefore = Runtime.GcHeap.BarrierCompletions;
+            var threads = stackalloc ThreadControlBlock*[count];
+            for (int i = 0; i < count; i++)
+                threads[i] = Scheduler.Create(&StoreAndCheck, (void*)(nint)(i + 1), joinable: true);
+            ulong end = Tsc.NanosecondsSinceBoot + 2_000_000_000;
+            for (int i = 0; Tsc.NanosecondsSinceBoot < end && Runtime.GcHeap.BarrierCompletions - completionsBefore < 200; i++)
+            {
+                Runtime.GcEnvironment.Collect(i % 16 == 0 ? 2 : 0);
+                Scheduler.Sleep(1);
+            }
+            Volatile.Write(ref s_stopStoring, 1);
+            for (int i = 0; i < count; i++)
+                Scheduler.Join(threads[i]);
+            ulong completions = Runtime.GcHeap.BarrierCompletions - completionsBefore;
+            s_oldSlots = null;
+            Diagnostics.Log.WriteLine("smp.barriers_complete_cleanly: " + completions.ToString() + " interrupted barriers completed");
+            Assert.Equal(0, (ulong)s_lostStores, "every stored node intact");
+            Assert.True(completions > 0, "an interrupted barrier had its card marked");
+        }
+
         private static int s_vectorHolds, s_vectorMoves, s_vectorCorrupt, s_stopHolding;
 
         private static int CurrentCpu()

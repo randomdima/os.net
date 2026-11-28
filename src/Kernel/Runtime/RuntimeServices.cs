@@ -73,17 +73,48 @@ namespace OsNet.Kernel.Runtime
         /// </summary>
         public static void StoreReference(void** destination, void* value) => CheckedAssignRef(destination, value);
 
+        [RuntimeImport("osnet_save_flags_and_disable_interrupts"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern ulong SaveFlagsAndDisable();
+
+        [RuntimeImport("osnet_restore_flags"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void RestoreFlags(ulong flags);
+
+        /// <summary>What a reference copy or clear does with interrupts off at a time: a few microseconds.</summary>
+        private const nuint ReferenceChunkBytes = 16 * 1024;
+
+        /// <remarks>
+        /// A collection stops a thread at any instruction (OS-Plan.md D38), and memmove's byte loops write a reference a
+        /// byte at a time: each chunk is copied and its cards marked with interrupts off, so no collection sees a reference
+        /// half-copied, or copied without its card (Tech-Debt C36).
+        /// </remarks>
         [RuntimeExport("RhBulkMoveWithWriteBarrier")]
         private static void BulkMoveWithWriteBarrier(byte* destination, byte* source, nuint size)
         {
-            MemoryOps.Move(destination, source, size);
-            GcBulkBarrier(destination, size);
+            bool backward = destination > source && destination < source + size;
+            for (nuint done = 0; done < size;)
+            {
+                nuint chunk = size - done < ReferenceChunkBytes ? size - done : ReferenceChunkBytes;
+                nuint offset = backward ? size - done - chunk : done;
+                ulong flags = SaveFlagsAndDisable();
+                MemoryOps.Move(destination + offset, source + offset, chunk);
+                GcBulkBarrier(destination + offset, chunk);
+                RestoreFlags(flags);
+                done += chunk;
+            }
         }
 
+        /// <remarks>As <see cref="BulkMoveWithWriteBarrier"/>: memset's byte loop would leave a collection half a reference.</remarks>
         [RuntimeExport("RhpGcSafeZeroMemory")]
         private static byte* GcSafeZeroMemory(byte* destination, nuint size)
         {
-            MemoryOps.Zero(destination, size);
+            for (nuint done = 0; done < size;)
+            {
+                nuint chunk = size - done < ReferenceChunkBytes ? size - done : ReferenceChunkBytes;
+                ulong flags = SaveFlagsAndDisable();
+                MemoryOps.Zero(destination + done, chunk);
+                RestoreFlags(flags);
+                done += chunk;
+            }
             return destination;
         }
 

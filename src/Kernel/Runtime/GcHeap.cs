@@ -145,6 +145,12 @@ namespace OsNet.Kernel.Runtime
         /// <summary>Fast-path allocations interrupted before their commit and started again (boot/entry.S).</summary>
         public static ulong FastPathRestarts => RestartCount();
 
+        [RuntimeImport("osnet_barrier_completion_count"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern ulong BarrierCompletionCount();
+
+        /// <summary>Write barriers the interrupt entry found running and marked the card of (boot/entry.S).</summary>
+        public static ulong BarrierCompletions => BarrierCompletionCount();
+
         /// <summary>RhpNewFast's slow path: the context is full, or a stress collection is due.</summary>
         [RuntimeExport("osnet_new_object_slow")]
         private static void* NewObjectSlow(MethodTable* type) => Allocate(type, type->BaseSize, 0);

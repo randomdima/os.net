@@ -589,6 +589,7 @@ osnet_load_idt:
 
 /* InterruptFrame.Rip: 15 saved registers, the vector and the error code below it. */
 #define FRAME_RIP (17 * 8)
+#define FRAME_RDI (9 * 8)
 
 /* Vectors for which the CPU pushes an error code. */
 #define HAS_ERROR_CODE(n) ((n) == 8 || (n) == 10 || (n) == 11 || (n) == 12 || (n) == 13 || (n) == 14 || (n) == 17 || (n) == 21 || (n) == 29 || (n) == 30)
@@ -651,6 +652,28 @@ isr_common:
 5:  mov [rbx + FRAME_RIP], rcx
     lock inc qword ptr [rip + osnet_alloc_restarts]
 6:
+    /* A write barrier interrupted anywhere has its slot's card marked now (see "GC write barriers"); a card marked
+       for a store not yet made is harmless. */
+    lea rcx, [rip + osnet_write_barriers]
+    cmp rax, rcx
+    jb 9f
+    lea rcx, [rip + osnet_write_barriers_end]
+    cmp rax, rcx
+    jae 9f
+    mov rdx, [rbx + FRAME_RDI]
+    cmp rdx, [rip + g_lowest_address]
+    jb 9f
+    cmp rdx, [rip + g_highest_address]
+    jae 9f
+    mov rcx, rdx
+    shr rcx, 11
+    add rcx, [rip + g_card_table]
+    mov byte ptr [rcx], 0xFF
+    shr rdx, 21
+    add rdx, [rip + g_card_bundle_table]
+    mov byte ptr [rdx], 0xFF
+    lock inc qword ptr [rip + osnet_barrier_completions]
+9:
 
     /* XSAVEOPT is not used: its modified optimization may skip a component that is unchanged since the last XRSTOR from
        the same address, but this area is stack that other frames reuse in between. */
@@ -794,6 +817,9 @@ osnet_new_array_committed:
     .global osnet_alloc_restarts
 osnet_alloc_restarts:
     .quad 0
+    .global osnet_barrier_completions
+osnet_barrier_completions:
+    .quad 0
     /* GC stress (GcEnvironment): whether it is on, and allocations left until its next collection. */
 osnet_alloc_stress:
     .long 0
@@ -810,6 +836,12 @@ osnet_alloc_stress_state:
     .global osnet_alloc_restart_count
 osnet_alloc_restart_count:
     mov rax, [rip + osnet_alloc_restarts]
+    ret
+
+/* ulong osnet_barrier_completion_count(void): write barriers whose card isr_common marked */
+    .global osnet_barrier_completion_count
+osnet_barrier_completion_count:
+    mov rax, [rip + osnet_barrier_completions]
     ret
 
 /* ---- Fault probes ----
@@ -947,34 +979,38 @@ osnet_test_clobber_vectors:
 /* ---- Runtime helpers referenced by ILC output ---- */
 
 /* GC write barriers: *rdi = rsi, then the card marking upstream's generational GC needs (ported from dotnet/runtime
-   src/coreclr/runtime/amd64/WriteBarriers.S, v11.0.0, MIT). They clobber only r10 and r11 (and rdi, which RyuJIT
-   expects). The globals are the GC's (native/gc/osnet_gc_ee.cpp, StompWriteBarrier): software write watch while a
-   background GC runs, then the card of the slot and its card bundle when the reference is ephemeral. */
+   src/coreclr/runtime/amd64/WriteBarriers.S, v11.0.0, MIT). The globals are the GC's (native/gc/osnet_gc_ee.cpp,
+   StompWriteBarrier): software write watch while a background GC runs, then the card of the slot and its card bundle
+   when the reference is ephemeral. They keep rdi and rsi, and clobber only r10 and r11 (rax carries the exchanges'
+   results): a thread is stopped at any instruction (OS-Plan D38), so isr_common marks the card of a barrier it
+   interrupts from the rdi it saved, before a collection could look for it (Tech-Debt C36). The four lie between
+   osnet_write_barriers and osnet_write_barriers_end for that check. */
 .macro WRITE_BARRIER_CORE name
     mov r11, [rip + g_write_watch_table]
     test r11, r11
     je \name\()_CheckCardTable
     mov r10, rdi
     shr r10, 12
-    add r10, r11
-    cmp byte ptr [r10], 0
+    cmp byte ptr [r10 + r11], 0
     jne \name\()_CheckCardTable
-    mov byte ptr [r10], 0xFF
+    mov byte ptr [r10 + r11], 0xFF
 \name\()_CheckCardTable:
     cmp rsi, [rip + g_ephemeral_low]
     jb \name\()_Done
     cmp rsi, [rip + g_ephemeral_high]
     jae \name\()_Done
-    shr rdi, 11
-    mov r10, [rip + g_card_table]
-    cmp byte ptr [rdi + r10], 0xFF
+    mov r10, rdi
+    shr r10, 11
+    add r10, [rip + g_card_table]
+    cmp byte ptr [r10], 0xFF
     je \name\()_Done
-    mov byte ptr [rdi + r10], 0xFF
-    shr rdi, 10
-    add rdi, [rip + g_card_bundle_table]
-    cmp byte ptr [rdi], 0xFF
+    mov byte ptr [r10], 0xFF
+    mov r10, rdi
+    shr r10, 21
+    add r10, [rip + g_card_bundle_table]
+    cmp byte ptr [r10], 0xFF
     je \name\()_Done
-    mov byte ptr [rdi], 0xFF
+    mov byte ptr [r10], 0xFF
 \name\()_Done:
     ret
 .endm
@@ -990,6 +1026,9 @@ osnet_test_clobber_vectors:
     ret
 .endm
 
+    .global osnet_write_barriers
+osnet_write_barriers:
+
     .global RhpAssignRef
 RhpAssignRef:
     mov [rdi], rsi
@@ -999,6 +1038,27 @@ RhpAssignRef:
 RhpCheckedAssignRef:
     mov [rdi], rsi
     CHECKED_WRITE_BARRIER_CORE RhpCheckedAssignRef
+
+/* object RhpCheckedLockCmpXchg(ref object location, object value, object comparand) — Interlocked on
+   references, with the checked barrier when the store happened. */
+    .global RhpCheckedLockCmpXchg
+RhpCheckedLockCmpXchg:
+    mov rax, rdx
+    lock cmpxchg [rdi], rsi
+    jne RhpCheckedLockCmpXchg_NoStore
+    CHECKED_WRITE_BARRIER_CORE RhpCheckedLockCmpXchg
+RhpCheckedLockCmpXchg_NoStore:
+    ret
+
+/* object RhpCheckedXchg(ref object location, object value) */
+    .global RhpCheckedXchg
+RhpCheckedXchg:
+    mov rax, rsi
+    xchg [rdi], rax
+    CHECKED_WRITE_BARRIER_CORE RhpCheckedXchg
+
+    .global osnet_write_barriers_end
+osnet_write_barriers_end:
 
 /* Reason codes for osnet_fail_fast (OsNet.Kernel.Diagnostics.Panic.FailFast). */
 #define FAIL_FAST_FALLBACK 0
@@ -1540,24 +1600,6 @@ RhpTrapThreads:
     .global RhpGcPoll
 RhpGcPoll:
     ret
-
-/* object RhpCheckedLockCmpXchg(ref object location, object value, object comparand) — Interlocked on
-   references, with the checked barrier when the store happened. */
-    .global RhpCheckedLockCmpXchg
-RhpCheckedLockCmpXchg:
-    mov rax, rdx
-    lock cmpxchg [rdi], rsi
-    jne RhpCheckedLockCmpXchg_NoStore
-    CHECKED_WRITE_BARRIER_CORE RhpCheckedLockCmpXchg
-RhpCheckedLockCmpXchg_NoStore:
-    ret
-
-/* object RhpCheckedXchg(ref object location, object value) */
-    .global RhpCheckedXchg
-RhpCheckedXchg:
-    mov rax, rsi
-    xchg [rdi], rax
-    CHECKED_WRITE_BARRIER_CORE RhpCheckedXchg
 
 /* Stack probe for frames larger than a page (ported from upstream amd64 MiscStubs.S): touches every page from
    the current one down to r11 (the new frame's lowest address), so a stack overflow hits the guard page in
