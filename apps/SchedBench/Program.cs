@@ -11,6 +11,7 @@ namespace OsNet.Apps.SchedBench
     /// <summary>
     /// <c>schedbench alloc</c>: small objects allocated sequentially, then by every CPU at once.
     /// <c>schedbench blocking</c>: how long queued pool work waits while every pool worker is blocked.
+    /// <c>schedbench pingpong</c>: two threads waking each other in turn, the cost of a wake-up and a switch.
     /// <see cref="StartParked"/> and <see cref="ReleaseParked"/> let the kernel count what a blocked thread costs.
     /// </summary>
     public static class Program
@@ -28,8 +29,10 @@ namespace OsNet.Apps.SchedBench
                     return PrimesOnThreads(args.Length > 1 ? int.Parse(args[1]) : 6_000_000);
                 case "pfor":
                     return PrimesParallelFor(args.Length > 1 ? int.Parse(args[1]) : 6_000_000);
+                case "pingpong":
+                    return PingPong(args.Length > 1 ? int.Parse(args[1]) : 20_000);
                 default:
-                    Console.WriteLine("usage: schedbench alloc [MiB] | blocking [BOUND-MS] | primes [LIMIT] | pfor [LIMIT]");
+                    Console.WriteLine("usage: schedbench alloc [MiB] | blocking [BOUND-MS] | primes [LIMIT] | pfor [LIMIT] | pingpong [ROUNDS]");
                     return 2;
             }
         }
@@ -89,6 +92,43 @@ namespace OsNet.Apps.SchedBench
             Console.WriteLine($"  sequential primes: {sequential:N0} in {sequentialMs} ms");
             Console.WriteLine($"  threads primes:    {parallel:N0} in {parallelMs} ms on {threads.Length} threads ({(double)sequentialMs / Math.Max(parallelMs, 1):F1}x)");
             return sequential == parallel ? 0 : 1;
+        }
+
+        /// <summary>
+        /// Two threads hand a turn back and forth through a pair of events, five timed repetitions after a warm-up: each
+        /// round trip is two wake-ups, each a switch on its CPU and, when the other thread's CPU idles, an IPI.
+        /// </summary>
+        public static int PingPong(int rounds)
+        {
+            var ping = new AutoResetEvent(false);
+            var pong = new AutoResetEvent(false);
+            int returned = 0;
+            var partner = new Thread(() =>
+            {
+                for (int i = 0; i < 6 * rounds; i++)
+                {
+                    pong.WaitOne();
+                    returned++;
+                    ping.Set();
+                }
+            });
+            partner.Start();
+            var nanoseconds = new double[6];
+            for (int repetition = 0; repetition < nanoseconds.Length; repetition++)
+            {
+                var watch = Stopwatch.StartNew();
+                for (int i = 0; i < rounds; i++)
+                {
+                    pong.Set();
+                    ping.WaitOne();
+                }
+                nanoseconds[repetition] = watch.Elapsed.TotalNanoseconds / rounds;
+            }
+            partner.Join();
+            double[] timed = nanoseconds[1..];
+            Array.Sort(timed);
+            Console.WriteLine($"  pingpong: {rounds:N0} round trips, median {timed[2]:F0} ns [{timed[0]:F0} - {timed[4]:F0}] x5");
+            return returned == 6 * rounds ? 0 : 1;
         }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]

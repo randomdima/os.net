@@ -836,6 +836,14 @@ osnet_test_invalid_opcode:
     ud2
     ret
 
+/* void osnet_bench_breakpoints(ulong count): count breakpoint exceptions in a row. */
+    .global osnet_bench_breakpoints
+osnet_bench_breakpoints:
+1:  int3
+    dec rdi
+    jnz 1b
+    ret
+
 /* ulong osnet_test_extended_state_survives_interrupt(void) — loads a pattern into xmm0-15, takes a
    breakpoint exception (whose managed handler uses SSE), and returns the number of corrupted registers. */
     .global osnet_test_extended_state_survives_interrupt

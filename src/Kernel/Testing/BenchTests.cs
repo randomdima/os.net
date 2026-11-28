@@ -17,6 +17,8 @@ namespace OsNet.Kernel.Testing
             run.Run("bench.primes", &Primes);
             run.Run("bench.alloc", &Alloc);
             run.Run("bench.blocking", &Blocking);
+            run.Run("bench.pingpong", &PingPong);
+            run.Run("bench.interrupts", &InterruptRoundTrips);
             run.Run("bench.blocked_thread_bytes", &BlockedThreadBytes);
             run.Run("bench.memory", &MemoryPrimitives);
             run.Run("bench.runtime", &RuntimeMicrobenchmarks);
@@ -47,6 +49,36 @@ namespace OsNet.Kernel.Testing
 
         private static void Blocking() =>
             Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "blocking" }), "schedbench blocking: queued work ran");
+
+        private static void PingPong()
+        {
+            for (int i = 0; i < Repeats; i++)
+                Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "pingpong" }), "schedbench pingpong: every turn returned");
+        }
+
+        [System.Runtime.RuntimeImport("osnet_bench_breakpoints"), System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        private static extern void Breakpoints(ulong count);
+
+        private static void IgnoreBreakpoint(Arch.X64.InterruptFrame* frame)
+        {
+        }
+
+        /// <summary>What an interrupt costs the interrupted thread: <c>int3</c> to a handler that returns at once.</summary>
+        private static void InterruptRoundTrips()
+        {
+            const ulong Count = 1_000_000;
+            var previous = Arch.X64.Interrupts.SetHandler(Arch.X64.ExceptionVector.Breakpoint, &IgnoreBreakpoint);
+            for (int round = 0; round < Repeats; round++)
+            {
+                ulong start = Time.Tsc.NanosecondsSinceBoot;
+                Breakpoints(Count);
+                ulong elapsed = Time.Tsc.NanosecondsSinceBoot - start;
+                Log.Write("bench: interrupt round trip ");
+                Log.WriteDecimal(elapsed * 10 / Count);
+                Log.WriteLine(" ns/10");
+            }
+            Arch.X64.Interrupts.SetHandler(Arch.X64.ExceptionVector.Breakpoint, previous);
+        }
 
         private const int ParkedThreads = 200;
 
