@@ -49,6 +49,36 @@ namespace OsNet.Ui.Text
             (Ascender, Descender, LineGap) = VerticalMetrics(file, hhea);
             (_cmapOffset, _cmapFormat) = ChooseCmap(file.Table(Cmap));
             Kerning = Kerning.For(file);
+            ReadOnlySpan<byte> os2 = file.Table(Os2);
+            Weight = os2.Length >= 6 ? U16(os2, 4) : 400;
+            IsItalic = os2.Length >= 64 ? (U16(os2, 62) & 1) != 0 : (U16(head, 44) & 2) != 0;
+            FamilyName = Name(file.Table(FontTable.TagOf("name")), 16) ?? Name(file.Table(FontTable.TagOf("name")), 1) ?? "";
+        }
+
+        /// <summary>The typographic family (name ID 16), else the family (name ID 1), as Windows' English names have them.</summary>
+        public string FamilyName { get; }
+
+        /// <summary>OS/2's usWeightClass (400 regular, 700 bold).</summary>
+        public int Weight { get; }
+
+        public bool IsItalic { get; }
+
+        /// <summary>A name record (platform 3, encoding 1, English US) as UTF-16BE text, or null.</summary>
+        private static string Name(ReadOnlySpan<byte> table, int nameId)
+        {
+            if (table.Length < 6)
+                return null;
+            int count = U16(table, 2), strings = U16(table, 4);
+            for (int i = 0; i < count; i++)
+            {
+                int record = 6 + i * 12;
+                if (U16(table, record) == 3 && U16(table, record + 2) == 1 && U16(table, record + 4) == 0x409 && U16(table, record + 6) == nameId)
+                {
+                    int length = U16(table, record + 8), offset = strings + U16(table, record + 10);
+                    return System.Text.Encoding.BigEndianUnicode.GetString(table.Slice(offset, length));
+                }
+            }
+            return null;
         }
 
         internal Kerning Kerning { get; }

@@ -525,3 +525,36 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - The remaining cost is the model: every computed group is a generic array of values that is specified, computed, compared and copied. The prototype computed a handful of typed fields.
   - The spike's random page is also the cache's worst case: 58 hits in 2,853 elements. Real pages repeat components.
   - Typed groups generated from the registry are the next step. The decision is in §10 and comes before U1.9's budget review.
+
+**U1.4 result (done, 2026-11-29).** The text library (`ui/OsNet.Ui.Text`) reads, shapes, breaks and rasterises Latin text as Chromium's own libraries do. The oracles are the host's HarfBuzz 15.0, ICU 78 and FreeType 2.14, called through `ctypes` by `tools/text_reference.py` (nothing of them is linked into os.net).
+
+- **Font reader** (`Font.cs`):
+  - The tables it reads: `head`, `hhea`, `OS/2` (with the use-typo-metrics rule), `maxp`, `hmtx`, `cmap` formats 4 and 12, and `name` (family).
+  - Outlines come from `glyf`, with composites offset and scaled, drawn as HarfBuzz walks TrueType contours.
+  - Every glyph id, advance, extent and outline step of 206 characters in all four fonts equals HarfBuzz's.
+- **Shaper** (`Shaper.cs`, `Kerning.cs`):
+  - Characters to glyphs and advances, then pair kerning: GPOS `kern` (formats 1 and 2, extension lookups, `latn` then `DFLT`), else the `kern` table.
+  - The vendored fonts have no default ligatures, so that is all their default shaping does (§10's feature question is settled).
+  - The reference pages' texts and the kerning probes shape as HarfBuzz shapes them, glyph for glyph, in all four fonts.
+- **Line breaking** (`LineBreaker.cs`, `tools/gen-unicode.py`):
+  - The data: the Line_Break class and the other properties UAX #14 tests, generated from the UCD 17.0 as ICU carries it.
+  - The rules LB1–LB31 in order, including Unicode 15.1's number rules and 16's HH class.
+  - All 6,122 cases agree with ICU, which Chromium breaks lines with: every pair of classes with 0–2 spaces, the pages' texts, and probes.
+  - South East Asian scripts, which ICU breaks with dictionaries, wait for complex scripts.
+- **Rasteriser** (`GlyphRasterizer.cs`):
+  - Exact area coverage by font-rs's accumulation method, with FreeType's 16.16 scale, 26.6 coordinates rounded as `FT_MulFix` rounds, and its quarter-pixel curve subdivision.
+  - Mask boxes equal FreeType's unhinted smooth masks in all 99 cases (3 fonts, 11 glyphs, 3 sizes). Coverage differs by 0.3/255 on average; a few curve pixels differ by up to 16/255.
+- **Atlas** (`GlyphAtlas.cs`):
+  - 8-bit pages packed in shelves with a pixel of space around each mask, a dirty rectangle per page for the renderer to upload, and 4 subpixel positions per glyph.
+  - When every page is full it starts again empty and bumps a generation.
+- **Matching** (`FontSet.cs`): CSS Fonts §5.2. Families come in order, generic ones map to the vendored faces, then style, then the weight order; a bounded cache holds shaped runs.
+- **Text port:** the interface the core's layout calls is defined with layout in U1.5, which is its consumer. These are the pieces it wraps.
+- **Speed** (stock .NET, the spike's 100 paragraphs of 100 characters; the guest at U1.9):
+
+  | | Engine | SixLabors.Fonts (spike) |
+  |---|---:|---:|
+  | Shape 10,000 characters | 0.36 ms, 0 B | 0.82 ms, 2 KiB |
+  | Find their line breaks | 0.34 ms, 0 B | — |
+  | Rasterise 94 glyphs at 16 px | 0.11 ms | 0.06 ms (outlines only) |
+
+- **Tests:** 170 in `tests/UiTests`.

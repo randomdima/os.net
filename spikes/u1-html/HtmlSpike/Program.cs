@@ -29,6 +29,56 @@ if (args.Length > 2 && args[2] == "parse")
     return 0;
 }
 
+if (args.Length > 2 && args[2] == "text")
+{
+    // The FontSpike's workload: 100 paragraphs of 100 characters, shaped cold (no cache), in Liberation Sans.
+    string fonts = args.Length > 3 ? args[3] : Path.Combine(AppContext.BaseDirectory, "../../../../../../third_party/fonts/liberation");
+    var errors = new List<string>();
+    OsNet.Ui.Text.FontSet set = OsNet.Ui.Text.FontSet.Load(fonts, errors);
+    OsNet.Ui.Text.Font sans = set.Match(["sans-serif"], 400, false).Font;
+    var random = new Random(7);
+    string[] words = ["display", "settings", "network", "window", "panel", "AVA", "Typography", "office", "refresh", "light", "Wave", "To"];
+    var paragraphs = new string[100];
+    for (int p = 0; p < paragraphs.Length; p++)
+    {
+        var text = new System.Text.StringBuilder();
+        while (text.Length < 100)
+            text.Append(words[random.Next(words.Length)]).Append(' ');
+        paragraphs[p] = text.ToString(0, 100);
+    }
+    var glyphs = new List<OsNet.Ui.Text.ShapedGlyph>(128);
+    Bench.Run(P, "ui.shape_10k_chars", iterations, () =>
+    {
+        long sum = 0;
+        foreach (string paragraph in paragraphs)
+        {
+            OsNet.Ui.Text.Shaper.Shape(sans, paragraph, glyphs);
+            sum += glyphs.Count;
+        }
+        return sum;
+    });
+    var breaks = new List<OsNet.Ui.Text.BreakOpportunity>(64);
+    Bench.Run(P, "ui.break_10k_chars", iterations, () =>
+    {
+        long sum = 0;
+        foreach (string paragraph in paragraphs)
+        {
+            OsNet.Ui.Text.LineBreaker.FindBreaks(paragraph, breaks);
+            sum += breaks.Count;
+        }
+        return sum;
+    });
+    var rasterizer = new OsNet.Ui.Text.GlyphRasterizer();
+    Bench.Run(P, "ui.rasterize_94_glyphs_16px", iterations, () =>
+    {
+        long sum = 0;
+        for (char c = '!'; c <= '~'; c++)
+            sum += rasterizer.Rasterize(sans, sans.GlyphFor(c), 16)?.Width ?? 0;
+        return sum;
+    });
+    return 0;
+}
+
 if (args.Length > 2 && args[2] == "style")
 {
     var uiAtoms = new OsNet.Ui.AtomTable();

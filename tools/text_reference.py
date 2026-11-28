@@ -6,6 +6,8 @@
 #                                     characters below their glyph, advance, extents and outline (font units)
 #   tools/text_reference.py shaping   write tests/ui-reference/text/shaping.json: HarfBuzz's shaping (default features, Latin,
 #                                     left to right) of every text of the reference pages and of kerning probes, in each font
+#   tools/text_reference.py masks     write tests/ui-reference/text/masks.json: FreeType's unhinted grayscale masks (its
+#                                     smooth rasteriser, as Skia uses it) of some glyphs at a few sizes, at whole-pixel origins
 #   tools/text_reference.py breaks    write tests/ui-reference/text/breaks.json: ICU's line-break opportunities (UAX #14, as
 #                                     Chromium breaks lines) in the reference pages' texts, every pair of classes, and probes
 
@@ -220,10 +222,78 @@ def breaks():
     print(f"text-reference: {os.path.relpath(out, ROOT)}: {len(result)} texts, ICU {version}")
 
 
+class FtBitmap(ctypes.Structure):
+    _fields_ = [("rows", c_uint), ("width", c_uint), ("pitch", c_int), ("buffer", ctypes.POINTER(ctypes.c_ubyte)),
+                ("num_grays", ctypes.c_ushort), ("pixel_mode", ctypes.c_ubyte), ("palette_mode", ctypes.c_ubyte), ("palette", c_void_p)]
+
+
+class FtGlyphSlot(ctypes.Structure):
+    _fields_ = [("library", c_void_p), ("face", c_void_p), ("next", c_void_p), ("glyph_index", c_uint), ("generic", c_void_p * 2),
+                ("metrics", ctypes.c_long * 8), ("linearHoriAdvance", ctypes.c_long), ("linearVertAdvance", ctypes.c_long),
+                ("advance", ctypes.c_long * 2), ("format", c_uint), ("bitmap", FtBitmap), ("bitmap_left", c_int), ("bitmap_top", c_int)]
+
+
+class FtFace(ctypes.Structure):
+    _fields_ = [("num_faces", ctypes.c_long), ("face_index", ctypes.c_long), ("face_flags", ctypes.c_long), ("style_flags", ctypes.c_long),
+                ("num_glyphs", ctypes.c_long), ("family_name", ctypes.c_char_p), ("style_name", ctypes.c_char_p), ("num_fixed_sizes", c_int),
+                ("available_sizes", c_void_p), ("num_charmaps", c_int), ("charmaps", c_void_p), ("generic", c_void_p * 2),
+                ("bbox", ctypes.c_long * 4), ("units_per_EM", ctypes.c_ushort), ("ascender", ctypes.c_short), ("descender", ctypes.c_short),
+                ("height", ctypes.c_short), ("max_advance_width", ctypes.c_short), ("max_advance_height", ctypes.c_short),
+                ("underline_position", ctypes.c_short), ("underline_thickness", ctypes.c_short), ("glyph", ctypes.POINTER(FtGlyphSlot))]
+
+
+MASK_FONTS = ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LiberationMono-Regular.ttf"]
+MASK_TEXT = "AaBgjQ@&%\u00e9\u2014"
+MASK_SIZES = [12, 16, 24]
+
+
+def masks():
+    ft = ctypes.CDLL("libfreetype.so.6")
+    ft.FT_Init_FreeType.argtypes = [ctypes.POINTER(c_void_p)]
+    ft.FT_New_Face.argtypes = [c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.POINTER(ctypes.POINTER(FtFace))]
+    ft.FT_Set_Pixel_Sizes.argtypes = [ctypes.POINTER(FtFace), c_uint, c_uint]
+    ft.FT_Get_Char_Index.argtypes = [ctypes.POINTER(FtFace), ctypes.c_ulong]
+    ft.FT_Get_Char_Index.restype = c_uint
+    ft.FT_Load_Glyph.argtypes = [ctypes.POINTER(FtFace), c_uint, ctypes.c_int32]
+    ft.FT_Render_Glyph.argtypes = [ctypes.POINTER(FtGlyphSlot), c_int]
+    library = c_void_p()
+    ft.FT_Init_FreeType(ctypes.byref(library))
+    FT_LOAD_NO_HINTING, FT_RENDER_MODE_NORMAL = 1 << 1, 0
+    result = {"fonts": {}}
+    for name in MASK_FONTS:
+        face = ctypes.POINTER(FtFace)()
+        ft.FT_New_Face(library, os.path.join(FONTS, name).encode(), 0, ctypes.byref(face))
+        entries = []
+        for size in MASK_SIZES:
+            ft.FT_Set_Pixel_Sizes(face, 0, size)
+            for char in MASK_TEXT:
+                glyph = ft.FT_Get_Char_Index(face, ord(char))
+                ft.FT_Load_Glyph(face, glyph, FT_LOAD_NO_HINTING)
+                slot = face.contents.glyph
+                ft.FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)
+                bitmap = slot.contents.bitmap
+                rows = [bytes(bitmap.buffer[r * bitmap.pitch + c] for c in range(bitmap.width)).hex() for r in range(bitmap.rows)]
+                entries.append({"size": size, "char": ord(char), "glyph": glyph, "left": slot.contents.bitmap_left, "top": slot.contents.bitmap_top,
+                                "width": bitmap.width, "rows": rows})
+        result["fonts"][name] = entries
+    ft.FT_Library_Version.argtypes = [c_void_p, ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_int)]
+    major, minor, patch = c_int(), c_int(), c_int()
+    ft.FT_Library_Version(library, ctypes.byref(major), ctypes.byref(minor), ctypes.byref(patch))
+    out = os.path.join(OUT, "masks.json")
+    with open(out, "w") as f:
+        f.write('{"freetype": "' + f"{major.value}.{minor.value}.{patch.value}" + '", "fonts": {\n')
+        f.write(",\n".join(f' {json.dumps(n)}: [\n' + ",\n".join("  " + json.dumps(e) for e in entries) + "\n ]" for n, entries in result["fonts"].items()))
+        f.write("\n}}\n")
+    print(f"text-reference: {os.path.relpath(out, ROOT)}: {sum(len(e) for e in result['fonts'].values())} masks, FreeType {major.value}.{minor.value}.{patch.value}")
+
+
 def main():
-    if sys.argv[1:] not in (["fonts"], ["shaping"], ["breaks"]):
-        print("usage: tools/text_reference.py fonts|shaping|breaks")
+    if sys.argv[1:] not in (["fonts"], ["shaping"], ["breaks"], ["masks"]):
+        print("usage: tools/text_reference.py fonts|shaping|breaks|masks")
         return 2
+    if sys.argv[1] == "masks":
+        masks()
+        return 0
     if sys.argv[1] == "breaks":
         breaks()
         return 0
