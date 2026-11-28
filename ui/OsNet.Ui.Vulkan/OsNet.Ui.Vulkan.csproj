@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The UI engine's renderer (UI-Engine-Plan.md §3.1, §4.9): consumes the core's display list with Vulkan through
+       Vortice: pipelines, atlas textures, uploads, presentation. The only assembly of the engine that knows Vulkan.
+       Empty until U1.8. -->
+  <PropertyGroup>
+    <RootNamespace>OsNet.Ui.Vulkan</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
+    <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
+  </ItemGroup>
+</Project>

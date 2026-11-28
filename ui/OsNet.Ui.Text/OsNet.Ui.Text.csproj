@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The UI engine's text library (UI-Engine-Plan.md §3.1, §4.6): font files, shaping, Unicode data, line breaking,
+       glyph rasterising and atlas packing, behind the core's text port. Our own code (OS-Plan.md §5.4); stb_truetype
+       and HarfBuzz are references. -->
+  <PropertyGroup>
+    <RootNamespace>OsNet.Ui.Text</RootNamespace>
+  </PropertyGroup>
+</Project>

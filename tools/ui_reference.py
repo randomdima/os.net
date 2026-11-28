@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+# The UI engine's reference harness on the host (UI-Engine-Plan.md §9, U1.0): headless Chromium renders each page of
+# tests/ui-reference/pages with the vendored fonts only, and writes a screenshot and the geometry of every element and
+# text line, which the engine's tests compare against (geometry exactly, in Chromium's 1/64 px units).
+#
+#   tools/ui_reference.py references [NAMES]   render the references into tests/ui-reference (review before committing)
+#   tools/ui_reference.py check [NAMES]        render again into build/ui-reference and report what differs
+#
+# A page sets its viewport with <meta name="osnet-viewport" content="WIDTHxHEIGHT"> (640x400 otherwise).
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PAGES = os.path.join(ROOT, "tests", "ui-reference", "pages")
+REFERENCES = os.path.join(ROOT, "tests", "ui-reference")
+WORK = os.path.join(ROOT, "build", "ui-reference")
+FONTS = os.path.join(ROOT, "third_party", "fonts", "liberation")
+DEFAULT_VIEWPORT = (640, 400)
+GEOMETRY_ID = "__osnet_geometry"
+
+# UI-Engine-Plan.md §8. Measured in U1.0 with Chromium 158 headless: only --disable-font-subpixel-positioning changes
+# the output (with it, text advances are fractional, unhinted, in 1/64 px, as the engine lays them out; without it they
+# snap to whole pixels). Headless already renders unhinted grayscale text in sRGB, so the others change nothing; they
+# stay to pin that down should a later Chromium differ.
+FLAGS = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--disable-extensions",
+         "--font-render-hinting=none", "--disable-font-subpixel-positioning", "--disable-lcd-text",
+         "--force-device-scale-factor=1", "--force-color-profile=srgb"]
+
+# Walks the document in tree order. Elements: a path of tag:index among element siblings, the border box. Text nodes
+# with more than white space (not a style's, script's or title's): their text and one rectangle per line fragment. Written into a <script> element whose
+# text the DOM dump carries back; it is added after measuring, so it moves nothing.
+GEOMETRY_SCRIPT = """<script>
+(function () {
+  const out = [];
+  const box = r => [r.x, r.y, r.width, r.height];
+  function walk(element, path) {
+    out.push({ path: path, tag: element.localName, box: box(element.getBoundingClientRect()) });
+    const counts = {};
+    let text = 0;
+    for (const child of element.childNodes) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        if (child.id === "%(id)s" || child.localName === "script" && child.textContent.indexOf("%(id)s") >= 0) continue;
+        const tag = child.localName;
+        counts[tag] = (counts[tag] || 0) + 1;
+        walk(child, path + ">" + tag + ":" + (counts[tag] - 1));
+      } else if (child.nodeType === Node.TEXT_NODE && !["style", "script", "title"].includes(element.localName)) {
+        const index = text++;
+        if (!/\\S/.test(child.data)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        out.push({ path: path + ">#text:" + index, text: child.data, lines: Array.from(range.getClientRects(), box) });
+      }
+    }
+  }
+  walk(document.documentElement, "html:0");
+  const result = document.createElement("script");
+  result.type = "application/json";
+  result.id = "%(id)s";
+  result.textContent = JSON.stringify(out);
+  document.body.appendChild(result);
+})();
+</script>
+""" % {"id": GEOMETRY_ID}
+
+
+def chromium():
+    for name in ("chromium-browser", "chromium", "google-chrome"):
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def version(browser):
+    return subprocess.run([browser, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+
+
+def fonts_config(work):
+    """A fontconfig file that offers Chromium the vendored fonts and nothing else, the generic families mapped to them."""
+    path = os.path.join(work, "fonts.conf")
+    with open(path, "w") as f:
+        f.write(f"""<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>{FONTS}</dir>
+  <cachedir>{os.path.join(work, "fontcache")}</cachedir>
+  <alias><family>sans-serif</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <alias><family>serif</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>Liberation Mono</family></prefer></alias>
+  <alias><family>system-ui</family><prefer><family>Liberation Sans</family></prefer></alias>
+</fontconfig>
+""")
+    return path
+
+
+def font_digests():
+    return {os.path.basename(p): hashlib.sha256(open(p, "rb").read()).hexdigest() for p in sorted(glob.glob(os.path.join(FONTS, "*.ttf")))}
+
+
+def viewport(html):
+    match = re.search(r'<meta\s+name="osnet-viewport"\s+content="(\d+)x(\d+)"', html)
+    return (int(match.group(1)), int(match.group(2))) if match else DEFAULT_VIEWPORT
+
+
+def run(browser, work, size, arguments):
+    env = dict(os.environ, FONTCONFIG_FILE=fonts_config(work))
+    command = [browser, *FLAGS, f"--user-data-dir={os.path.join(work, 'profile')}", f"--window-size={size[0]},{size[1]}", *arguments]
+    return subprocess.run(command, capture_output=True, text=True, timeout=120, env=env)
+
+
+def render(browser, name, out_dir, work):
+    """Writes NAME.png and NAME.json into out_dir; returns the manifest entry, or raises with what went wrong."""
+    source = os.path.join(PAGES, name + ".html")
+    with open(source) as f:
+        html = f.read()
+    size = viewport(html)
+    # The geometry run reads a copy beside the pages' copies, so relative links still resolve.
+    pages_copy = os.path.join(work, "pages")
+    shutil.rmtree(pages_copy, ignore_errors=True)
+    shutil.copytree(PAGES, pages_copy)
+    if "</body>" not in html:
+        raise ValueError(f"{name}: no </body> to put the geometry script before")
+    instrumented = os.path.join(pages_copy, name + ".html")
+    with open(instrumented, "w") as f:
+        f.write(html.replace("</body>", GEOMETRY_SCRIPT + "</body>", 1))
+
+    shot = os.path.join(out_dir, name + ".png")
+    result = run(browser, work, size, [f"--screenshot={shot}", "file://" + source])
+    if not os.path.exists(shot):
+        raise RuntimeError(f"{name}: no screenshot: {result.stderr[-500:]}")
+    result = run(browser, work, size, ["--dump-dom", "file://" + instrumented])
+    match = re.search(r'<script type="application/json" id="%s">(.*?)</script>' % GEOMETRY_ID, result.stdout, re.S)
+    if not match:
+        raise RuntimeError(f"{name}: the DOM dump has no geometry: {result.stderr[-500:]}")
+    nodes = json.loads(match.group(1))                 # a script's text is serialised raw, unescaped
+    off_grid = [n["path"] for n in nodes for v in (n.get("box") or [c for line in n.get("lines", []) for c in line]) if v * 64 != int(v * 64)]
+    if off_grid:
+        raise ValueError(f"{name}: values off the 1/64 px grid at {off_grid[:5]}")
+    geometry = {"page": name, "viewport": list(size), "nodes": nodes}
+    with open(os.path.join(out_dir, name + ".json"), "w") as f:
+        # One node per line: diffs of a reference name the nodes that moved.
+        f.write("{\n" + f'  "page": {json.dumps(name)},\n  "viewport": {json.dumps(list(size))},\n  "nodes": [\n')
+        f.write(",\n".join("    " + json.dumps(n, ensure_ascii=False) for n in nodes))
+        f.write("\n  ]\n}\n")
+    return {"viewport": list(size), "nodes": len(nodes), "png_sha256": hashlib.sha256(open(shot, "rb").read()).hexdigest(),
+            "geometry_sha256": hashlib.sha256(json.dumps(geometry, sort_keys=True).encode()).hexdigest()}
+
+
+def page_names(names):
+    found = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(PAGES, "*.html")))
+    unknown = [n for n in names if n not in found]
+    if unknown:
+        raise SystemExit(f"ui-reference: no page {', '.join(unknown)} in {os.path.relpath(PAGES, ROOT)}")
+    return names or found
+
+
+def render_all(names, out_dir):
+    browser = chromium()
+    if browser is None:
+        print("ui-reference: no Chromium on the host (chromium-browser, chromium, google-chrome)")
+        return None, None
+    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(WORK, exist_ok=True)
+    entries = {}
+    for name in names:
+        entries[name] = render(browser, name, out_dir, WORK)
+        print(f"ui-reference: {name}: {entries[name]['viewport'][0]}x{entries[name]['viewport'][1]}, {entries[name]['nodes']} nodes")
+    return browser, entries
+
+
+def references(names):
+    browser, entries = render_all(names, REFERENCES)
+    if entries is None:
+        return 1
+    manifest_path = os.path.join(REFERENCES, "references.json")
+    manifest = {"pages": {}}
+    if os.path.exists(manifest_path):
+        with open(manifest_path) as f:
+            manifest = json.load(f)
+    manifest.update({"chromium": version(browser), "flags": FLAGS, "fonts": font_digests()})
+    manifest["pages"].update(entries)
+    with open(manifest_path, "w") as f:
+        json.dump(manifest, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print("ui-reference: look at the screenshots before committing them")
+    return 0
+
+
+def check(names):
+    with open(os.path.join(REFERENCES, "references.json")) as f:
+        manifest = json.load(f)
+    _, entries = render_all(names, os.path.join(WORK, "check"))
+    if entries is None:
+        return 0                                # no Chromium: nothing to check against, as the GPU harness skips
+    differing = []
+    for name, entry in entries.items():
+        reference = manifest["pages"].get(name)
+        what = [key.split("_")[0] for key in ("geometry_sha256", "png_sha256") if reference is None or reference[key] != entry[key]]
+        if what:
+            differing.append(name)
+            print(f"ui-reference: {name}: {' and '.join(what)} differ from the reference")
+    fonts_differ = manifest.get("fonts") != font_digests()
+    if fonts_differ:
+        print("ui-reference: the vendored fonts differ from the ones the references were rendered with")
+    print(f"ui-reference: {len(entries) - len(differing)} of {len(entries)} pages match the references ({manifest.get('chromium')}; now {version(chromium())})")
+    return 1 if differing or fonts_differ else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="The UI engine's Chromium references")
+    parser.add_argument("command", choices=["references", "check"])
+    parser.add_argument("names", nargs="*")
+    args = parser.parse_args()
+    names = page_names(args.names)
+    return references(names) if args.command == "references" else check(names)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

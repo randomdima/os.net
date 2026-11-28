@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="osnet-viewport" content="640x400">
+<title>Text</title>
+<style>
+/* Latin text in the vendored faces: wrapping at a width, sizes, weights, styles, alignment, line height, white space. */
+body { margin: 12px; font-family: sans-serif; font-size: 16px; color: #101010; }
+h1 { font-size: 24px; margin: 0 0 8px 0; }
+p { margin: 6px 0; width: 380px; }
+.small { font-size: 12px; }
+.large { font-size: 20px; line-height: 28px; }
+.center { text-align: center; }
+.right { text-align: right; }
+.mono { font-family: monospace; font-size: 14px; }
+.pre { white-space: pre; font-family: monospace; font-size: 13px; }
+.nowrap { white-space: nowrap; width: 120px; }
+</style>
+</head>
+<body>
+<h1>Settings &amp; status</h1>
+<p>The quick brown fox jumps over the lazy dog. Kerning pairs: AVA, To, Wa, Ty; <b>bold text</b>, <i>italic text</i> and <b><i>both</i></b> run on.</p>
+<p class="small">Small type wraps sooner at the same width, which the line breaker decides at spaces and after hyphens: well-formed, ready-made.</p>
+<p class="large">Larger type, 28 px lines.</p>
+<p class="center">Centred line</p>
+<p class="right">Right-aligned line</p>
+<p class="mono">mono(spaced) = 0x1F;</p>
+<div class="pre">kept   spaces
+and a line break</div>
+<p class="nowrap">This line does not wrap at all.</p>
+</body>
+</html>

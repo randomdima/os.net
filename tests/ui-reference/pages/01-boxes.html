@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="osnet-viewport" content="640x520">
+<title>Boxes</title>
+<style>
+/* Block layout without text: widths, the box model, margin collapsing, min and max sizes, borders, radii, gradients. */
+html { background: #f4f5f7; }
+body { margin: 16px; }
+.row { margin: 10px 0; }
+.fixed { width: 200px; height: 40px; background: #3366cc; }
+.percent { width: 50%; height: 24px; background: #2e8b57; }
+.boxed { width: 180px; padding: 10px 20px; border: 4px solid #1f4e79; background: #ffffff; }
+.boxed > .inner { height: 30px; background: #f2a900; }
+.collapse { margin: 20px 0; height: 10px; background: #c71585; }
+.limited { width: 90%; max-width: 300px; min-height: 30px; background: #8b4513; }
+.rounded { width: 120px; height: 60px; border-radius: 12px; background: #00a3ad; }
+.ring { width: 100px; height: 40px; border: 6px solid #e03c31; border-radius: 26px; background: #ffffff; }
+.gradient { width: 240px; height: 30px; background: linear-gradient(to right, #1f4e79, #00a3ad); }
+.relative { position: relative; left: 30px; top: -6px; width: 60px; height: 20px; background: #4b0082; }
+</style>
+</head>
+<body>
+<div class="row fixed"></div>
+<div class="row percent"></div>
+<div class="row boxed"><div class="inner"></div></div>
+<div class="collapse"></div>
+<div class="collapse"></div>
+<div class="row limited"></div>
+<div class="row rounded"></div>
+<div class="row ring"></div>
+<div class="row gradient"></div>
+<div class="row relative"></div>
+</body>
+</html>

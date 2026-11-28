@@ -76,7 +76,7 @@ flowchart LR
 - **The renderer:** implements the display-list consumer over Vortice. It holds pipelines, the atlas textures, uploads and presentation. It is the only assembly that knows Vulkan.
 - **The viewer app:** composes the three, holds the screen, and offers the harness's options (§9).
 - **Where they live:** the libraries go in `/disk/shared` like Vortice, loaded once for every app, which U5 needs.
-- **Where they live in the repo:** a top-level `ui/` next to `host/` and `apps/` holds the core, the text library and the renderer, and the viewer is `apps/HtmlView`. Assembly names are fixed when the skeleton is created (U1.0).
+- **Where they live in the repo:** a top-level `ui/` next to `host/` and `apps/` holds the core (`ui/OsNet.Ui`), the text library (`ui/OsNet.Ui.Text`) and the renderer (`ui/OsNet.Ui.Vulkan`); the viewer is `apps/HtmlView` (`htmlview`), and the tests are `tests/UiTests` (U1.0).
 
 ### 3.2 Threads and ownership
 
@@ -320,7 +320,8 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Text metrics disagree with Chromium** even with the same font files: hinting, rounding of advances, line-height quirks. Mitigations:
   - Chromium runs with `--font-render-hinting=none`, `--disable-font-subpixel-positioning`, `--disable-lcd-text`, `--force-device-scale-factor=1` and `--force-color-profile=srgb`.
   - Geometry is compared first; pixels with a tolerance or with text masked.
-  - Whether headless Chromium honours each flag is checked in U1.0.
+  - Checked in U1.0 (Chromium 158 headless): only `--disable-font-subpixel-positioning` changes anything. With it, text advances are fractional and unhinted, in 1/64 px, as the engine lays text out; without it they snap to whole pixels, geometry included. Headless already renders unhinted grayscale text in sRGB, so the other flags change nothing and stay only to pin that down.
+  - Chromium sees the vendored fonts and nothing else (a fontconfig file of its own), so references do not depend on the machine's fonts.
 - **Our own text stack is new code where engines usually reuse HarfBuzz and FreeType.** Mitigations:
   - Latin only in U1, with fonts chosen so that kerning and standard ligatures are all they need;
   - stb_truetype and HarfBuzz as references;
@@ -355,7 +356,6 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Which fonts' features** U1's shaper must cover (§4.6): only kerning, or standard ligatures too.
 - **Inflate:** the zlib shim for every app, or private to the engine.
 - **Whether U1 includes** `@media` by viewport size, `!important` and `@font-face` (§4.4).
-- **Reference geometry:** extracted with `--dump-dom` and an inline script, or through the DevTools protocol (U1.0).
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
 
 ## 11. Results
@@ -421,3 +421,23 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - A host test: MAILBOX shows only the newest present, the replaced images free once rendered, and nothing replaced is shown. It passes 20 runs out of 20.
   - Two `make venus-test` steps (`--every 100`, `--mailbox`) and three baselines: `present_to_shown_on_change_ms`, `present_to_shown_mailbox_ms`, `mailbox_interval_ms`. Like S39's three, their values are recorded with `make gpu-baseline` once a run finds the host quiet: it refused both runs this session, because the host's GPU was busy with other work.
 - **Still open (Tech-Debt S41):** the pacing timer is still not aligned with the host display's refresh; the refresh rate is not read from EDID; a stalled GTK display is not told apart from a dead context.
+
+**U1.0 result (done, 2026-11-28).** The engine has its fonts, its references and a skeleton to grow in.
+
+- **Fonts:** Liberation Sans Regular, Bold and Italic and Liberation Mono Regular 2.1.5 (OFL-1.1, 1.5 MiB) in `third_party/fonts/liberation`, with their licence, a README of their hashes and a row in `THIRD_PARTY_NOTICES.md`. All have TrueType outlines and `GPOS`, `GSUB` and `GDEF`; the Sans faces also have `kern`.
+- **Reference harness** (`tools/ui_reference.py`; `make ui-reference`, `make ui-reference-check`):
+  - Headless Chromium renders each page of `tests/ui-reference/pages` at its viewport (a `<meta name="osnet-viewport">`, 640×400 otherwise), seeing only the vendored fonts through a fontconfig file of its own.
+  - It writes a screenshot from the page as it is, and geometry from a copy with an injected script, read back through `--dump-dom`. The DevTools protocol was not needed, which settles that open decision.
+  - The geometry is every element's border box by path (`html:0>body:0>div:3`) and every text node's line fragments. Every value is on the 1/64 px grid, which the tool checks.
+  - A manifest records Chromium's version, the flags and the fonts' hashes. Renders are reproducible byte for byte, and `check` re-renders and reports drift.
+  - Findings on the flags are in §8: only the subpixel flag matters in headless, and it gives the fractional advances the engine wants.
+- **First reference pages,** reviewed:
+  - `01-boxes`: the box model, margin collapsing, min and max sizes, borders, radii, a gradient, relative positioning.
+  - `02-text`: the four faces, sizes, wrapping, alignment, line height, `white-space`.
+  - `03-flex`: a toolbar and a sidebar: gaps, growth, justification, wrapping.
+  - `04-panel` (800×500): custom properties, rem, em, vw and vh, attribute and structural selectors, inline-block, absolute and fixed positioning, overflow clipping, opacity.
+- **Skeleton:**
+  - `ui/OsNet.Ui` holds the diagnostics every layer reports through: location, severity, message.
+  - `ui/OsNet.Ui.Text` has the first piece of the font reader: the table directory, refusing CFF outlines and tables that lie outside the file or fail their checksums.
+  - `ui/OsNet.Ui.Vulkan` is empty until U1.8. `apps/HtmlView` takes the viewer's command line and says the engine does not render yet; it is not on the disk until U1.9.
+  - `tests/UiTests` is in `make unit`. Its 9 tests cover the vendored fonts' tables, damaged files, diagnostics, and the reference set's completeness, its grid and its fonts.

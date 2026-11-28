@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -518,6 +518,20 @@ venus-kernel: $(TEST_ISO) $(DISK_IMG)
 	$(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log \
 	    --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
 
+# The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
+ui-test:
+	dotnet test tests/UiTests --nologo -v q
+
+# The UI engine's Chromium references (tests/ui-reference): screenshots and geometry of tests/ui-reference/pages, rendered
+# with the vendored fonts only. Run on purpose (PAGES="02-text" for some) and look at them before committing; the check
+# renders again and reports drift, as after a Chromium update.
+PAGES ?=
+ui-reference:
+	python3 -I tools/ui_reference.py references $(PAGES)
+
+ui-reference-check:
+	python3 -I tools/ui_reference.py check $(PAGES)
+
 # The harness's reference images (tests/gpu-reference), rendered by the same app assemblies on stock .NET and the host's
 # own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before
 # committing them.
@@ -531,7 +545,7 @@ gpu-baseline:
 	python3 -I tools/gpu_harness.py baseline record
 
 # Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
-unit: host-test
+unit: host-test ui-test
 kernel: test
 e2e: system-test gpu-test
 matrix: test-uefi system-test-uefi test-smp test-gcstress
