@@ -1,0 +1,60 @@
+{
+  "scenes": {
+    "cubes": {
+      "command": "cubes 1 --offscreen --frame 50 --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "75198615e2060038ee49d238d0bbffbdcc1e645251c98d57d8367121da72c7c1",
+      "size": [
+        640,
+        400
+      ]
+    },
+    "mandelbrot": {
+      "command": "mandelbrot 1 --offscreen --frame 240 --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "af60adfb4ad88251fc19802615bb49169a7be1c0b8899774c56d49fe8e133421",
+      "size": [
+        640,
+        400
+      ]
+    },
+    "text3d": {
+      "command": "text3d 1 --offscreen --frame 90 --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "285ca1bad34ba7dee1e1d8c4a6c9c4a9e5c8df65294f03169b53c0435139d936",
+      "size": [
+        640,
+        400
+      ]
+    },
+    "triangle": {
+      "command": "triangle 1 --offscreen --frame 40 --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "5c0cf7a49359a36b58d216c4640208084409a77b56f48cfac015807052dd6c64",
+      "size": [
+        640,
+        400
+      ]
+    }
+  },
+  "size": [
+    640,
+    400
+  ]
+}

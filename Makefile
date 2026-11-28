@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -445,9 +445,11 @@ test-gcstress:
 	$(MAKE) --no-print-directory test TESTS=$(GCSTRESS_TESTS) CMDLINE="gcstress=$(GCSTRESS) gc.HeapVerify=1 $(CMDLINE)"
 
 # The generated Vulkan types and Venus encoder (host/OsNet.Vulkan/Generated) must match what tools/gen-venus.py makes from
-# third_party/venus-protocol; regenerate them with `make venus-protocol`.
+# third_party/venus-protocol; regenerate them with `make venus-protocol`. The GPU harness's image comparison and
+# baseline rules are checked on synthetic data.
 host-test:
 	python3 -I tools/gen-venus.py --check
+	python3 -I tools/gpu_harness.py self-test
 	dotnet test tests/HostTests --nologo -v q
 
 venus-protocol:
@@ -480,15 +482,39 @@ gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/gpu-disk.img
 	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
 
-# The virtio-gpu 3D plumbing (GPU-Plan.md V2) with virtio-gpu-gl, Venus and a host-visible region: the in-kernel suites
-# with the host's self-tests (host.virtio_gpu_*: capsets, contexts, a Venus round trip, blobs, fence order, errors), then
-# the shell's `gpu` commands and submission timings (tools/system-test.py --venus). Opt-in: it needs KVM, a GL display
-# (egl-headless) and a host GPU's render node.
-venus-test: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
-	$(if $(ONLY),,cp $(DISK_IMG) $(BUILD)/venus-test-disk.img && $(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) \
-	    --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO))
+# The Venus tier (GPU-Plan.md V2-V5), opt-in: it needs KVM, a host GPU's render node, and QEMU with Venus and
+# egl-headless, and skips, saying which is missing (tools/gpu_harness.py preflight; then the guest's capsets). First the
+# system test (tools/system-test.py --venus): the shell's `gpu` commands and timings, the Vulkan samples, each harness
+# scene compared with its reference image off screen, from the swapchain and from the scanout (read through QEMU's VNC
+# server; mismatches and difference maps go to build/gpu-harness), and the run's measurements judged against
+# tests/gpu-baseline.json. Then the in-kernel suites with the host's self-tests under virtio-gpu-gl (not with ONLY=).
+venus-test:
+	@status=0; python3 -I tools/gpu_harness.py preflight || status=$$?; \
+	if [ $$status -eq 0 ]; then $(MAKE) --no-print-directory venus-run; elif [ $$status -ne 77 ]; then exit $$status; fi
+
+venus-run: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/venus-disk.img
-	python3 -I tools/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus-system.log $(ONLY_OPTION) --disk=$(BUILD)/venus-disk.img
+	@status=0; python3 -I tools/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) \
+	    --log=$(BUILD)/serial-venus-system.log $(ONLY_OPTION) --disk=$(BUILD)/venus-disk.img --keep-disk-writes || status=$$?; \
+	if [ $$status -eq 77 ]; then exit 0; elif [ $$status -ne 0 ]; then exit $$status; fi; \
+	$(if $(ONLY),true,$(MAKE) --no-print-directory venus-kernel)
+
+venus-kernel: $(TEST_ISO) $(DISK_IMG)
+	cp $(DISK_IMG) $(BUILD)/venus-test-disk.img
+	$(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log \
+	    --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
+
+# The harness's reference images (tests/gpu-reference), rendered by the same app assemblies on stock .NET and the host's
+# own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before
+# committing them.
+SCENES ?=
+gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL)
+	python3 -I tools/gpu_harness.py references $(SCENES)
+
+# Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline (tests/gpu-baseline.json);
+# refuses a run measured while the host was busy, unless FORCE=1.
+gpu-baseline:
+	python3 -I tools/gpu_harness.py baseline record
 
 # Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
 unit: host-test

@@ -3,7 +3,7 @@
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                    [--only=COMMAND,...] [--bench] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                   [--pcap=FILE]
+                   [--pcap=FILE] [--capture=DIR]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
 crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -22,9 +22,18 @@ client window would, and present timings (`make gpu-test`). --venus boots with v
 a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D plumbing (GPU-Plan.md V2): capsets, a
 Venus round trip, a blob written and read back through its mapping, submission timings, the Vulkan samples against the
 CPU, the demos with their first frames checked, the Vulkan timings (GPU-Plan.md V3), a swapchain's frames on the screen
-(V4), and that a restarted host finds no context or blob left (`make venus-test`; needs KVM and a host GPU).
+(V4), and that a restarted host finds no context or blob left (`make venus-test`; needs KVM and a host GPU). It also
+runs the GPU harness (V5, tools/gpu_harness.py): each scene at the harness's screen size, compared with its reference
+image as the app read it back off screen and from its swapchain (the apps write them to the data disk, so the run keeps
+the disk's writes) and as the scanout shows it; and the run's measurements, written to build/gpu-harness/measured.json
+with the host's load before each, judged against tests/gpu-baseline.json. It exits 77 (skipped) when the device offers
+no Venus capset.
 """
+import collections
+import datetime
+import glob
 import http.client
+import json
 import os
 import select
 import socket
@@ -38,6 +47,10 @@ import time
 import types
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True                      # no __pycache__ in tools/
+import gpu_harness  # noqa: E402  (beside this script, which -I keeps off the path)
 
 PROMPT = b"os.net> "
 
@@ -174,10 +187,10 @@ def screendump(machine):
         raise OSError(f"no screen dump: {reply.strip().splitlines()[-2:]!r}")
     with open(path, "rb") as f:
         data = f.read()
-    magic, width, height, maximum, pixels = data.split(maxsplit=4)
-    if magic != b"P6" or maximum != b"255":
-        raise OSError(f"screendump: unexpected header {data[:20]!r}")
-    return int(width), int(height), pixels
+    try:
+        return gpu_harness.read_ppm(path)
+    except ValueError as e:
+        raise OSError(f"screendump: {e}") from e
 
 
 def check_console(width, height):
@@ -363,6 +376,88 @@ def vnc_resize(width, height):
     return resize
 
 
+def ensure_mode(width, height):
+    """Before a step: the screen at `width`x`height`, asked for through VNC (as a resized window would) if it is not."""
+    def ensure(machine):
+        output, failures = machine.shell("gpu")
+        if failures or output is None:
+            return failures or ["no prompt after `gpu`"]
+        if f"display 0 asks for {width}x{height}" in output:
+            return []
+        output, failures = machine.shell("gpu wait-mode 20", b"gpu: waiting for a mode change", vnc_resize(width, height))
+        if not failures and (output is None or f"gpu: mode {width}x{height} after" not in output):
+            failures = [f"the screen did not change to {width}x{height}"]
+        return failures
+    return ensure
+
+
+def measure_host_load(machine):
+    """Before a measuring step, with the guest idle at the prompt: how busy the host's GPU and CPUs are without it."""
+    machine.load = machine.host_load.measure()
+    print(f"system-test: host load before the step: GPU {machine.load['gpu_busy_percent']}% busy, CPUs {machine.load['cpu_percent']}%")
+    return []
+
+
+def capture_scanout(scene):
+    """While a scene is on the screen: the scanout as QEMU's display shows it, kept for comparing after the step."""
+    def capture(machine):
+        time.sleep(1)                                           # past the first frames; every frame is the same still
+        try:
+            width, height, pixels = vnc_framebuffer(machine)
+        except OSError as e:
+            return [f"VNC: {e}"]
+        with open(os.path.join(machine.captures, f"{scene}.scanout.ppm"), "wb") as f:
+            f.write(f"P6\n{width} {height}\n255\n".encode() + pixels)
+        return []
+    return capture
+
+
+def compare_scene(scene, kinds):
+    """
+    After a scene's step: its captures compared with its reference. "scanout" was captured through VNC; the others are
+    frames the app read back and wrote to the data disk (/disk/harness), copied out of the disk image with mtools.
+    """
+    def compare(machine):
+        failures = []
+        for kind in kinds:
+            capture = f"{scene}.{kind}"
+            path = os.path.join(machine.captures, capture + ".ppm")
+            if kind != "scanout":
+                if os.path.exists(path):
+                    os.remove(path)
+                copy = subprocess.run(["mcopy", "-n", "-o", "-i", machine.disk, f"::/harness/{capture}.ppm", path], capture_output=True, text=True)
+                if copy.returncode != 0:
+                    failures.append(f"{capture}: not copied from the disk: {copy.stderr.strip()}")
+                    continue
+            failures += gpu_harness.check_capture(capture, scene, path, machine.captures)
+        return failures
+    return compare
+
+
+# (command, substrings that must appear ("!text": must not) in its output, prompt that follows, (output marker, host
+# action), host hook before the command, host hook after its prompt). The action runs once the marker is printed; each
+# returns a list of failures.
+Step = collections.namedtuple("Step", "command expected prompt action before after", defaults=[PROMPT, None, None, None])
+
+
+def harness_steps():
+    """
+    The GPU harness's scenes (GPU-Plan.md V5): each shown still on a screen of the references' size, its swapchain image
+    read back and its scanout captured, then rendered off screen; all three compared with the scene's reference.
+    """
+    size = f"{gpu_harness.WIDTH}x{gpu_harness.HEIGHT}"
+    steps = []
+    for name, scene in gpu_harness.SCENES.items():
+        arguments = gpu_harness.scene_arguments(name)
+        steps.append(Step(f"run {scene.app} 3 {arguments} --dump /disk/harness/{name}.swapchain.ppm",
+                          [f"{size} on", "on the screen", "frame written to", " 0 B allocated over the ", f"{scene.app} exited with 0"],
+                          action=(b"on the screen", capture_scanout(name)), before=ensure_mode(gpu_harness.WIDTH, gpu_harness.HEIGHT),
+                          after=compare_scene(name, ["swapchain", "scanout"])))
+        steps.append(Step(f"run {scene.app} 1 --offscreen {arguments} --size {size} --dump /disk/harness/{name}.offscreen.ppm",
+                          ["off screen", "frame written to", f"{scene.app} exited with 0"], after=compare_scene(name, ["offscreen"])))
+    return steps
+
+
 # virtio-gpu's default mode is 1280x800 (QEMU's xres/yres); SeaBIOS gives Limine's framebuffer (VGA) 1024x768.
 GPU_STEPS = [
     ("devices", ["1af4:1050 class 03.00.00  virtio-gpu gpu0"]),
@@ -397,19 +492,19 @@ VENUS_STEPS = [
     ("gpu venus", ["vkEnumerateInstanceVersion 1.", "(from the blob); reply blob", "(WriteBack)"]),
     ("gpu blob", ["(4096 KiB, WriteBack) written at 0x0, read back at 0x1000: all bytes match"]),
     # Submitting allocates nothing (GPU-Plan.md section 4.5a).
-    ("gpu bench3d", ["gpu: bench: submit and fence, blocking: median", "over 500; 0 B allocated", "gpu: bench: submit and fence, awaitable polled",
-                     "over 400; 0 B allocated", "gpu: bench: submit and fence, awaited: median", "gpu: bench: venus command and reply: median",
-                     "over 300; 0 B allocated", "gpu: bench: blob map and unmap: median", "over 200; 0 B allocated"]),
+    Step("gpu bench3d", ["gpu: bench: submit and fence, blocking: median", "over 500; 0 B allocated", "gpu: bench: submit and fence, awaitable polled",
+                         "over 400; 0 B allocated", "gpu: bench: submit and fence, awaited: median", "gpu: bench: venus command and reply: median",
+                         "over 300; 0 B allocated", "gpu: bench: blob map and unmap: median", "over 200; 0 B allocated"], before=measure_host_load),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)"]),
     # Vulkan through an unmodified binding (GPU-Plan.md V3): the samples against the CPU and the Vulkan baselines, which
     # allocate nothing per iteration; the GPU's Mandelbrot zoom on a swapchain (since V5) with its first frame checked
     # against the CPU, and the 3D text with its first frame's "O" found.
     ("run vkcompute all", ["vkcompute: add 1048576 floats: matches the CPU", "vkcompute: reduce 1048576 uints", ": matches",
                            "every pixel matches the CPU", "vkcompute: all samples match the CPU", "vkcompute exited with 0"]),
-    ("run vkcompute bench 1000", ["vkcompute bench: vkQueueSubmit call (empty command buffer): median", "vkcompute bench: vkQueueSubmit + fence (empty command buffer): median",
-                                  "vkcompute bench: record + submit + fence (one dispatch): median",
-                                  "vkcompute bench: copy 64 MiB device-local to device-local:", "vkcompute bench: copy 16 MiB device-local to host-visible:",
-                                  " 0 B allocated over ", "vkcompute exited with 0"]),
+    Step("run vkcompute bench 1000", ["vkcompute bench: vkQueueSubmit call (empty command buffer): median", "vkcompute bench: vkQueueSubmit + fence (empty command buffer): median",
+                                      "vkcompute bench: record + submit + fence (one dispatch): median",
+                                      "vkcompute bench: copy 64 MiB device-local to device-local:", "vkcompute bench: copy 16 MiB device-local to host-visible:",
+                                      " 0 B allocated over ", "vkcompute exited with 0"], before=measure_host_load),
     ("run mandelbrot 3 --check", ["on the screen", "the first frame matches the CPU", " 0 B allocated over the ", "vulkan: swapchain 1280x800 (blob scanout)",
                                   " 0 errors", "mandelbrot exited with 0"]),
     ("run text3d 3 --check", ["on the screen", " 0 B allocated over the ", "the first frame shows the word where it belongs", "vulkan: swapchain 1280x800 (blob scanout)",
@@ -417,9 +512,9 @@ VENUS_STEPS = [
     # Graphics and presentation (GPU-Plan.md V4): a graphics pipeline with dynamic rendering, presented through a
     # VK_KHR_display swapchain whose images the scanout shows in place; its first frame read back and checked, nothing
     # allocated per frame; then the same off screen.
-    ("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
-                                "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "triangle exited with 0"], PROMPT,
-     (b"on the screen, 3 images", check_triangle_on_screen)),
+    Step("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
+                                    "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "triangle exited with 0"], PROMPT,
+         (b"on the screen, 3 images", check_triangle_on_screen), before=measure_host_load),
     # Depth, indexed and instanced draws, and blending (V5).
     ("run cubes 3 --check", ["on the screen", "the first frame shows the cubes in depth under the band", " 0 B allocated over the ",
                              "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "cubes exited with 0"]),
@@ -427,8 +522,8 @@ VENUS_STEPS = [
     ("run triangle 1 --check --offscreen", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
     # The V3 way, for comparison: the swapchain copies each frame into the screen's 2D resource and presents it.
     ("gpu present copy", ["copy their images"]),
-    ("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", "vulkan: swapchain 1280x800 (copy)", " 0 errors",
-                                "triangle exited with 0"]),
+    Step("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", "vulkan: swapchain 1280x800 (copy)", " 0 errors",
+                                    "triangle exited with 0"], before=measure_host_load),
     ("gpu present blob", ["scan their images out in place"]),
     # A resized window while the triangle runs: the swapchain becomes suboptimal and the app makes one of the new size.
     ("start triangle 0", ["started triangle"]),
@@ -436,6 +531,8 @@ VENUS_STEPS = [
     ("stop triangle", ["stopped with 0", "vulkan: swapchain 1152x720 (blob scanout)"]),
     ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console_vnc(1152, 720))),
     ("gpu wait-mode 20", ["gpu: mode 1280x800 after"], PROMPT, (b"gpu: waiting for a mode change", vnc_resize(1280, 800))),
+    # The harness (GPU-Plan.md V5): every scene against its reference image.
+    *harness_steps(),
     ("gpu", ["errors 0,", "contexts 0, blobs 0", "({hostmem} MiB free)", "vulkan on venus: instances 0, objects 0"]),
     # A host stopped with contexts and blobs live: the device reset releases them, and the restarted host's driver starts clean.
     ("recovery", ["recovery shell"], RECOVERY_PROMPT),
@@ -527,6 +624,39 @@ STEPS = [
     ("echo back in the host", ["back in the host"]),
     ("ping 10.0.2.2", ["reply from 10.0.2.2: seq 1"]),
 ]
+
+def judge_measurements(results, captures):
+    """
+    The run's measurements (tools/gpu_harness.py METRICS), each with the host's load before its step, written to
+    measured.json in `captures` and judged against the baseline. Returns the regressions.
+    """
+    metrics = {}
+    for metric in gpu_harness.METRICS:
+        for command, output, load in results:
+            value = gpu_harness.measure(metric, output) if command.startswith(metric.step) else None
+            if value is not None:
+                metrics[metric.name] = {"value": value, "unit": metric.unit, "host_load": load,
+                                        "quiet": gpu_harness.quiet(load, metric.quiet)}
+                break
+    if not metrics:
+        return []
+    measured = {"recorded": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                "environment": gpu_harness.environment(), "metrics": metrics}
+    with open(os.path.join(captures, "measured.json"), "w") as f:
+        json.dump(measured, f, indent=2, sort_keys=True)
+        f.write("\n")
+    if not os.path.exists(gpu_harness.BASELINE_FILE):
+        print("system-test: no baseline yet (tests/gpu-baseline.json): `make gpu-baseline` records this run's")
+        return []
+    with open(gpu_harness.BASELINE_FILE) as f:
+        baseline = json.load(f)
+    failures, notes = gpu_harness.judge_run(measured, baseline)
+    for note in notes:
+        print(f"system-test: baseline: {note}")
+    for failure in failures:
+        print(f"system-test: baseline: {failure}")
+    return [f"baseline: {f}" for f in failures]
+
 
 OVMF_CANDIDATES = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"]
 
@@ -645,7 +775,20 @@ def main():
         qemu.stdin.write(line.encode() + b"\r")
         qemu.stdin.flush()
 
-    machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command)
+    def shell(line, marker=None, action=None):
+        """A command at the host shell's prompt, from a host hook: its output (None without a prompt) and the action's failures."""
+        send(line)
+        started = len(transcript)
+        action_failures = []
+        if marker is not None:
+            if read_until(marker, give_up_at=PROMPT) is None:
+                return None, [f"{line!r}: no {marker!r}"]
+            action_failures = action(machine)
+        return read_until(PROMPT, start=started), action_failures
+
+    captures = options.get("capture", gpu_harness.OUTPUT_DIR)
+    machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command, shell=shell,
+                                    disk=options.get("disk"), captures=captures, host_load=gpu_harness.HostLoad(), load=None)
     steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
         else GPU_STEPS if "gpu" in options else VENUS_STEPS if hostmem else STEPS
     if "commands" in options:                       # ad hoc commands, ';'-separated, each only waiting for the prompt
@@ -653,16 +796,31 @@ def main():
     if "only" in options:
         prefixes = tuple(options["only"].split(","))
         steps = [s for s in steps if s[0].startswith(prefixes)]
+    if hostmem:
+        os.makedirs(captures, exist_ok=True)
+        for stale in glob.glob(os.path.join(captures, "*.p[pn]m")) + glob.glob(os.path.join(captures, "*.png")):
+            os.remove(stale)
     failures = []
+    results = []                                    # (command, output, host load before it) of each step that finished
+    skipped = None
     if read_until(PROMPT) is None:
         failures.append("no host shell prompt after boot")
     else:
         print(f"system-test: host shell prompt {time.monotonic() - started:.1f} s after QEMU started")
-        for step, expected, *rest in steps:
-            prompt = rest[0] if rest else PROMPT
-            action = rest[1] if len(rest) > 1 else None
-            expected = [e.format(smp=smp, hostmem=mebibytes(hostmem)) for e in expected]
-            send(step)
+        if hostmem:
+            capsets, _ = shell("gpu caps")
+            if capsets is not None and "venus" not in capsets:
+                skipped = "the virtio-gpu device offers no Venus capset (virglrenderer without Venus, or no render server)"
+                steps = []
+        for step in (s if isinstance(s, Step) else Step(*s) for s in steps):
+            command, prompt, action = step.command, step.prompt, step.action
+            expected = [e.format(smp=smp, hostmem=mebibytes(hostmem)) for e in step.expected]
+            if step.before is not None:
+                before_failures = [f"{command!r}: before it: {f}" for f in step.before(machine)]
+                failures += before_failures
+                if before_failures:
+                    break
+            send(command)
             output = ""
             after_marker = None
             if action is not None:
@@ -670,11 +828,11 @@ def main():
                 started = len(transcript)
                 before = read_until(marker, give_up_at=prompt)
                 if before is None:
-                    failures.append(f"{step!r}: no {marker!r}")
+                    failures.append(f"{command!r}: no {marker!r}")
                     break
                 # The prompt may have arrived in the same read as the marker: look for it from the marker on.
                 after_marker = transcript.index(marker, started) + len(marker)
-                action_failures = [f"{step!r}: {f}" for f in run(machine)]
+                action_failures = [f"{command!r}: {f}" for f in run(machine)]
                 failures += action_failures
                 if action_failures:
                     break                   # the app may never return to the prompt: dump threads now
@@ -682,7 +840,7 @@ def main():
             after = read_until(prompt, start=after_marker)
             output = None if after is None else output + after
             if output is None:
-                failures.append(f"{step!r}: no prompt after the command")
+                failures.append(f"{command!r}: no prompt after the command")
                 break
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
@@ -691,9 +849,13 @@ def main():
                                                                                              "cubes: frame ", "vulkan: swapchain "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")
-            print(f"system-test: {step!r} {'ok' if not missing else 'FAILED'}")
+            print(f"system-test: {command!r} {'ok' if not missing else 'FAILED'}")
             if missing:
-                failures.append(f"{step!r}: missing {missing}")
+                failures.append(f"{command!r}: missing {missing}")
+            results.append((command, output, machine.load))
+            machine.load = None
+            if step.after is not None:
+                failures += [f"{command!r}: {f}" for f in step.after(machine)]
 
     if not failures:
         send("poweroff")
@@ -725,6 +887,11 @@ def main():
     if log:
         log.write(rest)
         log.close()
+    if skipped:
+        print(f"venus-test: SKIPPED: {skipped}")
+        return gpu_harness.SKIP if not failures else 1
+    if hostmem and results:
+        failures += judge_measurements(results, captures)
     for failure in failures:
         print("system-test: FAIL:", failure)
     print("system-test:", "PASS" if not failures else "FAIL")
