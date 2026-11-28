@@ -58,7 +58,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
   - Capture profiles of the four workloads with the existing sampling profiler (`src/Kernel/Diagnostics/Profiler.cs`, the `profile` flag, `tools/profile-report.py`).
   - Add a switch that measures the D40 tax, and record KVM numbers if a host allows it.
   - Output: a ranked list of where steady-state time goes. It may reorder S1–S6.
-- **S1: code-generation information (E13).**
+- **S1: code-generation information (E13)** (done for the type-based answers: results in §9).
   - Devirtualisation for sealed and exactly known types first.
   - Then default comparers and static readonly folding.
   - Then exact classes and type layout.
@@ -338,3 +338,96 @@ Sampled at 2 ms on every CPU; the split is by innermost frame, as a share of bus
 7. **D40: resolution (c), accept the tax.** It is not measurable, on microbenchmarks or workloads. Revisit it as (a), tier-1 code recompiled with run-time facts and not persisted, only when E30's call binding or S1's run-time-dependent answers show a gain they cannot get otherwise.
 
 Recommended order: S1 (type-based devirtualisation, comparers), E30 call binding, the pool's spinning and parking, R33 and R34, then S4, S3, S5, and S1's run-time-dependent answers last. D40 is closed as (c). TCG was not used for any of this. All conclusions are from KVM on one host, and the call costs carry T19's caveat.
+
+## 9. S1 result
+
+S1 is done for the answers that depend only on types: devirtualisation and the default comparers. Calls on sealed and exactly known types now cost what stock .NET's do, and default-comparer paths are 1.5–2.5 times as fast. The run-time-dependent answers and type layout are not shipped (below).
+
+### What was done
+
+- **`resolveVirtualMethod`** (`JitHost.Devirtualization.cs`): a port of upstream's open-world `DevirtualizationManager.ResolveVirtualMethod`, without ILC's whole-program refinements. RyuJIT uses an answer only when the receiver's class is exact or sealed, or the resolved method is final, so every answer follows from metadata and holds in every boot.
+  - The resolved call is as cacheable as the vtable call it replaces. The modules of the receiver's hierarchy and interfaces become dependencies of the code, so a cached method links only while all of them are unchanged.
+  - Stricter than upstream where the engine's dispatch could disagree with the type system or lacks a piece (Tech-Debt E32): no variant-only interface match, no generic default interface method, no override on a value type (it needs an unboxing thunk), no arrays, no async variants, nothing canonical, and no final method placed in another slot by an explicit override.
+  - **D33:** a target in another app's load context is refused; the caller's own context and its universe's shared one are allowed. **P9:** every type comes from the universe being compiled for.
+- **`getDefaultComparerClass`, `getDefaultEqualityComparerClass`** (`JitHost.Casting.cs`): upstream's, through ILC's `ComparerIntrinsics`. The IL provider builds `Comparer<T>.Create` and `EqualityComparer<T>.Create` from the same decision, so the class the JIT is told is the class CoreLib creates. The JIT then devirtualises and inlines the comparer's methods (through `resolveVirtualMethod`).
+- **Tests** (in-kernel, `ee.devirt_*`, `ee.comparers_*`, against objects.dll compiled optimized):
+  - one per devirtualisation shape of §5: sealed class, exact type, final method, covariant return (an explicit override of the base slot), generic virtual methods, generic classes over reference and value types, default interface methods, variance, explicit and re-abstracted implementations (with a diamond), boxed value types. Each checks the sum only the right targets produce and, where a call should resolve, that the JIT resolved one;
+  - `ee.devirt_later_subclass`: objects.dll's `Dispatch` is compiled optimized in the shared context against its own types, then the new `apps/Derived`, in its own context, calls it with its own subclasses;
+  - comparers for enums, nullables, strings, IEquatable/IComparable types (a struct and an unsealed class) and a class overriding Equals: the default comparer's class, and answers from the comparer and from `Dictionary`, `HashSet`, `List.Contains`/`IndexOf`, `Array.Sort` and `BinarySearch` that a wrong comparer would get wrong.
+
+### What was not done, and why
+
+- **`getExactClasses`** stays -1. In an open world nothing short of sealing bounds a type's subclasses, and the JIT already knows a sealed type is exact; 0 would claim a type has no instances.
+- **`getTypeLayout`** (Tech-Debt E13): without it the JIT promotes no struct to registers. Upstream's was ported and measured (three boots, the full set below): no microbenchmark or workload moved beyond noise, except `span.sequenceequal4k` at 77.4 ns against 71.1 ns, a benchmark S0 already saw vary between boots (74–79 ns). It was not shipped, by §2's rule.
+- **Static readonly folding and a field's current class** (`getStaticFieldContent`, `getStaticFieldCurrentClass`, Tech-Debt E13): run-time facts, which D40 (c) keeps out of cached code. The JIT asks for the current class only as a certain fact (never speculatively, which a guard would make safe), so neither can be answered soundly in cached code. S0 put them at 0.07 ns on an int; the readonly-object call (11.9 against 0.29 ns) stays. They wait for D40 (a).
+- **Class-constructor-has-run** answers: the same (D40).
+
+### Method
+
+Host, guest and method as in §8 (Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS). Three boots per configuration; each cell is the median with (min–max) across boots. The host was 0.2–1.5% busy over the 3 s before each run. One run whose window overlapped a build on the host (11.7% busy during it, against about 8%) was discarded and repeated. "Before" is a fresh baseline at the start of S1 (commit `2033e41`); stock .NET is §8's.
+
+### Microbenchmarks (ns per operation)
+
+| benchmark | before | devirtualisation | + comparers (S1) | stock .NET |
+|---|---:|---:|---:|---:|
+| `call.virtual.sealed` | 10.8 (10.8–10.8) | 0.29 (0.29–0.29) | 0.29 (0.29–0.29) | 0.29 |
+| `call.virtual.monomorphic` | 10.8 (10.8–10.8) | 10.8 (10.8–10.8) | 10.8 (10.8–10.8) | 0.29 |
+| `call.interface.monomorphic` | 7.18 (7.18–7.23) | 7.24 (7.23–7.25) | 7.20 (7.19–7.25) | 0.18 |
+| `static.readonly.object_call` | 11.9 (11.9–11.9) | 11.9 (11.9–11.9) | 11.9 (11.9–11.9) | 0.29 |
+| `dict.int.lookup` | 29.4 (29.4–29.4) | 29.4 (29.4–29.5) | 11.7 (11.7–11.8) | 1.37 |
+| `dict.string.lookup` | 44.0 (43.9–44.1) | 44.0 (43.8–44.1) | 44.1 (43.9–44.2) | 5.09 |
+| `dict.int.insert` | 12.6 (12.6–12.7) | 12.7 (12.6–12.7) | 12.6 (12.5–12.8) | 2.12 |
+| `hashset.int.contains` | 17.7 (17.6–17.7) | 17.6 (17.5–17.7) | 11.9 (11.8–11.9) | 1.38 |
+| `list.int64.contains` | 19.6 (19.6–19.7) | 19.2 (19.2–19.2) | 19.6 (19.2–19.6) | 1.98 |
+| `list.string16.contains` | 256 (255–256) | 254 (254–255) | 254 (254–255) | 9.93 |
+| `list.struct32.contains` | 20.3 (20.2–22.4) | 20.3 (20.3–22.6) | 22.2 (20.6–22.3) | 5.02 |
+| `sort.int1000` | 131471 (131462–131494) | 131761 (131505–131977) | 131629 (131580–131644) | 3166 |
+| `sort.string256.ordinal` | 48130 (48112–48162) | 48188 (48062–48308) | 48157 (48128–48164) | 4175 |
+| `sort.class256.comparison` | 26074 (26063–26162) | 26095 (26083–26130) | 26187 (26124–26200) | 5158 |
+| `sort.class256.icomparable` | 43277 (43254–43357) | 26245 (26226–26453) | 26316 (26228–26341) | 2452 |
+| `generic.comparer.shared` | 22.5 (22.4–22.5) | 22.5 (22.4–22.5) | 10.3 (10.3–10.3) | 2.30 |
+| `generic.virtual` | 8.61 (8.61–8.61) | 8.62 (8.61–8.63) | 8.61 (8.61–8.62) | 2.34 |
+| `string.gethashcode64` | 47.2 (47.2–47.3) | 39.0 (39.0–39.1) | 39.0 (39.0–39.0) | 27.2 |
+| `utf8.encode.ascii4k` | 146 (145–146) | 118 (118–119) | 118 (118–118) | 37.6 |
+| `utf8.decode.ascii4k` | 145 (145–145) | 118 (118–118) | 118 (118–118) | 30.9 |
+| `utf8.encode.mixed4k` | 1820 (1820–1831) | 1809 (1796–1809) | 1795 (1792–1797) | 1603 |
+| `linq.where_sum256` | 4890 (4875–4892) | 4880 (4871–4882) | 4875 (4863–4875) | 234 |
+| `alloc.list16` | 30.8 (30.8–30.9) | 31.7 (31.7–31.9) | 31.7 (31.6–32.0) | 14.1 |
+| `span.sequenceequal4k` | 74.2 (74.1–74.4) | 71.2 (70.8–72.6) | 71.1 (70.8–71.2) | 23.8 |
+
+The other 25 benchmarks are within ±2.2% of before, except three below 0.4 ns (`cast.isinst.sealed`, `cast.unbox`, `static.plain`), which flip between two values from boot to boot as in §8. The checksums were equal in every run.
+
+- **Sealed and exact calls** now inline: `call.virtual.sealed` equals stock. String hashing and ASCII UTF-8 transcoding gained 17–19% from devirtualised calls inside CoreLib.
+- **Comparers:** `Dictionary<int,int>` and `HashSet<int>` lookups 1.5–2.5 times as fast, the generic comparer 2.2 times, sorting `IComparable<T>` objects 1.6 times (devirtualisation alone: `GenericComparer<T>.Compare` calls `CompareTo` on a sealed type).
+- **What S1 does not reach**, measured against stock:
+  - **Sorting ints and strings, LINQ:** NativeAOT's `ArraySortHelper<T>` always compares through a `Comparison<T>` delegate (10 ns per call, E30), unlike CoreCLR's `GenericArraySortHelper<T>`; LINQ is delegates and interface enumerators. S5 (guarded devirtualisation of delegates and interfaces) and E30 are the levers.
+  - **Monomorphic virtual and interface calls, `generic.virtual`, `static.readonly.object_call`:** the receiver's class is not known from types. Stock reaches them by PGO (S5) or the field's current class (D40 (a)).
+  - **`dict.string.lookup`:** NativeAOT's `Dictionary<string,…>` uses `NonRandomizedStringEqualityComparer`, an interface call per lookup.
+  - **`List.Contains`:** for `long` it is the vectorised `IndexOf` (S3); for strings and structs a loop in the comparer whose per-element calls are not inlined (E30).
+- `alloc.list16` is 3% slower in both configurations (ranges do not overlap); S0 saw 30.7–32.1 ns for it across configurations of one image, so it is taken as boot-to-boot layout.
+
+### Workloads (no regressions)
+
+| | before | S1 |
+|---|---|---|
+| Roslyn, `ee.csc_compiles_and_runs` (fresh disk) | test 4.30 s (4.29–4.31), compile 3.90 s (3.90–3.92) | test 4.28 s (4.27–4.28), compile 3.89 s (3.89–3.89) |
+| Unloading Roslyn's context | 1.38 s (1.38–1.40) | 1.40 s (1.40–1.42) |
+| apps/Primes, sequential / `Parallel.For` | 994 ms (993–996) / 307 ms (282–330) | 995 ms (993–996) / 309 ms (284–320) |
+| `schedbench alloc 512`, sequential / parallel (9 runs) | 135 ms (128–142) / 50 ms (42–63) | 132 ms (128–143) / 48 ms (44–55) |
+| HTTP, eight connections | 16,914 requests/s (16,873–17,183) | 17,176 requests/s (17,079–17,341) |
+| HTTP, one at a time, median | 0.19 ms (0.17–0.24) | 0.18 ms (0.17–0.21) |
+| `Shell ready` after kernel entry: cold / boot image / warm | 700 (697–714) / 483 (478–494) / 442 (436–446) ms | 711 (707–714) / 480 (479–492) / 434 (433–439) ms |
+| First HTTP request: cold / boot image / warm | 413 (411–414) / 405 (404–406) / 171 (171–175) ms | 409 (381–419) / 407 (385–415) / 171 (148–172) ms |
+
+Cold boot (`jitcache=off`) is the one place more JIT work could show (devirtualised calls are then inlined): 1.6% slower by median, with ranges that touch. The steady-state workloads are dominated by other costs (§8), so S1 does not move them.
+
+### Tests
+
+- `make check` passes: unit (140), the in-kernel suites under BIOS and UEFI (156 each, the 17 new ones included), the system, GPU and UEFI system tests.
+- `make matrix` passes on its second run. The first stopped in `test-uefi` with "managed heap exhausted" in `ee.csi_runs_lines` right after `ee.csc_compiles_and_runs`, Tech-Debt T15's known signature; `make check`'s own UEFI run had passed. The rerun passed all of it: UEFI (156), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (156 each) and `make test-gcstress` (55).
+- `make venus-test` passes: every harness scene against its reference image, the measurements within the baseline, the suites under virtio-gpu-gl (156).
+- The type-layout port passed `make test` with an `ee.struct_layouts` test before it was set aside.
+
+### Next
+
+The order of §8 stands: E30 call binding next (it is what is left in `List.Contains`, sorting and the comparer loops), then the pool's spinning and parking, R33 and R34, S4, S3 and S5. S5 now has the devirtualisation callbacks guarded devirtualisation needs.
