@@ -51,6 +51,10 @@ static inline bool InterruptsEnabled()
 // preemptive window to wait; on any other path the GC runs on as it is.
 extern "C" int osnet_gcee_cooperative(int set);
 
+// Phase boundaries the GC reports through callbacks it makes anyway (GcEnvironment.GcPhase): marking starts, marking
+// from roots, handles and cards ends, and handles are aged once relocation and compaction (or the sweep) are done.
+enum { PhaseMarkBegin = 2, PhaseMarkEnd = 6, PhaseAged = 8 };
+
 class OsNetGCToCLR final : public IGCToCLR
 {
 public:
@@ -58,13 +62,13 @@ public:
     void RestartEE(bool) override { osnet_gcee_restart(); }
     void GcScanRoots(promote_func* fn, int condemned, int max_gen, ScanContext* sc) override { osnet_gcee_scan_roots(fn, sc, condemned, max_gen); }
     void GcStartWork(int condemned, int max_gen) override { osnet_gcee_start_work(condemned, max_gen); }
-    void BeforeGcScanRoots(int, bool, bool) override {}
-    void AfterGcScanRoots(int, int, ScanContext*) override {}
+    void BeforeGcScanRoots(int, bool, bool) override { osnet_gcee_phase(PhaseMarkBegin); }
+    void AfterGcScanRoots(int, int, ScanContext*) override { osnet_gcee_phase(PhaseMarkEnd); }
     void GcDone(int condemned) override { osnet_gcee_done(condemned); }
     bool RefCountedHandleCallbacks(Object*) override { return false; }
     void SyncBlockCacheWeakPtrScan(HANDLESCANPROC, uintptr_t, uintptr_t) override {}
-    void SyncBlockCacheDemote(int) override {}
-    void SyncBlockCachePromotionsGranted(int) override {}
+    void SyncBlockCacheDemote(int) override { osnet_gcee_phase(PhaseAged); }
+    void SyncBlockCachePromotionsGranted(int) override { osnet_gcee_phase(PhaseAged); }
     uint32_t GetActiveSyncBlockCount() override { return 0; }
     bool IsPreemptiveGCDisabled() override { return !InterruptsEnabled(); }
 

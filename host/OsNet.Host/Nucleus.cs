@@ -39,12 +39,16 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_GcStatistics")]
         private static extern int GcStatisticsNative(char* buffer, int capacity, int reset);
 
-        /// <summary>Collections, pauses and fragmentation since the last reset, as one line; <paramref name="reset"/> starts a new window.</summary>
+        /// <summary>
+        /// Collections, pauses and fragmentation since the last reset, then a line per generation splitting its pauses into
+        /// phases; <paramref name="reset"/> starts a new window.
+        /// </summary>
         public static string GcStatistics(bool reset)
         {
-            char* buffer = stackalloc char[256];
-            int length = GcStatisticsNative(buffer, 256, reset ? 1 : 0);
-            return new string(buffer, 0, Math.Min(length, 256));
+            const int Capacity = 4096;
+            char* buffer = stackalloc char[Capacity];
+            int length = GcStatisticsNative(buffer, Capacity, reset ? 1 : 0);
+            return new string(buffer, 0, Math.Min(length, Capacity)).TrimEnd('\n');
         }
 
         [DllImport("osnet", EntryPoint = "OsNetHost_CpuTimes")]

@@ -104,7 +104,7 @@ namespace OsNet.Host
                     Console.WriteLine($"  up {Environment.TickCount64 / 1000.0:F3} s");
                     return true;
                 case "gc":
-                    Console.WriteLine("  " + Nucleus.GcStatistics(argument == "reset"));
+                    Console.WriteLine("  " + Nucleus.GcStatistics(argument == "reset").Replace("\n", "\n  "));
                     return true;
                 case "profile":
                     if (argument is "start" or "report")

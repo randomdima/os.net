@@ -76,13 +76,41 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_gc_scan_is_promotion"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern int GcScanIsPromotion(void* scanContext);
 
+        [RuntimeImport("osnet_gc_reason"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcReason();
+
+        [RuntimeImport("osnet_gc_compact_reason"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern int GcCompactReason();
+
+        [RuntimeImport("osnet_gc_survival"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcSurvival(ulong* pinned, ulong* other);
+
         [RuntimeImport("osnet_gc_report_oom"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void GcReportOutOfMemory();
 
         private static int s_cpuCount = 1;
-        private static ulong s_suspendedAt;
         private static ulong s_pauseNanoseconds;
         private static int s_condemned;
+
+        /// <summary>Boundaries of a collection's pause, in the order it passes them (native/gc reports 2, 6 and 8).</summary>
+        private enum GcPhase
+        {
+            Suspend, Stopped, MarkBegin, RootsBegin, StacksEnd, RootsEnd, MarkEnd, Relocate, Aged, Done, Restart, Count,
+        }
+
+        private struct PhaseTicks
+        {
+            public fixed ulong At[(int)GcPhase.Count];
+        }
+
+        /// <summary>The collection in progress: TSC at each boundary passed, 0 for one not passed.</summary>
+        private static PhaseTicks s_phases;
+        private static uint s_scannedThreads;
+        private static ulong s_scannedWords;
+        private static ulong s_heapWords;
+        private static ulong s_promoteTicks;
+        /// <summary><c>gc-roots-timed</c>: time each conservative root's promotion (the GC's find_object and marking from it).</summary>
+        private static bool s_timePromotes;
 
         // The scan in progress (one at a time: the world is stopped).
         private static void* s_promote;
@@ -105,6 +133,7 @@ namespace OsNet.Kernel.Runtime
             if (mp != null && mp->CpuCount > 1)
                 s_cpuCount = (int)mp->CpuCount;
             s_stressInterval = (int)Boot.CommandLine.Number("gcstress", 0);
+            s_timePromotes = Boot.CommandLine.HasFlag("gc-roots-timed");
             s_stress = AllocStressState();
             s_stress[1] = s_stressInterval;
             s_stress[0] = s_stressInterval != 0 ? 1 : 0;
@@ -290,22 +319,75 @@ namespace OsNet.Kernel.Runtime
         private static void SuspendEE()
         {
             SaveFlagsAndDisable();
-            s_suspendedAt = Time.Tsc.Now;
+            for (int i = 0; i < (int)GcPhase.Count; i++)
+                s_phases.At[i] = 0;
+            s_phases.At[(int)GcPhase.Suspend] = Time.Tsc.Now;
+            s_scannedThreads = 0;
+            s_scannedWords = s_heapWords = s_promoteTicks = 0;
             Smp.StopOthers();
+            s_phases.At[(int)GcPhase.Stopped] = Time.Tsc.Now;
         }
 
         [RuntimeExport("osnet_gcee_restart")]
         private static void RestartEE()
         {
-            ulong pause = Time.Tsc.TicksToNanoseconds(Time.Tsc.Now - s_suspendedAt);
+            ulong restart = Time.Tsc.Now;
+            s_phases.At[(int)GcPhase.Restart] = restart;
+            ulong pause = Time.Tsc.TicksToNanoseconds(restart - s_phases.At[(int)GcPhase.Suspend]);
             s_pauseNanoseconds += pause;
             ulong heapBytes, fragmentedBytes;
             uint generation;
             int compacted;
             GcLastInfo(&heapBytes, &fragmentedBytes, &generation, &compacted);
-            GcStatistics.Record(pause, s_condemned, heapBytes, heapBytes - fragmentedBytes);
+            GcStatistics.Collection collection = SplitPause(pause, compacted != 0);
+            GcStatistics.Record(&collection, heapBytes, heapBytes - fragmentedBytes);
             Smp.ResumeOthers();
             Execution.ContextCollector.AfterCollection();
+        }
+
+        /// <summary>The pause of the collection ending, split at the boundaries it passed (a phase not passed is 0).</summary>
+        private static GcStatistics.Collection SplitPause(ulong pauseNanoseconds, bool compacted)
+        {
+            ulong pinned, other;
+            GcSurvival(&pinned, &other);
+            ulong marked = At(GcPhase.MarkEnd);
+            ulong relocated = At(GcPhase.Relocate);
+            ulong aged = At(GcPhase.Aged) != 0 ? At(GcPhase.Aged) : At(GcPhase.Done);
+            return new GcStatistics.Collection
+            {
+                Generation = s_condemned,
+                Reason = (byte)GcReason(),
+                Compacted = compacted,
+                CompactReason = compacted ? (sbyte)GcCompactReason() : (sbyte)-2,
+                Threads = s_scannedThreads,
+                Words = Clamp(s_scannedWords),
+                HeapWords = Clamp(s_heapWords),
+                PinnedKiB = Clamp(pinned / 1024),
+                SurvivedKiB = Clamp((pinned + other) / 1024),
+                Pause = Clamp(pauseNanoseconds),
+                Stop = Between(At(GcPhase.Suspend), At(GcPhase.Stopped)),
+                Start = Between(At(GcPhase.Stopped), At(GcPhase.MarkBegin)),
+                Mark = Between(At(GcPhase.MarkBegin), marked),
+                Roots = Between(At(GcPhase.RootsBegin), At(GcPhase.RootsEnd)),
+                Stacks = Between(At(GcPhase.RootsBegin), At(GcPhase.StacksEnd)),
+                Promotes = s_timePromotes ? Clamp(Time.Tsc.TicksToNanoseconds(s_promoteTicks)) : 0,
+                Plan = Between(marked, relocated != 0 ? relocated : aged),
+                Compact = relocated != 0 ? Between(relocated, aged) : 0,
+                Finish = Between(aged, At(GcPhase.Restart)),
+            };
+        }
+
+        private static ulong At(GcPhase phase) => s_phases.At[(int)phase];
+
+        private static uint Between(ulong from, ulong to) => from != 0 && to > from ? Clamp(Time.Tsc.TicksToNanoseconds(to - from)) : 0;
+
+        private static uint Clamp(ulong value) => value > uint.MaxValue ? uint.MaxValue : (uint)value;
+
+        [RuntimeExport("osnet_gcee_phase")]
+        private static void Phase(int phase)
+        {
+            if (s_phases.At[phase] == 0)
+                s_phases.At[phase] = Time.Tsc.Now;
         }
 
         [RuntimeExport("osnet_gcee_start_work")]
@@ -318,6 +400,7 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("osnet_gcee_done")]
         private static void Done(int condemned)
         {
+            s_phases.At[(int)GcPhase.Done] = Time.Tsc.Now;
             Execution.ContextCollector.Decide(condemned);
         }
 
@@ -358,10 +441,15 @@ namespace OsNet.Kernel.Runtime
             s_promote = promote;
             s_scanContext = scanContext;
             s_promotion = GcScanIsPromotion(scanContext) != 0;
+            Phase((int)(s_promotion ? GcPhase.RootsBegin : GcPhase.Relocate));
             SpillRegistersAndCall(&ScanFromHere);
             Scheduler.ForEachThread(&ScanThread);
+            if (s_promotion)
+                Phase((int)GcPhase.StacksEnd);
             Modules.ForEachStaticBaseSlot(&ReportPrecise);
             Execution.ContextCollector.ScanRoots(&ReportPrecise);
+            if (s_promotion)
+                Phase((int)GcPhase.RootsEnd);
         }
 
         private static void ScanFromHere(ulong stackPointer)
@@ -372,6 +460,7 @@ namespace OsNet.Kernel.Runtime
 
         private static void ScanThread(ThreadControlBlock* thread)
         {
+            s_scannedThreads++;
             ReportConservative((ulong*)&thread->Argument);
             ReportConservative((ulong*)&thread->ThreadStaticStorage);
             if (thread->ThreadPointer != 0)
@@ -395,20 +484,34 @@ namespace OsNet.Kernel.Runtime
         {
             if (!s_promotion)
                 return;
+            s_scannedWords += (high - low) / sizeof(ulong);
             bool candidates = Execution.ContextCollector.HasCandidates;
             for (ulong* word = (ulong*)low; word < (ulong*)high; word++)
             {
                 if (GcHeap.Contains((void*)*word))
-                    GcPromote(s_promote, (void**)word, s_scanContext, CallInterior | CallPinned);
+                    PromoteConservative(word);
                 else if (candidates)
                     Execution.ContextCollector.NoteCodeWord(*word, &ReportPrecise);
             }
         }
 
+        private static void PromoteConservative(ulong* word)
+        {
+            s_heapWords++;
+            if (!s_timePromotes)
+            {
+                GcPromote(s_promote, (void**)word, s_scanContext, CallInterior | CallPinned);
+                return;
+            }
+            ulong start = Time.Tsc.Now;
+            GcPromote(s_promote, (void**)word, s_scanContext, CallInterior | CallPinned);
+            s_promoteTicks += Time.Tsc.Now - start;
+        }
+
         private static void ReportConservative(ulong* word)
         {
             if (s_promotion && GcHeap.Contains((void*)*word))
-                GcPromote(s_promote, (void**)word, s_scanContext, CallInterior | CallPinned);
+                PromoteConservative(word);
         }
 
         /// <summary>A slot holding an object reference or null; the GC updates it if the object moves.</summary>
