@@ -76,6 +76,7 @@ namespace OsNet.Kernel.Testing
 
         private static void UnloadReclaims()
         {
+            SystemHostTests.WaitSelfTests();
             for (int i = 0; i < WarmUp; i++)
                 Assert.Equal(0, (ulong)RunChurn(), "churn.dll exit code (warm-up)");
             WaitReclaimed(SettleMilliseconds);

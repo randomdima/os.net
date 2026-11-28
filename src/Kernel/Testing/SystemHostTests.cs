@@ -33,6 +33,16 @@ namespace OsNet.Kernel.Testing
             Assert.True(SystemHost.WaitStarted(180_000), "the system host started");
         }
 
+        /// <summary>
+        /// Waits for the background host's self-tests, if it runs: they run apps (isolated ones among them) beside the
+        /// calling test, whose memory measurements they would skew. <c>host.self_tests</c> checks their results.
+        /// </summary>
+        public static void WaitSelfTests()
+        {
+            if (s_started)
+                SystemHost.WaitTestResults(120_000);
+        }
+
         /// <summary>After the last test: the background host, if one runs, stops as at shutdown (it writes its code cache).</summary>
         public static void StopAtEnd()
         {

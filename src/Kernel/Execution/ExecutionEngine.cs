@@ -119,7 +119,7 @@ namespace OsNet.Kernel.Execution
             TypeDesc handleArray = universe.CoreLibType("Internal.Runtime", "TypeManagerHandle").MakeArrayType();
             void* modules = Runtime.GcHeap.NewArrayUnchecked(RuntimeTypes.Get(handleArray), 1);
             *(void**)((byte*)modules + 2 * sizeof(void*)) = AppReflection.TypeManager;      // element 0, after MethodTable and length
-            *(void**)Statics.FieldAddress(startup.GetField("s_modules"u8)) = modules;
+            Runtime.RuntimeServices.StoreReference((void**)Statics.FieldAddress(startup.GetField("s_modules"u8)), modules);
             *(int*)Statics.FieldAddress(startup.GetField("s_moduleCount"u8)) = 1;
 
             foreach (string library in s_initializedLibraries)

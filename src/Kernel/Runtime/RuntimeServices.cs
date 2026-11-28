@@ -37,6 +37,9 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_gc_bulk_barrier"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void GcBulkBarrier(void* destination, nuint length);
 
+        [RuntimeImport("RhpCheckedAssignRef"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void CheckedAssignRef(void** destination, void* value);
+
         // ---- allocation ----
 
         [RuntimeExport("RhAllocateNewObject")]
@@ -62,6 +65,13 @@ namespace OsNet.Kernel.Runtime
         private static ulong s_frozenSegments;
 
         // ---- memory ----
+
+        /// <summary>
+        /// <c>*destination = value</c> through the write barrier, for a reference stored by address (a static field of a
+        /// GC statics holder, a field of an object): a plain pointer store marks no card, and a young collection then misses
+        /// <paramref name="value"/> if nothing else references it. Outside the heap it is a plain store.
+        /// </summary>
+        public static void StoreReference(void** destination, void* value) => CheckedAssignRef(destination, value);
 
         [RuntimeExport("RhBulkMoveWithWriteBarrier")]
         private static void BulkMoveWithWriteBarrier(byte* destination, byte* source, nuint size)
