@@ -581,3 +581,38 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - `01-boxes` and `02-text` match exactly: every element box and every text fragment, including wrapping, kerning, mixed faces, alignment, line height, `white-space: pre` with its zero-width break fragment, and `nowrap` overflow.
   - On `04-panel` everything outside its flex rows matches: the centred panel in vw and rem, the absolute badge, the fixed footer, the shrink-to-fit chips on their baselines, and the clipped paragraph's lines. The rest waits for U1.6.
 - **Not yet:** `vertical-align` other than baseline; blocks inside inline elements; floats (none of the pages needs them).
+
+**U1.6 result (done, 2026-11-29).** Flex layout produces Chromium's geometry exactly on all five reference pages, including a new page of the algorithm's corner cases.
+
+- **Not a Taffy port.** Taffy and its fixtures are not available offline, so the algorithm (`ui/OsNet.Ui/Layout/FlexLayout.cs`) was written from CSS Flexbox 1 §9 and checked against Chromium. The fixtures remain worth adding when a download is approved. The Taffy port stays an option if later pages show gaps; the current code is about 400 lines.
+- **What it covers:**
+  - rows and columns, reversed or not;
+  - `nowrap` and `wrap`, with `row-gap` and `column-gap`;
+  - flex base sizes from `flex-basis`, the main size, or max-content;
+  - hypothetical sizes clamped by min and max sizes, including the automatic minimum size;
+  - flexible lengths resolved with freezing, with shrinking weighted by base size;
+  - cross sizes from layout at the resolved main size;
+  - `stretch`, `align-self`, and auto margins on both axes;
+  - all `justify-content` and `align-content` distributions.
+- **Intrinsic widths:** a flex container has its own intrinsic widths. A row's are its items side by side (a wrapping row's minimum is its widest item); a column's are its widest item's. Every box's min- and max-content contributions are now clamped by `min-width` and `max-width` (CSS Sizing 3 §5.2).
+- **Chromium's arithmetic, found by probing it:**
+  - A flexed size adds its share of the free space rounded to the nearest 1/64 px (`LayoutUnit::FromFloatRound`).
+  - Distribution truncates the space before the first item to a layout unit. The space between items is kept fractional and rounded at each position, so 3 units over 2 gaps go 2, then 1.
+  - Reversed lines are placed from the physical start, last item first, which decides which item a rounding favours.
+  - The alignment properties' `flex-start` and `flex-end` read back as `flow-start` and `flow-end`.
+- **New reference page:** `05-flex-cases` covers:
+  - `row-reverse` with `space-around`;
+  - every `align-self`;
+  - wrapped lines with `space-between` and `center`;
+  - auto margins on the main and cross axes;
+  - max and min freezing;
+  - percentage and fixed bases;
+  - centred and reversed columns;
+  - weighted shrinking against an unbreakable word;
+  - `space-evenly`.
+- **Not yet:**
+  - `baseline` alignment, which acts as `flex-start`;
+  - `wrap-reverse`, which acts as `wrap`;
+  - `order`;
+  - a column container's min and max heights while its lines are resolved.
+- **Tests:** 179 in `tests/UiTests`.

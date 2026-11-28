@@ -52,6 +52,8 @@ namespace OsNet.Ui.Layout
         /// <remarks>Each call works on state of its own: an inline-block's content is laid out while its line is.</remarks>
         public int Layout(LayoutBox box, int width)
         {
+            box.Fragments.Clear();
+            box.InlineRects.Clear();
             var work = new InlineLayout(engine);
             return work.BreakLines(box, work.Prepare(box), width);
         }

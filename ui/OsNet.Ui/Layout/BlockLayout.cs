@@ -92,19 +92,51 @@ namespace OsNet.Ui.Layout
             box.CollapsedTop = default(CollapsedMargin).With(box.MarginTop);
             box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
 
-            int contentHeight = box.Kind == BoxKind.InlineContainer || box.InlineContent
-                ? engine.Inline.Layout(box, content)
-                : LayoutChildren(box, content, DefiniteHeight(box, containingHeight));
-            int? height = box.Element != null ? Resolve(style[CssProperty.Height], containingHeight) : null;
-            int vertical = box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom;
-            if (height != null && BorderBox(style))
-                height = Math.Max(0, height.Value - vertical);
-            int used = ClampHeight(box, height ?? contentHeight, containingHeight, vertical);
-            box.Height = used + vertical;
-            if (box.Kind == BoxKind.Block && box.Children.Count == 0 && height == null)
+            LayoutContentAndHeight(box, content, containingHeight, forcedHeight: -1);
+            if (box.Kind == BoxKind.Block && box.Children.Count == 0 && Resolve(style[CssProperty.Height], containingHeight) == null)
                 box.CollapsesThrough = box.Height == 0 && !EstablishesContext(box);
             if (box.CollapsesThrough)
                 box.CollapsedTop = box.CollapsedBottom = box.CollapsedTop.With(box.CollapsedBottom);
+            Relative(box, containingWidth, containingHeight);
+        }
+
+        /// <summary>
+        /// Lays out the box's content <paramref name="content"/> wide and sets its height: <paramref name="forcedHeight"/> (a
+        /// border-box height a flex container imposes) when not -1, else its own height, else its content's, clamped.
+        /// </summary>
+        private void LayoutContentAndHeight(LayoutBox box, int content, int containingHeight, int forcedHeight)
+        {
+            ComputedStyle style = box.Style;
+            int vertical = box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom;
+            int definite = forcedHeight >= 0 ? forcedHeight - vertical : DefiniteHeight(box, containingHeight);
+            bool flex = box.Element != null && style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
+            int contentHeight = flex ? engine.Flex.Layout(box, content, definite)
+                : box.Kind == BoxKind.InlineContainer || box.InlineContent ? engine.Inline.Layout(box, content)
+                : LayoutChildren(box, content, definite);
+            if (forcedHeight >= 0)
+            {
+                box.Height = forcedHeight;
+                return;
+            }
+            int? height = box.Element != null ? Resolve(style[CssProperty.Height], containingHeight) : null;
+            if (height != null && BorderBox(style))
+                height = Math.Max(0, height.Value - vertical);
+            box.Height = ClampHeight(box, height ?? contentHeight, containingHeight, vertical) + vertical;
+        }
+
+        /// <summary>
+        /// Lays out a flex item at the border-box width the flex algorithm gave it (and height, or -1 to take its content's),
+        /// in a container <paramref name="containingWidth"/> wide for its percentages.
+        /// </summary>
+        public void LayoutAt(LayoutBox box, int width, int height, int containingWidth, int containingHeight)
+        {
+            if (box.Element != null)
+                BoxModel(box, containingWidth);
+            box.Width = width;
+            box.CollapsedTop = default(CollapsedMargin).With(box.MarginTop);
+            box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
+            int content = Math.Max(0, width - box.BorderLeft - box.PaddingLeft - box.PaddingRight - box.BorderRight);
+            LayoutContentAndHeight(box, content, containingHeight, height);
             Relative(box, containingWidth, containingHeight);
         }
 
@@ -217,6 +249,8 @@ namespace OsNet.Ui.Layout
         /// </summary>
         public (int Min, int Max) IntrinsicContentWidths(LayoutBox box)
         {
+            if (box.Element != null && box.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex)
+                return engine.Flex.IntrinsicWidths(box);
             if (box.Kind == BoxKind.InlineContainer || box.InlineContent)
                 return engine.Inline.IntrinsicWidths(box);
             int min = 0, max = 0;
@@ -231,20 +265,23 @@ namespace OsNet.Ui.Layout
             return (min, max);
         }
 
-        /// <summary>A box's intrinsic widths with its margins, borders and padding (percentages of an unknown width count as 0).</summary>
+        /// <summary>
+        /// A box's min-content and max-content contributions (CSS Sizing 3 §5.2): its intrinsic widths, or its fixed width,
+        /// clamped by min-width and max-width, with its margins, borders and padding (percentages of an unknown width count as 0).
+        /// </summary>
         public (int Min, int Max) OuterIntrinsicWidths(LayoutBox box)
         {
             if (box.Element != null)
                 BoxModel(box, 0);
-            int edges = box.MarginLeft + box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight + box.MarginRight;
+            int horizontal = box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight;
+            int edges = box.MarginLeft + horizontal + box.MarginRight;
             int? fixedWidth = box.Element != null ? Resolve(box.Style[CssProperty.Width], -1) : null;
+            int min, max;
             if (fixedWidth != null)
-            {
-                int inner = BorderBox(box.Style) ? fixedWidth.Value - (box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight) : fixedWidth.Value;
-                return (inner + edges, inner + edges);
-            }
-            (int min, int max) = IntrinsicContentWidths(box);
-            return (min + edges, max + edges);
+                min = max = BorderBox(box.Style) ? fixedWidth.Value - horizontal : fixedWidth.Value;
+            else
+                (min, max) = IntrinsicContentWidths(box);
+            return (ClampWidth(box, min, -1, horizontal) + edges, ClampWidth(box, max, -1, horizontal) + edges);
         }
 
         /// <summary>Relative positioning (CSS 2.1 §9.4.3): an offset from where flow placed the box; left wins over right, top over bottom.</summary>

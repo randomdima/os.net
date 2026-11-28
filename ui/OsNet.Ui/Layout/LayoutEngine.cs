@@ -22,6 +22,7 @@ namespace OsNet.Ui.Layout
             Block = new BlockLayout(this);
             Inline = new InlineLayout(this);
             Positioned = new PositionedLayout(this);
+            Flex = new FlexLayout(this);
         }
 
         public ITextPort Text { get; }
@@ -29,6 +30,7 @@ namespace OsNet.Ui.Layout
         internal BlockLayout Block { get; }
         internal InlineLayout Inline { get; }
         internal PositionedLayout Positioned { get; }
+        internal FlexLayout Flex { get; }
 
         public LayoutBox Root { get; private set; }
         public int ViewportWidth { get; private set; }

@@ -59,6 +59,16 @@
         800,
         500
       ]
+    },
+    "05-flex-cases": {
+      "geometry_sha256": "d46d644ec696daf407cc3fa35dba59e34a01d038fa93f3403565f16982b014b5",
+      "nodes": 97,
+      "png_sha256": "dcf2f0e84bac8a32d415a795dc363ca876ff400fa630f162ccbe1f6df94e490a",
+      "style_sha256": "1d32a1e4c3742e4f7464898468c758dfba8085eb077b3b79ba533e0ef4d08b76",
+      "viewport": [
+        640,
+        720
+      ]
     }
   },
   "preferences": {

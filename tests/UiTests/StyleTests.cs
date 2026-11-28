@@ -96,9 +96,10 @@ internal static class ChromiumFormat
             // CSSOM's resolved value of an automatic minimum size outside flex layout is 0.
             case CssProperty.MinWidth or CssProperty.MinHeight when value.IsKeyword(CssKeywords.Auto) && !flexItem:
                 return "0px";
-            // Chromium 158 writes align-content's flex-start this way.
-            case CssProperty.AlignContent when value.IsKeyword(CssKeywords.FlexStart):
-                return "flow-start";
+            // Chromium 158 writes the alignment properties' flex-start and flex-end this way.
+            case CssProperty.AlignContent or CssProperty.AlignItems or CssProperty.AlignSelf or CssProperty.JustifyContent
+                when value.IsKeyword(CssKeywords.FlexStart) || value.IsKeyword(CssKeywords.FlexEnd):
+                return value.IsKeyword(CssKeywords.FlexStart) ? "flow-start" : "flow-end";
             case CssProperty.LineHeight when value.Kind == CssValueKind.Number:
                 return Px(value.Number * style.FontSize);
             case CssProperty.FontWeight:

@@ -56,15 +56,12 @@ public class LayoutTests
     [Theory]
     [InlineData("01-boxes")]
     [InlineData("02-text")]
+    [InlineData("03-flex")]
+    [InlineData("04-panel")]
+    [InlineData("05-flex-cases")]
     public void BoxesMatchChromiumExactly(string page)
     {
         List<string> differences = Differences(page);
         Assert.True(differences.Count == 0, $"{differences.Count} differ:\n" + string.Join("\n", differences.Take(30)));
     }
-
-    /// <summary>The panel's setting rows are flex containers: everything at and below them waits for flex layout.</summary>
-    [Theory(Skip = "flex layout is U1.6")]
-    [InlineData("03-flex")]
-    [InlineData("04-panel")]
-    public void FlexPagesMatchChromiumExactly(string page) => BoxesMatchChromiumExactly(page);
 }
