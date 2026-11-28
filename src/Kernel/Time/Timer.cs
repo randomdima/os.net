@@ -12,8 +12,11 @@ namespace OsNet.Kernel.Time
 
         /// <summary>The shortest delay the timer is set for, so a deadline already passed still gets its interrupt.</summary>
         private const ulong MinimumDelayNanoseconds = 20_000;
-        /// <summary>While profiling, every CPU wakes at least this often, so idle time is sampled too.</summary>
-        private const ulong ProfilingPeriodNanoseconds = 10_000_000;
+        /// <summary>
+        /// While profiling, every CPU's timer fires at each multiple of this period, so idle time is sampled too. The grid
+        /// is fixed: a deadline moved on at every re-arm would never come for a CPU the scheduler re-arms more often.
+        /// </summary>
+        private const ulong ProfilingPeriodNanoseconds = 2_000_000;
 
         private static ulong s_interrupts;
 
@@ -40,8 +43,12 @@ namespace OsNet.Kernel.Time
         public static void Arm(PerCpu* cpu, ulong deadline)
         {
             ulong now = Tsc.NanosecondsSinceBoot;
-            if (Diagnostics.Profiler.IsEnabled && deadline - now > ProfilingPeriodNanoseconds)
-                deadline = now + ProfilingPeriodNanoseconds;
+            if (Diagnostics.Profiler.IsEnabled)
+            {
+                ulong nextSample = (now / ProfilingPeriodNanoseconds + 1) * ProfilingPeriodNanoseconds;
+                if (deadline > nextSample)
+                    deadline = nextSample;
+            }
             if (deadline == cpu->TimerDeadline)
                 return;
             cpu->TimerDeadline = deadline;

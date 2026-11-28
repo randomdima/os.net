@@ -145,6 +145,15 @@ namespace OsNet.Kernel.Execution
             return length;
         }
 
+        /// <summary>OsNetHost_Profile: 0 starts a new sampling window (<see cref="Diagnostics.Profiler"/>), 1 reports it to the log and stops.</summary>
+        public static void Profile(int action)
+        {
+            if (action == 0)
+                Diagnostics.Profiler.Start();
+            else
+                Diagnostics.Profiler.Report();
+        }
+
         /// <summary>OsNetHost_Started: every hosted service has started.</summary>
         public static void Started() => s_started.Set();
 

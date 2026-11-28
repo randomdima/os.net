@@ -6,7 +6,8 @@ using OsNet.Kernel.Threading;
 namespace OsNet.Kernel.Testing
 {
     /// <summary>
-    /// Scheduling measurements (OS-Plan.md P4), run only when selected (<c>make test TESTS=bench SMP=8</c>): their
+    /// Scheduling (OS-Plan.md P4) and runtime (Runtime-Perf-Plan.md S0) measurements, run only when selected
+    /// (<c>make test TESTS=bench SMP=8</c>): their
     /// numbers go to the log; they fail only when the work itself does.
     /// </summary>
     internal static unsafe class BenchTests
@@ -18,6 +19,8 @@ namespace OsNet.Kernel.Testing
             run.Run("bench.blocking", &Blocking);
             run.Run("bench.blocked_thread_bytes", &BlockedThreadBytes);
             run.Run("bench.memory", &MemoryPrimitives);
+            run.Run("bench.runtime", &RuntimeMicrobenchmarks);
+            run.Run("bench.branches", &Branches);
         }
 
         private const int Repeats = 3;
@@ -32,11 +35,13 @@ namespace OsNet.Kernel.Testing
                 Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "pfor", "6000000" }), "schedbench pfor exit code");
         }
 
+        /// <summary><c>bench.alloc=MIB</c> on the kernel command line allocates more than P4's 48 MiB, which KVM does in milliseconds.</summary>
         private static void Alloc()
         {
+            string megabytes = Boot.CommandLine.Option("bench.alloc") ?? "48";
             Runtime.GcStatistics.Reset();
             for (int i = 0; i < Repeats; i++)
-                Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "alloc", "48" }), "schedbench alloc exit code");
+                Assert.Equal(0, (ulong)ExecutionEngine.Run("schedbench", new[] { "alloc", megabytes }), "schedbench alloc exit code");
             Runtime.GcStatistics.LogReport("bench.alloc: ");
         }
 
@@ -106,6 +111,76 @@ namespace OsNet.Kernel.Testing
             Assert.True(b[Bytes - 1] == 0 && a[0] == 0, "copies intact");
             KernelAddressSpace.FreeZeroed((ulong)a, Bytes);
             KernelAddressSpace.FreeZeroed((ulong)b, Bytes);
+        }
+
+        /// <summary>
+        /// apps/RuntimeBench (Runtime-Perf-Plan.md S0), five runs of each benchmark; <c>runtimebench=PREFIX,...</c> on the
+        /// kernel command line selects some.
+        /// </summary>
+        private static void RuntimeMicrobenchmarks()
+        {
+            var arguments = new System.Collections.Generic.List<string> { "--runs=5" };
+            string selected = Boot.CommandLine.Option("runtimebench");
+            if (selected != null)
+                arguments.AddRange(selected.Split(','));
+            Assert.Equal(0, (ulong)ExecutionEngine.Run("runtimebench", arguments.ToArray()), "runtimebench: every checksum stable");
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int Step(int x) => x * 3 + 1;
+
+        /// <summary>
+        /// What one call costs on this CPU at CPL 0, apart from anything the JIT or the engine does (Runtime-Perf-Plan.md
+        /// S0): a direct call and one through a register in the nucleus's own code, the latter again with interrupts
+        /// off (so no timer interrupt or VM exit comes between them), and one through memory from the code heap, as
+        /// JIT-compiled code calls through its cells.
+        /// </summary>
+        /// <remarks>Where the cell, the caller and the callee lie (code heap or not) made no difference on KVM.</remarks>
+        private static void Branches()
+        {
+            const int Calls = 20_000_000;
+            delegate*<int, int> target = &Step;
+            var cell = (nint*)NativeHeap.Allocate((ulong)sizeof(nint));
+            *cell = (nint)target;
+            // for (i = 0; i < rdi; i++) call [rsi] with edi = i
+            byte[] cellLoop = { 0x53, 0x41, 0x54, 0x41, 0x55, 0x48, 0x89, 0xFB, 0x49, 0x89, 0xF4, 0x45, 0x31, 0xED,
+                                0x44, 0x89, 0xEF, 0x41, 0xFF, 0x14, 0x24, 0x41, 0xFF, 0xC5, 0x41, 0x39, 0xDD, 0x7C, 0xF1,
+                                0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3 };
+            byte* writable = Runtime.Jit.CodeHeap.Allocate((ulong)cellLoop.Length, 16, out byte* executable);
+            new System.Span<byte>(cellLoop).CopyTo(new System.Span<byte>(writable, cellLoop.Length));
+            var callThroughCell = (delegate*<long, nint*, void>)executable;
+            for (int round = 0; round < Repeats; round++)
+            {
+                long sum = 0;
+                ulong start = Time.Tsc.NanosecondsSinceBoot;
+                for (int i = 0; i < Calls; i++)
+                    sum += Step(i);
+                ulong direct = Time.Tsc.NanosecondsSinceBoot;
+                for (int i = 0; i < Calls; i++)
+                    sum += target(i);
+                ulong register = Time.Tsc.NanosecondsSinceBoot;
+                InterruptGuard guard = InterruptGuard.Enter();
+                for (int i = 0; i < Calls; i++)
+                    sum += target(i);
+                ulong quiet = Time.Tsc.NanosecondsSinceBoot;
+                guard.Exit();
+                ulong memoryStart = Time.Tsc.NanosecondsSinceBoot;
+                callThroughCell(Calls, cell);
+                ulong memory = Time.Tsc.NanosecondsSinceBoot;
+                Log.Write("bench: call direct ");
+                Log.WriteDecimal((direct - start) * 100 / Calls);
+                Log.Write(" ns/100, through a register ");
+                Log.WriteDecimal((register - direct) * 100 / Calls);
+                Log.Write(" ns/100 (interrupts off ");
+                Log.WriteDecimal((quiet - register) * 100 / Calls);
+                Log.Write("), through memory ");
+                Log.WriteDecimal((memory - memoryStart) * 100 / Calls);
+                Log.Write(" ns/100 (");
+                Log.WriteDecimal((ulong)sum & 0xFF);
+                Log.WriteLine(")");
+            }
+            Runtime.Jit.CodeHeap.Free(executable, (ulong)cellLoop.Length);
+            NativeHeap.Free(cell);
         }
 
         private static void Report(string what, ulong bytes, ulong heapBytes)

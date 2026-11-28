@@ -55,6 +55,7 @@ namespace OsNet.Host
                     Console.WriteLine("  uptime      time since boot");
                     Console.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
                     Console.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
+                    Console.WriteLine("  profile S   sample every CPU from now (S=start), or report the samples to the nucleus log (S=report)");
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     Console.WriteLine("  devices     PCI functions and the drivers bound to them");
                     GpuCommands.Help();
@@ -100,6 +101,17 @@ namespace OsNet.Host
                     return true;
                 case "gc":
                     Console.WriteLine("  " + Nucleus.GcStatistics(argument == "reset"));
+                    return true;
+                case "profile":
+                    if (argument is "start" or "report")
+                    {
+                        Nucleus.Profile(argument == "start" ? 0 : 1);
+                        Console.WriteLine(argument == "start" ? "  profiling" : "  profile written to the nucleus log");
+                    }
+                    else
+                    {
+                        Console.WriteLine("usage: profile start|report");
+                    }
                     return true;
                 case "jitcache":
                     Console.WriteLine("  " + Nucleus.CodeCacheStatistics());

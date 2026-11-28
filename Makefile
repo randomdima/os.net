@@ -92,6 +92,7 @@ HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
 DISKBENCH_DLL := $(BUILD)/bin/DiskBench/$(CONFIG)/net11.0/diskbench.dll
 SCHEDBENCH_DLL := $(BUILD)/bin/SchedBench/$(CONFIG)/net11.0/schedbench.dll
+RUNTIMEBENCH_DLL := $(BUILD)/bin/RuntimeBench/$(CONFIG)/net11.0/runtimebench.dll
 LEAKY_DLL   := $(BUILD)/bin/Leaky/$(CONFIG)/net11.0/leaky.dll
 CHURN_DLL   := $(BUILD)/bin/Churn/$(CONFIG)/net11.0/churn.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
@@ -143,7 +144,7 @@ WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
 DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(RUNTIMEBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL)
 
 # os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the framework's
 # by name (OS-Plan.md D6).
@@ -278,6 +279,9 @@ $(DISKBENCH_DLL): $(wildcard apps/DiskBench/*.cs apps/DiskBench/*.csproj)
 
 $(SCHEDBENCH_DLL): $(wildcard apps/SchedBench/*.cs apps/SchedBench/*.csproj)
 	dotnet build apps/SchedBench -c $(CONFIG) --nologo -v q
+
+$(RUNTIMEBENCH_DLL): $(wildcard apps/RuntimeBench/*.cs apps/RuntimeBench/*.csproj)
+	dotnet build apps/RuntimeBench -c $(CONFIG) --nologo -v q
 
 $(LEAKY_DLL): $(wildcard apps/Leaky/*.cs apps/Leaky/*.csproj)
 	dotnet build apps/Leaky -c $(CONFIG) --nologo -v q
@@ -456,13 +460,15 @@ venus-protocol:
 	python3 -I tools/gen-venus.py
 
 # The normal image, driven through the host's shell and the recovery shell over serial. Its one kernel option
-# reaches the host's configuration: the shell gives up after two failures instead of three.
+# reaches the host's configuration: the shell gives up after two failures instead of three. CMDLINE adds flags
+# (`make net-bench CMDLINE="jitcache=off"`); the file is rewritten only when they change.
 SYSTEM_TEST_CMDLINE := Shell.MaxFailures=2
 # ONLY="run text3d" limits the system tests to the shell steps starting with it (comma-separated prefixes).
 ONLY ?=
 ONLY_OPTION = $(if $(ONLY),--only="$(ONLY)")
-$(BUILD)/limine-system.conf: boot/limine.conf Makefile
-	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)|' $< > $@
+$(BUILD)/limine-system.conf: boot/limine.conf FORCE
+	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
 $(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-system.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-system.conf,$(ISO_ROOT)-system,$(JITCACHE))
@@ -525,10 +531,11 @@ check-fast: unit kernel
 check: unit kernel e2e test-uefi system-test-uefi
 
 # Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
-# server, and apps/Web's latency and throughput through the port forward (tools/system-test.py --bench).
+# server, and apps/Web's latency and throughput through the port forward (tools/system-test.py --bench). `PROFILE=1`
+# profiles apps/Web's warmed-up load instead (tools/profile-report.py build/serial-bench.log build/kernel/osnet-kernel.elf).
 net-bench: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/bench-disk.img
-	$(WITH_ECHO) python3 -I tools/system-test.py $< --bench --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
+	$(WITH_ECHO) python3 -I tools/system-test.py $< --bench $(if $(PROFILE),--profile) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
 
 clean:
 	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO_ROOT)-train $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso \

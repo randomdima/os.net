@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runtime microbenchmarks (Runtime-Perf-Plan.md S0): ns per operation of calls, statics, collections, sorting, casts,
+       generics, allocation and span/string search. The same assembly runs on os.net and on stock .NET (`dotnet run`). -->
+  <PropertyGroup>
+    <AssemblyName>runtimebench</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

@@ -14,6 +14,8 @@ namespace OsNet.Kernel.Testing
         {
             var run = new TestRun();
             TestWatchdog.Start();
+            if (Diagnostics.Profiler.IsEnabled)
+                Diagnostics.Profiler.Start();               // the tests' window, without the boot
 
             run.Run("interrupts.breakpoint_resumes", &BreakpointResumes);
             run.Run("interrupts.handler_can_redirect_rip", &InvalidOpcodeHandlerCanSkipInstruction);

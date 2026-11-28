@@ -2,7 +2,7 @@
 """Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
 
     system-test.py <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
-                   [--only=COMMAND,...] [--bench] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
+                   [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
                    [--pcap=FILE] [--capture=DIR]
 
 Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
@@ -13,7 +13,8 @@ through isa-debug-exit with the success status.
 
 --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
 with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
-against the echo server, and HTTP latency and throughput of apps/Web through the port forward. --isolation-bench
+against the echo server, and HTTP latency and throughput of apps/Web through the port forward; with --profile, the nucleus's
+sampling profiler covers apps/Web's warmed-up load instead (`make net-bench PROFILE=1`; tools/profile-report.py reads the log). --isolation-bench
 measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
 copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
 virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
@@ -110,8 +111,9 @@ def query_web(machine):
     return failures
 
 
-def web_bench(machine, sequential=200, connections=8, seconds=10):
-    """Latency of requests one at a time on a kept-alive connection, then throughput of several at once. Returns failures."""
+def web_bench(machine, sequential=200, connections=8, seconds=10, quit=True):
+    """Latency of requests one at a time on a kept-alive connection, then throughput of several at once; then /quit ends the app
+    unless not to. Returns failures."""
     host_port = machine.host_port
 
     def connect():
@@ -166,9 +168,39 @@ def web_bench(machine, sequential=200, connections=8, seconds=10):
         print(f"system-test: bench: http {sum(counts) / elapsed:.0f} requests/s over {connections} connections for {elapsed:.1f} s")
         if errors:
             return [f"concurrent GET: {errors[0]}"]
-        http_get(host_port, "/quit")
+        if quit:
+            http_get(host_port, "/quit")
     except OSError as e:
         return [f"web bench: {e}"]
+    return []
+
+
+def web_warm(machine, seconds=5):
+    """Waits for apps/Web (started in the background) to answer, then loads it until its code has tiered up. Returns failures."""
+    give_up_at = time.monotonic() + 300
+    while True:
+        try:
+            http_get(machine.host_port, "/")
+            break
+        except OSError as e:
+            if time.monotonic() > give_up_at:
+                return [f"web did not answer: {e}"]
+            time.sleep(0.5)
+    stop_at = time.monotonic() + seconds
+    try:
+        while time.monotonic() < stop_at:
+            http_get(machine.host_port, "/json")
+    except OSError as e:
+        return [f"web warm-up: {e}"]
+    return []
+
+
+def web_quit(machine):
+    try:
+        http_get(machine.host_port, "/quit")
+    except OSError as e:
+        return [f"GET /quit: {e}"]
+    time.sleep(2)                       # the app ends and is unloaded before the next step reads the GC's statistics
     return []
 
 
@@ -548,6 +580,16 @@ BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
+# --bench --profile: the nucleus's sampling profiler over apps/Web's steady state only (Runtime-Perf-Plan.md S0): the app
+# runs in the background, warmed up before the window opens; the window closes before it stops.
+PROFILE_BENCH_STEPS = [
+    ("gc reset", ["gc: "]),
+    ("start web", ["started web"]),
+    Step("profile start", ["profiling"], before=web_warm),
+    Step("profile report", ["profile written"], before=lambda machine: web_bench(machine, quit=False)),
+    Step("gc", ["gc: "], before=web_quit),
+]
+
 ISOLATION_BENCH_STEPS = [
     ("start greetserver", ["started greetserver"]),          # exported while hello runs below
     ("run hello", ["hello exited with 0"]),
@@ -789,7 +831,7 @@ def main():
     captures = options.get("capture", gpu_harness.OUTPUT_DIR)
     machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command, shell=shell,
                                     disk=options.get("disk"), captures=captures, host_load=gpu_harness.HostLoad(), load=None)
-    steps = BENCH_STEPS if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
+    steps = (PROFILE_BENCH_STEPS if "profile" in options else BENCH_STEPS) if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
         else GPU_STEPS if "gpu" in options else VENUS_STEPS if hostmem else STEPS
     if "commands" in options:                       # ad hoc commands, ';'-separated, each only waiting for the prompt
         steps = [(command, []) for command in options["commands"].split(";")]

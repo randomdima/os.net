@@ -182,6 +182,8 @@ namespace OsNet.Kernel.Execution
             CorJitResult result;
             t_record = null;
             Recorder.Reset();
+            if (UseRunTimeState)
+                Recorder.Uncacheable = RunTimeStateUncacheable;
             t_recording = true;
             try
             {
@@ -227,6 +229,8 @@ namespace OsNet.Kernel.Execution
             t_record = Record(method, regions, caught);
             t_record.FrameMethod = frameMethod;
             t_record.Lsdas = lsdas;
+            if (CodeDumpFilter != null && method.ToString().Contains(CodeDumpFilter, StringComparison.Ordinal))
+                DumpCode(method, t_record, tier0 && !s_switchedToOptimized);
             // What the thread keeps between compilations must not keep an unloaded universe's entities.
             Recorder.Reset();
             s_ehClauses = null;
@@ -234,6 +238,25 @@ namespace OsNet.Kernel.Execution
             System.Threading.Interlocked.Increment(ref s_compiledMethods);
             System.Threading.Interlocked.Add(ref s_compiledBytes, size);
             return true;
+        }
+
+        /// <summary>
+        /// <c>jit-code=TEXT</c> on the kernel command line: the code of every method whose name contains TEXT goes to the log
+        /// in hex as it is compiled, for disassembly on a development machine.
+        /// </summary>
+        public static string CodeDumpFilter;
+
+        private static void DumpCode(MethodDesc method, MethodRecord record, bool tier0)
+        {
+            Log.WriteLine("jit-code: " + method.ToString() + (tier0 ? " (tier 0)" : " (optimized)"));
+            foreach (CodeChunk chunk in record.Chunks)
+            {
+                var line = new System.Text.StringBuilder();
+                line.Append("jit-code: chunk at 0x").Append(((ulong)chunk.Start).ToString("x")).Append(", ").Append(chunk.Size).Append(" bytes:");
+                for (uint i = 0; i < chunk.Size; i++)
+                    line.Append(' ').Append(((byte*)chunk.Start)[i].ToString("x2"));
+                Log.WriteLine(line.ToString());
+            }
         }
 
         /// <summary>What the compilation in progress hands out and relocates (<see cref="CodeCache"/>).</summary>

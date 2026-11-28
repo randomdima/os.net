@@ -47,6 +47,10 @@ namespace OsNet.Host
             return new string(buffer, 0, Math.Min(length, 256));
         }
 
+        /// <summary>0: start a new window of the nucleus's sampling profiler; 1: report it to the nucleus log and stop.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_Profile")]
+        public static extern void Profile(int action);
+
         // ---- load contexts (OS-Plan.md §3.7): one per app ----
 
         [DllImport("osnet", EntryPoint = "OsNetApps_List")]

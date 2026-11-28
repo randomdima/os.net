@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Summarises a profile from a serial log (make test PROFILE=1) by function.
+"""Summarises a profile from a serial log (make test PROFILE=1, make net-bench PROFILE=1) by category and function.
 
     profile-report.py <serial.log> <osnet-kernel.elf> [--top=N]
 
 Reads the sampled stacks ("profile-stack: COUNT | FRAME | FRAME | FRAME"; kernel addresses are resolved with
-llvm-symbolizer, JIT-compiled methods arrive named) and sums them per function at each depth: where the CPU was,
-its caller, and the caller's caller. Percentages are of busy samples (all but the idle loop's halt).
+llvm-symbolizer, JIT-compiled methods arrive named), puts each sample's innermost frame in a category (CATEGORIES:
+JIT-compiled code, runtime helpers, GC, the JIT, the engine, locks, ...), and sums them per function at each depth:
+where the CPU was, its caller, and the caller's caller. Percentages are of busy samples (all but the idle loop's halt).
 """
 import collections
 import re
@@ -13,6 +14,25 @@ import subprocess
 import sys
 
 IDLE = ("osnet_enable_interrupts_and_halt", "osnet_halt_forever")
+
+# Innermost frame -> category, first match wins (Runtime-Perf-Plan.md S0). Kernel symbols are ILC's mangled names,
+# RyuJIT's and the GC's are C++.
+CATEGORIES = [
+    ("JIT-compiled code", r"^\[jit\] "),
+    ("allocation (helpers, slow path)", r"^RhpNew|^RhNew|GcEnvironment__Allocate|GcHeap__Allocate|AllocateObject"),
+    ("GC (collection, roots, suspension)", r"gc_heap|GCHeap|^WKS::|^SVR::|GCToEEInterface|GCToOSInterface|CFinalize|HndScan|^Ref_|_Runtime_Gc|card_table"),
+    ("runtime helpers (dispatch, casts, barriers, statics, EH)",
+     r"^Rhp|^Rh[A-Z]|TypeCast__|_Execution_Statics__|GenericVirtualLookup|VirtualInvokeStub|Unwinding_|ExceptionHandling|^osnet_jit_"),
+    ("locks and spinning", r"KernelLock|SpinLock|^osnet_pause$|^osnet_(save|restore)_flags|InterruptGuard|Threading_Lock__|Monitor__|WaitQueue|_Synchronization"),
+    ("JIT compiler (RyuJIT)", r"^JitCompileMethod$|::|\("),
+    ("engine (JIT host, type system, metadata, code cache, loading)",
+     r"^OsNet_TypeSystem_|^OsNet_Compiler_|^OsNet_MetadataTransform|^System_Reflection_Metadata_|_Kernel_Execution_"),
+    ("kernel memory (native and code heaps, frames, copies)", r"NativeHeap|CodeHeap|PhysicalMemory|KernelAddressSpace|PageTables|MemoryOps|^osnet_mem|^mem(move|set|cpy)$"),
+    ("scheduler, interrupts, timer", r"Scheduler|PoolScheduling|_Threading_|Interrupt|_Time_|LocalApic|_Smp_|^osnet_thread|^osnet_isr|^osnet_interrupt|IoApic|Tlb"),
+    ("log and console", r"Diagnostics_Log|Serial|_Console_"),
+    ("kernel-world CoreLib (collections, strings)", r"^S_P_CoreLib_|^System_"),
+    ("code-heap stubs (precode, call counting)", r"^\?\?$"),
+]
 
 
 def main():
@@ -45,7 +65,14 @@ def main():
             return "[jit] " + frame[4:]
         return resolved.get((level, frame), frame)
 
+    rules = [(title, re.compile(pattern)) for title, pattern in CATEGORIES]
+
+    def category(function):
+        return next((title for title, rule in rules if rule.search(function)), "other")
+
     levels = [collections.Counter() for _ in range(3)]
+    categories = collections.Counter()
+    uncategorised = collections.Counter()
     idle = 0
     for count, frames in stacks:
         names = [name(level, f) for level, f in enumerate(frames)]
@@ -54,8 +81,19 @@ def main():
             continue
         for level, n in enumerate(names):
             levels[level][n] += count
+        categories[category(names[0])] += count
+        if category(names[0]) == "other":
+            uncategorised[names[0]] += count
     busy = max(total - idle, 1)
     print(f"{total} samples: {idle} idle, {busy} busy\n")
+    print("## By category (innermost frame)\n")
+    print("| samples | % busy | category |")
+    print("|---:|---:|---|")
+    for title, count in categories.most_common():
+        print(f"| {count} | {100 * count / busy:.1f} | {title} |")
+    if uncategorised:
+        print(f"\nOther: {', '.join(f'`{f[:80]}` {c}' for f, c in uncategorised.most_common(5))}")
+    print()
     for title, counts in zip(["Where the CPU was", "Caller", "Caller's caller"], levels):
         print(f"## {title}\n")
         print("| samples | % busy | function |")

@@ -176,7 +176,10 @@ namespace OsNet.Kernel.Execution
         /// only precise-init types need it, and only for static methods and constructors; a field access of a type
         /// with a class constructor needs it. A type's own class constructor never waits for itself.
         /// </summary>
-        /// <remarks>Whether the constructor already ran is not asked: the code may be cached and run in another boot.</remarks>
+        /// <remarks>
+        /// Whether the constructor already ran is not asked: the code may be cached and run in another boot. Only
+        /// <see cref="UseRunTimeState"/> asks, for code that is not cached.
+        /// </remarks>
         private static CorInfoInitClassResult InitClass(IntPtr self, IntPtr* exception, CORINFO_FIELD_STRUCT_* field, CORINFO_METHOD_STRUCT_* method, CORINFO_CONTEXT_STRUCT* context)
         {
             MethodDesc accessor = method != null ? HandleToObject(method) : s_methodBeingCompiled;
@@ -194,6 +197,8 @@ namespace OsNet.Kernel.Execution
                 if (!precise || !triggers)
                     return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;
             }
+            if (UseRunTimeState && Statics.HasCompleted(type))
+                return CorInfoInitClassResult.CORINFO_INITCLASS_INITIALIZED;
             return CorInfoInitClassResult.CORINFO_INITCLASS_USE_HELPER;
         }
     }

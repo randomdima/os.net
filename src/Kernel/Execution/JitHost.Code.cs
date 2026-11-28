@@ -38,16 +38,27 @@ namespace OsNet.Kernel.Execution
             Set(JitCallback.reportFatalError, (delegate*<IntPtr, IntPtr*, CorJitResult, void>)&ReportFatalError);
         }
 
+        /// <summary>
+        /// The <c>jit.runtimestate</c> kernel command-line flag, for measuring what OS-Plan.md D40 costs (Runtime-Perf-Plan.md
+        /// S0): code is compiled without CORJIT_FLAG_RELOC, and a class whose constructor has completed is reported
+        /// initialized. Such code holds only in this boot, so it is never cached.
+        /// </summary>
+        public static bool UseRunTimeState;
+
+        private const string RunTimeStateUncacheable = "compiled with run-time state (jit.runtimestate)";
+
         /// <remarks>
         /// Full optimization, or tier 0 when asked (<see cref="MethodEntryPoints"/>); interface calls through the
         /// dispatch helper, as NativeAOT does; relocatable, as ILC compiles, so every address in the code is reported and
-        /// the code can be cached (<see cref="CodeCache"/>); the kernel's ISA floor (<see cref="InstructionSets"/>).
+        /// the code can be cached (<see cref="CodeCache"/>), unless <see cref="UseRunTimeState"/>; the kernel's ISA floor
+        /// (<see cref="InstructionSets"/>).
         /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
             *flags = default;
             flags->Set(CorJitFlag.CORJIT_FLAG_USE_DISPATCH_HELPERS);
-            flags->Set(CorJitFlag.CORJIT_FLAG_RELOC);
+            if (!UseRunTimeState)
+                flags->Set(CorJitFlag.CORJIT_FLAG_RELOC);
             if (s_tier0)
                 flags->Set(CorJitFlag.CORJIT_FLAG_TIER0);
             if (s_minOpts)

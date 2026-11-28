@@ -11,7 +11,11 @@ namespace OsNet.Kernel.Diagnostics
     /// for tools/profile-report.py to resolve against the ELF.
     /// </summary>
     /// <remarks>
-    /// <para>Enabled by the <c>profile</c> command-line flag; the test run reports at its end.</para>
+    /// <para>Enabled by the <c>profile</c> command-line flag; the test run starts a new window at its beginning and
+    /// reports at its end. The host's <c>profile start|report</c> shell command opens and reports a window too
+    /// (OsNetHost_Profile), with or without the flag.</para>
+    /// <para>Each CPU's timer fires at every multiple of 2 ms while it samples, and in between when the scheduler arms it
+    /// sooner, so samples are close to, not exactly, uniform in time.</para>
     /// <para>A tick that arrives while interrupts are disabled is taken where they are re-enabled
     /// (<c>osnet_restore_flags</c>); such samples are charged to its caller, which is what held them off.</para>
     /// </remarks>
@@ -30,9 +34,12 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>Names JIT-compiled code; set by the execution engine.</summary>
         public static delegate*<ulong, string> DescribeCode;
 
+        /// <summary>Starts a new window: earlier samples are dropped.</summary>
         public static void Start()
         {
-            s_samples = (ulong*)NativeHeap.Allocate(Capacity * Depth * sizeof(ulong));
+            s_enabled = false;
+            if (s_samples == null)
+                s_samples = (ulong*)NativeHeap.Allocate(Capacity * Depth * sizeof(ulong));
             s_count = 0;
             s_enabled = true;
         }
