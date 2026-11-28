@@ -616,3 +616,43 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - `order`;
   - a column container's min and max heights while its lines are resolved.
 - **Tests:** 179 in `tests/UiTests`.
+
+**U1.7 result (done, 2026-11-29).** Painting turns the laid-out page into a display list in CSS 2.1 Appendix E's order. The list's backgrounds land exactly on Chromium's boxes snapped to pixels.
+
+- **The display list** (`ui/OsNet.Ui/Paint/DisplayList.cs`):
+  - **Commands:** filled rectangles, gradients, border rings, glyph runs, clips and layers. Each command carries its rectangle and corner radii, with side arrays for borders, gradient stops and glyphs.
+  - **Contents:** resource ids only. Fonts are text-port ids, and glyphs are ids with whole-pixel origins.
+  - **Partitions:** one per stacking context, each a range of the list nested in its parent's.
+  - **Reuse:** the arrays are reused across builds. A clip or layer that ends up holding nothing is dropped with its push.
+  - **Images:** the image command comes with its first producer, in U1.9.
+- **The painter** (`Painter.cs`):
+  - **Order:** in each stacking context, its background and border come first, then negative z-index layers. Next come block backgrounds and borders, then inline content with atomic boxes painted whole. Positioned descendants and z-index 0 follow, in tree order, and positive z-index layers come last.
+  - **Atomic boxes:** inline-blocks and flex items are painted whole in their parent's foreground phase, which is where Chromium paints them.
+  - **Stacking contexts:** opacity, and a z-index on a positioned box or flex item, make one. A translucent inline box gets a layer around its pieces and text.
+  - **Clipping:** `overflow` other than `visible` clips content to the padding box, with the inner radii. A layer escapes the clips of boxes outside its containing block.
+  - **The canvas:** it takes the root's or the body's background.
+  - **Radii and gradients:** radii are scaled down where adjacent ones would overlap. A gradient line runs through the box's centre, corners resolved per CSS Images 3, and stop positions are fixed up.
+- **Pixel snapping happens here, once** (the §4.8 open detail), as Chromium snaps:
+  - box edges round to the nearest pixel, and sizes follow from the rounded edges;
+  - glyph origins round to whole pixels, since the references are rendered without subpixel positioning.
+- **Layout changes:**
+  - Text fragments now carry their glyphs, font, size and baseline.
+  - Fragments and inline-box pieces are kept on their own boxes, so painting needs no lookups.
+  - The text port names fonts (`FontName`), because font ids depend on the order of first match.
+- **Dump format** (`DisplayListDump.cs`): one command a line, indented in clips and layers, fonts by name, then the partitions. The snapshots are `tests/UiTests/Snapshots/*.paint.txt`, rewritten with `OSNET_UPDATE_SNAPSHOTS=1` and reviewed by diff.
+- **Against Chromium:** on all five reference pages, every block-level element with a background colour fills exactly Chromium's border box rounded to pixels. Glyph placement is checked against the screenshots in U1.8.
+- **Speed** (stock .NET on a busy host, the spike's page of 2,852 elements, `htmlspike 4 25 layout FONTDIR`):
+
+  | Stage | Median | Minimum | Allocated | Notes |
+  |---|---|---|---|---|
+  | Paint | 2.5 ms | 2.0 ms | 10 KiB | 6,259 commands, 33,529 glyphs, 1,048 partitions |
+  | Layout | 14.8 ms | 9.5 ms | 13 MB | |
+
+  - **Paint against its 1 ms budget:** reading the style values dominates. Each read is four bounds-checked loads and a 32-byte copy, the cost the typed-groups decision (§10) addresses. Glyph placement costs about 20 ns a glyph.
+  - **Layout against its 3 ms budget:** layout allocates per call (inline work state, items, line lists). U1.9 profiles both in the guest before the budgets are revised.
+- **Not yet:**
+  - text decorations;
+  - border styles other than solid, which the renderer decides;
+  - positioned descendants of a z-index-auto positioned box or an atomic box, which paint within it rather than in the enclosing context;
+  - positioned inline boxes, which paint in flow.
+- **Tests:** 190 in `tests/UiTests`. Layout and paint tests share one text port and run as one collection, because the port, like the engine, belongs to one thread.

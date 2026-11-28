@@ -50,6 +50,12 @@ namespace OsNet.Ui.Text
             return new FontMetrics(MathF.Round(f.Ascender * scale), MathF.Round(-f.Descender * scale), MathF.Round(f.LineGap * scale));
         }
 
+        public string FontName(int font)
+        {
+            Font f = _byId[font];
+            return $"{f.FamilyName} {f.Weight}{(f.IsItalic ? " italic" : "")}";
+        }
+
         public void Shape(int font, float size, ReadOnlySpan<char> text, List<TextGlyph> glyphs)
         {
             Font f = _byId[font];

@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using OsNet.Ui.Dom;
+
+namespace OsNet.Ui.Paint
+{
+    /// <summary>A rectangle in whole device pixels, snapped as Chromium snaps a box: edges rounded, so the size follows them.</summary>
+    public readonly record struct PixelRect(int X, int Y, int Width, int Height)
+    {
+        public int Right => X + Width;
+        public int Bottom => Y + Height;
+    }
+
+    /// <summary>A corner's radii in px, horizontal and vertical (CSS Backgrounds 3 §5.1).</summary>
+    public readonly record struct CornerRadius(float X, float Y)
+    {
+        public bool IsZero => X <= 0 || Y <= 0;
+    }
+
+    /// <summary>Radii of the four corners, clockwise from the top left; already scaled down where adjacent ones would overlap (§5.5).</summary>
+    public readonly record struct CornerRadii(CornerRadius TopLeft, CornerRadius TopRight, CornerRadius BottomRight, CornerRadius BottomLeft)
+    {
+        public bool IsZero => TopLeft.IsZero && TopRight.IsZero && BottomRight.IsZero && BottomLeft.IsZero;
+    }
+
+    /// <summary>A border's four sides, clockwise from the top: widths in whole px, colours as RGBA, styles as keyword atoms.</summary>
+    public readonly record struct BorderSides(int Top, int Right, int Bottom, int Left, uint TopColor, uint RightColor, uint BottomColor, uint LeftColor,
+                                              int TopStyle, int RightStyle, int BottomStyle, int LeftStyle);
+
+    /// <summary>A gradient stop: its offset along the gradient line (0 at the start point, 1 at the end) and its RGBA colour.</summary>
+    public readonly record struct GradientStop(float Offset, uint Color);
+
+    /// <summary>A linear gradient's line in page px and its stops (CSS Images 3 §3.1.1), resolved for the box it fills.</summary>
+    public readonly record struct GradientFill(float StartX, float StartY, float EndX, float EndY, int FirstStop, int StopCount);
+
+    /// <summary>A glyph placed on the page: its id in the run's font, and its origin (pen position on the baseline) in whole px.</summary>
+    public readonly record struct PlacedGlyph(int Glyph, int X, int Y);
+
+    /// <summary>A run of glyphs in one font, size and colour; <see cref="FirstGlyph"/> indexes <see cref="DisplayList.Glyphs"/>.</summary>
+    public readonly record struct GlyphRun(int Font, float Size, uint Color, int FirstGlyph, int GlyphCount);
+
+    public enum DisplayCommandKind : byte
+    {
+        /// <summary>Fills <see cref="DisplayCommand.Rect"/> (rounded by its radii) with <see cref="DisplayCommand.Color"/>.</summary>
+        Rect,
+
+        /// <summary>Fills the rect (rounded) with <see cref="DisplayList.Gradients"/>[Index].</summary>
+        Gradient,
+
+        /// <summary>The border ring inside the rect (the border box) with <see cref="DisplayList.Borders"/>[Index]; the radii are the outer edge's.</summary>
+        Border,
+
+        /// <summary><see cref="DisplayList.Runs"/>[Index]; the rect bounds the text fragment.</summary>
+        Glyphs,
+
+        /// <summary>Clips what follows, up to the matching pop, to the rect (rounded).</summary>
+        PushClip,
+        PopClip,
+
+        /// <summary>Composites what follows, up to the matching pop, as one layer at <see cref="DisplayCommand.Opacity"/>.</summary>
+        PushLayer,
+        PopLayer,
+    }
+
+    /// <summary>One command of the display list: plain data, with resource ids and indices into the list's side arrays, never GPU handles or font objects.</summary>
+    public struct DisplayCommand
+    {
+        public DisplayCommandKind Kind;
+        public PixelRect Rect;
+        public CornerRadii Radii;
+        public uint Color;
+        public float Opacity;
+        public int Index;
+    }
+
+    /// <summary>
+    /// A stacking context's commands, [<see cref="Start"/>, <see cref="End"/>) of the list, its nested contexts' included.
+    /// U3 rebuilds the partitions whose paint is dirty and splices them back.
+    /// </summary>
+    public readonly record struct DisplayPartition(Element Element, int Parent, int Start, int End);
+
+    /// <summary>
+    /// The display list (UI-Engine-Plan.md §4.8): a flat, backend-neutral sequence of commands in paint order, partitioned
+    /// by stacking context, with side arrays for what does not fit a command. Arrays are reused across builds.
+    /// </summary>
+    public sealed class DisplayList
+    {
+        public List<DisplayCommand> Commands { get; } = new List<DisplayCommand>();
+        public List<DisplayPartition> Partitions { get; } = new List<DisplayPartition>();
+        public List<BorderSides> Borders { get; } = new List<BorderSides>();
+        public List<GradientFill> Gradients { get; } = new List<GradientFill>();
+        public List<GradientStop> Stops { get; } = new List<GradientStop>();
+        public List<GlyphRun> Runs { get; } = new List<GlyphRun>();
+        public List<PlacedGlyph> Glyphs { get; } = new List<PlacedGlyph>();
+
+        /// <summary>The viewport's size in px: what the canvas covers.</summary>
+        public int Width { get; internal set; }
+        public int Height { get; internal set; }
+
+        public void Clear()
+        {
+            Commands.Clear();
+            Partitions.Clear();
+            Borders.Clear();
+            Gradients.Clear();
+            Stops.Clear();
+            Runs.Clear();
+            Glyphs.Clear();
+        }
+
+        public void FillRect(PixelRect rect, CornerRadii radii, uint color)
+            => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Rect, Rect = rect, Radii = radii, Color = color });
+
+        public void FillGradient(PixelRect rect, CornerRadii radii, GradientFill gradient)
+        {
+            Gradients.Add(gradient);
+            Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Gradient, Rect = rect, Radii = radii, Index = Gradients.Count - 1 });
+        }
+
+        public void Border(PixelRect rect, CornerRadii radii, BorderSides sides)
+        {
+            Borders.Add(sides);
+            Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Border, Rect = rect, Radii = radii, Index = Borders.Count - 1 });
+        }
+
+        public void DrawGlyphs(PixelRect bounds, GlyphRun run)
+        {
+            Runs.Add(run);
+            Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Glyphs, Rect = bounds, Color = run.Color, Index = Runs.Count - 1 });
+        }
+
+        public void PushClip(PixelRect rect, CornerRadii radii) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushClip, Rect = rect, Radii = radii });
+
+        /// <summary>Ends the clip; one that clipped nothing is dropped with its push.</summary>
+        public void PopClip() => Pop(DisplayCommandKind.PushClip, DisplayCommandKind.PopClip);
+
+        public void PushLayer(float opacity) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushLayer, Opacity = opacity });
+
+        public void PopLayer() => Pop(DisplayCommandKind.PushLayer, DisplayCommandKind.PopLayer);
+
+        private void Pop(DisplayCommandKind push, DisplayCommandKind pop)
+        {
+            if (Commands.Count > 0 && Commands[^1].Kind == push)
+                Commands.RemoveAt(Commands.Count - 1);
+            else
+                Commands.Add(new DisplayCommand { Kind = pop });
+        }
+
+        internal int BeginPartition(Element element, int parent)
+        {
+            Partitions.Add(new DisplayPartition(element, parent, Commands.Count, -1));
+            return Partitions.Count - 1;
+        }
+
+        internal void EndPartition(int partition) => Partitions[partition] = Partitions[partition] with { End = Commands.Count };
+
+        /// <summary>The glyphs of <paramref name="run"/>.</summary>
+        public ReadOnlySpan<PlacedGlyph> GlyphsOf(GlyphRun run) => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Glyphs).Slice(run.FirstGlyph, run.GlyphCount);
+    }
+}

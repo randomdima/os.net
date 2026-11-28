@@ -5,6 +5,7 @@ using OsNet.Ui.Layout;
 namespace OsNet.Ui.Tests;
 
 /// <summary>Layout against Chromium's geometry of the reference pages (UI-Engine-Plan.md §9): every element's border box, exactly in 1/64 px.</summary>
+[Collection(TextPorts.Collection)]
 public class LayoutTests
 {
     internal static (Document Document, LayoutEngine Engine) Layout(string page)

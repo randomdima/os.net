@@ -21,6 +21,9 @@ namespace OsNet.Ui.Layout
 
         FontMetrics Metrics(int font, float size);
 
+        /// <summary>A font's family, weight and slant, as dumps name it: ids depend on the order fonts were first matched.</summary>
+        string FontName(int font);
+
         /// <summary>Shapes <paramref name="text"/> in <paramref name="font"/> at <paramref name="size"/> px into <paramref name="glyphs"/> (cleared first).</summary>
         void Shape(int font, float size, ReadOnlySpan<char> text, List<TextGlyph> glyphs);
 

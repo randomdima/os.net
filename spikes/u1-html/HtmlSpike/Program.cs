@@ -7,8 +7,8 @@ using AngleSharp.Html.Parser;
 using HtmlSpike;
 using Mini = HtmlSpike.Mini;
 
-// htmlspike [SCALE] [ITERATIONS] [parse]: the U1 spike's document and style workloads (UI-Plan.md §3.2); with "parse",
-// only the prototype's parser against the engine's (UI-Engine-Plan.md U1.1).
+// htmlspike [SCALE] [ITERATIONS] [parse|text|style|layout [FONTDIR]]: the U1 spike's document and style workloads
+// (UI-Plan.md §3.2); with a mode, only the engine's stage (UI-Engine-Plan.md U1.1-U1.7).
 int scale = args.Length > 0 ? int.Parse(args[0]) : 4;
 int iterations = args.Length > 1 ? int.Parse(args[1]) : 9;
 const string P = "htmlspike";
@@ -76,6 +76,36 @@ if (args.Length > 2 && args[2] == "text")
             sum += rasterizer.Rasterize(sans, sans.GlyphFor(c), 16)?.Width ?? 0;
         return sum;
     });
+    return 0;
+}
+
+if (args.Length > 2 && args[2] == "layout")
+{
+    // Layout and paint of the styled page at 1280x800 (UI-Engine-Plan.md U1.5-U1.7); fonts as in "text".
+    string fonts = args.Length > 3 ? args[3] : Path.Combine(AppContext.BaseDirectory, "../../../../../../third_party/fonts/liberation");
+    var layoutAtoms = new OsNet.Ui.AtomTable();
+    var layoutDiagnostics = new OsNet.Ui.Diagnostics();
+    OsNet.Ui.Dom.Document page = OsNet.Ui.Parsing.MarkupParser.Parse(corpus.Html, "corpus", layoutAtoms, layoutDiagnostics);
+    var layoutSheets = new List<OsNet.Ui.Css.CssStyleSheet>
+    {
+        OsNet.Ui.Css.UserAgentStyleSheet.Parse(layoutAtoms, layoutDiagnostics),
+        OsNet.Ui.Css.CssStyleSheet.Parse(corpus.Css, "corpus", OsNet.Ui.Css.CssOrigin.Author, layoutAtoms, layoutDiagnostics),
+    };
+    new OsNet.Ui.Style.StyleEngine(layoutAtoms, layoutSheets, 1280, 800, layoutDiagnostics).Style(page);
+    var pageLayout = new OsNet.Ui.Layout.LayoutEngine(OsNet.Ui.Text.TextPort.Load(fonts), layoutDiagnostics);
+    Bench.Run(P, "ui.layout", iterations, () =>
+    {
+        pageLayout.Layout(page, 1280, 800);
+        return pageLayout.Root.Height;
+    });
+    var displayList = new OsNet.Ui.Paint.DisplayList();
+    var painter = new OsNet.Ui.Paint.Painter(pageLayout);
+    Bench.Run(P, "ui.paint", iterations, () =>
+    {
+        painter.Paint(displayList);
+        return displayList.Commands.Count;
+    });
+    Console.WriteLine($"{P}: {displayList.Commands.Count} commands, {displayList.Glyphs.Count} glyphs, {displayList.Partitions.Count} partitions, layoutDiagnostics {layoutDiagnostics.Count}");
     return 0;
 }
 

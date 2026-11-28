@@ -7,8 +7,18 @@ using OsNet.Ui.Style;
 
 namespace OsNet.Ui.Layout
 {
-    /// <summary>A piece of a text node on one line: where it lies in the page, and which characters of the node it shows.</summary>
-    public readonly record struct TextFragment(LayoutRect Rect, int Start, int End);
+    /// <summary>
+    /// A piece of a text node on one line: where it lies in the page, which characters of the node it shows, and the
+    /// glyphs that show them, in <see cref="Font"/> at <see cref="Size"/> px from the left of <see cref="Rect"/> on a
+    /// baseline <see cref="Ascent"/> below its top.
+    /// </summary>
+    public readonly record struct TextFragment(LayoutRect Rect, int Start, int End)
+    {
+        public int Font { get; init; }
+        public float Size { get; init; }
+        public int Ascent { get; init; }
+        public ArraySegment<TextGlyph> Glyphs { get; init; }
+    }
 
     /// <summary>
     /// Inline formatting (CSS 2.1 §10.8, CSS Text 3; UI-Engine-Plan.md §4.7): white space processed, runs shaped once,
@@ -39,6 +49,8 @@ namespace OsNet.Ui.Layout
             public int[] SourceOffsets;
             public float[] Prefix;              // Prefix[i]: advance of characters Start..Start+i
             public FontMetrics Metrics;
+            public int Font;
+            public TextGlyph[] Glyphs;          // clusters relative to Start
             public int InlineStart, InlineEnd;  // an inline box's margin, border and padding at its start and end
         }
 
@@ -52,10 +64,14 @@ namespace OsNet.Ui.Layout
         /// <remarks>Each call works on state of its own: an inline-block's content is laid out while its line is.</remarks>
         public int Layout(LayoutBox box, int width)
         {
-            box.Fragments.Clear();
-            box.InlineRects.Clear();
             var work = new InlineLayout(engine);
-            return work.BreakLines(box, work.Prepare(box), width);
+            string text = work.Prepare(box);
+            foreach (Item item in work._items)
+            {
+                item.Box.Fragments.Clear();
+                item.Box.Pieces.Clear();
+            }
+            return work.BreakLines(box, text, width);
         }
 
         private string Prepare(LayoutBox box)
@@ -228,9 +244,11 @@ namespace OsNet.Ui.Layout
                 int font = FontOf(style);
                 float size = style.FontSize;
                 item.Metrics = engine.Text.Metrics(font, size);
+                item.Font = font;
                 if (item.Kind != ItemKind.Text)
                     continue;
                 engine.Text.Shape(font, size, text.AsSpan(item.Start, item.End - item.Start), _glyphs);
+                item.Glyphs = _glyphs.ToArray();
                 var prefix = new float[item.End - item.Start + 1];
                 foreach (TextGlyph glyph in _glyphs)
                     prefix[glyph.Cluster + 1] += glyph.Advance;
@@ -484,7 +502,11 @@ namespace OsNet.Ui.Layout
                         var rect = new LayoutRect(container.ContentLeft + offset + placed.X, container.ContentTop + baseline - contentAscent, placed.Width, contentHeight);
                         int start = item.Kind == ItemKind.ForcedBreak ? item.SourceOffsets[0] : item.SourceOffsets[placed.From - item.Start];
                         int end = item.Kind == ItemKind.ForcedBreak ? start + 1 : placed.To > placed.From ? item.SourceOffsets[placed.To - 1 - item.Start] + 1 : start;
-                        container.Fragments.Add((item.Box.Text, new TextFragment(rect, start, end)));
+                        item.Box.Fragments.Add(new TextFragment(rect, start, end)
+                        {
+                            Font = item.Font, Size = item.Style.FontSize, Ascent = contentAscent,
+                            Glyphs = item.Kind == ItemKind.Text ? GlyphsOf(item, placed.From, placed.To) : default,
+                        });
                         break;
                     case ItemKind.Open:
                         inlineBoxes[item.Box] = (offset + placed.X + item.Box.MarginLeft, int.MinValue);
@@ -513,10 +535,23 @@ namespace OsNet.Ui.Layout
                 int r = right == int.MinValue ? lineEnd : right;
                 var rect = new LayoutRect(container.ContentLeft + left, container.ContentTop + baseline - contentAscent - inline.PaddingTop - inline.BorderTop,
                     r - left, contentHeight + inline.PaddingTop + inline.BorderTop + inline.PaddingBottom + inline.BorderBottom);
-                container.InlineRects.Add((inline, rect));
+                inline.Pieces.Add(rect);
             }
             container.LastBaseline = container.ContentTop + baseline;
             return ascent + descent;
+        }
+
+        /// <summary>The glyphs of characters [from, to) of a text item, which is shaped left to right (UI-Engine-Plan.md §4.6).</summary>
+        private static ArraySegment<TextGlyph> GlyphsOf(Item item, int from, int to)
+        {
+            TextGlyph[] glyphs = item.Glyphs;
+            int first = 0;
+            while (first < glyphs.Length && glyphs[first].Cluster < from - item.Start)
+                first++;
+            int last = first;
+            while (last < glyphs.Length && glyphs[last].Cluster < to - item.Start)
+                last++;
+            return new ArraySegment<TextGlyph>(glyphs, first, last - first);
         }
 
         /// <summary>An atomic inline's ascent and descent: about its last line's baseline, or its bottom margin edge when it has no lines.</summary>

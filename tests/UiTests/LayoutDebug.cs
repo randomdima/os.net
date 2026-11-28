@@ -2,6 +2,7 @@ using OsNet.Ui.Layout;
 
 namespace OsNet.Ui.Tests;
 
+[Collection(TextPorts.Collection)]
 public class LayoutDebug
 {
     [Fact(Skip = "debugging aid: prints the box tree of a page")]

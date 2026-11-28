@@ -1,0 +1,492 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using OsNet.Ui.Css;
+using OsNet.Ui.Layout;
+using OsNet.Ui.Style;
+
+namespace OsNet.Ui.Paint
+{
+    /// <summary>
+    /// Paints a laid-out document into a display list (UI-Engine-Plan.md §4.8) in CSS 2.1 Appendix E's order: per stacking
+    /// context its background and border, negative z-index layers, block backgrounds, inline content and atomic boxes
+    /// (inline-blocks, flex items), positioned descendants in tree order, then positive z-index layers. Snaps to device
+    /// pixels here, once, so every backend sees the same rectangles.
+    /// </summary>
+    /// <remarks>
+    /// Simplifications for U1: a positioned box whose z-index is auto, and an atomic box, paint their positioned
+    /// descendants within themselves rather than handing them to the enclosing stacking context; a positioned inline box
+    /// paints in flow.
+    /// </remarks>
+    public sealed class Painter(LayoutEngine layout)
+    {
+        private readonly record struct Layer(LayoutBox Box, int X, int Y, int Z);
+
+        private sealed class ByZ : IComparer<Layer>
+        {
+            public static readonly ByZ Instance = new ByZ();
+
+            public int Compare(Layer a, Layer b) => a.Z.CompareTo(b.Z);
+        }
+
+        // Stacks shared by the recursion: a context's layers, and a layer's clips, are a range at the end, removed when done.
+        private readonly List<Layer> _layers = new List<Layer>();
+        private readonly List<(LayoutBox Box, int X, int Y)> _clips = new List<(LayoutBox, int, int)>();
+
+        private DisplayList _list;
+        private LayoutBox _canvasSource;
+
+        public void Paint(DisplayList list)
+        {
+            _list = list;
+            list.Clear();
+            list.Width = Snap(layout.ViewportWidth);
+            list.Height = Snap(layout.ViewportHeight);
+            LayoutBox root = layout.Root;
+            _canvasSource = CanvasSource(root);
+            uint canvas = _canvasSource != null ? ColorOf(_canvasSource.Style, _canvasSource.Style[CssProperty.BackgroundColor]) : 0xFFFFFFFF;
+            Classify(root);
+            int partition = list.BeginPartition(root.Element, -1);
+            list.FillRect(new PixelRect(0, 0, list.Width, list.Height), default, Alpha(canvas) == 0 ? 0xFFFFFFFF : canvas);
+            PaintContext(root, root.X + root.RelativeX, root.Y + root.RelativeY, partition, stackingContext: false);
+            list.EndPartition(partition);
+            _list = null;
+        }
+
+        /// <summary>The box whose background paints the canvas (CSS Backgrounds 3 §2.11.2): the root's, else the body's.</summary>
+        private static LayoutBox CanvasSource(LayoutBox root)
+        {
+            if (Alpha(ColorOf(root.Style, root.Style[CssProperty.BackgroundColor])) != 0)
+                return root;
+            foreach (LayoutBox child in root.Children)
+            {
+                if (child.Element?.Tag == KnownAtoms.Body)
+                    return Alpha(ColorOf(child.Style, child.Style[CssProperty.BackgroundColor])) != 0 ? child : null;
+            }
+            return null;
+        }
+
+        // ---- stacking contexts and layers ----
+
+        private const byte Positioned = 1, StackingContext = 2, Atomic = 4, Clipping = 8, Decorated = 16, Translucent = 32;
+
+        /// <summary>Reads what painting needs of each box's style once, into its flags.</summary>
+        private static void Classify(LayoutBox box)
+        {
+            byte flags = 0;
+            if (box.Element != null)
+            {
+                ComputedStyle style = box.Style;
+                bool flexItem = box.Parent?.Element != null && box.Parent.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
+                if (style[CssProperty.Opacity].Number < 1)
+                    flags |= Translucent;
+                if (box.Kind != BoxKind.Inline)
+                {
+                    bool positioned = style[CssProperty.Position].Keyword != CssKeywords.Static;
+                    if (positioned)
+                        flags |= Positioned;
+                    if (((positioned || flexItem) && style[CssProperty.ZIndex].Kind == CssValueKind.Number) || (flags & Translucent) != 0)
+                        flags |= StackingContext;
+                    if (style[CssProperty.OverflowX].Keyword != CssKeywords.Visible)
+                        flags |= Clipping;
+                }
+                if (box.Kind == BoxKind.InlineBlock || flexItem)
+                    flags |= Atomic;
+                if (style[CssProperty.Visibility].Keyword != CssKeywords.Hidden
+                    && ((ColorOf(style, style[CssProperty.BackgroundColor]) & 0xFF) != 0 || style[CssProperty.BackgroundImage].Kind == CssValueKind.LinearGradient
+                        || style[CssProperty.BorderTopWidth].Number + style[CssProperty.BorderRightWidth].Number
+                           + style[CssProperty.BorderBottomWidth].Number + style[CssProperty.BorderLeftWidth].Number > 0))
+                    flags |= Decorated;
+            }
+            else if (box.Kind == BoxKind.InlineBlock || (box.Parent?.Element != null && box.Parent.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex))
+                flags |= Atomic;
+            box.PaintFlags = flags;
+            foreach (LayoutBox child in box.Children)
+                Classify(child);
+        }
+
+        private static int? ZIndex(LayoutBox box)
+        {
+            CssValue z = box.Style[CssProperty.ZIndex];
+            return z.Kind == CssValueKind.Number ? (int)z.Number : null;
+        }
+
+        private static float Opacity(LayoutBox box) => (box.PaintFlags & Translucent) != 0 ? box.Style[CssProperty.Opacity].Number : 1;
+
+        private static bool IsPositioned(LayoutBox box) => (box.PaintFlags & Positioned) != 0;
+
+        private static bool IsStackingContext(LayoutBox box) => (box.PaintFlags & StackingContext) != 0;
+
+        /// <summary>A box painted out of flow by the stacking context it belongs to.</summary>
+        private static bool IsLayer(LayoutBox box) => (box.PaintFlags & (Positioned | StackingContext)) != 0;
+
+        /// <summary>A box painted atomically in its parent's foreground, as an inline-block is (flex items are, by CSS Flexbox §4.3).</summary>
+        private static bool IsAtomic(LayoutBox box) => (box.PaintFlags & Atomic) != 0;
+
+        private void PaintContext(LayoutBox box, int x, int y, int partition, bool stackingContext)
+        {
+            if (stackingContext)
+                partition = _list.BeginPartition(box.Element, partition);
+            float opacity = Opacity(box);
+            if (opacity < 1)
+                _list.PushLayer(opacity);
+
+            int first = _layers.Count;
+            CollectLayers(box, x, y, x, y, first);
+            int count = _layers.Count - first;
+            _layers.Sort(first, count, ByZ.Instance);       // unstable, but Z is unique: (z-index, tree order)
+
+            Decorate(box, x, y);
+            for (int i = first; i < first + count; i++)
+            {
+                if (_layers[i].Z < 0)
+                    PaintLayer(_layers[i], box, partition);
+            }
+            bool clipped = PushOverflowClip(box, x, y);
+            PaintBlockBackgrounds(box, x, y);
+            PaintForeground(box, x, y);
+            if (clipped)
+                _list.PopClip();
+            for (int i = first; i < first + count; i++)
+            {
+                if (_layers[i].Z >= 0)
+                    PaintLayer(_layers[i], box, partition);
+            }
+            _layers.RemoveRange(first, count);
+
+            if (opacity < 1)
+                _list.PopLayer();
+            if (stackingContext)
+                _list.EndPartition(partition);
+        }
+
+        /// <summary>
+        /// The descendants the context paints as layers: positioned boxes and stacking contexts, not looking inside them or
+        /// inside atomic boxes. Z orders them by z-index (auto as 0), then tree order.
+        /// </summary>
+        private void CollectLayers(LayoutBox box, int x, int y, int containerX, int containerY, int first)
+        {
+            foreach (LayoutBox child in box.Children)
+            {
+                if (child.Kind is BoxKind.Inline or BoxKind.Text)
+                {
+                    // Inline boxes have no position of their own: what is inside them is placed relative to the container.
+                    CollectLayers(child, containerX, containerY, containerX, containerY, first);
+                    continue;
+                }
+                int cx = (box.Kind == BoxKind.Inline ? containerX : x) + child.X + child.RelativeX;
+                int cy = (box.Kind == BoxKind.Inline ? containerY : y) + child.Y + child.RelativeY;
+                if (IsLayer(child))
+                {
+                    int z = Math.Clamp(ZIndex(child) ?? 0, -(1 << 15), (1 << 15) - 1);
+                    _layers.Add(new Layer(child, cx, cy, z * (1 << 16) + _layers.Count - first));
+                    continue;
+                }
+                if (!IsAtomic(child))
+                    CollectLayers(child, cx, cy, cx, cy, first);
+            }
+        }
+
+        /// <summary>Paints a layer inside the overflow clips that apply to it between it and its stacking context.</summary>
+        private void PaintLayer(Layer layer, LayoutBox context, int partition)
+        {
+            int first = _clips.Count;
+            int position = layer.Box.Style[CssProperty.Position].Keyword;
+            if (position != CssKeywords.Fixed)
+            {
+                // An absolute box escapes the clips of the boxes outside its containing block (the nearest positioned ancestor).
+                bool contained = position != CssKeywords.Absolute;
+                int x = layer.X - layer.Box.X - layer.Box.RelativeX, y = layer.Y - layer.Box.Y - layer.Box.RelativeY;
+                for (LayoutBox a = layer.Box.Parent; a != null; a = a.Parent)
+                {
+                    if (a.Kind == BoxKind.Inline)
+                        continue;
+                    contained |= IsPositioned(a);
+                    if (contained && Clips(a))
+                        _clips.Add((a, x, y));
+                    if (a == context)
+                        break;
+                    x -= a.X + a.RelativeX;
+                    y -= a.Y + a.RelativeY;
+                }
+            }
+            int count = _clips.Count - first;
+            for (int i = _clips.Count - 1; i >= first; i--)
+                PushOverflowClip(_clips[i].Box, _clips[i].X, _clips[i].Y);
+            _clips.RemoveRange(first, count);
+            PaintContext(layer.Box, layer.X, layer.Y, partition, IsStackingContext(layer.Box));
+            for (int i = 0; i < count; i++)
+                _list.PopClip();
+        }
+
+        // ---- flow phases ----
+
+        /// <summary>Step 4: the backgrounds and borders of the in-flow, non-atomic block descendants, in tree order.</summary>
+        private void PaintBlockBackgrounds(LayoutBox box, int x, int y)
+        {
+            if (box.Kind == BoxKind.InlineContainer || box.InlineContent)
+                return;
+            foreach (LayoutBox child in box.Children)
+            {
+                if (child.Kind is BoxKind.Inline or BoxKind.Text || IsLayer(child) || IsAtomic(child))
+                    continue;
+                int cx = x + child.X + child.RelativeX, cy = y + child.Y + child.RelativeY;
+                Decorate(child, cx, cy);
+                bool clipped = PushOverflowClip(child, cx, cy);
+                PaintBlockBackgrounds(child, cx, cy);
+                if (clipped)
+                    _list.PopClip();
+            }
+        }
+
+        /// <summary>Step 7: inline content, with atomic boxes painted whole where they occur.</summary>
+        private void PaintForeground(LayoutBox box, int x, int y)
+        {
+            if (box.Kind == BoxKind.InlineContainer || box.InlineContent)
+            {
+                PaintInlineContent(box, x, y);
+                return;
+            }
+            foreach (LayoutBox child in box.Children)
+            {
+                if (IsLayer(child))
+                    continue;
+                int cx = x + child.X + child.RelativeX, cy = y + child.Y + child.RelativeY;
+                if (IsAtomic(child))
+                {
+                    PaintAtomic(child, cx, cy);
+                    continue;
+                }
+                bool clipped = PushOverflowClip(child, cx, cy);
+                PaintForeground(child, cx, cy);
+                if (clipped)
+                    _list.PopClip();
+            }
+        }
+
+        private void PaintAtomic(LayoutBox box, int x, int y) => PaintContext(box, x, y, partition: -1, stackingContext: false);
+
+        /// <summary>Inline content in tree order: each inline box's pieces, then what is inside it (in a layer when translucent); text; atomic inlines whole.</summary>
+        private void PaintInlineContent(LayoutBox parent, int x, int y)
+        {
+            foreach (LayoutBox child in parent.Children)
+            {
+                switch (child.Kind)
+                {
+                    case BoxKind.Text:
+                        if (Visible(child.Style))
+                        {
+                            foreach (TextFragment fragment in child.Fragments)
+                                PaintText(child.Style, fragment, x, y);
+                        }
+                        break;
+                    case BoxKind.Inline:
+                    {
+                        float opacity = Opacity(child);
+                        if (opacity < 1)
+                            _list.PushLayer(opacity);
+                        if ((child.PaintFlags & Decorated) != 0)
+                        {
+                            foreach (LayoutRect rect in child.Pieces)
+                                Decorate(child.Style, x + rect.X, y + rect.Y, rect.Width, rect.Height, background: true);
+                        }
+                        PaintInlineContent(child, x, y);
+                        if (opacity < 1)
+                            _list.PopLayer();
+                        break;
+                    }
+                    default:
+                        if (!IsLayer(child))
+                            PaintAtomic(child, x + child.X + child.RelativeX, y + child.Y + child.RelativeY);
+                        break;
+                }
+            }
+        }
+
+        private void PaintText(ComputedStyle style, TextFragment fragment, int containerX, int containerY)
+        {
+            if (fragment.Glyphs.Count == 0)
+                return;
+            int left = containerX + fragment.Rect.X;
+            int baseline = Round(LayoutUnits.ToPixels(containerY + fragment.Rect.Y + fragment.Ascent));
+            float pen = LayoutUnits.ToPixels(left);
+            List<PlacedGlyph> placed = _list.Glyphs;
+            int first = placed.Count;
+            ReadOnlySpan<TextGlyph> glyphs = fragment.Glyphs;
+            CollectionsMarshal.SetCount(placed, first + glyphs.Length);
+            Span<PlacedGlyph> target = CollectionsMarshal.AsSpan(placed).Slice(first);
+            for (int i = 0; i < glyphs.Length; i++)
+            {
+                // Glyph origins on whole pixels: the references are rendered without subpixel positioning.
+                target[i] = new PlacedGlyph(glyphs[i].Glyph, Round(pen), baseline);
+                pen += glyphs[i].Advance;
+            }
+            uint color = ColorOf(style, style[CssProperty.Color]);
+            _list.DrawGlyphs(Snap(left, containerY + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height),
+                new GlyphRun(fragment.Font, fragment.Size, color, first, fragment.Glyphs.Count));
+        }
+
+        // ---- backgrounds, borders and clips ----
+
+        private static bool Visible(ComputedStyle style) => style[CssProperty.Visibility].Keyword != CssKeywords.Hidden;
+
+        private void Decorate(LayoutBox box, int x, int y)
+        {
+            if ((box.PaintFlags & Decorated) == 0)
+                return;
+            bool canvas = box == layout.Root || box == _canvasSource;
+            Decorate(box.Style, x, y, box.Width, box.Height, background: !canvas);
+        }
+
+        /// <summary>A box's background (colour, then gradient) and border over its border box, rounded by its radii.</summary>
+        private void Decorate(ComputedStyle style, int x, int y, int width, int height, bool background)
+        {
+            if (!Visible(style))
+                return;
+            PixelRect rect = Snap(x, y, width, height);
+            CornerRadii radii = Radii(style, rect.Width, rect.Height);
+            if (background)
+            {
+                uint color = ColorOf(style, style[CssProperty.BackgroundColor]);
+                if (Alpha(color) != 0)
+                    _list.FillRect(rect, radii, color);
+                CssValue image = style[CssProperty.BackgroundImage];
+                if (image.Kind == CssValueKind.LinearGradient)
+                    _list.FillGradient(rect, radii, Gradient(style, (LinearGradient)image.Data, rect));
+            }
+            var sides = new BorderSides(
+                (int)style[CssProperty.BorderTopWidth].Number, (int)style[CssProperty.BorderRightWidth].Number,
+                (int)style[CssProperty.BorderBottomWidth].Number, (int)style[CssProperty.BorderLeftWidth].Number,
+                ColorOf(style, style[CssProperty.BorderTopColor]), ColorOf(style, style[CssProperty.BorderRightColor]),
+                ColorOf(style, style[CssProperty.BorderBottomColor]), ColorOf(style, style[CssProperty.BorderLeftColor]),
+                style[CssProperty.BorderTopStyle].Keyword, style[CssProperty.BorderRightStyle].Keyword,
+                style[CssProperty.BorderBottomStyle].Keyword, style[CssProperty.BorderLeftStyle].Keyword);
+            if (sides.Top + sides.Right + sides.Bottom + sides.Left > 0)
+                _list.Border(rect, radii, sides);
+        }
+
+        private static bool Clips(LayoutBox box) => (box.PaintFlags & Clipping) != 0;
+
+        /// <summary>overflow other than visible clips the box's content to its padding box, whose radii are the border's inner edge (CSS Backgrounds 3 §5.2).</summary>
+        private bool PushOverflowClip(LayoutBox box, int x, int y)
+        {
+            if (!Clips(box))
+                return false;
+            PixelRect border = Snap(x, y, box.Width, box.Height);
+            PixelRect padding = Snap(x + box.BorderLeft, y + box.BorderTop, box.Width - box.BorderLeft - box.BorderRight, box.Height - box.BorderTop - box.BorderBottom);
+            CornerRadii outer = Radii(box.Style, border.Width, border.Height);
+            float top = LayoutUnits.ToPixels(box.BorderTop), right = LayoutUnits.ToPixels(box.BorderRight);
+            float bottom = LayoutUnits.ToPixels(box.BorderBottom), left = LayoutUnits.ToPixels(box.BorderLeft);
+            var inner = new CornerRadii(
+                Shrink(outer.TopLeft, left, top), Shrink(outer.TopRight, right, top),
+                Shrink(outer.BottomRight, right, bottom), Shrink(outer.BottomLeft, left, bottom));
+            _list.PushClip(padding, inner);
+            return true;
+
+            static CornerRadius Shrink(CornerRadius r, float x, float y) => new CornerRadius(Math.Max(0, r.X - x), Math.Max(0, r.Y - y));
+        }
+
+        /// <summary>The border radii for a box <paramref name="width"/> × <paramref name="height"/> px, scaled down together where adjacent ones would overlap (§5.5).</summary>
+        private static CornerRadii Radii(ComputedStyle style, int width, int height)
+        {
+            CornerRadius Corner(CssProperty property)
+            {
+                CssValue value = style[property];
+                return value.Kind == CssValueKind.Percentage
+                    ? new CornerRadius(width * value.Number / 100, height * value.Number / 100)
+                    : new CornerRadius(value.Number, value.Number);
+            }
+            CornerRadius tl = Corner(CssProperty.BorderTopLeftRadius), tr = Corner(CssProperty.BorderTopRightRadius);
+            CornerRadius br = Corner(CssProperty.BorderBottomRightRadius), bl = Corner(CssProperty.BorderBottomLeftRadius);
+            float f = 1;
+            f = Fit(f, width, tl.X + tr.X);
+            f = Fit(f, width, bl.X + br.X);
+            f = Fit(f, height, tl.Y + bl.Y);
+            f = Fit(f, height, tr.Y + br.Y);
+            if (f < 1)
+            {
+                tl = new CornerRadius(tl.X * f, tl.Y * f);
+                tr = new CornerRadius(tr.X * f, tr.Y * f);
+                br = new CornerRadius(br.X * f, br.Y * f);
+                bl = new CornerRadius(bl.X * f, bl.Y * f);
+            }
+            return new CornerRadii(tl, tr, br, bl);
+
+            static float Fit(float f, float side, float sum) => sum > 0 ? Math.Min(f, side / sum) : f;
+        }
+
+        /// <summary>The gradient line through the box's centre (CSS Images 3 §3.1.1) and its stops, positions resolved and fixed up.</summary>
+        private GradientFill Gradient(ComputedStyle style, LinearGradient gradient, PixelRect rect)
+        {
+            float w = rect.Width, h = rect.Height;
+            double corner = Math.Atan2(h, w) * 180 / Math.PI;
+            double degrees = gradient.Corner switch
+            {
+                GradientCorner.TopRight => corner,
+                GradientCorner.BottomRight => 180 - corner,
+                GradientCorner.BottomLeft => 180 + corner,
+                GradientCorner.TopLeft => -corner,
+                _ => gradient.AngleDegrees,
+            };
+            double radians = degrees * Math.PI / 180;
+            float dx = (float)Math.Sin(radians), dy = (float)-Math.Cos(radians);
+            float length = Math.Abs(w * dx) + Math.Abs(h * dy);
+            float cx = rect.X + w / 2, cy = rect.Y + h / 2;
+
+            ColorStop[] stops = gradient.Stops;
+            var offsets = new float[stops.Length];
+            for (int i = 0; i < stops.Length; i++)
+            {
+                CssValue position = stops[i].Position;
+                offsets[i] = position.Kind switch
+                {
+                    CssValueKind.Percentage => position.Number / 100,
+                    CssValueKind.Length => length > 0 ? position.Number / length : 0,
+                    _ => float.NaN,
+                };
+            }
+            if (float.IsNaN(offsets[0]))
+                offsets[0] = 0;
+            if (float.IsNaN(offsets[^1]))
+                offsets[^1] = 1;
+            for (int i = 1; i < offsets.Length; i++)
+            {
+                if (!float.IsNaN(offsets[i]))
+                    offsets[i] = Math.Max(offsets[i], offsets[i - 1]);
+            }
+            for (int i = 1; i < offsets.Length; i++)
+            {
+                if (!float.IsNaN(offsets[i]))
+                    continue;
+                int next = i;
+                while (float.IsNaN(offsets[next]))
+                    next++;
+                float from = offsets[i - 1], step = (offsets[next] - from) / (next - i + 1);
+                for (int j = i; j < next; j++)
+                    offsets[j] = from + step * (j - i + 1);
+            }
+            int first = _list.Stops.Count;
+            for (int i = 0; i < stops.Length; i++)
+                _list.Stops.Add(new GradientStop(offsets[i], ColorOf(style, stops[i].Color)));
+            return new GradientFill(cx - dx * length / 2, cy - dy * length / 2, cx + dx * length / 2, cy + dy * length / 2, first, stops.Length);
+        }
+
+        // ---- values and snapping ----
+
+        private static uint ColorOf(ComputedStyle style, CssValue value)
+            => value.Kind == CssValueKind.Color ? value.Rgba : value.IsKeyword(CssKeywords.Currentcolor) ? style[CssProperty.Color].Rgba : 0;
+
+        private static uint Alpha(uint rgba) => rgba & 0xFF;
+
+        /// <summary>Layout units to the nearest pixel, halves up (LayoutUnit::Round).</summary>
+        private static int Snap(int units) => (units + LayoutUnits.PerPixel / 2) >> 6;
+
+        private static PixelRect Snap(int x, int y, int width, int height)
+        {
+            int left = Snap(x), top = Snap(y);
+            return new PixelRect(left, top, Snap(x + width) - left, Snap(y + height) - top);
+        }
+
+        private static int Round(float pixels) => (int)MathF.Floor(pixels + 0.5f);
+    }
+}

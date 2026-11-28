@@ -98,9 +98,12 @@ namespace OsNet.Ui.Layout
         /// <summary>No border, padding, height or content: its top and bottom margins adjoin and collapse through it.</summary>
         internal bool CollapsesThrough;
 
-        /// <summary>An inline container's text fragments and inline boxes per line, relative to its border box.</summary>
-        internal readonly List<(TextNode Node, TextFragment Fragment)> Fragments = new List<(TextNode, TextFragment)>();
-        internal readonly List<(LayoutBox Inline, LayoutRect Rect)> InlineRects = new List<(LayoutBox, LayoutRect)>();
+        /// <summary>A text run's fragments, or an inline box's pieces, one per line it is on, relative to its container's border box.</summary>
+        internal readonly List<TextFragment> Fragments = new List<TextFragment>();
+        internal readonly List<LayoutRect> Pieces = new List<LayoutRect>();
+
+        /// <summary>The painter's classification of the box, set at the start of each paint (Paint.Painter's flags).</summary>
+        internal byte PaintFlags;
 
         /// <summary>The offset relative positioning adds to where flow put the box.</summary>
         internal int RelativeX, RelativeY;
