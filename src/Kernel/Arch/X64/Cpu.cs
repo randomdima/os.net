@@ -107,8 +107,9 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeImport("osnet_invlpg"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern void InvalidatePage(ulong virtualAddress);
 
+        /// <summary>How <c>isr_common</c> saves extended state, its stack reservation, and the widest vector register (16, 32, 64).</summary>
         [RuntimeImport("osnet_set_xsave_mode"), MethodImpl(MethodImplOptions.InternalCall)]
-        public static extern void SetInterruptXsaveMode(ulong enabled, ulong areaBytes);
+        public static extern void SetInterruptXsaveMode(ulong mode, ulong areaBytes, ulong vectorBytes);
 
         [RuntimeImport("osnet_load_gdt"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern void LoadGdt(DescriptorTablePointer* gdtr, ushort codeSelector, ushort dataSelector, ushort tssSelector);

@@ -28,7 +28,26 @@ namespace OsNet.Kernel.Testing
             run.Run("ee.comparers_string", &ComparersString);
             run.Run("ee.comparers_equatable", &ComparersEquatable);
             run.Run("ee.comparers_overridden_equals", &ComparersOverriddenEquals);
+            run.Run("ee.vector_isa_matches_saved_state", &VectorIsaMatchesSavedState);
+            run.Run("ee.vectorized_bcl_matches_scalar", &VectorizedBclMatchesScalar);
         }
+
+        /// <summary>
+        /// Runtime-Perf-Plan.md S3: JIT-compiled code reports, and so emits, exactly the vector widths whose state interrupt
+        /// entry saves; Vector&lt;T&gt; stays 16 bytes at every level, as the type system lays it out.
+        /// </summary>
+        private static void VectorIsaMatchesSavedState()
+        {
+            Arch.X64.IsaLevel level = Arch.X64.ExtendedState.Level;
+            int expected = 1 | 32
+                | (level >= Arch.X64.IsaLevel.V3 ? 2 | 8 : 0)
+                | (level >= Arch.X64.IsaLevel.V4 ? 4 | 16 : 0);
+            Assert.Equal((ulong)expected, (ulong)Call("Vectors", "Widths", out _), "Vector128/256/512, AVX2, AVX-512F, Vector<T> at v" + ((int)level).ToString());
+            Assert.Equal(0, (ulong)Call("Vectors", "ExplicitArithmetic", out _), "lanes of explicit 256- and 512-bit arithmetic wrong");
+        }
+
+        private static void VectorizedBclMatchesScalar() =>
+            Assert.Equal(0, (ulong)Call("Vectors", "BclAgreesWithScalar", out _), "vectorised span, string and UTF-8 answers that differ from scalar loops");
 
         /// <summary>Compiles and calls <c>typeName.method</c> on this thread; <paramref name="devirtualized"/> counts the calls the JIT had resolved.</summary>
         /// <remarks>objects.dll is in no code cache (the training boot does not run it), so the method is compiled here.</remarks>

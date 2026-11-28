@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using ILCompiler;
 using Internal.JitInterface;
 using Internal.TypeSystem;
+using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Memory;
@@ -50,8 +51,8 @@ namespace OsNet.Kernel.Execution
         /// <remarks>
         /// Full optimization, or tier 0 when asked (<see cref="MethodEntryPoints"/>); interface calls through the
         /// dispatch helper, as NativeAOT does; relocatable, as ILC compiles, so every address in the code is reported and
-        /// the code can be cached (<see cref="CodeCache"/>), unless <see cref="UseRunTimeState"/>; the kernel's ISA floor
-        /// (<see cref="InstructionSets"/>).
+        /// the code can be cached (<see cref="CodeCache"/>), unless <see cref="UseRunTimeState"/>; the ISA the saved state
+        /// allows (<see cref="InstructionSets"/>).
         /// </remarks>
         private static uint GetJitFlags(IntPtr self, IntPtr* exception, CORJIT_FLAGS* flags, uint size)
         {
@@ -72,8 +73,10 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
-        /// x86-64-v2 (X86Base, 128-bit vectors and Vector&lt;T&gt;), whatever the CPU has beyond it: no AVX until context
-        /// switches save AVX state (OS-Plan.md D10). Cached code is keyed to it.
+        /// What the extended state saved on interrupt entry allows (<see cref="ExtendedState.Level"/>, OS-Plan.md D59): x86-64-v2,
+        /// plus AVX/AVX2 at v3 and AVX-512 at v4, as upstream CoreCLR passes them. No vector-width marker is passed, so
+        /// the JIT sizes Vector128/256/512 acceleration from these alone; Vector&lt;T&gt; stays 16 bytes, which the type system's
+        /// layout assumes (<see cref="AppTypeSystemContext"/>). Cached code is keyed to it.
         /// </summary>
         public static InstructionSetFlags InstructionSets
         {
@@ -81,8 +84,20 @@ namespace OsNet.Kernel.Execution
             {
                 InstructionSetFlags instructionSets = default;
                 instructionSets.AddInstructionSet(InstructionSet.X64_X86Base);
-                instructionSets.AddInstructionSet(InstructionSet.X64_Vector128);
                 instructionSets.AddInstructionSet(InstructionSet.X64_VectorT128);
+                if (ExtendedState.Level >= IsaLevel.V3)
+                {
+                    instructionSets.AddInstructionSet(InstructionSet.X64_AVX);
+                    instructionSets.AddInstructionSet(InstructionSet.X64_AVX2);
+                }
+                if (ExtendedState.Level >= IsaLevel.V4)
+                {
+                    instructionSets.AddInstructionSet(InstructionSet.X64_AVX512);
+                    if (CpuFeatures.Avx512Vbmi)
+                        instructionSets.AddInstructionSet(InstructionSet.X64_AVX512v2);
+                    if (CpuFeatures.Avx512Vbmi2)
+                        instructionSets.AddInstructionSet(InstructionSet.X64_AVX512v3);
+                }
                 instructionSets.Set64BitInstructionSetVariants(TargetArchitecture.X64);
                 instructionSets.ExpandInstructionSetByImplication(TargetArchitecture.X64);
                 return instructionSets;

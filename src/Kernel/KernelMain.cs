@@ -164,7 +164,13 @@ namespace OsNet.Kernel
             Log.WriteDecimal(CpuFeatures.InvariantTsc ? 1UL : 0);
             Log.Write(" extended-state=");
             Log.WriteDecimal(ExtendedState.SaveAreaBytes);
-            Log.WriteLine(" B");
+            Log.Write(ExtendedState.Compacted ? " B compacted, isa=v" : " B, isa=v");
+            Log.WriteDecimal((ulong)ExtendedState.Level);
+            Log.Write(" of v");
+            Log.WriteDecimal((ulong)CpuFeatures.InstructionLevel);
+            Log.Write(", xcr0=");
+            Log.WriteHex(ExtendedState.EnabledComponents);
+            Log.WriteChar('\n');
             Log.Write("  cpus: ");
             Log.WriteDecimal((ulong)Smp.OnlineCount);
             Log.Write(" of ");

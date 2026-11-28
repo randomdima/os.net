@@ -61,12 +61,15 @@ limine_requests_end_marker:
 __security_cookie:
     .quad 0x2f8a9c4d6b1e3570
 
-    /* Nonzero once CR4.OSXSAVE/XCR0 are set up: interrupt entry then uses XSAVE instead of FXSAVE. */
-osnet_irq_use_xsave:
+    /* How interrupt entry saves extended state (OsNet.Kernel.Arch.X64.ExtendedState): 0 FXSAVE, 1 XSAVE, 2 XSAVEC. */
+osnet_irq_xsave_mode:
     .quad 0
     /* Stack bytes interrupt entry reserves for the extended state: the enabled state's size, 64-byte aligned. */
 osnet_irq_save_area_bytes:
     .quad 4096
+    /* The widest enabled vector register: 16 (SSE), 32 (AVX state, VEX allowed) or 64 (AVX-512 state, EVEX allowed). */
+osnet_vector_bytes:
+    .quad 16
 
 /* ---- Entry ---- */
 
@@ -226,8 +229,9 @@ osnet_interrupt_nesting:
    current thread on its stack, stores its RSP, and resumes the thread whose RSP is loadRsp. Caller-saved
    and vector registers need no saving at a call boundary (SysV); interrupted threads have their full state
    on their stack, saved by isr_common. Called with interrupts disabled.
-   The caller-saved registers are cleared for the resumed thread: an idle CPU's interrupt frame would otherwise keep
-   the previous thread's last references in front of the conservative collector, keeping an app unloaded (P6). */
+   The caller-saved registers, vector registers whole, are cleared for the resumed thread: an idle CPU's interrupt frame
+   would otherwise keep the previous thread's last references in front of the conservative collector, keeping an app
+   unloaded (P6). */
     .global osnet_switch_context
 osnet_switch_context:
     push rbp
@@ -253,6 +257,8 @@ osnet_switch_context:
     xor r9d, r9d
     xor r10d, r10d
     xor r11d, r11d
+    cmp qword ptr [rip + osnet_vector_bytes], 16
+    jne 1f
     pxor xmm0, xmm0
     pxor xmm1, xmm1
     pxor xmm2, xmm2
@@ -270,6 +276,13 @@ osnet_switch_context:
     pxor xmm14, xmm14
     pxor xmm15, xmm15
     ret
+1:  vzeroall
+    cmp qword ptr [rip + osnet_vector_bytes], 64
+    jne 2f
+    .irp r, 16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    vpxord xmm\r, xmm\r, xmm\r                /* EVEX: clears the whole ZMM register */
+    .endr
+2:  ret
 
 /* First instruction of every new thread: osnet_switch_context "returns" here with r12 = its control block.
    OsNet.Kernel.Threading.Scheduler.ThreadMain never returns. */
@@ -534,11 +547,12 @@ osnet_invlpg:
     invlpg [rdi]
     ret
 
-/* void osnet_set_xsave_mode(ulong enabled, ulong areaBytes) */
+/* void osnet_set_xsave_mode(ulong mode, ulong areaBytes, ulong vectorBytes) */
     .global osnet_set_xsave_mode
 osnet_set_xsave_mode:
-    mov [rip + osnet_irq_use_xsave], rdi
+    mov [rip + osnet_irq_xsave_mode], rdi
     mov [rip + osnet_irq_save_area_bytes], rsi
+    mov [rip + osnet_vector_bytes], rdx
     ret
 
 /* ---- Descriptor tables ---- */
@@ -638,11 +652,14 @@ isr_common:
     lock inc qword ptr [rip + osnet_alloc_restarts]
 6:
 
+    /* XSAVEOPT is not used: its modified optimization may skip a component that is unchanged since the last XRSTOR from
+       the same address, but this area is stack that other frames reuse in between. */
     sub rsp, [rip + osnet_irq_save_area_bytes]
     and rsp, -64
-    cmp qword ptr [rip + osnet_irq_use_xsave], 0
+    mov rcx, [rip + osnet_irq_xsave_mode]
+    test rcx, rcx
     je 1f
-    /* XRSTOR faults on nonzero reserved header bytes, which XSAVE does not write. */
+    /* XRSTOR faults on nonzero reserved header bytes, which neither XSAVE nor XSAVEC is required to write. */
     xor eax, eax
     mov [rsp + 512], rax
     mov [rsp + 520], rax
@@ -654,15 +671,23 @@ isr_common:
     mov [rsp + 568], rax
     mov eax, -1
     mov edx, -1
+    cmp rcx, 2
+    je 7f
     xsave64 [rsp]
     jmp 2f
+7:  xsavec64 [rsp]
+2:  /* The handlers' legacy-SSE code (the kernel is v2) after dirty upper halves costs a transition on some CPUs. */
+    cmp qword ptr [rip + osnet_vector_bytes], 16
+    je 8f
+    vzeroupper
+    jmp 8f
 1:  fxsave64 [rsp]
-2:
+8:
     cld
     mov rdi, rbx
     call osnet_interrupt_dispatch
 
-    cmp qword ptr [rip + osnet_irq_use_xsave], 0
+    cmp qword ptr [rip + osnet_irq_xsave_mode], 0
     je 3f
     mov eax, -1
     mov edx, -1
@@ -844,31 +869,79 @@ osnet_bench_breakpoints:
     jnz 1b
     ret
 
-/* ulong osnet_test_extended_state_survives_interrupt(void) — loads a pattern into xmm0-15, takes a
-   breakpoint exception (whose managed handler uses SSE), and returns the number of corrupted registers. */
-    .global osnet_test_extended_state_survives_interrupt
-osnet_test_extended_state_survives_interrupt:
+/* void osnet_test_hold_vectors(const void* values, void* observed, ulong width, ulong spins)
+   Loads every vector register of the enabled width from values (xmm0-15 at 16 bytes each; ymm0-15 at 32; zmm0-31 at 64,
+   then k0-7 at 8 bytes each), then takes a breakpoint (spins = 0) or counts spins down without touching them, and stores
+   them to observed in the same layout. Whatever interrupts, preempts or moves the thread meanwhile must not change them. */
+    .global osnet_test_hold_vectors
+osnet_test_hold_vectors:
+    cmp rdx, 32
+    je .Lhold_ymm
+    ja .Lhold_zmm
     .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
-    mov rax, 0x5a5a000000000000 + \r
-    movq xmm\r, rax
-    pinsrq xmm\r, rax, 1
+    movdqu xmm\r, [rdi + \r * 16]
     .endr
+    call .Lhold_wait
+    .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    movdqu [rsi + \r * 16], xmm\r
+    .endr
+    ret
+.Lhold_ymm:
+    .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    vmovdqu ymm\r, [rdi + \r * 32]
+    .endr
+    call .Lhold_wait
+    .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    vmovdqu [rsi + \r * 32], ymm\r
+    .endr
+    vzeroupper
+    ret
+.Lhold_zmm:
+    .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    vmovdqu64 zmm\r, [rdi + \r * 64]
+    .endr
+    .irp r, 0,1,2,3,4,5,6,7
+    kmovq k\r, [rdi + 2048 + \r * 8]
+    .endr
+    call .Lhold_wait
+    .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    vmovdqu64 [rsi + \r * 64], zmm\r
+    .endr
+    .irp r, 0,1,2,3,4,5,6,7
+    kmovq [rsi + 2048 + \r * 8], k\r
+    .endr
+    vzeroupper
+    ret
+.Lhold_wait:
+    test rcx, rcx
+    jnz 1f
     int3
-    xor ecx, ecx
+    ret
+1:  dec rcx
+    jnz 1b
+    ret
+
+/* void osnet_test_clobber_vectors(ulong width): sets every vector and opmask register of the enabled width to all ones,
+   leaving the upper halves dirty, as JIT-compiled code interrupted mid-loop would. */
+    .global osnet_test_clobber_vectors
+osnet_test_clobber_vectors:
+    cmp rdi, 32
+    je 2f
+    ja 3f
     .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
-    mov rax, 0x5a5a000000000000 + \r
-    movq rdx, xmm\r
-    cmp rdx, rax
-    setne dl
-    movzx edx, dl
-    add ecx, edx
-    pextrq rdx, xmm\r, 1
-    cmp rdx, rax
-    setne dl
-    movzx edx, dl
-    add ecx, edx
+    pcmpeqd xmm\r, xmm\r
     .endr
-    mov eax, ecx
+    ret
+2:  .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    vpcmpeqd ymm\r, ymm\r, ymm\r
+    .endr
+    ret
+3:  .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    vpternlogd zmm\r, zmm\r, zmm\r, 0xff
+    .endr
+    .irp r, 0,1,2,3,4,5,6,7
+    kxnorq k\r, k0, k0
+    .endr
     ret
 
 /* ---- Runtime helpers referenced by ILC output ---- */

@@ -62,9 +62,6 @@ namespace OsNet.Kernel.Testing
         [RuntimeImport("osnet_test_invalid_opcode"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void RaiseInvalidOpcode();
 
-        [RuntimeImport("osnet_test_extended_state_survives_interrupt"), MethodImpl(MethodImplOptions.InternalCall)]
-        private static extern ulong CountCorruptedVectorRegisters();
-
         private static ulong s_breakpoints;
         private static double s_handlerFloatSink;
 
@@ -90,9 +87,13 @@ namespace OsNet.Kernel.Testing
             Assert.True(true, "execution resumed after ud2");
         }
 
-        /// <summary>Breakpoint handler that dirties every XMM register through ordinary managed floating-point code.</summary>
+        /// <summary>
+        /// Breakpoint handler that dirties every vector and opmask register of the enabled width, then the XMM registers
+        /// through ordinary managed floating-point code.
+        /// </summary>
         private static void ClobberVectorRegisters(InterruptFrame* frame)
         {
+            VectorRegisters.Clobber(ExtendedState.VectorBytes);
             double a = frame->Rip, b = 1.5, c = 2.25, d = 3.125, e = 4.0625, f = 5.03125, g = 6.015625, h = 7.0078125;
             for (int i = 0; i < 8; i++)
             {
@@ -104,10 +105,16 @@ namespace OsNet.Kernel.Testing
 
         private static void ExtendedStatePreservedAcrossInterrupt()
         {
+            uint width = ExtendedState.VectorBytes;
+            int bytes = VectorRegisters.Bytes(width);
+            byte* values = stackalloc byte[bytes];
+            byte* observed = stackalloc byte[bytes];
+            VectorRegisters.Fill(values, bytes, 0x5A5A_0000_0000_0000);
             var previous = Interrupts.SetHandler(ExceptionVector.Breakpoint, &ClobberVectorRegisters);
-            ulong corrupted = CountCorruptedVectorRegisters();
+            VectorRegisters.Hold(values, observed, width, spins: 0);
             Interrupts.SetHandler(ExceptionVector.Breakpoint, previous);
-            Assert.Equal(0, corrupted, "xmm0-15 halves changed by the interrupt");
+            Assert.Equal(0, (ulong)VectorRegisters.CountDifferences(values, observed, bytes),
+                width.ToString() + "-byte vector and opmask words changed by the interrupt");
             Assert.True(s_handlerFloatSink != 0, "handler executed its floating-point work");
         }
 

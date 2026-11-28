@@ -6,7 +6,10 @@ using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel.Testing
 {
-    /// <summary>Threads on every CPU QEMU gives (<c>make test SMP=n</c>): spreading work, and collecting while others allocate.</summary>
+    /// <summary>
+    /// Threads on every CPU QEMU gives (<c>make test SMP=n</c>): spreading work, collecting while others allocate, and
+    /// keeping vector state across preemption.
+    /// </summary>
     internal static unsafe class SmpTests
     {
         public static void Register(ref TestRun run)
@@ -15,6 +18,7 @@ namespace OsNet.Kernel.Testing
             run.Run("smp.threads_spread_over_cpus", &ThreadsSpreadOverCpus);
             run.Run("smp.collect_while_others_allocate", &CollectWhileOthersAllocate);
             run.Run("smp.allocations_restart_cleanly", &AllocationsRestartCleanly);
+            run.Run("smp.vector_state_survives_preemption", &VectorStateSurvivesPreemption);
         }
 
         /// <summary>Every CPU QEMU was given started and reported in.</summary>
@@ -167,6 +171,78 @@ namespace OsNet.Kernel.Testing
             Diagnostics.Log.WriteLine("smp.allocations_restart_cleanly: " + restarts.ToString() + " fast-path restarts");
             Assert.Equal(0, (ulong)s_corrupt, "objects, arrays and strings intact");
             Assert.True(restarts > 0, "an interrupted fast path started again");
+        }
+    
+        private static int s_vectorHolds, s_vectorMoves, s_vectorCorrupt, s_stopHolding;
+
+        private static int CurrentCpu()
+        {
+            InterruptGuard guard = InterruptGuard.Enter();
+            int cpu = PerCpu.This->Index;
+            guard.Exit();
+            return cpu;
+        }
+
+        /// <summary>
+        /// Holds values of its own in every vector and opmask register for ~40 µs at a time, checking each hold; sleeps
+        /// briefly every 16 holds, so CPUs go idle and take preempted holders queued on others.
+        /// </summary>
+        private static void HoldVectors(void* argument)
+        {
+            ulong seed = (ulong)(nint)argument << 32;
+            uint width = ExtendedState.VectorBytes;
+            int bytes = VectorRegisters.Bytes(width);
+            byte* values = stackalloc byte[bytes];
+            byte* observed = stackalloc byte[bytes];
+            for (ulong round = 0; Volatile.Read(ref s_stopHolding) == 0; round++)
+            {
+                VectorRegisters.Fill(values, bytes, seed | round);
+                int cpu = CurrentCpu();
+                VectorRegisters.Hold(values, observed, width, 200_000);
+                if (CurrentCpu() != cpu)
+                    Interlocked.Increment(ref s_vectorMoves);
+                int differences = VectorRegisters.CountDifferences(values, observed, bytes);
+                if (differences != 0)
+                    Interlocked.Add(ref s_vectorCorrupt, differences);
+                Interlocked.Increment(ref s_vectorHolds);
+                if ((round & 15) == 15)
+                    Scheduler.Sleep(1);
+            }
+        }
+
+        /// <summary>
+        /// Runtime-Perf-Plan.md S3 (§5, §6): twice as many threads as CPUs, plus one, each keep distinct values in every
+        /// register of the enabled vector state while the timer preempts them, collections stop every CPU with an IPI, and
+        /// the scheduler moves them between CPUs; no word may change. A hold that ends on another CPU than it started on
+        /// was interrupted, switched out and resumed there. Runs 1 s, longer (up to 3 s) until 20 holds have moved.
+        /// </summary>
+        private static void VectorStateSurvivesPreemption()
+        {
+            s_vectorHolds = s_vectorMoves = s_vectorCorrupt = s_stopHolding = 0;
+            int count = 2 * Smp.OnlineCount + 1;
+            var threads = stackalloc ThreadControlBlock*[count];
+            ulong switchesBefore = Scheduler.ContextSwitches;
+            int collectionsBefore = Runtime.GcEnvironment.CollectionCount(0);
+            for (int i = 0; i < count; i++)
+                threads[i] = Scheduler.Create(&HoldVectors, (void*)(nint)(i + 1), joinable: true);
+            ulong start = Tsc.NanosecondsSinceBoot;
+            for (int i = 0; Tsc.NanosecondsSinceBoot - start < 1_000_000_000
+                || (Volatile.Read(ref s_vectorMoves) < 20 && Smp.OnlineCount > 1 && Tsc.NanosecondsSinceBoot - start < 3_000_000_000); i++)
+            {
+                Runtime.GcEnvironment.Collect(i % 16 == 0 ? 2 : 0);
+                Scheduler.Sleep(5);
+            }
+            Volatile.Write(ref s_stopHolding, 1);
+            for (int i = 0; i < count; i++)
+                Scheduler.Join(threads[i]);
+            Diagnostics.Log.WriteLine("smp.vector_state_survives_preemption: " + ExtendedState.VectorBytes.ToString() + "-byte registers, "
+                + s_vectorHolds.ToString() + " holds on " + count.ToString() + " threads, " + s_vectorMoves.ToString() + " ended on another CPU, "
+                + (Scheduler.ContextSwitches - switchesBefore).ToString() + " switches, "
+                + (Runtime.GcEnvironment.CollectionCount(0) - collectionsBefore).ToString() + " collections");
+            Assert.Equal(0, (ulong)s_vectorCorrupt, "vector and opmask words intact across every hold");
+            Assert.True(s_vectorHolds > count, "every thread held its registers repeatedly");
+            if (Smp.OnlineCount > 1)
+                Assert.True(s_vectorMoves > 0, "a hold was interrupted on one CPU and resumed on another");
         }
     }
 }

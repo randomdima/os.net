@@ -63,21 +63,36 @@ namespace OsNet.Kernel.Testing
         {
         }
 
-        /// <summary>What an interrupt costs the interrupted thread: <c>int3</c> to a handler that returns at once.</summary>
+        /// <summary>
+        /// What an interrupt costs the interrupted thread: <c>int3</c> to a handler that returns at once. First with the
+        /// thread's vector registers as kernel code leaves them, then, if AVX state is enabled, with every register of the
+        /// enabled width dirty (Runtime-Perf-Plan.md S3), as when JIT-compiled vector code is interrupted.
+        /// </summary>
         private static void InterruptRoundTrips()
         {
-            const ulong Count = 1_000_000;
             var previous = Arch.X64.Interrupts.SetHandler(Arch.X64.ExceptionVector.Breakpoint, &IgnoreBreakpoint);
+            TimeBreakpoints("interrupt round trip ", dirtyWidth: 0);
+            uint width = Arch.X64.ExtendedState.VectorBytes;
+            if (width > 16)
+                TimeBreakpoints(width == 64 ? "interrupt round trip, ZMM and opmask state dirty " : "interrupt round trip, YMM state dirty ", width);
+            Arch.X64.Interrupts.SetHandler(Arch.X64.ExceptionVector.Breakpoint, previous);
+        }
+
+        private static void TimeBreakpoints(string what, uint dirtyWidth)
+        {
+            const ulong Count = 1_000_000;
             for (int round = 0; round < Repeats; round++)
             {
+                if (dirtyWidth != 0)
+                    VectorRegisters.Clobber(dirtyWidth);
                 ulong start = Time.Tsc.NanosecondsSinceBoot;
                 Breakpoints(Count);
                 ulong elapsed = Time.Tsc.NanosecondsSinceBoot - start;
-                Log.Write("bench: interrupt round trip ");
+                Log.Write("bench: ");
+                Log.Write(what);
                 Log.WriteDecimal(elapsed * 10 / Count);
                 Log.WriteLine(" ns/10");
             }
-            Arch.X64.Interrupts.SetHandler(Arch.X64.ExceptionVector.Breakpoint, previous);
         }
 
         private const int ParkedThreads = 200;
