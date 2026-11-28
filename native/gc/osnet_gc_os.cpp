@@ -93,11 +93,13 @@ bool GCToOSInterface::SupportsWriteWatch() { return false; }
 void GCToOSInterface::ResetWriteWatch(void*, size_t) {}
 bool GCToOSInterface::GetWriteWatch(bool, void*, size_t, void**, uintptr_t* count) { *count = 0; return false; }
 
+// The whole last-level cache, as upstream's Unix GCToOSInterface reports it; 0 if unknown. Upstream's own sizing from it
+// does not apply here: GCgen0size is always configured and GCHeapHardLimit turns off its trim to the cache.
 size_t GCToOSInterface::GetCacheSizePerLogicalCpu(bool)
 {
     int found;
     int64_t configured = osnet_gcos_option("CacheSize", &found);
-    return found ? (size_t)configured : 4 * 1024 * 1024;
+    return found ? (size_t)configured : osnet_gcos_cache_size();
 }
 
 bool GCToOSInterface::SetThreadAffinity(uint16_t) { return false; }

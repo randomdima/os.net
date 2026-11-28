@@ -85,6 +85,9 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_gc_survival"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void GcSurvival(ulong* pinned, ulong* other);
 
+        [RuntimeImport("osnet_gc_gen0_budget"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcGen0Budget(nuint* initial, nuint* most);
+
         [RuntimeImport("osnet_gc_report_oom"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void GcReportOutOfMemory();
 
@@ -262,6 +265,15 @@ namespace OsNet.Kernel.Runtime
         public static ulong BytesInUse => GcBytesInUse();
 
         public static int GenerationOf(void* obj) => GcHeap.Contains(obj) ? (int)GcGeneration(obj) : GcMaxGeneration();
+
+        /// <summary>gen0's budget as the GC set it up (native/gc's GCgen0size) and the most its tuning may grow it to.</summary>
+        public static void Gen0Budget(out ulong initialBytes, out ulong mostBytes)
+        {
+            nuint initial, most;
+            GcGen0Budget(&initial, &most);
+            initialBytes = initial;
+            mostBytes = most;
+        }
 
         // ---- the runtime contract (CoreLib's GC class) ----
 
@@ -566,6 +578,9 @@ namespace OsNet.Kernel.Runtime
 
         [RuntimeExport("osnet_gcos_cpu_count")]
         private static uint CpuCount() => (uint)s_cpuCount;
+
+        [RuntimeExport("osnet_gcos_cache_size")]
+        private static nuint CacheSize() => (nuint)CpuFeatures.LastLevelCacheBytes;
 
         [RuntimeExport("osnet_gcos_cpu_index")]
         private static uint CpuIndex() => (uint)PerCpu.This->Index;

@@ -42,14 +42,15 @@ for arg in "$@"; do
 done
 [[ -n "$image" ]] || { echo "usage: qemu.sh [options] <image.iso>" >&2; exit 2; }
 
-# x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it.
+# x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it. host-cache-info shows the
+# host's caches in CPUID instead of QEMU's made-up ones (a 16 MiB L3): the GC caps gen0 at the L3 (Tech-Debt R40).
 memory=512M
 machine=q35
 if [[ $gpu == venus ]]; then
     machine+=",memory-backend=ram"
 fi
 args=(
-    -machine "$machine" -cpu max -m "$memory" -smp "$smp"
+    -machine "$machine" -cpu max,host-cache-info=on -m "$memory" -smp "$smp"
     -cdrom "$image" -boot order=d       # the CD first: a data disk is not bootable
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04

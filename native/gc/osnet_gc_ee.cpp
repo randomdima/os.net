@@ -192,11 +192,16 @@ public:
         }
         else if (strcmp(privateKey, "GCgen0size") == 0)
         {
-            // An eighth of the heap, 8 to 32 MiB (32 MiB at 512 MiB of RAM). From the cache size the GC would take
-            // about 3 MiB under TCG, and each collection has a fixed cost (every CPU stopped, the old generation's cards
-            // scanned): under KVM a sixteenth gave the allocation benchmark 173 collections and 28% of its time in
-            // them, an eighth 95 and 18%, with Roslyn, HTTP and their heaps unchanged (Runtime-Perf-Plan.md §14).
+            // An eighth of the heap, at most the last-level cache, 8 to 32 MiB (32 MiB at 512 MiB of RAM). From the cache
+            // size the GC would take about 3 MiB under TCG, and each collection has a fixed cost (every CPU stopped, the
+            // old generation's cards scanned): under KVM a sixteenth gave the allocation benchmark 173 collections and
+            // 28% of its time in them, an eighth 95 and 18%, with Roslyn, HTTP and their heaps unchanged
+            // (Runtime-Perf-Plan.md §14). A gen0 larger than the cache slows allocation itself (Tech-Debt R40). The floor
+            // wins over the cache: P7's benchmark ran at half speed on 8 CPUs with a 3 MiB budget (OS-Plan.md P7).
             size_t gen0 = size / 8;
+            size_t cache = GCToOSInterface::GetCacheSizePerLogicalCpu(true);
+            if (cache != 0 && gen0 > cache)
+                gen0 = cache;
             *value = (int64_t)(gen0 < ((size_t)8 << 20) ? ((size_t)8 << 20) : gen0 > ((size_t)32 << 20) ? ((size_t)32 << 20) : gen0);
         }
         else if (strcmp(privateKey, "GCHeapHardLimit") == 0)

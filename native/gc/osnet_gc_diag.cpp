@@ -18,6 +18,13 @@ template<> struct cdac_data<WKS::gc_heap>
             *other += WKS::gc_heap::gc_data_per_heap.gen_data[generation].npinned_surv;
         }
     }
+
+    static void Gen0Budget(size_t* initial, size_t* most)
+    {
+        WKS::dynamic_data* gen0 = WKS::gc_heap::dynamic_data_of(0);
+        *initial = WKS::dd_min_size(gen0);
+        *most = WKS::dd_max_size(gen0);
+    }
 };
 
 // The gc_reason of the collection in progress (gc.h: 0 allocation, 1 induced, 4 large allocation, ...).
@@ -29,3 +36,6 @@ extern "C" int osnet_gc_compact_reason() { return cdac_data<WKS::gc_heap>::Compa
 
 // Bytes of the condemned generations that survived pinned (conservative roots pin) and not pinned.
 extern "C" void osnet_gc_survival(uint64_t* pinned, uint64_t* other) { cdac_data<WKS::gc_heap>::Survival(pinned, other); }
+
+// gen0's budget after initialization: the configured GCgen0size as the GC adjusted it, and the most its tuning may grant.
+extern "C" void osnet_gc_gen0_budget(size_t* initial, size_t* most) { cdac_data<WKS::gc_heap>::Gen0Budget(initial, most); }

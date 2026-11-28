@@ -33,6 +33,15 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>AVX-512 BITALG, VBMI2, VNNI and VPOPCNTDQ (RyuJIT's AVX512v3).</summary>
         public static bool Avx512Vbmi2 { get; private set; }
 
+        /// <summary>The last-level cache's size (shared by the CPUs on it, not divided among them); 0 if CPUID reports none.</summary>
+        public static ulong LastLevelCacheBytes { get; private set; }
+
+        /// <summary>The level of <see cref="LastLevelCacheBytes"/> (usually 3); 0 if unknown.</summary>
+        public static uint LastLevelCacheLevel { get; private set; }
+
+        /// <summary>The CPUID leaf <see cref="LastLevelCacheBytes"/> came from: 4, 0x8000001D or 0x80000006; 0 if none.</summary>
+        public static uint LastLevelCacheLeaf { get; private set; }
+
         public static void Detect()
         {
             CpuidResult leaf0 = Cpu.Cpuid(0);
@@ -56,6 +65,52 @@ namespace OsNet.Kernel.Arch.X64
                 InvariantTsc = (Cpu.Cpuid(0x8000_0007).Edx & (1u << 8)) != 0;
 
             DetectInstructionLevel(leaf1, maxExtendedLeaf);
+            DetectLastLevelCache(leaf0, maxExtendedLeaf);
+        }
+
+        /// <remarks>
+        /// AMD (and Hygon) report cache topology in 0x8000001D when TOPOEXT is set, Intel in leaf 4 (reserved on AMD); both
+        /// share one format. 0x80000006 is AMD's older summary, which Intel fills only for L2.
+        /// </remarks>
+        private static void DetectLastLevelCache(CpuidResult leaf0, uint maxExtendedLeaf)
+        {
+            const uint AuthenticAmd = 0x6874_7541, HygonGenuine = 0x6F67_7948;  // their first four bytes, EBX
+            bool amd = leaf0.Ebx == AuthenticAmd || leaf0.Ebx == HygonGenuine;
+            bool topologyExtensions = maxExtendedLeaf >= 0x8000_001D && (Cpu.Cpuid(0x8000_0001).Ecx & (1u << 22)) != 0;
+            if (amd ? topologyExtensions && WalkCacheLeaf(0x8000_001D) : MaxBasicLeaf >= 4 && WalkCacheLeaf(4))
+                return;
+            if (maxExtendedLeaf < 0x8000_0006)
+                return;
+            CpuidResult summary = Cpu.Cpuid(0x8000_0006);
+            ulong l3 = (ulong)(summary.Edx >> 18) * 512 * 1024;
+            ulong l2 = (ulong)(summary.Ecx >> 16) * 1024;
+            if (l3 == 0 && l2 == 0)
+                return;
+            LastLevelCacheLeaf = 0x8000_0006;
+            LastLevelCacheLevel = l3 != 0 ? 3u : 2u;
+            LastLevelCacheBytes = l3 != 0 ? l3 : l2;
+        }
+
+        private static bool WalkCacheLeaf(uint leaf)
+        {
+            for (uint index = 0; index < 16; index++)
+            {
+                CpuidResult cache = Cpu.Cpuid(leaf, index);
+                uint type = cache.Eax & 0x1F;                                   // 0 none (the end), 1 data, 2 code, 3 unified
+                if (type == 0)
+                    break;
+                uint level = (cache.Eax >> 5) & 7;
+                if (type == 2 || level < LastLevelCacheLevel)
+                    continue;
+                ulong ways = ((cache.Ebx >> 22) & 0x3FF) + 1, partitions = ((cache.Ebx >> 12) & 0x3FF) + 1;
+                ulong lineBytes = (cache.Ebx & 0xFFF) + 1, sets = (ulong)cache.Ecx + 1;
+                LastLevelCacheLevel = level;
+                LastLevelCacheBytes = ways * partitions * lineBytes * sets;
+            }
+            if (LastLevelCacheBytes == 0)
+                return false;
+            LastLevelCacheLeaf = leaf;
+            return true;
         }
 
         /// <remarks>The groups upstream's minipal_getcpufeatures requires for RyuJIT's AVX2 and AVX512 sets.</remarks>

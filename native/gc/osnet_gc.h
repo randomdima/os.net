@@ -21,6 +21,8 @@ extern "C"
     int osnet_gcos_commit(void* address, size_t size);
     void osnet_gcos_memory(uint64_t* total, uint64_t* available);
     uint32_t osnet_gcos_cpu_count(void);
+    // The last-level cache's size from CPUID (CpuFeatures), 0 if unknown.
+    size_t osnet_gcos_cache_size(void);
     uint32_t osnet_gcos_cpu_index(void);
     uint64_t osnet_gcos_thread_id(void);
     void osnet_gcos_sleep(uint32_t milliseconds);

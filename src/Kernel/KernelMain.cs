@@ -202,6 +202,18 @@ namespace OsNet.Kernel
             Log.Write(" ms, GC started in ");
             Log.WriteDecimal(Tsc.TicksToNanoseconds(s_gcInitTicks) / 1_000_000);
             Log.WriteLine(" ms");
+            GcEnvironment.Gen0Budget(out ulong gen0Bytes, out ulong gen0MostBytes);
+            Log.Write("  cache: L");
+            Log.WriteDecimal(CpuFeatures.LastLevelCacheLevel);
+            Log.Write(" ");
+            Log.WriteDecimal(CpuFeatures.LastLevelCacheBytes / 1024);
+            Log.Write(" KiB (cpuid ");
+            Log.WriteHex(CpuFeatures.LastLevelCacheLeaf);
+            Log.Write("); GC gen0 budget ");
+            Log.WriteDecimal(gen0Bytes / 1024);
+            Log.Write(" KiB, at most ");
+            Log.WriteDecimal(gen0MostBytes / 1024);
+            Log.WriteLine(" KiB");
 
             if (Console.FramebufferConsole.IsAvailable)
             {
