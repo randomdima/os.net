@@ -62,7 +62,7 @@ namespace OsNet.Vulkan.FrontEnd
     {
         private readonly object _lock = new object();
         private readonly AsyncSignal _wake = new AsyncSignal();
-        private Timer _pacer;
+        private Pacer _pacer;
         private Task _loop;
         private int[] _queue;
         private int _head, _count, _shown = -1;
@@ -113,8 +113,26 @@ namespace OsNet.Vulkan.FrontEnd
 
         public void Start()
         {
-            _pacer = new Timer(static state => ((AsyncSignal)state).Set(), _wake, Timeout.Infinite, Timeout.Infinite);
-            _loop = Task.Run(PresentLoop);
+            _pacer = new Pacer(_wake);
+            _loop = Task.Run(Present);
+        }
+
+        /// <summary>The presenter; if it fails, the swapchain is lost rather than leaving its app waiting for images forever.</summary>
+        private async Task Present()
+        {
+            try
+            {
+                await PresentLoop();
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("vulkan: a swapchain's presenter failed: " + e);
+                lock (_lock)
+                {
+                    _lost = true;
+                    Monitor.PulseAll(_lock);
+                }
+            }
         }
 
         /// <summary>What presenting or acquiring reports besides its own result: the swapchain's or the port's state.</summary>
@@ -155,6 +173,7 @@ namespace OsNet.Vulkan.FrontEnd
                     }
                     if (timeoutNanoseconds == 0)
                         return VkResult.VK_NOT_READY;
+                    _wake.Set();            // every image is busy: make sure the presenter is looking (it re-checks and waits again)
                     long waited = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     long limit = timeoutNanoseconds == ulong.MaxValue ? long.MaxValue : (long)Math.Min(timeoutNanoseconds / 1_000_000, long.MaxValue);
                     if (waited >= limit)
@@ -236,7 +255,7 @@ namespace OsNet.Vulkan.FrontEnd
                 long now = Stopwatch.GetTimestamp();
                 if (_nextDue != 0 && now < _nextDue - Stopwatch.Frequency / 1000)
                 {
-                    _pacer.Change((int)((_nextDue - now) * 1000 / Stopwatch.Frequency), Timeout.Infinite);
+                    _pacer.WakeAt(_nextDue);
                     await _wake.WaitAsync();
                     continue;
                 }
@@ -336,6 +355,65 @@ namespace OsNet.Vulkan.FrontEnd
                        $"{(Scanout ? "" : $" (copying rows {_copyTicks / (double)frames * 1000 / frequency:F2} ms)")}, " +
                        $"present to shown {_latencyTicks / (double)frames * 1000 / frequency:F2} ms (max {_maxLatency * 1000.0 / frequency:F2}), " +
                        $"{_errors} errors{(_lastError != null ? " (" + _lastError + ")" : "")}";
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sets a signal at a given time, from a thread of its own that sleeps until then: the kernel's sleep, not a
+    /// System.Threading.Timer, whose one lost firing would leave the presenter, and the app acquiring, waiting forever
+    /// (seen once in GPU-Plan V4's testing). Allocates nothing per request.
+    /// </summary>
+    internal sealed class Pacer : IDisposable
+    {
+        private readonly object _lock = new object();
+        private readonly AsyncSignal _signal;
+        private long _due;
+        private bool _stopped;
+
+        public Pacer(AsyncSignal signal)
+        {
+            _signal = signal;
+            new Thread(Run) { IsBackground = true, Name = "swapchain pacer" }.Start();
+        }
+
+        /// <summary>Sets the signal at <paramref name="timestamp"/> (<see cref="Stopwatch"/> ticks), replacing an earlier request.</summary>
+        public void WakeAt(long timestamp)
+        {
+            lock (_lock)
+            {
+                _due = timestamp;
+                Monitor.Pulse(_lock);
+            }
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                long due;
+                lock (_lock)
+                {
+                    while (_due == 0 && !_stopped)
+                        Monitor.Wait(_lock);
+                    if (_stopped)
+                        return;
+                    due = _due;
+                    _due = 0;
+                }
+                long milliseconds = (due - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency;
+                if (milliseconds > 0)
+                    Thread.Sleep((int)milliseconds);
+                _signal.Set();
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                _stopped = true;
+                Monitor.Pulse(_lock);
             }
         }
     }

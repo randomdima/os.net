@@ -580,9 +580,12 @@ def main():
     # Written as it arrives, so a hung step can be inspected while the run waits.
     log = open(options["log"], "wb") if "log" in options else None
 
-    def read_until(marker, give_up_at=None):
-        """Output up to `marker`; None on timeout, exit, or (if given) `give_up_at` appearing first."""
-        start = len(transcript)
+    def read_until(marker, give_up_at=None, start=None):
+        """
+        Output from `start` (default: what is not read yet) up to what was read when `marker` appeared; None on timeout,
+        exit, or (if given) `give_up_at` appearing first.
+        """
+        start = len(transcript) if start is None else start
         while marker not in transcript[start:]:
             if give_up_at is not None and give_up_at in transcript[start:]:
                 return None
@@ -654,18 +657,22 @@ def main():
             expected = [e.format(smp=smp, hostmem=mebibytes(hostmem)) for e in expected]
             send(step)
             output = ""
+            after_marker = None
             if action is not None:
                 marker, run = action
+                started = len(transcript)
                 before = read_until(marker, give_up_at=prompt)
                 if before is None:
                     failures.append(f"{step!r}: no {marker!r}")
                     break
+                # The prompt may have arrived in the same read as the marker: look for it from the marker on.
+                after_marker = transcript.index(marker, started) + len(marker)
                 action_failures = [f"{step!r}: {f}" for f in run(machine)]
                 failures += action_failures
                 if action_failures:
                     break                   # the app may never return to the prompt: dump threads now
-                output = before
-            after = read_until(prompt)
+                output = transcript[started:after_marker].decode("ascii", "replace").replace("\r", "")
+            after = read_until(prompt, start=after_marker)
             output = None if after is None else output + after
             if output is None:
                 failures.append(f"{step!r}: no prompt after the command")
