@@ -110,6 +110,7 @@ namespace OsNet.Kernel
             Execution.MethodEntryPoints.TieringEnabled = !CommandLine.HasFlag("notiering") && !Execution.Caching.CodeCache.Training;
             Execution.JitHost.UseRunTimeState = CommandLine.HasFlag("jit.runtimestate") && !Execution.Caching.CodeCache.Training;
             Execution.MethodEntryPoints.BindingEnabled = !CommandLine.HasFlag("jit.nobind");
+            Scheduler.SetIdlePoll(CommandLine.Number("sched.idlepoll", CpuFeatures.Hypervisor ? Scheduler.DefaultIdlePollMicroseconds : 0));
             Execution.JitHost.CodeDumpFilter = CommandLine.Option("jit-code");
             if (Execution.JitHost.UseRunTimeState)
                 Diagnostics.Log.WriteLine("jit: run-time state on: not relocatable, completed class constructors reported; nothing compiled is cached");

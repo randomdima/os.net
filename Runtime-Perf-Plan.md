@@ -114,7 +114,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 
 - ~~**Reference baseline**~~: settled in S0. Both are recorded: upstream .NET on the same CPU (in host user mode) is the absolute target, and this system's earlier numbers show progress (§8).
 - ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if S1's run-time-dependent answers measure a gain they cannot get otherwise; call binding (E30, §10) did not need it.
-- **The pool's spin before parking:** whether os.net keeps upstream's spin count, given that half of HTTP's busy time is spinning, parking and waking (§8), and what that does to latency.
+- ~~**The pool's spin before parking**~~: settled in §13 (OS-Plan D60). An idle worker parks without spinning, and an idle CPU under a hypervisor polls its queue for 50 µs before it halts, which makes a wake cheap.
 - ~~**AVX default**~~: settled in S3 (§12, OS-Plan D59). On by default, AVX-512 included, under TCG as under KVM (TCG offers AVX2 and no AVX-512, and its AVX2 code measured faster than its SSE code); `isa=v2` forces x86-64-v2, `isa=v3` caps at AVX2.
 - **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size.
 - **Where PGO data lives:** whether it persists in the code cache, if S5 goes ahead.
@@ -757,3 +757,107 @@ Host, guest and method as in §8–§11: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BI
 
 - New debt: E35 (Vector&lt;T&gt; stays 16 bytes), E36 (AES, GFNI, SHA and the other non-AVX sets are not passed), E37 (a boot image's cache is refused at another level), R37 (VZEROUPPER before the kernel's legacy-SSE helpers, unmeasured on Intel). T20 recurred once, on the baseline image.
 - By §8's order: the pool's spinning and parking (R35), S4 and S5.
+
+## 13. R35 result: the pool's wake path (with T13, T20)
+
+Item 3 of §8's order. HTTP against apps/Web now serves 25% more requests per second at 18% less host CPU per request, with p50 and p99 lower at every load measured; a thread wake-up round trip takes 21 µs instead of 37. On the way, the lost wake-up behind Tech-Debt T13 and T20 was found and fixed, and a crash in runtime-async methods that only a faster client exposed.
+
+### Diagnostics first: the NMI hang dump
+
+- Every CPU now has an NMI handler (`Diagnostics/ThreadDump.cs`). On QEMU's monitor `nmi` each CPU records its interrupted frame and its local APIC (in-service and requested vectors, timer count, TPR); the first to arrive prints them, the scheduler's state (idle mask, each CPU's run queues, timer and timed waits) and the pool's (parked workers, wake tokens, blocked count), then every thread's role, state, wait state and raw stack. It reads without locks while the other CPUs wait in their handlers, so it works when no thread can run. It flags timed waits missing from their CPU's list (`LOST`) and ones overdue by more than a second (`OVERDUE`), then asks for the usual dump by a self-IPI, which names JIT-compiled frames if threads still run.
+- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `tools/qemu.sh` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `tools/system-test.py` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
+
+### The lost wake-up (Tech-Debt T13, T20)
+
+**Cause.** The timer interrupt unlinked due timed waits from its CPU's list and chained them through `NextSleeper`, then dropped the timer lock and claimed each (the wake and the timeout race for `WaitState`) while walking the chain. A wake on another CPU could win that race for a thread still in the chain and run it at once on an idle CPU; the thread's next timed wait relinked `NextSleeper` into another CPU's list. The interrupt then followed that link: it timed out threads early, and its `NextSleeper = null` cut the other list short, so the waits behind the cut never timed out (every CPU idle, nothing progressing: T20, and T13's `Task.Delay` and one-shot `Timer` that never fired), or it closed a loop that left a CPU spinning in `AddSleeper`.
+
+**Evidence.** `smp.timed_waits_race_wakes` (new, in the SMP and GC stress suites) makes wakes race timeouts: four waiters per CPU wait 1 ms at a time on events that setters on other CPUs set at random, spinners keep some CPUs busy; no wait may end early, and every waiter must time out and leave once the setters stop.
+
+| | boots | failed | how |
+|---|---:|---:|---|
+| before the fix, 4 CPUs | 7 | 1 | hang: CPU 3 looping in a timer list that held one thread 60 times (NMI dump) |
+| before the fix, 8 CPUs | 7 | 4 | 2 hangs (`LOST` timed waits, a looping list), 2 assertion failures |
+| before the fix, 50 µs inserted between due waits (diagnosis only) | 2 | 2 | hangs; the dump showed the test thread's `Sleep(2000)` `LOST` |
+| after the fix, 4 and 8 CPUs | 14 | 0 | |
+| after the fix, 50 µs inserted, 2, 4 and 8 CPUs | 5 | 0 | |
+
+**Fix.** The interrupt claims each due wait before it drops the lock and chains only the ones it claimed; a claimed thread cannot run until the timeout makes it ready, so its links stay the interrupt's.
+
+**Not shown.** No system-level hang was reproduced, before or after, in the roughly 60 system-test boots of this work; T20 stays open to watch, with the NMI dump in place. Two details are not explained by the race: Ctrl+\\ printed nothing in the first T20 (the dump thread's wait was untimed), and GPU-Plan V5's dump showed no pool worker at all (all retired is consistent with a presenter waiting on a timer that never fired, but not proven).
+
+### A crash a faster client exposed: runtime-async and tier-0 reclaim
+
+With the new load generator, apps/Web panicked on every run (#GP in `AsyncHelpers.DispatchContinuations` reading int3 filler), on the commit before this work too. A runtime-async method's continuation points at resume data in the code version that suspended it, and the resumption stub calls the method through its precode. When such a method tiered up with a continuation pending, the tier-0 code was freed once no stack held it (OS-Plan D42), and the continuation read the freed data; with the tier-0 code kept, tier-1 code would have resumed a tier-0 continuation, whose layout and state numbering differ. Methods of the async calling convention are now compiled optimized from the start (OS-Plan D61). Neither first request nor Roslyn moved beyond noise (below).
+
+### Load generator
+
+`tools/HttpLoad` (`http-load`, stock .NET on the development machine, no packages): raw keep-alive sockets, a thread per connection, latency percentiles from every request after a warm-up, either a closed loop or a fixed offered rate (paced with `nanosleep`; a request's latency counts from when it was due). It used 10–17% of a host core at 44,000 requests/s in the closed loop (7–8% at 5,000/s), where the Python client used 115% at 17,000: S0's HTTP numbers measured the client. `make net-bench` uses it when it is built (`dotnet build tools/HttpLoad -c Release`), else the Python client (`--python-client` forces it); `make net-bench PROFILE=1` profiles its closed loop, or a fixed rate with `OSNET_PROFILE_RATE`. The host shell's new `cpu` reads the nucleus's busy time, switches, wake IPIs and timer interrupts, so the bench reports guest CPU per request beside QEMU's host CPU per request (`/proc`), plus 5 s of idle.
+
+The bench's HTTP part now runs apps/Web in the background: the first request after it listens, one connection for 5 s (latency), eight connections in a closed loop for 10 s (throughput), and eight connections offering 5,000 requests/s for 10 s (latency and CPU at a fixed load).
+
+### Where the time went
+
+The profile at 5,000 requests/s (spinning off, before idle polling): `PoolScheduling.Unpark` 14.8% of busy samples, `WaitSubsystem.TrySignalToSatisfyWait` 10.1%, `PoolScheduling.Park` 9.6%, `KernelEvent.Wait` 5.2%, the virtio-net send 6.4%. These functions run with interrupts off for their lock, so the samples land where interrupts come back on: what they measure is the wake (`MakeReady` and its IPI, an exit to the hypervisor) and the switch. Each request took 12.8 switches and 5.2 wake IPIs at that load (network receive thread, socket engine, pool worker, and back).
+
+### Spin and idle polling, measured
+
+Three boots per configuration, interleaved; each cell is the median. The host was 0.2–1.9% busy in the 3 s before each run. Host CPU is QEMU's whole process (every vCPU, KVM's own halt polling included; this host's `halt_poll_ns` is 200 µs).
+
+| pool spin / idle poll | closed loop requests/s | closed p50 / p99 (ms) | host CPU per request, closed | 5,000/s p50 / p99 (ms) | guest busy / host CPU per request at 5,000/s (µs) | one connection p50 (ms) |
+|---|---:|---|---:|---|---|---:|
+| 1,024 (upstream) / off | 35,986 | 0.210 / 0.504 | 140 µs | 0.121 / 0.196 | 253 / 561 | 0.103 |
+| 256 / off | 35,238 | 0.214 / 0.509 | 142 µs | 0.127 / 0.205 | 196 / 486 | 0.111 |
+| 64 / off | 35,485 | 0.213 / 0.503 | 141 µs | 0.134 / 0.211 | 180 / 449 | 0.104 |
+| 0 / off | 35,037 | 0.216 / 0.508 | 143 µs | 0.138 / 0.230 | 176 / 443 | 0.103 |
+| 0 / 20 µs | 43,818 | 0.173 / 0.399 | 117 µs | 0.115 / 0.183 | 223 / 476 | 0.093 |
+| **0 / 50 µs (chosen)** | 44,845 | 0.169 / 0.390 | 115 µs | 0.104 / 0.162 | 284 / 516 | 0.072 |
+| 0 / 100 µs | 44,955 | 0.169 / 0.388 | 115 µs | 0.094 / 0.158 | 379 / 533 | 0.060 |
+| 64 / 50 µs | 44,577 | 0.170 / 0.391 | 116 µs | 0.101 / 0.160 | 297 / 521 | 0.066 |
+| 1,024 / 50 µs | 43,243 | 0.175 / 0.408 | 119 µs | 0.088 / 0.154 | 368 / 579 | 0.053 |
+
+- Less spinning alone trades latency for CPU, as upstream's comment predicts: at 5,000 requests/s spinning off saves 30% of guest CPU and 21% of host CPU per request, and p50 rises 14%, p99 17%.
+- Idle polling removes the wake's IPI and HLT exit whenever the next wake comes within the poll: wake IPIs per request fell from 1.3 to 0.1 in the closed loop and from 5.2 to 2.0 at 5,000/s. Throughput rose 23–25% and closed-loop host CPU per request fell 17–18% in every polled configuration, because the guest's 4 CPUs were the limit and each request now costs less of them.
+- The poll's length moves latency against CPU at a fixed load: 100 µs is fastest and costs more host CPU than 50; 20 µs is cheapest and leaves the most latency. The pool's spin adds latency only where nothing else polls.
+- Polling counts as guest busy time (it is not halted), so guest CPU per request at 5,000/s rose with it; QEMU's host CPU, which also pays KVM's halt polling while a vCPU halts, is the cost of the machine, and it fell.
+
+**Decision (OS-Plan D60): spin 0, idle poll 50 µs under a hypervisor.** It is the only configuration measured that lowers host CPU per request at both loads and lowers p50 and p99 at every load against upstream's spin. Bare metal (no hypervisor bit) does not poll: an IPI and a HLT exit are cheap there; not measured. `sched.idlepoll=N` (µs, 0 off) and `app.System.Threading.ThreadPool.UnfairSemaphoreSpinLimit=N` override both. P4's compensation is unchanged: only an idle park and its wake changed, not how blocked workers are counted.
+
+### Before and after
+
+"Before" is this image with `sched.idlepoll=0 app.System.Threading.ThreadPool.UnfairSemaphoreSpinLimit=1024`, which runs the code paths of the commit before it (`000eae6`); its HTTP numbers match that image's (35,566 against 35,986 requests/s, the same latencies). Three boots each, interleaved, unless noted; the host was 0.4–0.8% busy in the 3 s before each.
+
+| | before | after (D60) |
+|---|---|---|
+| HTTP closed loop, 8 connections: requests/s | 35,566 (35,545–35,626) | 44,312 (44,105–44,520) |
+| … p50 / p99 | 0.213 (0.212–0.213) / 0.509 (0.505–0.509) ms | 0.171 (0.170–0.172) / 0.393 (0.391–0.394) ms |
+| … guest busy / QEMU host CPU per request | 107.0 (106.8–107.1) / 141.5 (141.4–141.6) µs | 99.0 (98.6–99.5) / 116.2 (115.7–116.7) µs |
+| … switches / wake IPIs per request | 6.8 / 1.29 | 8.4 / 0.13 |
+| HTTP 5,000 requests/s, 8 connections: p50 / p99 | 0.123 (0.121–0.123) / 0.201 (0.200–0.201) ms | 0.106 (0.104–0.107) / 0.176 (0.170–0.177) ms |
+| … guest busy / QEMU host CPU per request | 254.8 (251.3–255.2) / 561.4 (561.2–561.6) µs | 289.4 (287.5–294.7) / 520.4 (511.2–522.2) µs |
+| HTTP one connection: p50 / p99 | 0.101 (0.101–0.103) / 0.136 (0.128–0.138) ms | 0.074 (0.073–0.075) / 0.123 (0.113–0.128) ms |
+| apps/Web idle 5 s: guest busy | 2.4 (2.2–2.5) ms/s | 2.6 (2.5–2.7) ms/s |
+| First HTTP request (boot image) | 416 (379–417) ms | 402 (389–413) ms |
+| `Shell ready` after kernel entry (boot image) | 458 (450–459) ms | 452 (445–454) ms |
+| `net bench`: TCP via the host, TCP / UDP round trip | 105 MiB/s (93–111), 58 (56–78) / 72 (72–72) µs | 117 MiB/s (110–118), 36 (32–40) / 40 (36–53) µs |
+| `bench.pingpong` round trip (two wakes and switches) | 37.0 (36.6–37.0) µs | 20.6 (20.3–20.9) µs |
+| apps/Primes sequential / `Parallel.For` (third repetition) | 979 (960–999) / 299 (258–303) ms | 963 (962–965) / 304 (298–329) ms |
+| `schedbench pfor` / `primes` on threads | 302 (300–350) / 244 (244–244) ms | 300 (284–301) / 244 (244–244) ms |
+| `schedbench alloc 512` sequential / parallel (6 boots, alone) | 51 (50–52) / 32 (27–34) ms | 54 (50–70) / 32 (28–50) ms |
+| `schedbench blocking`: queued work's start, every worker blocked | 0 (0–3) ms | 0 (0–17) ms |
+| Roslyn, `ee.csc_compiles_and_runs` | 4.46 s (4.41–4.51) | 4.43 s (4.40–4.45) |
+
+- The client used 10–17% of a host core in the closed loop and 7–8% at 5,000/s.
+- Switches per request rose slightly in the closed loop: workers that no longer spin park and are woken more often; each wake is now cheap.
+- The allocation benchmark's sequential run is bimodal from boot to boot (§11, §12): one of the six "after" boots ran all three repetitions slow (70–73 ms), the other five matched "before". The parallel medians are equal.
+- `schedbench blocking`'s 17 ms was one boot's monitor case, while the host's self-tests stopped `apps/Hostile` alongside; P4's bound is 250 ms.
+- Primes, `schedbench`'s numbers and Roslyn were measured in one boot per configuration together (`bench.primes`, `bench.alloc`, `bench.pingpong`, `bench.blocking`, `ee.csc_compiles_and_runs`); the first two Primes repetitions run while Roslyn's tier-up still compiles and are slower in both configurations, so the third is reported. Alone, the image runs all three at 957–961 ms.
+
+### Tests
+
+- In-kernel `smp.timed_waits_race_wakes` (above).
+- `make check` passed on its first run: unit, BIOS and UEFI suites (164 each), the system, GPU and UEFI system tests.
+
+### Next
+
+- New debt: R38 (what is left of the wake path), E38 (runtime-async methods have no tier-0 code). T20 stays open to watch, T13 is merged into it, R35 is closed.
+- By §8's order: S4 and S5.

@@ -20,6 +20,8 @@ namespace OsNet.Kernel.Arch.X64
         public static bool TscDeadline { get; private set; }
         public static bool X2Apic { get; private set; }
         public static bool Rdrand { get; private set; }
+        /// <summary>CPUID.1:ECX[31]: running under a hypervisor (KVM, TCG), where HLT and IPIs are VM exits.</summary>
+        public static bool Hypervisor { get; private set; }
         public static uint MaxBasicLeaf { get; private set; }
 
         /// <summary>The highest level whose instructions the CPU reports, before the OS enables their state.</summary>
@@ -41,6 +43,7 @@ namespace OsNet.Kernel.Arch.X64
             X2Apic = (leaf1.Ecx & (1u << 21)) != 0;
             TscDeadline = (leaf1.Ecx & (1u << 24)) != 0;
             Rdrand = (leaf1.Ecx & (1u << 30)) != 0;
+            Hypervisor = (leaf1.Ecx & (1u << 31)) != 0;
 
             uint maxExtendedLeaf = Cpu.Cpuid(0x8000_0000).Eax;
             if (maxExtendedLeaf >= 0x8000_0001)

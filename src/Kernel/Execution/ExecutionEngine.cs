@@ -56,11 +56,14 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// Runtime properties os.net sets differently from upstream. Blocked threads are cheap here (Scheduling-Plan.md S6),
-        /// so the pool adds up to eight workers per CPU for blocked ones before it starts spacing new workers out.
+        /// so the pool adds up to eight workers per CPU for blocked ones before it starts spacing new workers out. An idle
+        /// worker parks without spinning on its semaphore (upstream spins up to 1,024 times): a wake is a kernel wait, which
+        /// an idle CPU's poll makes cheap (OS-Plan D60).
         /// </summary>
         private static readonly (string Name, string Value)[] s_data =
         {
             ("System.Threading.ThreadPool.Blocking.ThreadsToAddWithoutDelay_ProcCountFactor", "8"),
+            ("System.Threading.ThreadPool.UnfairSemaphoreSpinLimit", "0"),
         };
 
         /// <summary>

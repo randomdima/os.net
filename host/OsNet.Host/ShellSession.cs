@@ -53,6 +53,7 @@ namespace OsNet.Host
                     Console.WriteLine("  cat FILE    print a text file");
                     Console.WriteLine("  time        UTC wall-clock time");
                     Console.WriteLine("  uptime      time since boot");
+                    Console.WriteLine("  cpu         busy CPU time, context switches, wake IPIs and timer interrupts since boot");
                     Console.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
                     Console.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
                     Console.WriteLine("  profile S   sample every CPU from now (S=start), or report the samples to the nucleus log (S=report)");
@@ -95,6 +96,9 @@ namespace OsNet.Host
                     return true;
                 case "time":
                     Console.WriteLine(DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss") + " UTC");
+                    return true;
+                case "cpu":
+                    Console.WriteLine("  " + Nucleus.CpuTimes());
                     return true;
                 case "uptime":
                     Console.WriteLine($"  up {Environment.TickCount64 / 1000.0:F3} s");

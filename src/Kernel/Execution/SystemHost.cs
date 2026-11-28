@@ -145,6 +145,26 @@ namespace OsNet.Kernel.Execution
             return length;
         }
 
+        /// <summary>
+        /// OsNetHost_CpuTimes: nanoseconds since boot, CPUs online, nanoseconds all CPUs spent halted, context switches,
+        /// wake IPIs and timer interrupts since boot, in that order, as many as <paramref name="count"/> holds.
+        /// </summary>
+        /// <returns>How many were written.</returns>
+        public static int CpuTimes(ulong* values, int count)
+        {
+            ulong* all = stackalloc ulong[6];
+            all[0] = Time.Tsc.NanosecondsSinceBoot;
+            all[1] = (ulong)Arch.X64.Smp.OnlineCount;
+            all[2] = Threading.Scheduler.IdleNanoseconds;
+            all[3] = Threading.Scheduler.ContextSwitches;
+            all[4] = Threading.Scheduler.WakeIpis;
+            all[5] = Time.Timer.Interrupts;
+            int written = count < 6 ? count : 6;
+            for (int i = 0; i < written; i++)
+                values[i] = all[i];
+            return written;
+        }
+
         /// <summary>OsNetHost_Profile: 0 starts a new sampling window (<see cref="Diagnostics.Profiler"/>), 1 reports it to the log and stops.</summary>
         public static void Profile(int action)
         {

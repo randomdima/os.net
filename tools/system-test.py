@@ -30,12 +30,14 @@ the disk's writes) and as the scanout shows it; and the run's measurements, writ
 with the host's load before each, judged against tests/gpu-baseline.json. It exits 77 (skipped) when the device offers
 no Venus capset.
 """
+import atexit
 import collections
 import datetime
 import glob
 import http.client
 import json
 import os
+import re
 import select
 import socket
 import struct
@@ -172,6 +174,100 @@ def web_bench(machine, sequential=200, connections=8, seconds=10, quit=True):
             http_get(host_port, "/quit")
     except OSError as e:
         return [f"web bench: {e}"]
+    return []
+
+
+HTTP_LOAD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "bin", "HttpLoad", "Release", "net11.0", "http-load.dll")
+
+
+def http_load(machine, connections, seconds, rate=None, warmup=1, path="/json"):
+    """tools/HttpLoad against apps/Web: its result line, parsed (requests_s, p50, p90, p99, p999, max in ms, client_cpu %)."""
+    command = ["dotnet", HTTP_LOAD, f"--port={machine.host_port}", f"--path={path}", f"--connections={connections}",
+               f"--seconds={seconds}", f"--warmup={warmup}"] + ([f"--rate={rate}"] if rate else [])
+    result = subprocess.run(command, capture_output=True, text=True, timeout=seconds + warmup + 120)
+    line = next((l for l in result.stdout.splitlines() if l.startswith("http-load: GET")), None)
+    if result.returncode != 0 or line is None:
+        raise OSError(f"http-load: {(result.stdout + result.stderr).strip()[-300:]}")
+    def number(pattern):
+        return float(re.search(pattern, line).group(1))
+    return {"line": line, "requests_s": number(r": ([\d.]+) requests/s"), "p50": number(r"p50 ([\d.]+) ms"), "p90": number(r"p90 ([\d.]+) ms"),
+            "p99": number(r"p99 ([\d.]+) ms"), "p999": number(r"p99\.9 ([\d.]+) ms"), "max": number(r"max ([\d.]+) ms"),
+            "requests": number(r"(\d+) requests,"), "client_cpu": number(r"client CPU ([\d.]+)%")}
+
+
+def guest_cpu(machine):
+    """The nucleus's counters through the host shell's `cpu`: (busy ms on all CPUs, switches, wake IPIs, timer interrupts), zeros without it."""
+    output, _ = machine.shell("cpu")
+    line = next((l for l in (output or "").splitlines() if "cpu: " in l and " busy " in l), None)
+    if line is None:
+        return 0.0, 0.0, 0.0, 0.0                   # an image without the command: no guest figures
+    counts = {}
+    for part in line.split("cpu: ", 1)[1].split(",")[3:]:
+        name, value = part.strip().rsplit(" ", 1)
+        counts[name] = float(value)
+    busy = float(line.split(" busy ", 1)[1].split(" ms", 1)[0])
+    return busy, counts["switches"], counts["wake IPIs"], counts["timer interrupts"]
+
+
+def qemu_cpu_seconds(machine):
+    """User and system time of the QEMU process (every vCPU and I/O thread) on the host."""
+    with open(f"/proc/{machine.qemu_pid}/stat") as f:
+        fields = f.read().rsplit(")", 1)[1].split()
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def web_load_bench(machine):
+    """
+    apps/Web (started in the background) under tools/HttpLoad (Runtime-Perf-Plan.md R35): the first request after it
+    listens, latency one request at a time, then eight connections in a closed loop and a fixed 5,000 requests/s, each
+    with the guest's busy CPU time and QEMU's host CPU time per request. Returns failures.
+    """
+    if machine.read_until(b"web: listening on port", start=machine.transcript.rfind(b"started web")) is None:
+        return ["web did not start listening"]
+    try:
+        started = time.monotonic()
+        http_get(machine.host_port, "/")
+        print(f"system-test: bench: http first request {(time.monotonic() - started) * 1000:.0f} ms")
+        http_load(machine, connections=8, seconds=5, warmup=0)                          # tier-up and warm caches
+        busy_before, _, _, timer_before = guest_cpu(machine)
+        host_before = qemu_cpu_seconds(machine)
+        time.sleep(5)
+        host_after = qemu_cpu_seconds(machine)
+        busy_after, _, _, timer_after = guest_cpu(machine)
+        print(f"system-test: bench: idle (web listening) 5 s: guest busy {(busy_after - busy_before) / 5:.1f} ms/s, "
+              f"QEMU host CPU {(host_after - host_before) * 1000 / 5:.1f} ms/s, {(timer_after - timer_before) / 5:.0f} timer interrupts/s")
+        one = http_load(machine, connections=1, seconds=5)
+        print(f"system-test: bench: http sequential p50 {one['p50']:.3f} ms, p90 {one['p90']:.3f} ms, p99 {one['p99']:.3f} ms, "
+              f"{one['requests_s']:.0f} requests/s")
+        for name, connections, rate in (("closed loop, 8 connections", 8, None), ("5000 requests/s, 8 connections", 8, 5000)):
+            busy_before, switches_before, ipis_before, _ = guest_cpu(machine)
+            host_before = qemu_cpu_seconds(machine)
+            r = http_load(machine, connections=connections, seconds=10, rate=rate)
+            host_after = qemu_cpu_seconds(machine)
+            busy_after, switches_after, ipis_after, _ = guest_cpu(machine)
+            # The two `cpu` commands and the warm-up second around the measured window add a little guest CPU time.
+            requests = max(r["requests"], 1)
+            print(f"system-test: bench: http {name}: {r['requests_s']:.0f} requests/s, p50 {r['p50']:.3f} ms, p90 {r['p90']:.3f} ms, "
+                  f"p99 {r['p99']:.3f} ms, p99.9 {r['p999']:.3f} ms, max {r['max']:.3f} ms; guest busy "
+                  f"{(busy_after - busy_before) * 1000 / requests:.1f} us/request, QEMU host CPU {(host_after - host_before) * 1e6 / requests:.1f} us/request, "
+                  f"{(switches_after - switches_before) / requests:.2f} switches and {(ipis_after - ipis_before) / requests:.2f} wake IPIs per request; "
+                  f"client CPU {r['client_cpu']:.0f}%")
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as e:
+        return [f"web load bench: {e}"]
+    return []
+
+
+def web_profile_load(machine):
+    """The profiled window's load: tools/HttpLoad's closed loop when built, else the Python client. Returns failures."""
+    if not os.path.exists(HTTP_LOAD):
+        return web_bench(machine, quit=False)
+    try:
+        rate = int(os.environ.get("OSNET_PROFILE_RATE", "0")) or None       # e.g. 5000: an offered load instead of a closed loop
+        r = http_load(machine, connections=8, seconds=10, warmup=0, rate=rate)
+        print(f"system-test: bench: http {f'{rate} requests/s' if rate else 'closed loop'}, 8 connections (profiled): {r['requests_s']:.0f} requests/s, "
+              f"p50 {r['p50']:.3f} ms, p99 {r['p99']:.3f} ms")
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as e:
+        return [f"web profile load: {e}"]
     return []
 
 
@@ -580,13 +676,24 @@ BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
+# --bench with tools/HttpLoad built (`make net-bench`): apps/Web in the background, so the shell can read the nucleus's CPU
+# counters around each load (Runtime-Perf-Plan.md R35).
+HTTP_LOAD_BENCH_STEPS = [
+    ("run net bench", ["net exited with 0"]),
+    ("gc reset", ["gc: "]),
+    ("start web", ["started web"]),
+    Step("cpu", [], before=web_load_bench),
+    ("stop web", ["stopped with"]),
+    ("gc", ["gc: "]),
+]
+
 # --bench --profile: the nucleus's sampling profiler over apps/Web's steady state only (Runtime-Perf-Plan.md S0): the app
 # runs in the background, warmed up before the window opens; the window closes before it stops.
 PROFILE_BENCH_STEPS = [
     ("gc reset", ["gc: "]),
     ("start web", ["started web"]),
     Step("profile start", ["profiling"], before=web_warm),
-    Step("profile report", ["profile written"], before=lambda machine: web_bench(machine, quit=False)),
+    Step("profile report", ["profile written"], before=lambda machine: web_profile_load(machine)),
     Step("gc", ["gc: "], before=web_quit),
 ]
 
@@ -754,6 +861,7 @@ def main():
 
     started = time.monotonic()
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    atexit.register(lambda: qemu.poll() is None and qemu.kill())      # a failing hook must not leave QEMU running
     deadline = started + timeout
     transcript = bytearray()
     # Written as it arrives, so a hung step can be inspected while the run waits.
@@ -830,8 +938,10 @@ def main():
 
     captures = options.get("capture", gpu_harness.OUTPUT_DIR)
     machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command, shell=shell,
+                                    read_until=read_until, transcript=transcript, qemu_pid=qemu.pid,
                                     disk=options.get("disk"), captures=captures, host_load=gpu_harness.HostLoad(), load=None)
-    steps = (PROFILE_BENCH_STEPS if "profile" in options else BENCH_STEPS) if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
+    bench_steps = BENCH_STEPS if "python-client" in options or not os.path.exists(HTTP_LOAD) else HTTP_LOAD_BENCH_STEPS
+    steps = (PROFILE_BENCH_STEPS if "profile" in options else bench_steps) if "bench" in options else ISOLATION_BENCH_STEPS if "isolation-bench" in options \
         else GPU_STEPS if "gpu" in options else VENUS_STEPS if hostmem else STEPS
     if "commands" in options:                       # ad hoc commands, ';'-separated, each only waiting for the prompt
         steps = [(command, []) for command in options["commands"].split(";")]

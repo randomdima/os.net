@@ -58,6 +58,11 @@ namespace OsNet.Kernel.Arch.X64
         /// </summary>
         public bool GcCooperative;
 
+        /// <summary>Wake IPIs this CPU sent to halted CPUs (Threading.Scheduler).</summary>
+        public ulong WakeIpisSent;
+        /// <summary>1 while the idle thread polls its run queue before halting: a thread queued here then needs no wake IPI.</summary>
+        public int Polling;
+
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);
 

@@ -47,6 +47,24 @@ namespace OsNet.Host
             return new string(buffer, 0, Math.Min(length, 256));
         }
 
+        [DllImport("osnet", EntryPoint = "OsNetHost_CpuTimes")]
+        private static extern int CpuTimesNative(ulong* values, int count);
+
+        /// <summary>
+        /// Time since boot, CPU time spent busy (not halted) on every CPU together, context switches, wake IPIs and timer
+        /// interrupts since boot, as one line for the shell's `cpu` (measurements diff two of them).
+        /// </summary>
+        public static string CpuTimes()
+        {
+            ulong* v = stackalloc ulong[6];
+            if (CpuTimesNative(v, 6) < 6)
+                return "cpu: not available";
+            double upMs = v[0] / 1e6;
+            double busyMs = (v[0] * v[1] - v[2]) / 1e6;
+            return FormattableString.Invariant(
+                $"cpu: {v[1]} CPUs, up {upMs:F3} ms, busy {busyMs:F3} ms, switches {v[3]}, wake IPIs {v[4]}, timer interrupts {v[5]}");
+        }
+
         /// <summary>0: start a new window of the nucleus's sampling profiler; 1: report it to the nucleus log and stop.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_Profile")]
         public static extern void Profile(int action);

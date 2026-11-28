@@ -83,8 +83,34 @@ namespace OsNet.Kernel.Threading
             }
         }
 
-        /// <summary>Time all CPUs together have spent halted with nothing to run, in nanoseconds.</summary>
-        public static ulong IdleNanoseconds => (ulong)Volatile.Read(ref s_idleNanoseconds);
+        /// <summary>Wake IPIs sent to halted CPUs, on every CPU.</summary>
+        public static ulong WakeIpis
+        {
+            get
+            {
+                ulong total = 0;
+                for (int i = 0; i < Volatile.Read(ref s_cpuCount); i++)
+                    total += Volatile.Read(ref Cpu(i)->WakeIpisSent);
+                return total;
+            }
+        }
+
+        /// <summary>Time all CPUs together have spent halted with nothing to run, in nanoseconds, halts in progress included.</summary>
+        public static ulong IdleNanoseconds
+        {
+            get
+            {
+                ulong now = Tsc.NanosecondsSinceBoot;
+                ulong idle = (ulong)Volatile.Read(ref s_idleNanoseconds);
+                for (int i = 0; i < Volatile.Read(ref s_cpuCount); i++)
+                {
+                    ulong since = Volatile.Read(ref Cpu(i)->HaltedSince);
+                    if (since != 0 && since < now)
+                        idle += now - since;
+                }
+                return idle;
+            }
+        }
 
         /// <summary>IPI that starts a halted CPU when a thread is queued for it.</summary>
         public const byte WakeVector = 0xF2;
@@ -455,12 +481,18 @@ namespace OsNet.Kernel.Threading
         /// <summary>Whether CPU <paramref name="index"/> is halted with nothing to run.</summary>
         public static bool IsIdle(int index) => (Volatile.Read(ref s_idleMask) & (1L << index)) != 0;
 
-        /// <summary>Starts <paramref name="cpu"/> if it halted: it set its idle bit before its last look at its queue.</summary>
+        /// <summary>
+        /// Starts <paramref name="cpu"/> if it halted: it set its idle bit before its last look at its queue, and clears its
+        /// polling flag before the look that precedes its halt.
+        /// </summary>
         private static void Kick(PerCpu* cpu)
         {
             Interlocked.MemoryBarrier();
-            if ((Volatile.Read(ref s_idleMask) & (1L << cpu->Index)) != 0)
+            if ((Volatile.Read(ref s_idleMask) & (1L << cpu->Index)) != 0 && Volatile.Read(ref cpu->Polling) == 0)
+            {
+                PerCpu.This->WakeIpisSent++;
                 LocalApic.SendTo(cpu->ApicId, WakeVector);
+            }
         }
 
         /// <summary>
@@ -828,12 +860,44 @@ namespace OsNet.Kernel.Threading
                 // Idle before the last look at the queue: a CPU that queues a thread here afterwards sees the bit and
                 // sends the wake IPI, which sti's shadow holds until hlt.
                 Interlocked.Or(ref s_idleMask, 1L << cpu->Index);
-                if (Volatile.Read(ref cpu->Queued) != 0)
+                if (Volatile.Read(ref cpu->Queued) != 0 || (s_idlePollTicks != 0 && Poll(cpu)))
                     continue;
                 cpu->HaltedSince = Tsc.NanosecondsSinceBoot;
                 ArmTimer(cpu);
                 Arch.X64.Cpu.EnableInterruptsAndHalt();
             }
+        }
+
+        /// <summary>
+        /// The idle poll under a hypervisor (OS-Plan D60): long enough to catch the next wake of a request's chain of
+        /// threads, short against KVM's own halt polling.
+        /// </summary>
+        public const ulong DefaultIdlePollMicroseconds = 50;
+
+        /// <summary>How long an idle CPU polls its queue before it halts, in TSC ticks (<c>sched.idlepoll</c>, microseconds).</summary>
+        private static ulong s_idlePollTicks;
+
+        /// <summary>Sets the idle poll (<see cref="Poll"/>); 0 halts at once.</summary>
+        public static void SetIdlePoll(ulong microseconds) => s_idlePollTicks = microseconds * (Tsc.Frequency / 1_000_000);
+
+        /// <summary>
+        /// Polls this CPU's queue with interrupts on for <see cref="s_idlePollTicks"/> before the idle loop halts: a thread
+        /// queued here meanwhile starts without a wake IPI and without leaving HLT, each a VM exit under a hypervisor.
+        /// Interrupts off on entry and return.
+        /// </summary>
+        /// <returns>True if a thread was queued here.</returns>
+        private static bool Poll(PerCpu* cpu)
+        {
+            Volatile.Write(ref cpu->Polling, 1);
+            ArmTimer(cpu);
+            ulong end = Tsc.Now + s_idlePollTicks;
+            Arch.X64.Cpu.EnableInterrupts();
+            while (Volatile.Read(ref cpu->Queued) == 0 && Tsc.Now < end)
+                Arch.X64.Cpu.Pause();
+            Arch.X64.Cpu.DisableInterrupts();
+            Volatile.Write(ref cpu->Polling, 0);
+            Interlocked.MemoryBarrier();             // against Kick: queue, fence, read the flag
+            return Volatile.Read(ref cpu->Queued) != 0;
         }
 
         /// <summary>Takes one thread waiting on a busier CPU's queue, longest preempted first; true if one was moved here.</summary>
@@ -870,10 +934,11 @@ namespace OsNet.Kernel.Threading
         private static void EndHalt(PerCpu* cpu)
         {
             Interlocked.And(ref s_idleMask, ~(1L << cpu->Index));
-            if (cpu->HaltedSince == 0)
+            ulong since = cpu->HaltedSince;
+            if (since == 0)
                 return;
-            Interlocked.Add(ref s_idleNanoseconds, (long)(Tsc.NanosecondsSinceBoot - cpu->HaltedSince));
-            cpu->HaltedSince = 0;
+            Volatile.Write(ref cpu->HaltedSince, 0);        // before the add: a reader may miss this halt, never count it twice
+            Interlocked.Add(ref s_idleNanoseconds, (long)(Tsc.NanosecondsSinceBoot - since));
         }
 
         /// <summary>Frees exited threads nobody joins (idle threads, interrupts off).</summary>
