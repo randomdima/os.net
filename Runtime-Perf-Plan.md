@@ -776,7 +776,7 @@ Item 3 of §8's order. HTTP against apps/Web now serves 25% more requests per se
 | | boots | failed | how |
 |---|---:|---:|---|
 | before the fix, 4 CPUs | 7 | 1 | hang: CPU 3 looping in a timer list that held one thread 60 times (NMI dump) |
-| before the fix, 8 CPUs | 7 | 4 | 2 hangs (`LOST` timed waits, a looping list), 2 assertion failures |
+| before the fix, 8 CPUs | 7 | 4 | 2 hangs (`LOST` timed waits, a looping list), 2 failed assertions (which one was not kept) |
 | before the fix, 50 µs inserted between due waits (diagnosis only) | 2 | 2 | hangs; the dump showed the test thread's `Sleep(2000)` `LOST` |
 | after the fix, 4 and 8 CPUs | 14 | 0 | |
 | after the fix, 50 µs inserted, 2, 4 and 8 CPUs | 5 | 0 | |
@@ -787,7 +787,7 @@ Item 3 of §8's order. HTTP against apps/Web now serves 25% more requests per se
 
 ### A crash a faster client exposed: runtime-async and tier-0 reclaim
 
-With the new load generator, apps/Web panicked on every run (#GP in `AsyncHelpers.DispatchContinuations` reading int3 filler), on the commit before this work too. A runtime-async method's continuation points at resume data in the code version that suspended it, and the resumption stub calls the method through its precode. When such a method tiered up with a continuation pending, the tier-0 code was freed once no stack held it (OS-Plan D42), and the continuation read the freed data; with the tier-0 code kept, tier-1 code would have resumed a tier-0 continuation, whose layout and state numbering differ. Methods of the async calling convention are now compiled optimized from the start (OS-Plan D61). Neither first request nor Roslyn moved beyond noise (below).
+With the new load generator, apps/Web panicked on every run (#GP in `AsyncHelpers.DispatchContinuations` reading int3 filler), on the commit before this work too. A runtime-async method's continuation points at resume data in the code version that suspended it, and the resumption stub calls the method through its precode. When such a method tiered up with a continuation pending, the tier-0 code was freed once no stack held it (OS-Plan D42), and the continuation read the freed data; with the tier-0 code kept, tier-1 code would have resumed a tier-0 continuation, whose layout and state numbering differ. Methods of the async calling convention are now compiled optimized from the start (OS-Plan D61). The cost, three boots each of the commits before and after (`7a7b427`, `000eae6`): the first HTTP request 382 (381–406) → 417 (392–417) ms, since apps/Web's async methods compile optimized cold; `Shell ready` 459 (456–465) → 455 (454–458) ms and Roslyn 4.47 s (4.47–4.47) → 4.47 s (4.47–4.49) unchanged.
 
 ### Load generator
 
@@ -797,7 +797,7 @@ The bench's HTTP part now runs apps/Web in the background: the first request aft
 
 ### Where the time went
 
-The profile at 5,000 requests/s (spinning off, before idle polling): `PoolScheduling.Unpark` 14.8% of busy samples, `WaitSubsystem.TrySignalToSatisfyWait` 10.1%, `PoolScheduling.Park` 9.6%, `KernelEvent.Wait` 5.2%, the virtio-net send 6.4%. These functions run with interrupts off for their lock, so the samples land where interrupts come back on: what they measure is the wake (`MakeReady` and its IPI, an exit to the hypervisor) and the switch. Each request took 12.8 switches and 5.2 wake IPIs at that load (network receive thread, socket engine, pool worker, and back).
+The profile at 5,000 requests/s (spinning off, before idle polling): `PoolScheduling.Unpark` 14.8% of busy samples, `WaitSubsystem.TrySignalToSatisfyWait` 10.1%, `PoolScheduling.Park` 9.6%, `KernelEvent.Wait` 5.2%, the virtio-net send 6.4%. These functions run with interrupts off for their lock, so the samples land where interrupts come back on: what they measure is the wake (`MakeReady` and its IPI, an exit to the hypervisor) and the switch. Each request took 12–13 switches and about 5 wake IPIs at that load (network receive thread, socket engine, pool worker, and back).
 
 ### Spin and idle polling, measured
 
@@ -836,7 +836,7 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 | … guest busy / QEMU host CPU per request | 254.8 (251.3–255.2) / 561.4 (561.2–561.6) µs | 289.4 (287.5–294.7) / 520.4 (511.2–522.2) µs |
 | HTTP one connection: p50 / p99 | 0.101 (0.101–0.103) / 0.136 (0.128–0.138) ms | 0.074 (0.073–0.075) / 0.123 (0.113–0.128) ms |
 | apps/Web idle 5 s: guest busy | 2.4 (2.2–2.5) ms/s | 2.6 (2.5–2.7) ms/s |
-| First HTTP request (boot image) | 416 (379–417) ms | 402 (389–413) ms |
+| First HTTP request (boot image; both with D61) | 416 (379–417) ms | 402 (389–413) ms |
 | `Shell ready` after kernel entry (boot image) | 458 (450–459) ms | 452 (445–454) ms |
 | `net bench`: TCP via the host, TCP / UDP round trip | 105 MiB/s (93–111), 58 (56–78) / 72 (72–72) µs | 117 MiB/s (110–118), 36 (32–40) / 40 (36–53) µs |
 | `bench.pingpong` round trip (two wakes and switches) | 37.0 (36.6–37.0) µs | 20.6 (20.3–20.9) µs |
@@ -854,8 +854,10 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 
 ### Tests
 
-- In-kernel `smp.timed_waits_race_wakes` (above).
+- In-kernel `smp.timed_waits_race_wakes` (above): in `make matrix` 4, 8, 16 and 32 waiters on 1, 2, 4 and 8 CPUs, 9,000–97,000 waits each, a third to two fifths of them timed out, none early or lost; under GC stress 48,000 waits.
 - `make check` passed on its first run: unit, BIOS and UEFI suites (164 each), the system, GPU and UEFI system tests.
+- `make matrix` passed on its first run: UEFI (164), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (164 each), `make test-gcstress` (60).
+- `make venus-test` passed on its first run: all twelve harness captures match their references, all thirteen measurements within the baseline, the suites under virtio-gpu-gl (164), then QEMU's known crash at exit (Tech-Debt T14), after the system run and after the suites. T21 and T22 did not appear.
 
 ### Next
 
