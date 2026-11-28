@@ -64,7 +64,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
   - Then exact classes and type layout.
   - Every answer must be sound in an open world: apps load later, so a type that is the only implementation today may not be tomorrow. Answers that depend on run-time state (a constructor has run, a field's current value or class) follow the D40 resolution.
 - **S2: resolve the D40 tax** as decided in §3.
-- **S3: AVX/AVX2 for JIT-compiled code.**
+- **S3: AVX/AVX2 for JIT-compiled code** (done, with AVX-512: results in §12).
   - The saved state is sized from CPUID on every path that saves it (context switch, interrupt entry, any nested save).
   - Cached code stays keyed to the ISA fingerprint, which P8 already does.
   - The kernel image keeps its v2 floor.
@@ -115,7 +115,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - ~~**Reference baseline**~~: settled in S0. Both are recorded: upstream .NET on the same CPU (in host user mode) is the absolute target, and this system's earlier numbers show progress (§8).
 - ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if S1's run-time-dependent answers measure a gain they cannot get otherwise; call binding (E30, §10) did not need it.
 - **The pool's spin before parking:** whether os.net keeps upstream's spin count, given that half of HTTP's busy time is spinning, parking and waking (§8), and what that does to latency.
-- **AVX default:** whether it is on when running under TCG, and whether there is a command-line switch to force v2.
+- ~~**AVX default**~~: settled in S3 (§12, OS-Plan D59). On by default, AVX-512 included, under TCG as under KVM (TCG offers AVX2 and no AVX-512, and its AVX2 code measured faster than its SSE code); `isa=v2` forces x86-64-v2, `isa=v3` caps at AVX2.
 - **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size.
 - **Where PGO data lives:** whether it persists in the code cache, if S5 goes ahead.
 - **OS-Plan numbering:** whether this becomes P10, and how its stages map onto commits.
@@ -659,3 +659,101 @@ Both of the first two are `NativeHeap.Free`, once per unwind record and once per
 - `make venus-test` passed on its second run: every harness scene against its reference image, every measurement within its baseline (13), the suites under virtio-gpu-gl (160), then QEMU's known crash at exit (T14). The first run failed in `gpu wait-mode 20` when a host Mesa warning on QEMU's stderr split the step's marker in the harness's merged stream (Tech-Debt T22).
 - New debt: R36 (the GC's range is the heap), T21 (one-off allocation count in `gpu bench`), T22 (the Venus harness's merged stream). E23 is retagged Any with its Roslyn numbers; E31 and T15 are closed.
 - **Next**, by §8's order: the pool's spinning and parking (R35), then S4 (the fixed cost of each collection, which now weighs more in parallel allocation), S3 and S5. On memory: R36 and E23, which together decide how much headroom the 512 MiB guests keep.
+
+## 12. S3 result
+
+S3 is done, with AVX-512: JIT-compiled code is given the highest x86-64 level whose state the kernel saves, v4 on the S0 host (OS-Plan D59). The vectorised span, string and UTF-8 paths are 2.2–4.7 times as fast and at stock .NET's numbers; `List<long>.Contains` is 1.3 times as fast. Nothing else moved beyond noise, and an interrupt costs what it did unless it lands in vector code, where it costs 4 ns more.
+
+### What was done
+
+- **Extended state** (`Arch/X64/ExtendedState.cs`, `isr_common` in `boot/entry.S`):
+  - XCR0 enables the AVX state when the CPU has v3's instructions (AVX, AVX2, BMI1/2, F16C, FMA, LZCNT, MOVBE: the groups upstream's `minipal_getcpufeatures` requires) and leaf 0xD lists the state; the opmask and ZMM state likewise for v4 (AVX-512 F, BW, CD, DQ, VL). Application processors enable the same XCR0.
+  - The save area is sized from CPUID leaf 0xD for exactly what XCR0 enables: 2,432 bytes compacted at v4 (2,688 standard), 832 at v3, 576 at v2.
+  - Interrupt entry saves with XSAVEC when the CPU has it, XSAVE otherwise, 64-byte aligned on the interrupted thread's stack, and restores with XRSTOR. XSAVEC skips components in their initial state, so an interrupt of code whose upper halves are clean writes what v2 wrote. XSAVEOPT is not used: its modified optimization may skip a component unchanged since the last XRSTOR from the same address, and this area is stack that other frames reuse in between.
+- **Every save path.** Interrupt entry is the only one. Every interrupt and exception (timer preemption, the collection's stop IPI, wake-up and TLB IPIs, device interrupts, page faults on the #PF stack, NMI and #MC on theirs, nested interrupts) saves the whole enabled state on the stack it runs on and restores it on the way out, so the state survives nesting, a switch inside the handler and resuming on another CPU. A switch at a call (`osnet_switch_context`: blocking, yielding, a new thread's first switch) saves none, because the SysV ABI makes every vector and opmask register caller-saved. The kernel's own code is v2 and touches only XMM registers, inside handlers whose entry saved the thread's state. The allocation fast paths (R33) use no vector registers; the GC runs with interrupts off and has no vectorised sort compiled in.
+- **Upper-state hygiene.**
+  - Interrupt entry issues VZEROUPPER after the save when AVX state is on, so the handlers' legacy-SSE code never runs after dirty upper halves; the restore brings them back.
+  - The switch clears the vector registers whole (VZEROALL, then ZMM16–31 at v4) where it cleared XMM0–15, for the conservative collector's sake as before (P6).
+  - Zen 5 has no AVX-SSE transition penalty, so neither is measurable on this host. JIT-compiled code still calls the kernel's legacy-SSE `memmove` and `memset` with whatever upper state it has; RyuJIT emits VZEROUPPER only in prologs and epilogs of methods with 256-bit code and before P/Invokes (Tech-Debt R37).
+- **The JIT's ISA** (`JitHost.InstructionSets`): AVX and AVX2 at v3; AVX512, plus AVX512v2 and AVX512v3 where the CPU has IFMA/VBMI and BITALG/VBMI2/VNNI/VPOPCNTDQ, at v4, as upstream CoreCLR passes them.
+  - The Vector128 flag passed before is dropped. RyuJIT takes such a flag as a preferred vector width of 128 bits, which would have kept Vector256 and Vector512 unaccelerated whatever else it was given; without one it derives them from AVX and AVX512.
+  - Vector&lt;T&gt; stays 16 bytes (VectorT128): the app type system lays it out at 16 bytes. Stock .NET makes it 32 bytes on AVX2 hardware (Tech-Debt E35).
+  - The code cache's ISA fingerprint hashes these flags, so an image trained at another level or on another CPU is refused whole ("made for another instruction set"). A boot with `isa=` below the training boot's level therefore starts cold (Tech-Debt E37).
+- **Switch and default** (§7, D59): `isa=v2`, `isa=v3` or `isa=v4` on the kernel command line caps the level; without one it is the highest the CPU allows. The boot log's `cpu:` line reports the save area, the level and XCR0 (`extended-state=2432 B compacted, isa=v4 of v4, xcr0=0x...e7`).
+- **Tooling:** `bench.interrupts` (a million breakpoints to a handler that returns at once, clean and then with every register of the enabled width dirty), `bench.pingpong` (apps/SchedBench's new `pingpong`: two threads wake each other through a pair of events).
+
+### Why AVX-512 is on by default
+
+v3 against v4 on the same image (below): v4 is faster on five of the six vector benchmarks, 1.2–1.8 times, and slower on one, `span.indexofany.char4k` (67 against 48 ns), as stock .NET's AVX-512 path is (66.7 ns). The cost is 4 ns on an interrupt that lands in code with dirty ZMM state, and nothing on any workload. The risk, state the stress test checks, is the same machinery as for AVX. Zen 5 executes 512-bit operations on full-width units. CPUs that lower their clock under 512-bit code (Skylake-SP to Cannon Lake) would want `isa=v3`, which upstream approximates by defaulting `PreferredVectorBitWidth` to 256 on them; os.net does not detect them.
+
+### TCG
+
+TCG (QEMU's `-cpu max`, one boot each, not KVM) implements AVX2 and not AVX-512 or XSAVEC, so the default there is v3 with XSAVE. Its AVX2 code was faster than its SSE code on all seven vector benchmarks run: `span.indexof.byte4k` 1,472 against 2,411 ns, `string.indexof.ordinal4k` 6,165 against 10,472 ns, `utf8.encode.ascii4k` 3,285 against 3,594 ns, `utf8.decode.ascii4k` 2,204 against 4,332 ns, with equal checksums. So AVX stays on under TCG too, and §7's decision needs no hypervisor check.
+
+### Method
+
+Host, guest and method as in §8–§11: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS; three boots per configuration (six for Roslyn, interleaved), each cell the median with (min–max) across boots. The host was 0.3–0.9% busy over the 3 s before each run. "Before" is commit `b61bb92` (the tooling alone, on `18f6972`); v2, v3 and v4 are S3's image (`8539abe`) booted with `isa=v2`, `isa=v3` and by default. A capped boot refuses the boot image's code cache, which was trained at v4, so v2 and v3 compile their CoreLib code in the boot; the microbenchmarks are timed after warm-up and do not see that. One baseline `net bench` boot hung with every CPU idle (Tech-Debt T20) and was rerun.
+
+### Microbenchmarks (ns per operation)
+
+| benchmark | before | v2 | v3 | v4 (default) | stock .NET | stock, EnableAVX=0 |
+|---|---:|---:|---:|---:|---:|---:|
+| `span.indexof.byte4k` | 68.4 (67.4–69.2) | 69.2 (67.6–69.7) | 25.4 (25.3–26.6) | 14.5 (14.4–19.4) | 16.0 | 70.9 |
+| `span.indexofany.char4k` | 195 (102–195) | 102 (102–102) | 48.0 (47.9–48.0) | 67.0 (59.0–67.0) | 66.7 | 116 |
+| `span.sequenceequal4k` | 72.0 (71.7–73.1) | 71.4 (64.2–72.7) | 29.5 (29.5–29.6) | 23.9 (23.9–24.0) | 23.8 | 112 |
+| `string.indexof.ordinal4k` | 253 (253–254) | 299 (254–301) | 158 (146–158) | 115 (115–116) | 99.2 | 207 |
+| `utf8.encode.ascii4k` | 103 (102–104) | 103 (101–103) | 51.0 (50.8–51.2) | 37.3 (36.8–38.4) | 37.6 | 101 |
+| `utf8.decode.ascii4k` | 101 (100–101) | 105 (101–106) | 49.7 (49.6–49.8) | 32.1 (31.1–32.6) | 30.9 | 99.2 |
+| `utf8.encode.mixed4k` | 1790 (1783–1791) | 1793 (1785–1797) | 1768 (1766–1775) | 1767 (1766–1770) | 1603 | 1548 |
+| `list.int64.contains` | 4.22 (4.22–4.23) | 5.23 (5.21–5.27) | 3.47 (3.29–3.47) | 3.30 (3.23–3.32) | 1.98 | 3.65 |
+| `list.struct32.contains` | 11.6 (11.6–11.7) | 12.5 (12.4–12.5) | 9.51 (9.09–12.9) | 9.48 (9.20–12.2) | 5.02 | 5.21 |
+| `string.gethashcode64` | 27.7 (27.7–27.8) | 27.7 (27.7–27.7) | 27.7 (27.7–27.7) | 27.7 (27.7–27.8) | 27.2 | 27.1 |
+
+- **Checksums** were equal in every run of every configuration, all 49 benchmarks: v2, v3 and v4 compute the same results (§6). `ee.vectorized_bcl_matches_scalar` checks the same paths against scalar loops at every length to 200 bytes in the suites.
+- `span.indexofany.char4k` was bimodal before S3 (§8); it is not at any level now. `string.indexof.ordinal4k` at v2 was 254 ns in one boot and 299–301 in two.
+- String hashing (Marvin) is scalar; `list.string16.contains` compares 32-byte strings through calls (§10), 124 → 128 ns at v4 and 124 at v3.
+- **The other 39 benchmarks** do not move with the level. At v4, 32 are within ±5% of before; `dict.int.lookup` (+5.8%), `dict.int.insert` (+5.4%) and `cast.isinst.class` (+5.1%) are slower, `cast.castclass.class` (−7.8%) and `cast.array_store` (−6.8%) faster, and two below 0.4 ns flip between two values as in §9. The same benchmarks move as much or more at v2 and v3 on the same image (casts −12% to +10%, `dict.int.lookup` +9%), so they are the image's layout (§9–§11), not the ISA. Calls, sorting, LINQ, locks, exceptions and allocation are unchanged.
+
+### Interrupts and switches
+
+| | before | v2 | v3 | v4 (default) |
+|---|---|---|---|---|
+| Interrupt round trip, clean state (`bench.interrupts`, ns) | 166 (166–167) | 163 (163–165) | 161 (160–161) | 166 (166–167) |
+| Interrupt round trip, every register of the width dirty | — | — | 161 (160–161), YMM | 170 (170–171), ZMM and opmask |
+| Ping-pong round trip, two wake-ups and switches (`bench.pingpong`, µs) | 37.9 (37.4–38.1) | 37.8 (37.3–38.1) | 36.2 (36.1–36.4) | 36.3 (36.0–36.7) |
+| `schedbench blocking`: queued work's start with every worker blocked | 0 ms in all four ways | — | — | 0 ms in all four ways |
+
+- XSAVEC makes the save area's size irrelevant while the upper state is clean: v4's clean round trip equals v2's XSAVE of 576 bytes before. Saving and restoring 2.2 KiB of dirty ZMM and opmask state adds 4 ns.
+- A switch at a call saves nothing at any level. The ping-pong is 18 µs per wake-up, nearly all of it an idle CPU's HLT exit and IPI under KVM; S3 left it within 5%, faster if anything.
+
+### Workloads (no regressions)
+
+| | before | S3 (v4) |
+|---|---|---|
+| Roslyn, `ee.csc_compiles_and_runs` (6 boots each, interleaved): test / compile / unload | 4.14 s (4.13–4.15) / 3.76 s (3.75–3.77) / 61 ms (59–62) | 4.15 s (4.14–4.24) / 3.77 s (3.76–3.84) / 58 ms (50–61) |
+| apps/Primes, sequential / `Parallel.For` | 951 ms (949–953) / 306 ms (296–318) | 949 ms (948–952) / 297 ms (249–312) |
+| `schedbench primes`, one thread per CPU | 240 ms (240–246) | 240 ms (240–248) |
+| `schedbench alloc 512`, sequential / parallel (9 runs) | 63 ms (51–76) / 31 ms (27–54) | 50 ms (49–63) / 30 ms (25–42) |
+| HTTP, eight connections (boot image / warm / cold) | 17,094 / 17,219 / 17,185 requests/s | 17,265 / 17,354 / 17,301 requests/s |
+| HTTP, one at a time, median (boot image / warm) | 0.16 / 0.16 ms | 0.18 / 0.11 ms |
+| `Shell ready` after kernel entry: cold / boot image / warm | 675 (670–682) / 477 (468–499) / 431 (421–434) ms | 682 (680–689) / 476 (475–497) / 424 (422–433) ms |
+| First HTTP request: cold / boot image / warm | 396 (393–398) / 366 (327–392) / 165 (164–376) ms | 397 (396–399) / 363 (328–370) / 165 (165–166) ms |
+| `net bench`, TCP via the host (boot image), TCP / UDP round trip | 107 MiB/s (103–112), 70 / 72 µs | 105 MiB/s (103–111), 67 / 70 µs |
+
+- Roslyn's first three boots each read 4.13–4.14 s before and 4.14–4.17 s after; the next three, interleaved, 4.14–4.15 s and 4.14–4.24 s, the one 4.24 s an outlier in a run that was otherwise the same. The medians differ by 0.2%.
+- Cold boot (`jitcache=off`) reached the shell 7 ms later by median (1%), with ranges that do not overlap: more JIT work for code with 512-, 256- and 128-bit paths is plausible and small. The boot image's and warm starts are unchanged.
+- The allocation benchmark's sequential run is bimodal from boot to boot in both images (§11).
+
+### Tests
+
+- **`smp.vector_state_survives_preemption`** (new, in the SMP and GC stress suites): 2n+1 threads on n CPUs each hold values of their own in every register of the enabled state (ZMM0–31 and k0–7 at v4) for about 40 µs at a time and check them after every hold, while the timer preempts them, the test thread collects every 5 ms (each collection stops every CPU by IPI), and the holders sleep every 16 holds so idle CPUs take preempted holders from others. A hold that ends on another CPU than it started on was interrupted, switched out and resumed there; the test runs until 20 such holds or 3 s. With the save cut back to x87 and SSE as a negative control, this test and `interrupts.extended_state_preserved` both failed (852,728 and 232 corrupted words).
+  - Results in `make matrix` (all at v4, ZMM and opmask): 1 CPU, 21,944 holds on 3 threads (none can move); 2 CPUs, 40,998 holds, 680 moved; 4 CPUs, 81,286 holds, 1,504 moved; 8 CPUs, 159,671 holds on 17 threads, 1,861 moved; GC stress (4 CPUs, a collection every 2,000 allocations), 80,287 holds, 1,489 moved. About 200 collections ran in each, 3,100–22,400 context switches, and no word changed in any run, nor in `make check`'s BIOS and UEFI suites or the earlier runs at v2 and v3.
+- **`interrupts.extended_state_preserved`** now loads every register of the width and its breakpoint handler sets them all to ones before its floating-point work.
+- **`ee.vector_isa_matches_saved_state`**: JIT-compiled code reports exactly the widths whose state is saved (Vector128/256/512, AVX2, AVX-512F) and Vector&lt;T&gt; at 16 bytes, at v2, v3 and v4; explicit 256- and 512-bit arithmetic is right lane by lane.
+- **`ee.vectorized_bcl_matches_scalar`**: span `IndexOf`, `LastIndexOf`, `IndexOfAny`, `IndexOfAnyExcept`, `Count`, `SequenceEqual`, `SequenceCompareTo`, `Array.IndexOf`, ordinal `string.IndexOf`, UTF-8 transcoding, `ToUpperInvariant` and `Ascii.IsValid` against scalar loops, at every length from 0 to 200 and every position of the sought value; passed at v2, v3 and v4.
+- **Gates**, each on its first run: `make check` (unit 140, BIOS and UEFI suites 163 each, the system, GPU and UEFI system tests), `make matrix` (UEFI 163, the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs 163 each, `make test-gcstress` 59) and `make venus-test` (all twelve harness captures match their references, all thirteen measurements within the baseline, the suites under virtio-gpu-gl 163, then QEMU's known crash at exit, Tech-Debt T14). T15 did not recur; T21 and T22 did not appear.
+
+### Next
+
+- New debt: E35 (Vector&lt;T&gt; stays 16 bytes), E36 (AES, GFNI, SHA and the other non-AVX sets are not passed), E37 (a boot image's cache is refused at another level), R37 (VZEROUPPER before the kernel's legacy-SSE helpers, unmeasured on Intel). T20 recurred once, on the baseline image.
+- By §8's order: the pool's spinning and parking (R35), S4 and S5.
