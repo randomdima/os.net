@@ -1,0 +1,106 @@
+using AngleSharp;
+using AngleSharp.Css;
+using AngleSharp.Css.Dom;
+using AngleSharp.Css.Parser;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+using HtmlSpike;
+using Mini = HtmlSpike.Mini;
+
+// htmlspike [SCALE] [ITERATIONS]: the U1 spike's document and style workloads (UI-Plan.md §3.2).
+int scale = args.Length > 0 ? int.Parse(args[0]) : 4;
+int iterations = args.Length > 1 ? int.Parse(args[1]) : 9;
+const string P = "htmlspike";
+
+var corpus = new Corpus(scale);
+Console.WriteLine($"{P}: {corpus.ElementCount} elements, {corpus.RuleCount} rules, html {corpus.Html.Length / 1024} KiB, " +
+                  $"css {corpus.Css.Length / 1024} KiB, {Environment.ProcessorCount} CPUs");
+
+// AngleSharp: parsing only, then the stylesheet alone, then a document with CSS enabled and every element's computed style.
+var htmlParser = new HtmlParser();
+Bench.Run(P, "anglesharp.parse_html", iterations, () => htmlParser.ParseDocument(corpus.Html).All.Length);
+var cssParser = new CssParser();
+Bench.Run(P, "anglesharp.parse_css", iterations, () => cssParser.ParseStyleSheet(corpus.Css).Rules.Length);
+
+var context = BrowsingContext.New(Configuration.Default.WithCss());
+IDocument document = context.OpenAsync(r => r.Content(corpus.Html)).GetAwaiter().GetResult();
+IElement[] all = document.All.ToArray();
+Bench.Run(P, "anglesharp.compute_all", Math.Min(iterations, 3), () =>
+{
+    long sum = 0;
+    foreach (IElement e in all)
+        sum += document.DefaultView.GetComputedStyle(e).GetPropertyValue("color").Length;
+    return sum;
+});
+IElement toggled = document.GetElementById(corpus.ToggleId);
+IElement[] subtree = toggled.QuerySelectorAll("*").Prepend(toggled).ToArray();
+Bench.Run(P, "anglesharp.restyle_subtree", Math.Min(iterations, 3), () =>
+{
+    toggled.ClassList.Toggle("active");
+    long sum = 0;
+    foreach (IElement e in subtree)
+        sum += document.DefaultView.GetComputedStyle(e).GetPropertyValue("color").Length;
+    return sum;
+});
+Console.WriteLine($"{P}: anglesharp restyle covers {subtree.Length} elements");
+// The same through the cascade that reuses the parent's result (one level per element instead of the whole ancestor chain).
+var styles = document.DefaultView.GetStyleCollection(context.GetService<AngleSharp.Css.IRenderDevice>() ?? new AngleSharp.Css.DefaultRenderDevice());
+long WalkWithParent(IElement e, ICssStyleDeclaration parent)
+{
+    ICssStyleDeclaration declarations = styles.ComputeDeclarationsWithParent(e, parent);
+    long sum = declarations.GetPropertyValue("color").Length;
+    foreach (IElement child in e.Children)
+        sum += WalkWithParent(child, declarations);
+    return sum;
+}
+Bench.Run(P, "anglesharp.compute_all_with_parent", Math.Min(iterations, 5), () => WalkWithParent(document.DocumentElement, null));
+ICssStyleDeclaration toggledParent = styles.ComputeDeclarations(toggled.ParentElement);
+Bench.Run(P, "anglesharp.restyle_subtree_with_parent", Math.Min(iterations, 5), () =>
+{
+    toggled.ClassList.Toggle("active");
+    return WalkWithParent(toggled, toggledParent);
+});
+
+
+// The prototype: strict parser, sealed DOM, typed declarations, rules bucketed by atom, style sharing.
+Mini.Atoms atoms = null;
+Mini.Document mini = null;
+Bench.Run(P, "mini.parse_html", iterations, () =>
+{
+    atoms = new Mini.Atoms();
+    mini = Mini.HtmlParser.Parse(corpus.Html, atoms);
+    return mini.ElementCount;
+});
+Mini.StyleSheet sheet = null;
+Bench.Run(P, "mini.parse_css", iterations, () =>
+{
+    sheet = Mini.StyleSheet.Parse(mini.StyleText, atoms);
+    sheet.BuildIndex(atoms.Count);
+    return sheet.Selectors.Count;
+});
+var engine = new Mini.StyleEngine(sheet, atoms.Get("inline"), atoms.Count + 1);
+int active = atoms.Get("active");
+Mini.Element target = Mini.StyleEngine.Find(mini.Root, atoms.Get(corpus.ToggleId));
+int[] targetClasses = target.Classes;
+foreach (bool filter in new[] { false, true })
+{
+    engine.UseAncestorFilter = filter;
+    target.Classes = targetClasses;
+    string variant = filter ? "mini.filtered" : "mini";
+    Bench.Run(P, variant + ".compute_all", iterations, () =>
+    {
+        engine.Shared = engine.Computed = engine.MatchedRules = 0;
+        engine.StyleTree(mini.Root);
+        return Mini.StyleEngine.Checksum(mini.Root);
+    });
+    Console.WriteLine($"{P}: {variant} computed {engine.Computed}, shared {engine.Shared}, " +
+                      $"{(double)engine.MatchedRules / Math.Max(1, engine.Computed):0.0} rules matched per computed style");
+    Bench.Run(P, variant + ".restyle_subtree", iterations, () =>
+    {
+        target.Classes = target.HasClass(active) ? target.Classes.Where(c => c != active).ToArray() : [.. target.Classes, active];
+        engine.Restyle(target);
+        return Mini.StyleEngine.Checksum(target);
+    });
+}
+Console.WriteLine($"{P}: done, {GC.CollectionCount(0)} gen0 / {GC.CollectionCount(2)} gen2 collections");
+return 0;

@@ -1,0 +1,359 @@
+# UI engine plan: U1, static HTML on screen
+
+This plan details U1 of [UI-Plan.md](UI-Plan.md): an engine that reads HTML and CSS from disk, styles and lays them out, and draws them full screen through Vulkan, with no input, script or network.
+
+U1 also builds the engine that U3–U6 extend. So its structure is decided here for those later phases too, while its feature set is U1's alone.
+
+- **Grounding:** the spike [spikes/u1-html](spikes/u1-html/README.md), which measured packages and a prototype on os.net and on stock .NET.
+- **The aim:** the engine is native to os.net (.NET from end to end, shaped by this runtime's costs), fast, efficient in memory and allocation, and open to extension without reshaping it.
+
+Each section below fixes the direction and its constraints. Details that are better decided with the code at hand are listed as that section's open details.
+
+## 1. Starting point
+
+- **UI-Plan's decisions:**
+  - Vulkan is the only renderer, and the text console is the fallback.
+  - The engine is our own, text included: no managed shaping package meets OS-Plan §5.4's licence rule.
+  - The CSS subset is explicit, the markup is strict, and the engine runs as one app holding the screen.
+- **The front end lacks three things the renderer needs** (Tech-Debt.md): samplers and sampled images (S38), suballocation (S39), and showing a frame as soon as it is ready (S41).
+- **What the spike measured,** in the guest under KVM with the code cache warm:
+  - A prototype written to UI-Plan §4.2's rules (sealed classes, dense atoms, arrays, typed values) styles a page of 2,852 elements and 341 rules in **1.08 ms**, and restyles a 178-element subtree in **0.067 ms**. That is within 1.1–1.3 times stock .NET.
+  - AngleSharp.Css needs 52.7 ms and 7.6 MiB through its best API, and 1.05 s and 261 MiB through `GetComputedStyle`. It runs at 2.6 times stock.
+  - An ancestor filter is worth 2.4 times for styling. Sibling style sharing hit 11 of 2,843 elements.
+  - Parsing runs at 2.9 times stock, because interning names through `Dictionary<string, int>` pays os.net's interface-call cost.
+  - SixLabors.Fonts 3.2.1 shapes 10,000 characters in 1.76 ms with no allocations. Its own text layout allocates 5.8 MiB for the same text, and its first shaping call takes 1.8 s in the guest. Its licence is conditional, and its Release builds need a licence key, so OS-Plan §5.4 excludes it. The text layer is our own (§4.6); the spike's shaping time is a yardstick for it.
+- **What references say** (each checked in its source):
+  - **Ladybird (BSD-2):**
+    - Style is computed in `matching`, `cascade`, `compute`, `sharing`, `bloom`, `rules` and `invalidation` stages, with a counting ancestor filter (4,096 slots) and rules bucketed by their subject's most selective key.
+    - Layout keeps used values apart from the box tree and runs "measurement" passes whose state it throws away.
+    - Its display list is backend-neutral: a replay trait with one player.
+    - Since 2026 its layout and painting are in Rust.
+  - **Taffy (MIT):**
+    - It implements block, flex and grid layout over tree traits, in `f32`.
+    - Each node has a cache of 9 measurement entries plus its final layout.
+    - About 1,690 HTML fixtures are turned into tests by laying them out in headless Chrome.
+  - **Zed's GPUI (Apache-2.0):**
+    - Primitives are batched by kind and draw order: quads, shadows, sprites, paths.
+    - Rounded rectangles with borders are anti-aliased by signed distance at 0.5 px.
+    - Glyph atlases are packed with etagere.
+  - **Blink and WebKit** removed sibling style sharing in favour of caches keyed by the matched declarations.
+
+## 2. Goal and success criteria
+
+**U1 is done when:**
+
+- **The reference pages render.** Each feature of the U1 CSS subset (§4.4) has a page (`tests/ui/pages`), plus an "OS UI" page shaped like the spike's corpus.
+  - Their box geometry matches headless Chromium's exactly, in 1/64 px, for the same font files.
+  - Their pixels match Chromium's screenshots within a stated tolerance.
+  - The Taffy fixtures in the subset pass.
+- **The viewer app shows any reference page full screen on Venus.** A resized QEMU window lays the page out again.
+- **Budgets (§7) hold** in the guest under KVM: the time from file to first frame, styling, layout, painting, and first-use costs.
+- **An idle page costs nothing:** no submissions, no presents and no CPU time once shown. Nothing is allocated per frame.
+- **The engine core builds and runs its tests on stock .NET** with no os.net or Vulkan dependency. The renderer's tests run on lavapipe in `make check`.
+- **The extension points named in §4 exist and are used by U1's own features.** Adding a CSS property, a selector feature, a formatting context or a display-list command touches the places §4 names, and nothing else.
+
+**Not in U1:** input and its routing, `:hover` and `:focus`, scrolling, transitions and animations, forms, grid, floats beyond what flows need, bidi and complex scripts in the UI, SVG, JPEG, opacity layers, and invalidation finer than a subtree.
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+  F["markup file"] --> P["parser"] --> D["document"]
+  C["stylesheets"] --> CP["CSS parser"] --> S["style"]
+  D --> S --> L["layout"] --> PT["paint"] --> DL["display list"] --> R["Vulkan renderer"] --> SC["screen"]
+  T["text port: fonts, shaping, outlines"] -.-> L
+  T -.-> R
+  RES["resource port: files, images, fonts"] -.-> D
+  RES -.-> R
+```
+
+### 3.1 Assemblies
+
+- **The engine core:** document, parser, CSS, style, layout, paint and the display list.
+  - It depends only on the BCL.
+  - It defines the ports it needs: text, resources, and the consumer of the display list.
+- **The text library:** implements the text port: font files, shaping, Unicode data, line breaking, glyph rasterising and atlas packing (§4.6). It is separate so that complex-script shaping can grow there without touching the core.
+- **The renderer:** implements the display-list consumer over Vortice. It holds pipelines, the atlas textures, uploads and presentation. It is the only assembly that knows Vulkan.
+- **The viewer app:** composes the three, holds the screen, and offers the harness's options (§9).
+- **Where they live:** the libraries go in `/disk/shared` like Vortice, loaded once for every app, which U5 needs.
+- **Where they live in the repo:** a top-level `ui/` next to `host/` and `apps/` holds the core, the text library and the renderer, and the viewer is `apps/HtmlView`. Assembly names are fixed when the skeleton is created (U1.0).
+
+### 3.2 Threads and ownership
+
+- **One UI thread** owns the document and runs style, layout, paint and submission in that order.
+- **Other threads may only work on immutable inputs:** shaping a run, rasterising a glyph, decoding an image.
+- **The renderer owns every GPU object.** The core never holds one. Images and glyphs are named by ids that the renderer resolves.
+- **U1 runs every stage on the UI thread.** The spike's numbers leave no reason to parallelise. Doing so later is a measurement decision, not a structural one.
+
+### 3.3 Change flows through dirty state
+
+- Every node carries flags: its style is dirty, a descendant's style is dirty, its layout is dirty, a child needs layout, its paint is dirty.
+- Mutations go through document methods that set the flags. A frame runs each stage over the flagged parts only.
+- U1 sets everything dirty when a document or stylesheet loads, and on a mode change. U3's interaction then narrows what gets flagged without changing the stages.
+
+## 4. Layers
+
+### 4.1 Atoms and strings
+
+- **Every name** (tag names, attribute names, ids, classes, property names, keywords) is interned once into a dense int: an atom.
+- **The atom table is our own.** It is an open-addressing table over spans, with its hash computed inline. The spike's parse cost was `Dictionary<string, int>`'s interface calls (finding 5).
+- **Dense atoms let buckets, filters and keyword dispatch be arrays,** not hash maps. That was the basis of the spike's 1.1-times-stock result.
+- **Atoms of the user-agent stylesheet and of the property and keyword registries are static,** so they stay the same in every document.
+- **Open details:** whether atoms are case-folded at intern time (HTML names) or compared case-sensitively (ids and classes, by spec); what the per-document table bounds.
+
+### 4.2 Document
+
+- **Node types are sealed classes:** element, text, comment and document. They have parent, child and sibling links, plus a previous-element link for structural selectors.
+- **Elements keep their id, classes and attributes as atoms** in small arrays, with the original strings kept only where something reads them (attribute values, text).
+- **The document API is .NET-shaped, not the W3C IDL.** It covers creating, inserting, removing and moving nodes, and setting attributes, classes and text. Every mutation sets dirty state (§3.3).
+  - U4's authoring layer and U6's script bindings are built on this API; neither changes it.
+- **Element behaviour** (what `img`, `a` or later `input` do beyond being styled) lives in per-tag behaviour objects found through a registry, not in subclasses of element. In U1 only `img` has one (its source and intrinsic size).
+- **Open details:** whether text nodes keep `string` or a slice of the source; comment retention.
+
+### 4.3 Markup parser
+
+- **Strict, as UI-Plan §4.6 says:** well-formed markup only, with errors reported by file, line and column.
+- **It covers** void elements, the raw-text content of `style`, quoted attributes, comments, the doctype, and the full named-entity table, generated at build time from WHATWG's `entities.json`.
+- **Linked stylesheets** (`<link rel="stylesheet">`) and images load through the resource port.
+- **It feeds the document through the same construction API that U6's spec parser will use,** so the two parsers are interchangeable.
+- **Spike:** 0.69 ms for 133 KiB in the guest. With our own atom table it should be close to stock's 0.23 ms.
+- **Open details:** whether unknown elements are errors or plain elements (recommended: plain elements, with a diagnostic).
+
+### 4.4 CSS syntax and stylesheets
+
+- **A tokenizer and parser following CSS Syntax Level 3,** fully and not only as far as U1 needs. U6 reuses them unchanged; only the set of properties and selectors grows.
+- **A property registry is the one place a property is defined:** name, atom, inherited or not, initial value, value parser, how the computed value is derived, and which computed-style group holds it.
+  - Generated from a declarative list by a source generator (the repo has `framework/OsNet.Generators`), so ids, dispatch and computed-style fields cannot drift apart.
+  - Shorthands are registry entries that expand into longhands at parse time.
+- **Values are typed when parsed:** lengths with units, percentages, colours, keywords as atoms, and function values such as gradients, so the cascade does no parsing.
+  - A declaration containing `var()` keeps its tokens and is parsed after substitution, at computed-value time, as the spec requires.
+- **Selectors compile into a compact form:** compounds as arrays of simple tests, combinators, specificity, and the atoms required of ancestors (§4.5).
+  - New pseudo-classes (U3's `:hover`, `:focus`) are new kinds of simple tests that read element state flags.
+- **The user-agent stylesheet** is the subset of the WHATWG HTML rendering section's rules that U1's elements need. Ladybird's `Default.css` (BSD-2) is a reference that may be ported.
+- **U1's property and selector subset is UI-Plan §4.5's list.** Anything outside it produces a diagnostic naming the stylesheet location, and is otherwise ignored, as CSS ignores invalid declarations.
+- **Open details:**
+  - whether `!important` and `@media` (by viewport size) are in U1 (recommended: `!important` yes; `@media` with width and height only);
+  - `@font-face`, which needs the resource port and could be U1 or later.
+
+### 4.5 Style
+
+- **Rules are bucketed by their subject compound's most selective key:** id, then class, then attribute, then tag, then universal.
+  - Buckets are arrays indexed by atom.
+  - Each entry keeps the rule's order, its specificity and its required ancestor atoms.
+- **An ancestor filter rejects selectors before they are matched:** counts per atom of the ancestors' ids, classes and tags, kept as the style walk enters and leaves elements (spike: 2.4 times).
+  - **Recommended:** an exact array indexed by atom while the document's atoms fit a bound, else a counting Bloom filter of 4,096 slots, as Ladybird and WebKit use.
+- **Matching runs right to left.** The cascade orders matches by origin, importance, specificity and order.
+- **Computed styles are groups of related properties** (inherited text, box, border, background, flex, …). Each group is immutable and shared by reference: two elements whose box properties are equal share one box group, and an element that inherits everything shares its parent's text group.
+- **A cache of matched properties replaces sibling sharing** (finding 4). It is keyed by the identity of the matched rule list and of the parent's inherited groups, and reuses the computed groups.
+- **Invalidation (U3) builds on a feature index:** which ids, classes and attributes any selector tests, and in which position. U1 records it at stylesheet load and restyles whole subtrees; U3 turns it into invalidation sets.
+- **Budget:** about 1.1 ms for the spike's page in the guest (§7).
+- **Open details:** group boundaries; cache size and eviction; whether computed values resolve percentages (no: layout does, as the spec says).
+
+### 4.6 Text
+
+- **The text port** offers four things:
+  - font matching (family, weight, style, falling back over a list);
+  - shaping a run of one font, script and direction into glyph ids, clusters, advances and offsets;
+  - line-break opportunities;
+  - a glyph's outline or its coverage mask.
+
+  Layout and the renderer see only that port.
+- **The font reader is our own:** OpenType tables read from the font file's bytes, with no per-glyph objects:
+  - `cmap`, `hhea`, `hmtx`, `OS/2`, `name`, `head` and `maxp`;
+  - `glyf` and `loca` outlines (TrueType). CFF outlines follow when a chosen font needs them.
+  - stb_truetype (public domain or MIT; its C# port StbTrueTypeSharp, MIT) is the reference. Porting its code is allowed.
+- **The shaper is our own, Latin first:**
+  - cmap lookup;
+  - kerning from GPOS pair adjustment, falling back to `kern`;
+  - GSUB standard ligatures, if the chosen fonts use them;
+  - mark positioning once a script needs it.
+
+  Complex scripts (Arabic, Indic and others) come later, ported from HarfBuzz or HarfRust (both MIT), not written from scratch. The shaping interface already carries script, direction and features, so that port changes no caller.
+- **Unicode data is generated at build time from the Unicode Character Database** (Unicode License v3) into compact tables. It covers line-break classes, general categories, scripts, East Asian width, and later bidi classes and mirroring; invariant globalization gives the BCL none of it.
+  - **Line breaking (UAX 14)** is our own pair-table algorithm over those classes, tested with the UCD's own test file.
+  - **Bidi (UAX 9)** comes the same way when a phase needs it.
+- **Shaping results are cached** by (text, font, size, features) and reused across layouts. A relayout at another width never reshapes; it only breaks lines differently.
+- **Glyphs are rasterised once, on a worker thread, into coverage masks.**
+  - Our own signed-area accumulation from the font reader's outlines, as font-rs does (Apache/MIT).
+  - Keyed by glyph, font, size and subpixel position.
+  - Packed into atlas pages by a bucketed allocator, as etagere does (MIT/Apache).
+  - The renderer uploads new masks with the next frame.
+- **Fonts are bundled files:** Liberation Sans (Regular, Bold, Italic) and Liberation Mono (Regular), OFL-1.1 with TrueType outlines, in `third_party/fonts/liberation/` with their licence, as Terminus is. That is the minimum. Every font file stands alone, so more families and scripts are added later as files, with nothing else changing. Generic families map onto them. Chromium's references load the same files through `@font-face`, so metrics agree.
+- **Yardstick:** SixLabors.Fonts shaped 10,000 Latin characters in 1.76 ms in the guest, without allocations (spike, finding 6). Our shaper, which does less, should do at least as well.
+- **Open details:** subpixel positions per pixel (recommended: 4 horizontally, none vertically); the gamma and contrast curve for coverage; atlas page size (recommended: 1024², growing to the device limit).
+
+### 4.7 Layout
+
+- **The box tree is built from the document and computed styles:** `display` decides each element's box, anonymous block and inline boxes are inserted where CSS requires them, and `display: none` produces nothing. The tree is kept, and rebuilt only for subtrees whose `display` or structure changed.
+- **Each formatting context is a sealed implementation of one abstract interface:** block, inline, flex, and positioned placement for absolute and fixed. U3 adds scrolling containers, later phases grid and tables, each as a new implementation.
+- **Used values live apart from the boxes,** as Ladybird keeps them. A layout pass either measures, keeping only sizes and throwing the rest away, or commits.
+  - Intrinsic sizing (flex items, shrink-to-fit) measures without disturbing committed results.
+  - Each box caches measurements by their input constraints, as Taffy does with 9 entries plus the final layout. Relayout after a change reuses every cache entry whose inputs did not change.
+- **Units:** fixed-point integers of 1/64 px, which is Chromium's LayoutUnit, so geometry compares exactly with the references. Rounding to pixels happens only at paint.
+- **The block flow covers:** widths and heights (auto, length, percentage), the box model, margin collapsing, `min`/`max` sizes, and relative positioning.
+- **Inline layout covers:**
+  - Line boxes built from shaped runs and inline boxes, broken at UAX 14 opportunities under `white-space`, with `text-align`, `line-height` and baseline alignment for `vertical-align: baseline` and its simple keywords.
+  - Inline-block and images as atomic inlines.
+
+  This is the largest and riskiest part of U1 (§8).
+- **Flex** is a port of Taffy's flexbox algorithm, MIT with notices, moved onto our units and caches. Its fixtures come along as tests.
+- **Absolute and fixed positioning:** boxes are hoisted to their containing block and placed after the flow that contains them.
+- **`overflow: hidden`** produces a clip for painting; it does not scroll in U1.
+- **The output is a fragment tree:** positioned boxes, line fragments and glyph runs, in the units above, which painting reads.
+- **Open details:**
+  - whether fragments are pooled per box across relayouts (recommended, for U3's frequent relayouts);
+  - which `vertical-align` keywords U1 needs;
+  - how much of floats U1 needs (recommended: none, beyond what the reference pages show is needed).
+
+### 4.8 Paint and the display list
+
+- **Painting follows CSS 2.1 Appendix E:** stacking contexts, then within each the backgrounds and borders, then the block descendants, then inline content, then positioned descendants by `z-index`.
+- **The display list is a flat, backend-neutral sequence of commands** in plain structs from pooled arrays:
+  - solid and rounded rectangles;
+  - border rings with widths, colours and radii per side;
+  - linear gradients;
+  - glyph runs (glyph ids, positions, colour, font and size key);
+  - images (resource id, destination, sampling);
+  - clip push and pop (rectangle in U1, rounded later);
+  - layer push and pop (opacity, U3).
+
+  It holds resource ids, never GPU handles or font objects. Ladybird's command set is the reference for what comes later.
+- **The display list is partitioned by stacking context and subtree,** so U3 can rebuild only the parts whose paint is dirty and splice them back.
+- **Adding a command** means a struct, a builder call, and a case in each consumer. The renderer is the only consumer in U1; the test dumper is the second.
+- **Open details:** where pixel snapping happens (recommended: here, once, so every backend sees the same rectangles); text decoration as rectangles or its own command.
+
+### 4.9 Renderer
+
+- **It consumes the display list into per-kind instance arrays,** as GPUI does:
+  - quads (rounded rectangles with borders and solid or gradient fills);
+  - glyph sprites from the atlas;
+  - images;
+  - later shadows.
+
+  Each instance carries its draw order. Batches are cut where the order moves from one kind to another, or where the texture changes.
+- **Shaders compute coverage analytically,** in GLSL compiled to SPIR-V at build time (`Shaders.targets`):
+  - a rounded rectangle's signed distance clamped at half a pixel;
+  - an approximate inner edge for borders of unequal widths;
+  - fast paths for straight edges and interiors.
+
+  Clips in U1 are a content rectangle per instance.
+- **The atlas pages and images are sampled textures,** which needs S38. Instance and uniform data live in persistently mapped buffers suballocated from a few blobs, which needs S39.
+- **Frames are drawn when something changed, and shown when ready** (UI-Plan §4.3; S41). A frame re-records one command buffer with a handful of draws, which is simpler than reusing recorded buffers and costs about 0.1 ms. Instance data is rewritten only for changed partitions.
+- **Presentation:** a `VK_KHR_display` swapchain on the leased screen, as the samples do. A mode change or `VK_SUBOPTIMAL_KHR` triggers a relayout at the new size. On device loss the renderer rebuilds everything from the current display list, or gives the screen back to the console when no device opens.
+- **The renderer has to run on lavapipe too** (the stock-.NET tests in `make check`), so it uses only what both lavapipe and Venus offer.
+- **Open details:**
+  - one pipeline per kind or an uber-shader;
+  - the atlas format (R8 coverage; colour glyphs later);
+  - whether gradients are a quad fill mode or their own kind.
+
+### 4.10 Resources
+
+- **A resource port loads bytes by URL.** In U1 it serves `file:` URLs relative to the document's directory under `/disk`; U6 adds HTTP behind the same port.
+- **Decoders are found by content type through a registry.** U1 has PNG, which needs inflate. Inflate comes either as `System.IO.Compression`'s zlib shim in `OsNet.Platform`, for every app, or privately in the engine: UI-Plan §8's open decision.
+- **Images are decoded off the UI thread and uploaded by the renderer.** Their intrinsic size reaches layout through the `img` behaviour (§4.2), and loading a decoded image dirties that element's layout.
+
+### 4.11 The viewer app
+
+- **Usage:** `run htmlview PATH [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold]`, the samples' options where they apply (GPU-Plan V5).
+- **It reports diagnostics,** such as unsupported CSS or markup errors, on the console with locations. It never silently renders something else.
+- **On the host** the same app runs on stock .NET with lavapipe or RADV, which is how references and test frames are produced.
+
+## 5. Cross-cutting rules
+
+- **Performance:**
+  - UI-Plan §4.2 applies to the core: sealed classes, structs, arrays and spans, no LINQ or interface hierarchies on hot paths, nothing allocated per frame.
+  - Interfaces stay at ports, where they are called per run, per resource or per formatting context, never per glyph or per declaration.
+  - The spike shows the payoff: 1.1–1.3 times stock against 2.6 times for interface-based code.
+- **Allocation:** loading and changing a document allocates; frames don't. Caches are bounded and evict.
+- **Diagnostics:** every unsupported or malformed input yields a diagnostic with its source location, collected per document and printed by the viewer.
+- **Licences:**
+  - OS-Plan §5.4 applies: only licences with no further conditions, so nothing that needs a key, a registration or a commercial tier.
+  - Code under permissive licences (MIT, BSD, Apache-2.0, zlib, Unicode) may be ported, with notices in `THIRD_PARTY_NOTICES.md`: Taffy, Ladybird, GPUI, font-rs, etagere, stb_truetype, HarfBuzz and HarfRust, the UCD's data.
+  - Code under copyleft licences (MPL, LGPL) is read, never copied: Servo, WebRender, Blink's and WebKit's LGPL files.
+  - GPL is never copied, as OS-Plan §5.4 already says.
+- **Tests first on stock .NET** (OS-Plan principle 8): every layer below the renderer is tested there, and the renderer on lavapipe.
+
+## 6. Milestones
+
+| | Milestone | Shows | Gate |
+|---|---|---|---|
+| S38 | Samplers and sampled images | `vkCreateSampler` and `vkDestroySampler` through the Venus subset and encoder; image descriptor types (combined image sampler, sampled image, sampler, storage image) in set layouts, pools and descriptor writes; usage and layout checks; a textured sample uploaded through `vkCmdCopyBufferToImage`, with a reference image in the GPU harness | — |
+| S39 | Suballocation | small host-visible allocations carved out of a few blobs, mapped at offsets and freed by range; nothing left at app stop; the blob count and allocation time as baselines. Asynchronous object creation only if measurements show the round trips matter | S38 |
+| S41 | Show when ready | a present on an empty queue shown at once, capped at the display's rate; `MAILBOX`; a present-done signal from virtio-gpu's flush fence; present-to-shown latency as a baseline (target: render time plus about 2 ms); the existing scenes unchanged | S39 |
+| U1.0 | Foundations | Liberation Sans and Mono bundled (§4.6); the reference harness on the host (Chromium screenshots and geometry); the first reference pages; the skeleton under `ui/` and `apps/HtmlView`, with its test project in `make check` and the notices | S41 |
+| U1.1 | Document | atom table, document and its mutation API, strict parser with entities; parse tests and budgets | U1.0 |
+| U1.2 | CSS | tokenizer and parser, property registry and its generator, U1's properties and selectors, user-agent stylesheet, diagnostics | U1.1 |
+| U1.3 | Style | buckets, ancestor filter, cascade, inheritance, `var()`, computed groups, matched-properties cache; computed styles match Chromium's for the reference pages | U1.2 |
+| U1.4 | Text | text port; font reader; Latin shaper; Unicode tables generated from the UCD; UAX 14 breaking against the UCD's tests; shaping cache; font matching; glyph rasteriser and atlas packing | U1.0 |
+| U1.5 | Layout I | box tree, block, inline, positioned, overflow clips, images as atomic inlines; geometry matches Chromium's | U1.3, U1.4 |
+| U1.6 | Layout II | flex from the Taffy port; Taffy's block and flex fixtures in the subset | U1.5 |
+| U1.7 | Paint | paint order, display list and its partitions, dump format; display-list snapshots | U1.5 |
+| U1.8 | Renderer | pipelines, atlas textures, instance buffers, frames on change, swapchain, mode change, device loss; frames on lavapipe match the references | U1.7; S38, S39, S41 |
+| U1.9 | Viewer and images | the viewer app; PNG and inflate; reference pages in the guest through the harness; budgets recorded; the result section | U1.8 |
+
+- The front-end stages S38, S39 and S41 (Tech-Debt.md) come first, in that order. Each is a stage of its own in GPU-Plan's manner, with a harness scene, a result and its own commit. Only U1.8 depends on them, but doing them first means the renderer never waits on the front end, and the front end's risks (Venus, QEMU and lavapipe behaving differently) show up early.
+- U1.4 runs in parallel with U1.1–U1.3.
+- U1.6 and U1.7 can overlap.
+
+## 7. Budgets
+
+Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spike's "OS UI" page of about 3,000 elements and its stylesheet. U1.9 records the measured numbers, and these targets are revised against them.
+
+| Stage | Target | Spike |
+|---|---|---|
+| Parse markup | ≤ 0.5 ms | 0.69 ms, with `Dictionary` atoms |
+| Parse CSS and build the index | ≤ 0.5 ms | 0.34 ms |
+| Style every element | ≤ 1.5 ms | 1.08 ms |
+| Restyle a subtree of about 200 elements | ≤ 0.1 ms | 0.067 ms |
+| Shape the page's text, cold cache | ≤ 2 ms | SixLabors.Fonts: 1.76 ms per 10,000 characters |
+| Lay out the page | ≤ 3 ms | — |
+| Build the display list | ≤ 1 ms | — |
+| Record, submit and present a frame | ≤ 0.2 ms CPU | about 0.1 ms (GPU-Plan V4) |
+| File to first frame shown | ≤ 50 ms, after the first-use costs below | — |
+| First use in a process, everything but fonts | ≤ 100 ms | prototype 1–3 ms per stage |
+| Allocated per frame once warm | 0 B | — |
+| Idle page | 0 submissions, 0 presents | — |
+
+## 8. Risks
+
+- **Inline layout is where engines get hard:** line breaking with mixed fonts and inline boxes, baselines, `white-space`, margins and borders across line breaks. Mitigations: Ladybird's and Parley's designs as references, the reference pages per feature, and exact geometry comparison from the first line of code.
+- **Text metrics disagree with Chromium** even with the same font files: hinting, rounding of advances, line-height quirks. Mitigations:
+  - Chromium runs with `--font-render-hinting=none`, `--disable-font-subpixel-positioning`, `--disable-lcd-text`, `--force-device-scale-factor=1` and `--force-color-profile=srgb`.
+  - Geometry is compared first; pixels with a tolerance or with text masked.
+  - Whether headless Chromium honours each flag is checked in U1.0.
+- **Our own text stack is new code where engines usually reuse HarfBuzz and FreeType.** Mitigations:
+  - Latin only in U1, with fonts chosen so that kerning and standard ligatures are all they need;
+  - stb_truetype and HarfBuzz as references;
+  - shaping results compared against HarfBuzz's `hb-shape` on the host, with the same font files.
+- **The Taffy port** moves `f32` code onto fixed-point units and our caches. Mitigation: its fixtures run unchanged against the port.
+- **Front-end prerequisites** (S38, S39, S41) gate U1.8, and Venus, QEMU or lavapipe may behave differently from what the front end expects. Mitigation: they are done first, each with its own harness scene.
+- **Conservative GC roots:** large document graphs are scanned conservatively (R29), so stale words can pin objects longer. This is not a correctness risk, but documents should be released explicitly when replaced, which also lets U5 unload them.
+- **Scope creep:** pages that "almost work" pull in properties one at a time. Mitigation: the subset grows only by a reference page and a registry entry together.
+
+## 9. Test intentions
+
+- **On stock .NET (`make check`):**
+  - **Parser:** well-formed pages give the expected trees; malformed ones fail with locations; entities decode.
+  - **CSS:** tokenizer and parser against CSS Syntax 3's examples; the registry's parsers per property; diagnostics for what is outside the subset.
+  - **Style:** computed values for every element of the reference pages against Chromium's computed styles, dumped by the harness. The ancestor filter and the matched-properties cache never change a result: compare with both on and off, as the spike did.
+  - **Text:** shaping against HarfBuzz's `hb-shape` on the host for the same fonts and strings (a host test tool to add, as Chromium is); line breaks against the UCD's `LineBreakTest.txt`; glyph masks against stored references.
+  - **Layout:** box geometry for every reference page against Chromium's, exactly in 1/64 px; Taffy's fixtures; relayout after a change equals a fresh layout.
+  - **Paint:** display-list dumps of the reference pages against stored snapshots.
+  - **Renderer on lavapipe:** frames of the reference pages against Chromium's screenshots within tolerance, and against stored frames of our own exactly; 0 B allocated per frame; an idle page submits nothing.
+- **The reference harness on the host:**
+  - Chromium renders each page at fixed sizes with the flags of §8.
+  - It writes a screenshot plus element geometry, taken by a script the harness injects (through `--dump-dom` or the DevTools protocol, whichever U1.0 finds works).
+  - References are reviewed before they are committed, as the GPU harness's are.
+- **In the guest (`make venus-test`):**
+  - the viewer shows the reference pages, read back through VNC and through `--dump` (OS-Plan D53);
+  - a resize relays them out;
+  - the budgets of §7 are recorded as baselines, judged on a quiet host only.
+
+## 10. Open decisions
+
+- **The font reader:** written fresh with stb_truetype as the reference, ported from StbTrueTypeSharp (MIT), or ported from Typography (MIT, once every file's licence is checked). U1.4 decides by size and speed.
+- **Which fonts' features** U1's shaper must cover (§4.6): only kerning, or standard ligatures too.
+- **Inflate:** the zlib shim for every app, or private to the engine.
+- **Whether U1 includes** `@media` by viewport size, `!important` and `@font-face` (§4.4).
+- **Reference geometry:** extracted with `--dump-dom` and an inline script, or through the DevTools protocol (U1.0).
+- **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).

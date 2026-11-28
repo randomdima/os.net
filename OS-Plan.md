@@ -505,6 +505,7 @@ All vendored and compiled-in upstream pieces come from one dotnet/runtime releas
   - musl libm (MIT);
   - dotnet/runtime pieces (MIT).
 - No GPL code is copied or linked. Linux sources may be read for device behaviour only.
+- **Dependencies and ported code must be under an open-source licence with no further conditions.** Packages that need a licence key, a registration, a revenue tier or a commercial licence alongside a conditional open-source one are not used, even where their terms would allow os.net. One example is the Six Labors Split License (SixLabors.Fonts, ImageSharp). Permissive licences (MIT, BSD, Apache-2.0, zlib, Unicode, OFL for fonts) may be ported or vendored, with notices. Copyleft code (MPL, LGPL) is read, never copied.
 - `LICENSE` and `THIRD_PARTY_NOTICES` are missing and owed ([Tech-Debt.md](Tech-Debt.md)).
 
 ### 5.5 Safe code by default
