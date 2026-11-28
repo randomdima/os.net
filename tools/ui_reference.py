@@ -84,7 +84,7 @@ GEOMETRY_SCRIPT = """<script>
   const result = document.createElement("script");
   result.type = "application/json";
   result.id = "%(id)s";
-  result.textContent = JSON.stringify({ nodes: out, styles: styles });
+  result.textContent = JSON.stringify({ viewport: [innerWidth, innerHeight], nodes: out, styles: styles });
   document.body.appendChild(result);
 })();
 </script>
@@ -147,6 +147,25 @@ def run(browser, work, size, arguments):
     return subprocess.run(command, capture_output=True, text=True, timeout=120, env=env)
 
 
+_chrome_height = None
+
+
+def chrome_height(browser, work):
+    """
+    How much of a window's height headless Chromium keeps for its own chrome when dumping the DOM (143 px in Chromium
+    158), measured once: --screenshot renders the whole window, so --dump-dom needs a taller one for the same viewport.
+    """
+    global _chrome_height
+    if _chrome_height is None:
+        probe = os.path.join(work, "viewport-probe.html")
+        with open(probe, "w") as f:
+            f.write('<!DOCTYPE html><html><body><script>document.body.appendChild(Object.assign(document.createElement("pre"), '
+                    '{id: "h", textContent: String(innerHeight)}));</script></body></html>')
+        result = run(browser, work, DEFAULT_VIEWPORT, ["--dump-dom", "file://" + probe])
+        _chrome_height = DEFAULT_VIEWPORT[1] - int(re.search(r'<pre id="h">(\d+)</pre>', result.stdout).group(1))
+    return _chrome_height
+
+
 def render(browser, name, out_dir, work):
     """Writes NAME.png and NAME.json into out_dir; returns the manifest entry, or raises with what went wrong."""
     source = os.path.join(PAGES, name + ".html")
@@ -167,11 +186,14 @@ def render(browser, name, out_dir, work):
     result = run(browser, work, size, [f"--screenshot={shot}", "file://" + source])
     if not os.path.exists(shot):
         raise RuntimeError(f"{name}: no screenshot: {result.stderr[-500:]}")
-    result = run(browser, work, size, ["--dump-dom", "file://" + instrumented])
+    window = (size[0], size[1] + chrome_height(browser, work))
+    result = run(browser, work, window, ["--dump-dom", "file://" + instrumented])
     match = re.search(r'<script type="application/json" id="%s">(.*?)</script>' % GEOMETRY_ID, result.stdout, re.S)
     if not match:
         raise RuntimeError(f"{name}: the DOM dump has no geometry: {result.stderr[-500:]}")
     dumped = json.loads(match.group(1))                # a script's text is serialised raw, unescaped
+    if dumped["viewport"] != list(size):
+        raise RuntimeError(f"{name}: the DOM dump's viewport is {dumped['viewport']}, not {list(size)}: the screenshot and the geometry would disagree")
     nodes, styles = dumped["nodes"], dumped["styles"]
     off_grid = [n["path"] for n in nodes for v in (n.get("box") or [c for line in n.get("lines", []) for c in line]) if v * 64 != int(v * 64)]
     if off_grid:

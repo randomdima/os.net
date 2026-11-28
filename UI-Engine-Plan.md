@@ -355,6 +355,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Which fonts' features** U1's shaper must cover (§4.6): only kerning, or standard ligatures too.
 - **Inflate:** the zlib shim for every app, or private to the engine.
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
+- **Style speed** (U1.3's result): typed computed-style groups generated from the registry, in place of arrays of generic values, to bring style-all from about 5 ms to the 1.5 ms budget; or a revised budget (U1.9).
 
 ## 11. Results
 
@@ -488,3 +489,40 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **User-agent stylesheet** (`UserAgentStyleSheet.cs`): the WHATWG rendering rules for U1's elements, inside the subset. Lists are blocks without markers for now.
 - **Tests:** 134 in `tests/UiTests`, of which 94 are U1.2's. They cover the tokenizer's cases, the parser's recovery with locations, every selector kind and combinator matched on a parsed page, every initial value through its own grammar, the values and shorthands, and the invalid ones with their reasons. The user-agent sheet and every reference page's stylesheet parse with no diagnostics at all.
 - **For U1.3:** the engine's initial `font-family` is the family Liberation Sans, and monospace text has the same 16 px default as any other. The harness sets Chromium's font preferences to match (U1.3), rather than the engine copying Chromium's 13 px default for `monospace`, a legacy of browsers.
+
+**U1.3 result (done, 2026-11-28; the budget is missed and stays open).** The style engine computes every element's style as Chromium does on the reference pages, but takes 3.4 times its budget to style the spike's page from cold.
+
+- **Oracle** (part 1, `b69030c`):
+  - The harness also dumps Chromium's `getComputedStyle` for every registry longhand of every element (`NAME.style.json`).
+  - Chromium's profile now sets the engine's font defaults: Liberation Sans for unstyled text, and 16 px for monospace like any other text.
+- **Harness bug, found and fixed.** `--dump-dom` gave the page 143 px less height than `--screenshot` (browser chrome), so a page's geometry and screenshot came from viewports of different sizes. The harness now measures that offset, sizes the window to match, and refuses any dump whose viewport differs. Only `04-panel`'s fixed footer moved, to where its screenshot shows it.
+- **Engine** (`ui/OsNet.Ui/Style`):
+  - **Rule set:** buckets by id, class and tag, plus a universal list.
+  - **Ancestor filter:** exact counts per atom.
+  - **Cascade:** user-agent normal < author normal < style attribute < author important < style attribute important < user-agent important; specificity, then order.
+  - **Custom properties** inherit. `var()` is substituted with fallbacks and cycle detection; a reference that cannot be resolved makes the value unset, as CSS Variables says. Parsing the substituted text is cached by that text.
+  - **Computed values:** em, rem, vw and vh become px; font-size keywords, `smaller` and `larger` are resolved; `bolder` and `lighter` follow the CSS Fonts table; a percentage line height becomes px; border widths are snapped, and zero when the style is none; `display` is blockified for the root, absolute boxes and flex items; overflow follows its pairing rule.
+  - **`currentcolor` stays a keyword** (CSS Color 4 §6.4), so the initial border and decoration groups don't depend on the element's colour and can be shared.
+  - **Groups:** thirteen small groups, split from eight while tuning, so a style computes only the groups its rules touch. A group without declarations is taken whole from the parent (inherited) or the initial values.
+  - **Matched-properties cache:** keyed by the matched rules and the parent's inherited groups, custom properties and flex-ness. Styles with `inherit` on a non-inherited property are not cached. The cache is cleared on a new viewport or root font size.
+  - **Restyle** follows the dirty flags and sets layout-dirty on what it restyles.
+- **Against Chromium:** every compared computed value of every element of the four reference pages is equal (about 5,800 values). Values whose CSSOM resolved value is a layout result are left for U1.5–U1.6 to check against geometry. The test serializer handles Chromium's resolved-value rules: `min-width`/`min-height: auto` reported as `0px` outside flex layout, `align-content: flex-start` as `flow-start`, and `currentcolor` resolved.
+- **Tests:** 147. Besides the comparison, they cover:
+  - the cascade order;
+  - `var()`, with fallbacks, cycles and shorthands;
+  - the CSS-wide keywords, relative units and blockification;
+  - the ancestor filter and the cache, each on and off, changing nothing on any page;
+  - group sharing;
+  - restyling only what is dirty.
+- **Budgets** (§7), on the spike's 2,852-element page (`htmlspike 4 25 style`; the host busy with other work):
+
+  | | Guest, warm code cache | Stock .NET | Budget | Prototype, stock |
+  |---|---:|---:|---:|---:|
+  | Parse the stylesheet | 0.54 ms | 0.57 ms | ≤ 0.5 ms with the index | 0.20 ms |
+  | Style every element, cache cold | 5.1 ms | 4.3 ms | ≤ 1.5 ms | 1.05 ms |
+  | Restyle 178 elements | 0.125 ms | 0.082 ms | ≤ 0.1 ms | 0.06 ms |
+
+  - Tuning took style-all on stock from 7.9 to 4.3 ms and its allocation from 6.7 to 2.6 MiB per pass. It reused group values in scratch, split the groups, keyed the cache on inherited values, kept `currentcolor` unresolved, and cached substitutions by text.
+  - The remaining cost is the model: every computed group is a generic array of values that is specified, computed, compared and copied. The prototype computed a handful of typed fields.
+  - The spike's random page is also the cache's worst case: 58 hits in 2,853 elements. Real pages repeat components.
+  - Typed groups generated from the registry are the next step. The decision is in §10 and comes before U1.9's budget review.

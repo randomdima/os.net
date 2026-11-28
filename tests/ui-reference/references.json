@@ -51,10 +51,10 @@
       ]
     },
     "04-panel": {
-      "geometry_sha256": "e7d3c4e1815fcbf2da7120f3d219a6b461668388315a57d05787148d4ba6d6d7",
+      "geometry_sha256": "416738005f061c72f5e7fcaaac857c143908b23253893b255ecc733019e8793c",
       "nodes": 39,
       "png_sha256": "0bb937f3a312f06c9bf742e4d4934a1a8522e0506b88fced32e9acb850e26d0b",
-      "style_sha256": "05117e9fd7bca4261c42c4f96cf5c2db5c3777be80f2b02a042dfed7d9a051e8",
+      "style_sha256": "5d44b693f3dadf911cda91689a90273e1b26743f8a37e0a3346fcaa4188bd33b",
       "viewport": [
         800,
         500

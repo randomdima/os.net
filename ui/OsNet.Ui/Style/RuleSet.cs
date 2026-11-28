@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+using OsNet.Ui.Css;
+
+namespace OsNet.Ui.Style
+{
+    /// <summary>One selector of one rule, as the cascade sees it.</summary>
+    internal sealed class RuleEntry(Selector selector, CssStyleRule rule, CssOrigin origin, int order, int index)
+    {
+        public Selector Selector { get; } = selector;
+        public CssStyleRule Rule { get; } = rule;
+        public CssOrigin Origin { get; } = origin;
+
+        /// <summary>Its place in the rule set, which the matched-properties cache keys on.</summary>
+        public int Index { get; } = index;
+
+        /// <summary>Origin, then specificity, then source order across every sheet: the cascade's order for normal declarations.</summary>
+        public long Priority { get; } = (long)origin << 52 | (long)selector.Specificity << 22 | (uint)order;
+
+        /// <summary>A declaration of the rule needs its parent's non-inherited values (inherit on a non-inherited property), which the cache does not key on.</summary>
+        public bool InheritsNonInherited { get; } = Array.Exists(rule.Declarations, d => !d.IsCustom && d.Value.Kind is CssValueKind.Inherit or CssValueKind.Unset
+                                                                                       && !CssProperties.IsInherited(d.Property));
+    }
+
+    /// <summary>
+    /// The rules of a set of stylesheets, bucketed by their subject's most selective key (UI-Engine-Plan.md §4.5): arrays
+    /// indexed by atom for ids, classes and tags, and a list for the rest. An element looks only in the buckets of its own
+    /// id, classes and tag.
+    /// </summary>
+    internal sealed class RuleSet
+    {
+        private static readonly RuleEntry[] None = [];
+
+        private RuleEntry[][] _byId = [], _byClass = [], _byTag = [];
+
+        public RuleSet(IReadOnlyList<CssStyleSheet> sheets)
+        {
+            var ids = new Dictionary<int, List<RuleEntry>>();
+            var classes = new Dictionary<int, List<RuleEntry>>();
+            var tags = new Dictionary<int, List<RuleEntry>>();
+            var universal = new List<RuleEntry>();
+            var all = new List<RuleEntry>();
+            int order = 0;
+            foreach (CssStyleSheet sheet in sheets)
+            {
+                foreach (CssStyleRule rule in sheet.Rules)
+                {
+                    foreach (Selector selector in rule.Selectors)
+                    {
+                        var entry = new RuleEntry(selector, rule, sheet.Origin, order, all.Count);
+                        all.Add(entry);
+                        SimpleSelector? key = selector.SubjectKey;
+                        Dictionary<int, List<RuleEntry>> bucket = key?.Kind switch
+                        {
+                            SimpleSelectorKind.Id => ids,
+                            SimpleSelectorKind.Class => classes,
+                            SimpleSelectorKind.Type => tags,
+                            _ => null,
+                        };
+                        if (bucket == null)
+                            universal.Add(entry);
+                        else
+                        {
+                            if (!bucket.TryGetValue(key.Value.Atom, out List<RuleEntry> list))
+                                bucket[key.Value.Atom] = list = new List<RuleEntry>();
+                            list.Add(entry);
+                        }
+                    }
+                    order++;
+                }
+            }
+            _byId = ToArray(ids);
+            _byClass = ToArray(classes);
+            _byTag = ToArray(tags);
+            Universal = universal.ToArray();
+            Entries = all.ToArray();
+        }
+
+        public RuleEntry[] Universal { get; }
+        public RuleEntry[] Entries { get; }
+
+        public RuleEntry[] ById(int atom) => Bucket(_byId, atom);
+        public RuleEntry[] ByClass(int atom) => Bucket(_byClass, atom);
+        public RuleEntry[] ByTag(int atom) => Bucket(_byTag, atom);
+
+        private static RuleEntry[] Bucket(RuleEntry[][] buckets, int atom) => (uint)atom < (uint)buckets.Length ? buckets[atom] ?? None : None;
+
+        private static RuleEntry[][] ToArray(Dictionary<int, List<RuleEntry>> buckets)
+        {
+            int size = 0;
+            foreach (int atom in buckets.Keys)
+                size = Math.Max(size, atom + 1);
+            var result = new RuleEntry[size][];
+            foreach ((int atom, List<RuleEntry> list) in buckets)
+                result[atom] = list.ToArray();
+            return result;
+        }
+    }
+}

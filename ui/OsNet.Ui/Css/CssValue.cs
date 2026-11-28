@@ -76,12 +76,14 @@ namespace OsNet.Ui.Css
 
         public bool IsKeyword(int atom) => Kind == CssValueKind.Keyword && Keyword == atom;
 
+        /// <summary>Equal values, a font list compared family by family (equal values share groups, §4.5).</summary>
         public bool Equals(CssValue other) => Kind == other.Kind && Number.Equals(other.Number) && Unit == other.Unit && Keyword == other.Keyword
-                                              && Rgba == other.Rgba && Equals(Data, other.Data);
+                                              && Rgba == other.Rgba
+                                              && (Data is FontFamily[] families && other.Data is FontFamily[] others ? families.AsSpan().SequenceEqual(others) : Equals(Data, other.Data));
 
         public override bool Equals(object obj) => obj is CssValue other && Equals(other);
 
-        public override int GetHashCode() => HashCode.Combine(Kind, Number, Unit, Keyword, Rgba, Data);
+        public override int GetHashCode() => HashCode.Combine(Kind, Number, Unit, Keyword, Rgba, Data is FontFamily[] families ? families.Length : Data);
 
         public override string ToString() => Kind switch
         {

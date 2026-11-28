@@ -3,7 +3,8 @@
 # so nothing can drift apart; `make ui-test` checks the generated file is current. U1's subset is UI-Plan.md §4.5's.
 #
 # Longhands:   NAMES | inherited or not | GROUP | GRAMMAR | INITIAL
-#   NAMES may be several properties that share everything else. GROUP is the computed-style group (§4.5).
+#   NAMES may be several properties that share everything else. GROUP is the computed-style group (§4.5): small
+#   groups, so a style computes only the groups its rules touch and shares the rest.
 #   GRAMMAR is a name CssValueParser knows, or "keyword: K..." for a property that takes only those keywords.
 #   INITIAL is CSS text, parsed with the property's own grammar.
 # Shorthands:  NAME = LONGHANDS | EXPANSION
@@ -15,12 +16,12 @@
 # ---- box
 display | not | box | keyword: block inline inline-block flex inline-flex none | inline
 position | not | box | keyword: static relative absolute fixed | static
-top right bottom left | not | box | length-percentage-auto | auto
-width height | not | box | size | auto
-min-width min-height | not | box | min-size | auto
-max-width max-height | not | box | max-size | none
-margin-top margin-right margin-bottom margin-left | not | box | length-percentage-auto | 0
-padding-top padding-right padding-bottom padding-left | not | box | non-negative-length-percentage | 0
+top right bottom left | not | inset | length-percentage-auto | auto
+width height | not | size | size | auto
+min-width min-height | not | size | min-size | auto
+max-width max-height | not | size | max-size | none
+margin-top margin-right margin-bottom margin-left | not | margin | length-percentage-auto | 0
+padding-top padding-right padding-bottom padding-left | not | padding | non-negative-length-percentage | 0
 box-sizing | not | box | keyword: content-box border-box | content-box
 overflow-x overflow-y | not | box | keyword: visible hidden clip scroll auto | visible
 z-index | not | box | integer-or-auto | auto
@@ -30,7 +31,7 @@ vertical-align | not | box | vertical-align | baseline
 border-top-width border-right-width border-bottom-width border-left-width | not | border | border-width | medium
 border-top-style border-right-style border-bottom-style border-left-style | not | border | keyword: none hidden solid dashed dotted double groove ridge inset outset | none
 border-top-color border-right-color border-bottom-color border-left-color | not | border | color | currentcolor
-border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | not | border | non-negative-length-percentage | 0
+border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | not | radius | non-negative-length-percentage | 0
 
 # ---- background and visual effects
 background-color | not | background | color | transparent

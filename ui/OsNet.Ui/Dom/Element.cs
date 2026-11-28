@@ -23,6 +23,13 @@ namespace OsNet.Ui.Dom
 
         public int Tag { get; }
 
+        /// <summary>The computed style, set by the style engine; null before the first style pass.</summary>
+        public Style.ComputedStyle Style { get; internal set; }
+
+        /// <summary>The style attribute's declarations as last parsed, and the text they came from (re-parsed when it changes).</summary>
+        internal Css.CssDeclaration[] StyleAttributeDeclarations;
+        internal string StyleAttributeText;
+
         /// <summary>The id attribute's atom; <see cref="AtomTable.None"/> without one.</summary>
         public int Id { get; private set; } = AtomTable.None;
 

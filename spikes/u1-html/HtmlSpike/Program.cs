@@ -29,6 +29,52 @@ if (args.Length > 2 && args[2] == "parse")
     return 0;
 }
 
+if (args.Length > 2 && args[2] == "style")
+{
+    var uiAtoms = new OsNet.Ui.AtomTable();
+    var uiDiagnostics = new OsNet.Ui.Diagnostics();
+    OsNet.Ui.Dom.Document uiDocument = OsNet.Ui.Parsing.MarkupParser.Parse(corpus.Html, "corpus", uiAtoms, uiDiagnostics);
+    OsNet.Ui.Css.CssStyleSheet authored = null;
+    Bench.Run(P, "ui.parse_css", iterations, () =>
+    {
+        authored = OsNet.Ui.Css.CssStyleSheet.Parse(corpus.Css, "corpus", OsNet.Ui.Css.CssOrigin.Author, uiAtoms, new OsNet.Ui.Diagnostics());
+        return authored.Rules.Length;
+    });
+    var sheets = new List<OsNet.Ui.Css.CssStyleSheet> { OsNet.Ui.Css.UserAgentStyleSheet.Parse(uiAtoms, uiDiagnostics), authored };
+    var uiEngine = new OsNet.Ui.Style.StyleEngine(uiAtoms, sheets, 1280, 800, uiDiagnostics);
+    Bench.Run(P, "ui.style_all", iterations, () =>
+    {
+        uiEngine.SetViewport(1280, 800, uiDocument);        // every element dirty, the cache empty: a cold pass
+        int before = uiEngine.ElementsStyled;
+        uiEngine.Style(uiDocument);
+        return uiEngine.ElementsStyled - before;
+    });
+    Console.WriteLine($"{P}: ui filter rejected {uiEngine.SelectorsRejectedByFilter}, matched {uiEngine.SelectorsMatched}, cache hits {uiEngine.CacheHits}");
+    OsNet.Ui.Dom.Element toggle = null;
+    var pending = new Stack<OsNet.Ui.Dom.Element>();
+    pending.Push(uiDocument.DocumentElement);
+    while (toggle == null && pending.Count > 0)
+    {
+        OsNet.Ui.Dom.Element element = pending.Pop();
+        if (element.Id == uiAtoms.Find(corpus.ToggleId))
+            toggle = element;
+        for (OsNet.Ui.Dom.Element child = element.FirstElementChild; child != null; child = child.NextElementSibling)
+            pending.Push(child);
+    }
+    string classes = toggle.GetAttribute(OsNet.Ui.KnownAtoms.Class) ?? "";
+    bool uiToggled = false;
+    Bench.Run(P, "ui.restyle_subtree", iterations, () =>
+    {
+        uiToggled = !uiToggled;
+        toggle.SetAttribute(OsNet.Ui.KnownAtoms.Class, uiToggled ? classes + " active" : classes);
+        int before = uiEngine.ElementsStyled;
+        uiEngine.Style(uiDocument);
+        return uiEngine.ElementsStyled - before;
+    });
+    Console.WriteLine($"{P}: ui diagnostics {uiDiagnostics.Count}");
+    return 0;
+}
+
 // AngleSharp: parsing only, then the stylesheet alone, then a document with CSS enabled and every element's computed style.
 var htmlParser = new HtmlParser();
 Bench.Run(P, "anglesharp.parse_html", iterations, () => htmlParser.ParseDocument(corpus.Html).All.Length);

@@ -8,6 +8,32 @@ namespace OsNet.Ui.Css
         public static string Name(CssProperty property) => LonghandNames[(int)property];
         public static bool IsInherited(CssProperty property) => InheritedFlags[(int)property];
         public static CssGroup Group(CssProperty property) => Groups[(int)property];
+
+        /// <summary>The property's index among its group's values.</summary>
+        public static int Slot(CssProperty property) => Slots[(int)property];
+
+        public static int GroupSize(CssGroup group) => GroupSizes[(int)group];
+
+        public static int GroupCount => GroupSizes.Length;
+
+        /// <summary>The properties of <paramref name="group"/>, in slot order.</summary>
+        public static ReadOnlySpan<CssProperty> PropertiesOf(CssGroup group) => GroupMembers.Table[(int)group];
+
+        /// <summary>Built on first use, after the generated tables it reads: field initialisers of a partial class run in no set order across its files.</summary>
+        private static class GroupMembers
+        {
+            public static readonly CssProperty[][] Table = BuildMembers();
+        }
+
+        private static CssProperty[][] BuildMembers()
+        {
+            var members = new CssProperty[GroupSizes.Length][];
+            for (int g = 0; g < members.Length; g++)
+                members[g] = new CssProperty[GroupSizes[g]];
+            for (int p = 0; p < Count; p++)
+                members[(int)Groups[p]][Slots[p]] = (CssProperty)p;
+            return members;
+        }
         public static CssGrammar Grammar(CssProperty property) => Grammars[(int)property];
 
         /// <summary>The initial value as CSS text, parsed by the property's own grammar.</summary>

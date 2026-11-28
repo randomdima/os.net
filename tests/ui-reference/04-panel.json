@@ -40,6 +40,6 @@
     {"path": "html:0>body:0>div:0>div:1>span:3>#text:0", "text": "B8G8R8A8", "lines": [[400.25, 202, 65.765625, 15]]},
     {"path": "html:0>body:0>div:0>div:2", "tag": "div", "box": [160, 234, 480, 48]},
     {"path": "html:0>body:0>div:0>div:2>#text:0", "text": "Only the first two lines of this text show: the box clips what overflows it, and nothing scrolls in U1. The third line is cut off here and never painted.", "lines": [[160, 237, 411.734375, 17], [160, 261, 465.421875, 17], [160, 285, 132.546875, 17]]},
-    {"path": "html:0>body:0>div:1", "tag": "div", "box": [0, 339.15625, 800, 17.84375]}
+    {"path": "html:0>body:0>div:1", "tag": "div", "box": [0, 475, 800, 25]}
   ]
 }
