@@ -35,7 +35,7 @@ This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non
 
 | | Radeon RX 9070 (Navi 48) | Ryzen 9700X iGPU (Granite Ridge) |
 |---|---|---|
-| PCI id, slot | 1002:7550, 03:00.0, IOMMU group 25 | 1002:13c0, 0e:00.0, IOMMU group 14 |
+| PCI id, slot | 1002:7550, 03:00.0, IOMMU group 14 (its HDMI audio, 03:00.1, in group 15) | 1002:13c0, 0e:00.0, IOMMU group 25 |
 | Role on the host | drives both monitors (HDMI-A-1, HDMI-A-2) | no display connected |
 | Graphics (GC) | 12.0.1 (RDNA 4, gfx1201) | 10.3.6 (RDNA 2, 2 CUs) |
 | Security processor, PSP (MP0) | 14.0.3 | 13.0.5 |
@@ -237,7 +237,7 @@ The GPU work runs before Runtime-Perf-Plan.md. These rules let that plan land la
   - command recording, submission, fence waits and presentation reuse pooled objects;
   - collection pauses then cost headroom, never stutter.
 - **Ordinary code, not workarounds for the current JIT.** Use interfaces, generics and the default comparers where they fit; no manual devirtualisation. The JIT work (E13, the D40 tax) speeds this code up as written. Sealing classes is fine.
-- **The GPU work has its own baselines:** submission overhead, fence round trip, frame pacing, and copy throughput, recorded from V5 on. Runtime-performance changes show up there without anyone reading the GPU code.
+- **The GPU work has its own baselines:** submission overhead, fence round trip, frame pacing, and copy throughput, recorded from V5 on (`tests/gpu-baseline.json`, judged by every `make venus-test`; OS-Plan D54). Runtime-performance changes show up there without anyone reading the GPU code.
 
 ### 4.6 Vulkan scope
 
@@ -407,6 +407,50 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Left open** ([Tech-Debt.md](Tech-Debt.md)): what the front end still lacks (S38, narrowed); presentation's limits: FIFO at a timer's 60 Hz, two frames of latency, QEMU's GTK display stalling the whole control queue while its window does not draw (S41); QEMU's exit crash (T14).
 - **In `make check`?** Still opt-in, for V2's reasons.
 
+**V5 result (done, 2026-11-28). The virtual track is closed.** An opt-in harness runs every sample under KVM through Venus, compares each scene with a reference image rendered by the host's own driver, and judges the GPU baselines (§4.5a) against a file in the repository. Decision records: OS-Plan D53 (harness, references, comparison), D54 (baselines).
+
+- **Samples.** Five, all unmodified Vortice.Vulkan, sharing their Vulkan glue as source (`apps/Vulkan`: device and buffers, compute kernels, graphics pipelines, a swapchain presenter over VK_KHR_display, an off-screen target, and one run loop with frame times, pacing and the options):
+  - `vkcompute`: vector add, reduction and a Mandelbrot image against the CPU, and the benchmarks;
+  - `triangle` (graphics), and the new `cubes`: four turning cubes in one indexed, instanced draw against a depth attachment, under a translucent band blended by a second pipeline. These are Vulkan 1.3 paths the front end had but no sample used; the subset did not grow (S38 unchanged);
+  - `mandelbrot` and `text3d` (compute), now on the swapchain like the triangle.
+
+  Each scene records into any B8G8R8A8 image (a compute scene dispatches into a storage buffer and copies it into the image), so every sample runs on the screen or off it with the same code: `APP [SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH]`. `--frame` shows one frame's scene still, `--dump` writes the first frame read back as a PPM.
+- **Mandelbrot and the 3D text on the swapchain.** Their checks stay (the Mandelbrot's first frame, rather than its last, equal to the CPU's pixel for pixel; the 3D text's "O"). Per frame on the app's thread they went from a 0.22–0.30 ms copy plus a 2.5–2.8 ms present to about 0.1 ms in all (record 0.03–0.05, submit 0.016, present 0.04 ms), and the guest copies nothing: the scanout shows the image in place. They hold 60 fps, 0 B per frame.
+- **References** (`tests/gpu-reference`, 205 KiB for four scenes): `make gpu-reference` runs the same app assemblies on stock .NET with the host's Vulkan loader, so RADV renders each scene natively from the same SPIR-V, off screen, at its still frame and the harness's 640×400, and writes PNGs with a manifest (the command, the renderer and driver, a digest of the pixels). Nothing else writes them; regenerating is a reviewed change.
+- **Captures.** Each scene is captured three ways in the guest: read back off screen, read back from its swapchain image (both written by the app to the data disk and copied out of the disk image with mtools, which works while QEMU holds it: the FAT driver writes through), and the scanout as QEMU's display shows it (VNC over egl-headless). The harness sets the screen to 640×400 itself before an on-screen scene, so `ONLY="run cubes"` works alone.
+- **Comparison.** A pixel differs when a channel is more than a threshold (2) away; a differing pixel is excused when within one pixel the reference has a match for it and the image has a match for the reference's, which allows an edge moved by rasterisation rules or precision but not a one-pixel feature that vanished; at most 0.05% of the pixels may differ unexcused. The fixed-point Mandelbrot must match exactly. On a mismatch the image, the reference and a difference map (excused pixels yellow, others red) go to `build/gpu-harness`. On this host all twelve captures are identical to the references, bit for bit: Venus on RADV renders as RADV does natively, and the blob scanout shows what was rendered. `make unit` checks the comparison and the PNG codec on synthetic images (an edge moved by one pixel passes, by three fails, a missing one-pixel line fails).
+- **Target.** `make venus-test` stays the gpu tier's name (OS-Plan §7, VS Code's picker). It skips with exit status 0 and says why when there is no writable `/dev/kvm`, no render node, no Venus property on QEMU's virtio-gpu-gl-pci or no egl-headless, before building anything; the guest's capsets are checked after boot, and a device without Venus skips the rest. Then the system test runs (shell steps, samples, scenes, baselines) and the in-kernel suites with the host's self-tests; `ONLY=` keeps to matching shell steps.
+- **Baselines** (`tests/gpu-baseline.json`, judged by every run, recorded by `make gpu-baseline`; KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV (Mesa 26.2.6), QEMU 11.1.3, virglrenderer 1.3.0, host GPU 4–5% busy):
+
+  | Metric | Baseline | Regresses beyond | Native RADV (same samples on the host) |
+  |---|---|---|---|
+  | virtio-gpu ring 0: submit and fence | 0.079 ms | 1.5× + 0.03 ms | |
+  | Venus command and reply | 0.080 ms | 1.5× + 0.03 ms | |
+  | vkQueueSubmit call (submission overhead) | 0.011 ms | 1.5× + 0.02 ms | 0.003 ms |
+  | Empty submission and its fence (fence round trip) | 0.110 ms | 1.5× + 0.03 ms | 0.025 ms |
+  | Record, submit and wait for one dispatch | 0.126 ms | 1.5× + 0.03 ms | 0.026 ms |
+  | Copy 64 MiB within VRAM | 146 GiB/s | ÷ 1.5 | 178 GiB/s |
+  | Copy 16 MiB from VRAM to host memory | 17.2 GiB/s | ÷ 1.5 | 18.8 GiB/s |
+  | App thread per frame (record, submit, present) | 0.102 ms | 1.5× + 0.05 ms | |
+  | FIFO interval, mean | 16.66 ms | + 0.6 ms | |
+  | FIFO interval, sd | 0.46 ms | 2× + 0.5 ms | |
+  | Present to shown (two frames queued) | 32.99 ms | + 3 ms | |
+  | Showing a frame (until the device answers) | 1.88 ms | 2× + 0.5 ms | |
+  | Copy path: rows into the screen's resource | 0.24 ms | 2× + 0.2 ms | |
+
+  Allocations are asserted by the steps on every run: 0 B per frame for every scene on the swapchain and per benchmark iteration. A timing is judged only when what it depends on was quiet in the second before its step, the guest idle at the prompt (the host's CPUs at most 50% busy; for anything touching the GPU, the GPU at most 10%; the two virtio-gpu round trips touch only virglrenderer's CPU side), and only against a baseline of the same GPU, driver, QEMU and virglrenderer; otherwise it is reported as not judged and the run passes. Each benchmark stops after 10 s. A second quiet run judged all thirteen within bounds, each within 8% of the first (fence round trip 0.110 ms, a dispatch 0.116, copy 149.9 GiB/s, interval 16.67 ms with sd 0.47, present to shown 32.99 ms).
+- **Under host load.** With a native compute loop (`vkcompute loop` on the host's RADV) keeping the RX 9070 94–100% busy: an empty submission and its fence took 113 ms, copies 114 ms each (0.5 and 0.1 GiB/s), the triangle ran at 11 fps with 147 ms from present to shown (the copy path 18 fps); the virtio-gpu round trips did not move (0.079, 0.080 ms). Allocations stayed 0 B. The time budget kept the benchmark to 53 s. The first loaded runs found two things now fixed: a benchmark's lazily initialised static allocated inside its first measurement, and FIFO pacing, which V4 saw hold at 57–73%, does not hold at saturation, so it is judged on a quiet host only like every timing. Once, the triangle then blocked for good in vkAcquireNextImageKHR with no thread-pool worker left to run its presenter's continuation (Tech-Debt T13); the next loaded run passed.
+- **Runs.** Two full `make venus-test` runs on a quiet host (3.5 min each once built) and `make check` (4 min) passed; three loaded runs found the problems above.
+- **Closing the virtual track (§2).** A managed virtio-gpu driver shows the console and test images with mode changes and damage flushes (V1); the managed front end runs compute samples and a presented, animated triangle through Venus under KVM (V3, V4); the samples run unmodified through Vortice.Vulkan (V3); an opt-in target runs them and checks their output against stored reference images (V5). What carries into the hardware track: virtio-gpu 2D as the interim display, the front end and its backend interface (§4.0), the presentation port with its copy path for G8, the samples, the harness and its tolerance for G7/G8's comparisons, and Venus as the reference renderer.
+- **What G0 needs from the user** (§5.2 gates; nothing here can be done from the sandbox):
+  - the open decisions G0 rests on (§8): the first target (the RX 9070, recommended), firmware as the one non-IL input, and where G0–G10 sit in OS-Plan;
+  - the monitors moved to the motherboard's outputs, so the iGPU drives the desktop and the RX 9070 (03:00.0, IOMMU group 14, alone in it; its HDMI audio 03:00.1 is group 15 and need not be passed) can be unbound from amdgpu and bound to vfio-pci on the host, with a way to give it back (§6, reset);
+  - sandbox grants by dev-toolbox's rules (a reason in the quadlet, a check in `tests/verify-sandbox.sh`): `/dev/vfio/vfio` and the group's node (`/dev/vfio/14` today), and a locked-memory limit as large as the guest's RAM (it is 8 MiB now);
+  - acceptance that resets may need host reboots during G0–G3 (§6);
+  - nothing for firmware: `amd-gpu-firmware` 20261019 is in the sandbox.
+- **Left open** ([Tech-Debt.md](Tech-Debt.md)): latencies go unjudged on a host that is never quiet (T17); a test host restarted by `ee.host_shell_scripted` logs failures of self-tests stopped under it, not counted (T18, since V4); QEMU's exit crash (T14), still in every full run; the scanout is checked through egl-headless only, not GTK (S41).
+- **In `make check`?** Not recommended (§8).
+
 ### 5.2 Hardware track (second)
 
 | | Milestone | Shows | Gate |
@@ -450,7 +494,7 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
   - **QEMU crashes at exit once its virtio-gpu-gl device was reset** (host Mesa's GL driver tearing down virgl's context; Tech-Debt T14). Every host restart resets the device, so the Venus test runs judge by the guest's verdict.
 - **Venus is optional for the goal.** If the encoder turns out larger than expected, the virtual track can stop after V2. V1 is still needed as the interim display, and the front end would then first run on hardware at G6.
 - **Sandbox grants for the hardware track:**
-  - VFIO device nodes for the 9070's IOMMU group (`/dev/vfio/vfio`, `/dev/vfio/25`);
+  - VFIO device nodes for the 9070's IOMMU group (`/dev/vfio/vfio`, `/dev/vfio/14` as read on 2026-11-28; group numbers can change with the firmware or kernel, so G0 reads them again);
   - a locked-memory limit as large as guest RAM, since VFIO pins it.
 
   Each grant follows dev-toolbox's rules: a reason comment in the quadlet, and a check in `tests/verify-sandbox.sh`.
@@ -471,7 +515,7 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
   - mode changes, damage flushes and the cursor;
   - out-of-memory and invalid-resource errors are reported, not hung.
 - Venus (opt-in; needs KVM and a host GPU):
-  - every sample app's output matches its reference image;
+  - every sample app's output matches its reference image (since V5: off screen, from the swapchain and from the scanout, against references the host's driver renders; OS-Plan D53);
   - stopping an app with work in flight releases its Venus objects and blob resources (P6 semantics);
   - a lost context is reported to the app as device loss, not as a host panic.
 
@@ -495,4 +539,4 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 - **Compiler intermediate code:** our own design or a closer port of ACO's; and whether IL→SPIR-V joins the plan.
 - **OS-Plan placement:** the non-goal change, the decision records, and whether G0–G10 become phases (P10 onwards, alongside Runtime-Perf-Plan.md) or a parallel track.
 - **Venus encoder coverage:** decided in V3 (OS-Plan D49): a generator for the whole protocol, emitting a manifest's subset that grows with the front end.
-- **Virtual track in `make check`:** V1's virtio-gpu 2D tests are permanent (`make gpu-test`: no host GPU needed). Open for the Venus tests, which need KVM and a host GPU: permanent, or opt-in like the hardware track. Since V2 they exist as `make venus-test`, opt-in; V2 recommends keeping them out of `make check` until QEMU's exit crash after a device reset (Tech-Debt T14) is fixed and V3's samples exist (§5.1, V2 result). V4 keeps them opt-in: they now include the presented triangle, read back through QEMU's VNC server.
+- **Virtual track in `make check`:** V1's virtio-gpu 2D tests are permanent (`make gpu-test`: no host GPU needed). Open for the Venus tests, which need KVM and a host GPU: permanent, or opt-in like the hardware track. Since V2 they exist as `make venus-test`, opt-in; V2 recommends keeping them out of `make check` until QEMU's exit crash after a device reset (Tech-Debt T14) is fixed and V3's samples exist (§5.1, V2 result). V4 keeps them opt-in: they now include the presented triangle, read back through QEMU's VNC server. **V5 recommends keeping them out of `make check`, as the gpu tier that host, driver, front-end and sample changes and every milestone close run (OS-Plan §7).** For: they now skip cleanly where they cannot run, their images are deterministic (twelve captures bit-identical to the references in every run), and a busy host no longer fails them. Against, and deciding: a full run takes about 3.5 min once built (the system test, then the in-kernel suites) on top of `make check`'s 4 min under KVM, nearly doubling the gate, and longer when the host's GPU is busy; it shares the user's display GPU with the desktop and other workloads, so `make check` would stop being a host-independent gate; and it still passes only by tolerating QEMU's crash at exit (T14). Revisit when T14 is fixed upstream, or when G0's passthrough makes the RX 9070 a test device rather than the desktop's.
