@@ -113,7 +113,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 ## 7. Open decisions
 
 - ~~**Reference baseline**~~: settled in S0. Both are recorded: upstream .NET on the same CPU (in host user mode) is the absolute target, and this system's earlier numbers show progress (§8).
-- ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if call binding (Tech-Debt E30) or S1's run-time-dependent answers measure a gain they cannot get otherwise.
+- ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if S1's run-time-dependent answers measure a gain they cannot get otherwise; call binding (E30, §10) did not need it.
 - **The pool's spin before parking:** whether os.net keeps upstream's spin count, given that half of HTTP's busy time is spinning, parking and waking (§8), and what that does to latency.
 - **AVX default:** whether it is on when running under TCG, and whether there is a command-line switch to force v2.
 - **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size.
@@ -431,3 +431,108 @@ Cold boot (`jitcache=off`) is the one place more JIT work could show (devirtuali
 ### Next
 
 The order of §8 stands: E30 call binding next (it is what is left in `List.Contains`, sorting and the comparer loops), then the pool's spinning and parking, R33 and R34, S4, S3 and S5. S5 now has the devirtualisation callbacks guarded devirtualisation needs.
+
+## 10. E30 result
+
+E30 is done: calls bind to their callee's final code through its precode (OS-Plan D55). A direct call no longer takes an indirect branch, and a virtual, interface or delegate call takes one instead of two. Non-inlined static calls now cost what a direct call costs on this host (0.74 ns, against stock's 1.33 ns); virtual, interface and delegate calls are 27–34% cheaper; casts, comparer loops, dictionary and hash-set lookups 2.1–7.8 times as fast; sorting and LINQ 1.4–2.0 times. No workload regressed.
+
+### What was done
+
+- **Direct calls go to the precode** (`JitHost.Calls.cs`, `DirectCallTarget`). The JIT is given the callee's entry point as a constant (`IAT_VALUE`) instead of its cell (`IAT_PVALUE`), so it emits `call rel32` to the precode instead of `call [cell]`. The code heap and the kernel image are within rel32 reach of each other, so every such call fits; the relocation names the callee's entry point, a symbol cached code already used for `ldftn` (the cell's symbol kind is gone).
+- **The precode is rebound once the code is final** (`MethodEntryPoints.BindPrecode`). When a method's code will not be replaced (compiled or linked optimised, tier-up done, or tier-up given up), its precode's first instruction, `jmp [rip+2]` through the cell, is rewritten as `jmp rel32` to the code.
+  - One aligned 8-byte store replaces one whole instruction at offset 0 with another that ends before offset 8; both reach the same code (the cell already holds it). A CPU fetching the precode meanwhile sees either instruction, and one that keeps a stale fetch is equally correct. This is how CoreCLR's x64 precodes and HotSpot's call sites are patched; the Intel SDM's cross-modifying protocol would also have the executing CPU serialize, which nothing here does (Tech-Debt E33).
+  - Unboxing stubs now jump to the precode with `jmp rel32` instead of through its cell.
+  - `jit.nobind` (kernel command line) keeps precodes jumping through their cells, for measurement and as a fallback.
+- **What stays unchanged, and why it is correct:**
+  - Vtable slots, delegates, function pointers and dispatch cells still hold the precode, so entry points stay stable: delegate equality and removal, `Delegate.Method`, `MethodAtEntryPoint` and the unload keepers that find a context from a delegate's function pointer work as before.
+  - Cached code holds no new fact: its calls name the callee's entry point, resolved in each boot (D40).
+  - Tier-0 code is never a rebinding target, so the shared context's freed tier-0 code (D42) is still reachable only from stacks, which the collection's scan reads.
+  - A precode and the code it is rebound to belong to the same context and are freed together (D33). Isolated universes (P9) have entry points of their own.
+  - Stack walking, the profiler and the thread dump see the same frames: a precode never pushes one.
+- **Not done, measured not worth it:** patching call sites or vtable slots to the callee's code itself. A direct call through a bound precode already costs what a direct call does (`bench.branches`: 1.10 ns per call and return through a precode-shaped stub, 0.74 ns direct; `call.static` 0.74 ns), and a slot pointing at the code would save one direct jump of a 7–9 ns indirect call. Either would also need run-time facts in cached code (D40 (a)) or a registry of slots per method (CoreCLR's `EntryPointSlots`). So D40 stays (c): call binding needed no run-time fact in cached code (§7).
+
+### Method
+
+Host, guest and method as in §8 and §9 (Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS); three boots per configuration, each cell the median with (min–max) across boots. The host was 0.2–1.0% busy over the 3 s before each run. "Before" is a fresh baseline at the start of E30 (commit `1dfcb1d`); "direct calls only" is E30's image booted with `jit.nobind`; stock .NET is §8's. One baseline HTTP boot hung before the host's shell (Tech-Debt T20) and its image/warm pair was rerun.
+
+### Microbenchmarks (ns per operation)
+
+| benchmark | before | direct calls only (`jit.nobind`) | E30 | stock .NET |
+|---|---:|---:|---:|---:|
+| `call.static` | 7.33 (7.32–7.35) | 3.48 (3.48–3.48) | 0.74 (0.74–0.74) | 1.33 |
+| `call.virtual.monomorphic` | 10.8 (10.8–10.8) | 10.8 (10.8–10.8) | 7.69 (7.68–7.71) | 0.29 |
+| `call.virtual.polymorphic` | 12.2 (12.2–12.2) | 12.2 (12.2–12.2) | 8.85 (8.85–8.86) | 0.92 |
+| `call.interface.monomorphic` | 7.23 (7.23–7.23) | 7.24 (7.22–7.88) | 4.76 (4.76–4.77) | 0.18 |
+| `call.interface.polymorphic` | 10.7 (10.5–10.7) | 10.6 (10.5–11.1) | 7.77 (7.31–8.03) | 1.15 |
+| `call.delegate.static` | 10.2 (10.2–10.3) | 10.2 (10.2–10.2) | 6.95 (6.95–6.95) | 0.24 |
+| `call.delegate.instance` | 10.4 (10.4–10.4) | 10.4 (10.4–10.4) | 6.95 (6.95–6.95) | 0.22 |
+| `static.readonly.object_call` | 11.9 (11.9–11.9) | 11.9 (11.9–12.0) | 8.59 (8.59–8.60) | 0.29 |
+| `dict.int.lookup` | 11.7 (11.7–11.7) | 8.43 (8.39–9.77) | 1.94 (1.94–1.95) | 1.37 |
+| `dict.string.lookup` | 44.0 (43.9–44.0) | 37.1 (37.1–37.1) | 20.1 (20.0–20.3) | 5.09 |
+| `dict.int.insert` | 12.5 (12.5–12.6) | 9.57 (9.57–9.58) | 4.14 (4.11–4.21) | 2.12 |
+| `hashset.int.contains` | 11.8 (11.8–11.9) | 8.53 (8.53–8.53) | 1.97 (1.97–1.99) | 1.38 |
+| `list.int64.contains` | 19.6 (19.2–19.9) | 12.8 (12.8–12.8) | 5.22 (5.15–5.24) | 1.98 |
+| `list.string16.contains` | 254 (254–255) | 210 (208–210) | 123 (123–126) | 9.93 |
+| `list.struct32.contains` | 22.2 (22.2–22.3) | 19.1 (19.1–19.1) | 8.94 (8.91–8.99) | 5.02 |
+| `sort.int1000` | 131562 (131552–131623) | 130303 (130256–130362) | 93025 (92904–93151) | 3166 |
+| `sort.string256.ordinal` | 48138 (48099–48148) | 48213 (48176–48237) | 23772 (23701–23805) | 4175 |
+| `sort.class256.comparison` | 26184 (26181–26199) | 25800 (25772–25827) | 18727 (18712–18730) | 5158 |
+| `sort.class256.icomparable` | 26293 (26279–26318) | 25956 (25922–25987) | 19208 (19174–19212) | 2452 |
+| `cast.isinst.class` | 5.59 (5.59–5.59) | 5.60 (5.59–5.61) | 1.30 (1.29–1.30) | 1.12 |
+| `cast.isinst.interface` | 5.91 (5.91–5.92) | 5.92 (5.92–5.92) | 1.75 (1.74–1.76) | 1.65 |
+| `cast.castclass.class` | 10.1 (10.1–10.1) | 10.1 (10.1–10.1) | 1.30 (1.29–1.30) | 0.93 |
+| `cast.array_store` | 12.7 (12.7–12.7) | 12.7 (12.7–12.7) | 2.80 (2.80–2.81) | 2.62 |
+| `generic.static.shared` | 7.41 (7.41–7.41) | 4.12 (4.12–4.12) | 1.05 (1.04–1.06) | 1.65 |
+| `generic.comparer.shared` | 10.3 (10.3–10.4) | 6.32 (6.20–6.33) | 1.49 (1.48–1.49) | 2.30 |
+| `generic.virtual` | 8.61 (8.61–8.62) | 8.62 (8.62–8.62) | 5.50 (5.49–5.50) | 2.34 |
+| `alloc.object24` | 12.4 (12.4–12.4) | 12.5 (12.5–12.5) | 8.03 (8.00–8.13) | 3.40 |
+| `alloc.bytes64` | 15.0 (14.9–15.0) | 15.0 (14.9–15.0) | 10.2 (10.2–10.3) | 4.18 |
+| `alloc.list16` | 31.5 (31.5–31.6) | 31.0 (31.0–31.2) | 25.1 (25.1–25.5) | 14.1 |
+| `string.gethashcode64` | 39.0 (39.0–39.0) | 35.6 (35.6–35.6) | 27.7 (27.7–27.8) | 27.2 |
+| `string.indexof.ordinal4k` | 281 (281–281) | 268 (268–268) | 253 (253–253) | 99.2 |
+| `utf8.encode.ascii4k` | 118 (118–118) | 109 (109–109) | 102 (102–103) | 37.6 |
+| `utf8.decode.ascii4k` | 118 (118–118) | 109 (109–109) | 101 (101–101) | 30.9 |
+| `linq.where_sum256` | 4876 (4874–4878) | 4853 (4852–4854) | 3298 (3297–3299) | 234 |
+| `lock.uncontended` | 38.3 (38.3–38.3) | 31.4 (31.4–31.5) | 14.4 (14.4–14.5) | 11.1 |
+| `eh.throw_catch` | 549 (549–549) | 536 (535–537) | 510 (510–512) | 608 |
+
+Of the other 13 benchmarks, static access, sealed calls, inline casts and unboxing, `Interlocked.Add` and non-ASCII UTF-8 encoding are within ±1% of before, apart from those below 0.4 ns flipping between two values from boot to boot (§9); `span.indexof.byte4k` and `span.indexofany.char4k` are 8–9% faster (not analysed); `span.sequenceequal4k` varied between 64 and 78 ns across all boots, as in §8 and §9. The checksums were equal in every run.
+
+- **Two steps, both needed.** Calling the precode directly (`call rel32`, then its `jmp [cell]`) halves a direct call already: an indirect jump through memory costs here what one through a register does (3.5 ns), half a `call [cell]` (`bench.branches`). Rebinding the precode removes that jump as well and is what moves the indirect calls, which reached the precode's `jmp [cell]` after their own indirect branch.
+- **Helpers in the app CoreLib** gain most: casts are within 1.06–1.4 times of stock (were 3.6–11), as `TypeCast` reaches its own callees directly now.
+- **What is left, against stock:**
+  - **Every indirect call is still one `call [memory]`** (vtable slot, delegate's function pointer, dispatch cell): 6.8 ns on this host where a `call` through a register costs 3.5 ns (T19). That is most of what remains of virtual, interface and delegate calls (7–9 ns), and through `Comparison<T>` of `sort.int1000` (29 times stock) and LINQ (14 times). Tech-Debt E34 records a JIT-side option; PGO's guarded devirtualisation (S5) removes the indirect call where a type dominates, which is what stock does to get 0.2–0.3 ns.
+  - `dict.string.lookup` and `list.string16.contains` are interface calls into the string comparer per element (§9).
+  - Allocation (R33) and the ISA (S3) are unchanged by E30, apart from the calls on their paths.
+
+### Workloads (no regressions)
+
+| | before | E30 |
+|---|---|---|
+| Roslyn, `ee.csc_compiles_and_runs` (fresh disk) | test 4.30 s (4.28–4.30), compile 3.91 s (3.89–3.91) | test 4.23 s (4.22–4.25), compile 3.85 s (3.84–3.87) |
+| Unloading Roslyn's context | 1.41 s (1.40–1.42) | 1.43 s (1.42–1.43) |
+| apps/Primes, sequential / `Parallel.For` | 994 ms (992–997) / 308 ms (306–328) | 949 ms (948–953) / 298 ms (273–340) |
+| `schedbench primes`, one thread per CPU | 251 ms (251–252) | 240 ms (239–241) |
+| `schedbench alloc 512`, sequential / parallel (9 runs) | 132 ms (127–143) / 48 ms (46–55) | 129 ms (125–142) / 50 ms (44–57) |
+| HTTP, eight connections (boot image / warm / cold) | 17,033 (16,967–17,088) / 17,036 (16,959–17,221) / 17,099 (17,028–17,219) requests/s | 17,143 (17,105–17,223) / 17,244 (16,970–17,301) / 17,138 (16,748–17,405) requests/s |
+| HTTP, one at a time, median (boot image / warm) | 0.17 ms (0.16–0.17) / 0.14 ms (0.11–0.21) | 0.17 ms (0.16–0.18) / 0.11 ms (0.11–0.14) |
+| `Shell ready` after kernel entry: cold / boot image / warm | 702 (694–703) / 489 (487–495) / 445 (439–446) ms | 686 (685–690) / 484 (484–497) / 433 (431–434) ms |
+| First HTTP request: cold / boot image / warm | 415 (412–416) / 381 (376–407) / 171 (170–172) ms | 413 (409–413) / 380 (369–402) / 169 (168–170) ms |
+| `net bench` (boot image): TCP via the host, TCP / UDP round trip | 96.9 MiB/s (95.9–100.0), 71 / 75 µs | 104.7 MiB/s (104.1–105.1), 70 / 72 µs |
+
+Primes' inner loop calls a method that is not inlined, so it is 4.5% faster sequentially and 4.4% with a thread per CPU; Roslyn compiles 1.5% faster. The rest is within noise, the HTTP client being the limit there (§8). Unloading Roslyn's context is 1.4% slower by median, with ranges that touch.
+
+### Tests
+
+- New in-kernel tests (`BindingTests.cs`, against `Binding` in objects.dll and its copy in derived.dll, every callee loop-free and not inlined, so each starts at tier 0):
+  - `ee.binding_tier_up`, in the shared context: direct, virtual, interface (on a class and a boxed struct, through its unboxing stub), delegate (static, instance, `ldvirtftn`) and function-pointer calls give the same sum at tier 0 and once every callee tiered up and its precode was rebound; delegates and a function pointer made at tier 0 equal ones made after, are removed from a combination by them, and name their methods; the calls give the same sum again after collections that free the replaced tier-0 code.
+  - `ee.binding_unload`: the same in three app contexts in turn, each unloaded and reclaimed after its precodes were rebound, the next one reusing the freed memory.
+  - Both run in `make test-gcstress` too.
+- `bench.branches` also measures a direct call to a precode-shaped stub, through its cell and rebound.
+- `make check` passes on its second run: unit (140), the in-kernel suites under BIOS and UEFI (158 each, the two new ones included), the system, GPU and UEFI system tests. The first stopped in `test-uefi` with "managed heap exhausted" in `ee.csi_runs_lines` right after `ee.csc_compiles_and_runs` (Tech-Debt T15's signature; its BIOS half had passed).
+- `make matrix` passes on its second run. The first stopped the same way (T15, UEFI, `ee.csi_runs_lines`). The rerun passed all of it: UEFI (158), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (158 each) and `make test-gcstress` (57). Roslyn alone leaves 108 MiB live before and after E30 (the `csc` runs above), so T15 is not made worse by it.
+- `make venus-test` passes: every harness scene against its reference image, every measurement within its baseline, the suites under virtio-gpu-gl (158); QEMU's known crash at exit (T14) followed.
+
+### Next
+
+E30 is closed: what is left of call costs is one indirect call through memory per virtual, interface or delegate call (Tech-Debt E34) and what devirtualisation cannot reach without profile data (S5). The order of §8 continues: the pool's spinning and parking (R35), R33 and R34, then S4, S3 and S5.
