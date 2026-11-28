@@ -2,8 +2,10 @@
 # The UI engine's text references (UI-Engine-Plan.md §9, U1.4), made on the host with the libraries it has: HarfBuzz for
 # font metrics, glyph outlines and shaping. Called through ctypes; nothing of them is linked into os.net.
 #
-#   tools/text_reference.py fonts   write tests/ui-reference/text/FONT.json for each vendored font: metrics, and for the
-#                                   characters below their glyph, advance, extents and outline (font units)
+#   tools/text_reference.py fonts     write tests/ui-reference/text/FONT.json for each vendored font: metrics, and for the
+#                                     characters below their glyph, advance, extents and outline (font units)
+#   tools/text_reference.py shaping   write tests/ui-reference/text/shaping.json: HarfBuzz's shaping (default features, Latin,
+#                                     left to right) of every text of the reference pages and of kerning probes, in each font
 
 import ctypes
 import json
@@ -103,11 +105,74 @@ def font_reference(path):
             "h_extents": [extents.ascender, extents.descender, extents.line_gap], "glyphs": glyphs}
 
 
+class GlyphInfo(ctypes.Structure):
+    _fields_ = [("codepoint", c_uint), ("mask", c_uint), ("cluster", c_uint), ("var1", c_uint), ("var2", c_uint)]
+
+
+class GlyphPosition(ctypes.Structure):
+    _fields_ = [("x_advance", ctypes.c_int32), ("y_advance", ctypes.c_int32), ("x_offset", ctypes.c_int32), ("y_offset", ctypes.c_int32), ("var", c_uint)]
+
+
+PROBES = ["AVA To Wa Ty Yo LT P. r, f) ff fi fl ffi", "Kerning pairs: AVA, To, Wa, Ty; Av Aw Ay F. L' T- V; W: Y,",
+          "\u00e9t\u00e9 na\u00efve \u00c5ngstr\u00f6m \u2014 \u201cquoted\u201d \u2026 \u20ac9.99", "0123456789 +-*/=<> ()[]{}"]
+
+
+def page_texts():
+    texts = []
+    reference = os.path.join(ROOT, "tests", "ui-reference")
+    for name in sorted(os.listdir(reference)):
+        if name.endswith(".json") and not name.endswith(".style.json") and name != "references.json":
+            with open(os.path.join(reference, name)) as f:
+                texts += [n["text"] for n in json.load(f)["nodes"] if "text" in n]
+    return list(dict.fromkeys(t for t in texts))
+
+
+def shaping():
+    hb.hb_buffer_create.restype = c_void_p
+    hb.hb_buffer_add_utf16.argtypes = [c_void_p, ctypes.c_void_p, c_int, c_uint, c_int]
+    hb.hb_buffer_guess_segment_properties.argtypes = [c_void_p]
+    hb.hb_buffer_destroy.argtypes = [c_void_p]
+    hb.hb_shape.argtypes = [c_void_p, c_void_p, c_void_p, c_uint]
+    hb.hb_buffer_get_glyph_infos.restype = ctypes.POINTER(GlyphInfo)
+    hb.hb_buffer_get_glyph_infos.argtypes = [c_void_p, ctypes.POINTER(c_uint)]
+    hb.hb_buffer_get_glyph_positions.restype = ctypes.POINTER(GlyphPosition)
+    hb.hb_buffer_get_glyph_positions.argtypes = [c_void_p, ctypes.POINTER(c_uint)]
+    texts = [json.loads('"' + p + '"') for p in PROBES] + page_texts()
+    result = {"harfbuzz": hb.hb_version_string().decode(), "texts": texts, "fonts": {}}
+    for path in sorted(os.path.join(FONTS, f) for f in os.listdir(FONTS) if f.endswith(".ttf")):
+        font = hb.hb_font_create(hb.hb_face_create(hb.hb_blob_create_from_file(path.encode()), 0))
+        runs = []
+        for text in texts:
+            units = text.encode("utf-16-le")
+            buffer = hb.hb_buffer_create()
+            hb.hb_buffer_add_utf16(buffer, units, len(units) // 2, 0, len(units) // 2)
+            hb.hb_buffer_guess_segment_properties(buffer)
+            hb.hb_shape(font, buffer, None, 0)
+            count = c_uint()
+            infos = hb.hb_buffer_get_glyph_infos(buffer, ctypes.byref(count))
+            positions = hb.hb_buffer_get_glyph_positions(buffer, ctypes.byref(count))
+            runs.append([[infos[i].codepoint, infos[i].cluster, positions[i].x_advance, positions[i].x_offset, positions[i].y_offset] for i in range(count.value)])
+            hb.hb_buffer_destroy(buffer)
+        result["fonts"][os.path.basename(path)] = runs
+    out = os.path.join(OUT, "shaping.json")
+    with open(out, "w") as f:
+        f.write('{"harfbuzz": ' + json.dumps(result["harfbuzz"]) + ',\n "texts": [\n')
+        f.write(",\n".join("  " + json.dumps(t, ensure_ascii=False) for t in texts))
+        f.write('\n ],\n "fonts": {\n')
+        f.write(",\n".join(f'  {json.dumps(name)}: [\n' + ",\n".join("   " + json.dumps(run, separators=(",", ":")) for run in runs) + "\n  ]"
+                            for name, runs in result["fonts"].items()))
+        f.write("\n }\n}\n")
+    print(f"text-reference: {os.path.relpath(out, ROOT)}: {len(texts)} texts in {len(result['fonts'])} fonts")
+
+
 def main():
-    if sys.argv[1:] != ["fonts"]:
-        print(__doc__ or "usage: tools/text_reference.py fonts")
+    if sys.argv[1:] not in (["fonts"], ["shaping"]):
+        print("usage: tools/text_reference.py fonts|shaping")
         return 2
     declare()
+    if sys.argv[1] == "shaping":
+        shaping()
+        return 0
     os.makedirs(OUT, exist_ok=True)
     for path in sorted(os.path.join(FONTS, f) for f in os.listdir(FONTS) if f.endswith(".ttf")):
         reference = font_reference(path)

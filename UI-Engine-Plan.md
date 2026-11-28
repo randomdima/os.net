@@ -351,8 +351,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 
 ## 10. Open decisions
 
-- **The font reader:** written fresh with stb_truetype as the reference, ported from StbTrueTypeSharp (MIT), or ported from Typography (MIT, once every file's licence is checked). U1.4 decides by size and speed.
-- **Which fonts' features** U1's shaper must cover (§4.6): only kerning, or standard ligatures too.
+- **The font reader** is written fresh (U1.4), checked against HarfBuzz through a host tool. The shaper covers pair kerning only: the vendored fonts have no default ligatures (their GSUB holds ccmp, dlig, locl, subs and sups).
 - **Inflate:** the zlib shim for every app, or private to the engine.
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
 - **Style speed** (U1.3's result): typed computed-style groups generated from the registry, in place of arrays of generic values, to bring style-all from about 5 ms to the 1.5 ms budget; or a revised budget (U1.9).

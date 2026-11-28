@@ -48,7 +48,10 @@ namespace OsNet.Ui.Text
             _horizontalMetrics = U16(hhea, 34);
             (Ascender, Descender, LineGap) = VerticalMetrics(file, hhea);
             (_cmapOffset, _cmapFormat) = ChooseCmap(file.Table(Cmap));
+            Kerning = Kerning.For(file);
         }
+
+        internal Kerning Kerning { get; }
 
         public int UnitsPerEm { get; }
         public int GlyphCount { get; }
