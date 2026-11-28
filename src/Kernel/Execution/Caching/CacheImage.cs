@@ -303,7 +303,6 @@ namespace OsNet.Kernel.Execution.Caching
                     output.Unsigned((ulong)symbol.Number);
                     break;
                 case SymbolKind.MethodEntry:
-                case SymbolKind.MethodCell:
                 case SymbolKind.NativeTarget:
                 case SymbolKind.InterfaceCell:
                 case SymbolKind.GenericVirtualCell:
@@ -338,7 +337,6 @@ namespace OsNet.Kernel.Execution.Caching
                     return new CacheSymbol(kind, type, input.Count(1));
                 }
                 case SymbolKind.MethodEntry:
-                case SymbolKind.MethodCell:
                 case SymbolKind.NativeTarget:
                 case SymbolKind.InterfaceCell:
                 case SymbolKind.GenericVirtualCell:

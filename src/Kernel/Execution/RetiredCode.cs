@@ -11,9 +11,10 @@ namespace OsNet.Kernel.Execution
     /// and frames, once a collection's stack scan finds no word pointing into it.
     /// </summary>
     /// <remarks>
-    /// <para>Once the precode's cell leads to the optimized code nothing new reaches the tier-0 code or its stub: vtables,
-    /// delegates and function pointers hold precodes. What still can is a thread inside it, or about to return or jump
-    /// into it, and every such address is on a stack (return addresses, saved registers) that the conservative scan reads.
+    /// <para>Once the precode's cell leads to the optimized code nothing new reaches the tier-0 code or its stub: direct
+    /// calls, vtables, delegates and function pointers go to precodes, and a precode is rebound only to code never retired.
+    /// What still can is a thread inside it, or about to return or jump into it, and every such address is on a stack
+    /// (return addresses, saved registers) that the conservative scan reads.
     /// A collection arms the ranges retired before it, the scan marks those hit, and its end frees what was armed and
     /// not hit (<see cref="Reclaim"/>, on the collector's reclaimer thread).</para>
     /// <para>The range table is native memory read with the world stopped; it changes with interrupts off, so a

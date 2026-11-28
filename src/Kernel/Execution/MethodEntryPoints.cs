@@ -8,15 +8,17 @@ using OsNet.Kernel.Runtime.Jit;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// Lazy compilation. Every app method has a precode: a stable entry point (for vtables and function
-    /// pointers) that jumps through the method's cell. The cell starts at the precode's tail, which enters the
-    /// JIT; once the method is compiled the cell holds its code. JIT-compiled callers call through the cell.
+    /// Lazy compilation. Every app method has a precode: its stable entry point, which direct calls (<c>call rel32</c>),
+    /// vtables, delegates and function pointers all reach. It jumps through the method's cell, which starts at the
+    /// precode's tail, entering the JIT; once the method is compiled the cell holds its code. Once that code is final
+    /// (optimized, or tier 0 that tier-up gave up on: never replaced), the precode's jump is rebound to it directly
+    /// (<see cref="BindPrecode"/>).
     /// </summary>
     /// <remarks>
     /// Precode (code heap, 48 bytes; the cell is data in the RX mapping, written through the RW alias):
     /// <code>
-    ///   +0   jmp [rip+2]            ; through the cell
-    ///   +8   cell                   ; initially +16, later the compiled code
+    ///   +0   jmp [rip+2]            ; through the cell; once final: jmp rel32 to the code
+    ///   +8   cell                   ; initially +16, later the compiled code (or the counting stub)
     ///   +16  mov r10, index
     ///   +26  jmp [rip+0]
     ///   +32  .quad osnet_jit_prestub
@@ -79,12 +81,9 @@ namespace OsNet.Kernel.Execution
         public static void* EntryPoint(MethodDesc method)
             => NativeBinding.IsNative(method) ? NativeBinding.Target(method) : GetEntry(method).Precode;
 
-        /// <summary>The cell that calls to <paramref name="method"/> go through.</summary>
-        public static void** Cell(MethodDesc method) => (void**)(GetEntry(method).Precode + CellOffset);
-
         /// <summary>
         /// Entry point for calls through a boxed value type's vtable: moves <c>this</c> past the MethodTable
-        /// pointer to the value, then continues in <paramref name="method"/>.
+        /// pointer to the value, then continues in <paramref name="method"/>'s precode.
         /// </summary>
         public static void* UnboxingStub(MethodDesc method)
         {
@@ -95,13 +94,15 @@ namespace OsNet.Kernel.Execution
                 {
                     byte* writable = entry.Owner.AllocateCode(UnboxingStubBytes, 16, out byte* stub);
                     writable[0] = 0x48; writable[1] = 0x83; writable[2] = 0xC7; writable[3] = 0x08;    // add rdi, 8
-                    writable[4] = 0xFF; writable[5] = 0x25;                                             // jmp [rip+disp32] -> cell
-                    *(int*)(writable + 6) = (int)(entry.Precode + CellOffset - (stub + 10));
+                    writable[4] = 0xE9;                                                                 // jmp rel32 -> precode
+                    *(int*)(writable + 5) = (int)(entry.Precode - (stub + UnboxingStubJumpEnd));
                     entry.UnboxingStub = stub;
                 }
                 return entry.UnboxingStub;
             }
         }
+
+        private const int UnboxingStubJumpEnd = 9;
 
         /// <summary>
         /// The method whose stable entry point (precode or unboxing stub) is <paramref name="address"/>, or null: what
@@ -112,9 +113,9 @@ namespace OsNet.Kernel.Execution
             var code = (byte*)address;
             if (!CodeHeap.Contains(code) || !CodeHeap.Contains(code + PrecodeBytes - 1))
                 return null;
-            if (code[0] == 0x48 && code[1] == 0x83 && code[2] == 0xC7 && code[3] == 0x08 && code[4] == 0xFF && code[5] == 0x25)
-                code = code + 10 + *(int*)(code + 6) - CellOffset;          // unboxing stub: its jmp goes through the precode's cell
-            if (!CodeHeap.Contains(code) || code[0] != 0xFF || code[1] != 0x25 || code[16] != 0x49 || code[17] != 0xBA)
+            if (code[0] == 0x48 && code[1] == 0x83 && code[2] == 0xC7 && code[3] == 0x08 && code[4] == 0xE9)
+                code = code + UnboxingStubJumpEnd + *(int*)(code + 5);
+            if (!CodeHeap.Contains(code) || !CodeHeap.Contains(code + PrecodeBytes - 1) || code[16] != 0x49 || code[17] != 0xBA)
                 return null;
             ulong index = *(ulong*)(code + 18);
             lock (s_lock)
@@ -275,7 +276,7 @@ namespace OsNet.Kernel.Execution
                         }
                         else
                         {
-                            SetCell(entry, code);
+                            SetFinalCode(entry, code);
                         }
                     }
                 }
@@ -287,6 +288,53 @@ namespace OsNet.Kernel.Execution
         private static bool IsCurrent(Entry entry) => s_entries.TryGetValue(entry.Method, out Entry current) && current == entry;
 
         private static void SetCell(Entry entry, void* target) => *(void**)CodeHeap.WritableAlias(entry.Precode + CellOffset) = target;
+
+        /// <summary>Under <see cref="s_lock"/>: <paramref name="code"/> is the method's code for the rest of its context's life.</summary>
+        private static void SetFinalCode(Entry entry, void* code)
+        {
+            SetCell(entry, code);
+            if (BindingEnabled && BindPrecode(entry.Precode, code))
+                BoundMethods++;
+        }
+
+        /// <summary>Off with the <c>jit.nobind</c> kernel command-line flag: precodes keep jumping through their cells.</summary>
+        public static bool BindingEnabled = true;
+
+        /// <summary>Methods whose precodes were rebound to their final code.</summary>
+        public static int BoundMethods { get; private set; }
+
+        /// <summary>
+        /// Rewrites the precode's first instruction, <c>jmp [rip+2]</c> through the cell, as <c>jmp rel32</c> straight to
+        /// <paramref name="code"/>, so a call through a vtable, a delegate or a function pointer takes one indirect branch,
+        /// and a direct call none.
+        /// </summary>
+        /// <remarks>
+        /// Other CPUs may be executing the precode meanwhile. Both instructions start at +0 and end before +8, and one
+        /// aligned 8-byte store replaces the first with the second, so an instruction fetch sees one or the other whole;
+        /// both reach the same code (the cell already holds it). A CPU that fetched the old one keeps using it until it
+        /// next refetches, which is equally correct. This is the protocol CoreCLR's x64 precodes and HotSpot's call sites
+        /// rely on (an atomic store of a whole instruction within one aligned word, no serialization). A precode is
+        /// rebound once and never back: final code is freed only with the precode's own context.
+        /// </remarks>
+        private static bool BindPrecode(byte* precode, void* code)
+        {
+            long delta = (long)code - (long)(precode + PrecodeJumpEnd);
+            if (delta != (int)delta)
+                return false;                   // out of rel32 reach (not with one near-kernel code heap): stays indirect
+            ulong jump = 0xE9UL | (ulong)(uint)(int)delta << 8 | 0xCCCCCCUL << 40;
+            System.Threading.Volatile.Write(ref *(ulong*)CodeHeap.WritableAlias(precode), jump);
+            return true;
+        }
+
+        /// <summary>Whether <paramref name="method"/>'s precode jumps straight to its code (<see cref="BindPrecode"/>).</summary>
+        public static bool IsBound(MethodDesc method)
+        {
+            Entry entry = GetEntry(method);
+            lock (s_lock)
+                return entry.Code != null && entry.Precode[0] == 0xE9 && entry.Precode + PrecodeJumpEnd + *(int*)(entry.Precode + 1) == entry.Code;
+        }
+
+        private const int PrecodeJumpEnd = 5;
 
         /// <summary>Methods compiled at tier 0, and those since recompiled optimized.</summary>
         public static int Tier0Methods { get; private set; }
@@ -377,7 +425,7 @@ namespace OsNet.Kernel.Execution
                 lock (s_lock)
                 {
                     if (IsCurrent(entry))
-                        SetCell(entry, entry.Code);
+                        SetFinalCode(entry, entry.Code);
                 }
                 return true;
             }
@@ -393,7 +441,7 @@ namespace OsNet.Kernel.Execution
                 lock (s_lock)
                 {
                     if (IsCurrent(entry))
-                        SetCell(entry, entry.Code);     // stays at tier 0, without counting calls again (Tech-Debt E9)
+                        SetFinalCode(entry, entry.Code);    // stays at tier 0, without counting calls again (Tech-Debt E9)
                 }
                 return true;
             }
@@ -405,7 +453,7 @@ namespace OsNet.Kernel.Execution
                 if (!IsCurrent(entry))
                     return true;
                 entry.Code = code;
-                SetCell(entry, code);
+                SetFinalCode(entry, code);
                 TieredUpMethods++;
                 tier0 = entry.Tier0;
                 countingStub = entry.CountingStub;

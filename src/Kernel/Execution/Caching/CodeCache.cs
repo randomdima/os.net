@@ -322,12 +322,6 @@ namespace OsNet.Kernel.Execution.Caching
                     return (nint)RuntimeTypes.Get((TypeDesc)symbol.Payload);
                 case SymbolKind.MethodEntry:
                     return (nint)MethodEntryPoints.EntryPoint((MethodDesc)symbol.Payload);
-                case SymbolKind.MethodCell:
-                {
-                    var method = (MethodDesc)symbol.Payload;
-                    return NativeBinding.IsNative(method) ? throw new CacheFormatException("now bound natively: " + method.ToString())
-                        : (nint)MethodEntryPoints.Cell(method);
-                }
                 case SymbolKind.NativeTarget:
                 {
                     var method = (MethodDesc)symbol.Payload;

@@ -448,7 +448,7 @@ test-smp: $(TEST_ISO) $(DISK_IMG)
 # GC stress (OS-Plan.md §7): a collection every GCSTRESS allocations, generations 0, 1 and 2 in turn, each followed by the
 # GC's own heap verification, over the suites that exercise the runtime, the engine's apps and unloading.
 GCSTRESS ?= 2000
-GCSTRESS_TESTS := runtime.,gc.,threads.,smp.,exceptions.,types.,ee.run_hello,ee.run_objects,ee.run_threads,ee.run_tasks,ee.run_bcl,ee.unload
+GCSTRESS_TESTS := runtime.,gc.,threads.,smp.,exceptions.,types.,ee.run_hello,ee.run_objects,ee.run_threads,ee.run_tasks,ee.run_bcl,ee.unload,ee.binding
 test-gcstress:
 	$(MAKE) --no-print-directory test TESTS=$(GCSTRESS_TESTS) CMDLINE="gcstress=$(GCSTRESS) gc.HeapVerify=1 $(CMDLINE)"
 

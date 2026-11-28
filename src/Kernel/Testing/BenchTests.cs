@@ -133,7 +133,8 @@ namespace OsNet.Kernel.Testing
         /// What one call costs on this CPU at CPL 0, apart from anything the JIT or the engine does (Runtime-Perf-Plan.md
         /// S0): a direct call and one through a register in the nucleus's own code, the latter again with interrupts
         /// off (so no timer interrupt or VM exit comes between them), and one through memory from the code heap, as
-        /// JIT-compiled code calls through its cells.
+        /// JIT-compiled code called through its cells before Tech-Debt E30; then a direct call to a stub shaped as a precode,
+        /// first unbound (<c>jmp</c> through its cell) and then bound (<c>jmp rel32</c>), as JIT-compiled code calls now.
         /// </summary>
         /// <remarks>Where the cell, the caller and the callee lie (code heap or not) made no difference on KVM.</remarks>
         private static void Branches()
@@ -149,6 +150,7 @@ namespace OsNet.Kernel.Testing
             byte* writable = Runtime.Jit.CodeHeap.Allocate((ulong)cellLoop.Length, 16, out byte* executable);
             new System.Span<byte>(cellLoop).CopyTo(new System.Span<byte>(writable, cellLoop.Length));
             var callThroughCell = (delegate*<long, nint*, void>)executable;
+            byte* precodes = PrecodeLoops(target, out byte* unboundLoop, out byte* boundLoop);
             for (int round = 0; round < Repeats; round++)
             {
                 long sum = 0;
@@ -167,6 +169,10 @@ namespace OsNet.Kernel.Testing
                 ulong memoryStart = Time.Tsc.NanosecondsSinceBoot;
                 callThroughCell(Calls, cell);
                 ulong memory = Time.Tsc.NanosecondsSinceBoot;
+                ((delegate*<long, void>)unboundLoop)(Calls);
+                ulong unbound = Time.Tsc.NanosecondsSinceBoot;
+                ((delegate*<long, void>)boundLoop)(Calls);
+                ulong bound = Time.Tsc.NanosecondsSinceBoot;
                 Log.Write("bench: call direct ");
                 Log.WriteDecimal((direct - start) * 100 / Calls);
                 Log.Write(" ns/100, through a register ");
@@ -175,12 +181,46 @@ namespace OsNet.Kernel.Testing
                 Log.WriteDecimal((quiet - register) * 100 / Calls);
                 Log.Write("), through memory ");
                 Log.WriteDecimal((memory - memoryStart) * 100 / Calls);
+                Log.Write(" ns/100, to a precode through its cell ");
+                Log.WriteDecimal((unbound - memory) * 100 / Calls);
+                Log.Write(" ns/100, to a bound precode ");
+                Log.WriteDecimal((bound - unbound) * 100 / Calls);
                 Log.Write(" ns/100 (");
                 Log.WriteDecimal((ulong)sum & 0xFF);
                 Log.WriteLine(")");
             }
             Runtime.Jit.CodeHeap.Free(executable, (ulong)cellLoop.Length);
+            Runtime.Jit.CodeHeap.Free(precodes, PrecodeLoopBytes);
             NativeHeap.Free(cell);
+        }
+
+        private const ulong PrecodeLoopBytes = 160;
+
+        /// <summary>
+        /// Two loops, <c>for (i = 0; i &lt; rdi; i++) call rel32 stub</c> with edi = i: one to <c>jmp [rip+2]</c> through a
+        /// cell holding <paramref name="target"/>, one to <c>jmp rel32</c> straight to it.
+        /// </summary>
+        private static byte* PrecodeLoops(delegate*<int, int> target, out byte* unboundLoop, out byte* boundLoop)
+        {
+            byte[] loop = { 0x53, 0x41, 0x54, 0x41, 0x55, 0x48, 0x89, 0xFB, 0x45, 0x31, 0xED,
+                            0x44, 0x89, 0xEF, 0xE8, 0, 0, 0, 0, 0x41, 0xFF, 0xC5, 0x41, 0x39, 0xDD, 0x7C, 0xF0,
+                            0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3 };
+            const int CallEnd = 19, Unbound = 0, Bound = 48, UnboundStub = 96, BoundStub = 128;
+            byte* writable = Runtime.Jit.CodeHeap.Allocate(PrecodeLoopBytes, 16, out byte* executable);
+            for (int i = 0; i < 2; i++)
+            {
+                int at = i == 0 ? Unbound : Bound, stub = i == 0 ? UnboundStub : BoundStub;
+                new System.Span<byte>(loop).CopyTo(new System.Span<byte>(writable + at, loop.Length));
+                *(int*)(writable + at + CallEnd - 4) = stub - (at + CallEnd);
+            }
+            writable[UnboundStub] = 0xFF; writable[UnboundStub + 1] = 0x25;         // jmp [rip+2]
+            *(int*)(writable + UnboundStub + 2) = 2;
+            *(nint*)(writable + UnboundStub + 8) = (nint)target;
+            writable[BoundStub] = 0xE9;                                                 // jmp rel32
+            *(int*)(writable + BoundStub + 1) = (int)((byte*)target - (executable + BoundStub + 5));
+            unboundLoop = executable + Unbound;
+            boundLoop = executable + Bound;
+            return executable;
         }
 
         private static void Report(string what, ulong bytes, ulong heapBytes)

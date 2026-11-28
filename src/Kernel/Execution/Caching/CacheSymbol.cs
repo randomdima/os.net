@@ -10,8 +10,6 @@ namespace OsNet.Kernel.Execution.Caching
         MethodTable = 1,
         /// <summary>A method's stable entry point: its precode, or the native code it is bound to.</summary>
         MethodEntry = 2,
-        /// <summary>The cell calls to an IL method go through.</summary>
-        MethodCell = 3,
         /// <summary>The native code a method without IL is bound to.</summary>
         NativeTarget = 4,
         /// <summary>A new interface dispatch cell, one per call site.</summary>

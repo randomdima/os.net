@@ -9,8 +9,10 @@
     <UseAppHost>false</UseAppHost>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
+    <DefineConstants>$(DefineConstants);DERIVED</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Objects/Binding.cs" Link="Binding.cs" />
     <ProjectReference Include="../Objects/Objects.csproj" Private="false" />
   </ItemGroup>
 </Project>

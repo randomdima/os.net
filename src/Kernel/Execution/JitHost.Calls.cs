@@ -108,10 +108,14 @@ namespace OsNet.Kernel.Execution
             => *result = DirectCallTarget(HandleToObject(method));
 
         /// <summary>
-        /// Calls to IL methods go through their entry cell; calls to bound native code go straight to it; string
-        /// constructors go to their allocator; a multi-dimensional array's <c>Address</c> to its variant whose body
-        /// takes the hidden array type argument (see <see cref="ArrayMethod"/>).
+        /// Calls to IL methods go to their precode, which leads to their code (straight there once it is final); calls to
+        /// bound native code go straight to it; string constructors go to their allocator; a multi-dimensional array's
+        /// <c>Address</c> to its variant whose body takes the hidden array type argument (see <see cref="ArrayMethod"/>).
         /// </summary>
+        /// <remarks>
+        /// The JIT calls a constant address with <c>call rel32</c>: the code heap and the kernel image are within its reach.
+        /// The precode, not the code, keeps cached code free of run-time facts (OS-Plan.md D40) and lets tier-0 code be freed (D42).
+        /// </remarks>
         private static CORINFO_CONST_LOOKUP DirectCallTarget(MethodDesc method)
         {
             if (method.IsConstructor && method.OwningType.IsString)
@@ -119,17 +123,16 @@ namespace OsNet.Kernel.Execution
             if (method.IsArrayAddressMethod())
                 method = ((ArrayType)method.OwningType).GetArrayMethod(ArrayMethodKind.AddressWithHiddenArg);
             CORINFO_CONST_LOOKUP lookup = default;
+            lookup.accessType = InfoAccessType.IAT_VALUE;
             if (NativeBinding.IsNative(method))
             {
-                lookup.accessType = InfoAccessType.IAT_VALUE;
                 lookup.addr = NativeBinding.Target(method);
                 Note(lookup.addr, SymbolKind.NativeTarget, method);
             }
             else
             {
-                lookup.accessType = InfoAccessType.IAT_PVALUE;
-                lookup.addr = MethodEntryPoints.Cell(method);
-                Note(lookup.addr, SymbolKind.MethodCell, method);
+                lookup.addr = MethodEntryPoints.EntryPoint(method);
+                Note(lookup.addr, SymbolKind.MethodEntry, method);
             }
             return lookup;
         }
@@ -148,7 +151,7 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <remarks>
-        /// <para>Direct calls go through the target's entry cell (<see cref="MethodEntryPoints"/>), virtual calls
+        /// <para>Direct calls go to the target's precode (<see cref="MethodEntryPoints"/>), virtual calls
         /// through the vtable, interface calls through a dispatch cell.</para>
         /// <para>Code is never shared between generic instantiations, so a <c>constrained.</c> call always
         /// resolves now: a static virtual to its implementation; a value type's method to its own implementation

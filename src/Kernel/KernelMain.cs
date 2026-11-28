@@ -108,6 +108,7 @@ namespace OsNet.Kernel
             // The boot image's cache is made without tiering: its code is optimized from the start.
             Execution.MethodEntryPoints.TieringEnabled = !CommandLine.HasFlag("notiering") && !Execution.Caching.CodeCache.Training;
             Execution.JitHost.UseRunTimeState = CommandLine.HasFlag("jit.runtimestate") && !Execution.Caching.CodeCache.Training;
+            Execution.MethodEntryPoints.BindingEnabled = !CommandLine.HasFlag("jit.nobind");
             Execution.JitHost.CodeDumpFilter = CommandLine.Option("jit-code");
             if (Execution.JitHost.UseRunTimeState)
                 Diagnostics.Log.WriteLine("jit: run-time state on: not relocatable, completed class constructors reported; nothing compiled is cached");
