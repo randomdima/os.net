@@ -72,6 +72,8 @@ namespace OsNet.Ui.Paint
                         foreach (PlacedGlyph glyph in glyphs)
                         {
                             dump.Append(' ').Append(glyph.Glyph).Append('@').Append(glyph.X);
+                            if (glyph.Subpixel != 0)
+                                dump.Append('.').Append(glyph.Subpixel * 25);
                             if (glyph.Y != glyphs[0].Y)
                                 dump.Append(',').Append(glyph.Y);
                         }

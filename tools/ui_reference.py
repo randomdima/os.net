@@ -104,7 +104,11 @@ def version(browser):
 
 
 def fonts_config(work):
-    """A fontconfig file that offers Chromium the vendored fonts and nothing else, the generic families mapped to them."""
+    """
+    A fontconfig file that offers Chromium the vendored fonts and nothing else, the generic families mapped to them, and
+    renders them unhinted and greyscale as the engine does: Chromium takes hinting from fontconfig (whose default hints),
+    not from --font-render-hinting.
+    """
     path = os.path.join(work, "fonts.conf")
     with open(path, "w") as f:
         f.write(f"""<?xml version="1.0"?>
@@ -116,6 +120,12 @@ def fonts_config(work):
   <alias><family>serif</family><prefer><family>Liberation Sans</family></prefer></alias>
   <alias><family>monospace</family><prefer><family>Liberation Mono</family></prefer></alias>
   <alias><family>system-ui</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <match target="pattern">
+    <edit name="hinting" mode="assign"><bool>false</bool></edit>
+    <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+    <edit name="antialias" mode="assign"><bool>true</bool></edit>
+    <edit name="rgba" mode="assign"><const>none</const></edit>
+  </match>
 </fontconfig>
 """)
     return path

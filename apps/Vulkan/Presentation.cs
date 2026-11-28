@@ -1,3 +1,4 @@
+using System;
 using Vortice.Vulkan;
 using static Vortice.Vulkan.Vulkan;
 
@@ -36,7 +37,7 @@ internal static unsafe class Barriers
 {
     public static void Image(Gpu gpu, VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
         VkPipelineStageFlags2 sourceStage, VkAccessFlags2 sourceAccess, VkPipelineStageFlags2 destinationStage, VkAccessFlags2 destinationAccess,
-        VkImageAspectFlags aspect = VkImageAspectFlags.Color)
+        VkImageAspectFlags aspect = VkImageAspectFlags.Color, int layers = 1)
     {
         var barrier = new VkImageMemoryBarrier2
         {
@@ -49,7 +50,7 @@ internal static unsafe class Barriers
             srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             image = image,
-            subresourceRange = new VkImageSubresourceRange(aspect, 0, 1, 0, 1),
+            subresourceRange = new VkImageSubresourceRange(aspect, 0, 1, 0, (uint)layers),
         };
         var dependency = new VkDependencyInfo { imageMemoryBarrierCount = 1, pImageMemoryBarriers = &barrier };
         gpu.Api.vkCmdPipelineBarrier2(commands, &dependency);
@@ -277,6 +278,17 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             _views[i] = view;
             _rendered[i] = Semaphore();
         }
+    }
+
+    /// <summary>Whether the surface's size differs from the swapchain's (the mode changed while nothing was presented); recreates the swapchain if so.</summary>
+    public bool SurfaceChanged()
+    {
+        VkSurfaceCapabilitiesKHR capabilities;
+        Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        if (capabilities.currentExtent.width == Extent.width && capabilities.currentExtent.height == Extent.height)
+            return false;
+        CreateSwapchain(_swapchain);
+        return true;
     }
 
     private void DestroySwapchain(VkSwapchainKHR swapchain)

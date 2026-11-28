@@ -42,12 +42,21 @@ namespace OsNet.Ui.Text
             return id;
         }
 
-        /// <summary>Ascent, descent and line gap rounded to whole pixels, as Chromium's SimpleFontData rounds Skia's metrics.</summary>
+        /// <summary>
+        /// Ascent, descent and line gap rounded to whole pixels, as Chromium's SimpleFontData rounds Skia's metrics; a
+        /// descent rounded down takes a pixel from the ascent, so the glyphs below the baseline fit (found by probing).
+        /// </summary>
         public FontMetrics Metrics(int font, float size)
         {
             Font f = _byId[font];
             float scale = size / f.UnitsPerEm;
-            return new FontMetrics(MathF.Round(f.Ascender * scale), MathF.Round(-f.Descender * scale), MathF.Round(f.LineGap * scale));
+            float ascent = MathF.Round(f.Ascender * scale), descent = -f.Descender * scale, roundedDescent = MathF.Round(descent);
+            if (roundedDescent < descent && ascent >= 1)
+            {
+                ascent--;
+                roundedDescent++;
+            }
+            return new FontMetrics(ascent, roundedDescent, MathF.Round(f.LineGap * scale));
         }
 
         public string FontName(int font)

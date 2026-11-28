@@ -11,7 +11,7 @@ namespace OsNet.Ui.Paint
     /// Paints a laid-out document into a display list (UI-Engine-Plan.md §4.8) in CSS 2.1 Appendix E's order: per stacking
     /// context its background and border, negative z-index layers, block backgrounds, inline content and atomic boxes
     /// (inline-blocks, flex items), positioned descendants in tree order, then positive z-index layers. Snaps to device
-    /// pixels here, once, so every backend sees the same rectangles.
+    /// pixels here, once, so every backend sees the same rectangles (glyphs: x to quarter pixels, y to whole ones).
     /// </summary>
     /// <remarks>
     /// Simplifications for U1: a positioned box whose z-index is auto, and an atomic box, paint their positioned
@@ -317,8 +317,9 @@ namespace OsNet.Ui.Paint
             Span<PlacedGlyph> target = CollectionsMarshal.AsSpan(placed).Slice(first);
             for (int i = 0; i < glyphs.Length; i++)
             {
-                // Glyph origins on whole pixels: the references are rendered without subpixel positioning.
-                target[i] = new PlacedGlyph(glyphs[i].Glyph, Round(pen), baseline);
+                // x to the nearest quarter pixel, as Skia's subpixel positioning places glyphs (the references show it), y on whole pixels.
+                int quarters = (int)MathF.Floor(pen * PlacedGlyph.SubpixelSteps + 0.5f);
+                target[i] = new PlacedGlyph(glyphs[i].Glyph, quarters >> 2, baseline, quarters & 3);
                 pen += glyphs[i].Advance;
             }
             uint color = ColorOf(style, style[CssProperty.Color]);

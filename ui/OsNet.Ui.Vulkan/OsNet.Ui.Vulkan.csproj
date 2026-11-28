@@ -1,12 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The UI engine's renderer (UI-Engine-Plan.md §3.1, §4.9): consumes the core's display list with Vulkan through
-       Vortice: pipelines, atlas textures, uploads, presentation. The only assembly of the engine that knows Vulkan.
-       Empty until U1.8. -->
+       Vortice: pipelines, the glyph atlas, instance buffers, off-screen targets and the screen. The only assembly of the
+       engine that knows Vulkan. The samples' Vulkan glue (apps/Vulkan) is shared as source and stays internal. -->
   <PropertyGroup>
     <RootNamespace>OsNet.Ui.Vulkan</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ShadersClass>OsNet.Ui.Vulkan.Shaders</ShadersClass>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
     <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
+    <Compile Include="../../apps/Vulkan/Gpu.cs;../../apps/Vulkan/Presentation.cs;../../apps/Vulkan/GraphicsPipelines.cs" LinkBase="Glue" />
+    <Shader Include="shaders/quad.vert;shaders/quad.frag;shaders/glyph.vert;shaders/glyph.frag" />
+    <None Include="shaders/ui.glsl" />
   </ItemGroup>
+  <Import Project="../../apps/Vulkan/Shaders.targets" />
 </Project>

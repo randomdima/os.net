@@ -656,3 +656,54 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - positioned descendants of a z-index-auto positioned box or an atomic box, which paint within it rather than in the enclosing context;
   - positioned inline boxes, which paint in flow.
 - **Tests:** 190 in `tests/UiTests`. Layout and paint tests share one text port and run as one collection, because the port, like the engine, belongs to one thread.
+
+**U1.8 result (done, 2026-11-29).** The renderer draws the reference pages on lavapipe close to Chromium's screenshots: at most 0.104% of a page's pixels differ by more than 32 of 255. RADV draws the same frames within 1 level.
+
+- **The renderer** (`ui/OsNet.Ui.Vulkan/UiRenderer.cs`):
+  - **Instances and draws:** the display list becomes per-kind instance arrays in storage buffers. Batches are cut where the kind changes, and a frame is one instanced draw per batch.
+  - **Two pipelines:**
+    - Quads cover fills, linear gradients and border rings, with coverage from signed distances to the rounded box. Corners are elliptical, the inner radii follow the border widths, and per-side colours split at the corners.
+    - Glyphs read one pixel of the atlas per pixel of the target (`texelFetch`).
+  - **Buffers:** host-visible and mapped, three slots in flight, grown by replacement.
+  - **The atlas:** the pages go into one R8 array image. New pages are uploaded whole and changed ones by their dirty rectangle, through a staging buffer per slot.
+  - **Shaders:** GLSL, compiled at build time by the samples' `Shaders.targets`, whose class name is now a property.
+  - **Simplifications:**
+    - a clip is its rectangle, its radii ignored;
+    - a layer multiplies its content's alpha, which is exact while that content does not overlap;
+    - borders are solid whatever their style.
+- **Glyphs:** the core defines the glyph port (`IGlyphCache`), and the text library implements it (`GlyphCache`) over the atlas.
+- **Targets** (`UiTargets.cs`) are the public face over the samples' Vulkan glue, which stays internal and is shared as source:
+  - **`UiDevice`:** can prefer a device by name, such as llvmpipe.
+  - **`UiOffscreen`:** renders a frame and reads it back.
+  - **`UiScreen`:** presents through the `VK_KHR_display` swapchain only when asked. It polls the display's size and makes the swapchain anew when the size changed.
+  - **Device loss** surfaces as `VulkanException.DeviceLost`.
+- **The viewer** (`apps/HtmlView`):
+  - **What it does:** parses, styles, lays out, paints and renders a file. On the screen it draws a frame only for the first view and after a size change, so an idle page submits nothing.
+  - **Off screen:** it renders at `--size` or the page's own viewport, and `--dump` writes a PPM.
+  - **Device loss:** a lost device is made anew once, from the page.
+  - **Not yet run:** the screen path in the guest. U1.9 puts the viewer on the disk and in the harness. On the host there is no `VK_KHR_display` display, and the viewer says so and renders off screen.
+- **Chromium, found by comparing frames:**
+  - **Hinting:** Chromium takes hinting from fontconfig, not from `--font-render-hinting`, and fontconfig's default hints. FreeType's v40 interpreter snaps only vertically, so the references had glyphs moved up to a pixel.
+    - The harness's fontconfig now asks for unhinted greyscale glyphs, as the engine renders them.
+    - The references were made again. Their geometry is identical; only text pixels changed.
+  - **Subpixel positioning:** glyphs are placed at quarter-pixel x positions despite `--disable-font-subpixel-positioning`.
+    - Glyph origins in the display list are now whole pixels plus a quarter-pixel phase, which picks the rasterisation.
+    - The dump writes the phase as `.25`, `.5` or `.75`.
+  - **Baselines:** a descent that rounds down takes a pixel from the ascent (Blink's `SimpleFontData`), so baselines sit a pixel higher. Text rectangles keep their height, which is why U1.5's geometry could not see it.
+    - The text port now does the same.
+    - A new reference page, `06-baselines`, marks baselines with empty inline-blocks.
+- **Bold italic:** Chromium synthesised bold on the italic face, which the engine cannot. Liberation Sans Bold Italic is now vendored, the same Fedora 2.1.5 file as the other faces. Synthetic bold and oblique are not done yet.
+- **Against Chromium** (`RenderTests`, lavapipe, `OSNET_RENDER_DUMP=1` writes the frames and their differences to `.tmp/ui-render`):
+
+  | Page | Pixels off by more than 8 | Pixels off by more than 32 | Worst |
+  |---|---|---|---|
+  | `01-boxes` | 0.067% | 0.003% | 51 |
+  | `02-text` | 1.606% | 0.104% | 57 |
+  | `03-flex` | 0.301% | 0.019% | 55 |
+  | `04-panel` | 0.650% | 0.083% | 65 |
+  | `05-flex-cases` | 0.339% | 0.002% | 36 |
+  | `06-baselines` | 0.085% | 0.001% | 48 |
+
+  - **Budgets:** 2% over 8 and 0.2% over 32.
+  - **The residue:** anti-aliasing of thin rounded rings (the chips) and per-glyph rasterisation detail. No text block is offset as a whole.
+- **Tests:** 204 in `tests/UiTests`. Without Vulkan, the render tests pass and say why.

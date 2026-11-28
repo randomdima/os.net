@@ -2,21 +2,21 @@ size 640x400
 rect 0,0 640x400 #ffffffff
 rect 0,0 640x40 #1f4e79ff
 rect 12,8 51x24 #2e6da4ff radii 4
-glyphs 22,12 31x16 font Liberation Sans 400 14px #ffffffff baseline 25: 37@22 68@31 70@39 78@46
+glyphs 22,12 31x16 font Liberation Sans 400 14px #ffffffff baseline 25: 37@22 68@31.25 70@39 78@46
 rect 69,8 71x24 #2e6da4ff radii 4
-glyphs 79,12 51x16 font Liberation Sans 400 14px #ffffffff baseline 25: 41@79 82@88 85@95 90@100 68@110 85@118 71@123
-glyphs 344,12 26x16 font Liberation Sans 400 14px #ffffffff baseline 25: 55@344 76@352 87@355 79@359 72@362
+glyphs 79,12 51x16 font Liberation Sans 400 14px #ffffffff baseline 25: 41@79.25 82@87.75 85@95.50 90@100.25 68@110.25 85@118 71@122.75
+glyphs 344,12 26x16 font Liberation Sans 400 14px #ffffffff baseline 25: 55@343.75 76@351.75 87@355 79@358.75 72@362
 rect 573,8 55x24 #2e6da4ff radii 4
-glyphs 583,12 35x16 font Liberation Sans 400 14px #ffffffff baseline 25: 48@583 72@595 81@602 88@610
+glyphs 583,12 35x16 font Liberation Sans 400 14px #ffffffff baseline 25: 48@583 72@594.75 81@602.50 88@610.25
 rect 0,40 126x300 #e8eaeeff
 rect 8,48 110x28 #ffffffff
-glyphs 14,54 32x16 font Liberation Sans 400 14px #000000ff baseline 67: 36@14 83@23 83@31 86@39
+glyphs 14,54 32x16 font Liberation Sans 400 14px #000000ff baseline 67: 36@14 83@23.25 83@31 86@39
 rect 8,80 110x28 #ffffffff
-glyphs 14,86 30x16 font Liberation Sans 400 14px #000000ff baseline 99: 41@14 76@23 79@26 72@29 86@37
+glyphs 14,86 30x16 font Liberation Sans 400 14px #000000ff baseline 99: 41@14 76@22.50 79@25.75 72@28.75 86@36.50
 rect 8,112 110x188 #ffffffff
-glyphs 14,118 51x16 font Liberation Sans 400 14px #000000ff baseline 131: 54@14 72@23 87@31 87@35 76@39 81@42 74@50 86@58
+glyphs 14,118 51x16 font Liberation Sans 400 14px #000000ff baseline 131: 54@14 72@23.25 87@31 87@35 76@39 81@42 74@49.75 86@57.50
 rect 8,304 110x28 #ffffffff
-glyphs 14,310 37x16 font Liberation Sans 400 14px #000000ff baseline 323: 36@14 69@23 82@31 88@39 87@47
+glyphs 14,310 37x16 font Liberation Sans 400 14px #000000ff baseline 323: 36@14 69@23.25 82@31 88@39 87@46.75
 rect 136,50 120x60 #00a3adff
 rect 266,50 120x60 #00a3adff
 rect 396,50 234x60 #f2a900ff

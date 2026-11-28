@@ -16,7 +16,7 @@ public class FontSetTests
     [Fact]
     public void FacesKnowTheirFamilyWeightAndStyle()
     {
-        Assert.Equal(["Liberation Mono 400", "Liberation Sans 400", "Liberation Sans 400 italic", "Liberation Sans 700"], Load().Faces.Select(f => f.ToString()));
+        Assert.Equal(["Liberation Mono 400", "Liberation Sans 400", "Liberation Sans 400 italic", "Liberation Sans 700", "Liberation Sans 700 italic"], Load().Faces.Select(f => f.ToString()));
     }
 
     [Theory]
@@ -25,9 +25,10 @@ public class FontSetTests
     [InlineData(new[] { "sans-serif" }, 600, false, "Liberation Sans 700")]          // above 500: heavier first
     [InlineData(new[] { "sans-serif" }, 500, false, "Liberation Sans 400")]          // 500 falls back to 400
     [InlineData(new[] { "sans-serif" }, 300, false, "Liberation Sans 400")]          // lighter first, none: heavier
-    [InlineData(new[] { "sans-serif" }, 700, true, "Liberation Sans 400 italic")]    // style before weight
+    [InlineData(new[] { "sans-serif" }, 700, true, "Liberation Sans 700 italic")]
+    [InlineData(new[] { "sans-serif" }, 600, true, "Liberation Sans 700 italic")]
     [InlineData(new[] { "Missing", "monospace" }, 400, false, "Liberation Mono 400")]
-    [InlineData(new[] { "monospace" }, 700, true, "Liberation Mono 400")]            // no bold or italic Mono yet: the nearest
+    [InlineData(new[] { "monospace" }, 700, true, "Liberation Mono 400")]            // no bold or italic Mono yet: the nearest (style before weight)
     [InlineData(new[] { "Nowhere" }, 400, false, "Liberation Sans 400")]             // nothing matches: sans-serif
     public void MatchingFollowsCssFonts(string[] families, int weight, bool italic, string expected)
         => Assert.Equal(expected, Load().Match(families, weight, italic).ToString());
@@ -46,7 +47,7 @@ public class FontSetTests
     public void TheAtlasPacksGlyphsWithoutOverlapAndReusesThem()
     {
         FontSet set = Load();
-        var atlas = new GlyphAtlas(pageSize: 128, maxPages: 2);
+        var atlas = new GlyphAtlas(pageSize: 128, maxPages: 3);
         var placed = new List<AtlasEntry>();
         foreach (FontFace face in set.Faces)
         {

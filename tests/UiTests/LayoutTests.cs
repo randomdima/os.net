@@ -60,6 +60,7 @@ public class LayoutTests
     [InlineData("03-flex")]
     [InlineData("04-panel")]
     [InlineData("05-flex-cases")]
+    [InlineData("06-baselines")]
     public void BoxesMatchChromiumExactly(string page)
     {
         List<string> differences = Differences(page);

@@ -25,7 +25,8 @@ internal sealed unsafe class Gpu : IDisposable
     /// <param name="graphics">A queue that draws too, and a device with dynamic rendering and synchronization2 enabled.</param>
     /// <param name="instanceExtensions">Instance extensions to enable (a surface's).</param>
     /// <param name="deviceExtensions">Device extensions to enable (VK_KHR_swapchain).</param>
-    public Gpu(string application, bool graphics = false, string[] instanceExtensions = null, string[] deviceExtensions = null)
+    /// <param name="preferredDevice">Part of the name of the device to use when there is one (llvmpipe: lavapipe, for reproducible frames).</param>
+    public Gpu(string application, bool graphics = false, string[] instanceExtensions = null, string[] deviceExtensions = null, string preferredDevice = null)
     {
         Check(vkInitialize(), "vkInitialize");
         using (var extensions = new VkStringArray(instanceExtensions ?? []))
@@ -43,7 +44,7 @@ internal sealed unsafe class Gpu : IDisposable
             throw new InvalidOperationException("no Vulkan physical device");
         VkPhysicalDevice* devices = stackalloc VkPhysicalDevice[(int)count];
         Check(InstanceApi.vkEnumeratePhysicalDevices(&count, devices), "vkEnumeratePhysicalDevices");
-        PhysicalDevice = Pick(devices, count, graphics ? VkQueueFlags.Graphics | VkQueueFlags.Compute : VkQueueFlags.Compute, out QueueFamily);
+        PhysicalDevice = Pick(devices, count, graphics ? VkQueueFlags.Graphics | VkQueueFlags.Compute : VkQueueFlags.Compute, preferredDevice, out QueueFamily);
 
         VkPhysicalDeviceProperties properties;
         InstanceApi.vkGetPhysicalDeviceProperties(PhysicalDevice, &properties);
@@ -73,17 +74,19 @@ internal sealed unsafe class Gpu : IDisposable
         Queue = handle;
     }
 
-    /// <summary>A discrete GPU if there is one, else the first device; its first queue family with <paramref name="needed"/>.</summary>
-    private VkPhysicalDevice Pick(VkPhysicalDevice* devices, uint count, VkQueueFlags needed, out uint family)
+    /// <summary>The preferred device if there is one, else a discrete GPU, else the first device; its first queue family with <paramref name="needed"/>.</summary>
+    private VkPhysicalDevice Pick(VkPhysicalDevice* devices, uint count, VkQueueFlags needed, string preferred, out uint family)
     {
         VkQueueFamilyProperties* list = stackalloc VkQueueFamilyProperties[16];
-        for (int pass = 0; pass < 2; pass++)
+        for (int pass = preferred != null ? 0 : 1; pass < 3; pass++)
         {
             for (uint i = 0; i < count; i++)
             {
                 VkPhysicalDeviceProperties properties;
                 InstanceApi.vkGetPhysicalDeviceProperties(devices[i], &properties);
-                if (pass == 0 && properties.deviceType != VkPhysicalDeviceType.DiscreteGpu)
+                if (pass == 0 && Marshal.PtrToStringUTF8((nint)properties.deviceName)?.Contains(preferred, StringComparison.OrdinalIgnoreCase) != true)
+                    continue;
+                if (pass == 1 && properties.deviceType != VkPhysicalDeviceType.DiscreteGpu)
                     continue;
                 uint families = 16;
                 InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, list);
@@ -183,13 +186,13 @@ internal sealed unsafe class GpuBuffer(Gpu gpu, VkBuffer buffer, VkDeviceMemory 
     }
 }
 
-/// <summary>An optimally tiled 2D image in device-local memory, with a view of its one level and layer.</summary>
+/// <summary>An optimally tiled 2D image in device-local memory, with a view of its one level and its layers (an array view when <paramref name="layers"/> is not 1).</summary>
 internal sealed unsafe class GpuImage : IDisposable
 {
     private readonly Gpu _gpu;
     private readonly VkDeviceMemory _memory;
 
-    public GpuImage(Gpu gpu, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect)
+    public GpuImage(Gpu gpu, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, int layers = 1)
     {
         _gpu = gpu;
         Extent = extent;
@@ -199,7 +202,7 @@ internal sealed unsafe class GpuImage : IDisposable
             format = format,
             extent = new VkExtent3D(extent.width, extent.height, 1),
             mipLevels = 1,
-            arrayLayers = 1,
+            arrayLayers = (uint)layers,
             samples = VkSampleCountFlags.Count1,
             tiling = VkImageTiling.Optimal,
             usage = usage,
@@ -222,9 +225,9 @@ internal sealed unsafe class GpuImage : IDisposable
         var viewInfo = new VkImageViewCreateInfo
         {
             image = image,
-            viewType = VkImageViewType.Image2D,
+            viewType = layers == 1 ? VkImageViewType.Image2D : VkImageViewType.Image2DArray,
             format = format,
-            subresourceRange = new VkImageSubresourceRange(aspect, 0, 1, 0, 1),
+            subresourceRange = new VkImageSubresourceRange(aspect, 0, 1, 0, (uint)layers),
         };
         VkImageView view;
         Gpu.Check(gpu.Api.vkCreateImageView(&viewInfo, null, &view), "vkCreateImageView");

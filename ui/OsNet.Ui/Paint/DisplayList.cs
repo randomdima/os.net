@@ -33,8 +33,14 @@ namespace OsNet.Ui.Paint
     /// <summary>A linear gradient's line in page px and its stops (CSS Images 3 §3.1.1), resolved for the box it fills.</summary>
     public readonly record struct GradientFill(float StartX, float StartY, float EndX, float EndY, int FirstStop, int StopCount);
 
-    /// <summary>A glyph placed on the page: its id in the run's font, and its origin (pen position on the baseline) in whole px.</summary>
-    public readonly record struct PlacedGlyph(int Glyph, int X, int Y);
+    /// <summary>
+    /// A glyph placed on the page: its id in the run's font, and its origin (pen position on the baseline): whole px, and
+    /// in x a phase of <see cref="Subpixel"/> quarters of a pixel more, which picks the glyph's rasterisation.
+    /// </summary>
+    public readonly record struct PlacedGlyph(int Glyph, int X, int Y, int Subpixel)
+    {
+        public const int SubpixelSteps = 4;
+    }
 
     /// <summary>A run of glyphs in one font, size and colour; <see cref="FirstGlyph"/> indexes <see cref="DisplayList.Glyphs"/>.</summary>
     public readonly record struct GlyphRun(int Font, float Size, uint Color, int FirstGlyph, int GlyphCount);
