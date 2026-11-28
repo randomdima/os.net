@@ -6,6 +6,9 @@
     <RootNamespace>OsNet.Ui.Text</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="OsNet.Ui.Tests" />
   </ItemGroup>
 </Project>

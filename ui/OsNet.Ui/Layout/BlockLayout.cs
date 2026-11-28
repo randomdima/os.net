@@ -1,0 +1,212 @@
+using System;
+using OsNet.Ui.Css;
+using OsNet.Ui.Style;
+
+namespace OsNet.Ui.Layout
+{
+    /// <summary>
+    /// Block formatting (CSS 2.1 §10.3.3, §10.6.3, §8.3.1; UI-Engine-Plan.md §4.7): widths from the containing block,
+    /// auto margins, min and max sizes; children stacked with their adjoining margins collapsed; heights from content.
+    /// </summary>
+    internal sealed class BlockLayout(LayoutEngine engine)
+    {
+        /// <summary>A value of the style in layout units: a length, or a percentage of <paramref name="basis"/> (-1 when the basis is indefinite: the value is then null).</summary>
+        public static int? Resolve(CssValue value, int basis)
+        {
+            if (value.Kind == CssValueKind.Length)
+                return LayoutUnits.FromPixels(value.Number);
+            if (value.Kind == CssValueKind.Percentage && basis >= 0)
+                return LayoutUnits.FromPixels(LayoutUnits.ToPixels(basis) * value.Number / 100);
+            return null;
+        }
+
+        /// <summary>Margins, borders and padding; percentages of padding and margin refer to the containing block's width.</summary>
+        public static void BoxModel(LayoutBox box, int containingWidth)
+        {
+            ComputedStyle style = box.Style;
+            box.MarginTop = Resolve(style[CssProperty.MarginTop], containingWidth) ?? 0;
+            box.MarginRight = Resolve(style[CssProperty.MarginRight], containingWidth) ?? 0;
+            box.MarginBottom = Resolve(style[CssProperty.MarginBottom], containingWidth) ?? 0;
+            box.MarginLeft = Resolve(style[CssProperty.MarginLeft], containingWidth) ?? 0;
+            box.PaddingTop = Resolve(style[CssProperty.PaddingTop], containingWidth) ?? 0;
+            box.PaddingRight = Resolve(style[CssProperty.PaddingRight], containingWidth) ?? 0;
+            box.PaddingBottom = Resolve(style[CssProperty.PaddingBottom], containingWidth) ?? 0;
+            box.PaddingLeft = Resolve(style[CssProperty.PaddingLeft], containingWidth) ?? 0;
+            box.BorderTop = LayoutUnits.FromPixels(style[CssProperty.BorderTopWidth].Number);
+            box.BorderRight = LayoutUnits.FromPixels(style[CssProperty.BorderRightWidth].Number);
+            box.BorderBottom = LayoutUnits.FromPixels(style[CssProperty.BorderBottomWidth].Number);
+            box.BorderLeft = LayoutUnits.FromPixels(style[CssProperty.BorderLeftWidth].Number);
+        }
+
+        public static bool BorderBox(ComputedStyle style) => style[CssProperty.BoxSizing].Keyword == CssKeywords.BorderBox;
+
+        /// <summary>A block establishes a new formatting context: its margins never collapse with its children's.</summary>
+        public static bool EstablishesContext(LayoutBox box)
+        {
+            ComputedStyle style = box.Style;
+            return box.Parent == null || box.Kind == BoxKind.InlineBlock
+                   || style[CssProperty.OverflowX].Keyword != CssKeywords.Visible
+                   || style[CssProperty.Position].Keyword is CssKeywords.Absolute or CssKeywords.Fixed
+                   || style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex
+                   || (box.Parent?.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex);
+        }
+
+        /// <summary>Lays out a block-level box in a containing block <paramref name="containingWidth"/> wide (and <paramref name="containingHeight"/> high, or -1).</summary>
+        public void Layout(LayoutBox box, int containingWidth, int containingHeight)
+        {
+            ComputedStyle style = box.Style;
+            if (box.Element != null)
+                BoxModel(box, containingWidth);
+            int horizontal = box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight;
+            int? width = box.Element != null ? Resolve(style[CssProperty.Width], containingWidth) : null;
+            if (width != null && BorderBox(style))
+                width = Math.Max(0, width.Value - horizontal);
+            bool autoLeft = box.Element != null && style[CssProperty.MarginLeft].IsKeyword(CssKeywords.Auto);
+            bool autoRight = box.Element != null && style[CssProperty.MarginRight].IsKeyword(CssKeywords.Auto);
+            int content = width ?? Math.Max(0, containingWidth - box.MarginLeft - box.MarginRight - horizontal);
+            content = ClampWidth(box, content, containingWidth, horizontal);
+            if (width != null || content != containingWidth - box.MarginLeft - box.MarginRight - horizontal)
+            {
+                // Over-constrained or with auto margins: the auto margins take the rest (centred when both are auto).
+                int rest = containingWidth - content - horizontal - (autoLeft ? 0 : box.MarginLeft) - (autoRight ? 0 : box.MarginRight);
+                if (autoLeft && autoRight)
+                {
+                    box.MarginLeft = Math.Max(0, rest / 2);
+                    box.MarginRight = rest - box.MarginLeft;
+                }
+                else if (autoLeft)
+                    box.MarginLeft = rest;
+                else if (autoRight)
+                    box.MarginRight = rest;
+            }
+            box.Width = content + horizontal;
+
+            int contentHeight = box.Kind == BoxKind.InlineContainer
+                ? engine.Inline.Layout(box, content)
+                : LayoutChildren(box, content, DefiniteHeight(box, containingHeight));
+            int? height = box.Element != null ? Resolve(style[CssProperty.Height], containingHeight) : null;
+            int vertical = box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom;
+            if (height != null && BorderBox(style))
+                height = Math.Max(0, height.Value - vertical);
+            int used = ClampHeight(box, height ?? contentHeight, containingHeight, vertical);
+            box.Height = used + vertical;
+            if (box.Kind == BoxKind.Block && box.Children.Count == 0 && height == null)
+                box.CollapsesThrough = box.Height == 0 && !EstablishesContext(box);
+            if (box.CollapsesThrough)
+                box.CollapsedTop = box.CollapsedBottom = box.CollapsedTop.With(box.CollapsedBottom);
+            Relative(box, containingWidth, containingHeight);
+        }
+
+        private int DefiniteHeight(LayoutBox box, int containingHeight)
+        {
+            if (box.Element == null)
+                return -1;
+            int? height = Resolve(box.Style[CssProperty.Height], containingHeight);
+            if (height == null)
+                return box.Parent == null ? containingHeight : -1;          // the root fills the viewport's height as its percentages' basis
+            return BorderBox(box.Style) ? height.Value - box.BorderTop - box.PaddingTop - box.PaddingBottom - box.BorderBottom : height.Value;
+        }
+
+        public static int ClampWidth(LayoutBox box, int content, int containingWidth, int horizontal)
+        {
+            if (box.Element == null)
+                return content;
+            int? max = Resolve(box.Style[CssProperty.MaxWidth], containingWidth);
+            int? min = Resolve(box.Style[CssProperty.MinWidth], containingWidth);
+            bool borderBox = BorderBox(box.Style);
+            if (max != null)
+                content = Math.Min(content, borderBox ? max.Value - horizontal : max.Value);
+            if (min != null)
+                content = Math.Max(content, borderBox ? min.Value - horizontal : min.Value);
+            return Math.Max(0, content);
+        }
+
+        public static int ClampHeight(LayoutBox box, int content, int containingHeight, int vertical)
+        {
+            if (box.Element == null)
+                return content;
+            int? max = Resolve(box.Style[CssProperty.MaxHeight], containingHeight);
+            int? min = Resolve(box.Style[CssProperty.MinHeight], containingHeight);
+            bool borderBox = BorderBox(box.Style);
+            if (max != null)
+                content = Math.Min(content, borderBox ? max.Value - vertical : max.Value);
+            if (min != null)
+                content = Math.Max(content, borderBox ? min.Value - vertical : min.Value);
+            return Math.Max(0, content);
+        }
+
+        /// <summary>
+        /// Stacks the in-flow children: a child's top margin collapses with the bottom margin before it, and into this box's
+        /// own top (bottom) margin when nothing (border, padding, a formatting context) separates them. Returns the content height.
+        /// </summary>
+        private int LayoutChildren(LayoutBox box, int contentWidth, int contentHeight)
+        {
+            bool context = EstablishesContext(box);
+            bool topAdjoins = !context && box.BorderTop == 0 && box.PaddingTop == 0;
+            bool heightAuto = box.Element == null || box.Style[CssProperty.Height].IsKeyword(CssKeywords.Auto);
+            bool bottomAdjoins = !context && box.BorderBottom == 0 && box.PaddingBottom == 0 && heightAuto;
+            box.CollapsedTop = default(CollapsedMargin).With(box.MarginTop);
+            box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
+
+            int y = box.ContentTop;
+            var pending = default(CollapsedMargin);
+            bool first = true;
+            foreach (LayoutBox child in box.Children)
+            {
+                if (engine.Positioned.IsOutOfFlow(child))
+                {
+                    engine.Positioned.Defer(child, box);
+                    continue;
+                }
+                Layout(child, contentWidth, contentHeight);
+                child.X = box.ContentLeft + child.MarginLeft;
+                if (child.CollapsesThrough)
+                {
+                    pending = pending.With(child.CollapsedTop);
+                    child.Y = y + pending.Value;
+                    if (first && topAdjoins)
+                        child.Y = y;
+                    continue;
+                }
+                CollapsedMargin before = pending.With(child.CollapsedTop);
+                if (first && topAdjoins)
+                {
+                    box.CollapsedTop = box.CollapsedTop.With(before);
+                    child.Y = y;
+                }
+                else
+                    child.Y = y + before.Value;
+                y = child.Y + child.Height;
+                pending = child.CollapsedBottom;
+                first = false;
+            }
+            if (first)
+            {
+                // Nothing but boxes margins collapse through: their margins join this box's own, top and bottom.
+                if (topAdjoins)
+                    box.CollapsedTop = box.CollapsedTop.With(pending);
+                box.CollapsesThrough = topAdjoins && bottomAdjoins && box.Element != null
+                                       && Resolve(box.Style[CssProperty.MinHeight], contentHeight).GetValueOrDefault() == 0;
+                return 0;
+            }
+            if (bottomAdjoins)
+            {
+                box.CollapsedBottom = box.CollapsedBottom.With(pending);
+                return y - box.ContentTop;
+            }
+            return y + pending.Value - box.ContentTop;
+        }
+
+        /// <summary>Relative positioning (CSS 2.1 §9.4.3): an offset from where flow placed the box; left wins over right, top over bottom.</summary>
+        public static void Relative(LayoutBox box, int containingWidth, int containingHeight)
+        {
+            if (box.Element == null || box.Style[CssProperty.Position].Keyword != CssKeywords.Relative)
+                return;
+            ComputedStyle style = box.Style;
+            int? left = Resolve(style[CssProperty.Left], containingWidth), right = Resolve(style[CssProperty.Right], containingWidth);
+            int? top = Resolve(style[CssProperty.Top], containingHeight), bottom = Resolve(style[CssProperty.Bottom], containingHeight);
+            box.RelativeX = left ?? (right != null ? -right.Value : 0);
+            box.RelativeY = top ?? (bottom != null ? -bottom.Value : 0);
+        }
+    }
+}
