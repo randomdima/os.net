@@ -6,6 +6,8 @@
 #                                     characters below their glyph, advance, extents and outline (font units)
 #   tools/text_reference.py shaping   write tests/ui-reference/text/shaping.json: HarfBuzz's shaping (default features, Latin,
 #                                     left to right) of every text of the reference pages and of kerning probes, in each font
+#   tools/text_reference.py breaks    write tests/ui-reference/text/breaks.json: ICU's line-break opportunities (UAX #14, as
+#                                     Chromium breaks lines) in the reference pages' texts, every pair of classes, and probes
 
 import ctypes
 import json
@@ -165,10 +167,66 @@ def shaping():
     print(f"text-reference: {os.path.relpath(out, ROOT)}: {len(texts)} texts in {len(result['fonts'])} fonts")
 
 
+BREAK_PROBES = ["e.g. well-formed, ready-made words", "$(12.50)% 1,000.00 -5 +3 10\u00a0km", "\u201cquoted\u201d \u00abguillemets\u00bb (paren) [sq]",
+                "a/b c:d e;f g!h i?j", "x\u2014y x \u2014 y x\u2013y", "http://example.com/a-b_c?d=e", "\u4e2d\u6587\u6f22\u5b57 \u3001\u3002",
+                "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22", "\U0001F600\U0001F44D\U0001F3FD \U0001F1EB\U0001F1F7\U0001F1EB\U0001F1F7",
+                "a\u200bb a\u2060b a\u00adb", "1.5em 3-4 #5 @6 ~7", "'single' \"double\" it's"]
+
+
+def breaks():
+    import glob
+    import re
+    library = sorted(glob.glob("/usr/lib64/libicuuc.so.[0-9]*"))[0]
+    version = re.search(r"\.so\.(\d+)", library).group(1)
+    icu = ctypes.CDLL(library)
+    def f(name, restype, argtypes):
+        fn = getattr(icu, f"{name}_{version}")
+        fn.restype, fn.argtypes = restype, argtypes
+        return fn
+    status = ctypes.c_int(0)
+    ubrk_open = f("ubrk_open", c_void_p, [c_int, ctypes.c_char_p, c_void_p, ctypes.c_int32, ctypes.POINTER(c_int)])
+    ubrk_next = f("ubrk_next", ctypes.c_int32, [c_void_p])
+    ubrk_close = f("ubrk_close", None, [c_void_p])
+    prop = f("u_getIntPropertyValue", ctypes.c_int32, [ctypes.c_int32, c_int])
+    category = f("u_charType", ctypes.c_int8, [ctypes.c_int32])
+
+    # One assigned representative of each class, preferring the BMP and letters over marks.
+    representatives = {}
+    for code in range(0x20, 0x30000):
+        if category(code) == 0 or 0xD800 <= code <= 0xDFFF:         # unassigned, or a surrogate (no character to put in a string)
+            continue
+        representatives.setdefault(prop(code, 0x1008), code)
+    texts = list(BREAK_PROBES) + page_texts()
+    reps = [chr(c) for _, c in sorted(representatives.items())]
+    for a in reps:
+        for b in reps:
+            for gap in ("", " ", "  "):
+                texts.append(a + gap + b)
+
+    result = []
+    for text in texts:
+        units = text.encode("utf-16-le")
+        iterator = ubrk_open(2, b"en", units, len(units) // 2, ctypes.byref(status))     # UBRK_LINE
+        positions = []
+        while (position := ubrk_next(iterator)) != -1:
+            positions.append(position)
+        ubrk_close(iterator)
+        result.append([text, positions[:-1] if positions and positions[-1] == len(units) // 2 else positions])
+    out = os.path.join(OUT, "breaks.json")
+    with open(out, "w") as f:
+        f.write('{"icu": ' + json.dumps(version) + ', "breaks": [\n')
+        f.write(",\n".join(" " + json.dumps(r, ensure_ascii=True) for r in result))
+        f.write("\n]}\n")
+    print(f"text-reference: {os.path.relpath(out, ROOT)}: {len(result)} texts, ICU {version}")
+
+
 def main():
-    if sys.argv[1:] not in (["fonts"], ["shaping"]):
-        print("usage: tools/text_reference.py fonts|shaping")
+    if sys.argv[1:] not in (["fonts"], ["shaping"], ["breaks"]):
+        print("usage: tools/text_reference.py fonts|shaping|breaks")
         return 2
+    if sys.argv[1] == "breaks":
+        breaks()
+        return 0
     declare()
     if sys.argv[1] == "shaping":
         shaping()

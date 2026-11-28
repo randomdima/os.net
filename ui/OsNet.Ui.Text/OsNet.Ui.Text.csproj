@@ -5,4 +5,7 @@
   <PropertyGroup>
     <RootNamespace>OsNet.Ui.Text</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OsNet.Ui.Tests" />
+  </ItemGroup>
 </Project>
