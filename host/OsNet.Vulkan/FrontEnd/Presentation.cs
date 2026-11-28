@@ -47,18 +47,25 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>On the screen: free again once the next image is shown.</summary>
         Shown,
+
+        /// <summary>A newer present replaced it in the mailbox: free again once its rendering is done (its fence signalled).</summary>
+        Replaced,
     }
 
     /// <summary>
     /// A swapchain over a presentation port (GPU-Plan.md §4.0, OS-Plan.md D52): linear images whose memory the port shows
     /// in place (blob scanout), or, when it cannot, copies into the port's surface. A present queues the image behind a
-    /// fence of the presenting queue; a presenter loop (one per swapchain, its awaits pooled) waits for that fence, then
-    /// for the display's next refresh (FIFO), then shows the image, which frees the one shown before it. Acquiring takes
-    /// an image that is neither queued nor shown, so the image is free at once and its semaphore and fence need no GPU
-    /// work; it blocks only when every image is queued or shown, which paces the app at the refresh rate.
+    /// fence of the presenting queue; a presenter loop (one per swapchain, its awaits pooled) waits for the display's next
+    /// refresh, takes the image, waits for its fence, then shows it, which frees the one shown before it. A present to an
+    /// idle swapchain is shown as soon as its rendering is done; the refresh rate only caps how often (Tech-Debt.md S41).
+    /// FIFO queues every present; MAILBOX keeps one, a newer present replacing it, so the app is never paced. Acquiring
+    /// takes an image that is neither queued nor shown (nor replaced and still rendering), so the image is free at once and
+    /// its semaphore and fence need no GPU work; in FIFO it blocks when every image is queued or shown, which paces the app
+    /// at the refresh rate.
     /// </summary>
     /// <remarks>Presenting and acquiring allocate nothing; the loop's continuations run on the thread pool.</remarks>
-    internal sealed class Swapchain(Device device, Surface surface, IPresentationPort port, VkExtent2D extent, VkFormat format, bool scanout) : DeviceChild(device)
+    internal sealed class Swapchain(Device device, Surface surface, IPresentationPort port, VkExtent2D extent, VkFormat format, bool scanout, bool mailbox)
+        : DeviceChild(device)
     {
         private readonly object _lock = new object();
         private readonly AsyncSignal _wake = new AsyncSignal();
@@ -71,7 +78,7 @@ namespace OsNet.Vulkan.FrontEnd
         private long _nextDue;
         private int _errors;
         private string _lastError;
-        private long _frames, _intervalTicks, _intervalSquares, _latencyTicks, _maxLatency, _lastShownAt, _showTicks, _copyTicks;
+        private long _replaced, _frames, _intervalTicks, _intervalSquares, _latencyTicks, _maxLatency, _lastShownAt, _showTicks, _copyTicks;
         private double _minInterval = double.MaxValue, _maxInterval;
 
         public override ObjectKind Kind => ObjectKind.Swapchain;
@@ -82,6 +89,9 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>Images are shown in place (blob scanout); otherwise copied into the port's surface.</summary>
         public bool Scanout { get; } = scanout;
+
+        /// <summary>VK_PRESENT_MODE_MAILBOX_KHR: one queued present, replaced by a newer one; else FIFO.</summary>
+        public bool Mailbox { get; } = mailbox;
         public Image[] Images { get; private set; } = [];
         public DeviceMemory[] Memories { get; private set; } = [];
         public Fence[] Fences { get; private set; } = [];
@@ -155,15 +165,26 @@ namespace OsNet.Vulkan.FrontEnd
         {
             index = 0;
             long start = Stopwatch.GetTimestamp();
-            lock (_lock)
+            long limit = timeoutNanoseconds == ulong.MaxValue ? long.MaxValue : (long)Math.Min(timeoutNanoseconds / 1_000_000, long.MaxValue);
+            while (true)
             {
-                while (true)
+                IGpuFence rendering = null;
+                lock (_lock)
                 {
                     VkResult status = Status();
                     if (status < 0)
                         return status;
                     for (int i = 0; i < States.Length; i++)
                     {
+                        if (States[i] == SwapchainImageState.Replaced)
+                        {
+                            if (Fences[i].Signal.Status == GpuWait.Timeout)
+                            {
+                                rendering ??= Fences[i].Signal;
+                                continue;
+                            }
+                            States[i] = SwapchainImageState.Available;
+                        }
                         if (States[i] == SwapchainImageState.Available)
                         {
                             States[i] = SwapchainImageState.Acquired;
@@ -173,14 +194,19 @@ namespace OsNet.Vulkan.FrontEnd
                     }
                     if (timeoutNanoseconds == 0)
                         return VkResult.VK_NOT_READY;
-                    _wake.Set();            // every image is busy: make sure the presenter is looking (it re-checks and waits again)
                     long waited = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                    long limit = timeoutNanoseconds == ulong.MaxValue ? long.MaxValue : (long)Math.Min(timeoutNanoseconds / 1_000_000, long.MaxValue);
                     if (waited >= limit)
                         return VkResult.VK_TIMEOUT;
-                    // Bounded, so a lost port or device is noticed even if nothing pulses.
-                    Monitor.Wait(_lock, (int)Math.Min(limit - waited, 100));
+                    if (rendering == null)
+                    {
+                        _wake.Set();        // every image is busy: make sure the presenter is looking (it re-checks and waits again)
+                        // Bounded, so a lost port or device is noticed even if nothing pulses.
+                        Monitor.Wait(_lock, (int)Math.Min(limit - waited, 100));
+                        continue;
+                    }
                 }
+                // A replaced image frees itself when its rendering ends, which pulses nothing: wait on its fence, bounded likewise.
+                rendering.Wait((ulong)Math.Min(limit - (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, 100) * 1_000_000);
             }
         }
 
@@ -190,11 +216,22 @@ namespace OsNet.Vulkan.FrontEnd
                 return index < States.Length && States[index] == SwapchainImageState.Acquired;
         }
 
-        /// <summary>Queues an acquired image, whose fence the presenting queue signals once its rendering is done.</summary>
+        /// <summary>
+        /// Queues an acquired image, whose fence the presenting queue signals once its rendering is done. In MAILBOX it
+        /// replaces the image queued before it, if the presenter has not taken that one yet.
+        /// </summary>
         public void Queue(uint index)
         {
             lock (_lock)
             {
+                if (Mailbox && _count > 0)
+                {
+                    States[_queue[_head]] = SwapchainImageState.Replaced;
+                    _head = (_head + 1) % _queue.Length;
+                    _count--;
+                    _replaced++;
+                    Monitor.PulseAll(_lock);
+                }
                 States[index] = SwapchainImageState.Queued;
                 _presentedAt[index] = Stopwatch.GetTimestamp();
                 _queue[(_head + _count) % _queue.Length] = (int)index;
@@ -219,17 +256,34 @@ namespace OsNet.Vulkan.FrontEnd
             long interval = Stopwatch.Frequency * 1000 / Math.Max(Port.RefreshMillihertz, 1000);
             while (true)
             {
-                int index;
+                bool queued;
                 lock (_lock)
                 {
                     if (_closed)
                         return;
-                    index = _count > 0 ? _queue[_head] : -1;
+                    queued = _count > 0;
                 }
-                if (index < 0)
+                if (!queued)
                 {
                     await _wake.WaitAsync();
                     continue;
+                }
+                // Paced before the image is taken, so in MAILBOX the newest present at the refresh is the one shown.
+                long now = Stopwatch.GetTimestamp();
+                if (_nextDue != 0 && now < _nextDue - Stopwatch.Frequency / 1000)
+                {
+                    _pacer.WakeAt(_nextDue);
+                    await _wake.WaitAsync();
+                    continue;
+                }
+                int index;
+                lock (_lock)
+                {
+                    if (_count == 0)
+                        continue;
+                    index = _queue[_head];
+                    _head = (_head + 1) % _queue.Length;
+                    _count--;
                 }
                 IGpuFence fence = Fences[index].Signal;
                 if (fence.Status == GpuWait.Timeout)
@@ -252,14 +306,8 @@ namespace OsNet.Vulkan.FrontEnd
                         return;
                     }
                 }
-                long now = Stopwatch.GetTimestamp();
-                if (_nextDue != 0 && now < _nextDue - Stopwatch.Frequency / 1000)
-                {
-                    _pacer.WakeAt(_nextDue);
-                    await _wake.WaitAsync();
-                    continue;
-                }
-                // A FIFO timeline at the refresh rate: late frames start it again rather than bunch up.
+                now = Stopwatch.GetTimestamp();
+                // A timeline at the refresh rate: late frames start it again rather than bunch up.
                 _nextDue = _nextDue == 0 || now - _nextDue > interval ? now + interval : _nextDue + interval;
                 try
                 {
@@ -294,8 +342,6 @@ namespace OsNet.Vulkan.FrontEnd
         {
             lock (_lock)
             {
-                _head = (_head + 1) % _queue.Length;
-                _count--;
                 if (_shown >= 0 && _shown != index)
                     States[_shown] = SwapchainImageState.Available;
                 States[index] = SwapchainImageState.Shown;
@@ -350,7 +396,8 @@ namespace OsNet.Vulkan.FrontEnd
                 double meanSquare = _intervalSquares * 1000.0 / intervals / frequency / frequency * 1e6;
                 double spread = Math.Sqrt(Math.Max(meanSquare - mean * mean, 0));
                 long frames = Math.Max(_frames, 1);
-                return $"{Extent.width}x{Extent.height} ({(Scanout ? "blob scanout" : "copy")}): {_frames} frames shown, interval {mean:F2} ms " +
+                return $"{Extent.width}x{Extent.height} ({(Scanout ? "blob scanout" : "copy")}{(Mailbox ? ", mailbox" : "")}): {_frames} frames shown" +
+                       $"{(Mailbox ? $", {_replaced} replaced" : "")}, interval {mean:F2} ms " +
                        $"(sd {spread:F2}, min {(_frames > 1 ? _minInterval : 0):F2}, max {_maxInterval:F2}), show {_showTicks / (double)frames * 1000 / frequency:F2} ms" +
                        $"{(Scanout ? "" : $" (copying rows {_copyTicks / (double)frames * 1000 / frequency:F2} ms)")}, " +
                        $"present to shown {_latencyTicks / (double)frames * 1000 / frequency:F2} ms (max {_maxLatency * 1000.0 / frequency:F2}), " +

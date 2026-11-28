@@ -28,10 +28,10 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 **Display.**
 
 - `IScreen` lends the screen to one app at a time (`framework/OsNet.Abstractions/IScreen.cs`); apps get it through DI (`host/OsNet.Host/Apps/AppManager.cs`). A Vulkan swapchain presents through the same lease (GPU-Plan D52).
-- The Vulkan front end (`host/OsNet.Vulkan`, GPU-Plan V3–V5) runs unmodified Vortice code. It covers compute, graphics with dynamic rendering, and a FIFO B8G8R8A8 swapchain on the leased screen.
+- The Vulkan front end (`host/OsNet.Vulkan`, GPU-Plan V3–V5) runs unmodified Vortice code. It covers compute, graphics with dynamic rendering, and a FIFO or MAILBOX B8G8R8A8 swapchain on the leased screen.
   - On the app's thread a frame costs about 0.1 ms in all (record, submit, present), and nothing is allocated per frame (V4).
-  - A frame is shown 33 ms after its present: two frames queue in FIFO order, paced by the front end's own 60 Hz timer, because virtio-gpu reports no vertical blank (S41).
-  - It has no samplers or image descriptors yet (S38). Every create call is a synchronous round trip of about 0.05–0.1 ms, and every host-visible allocation is a blob of its own (S39; measured as minor, so the renderer suballocates its own buffers).
+  - A frame presented to an idle swapchain is shown about 2 ms after its present; MAILBOX shows the newest frame about 2 ms after it at the refresh rate. A continuous FIFO app sees its frames 33 ms late: two queue, paced by the front end's own 60 Hz timer, because virtio-gpu reports no vertical blank (S41).
+  - Samplers and image descriptors since S38. Every create call is a synchronous round trip of about 0.05–0.1 ms, and every host-visible allocation is a blob of its own (S39; measured as minor, so the renderer suballocates its own buffers).
   - Shaders are compiled to SPIR-V on the build host (`apps/Vulkan/Shaders.targets`). The guest has no shader compiler, so a renderer needs a fixed set of shaders.
   - While the host's GPU is busy, every Venus number moves with it (V5; T17).
 - On the hardware track, graphics shaders come late (GPU-Plan G7). Until then the AMD backend cannot run a Vulkan renderer.

@@ -457,6 +457,10 @@ METRICS = [
     Metric("frame_interval_sd_ms", "run triangle 3 --check", r"swapchain 1280x800 \(blob scanout\): .*?interval [\d.]+ ms \(sd ([\d.]+)", "ms", "lower", 2.0, 0.5, "gpu"),
     Metric("present_to_shown_ms", "run triangle 3 --check", r"swapchain 1280x800 \(blob scanout\): .*?present to shown ([\d.]+) ms", "ms", "lower", 1.0, 3.0, "gpu"),
     Metric("show_ms", "run triangle 3 --check", r"swapchain 1280x800 \(blob scanout\): .*?show ([\d.]+) ms", "ms", "lower", 2.0, 0.5, "gpu"),
+    # A frame on an idle swapchain: shown as soon as it is rendered (Tech-Debt.md S41).
+    Metric("present_to_shown_on_change_ms", "run triangle 3 --every 100", r"swapchain 1280x800 \(blob scanout\): .*?present to shown ([\d.]+) ms", "ms", "lower", 1.5, 1.0, "gpu"),
+    Metric("present_to_shown_mailbox_ms", "run triangle 3 --mailbox", r"swapchain 1280x800 \(blob scanout, mailbox\): .*?present to shown ([\d.]+) ms", "ms", "lower", 1.5, 1.0, "gpu"),
+    Metric("mailbox_interval_ms", "run triangle 3 --mailbox", r"swapchain 1280x800 \(blob scanout, mailbox\): .*?interval ([\d.]+) ms", "ms", "lower", 1.0, 0.6, "gpu"),
     Metric("copy_path_rows_ms", "run triangle 3 --check", r"swapchain 1280x800 \(copy\): .*?copying rows ([\d.]+) ms", "ms", "lower", 2.0, 0.2, "gpu"),
 ]
 

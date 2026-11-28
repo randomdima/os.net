@@ -352,7 +352,7 @@ namespace OsNet.Vulkan.Abi
                 return VkResult.VK_ERROR_DEVICE_LOST;
             if (SurfaceOf(device, surface) == null)
                 return VkResult.VK_ERROR_VALIDATION_FAILED;
-            Span<VkPresentModeKHR> modes = stackalloc VkPresentModeKHR[1] { VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR };
+            Span<VkPresentModeKHR> modes = stackalloc VkPresentModeKHR[2] { VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR, VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR };
             return Enumerate<VkPresentModeKHR>(modes, pPresentModeCount, pPresentModes);
         }
 
@@ -377,7 +377,8 @@ namespace OsNet.Vulkan.Abi
                     || info->minImageCount == 0 || info->minImageCount > MaxSwapchainImages || info->imageArrayLayers != 1
                     || info->imageExtent.width == 0 || info->imageExtent.height == 0 || info->imageExtent.width > MaxSurfaceExtent || info->imageExtent.height > MaxSurfaceExtent
                     || info->imageUsage == 0 || (info->imageUsage & ~SwapchainUsage) != 0 || (uint)info->preTransform != IdentityTransform
-                    || (uint)info->compositeAlpha != OpaqueAlpha || info->presentMode != VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR
+                    || (uint)info->compositeAlpha != OpaqueAlpha
+                    || info->presentMode is not (VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR or VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR)
                     || info->imageColorSpace != VkColorSpaceKHR.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR
                     || Array.FindIndex(FormatsOf(target.PhysicalDevice), f => f.format == format) < 0)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
@@ -403,7 +404,8 @@ namespace OsNet.Vulkan.Abi
                     old.Retired = true;
 
                 bool scanout = port.CanScanOut && Driver.BlobScanout;
-                var swapchain = new Swapchain(target, surface, port, info->imageExtent, info->imageFormat, scanout);
+                bool mailbox = info->presentMode == VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR;
+                var swapchain = new Swapchain(target, surface, port, info->imageExtent, info->imageFormat, scanout, mailbox);
                 Driver.Add(swapchain);
                 try
                 {

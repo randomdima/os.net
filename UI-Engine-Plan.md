@@ -15,7 +15,7 @@ Each section below fixes the direction and its constraints. Details that are bet
   - Vulkan is the only renderer, and the text console is the fallback.
   - The engine is our own, text included: no managed shaping package meets OS-Plan §5.4's licence rule.
   - The CSS subset is explicit, the markup is strict, and the engine runs as one app holding the screen.
-- **The front end lacked three things the renderer needs** (Tech-Debt.md): samplers and sampled images (S38, done), cheaper small allocations (S39, measured: the renderer suballocates its own, §11), and showing a frame as soon as it is ready (S41).
+- **The front end lacked three things the renderer needs** (Tech-Debt.md): samplers and sampled images (S38, done), cheaper small allocations (S39, measured: the renderer suballocates its own, §11), and showing a frame as soon as it is ready (S41, done).
 - **What the spike measured,** in the guest under KVM with the code cache warm:
   - A prototype written to UI-Plan §4.2's rules (sealed classes, dense atoms, arrays, typed values) styles a page of 2,852 elements and 341 rules in **1.08 ms**, and restyles a 178-element subtree in **0.067 ms**. That is within 1.1–1.3 times stock .NET.
   - AngleSharp.Css needs 52.7 ms and 7.6 MiB through its best API, and 1.05 s and 261 MiB through `GetComputedStyle`. It runs at 2.6 times stock.
@@ -397,4 +397,27 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - Pooling in the driver would save about 0.1 ms per small allocation and its freeing, but costs offset translation in every bind, map and flush, memory held by the pools, and alignment rules for images. Mesa's Venus driver dropped its own pool for the same trade-off: Vulkan apps suballocate.
   - The UI renderer allocates a few persistently mapped buffers once and suballocates them itself (§4.9), so it pays these costs a handful of times at start and on growth, never per frame.
   - Asynchronous creation, which would cut the round trips, stays in Tech-Debt S39 until an app's setup or resizing is measured to suffer.
-- **Baselines:** `host_visible_buffer_ms`, `host_visible_free_ms` and `device_local_buffer_ms` joined `tests/gpu-baseline.json`'s metrics (sixteen now), judged when the host's CPUs are quiet. Their values are recorded with `make gpu-baseline` from a run on a quiet host.
+- **Baselines:** `host_visible_buffer_ms`, `host_visible_free_ms` and `device_local_buffer_ms` joined `tests/gpu-baseline.json`'s metrics (sixteen then), judged when the host's CPUs are quiet. Their values are recorded with `make gpu-baseline` from a run on a quiet host.
+
+**S41 result (done, 2026-11-28).** A frame drawn on change is shown about 2 ms after its present, and continuous motion can use `MAILBOX`. That is everything U1.8 needs from the front end.
+
+- **What was already there.** The "present-done signal" the plan asked for existed since V4: a show completes when virtio-gpu answers the fenced `RESOURCE_FLUSH` after `SET_SCANOUT_BLOB`, which QEMU holds until its display has taken the frame. A present to an idle FIFO swapchain was also shown at once. The 33 ms seen so far is a continuous FIFO app keeping two frames queued.
+- **Changes** (`host/OsNet.Vulkan/FrontEnd/Presentation.cs`, `VulkanAbi.Wsi.cs`):
+  - `VK_PRESENT_MODE_MAILBOX_KHR` is offered beside FIFO. The queue keeps one present, and a newer one replaces it.
+  - A replaced image is free again once its fence has signalled. Acquire waits on that fence (bounded) when nothing else is free, so an image is never handed back while its rendering runs.
+  - The presenter now waits for the refresh first and takes the image after it, so MAILBOX shows the newest present at each refresh. FIFO is unchanged: the same 33 ms and 16.66 ms interval as before.
+  - The swapchain's report counts replaced presents.
+- **Samples:** `--mailbox` and `--every MS`. The second starts a frame every MS ms, as a UI drawing on change does.
+- **Measured in the guest** (triangle at 1280×800, blob scanout, host GPU busy with other work):
+
+  | | Frames shown | Interval | Present to shown |
+  |---|---:|---:|---:|
+  | FIFO, continuous | 180 | 16.66 ms | 33.0 ms |
+  | FIFO, a frame every 100 ms | 32 | 100.0 ms | 2.07 ms (max 3.45) |
+  | MAILBOX, continuous: 36,042 presented, 35,861 replaced | 181 | 16.67 ms | 1.84 ms (max 3.34) |
+
+  Nothing is allocated per frame in any mode. Unpaced, the MAILBOX app runs at 12,000 frames a second, which is the mode's contract. The UI renderer draws on change, so it only reaches that rate if something changes that often.
+- **Tests:**
+  - A host test: MAILBOX shows only the newest present, the replaced images free once rendered, and nothing replaced is shown. It passes 20 runs out of 20.
+  - Two `make venus-test` steps (`--every 100`, `--mailbox`) and three baselines: `present_to_shown_on_change_ms`, `present_to_shown_mailbox_ms`, `mailbox_interval_ms`. Like S39's three, their values are recorded with `make gpu-baseline` once a run finds the host quiet: it refused both runs this session, because the host's GPU was busy with other work.
+- **Still open (Tech-Debt S41):** the pacing timer is still not aligned with the host display's refresh; the refresh rate is not read from EDID; a stalled GTK display is not told apart from a dead context.

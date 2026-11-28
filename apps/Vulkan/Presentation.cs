@@ -121,7 +121,7 @@ internal sealed class OffscreenTarget : IDisposable
 }
 
 /// <summary>
-/// A scene on the screen: VK_KHR_display's one display, a plane surface on its mode, and a FIFO swapchain, as plain
+/// A scene on the screen: VK_KHR_display's one display, a plane surface on its mode, and a FIFO (or MAILBOX) swapchain, as plain
 /// Vulkan through Vortice.Vulkan. Two frames in flight, each with its command buffer, fence and acquire semaphore; a
 /// render-done semaphore per image. Recreates the swapchain when it is suboptimal or out of date (the window was resized).
 /// </summary>
@@ -139,12 +139,14 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     private VkSwapchainKHR _swapchain;
     private VkImage[] _images = [];
     private VkImageView[] _views = [];
+    private readonly VkPresentModeKHR _mode;
     private int _frame;
 
-    private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface)
+    private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode)
     {
         _gpu = gpu;
         Format = format;
+        _mode = mode;
         _surface = surface;
         var poolInfo = new VkCommandPoolCreateInfo { flags = VkCommandPoolCreateFlags.ResetCommandBuffer, queueFamilyIndex = gpu.QueueFamily };
         VkCommandPool pool;
@@ -174,7 +176,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     public int ImageCount => _images.Length;
 
     /// <summary>The first display's surface and a swapchain on it; null, with the reason, when there is no screen to present to.</summary>
-    public static ScreenPresenter TryCreate(Gpu gpu, VkFormat format, out string reason)
+    public static ScreenPresenter TryCreate(Gpu gpu, VkFormat format, bool mailbox, out string reason)
     {
         uint count = 0;
         Gpu.Check(gpu.InstanceApi.vkGetPhysicalDeviceDisplayPropertiesKHR(gpu.PhysicalDevice, &count, null), "vkGetPhysicalDeviceDisplayPropertiesKHR");
@@ -206,7 +208,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             if (!supported)
                 throw new InvalidOperationException("the queue cannot present to the display");
             reason = null;
-            return new ScreenPresenter(gpu, format, surface);
+            return new ScreenPresenter(gpu, format, surface, mailbox ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Fifo);
         }
         catch (VulkanFailure e) when (e.Result == VkResult.ErrorNativeWindowInUseKHR)
         {
@@ -245,7 +247,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             imageSharingMode = VkSharingMode.Exclusive,
             preTransform = VkSurfaceTransformFlagsKHR.Identity,
             compositeAlpha = VkCompositeAlphaFlagsKHR.Opaque,
-            presentMode = VkPresentModeKHR.Fifo,
+            presentMode = _mode,
             clipped = true,
             oldSwapchain = old,
         };

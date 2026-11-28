@@ -809,7 +809,8 @@ public unsafe class VulkanFrontEndTests : IDisposable
         return (instance, physical, device, handle, surface);
     }
 
-    private static VkResult CreateSwapchain(nint device, ulong surface, uint width, uint height, ulong old, out ulong swapchain)
+    private static VkResult CreateSwapchain(nint device, ulong surface, uint width, uint height, ulong old, out ulong swapchain,
+        VkPresentModeKHR mode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR)
     {
         var info = new VkSwapchainCreateInfoKHR
         {
@@ -823,7 +824,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
             imageUsage = (uint)VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
             preTransform = VkSurfaceTransformFlagBitsKHR.VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
             compositeAlpha = VkCompositeAlphaFlagBitsKHR.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-            presentMode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR,
+            presentMode = mode,
             oldSwapchain = old,
         };
         ulong created;
@@ -948,6 +949,43 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.True(port.Disposed);
     }
 
+    [Fact]
+    public void AMailboxShowsTheNewestPresentAndFreesTheOnesItReplaced()
+    {
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        (_, nint physical, nint device, nint queue, ulong surface) = CreatePresentingDevice();
+        uint modeCount = 0;
+        VkPresentModeKHR* modes = stackalloc VkPresentModeKHR[4];
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &modeCount, null));
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &modeCount, modes));
+        Assert.Contains(VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR, new ReadOnlySpan<VkPresentModeKHR>(modes, (int)modeCount).ToArray());
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong swapchain, VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR));
+        FakePort port = screen.Lease;
+        port.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        uint first, second, third;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &first));
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, first, 0));
+        Until(() => port.Shown.Count == 1);                                 // being shown: the presenter is busy with it
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &second));
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, second, 0));
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &third));
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, third, 0));   // replaces the second: never blocks the app
+        uint again;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, 0, 0, Fence(device), &again));
+        Assert.Equal(second, again);                                        // replaced, its rendering done: free again
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, again, 0));  // replaces the third in turn
+
+        port.Gate.SetResult();
+        port.Gate = null;
+        Until(() => port.Shown.Count == 2);
+        Thread.Sleep(20);
+        Assert.Equal(2, port.Shown.Count);                                  // the replaced presents were never shown
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, 0, 0, Fence(device), &again));
+        VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
+    }
+
     private static ulong Fence(nint device)
     {
         var info = new VkFenceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
@@ -1035,11 +1073,14 @@ public unsafe class VulkanFrontEndTests : IDisposable
             return changed;
         }
 
+        /// <summary>While set, a show is not taken until the test completes it: the presenter stays busy with it.</summary>
+        public TaskCompletionSource Gate { get; set; }
+
         public ValueTask ShowAsync(ScanoutBuffer buffer, CancellationToken cancellationToken = default)
         {
             lock (Shown)
                 Shown.Add(buffer);
-            return default;
+            return Gate != null ? new ValueTask(Gate.Task) : default;
         }
 
         public void Lose() => IsLost = true;

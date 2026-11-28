@@ -651,6 +651,13 @@ VENUS_STEPS = [
     # Depth, indexed and instanced draws, and blending (V5).
     ("run cubes 3 --check", ["on the screen", "the first frame shows the cubes in depth under the band", " 0 B allocated over the ",
                              "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "cubes exited with 0"]),
+    # Show when ready (Tech-Debt.md S41): a frame drawn on change meets an idle swapchain and is shown as soon as it is
+    # rendered; MAILBOX keeps the newest present, the app unpaced and the display at its rate.
+    Step("run triangle 3 --every 100 --check", ["a frame every 100 ms", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
+                                                "vulkan: swapchain 1280x800 (blob scanout): ", " 0 errors", "triangle exited with 0"], before=measure_host_load),
+    Step("run triangle 3 --mailbox --check", ["on the screen, 3 images, mailbox", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
+                                              "vulkan: swapchain 1280x800 (blob scanout, mailbox): ", " replaced, interval ", " 0 errors", "triangle exited with 0"],
+         before=measure_host_load),
     # Samplers, sampled and storage images, an upload through vkCmdCopyBufferToImage (Tech-Debt.md S38).
     ("run textures 3 --check", ["on the screen", "the palette filtered, tiled and the pattern sampled where they belong", " 0 B allocated over the ",
                                 "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "textures exited with 0"]),
