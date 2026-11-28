@@ -646,13 +646,5 @@ namespace OsNet.Kernel.Execution
         /// has no instances at all.
         /// </remarks>
         private static int GetExactClasses(IntPtr self, IntPtr* exception, CORINFO_CLASS_STRUCT_* baseType, int maxExactClasses, CORINFO_CLASS_STRUCT_** exactClasses) => -1;
-
-        /// <remarks>No devirtualization yet.</remarks>
-        private static byte ResolveVirtualMethod(IntPtr self, IntPtr* exception, CORINFO_DEVIRTUALIZATION_INFO* info)
-        {
-            info->devirtualizedMethod = null;
-            info->detail = CORINFO_DEVIRTUALIZATION_DETAIL.CORINFO_DEVIRTUALIZATION_UNKNOWN;
-            return 0;
-        }
     }
 }

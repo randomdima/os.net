@@ -40,6 +40,7 @@ namespace OsNet.Kernel.Testing
             DeviceTests.Register(ref run);
             SystemHostTests.Register(ref run);
             ExecutionTests.Register(ref run);
+            CodeGenerationTests.Register(ref run);
             CodeCacheTests.Register(ref run);
             UnloadTests.Register(ref run);
             IsolationTests.Register(ref run);

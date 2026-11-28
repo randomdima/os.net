@@ -95,6 +95,7 @@ SCHEDBENCH_DLL := $(BUILD)/bin/SchedBench/$(CONFIG)/net11.0/schedbench.dll
 RUNTIMEBENCH_DLL := $(BUILD)/bin/RuntimeBench/$(CONFIG)/net11.0/runtimebench.dll
 LEAKY_DLL   := $(BUILD)/bin/Leaky/$(CONFIG)/net11.0/leaky.dll
 CHURN_DLL   := $(BUILD)/bin/Churn/$(CONFIG)/net11.0/churn.dll
+DERIVED_DLL := $(BUILD)/bin/Derived/$(CONFIG)/net11.0/derived.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
 # Two apps sharing a service by reference through a contract assembly (OS-Plan.md §3.11).
@@ -144,7 +145,7 @@ WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
 DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
-APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(RUNTIMEBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL)
+APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(RUNTIMEBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL) $(DERIVED_DLL)
 
 # os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the framework's
 # by name (OS-Plan.md D6).
@@ -288,6 +289,9 @@ $(LEAKY_DLL): $(wildcard apps/Leaky/*.cs apps/Leaky/*.csproj)
 
 $(CHURN_DLL): $(wildcard apps/Churn/*.cs apps/Churn/*.csproj)
 	dotnet build apps/Churn -c $(CONFIG) --nologo -v q
+
+$(DERIVED_DLL): $(wildcard apps/Derived/*.cs apps/Derived/*.csproj) $(OBJECTS_DLL)
+	dotnet build apps/Derived -c $(CONFIG) --nologo -v q
 
 GENERATOR_SOURCES := $(wildcard framework/OsNet.Generators/*.cs framework/OsNet.Generators/*.csproj)
 

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Subclasses objects.dll's types in an app loaded after objects' code was compiled in the shared context, and calls
+    that code with them (Runtime-Perf-Plan.md S1): devirtualization must not have assumed the subclasses it knew.
+  -->
+  <PropertyGroup>
+    <AssemblyName>derived</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Objects/Objects.csproj" Private="false" />
+  </ItemGroup>
+</Project>
