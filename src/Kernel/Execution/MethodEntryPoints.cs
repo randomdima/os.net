@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using ILCompiler;
 using Internal.TypeSystem;
 using OsNet.Kernel.Execution.Caching;
 using OsNet.Kernel.Runtime.Jit;
@@ -248,7 +249,10 @@ namespace OsNet.Kernel.Execution
             {
                 if (entry.Code == null)
                 {
-                    bool tier0 = TieringEnabled && !entry.Method.IsAggressiveOptimization;
+                    // A runtime-async method has one code version: a continuation holds its code's resume data and is
+                    // resumed through the precode, so tier-1 code would get a tier-0 continuation, and freeing the tier-0
+                    // code (RetiredCode) would free the data a pending continuation still reads.
+                    bool tier0 = TieringEnabled && !entry.Method.IsAggressiveOptimization && !entry.Method.IsAsyncCall();
                     MethodRecord record;
                     void* code;
                     bool producedTier0;
