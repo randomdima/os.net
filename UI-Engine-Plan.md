@@ -558,3 +558,26 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   | Rasterise 94 glyphs at 16 px | 0.11 ms | 0.06 ms (outlines only) |
 
 - **Tests:** 170 in `tests/UiTests`.
+
+**U1.5 result (done, 2026-11-29).** Block, inline, positioned and inline-block layout produce Chromium's geometry exactly, in 1/64 px, on every page without flex.
+
+- **Box tree** (`ui/OsNet.Ui/Layout/BoxTreeBuilder.cs`): from display. Anonymous blocks wrap inline runs beside blocks; white space alone generates nothing; an inline-block with inline content lays out lines.
+- **Block layout** (`BlockLayout.cs`):
+  - widths from the containing block, with auto margins, min and max sizes, and box-sizing;
+  - heights from content;
+  - margin collapsing between siblings, through parents and through empty boxes, stopped by formatting contexts;
+  - relative offsets.
+- **Inline layout** (`InlineLayout.cs`):
+  - The items are text runs, inline box edges, atomic inlines and forced breaks. White space is processed per CSS Text 3, and each run is shaped once through the text port.
+  - Breaking is greedy over positions in the container's text, at UAX #14 opportunities; trailing spaces are removed.
+  - Line boxes come from each inline box's ascent, descent and half-leading. Lines are aligned by `text-align`, and inline-blocks sit on their last line's baseline.
+- **Positioning** (`PositionedLayout.cs`): absolute and fixed boxes after flow, in their containing block, from their insets or static position. Inline-blocks and absolute boxes shrink to fit from min- and max-content widths.
+- **The text port** (`ITextPort.cs`): matching, metrics, shaping and breaks, defined by layout, its consumer, and implemented by `OsNet.Ui.Text.TextPort`.
+- **Chromium's rounding, found by probing it** (a page of line heights and font sizes):
+  - font metrics are whole pixels;
+  - a text run's width rounds up to 1/64 px;
+  - half-leading rounds down to whole pixels, so a 0.5 px leading goes nowhere at the top and −0.5 becomes −1.
+- **Against Chromium:**
+  - `01-boxes` and `02-text` match exactly: every element box and every text fragment, including wrapping, kerning, mixed faces, alignment, line height, `white-space: pre` with its zero-width break fragment, and `nowrap` overflow.
+  - On `04-panel` everything outside its flex rows matches: the centred panel in vw and rem, the absolute badge, the fixed footer, the shrink-to-fit chips on their baselines, and the clipped paragraph's lines. The rest waits for U1.6.
+- **Not yet:** `vertical-align` other than baseline; blocks inside inline elements; floats (none of the pages needs them).
