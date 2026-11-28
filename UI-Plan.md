@@ -31,7 +31,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 - The Vulkan front end (`host/OsNet.Vulkan`, GPU-Plan V3–V5) runs unmodified Vortice code. It covers compute, graphics with dynamic rendering, and a FIFO B8G8R8A8 swapchain on the leased screen.
   - On the app's thread a frame costs about 0.1 ms in all (record, submit, present), and nothing is allocated per frame (V4).
   - A frame is shown 33 ms after its present: two frames queue in FIFO order, paced by the front end's own 60 Hz timer, because virtio-gpu reports no vertical blank (S41).
-  - It has no samplers or image descriptors yet (S38). Every create call is a synchronous round trip of about 0.1 ms, and every host-visible allocation is a blob of its own (S39).
+  - It has no samplers or image descriptors yet (S38). Every create call is a synchronous round trip of about 0.05–0.1 ms, and every host-visible allocation is a blob of its own (S39; measured as minor, so the renderer suballocates its own buffers).
   - Shaders are compiled to SPIR-V on the build host (`apps/Vulkan/Shaders.targets`). The guest has no shader compiler, so a renderer needs a fixed set of shaders.
   - While the host's GPU is busy, every Venus number moves with it (V5; T17).
 - On the hardware track, graphics shaders come late (GPU-Plan G7). Until then the AMD backend cannot run a Vulkan renderer.

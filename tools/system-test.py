@@ -633,6 +633,11 @@ VENUS_STEPS = [
                                       "vkcompute bench: record + submit + fence (one dispatch): median",
                                       "vkcompute bench: copy 64 MiB device-local to device-local:", "vkcompute bench: copy 16 MiB device-local to host-visible:",
                                       " 0 B allocated over ", "vkcompute exited with 0"], before=measure_host_load),
+    # What a small buffer with memory of its own costs, and 4096 host-visible ones held at once, each a blob (Tech-Debt.md S39).
+    Step("run vkcompute memory 200", ["vkcompute memory: host-visible 4 KiB buffer: create+allocate+bind+map median",
+                                      "vkcompute memory: device-local 4 KiB buffer: create+allocate+bind median",
+                                      "buffers 1025-4096 held at once:", "vkcompute memory: 4096 freed in", "vkcompute exited with 0",
+                                      "!held at once failed"], before=measure_host_load),
     ("run mandelbrot 3 --check", ["on the screen", "the first frame matches the CPU", " 0 B allocated over the ", "vulkan: swapchain 1280x800 (blob scanout)",
                                   " 0 errors", "mandelbrot exited with 0"]),
     ("run text3d 3 --check", ["on the screen", " 0 B allocated over the ", "the first frame shows the word where it belongs", "vulkan: swapchain 1280x800 (blob scanout)",
@@ -1000,7 +1005,7 @@ def main():
             # "!text" must not appear.
             missing = [e for e in expected if (e[1:] in output if e.startswith("!") else e not in output)]
             for measured in (line for line in output.splitlines() if line.strip().startswith(("diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ",
-                                                                                             "vkcompute bench: ", "mandelbrot: frame ", "text3d: frame ", "triangle: frame ",
+                                                                                             "vkcompute bench: ", "vkcompute memory: ", "mandelbrot: frame ", "text3d: frame ", "triangle: frame ",
                                                                                              "cubes: frame ", "textures: frame ", "vulkan: swapchain "))
                              or ("isolation-bench" in options or "commands" in options) and " exited with " in line):
                 print(f"system-test: {measured.strip()}")

@@ -15,7 +15,7 @@ Each section below fixes the direction and its constraints. Details that are bet
   - Vulkan is the only renderer, and the text console is the fallback.
   - The engine is our own, text included: no managed shaping package meets OS-Plan §5.4's licence rule.
   - The CSS subset is explicit, the markup is strict, and the engine runs as one app holding the screen.
-- **The front end lacks three things the renderer needs** (Tech-Debt.md): samplers and sampled images (S38), suballocation (S39), and showing a frame as soon as it is ready (S41).
+- **The front end lacked three things the renderer needs** (Tech-Debt.md): samplers and sampled images (S38, done), cheaper small allocations (S39, measured: the renderer suballocates its own, §11), and showing a frame as soon as it is ready (S41).
 - **What the spike measured,** in the guest under KVM with the code cache warm:
   - A prototype written to UI-Plan §4.2's rules (sealed classes, dense atoms, arrays, typed values) styles a page of 2,852 elements and 341 rules in **1.08 ms**, and restyles a 178-element subtree in **0.067 ms**. That is within 1.1–1.3 times stock .NET.
   - AngleSharp.Css needs 52.7 ms and 7.6 MiB through its best API, and 1.05 s and 261 MiB through `GetComputedStyle`. It runs at 2.6 times stock.
@@ -237,7 +237,7 @@ flowchart LR
   - fast paths for straight edges and interiors.
 
   Clips in U1 are a content rectangle per instance.
-- **The atlas pages and images are sampled textures,** which needs S38. Instance and uniform data live in persistently mapped buffers suballocated from a few blobs, which needs S39.
+- **The atlas pages and images are sampled textures,** which needs S38. Instance and uniform data live in a few persistently mapped host-visible buffers the renderer allocates once and suballocates itself (rings per frame in flight), grown by replacement when outgrown: an allocation costs a few round trips (S39), never one per frame.
 - **Frames are drawn when something changed, and shown when ready** (UI-Plan §4.3; S41). A frame re-records one command buffer with a handful of draws, which is simpler than reusing recorded buffers and costs about 0.1 ms. Instance data is rewritten only for changed partitions.
 - **Presentation:** a `VK_KHR_display` swapchain on the leased screen, as the samples do. A mode change or `VK_SUBOPTIMAL_KHR` triggers a relayout at the new size. On device loss the renderer rebuilds everything from the current display list, or gives the screen back to the console when no device opens.
 - **The renderer has to run on lavapipe too** (the stock-.NET tests in `make check`), so it uses only what both lavapipe and Venus offer.
@@ -278,7 +278,7 @@ flowchart LR
 | | Milestone | Shows | Gate |
 |---|---|---|---|
 | S38 | Samplers and sampled images | `vkCreateSampler` and `vkDestroySampler` through the Venus subset and encoder; image descriptor types (combined image sampler, sampled image, sampler, storage image) in set layouts, pools and descriptor writes; usage and layout checks; a textured sample uploaded through `vkCmdCopyBufferToImage`, with a reference image in the GPU harness | — |
-| S39 | Suballocation | small host-visible allocations carved out of a few blobs, mapped at offsets and freed by range; nothing left at app stop; the blob count and allocation time as baselines. Asynchronous object creation only if measurements show the round trips matter | S38 |
+| S39 | Allocation costs | measure small allocations, host-visible (a blob each) against device-local, and many held at once; the allocation times as baselines; suballocation in the front end or asynchronous creation only if the measurements show they matter (result: neither, §11) | S38 |
 | S41 | Show when ready | a present on an empty queue shown at once, capped at the display's rate; `MAILBOX`; a present-done signal from virtio-gpu's flush fence; present-to-shown latency as a baseline (target: render time plus about 2 ms); the existing scenes unchanged | S39 |
 | U1.0 | Foundations | Liberation Sans and Mono bundled (§4.6); the reference harness on the host (Chromium screenshots and geometry); the first reference pages; the skeleton under `ui/` and `apps/HtmlView`, with its test project in `make check` and the notices | S41 |
 | U1.1 | Document | atom table, document and its mutation API, strict parser with entities; parse tests and budgets | U1.0 |
@@ -377,3 +377,24 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - The front end does not check that an image's format supports sampling or storage (`VkFormatFeatureFlags`); the host driver decides.
   - Descriptors do not keep their views and samplers alive, as they never kept buffers alive: destroying one while a set still names it is the app's error, contained in its own Venus context.
   - Buffer infos and immutable sampler arrays are still checked in place in app memory, as since V3.
+
+**S39 result (done, 2026-11-28): measured; no suballocation in the front end.** The plan expected each host-visible allocation's blob to be the cost worth removing. Measured, it is not: the round trips are.
+
+- **Measurement** (`run vkcompute memory [N]`, a step of `make venus-test`). A 4 KiB buffer with memory of its own, medians over 200 in the guest under KVM (the host GPU busy with other work), against stock .NET on host RADV:
+
+  | | Guest | Native |
+  |---|---:|---:|
+  | Device-local: create, requirements, allocate, bind | 0.19 ms | 0.005 ms |
+  | Host-visible: the same, plus its blob and the map | 0.25 ms | 0.005 ms |
+  | Host-visible 256 KiB | 0.27 ms | 0.008 ms |
+  | Free and destroy, host-visible (the blob goes too) | 0.08 ms | 0.003 ms |
+  | Free and destroy, device-local | 0.001 ms | 0.003 ms |
+  | Each of 4096 host-visible buffers held at once | 0.30 ms | — |
+
+  - The blob adds about 0.06 ms to an allocation and 0.08 ms to freeing it. The rest is four synchronous round trips, which suballocation would not remove, since the buffer and its binding still go to the host.
+  - Holding 4096 blobs at once (16 MiB of the 1 GiB host-visible region) costs no more per allocation than holding 256: no limit of QEMU's or KVM's showed.
+- **Decision:** the front end keeps one blob per host-visible allocation.
+  - Pooling in the driver would save about 0.1 ms per small allocation and its freeing, but costs offset translation in every bind, map and flush, memory held by the pools, and alignment rules for images. Mesa's Venus driver dropped its own pool for the same trade-off: Vulkan apps suballocate.
+  - The UI renderer allocates a few persistently mapped buffers once and suballocates them itself (§4.9), so it pays these costs a handful of times at start and on growth, never per frame.
+  - Asynchronous creation, which would cut the round trips, stays in Tech-Debt S39 until an app's setup or resizing is measured to suffer.
+- **Baselines:** `host_visible_buffer_ms`, `host_visible_free_ms` and `device_local_buffer_ms` joined `tests/gpu-baseline.json`'s metrics (sixteen now), judged when the host's CPUs are quiet. Their values are recorded with `make gpu-baseline` from a run on a quiet host.

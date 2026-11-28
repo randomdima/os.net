@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using OsNet.Samples.Vulkan;
 using Vortice.Vulkan;
 
-// vkcompute [all|info|add|reduce|mandelbrot|bench [N]|loop]: Vulkan compute through Vortice.Vulkan.
+// vkcompute [all|info|add|reduce|mandelbrot|bench [N]|memory [N]|loop]: Vulkan compute through Vortice.Vulkan.
 string command = args.Length > 0 ? args[0] : "all";
 try
 {
@@ -20,6 +20,8 @@ try
             return Samples.Mandelbrot(gpu) ? 0 : 1;
         case "bench":
             return Samples.Bench(gpu, args.Length > 1 && int.TryParse(args[1], out int n) ? n : 1000) ? 0 : 1;
+        case "memory":
+            return Samples.MemoryBench(gpu, args.Length > 1 && int.TryParse(args[1], out int m) ? m : 200) ? 0 : 1;
         case "loop":
             return Samples.Loop(gpu);
         default:

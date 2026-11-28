@@ -447,6 +447,10 @@ METRICS = [
     Metric("dispatch_round_trip_ms", "run vkcompute bench", r"record \+ submit \+ fence \(one dispatch\): median ([\d.]+) ms", "ms", "lower", 1.5, 0.03, "gpu"),
     Metric("copy_device_gib_s", "run vkcompute bench", r"copy 64 MiB device-local to device-local: ([\d.]+) GiB/s", "GiB/s", "higher", 1.5, 0, "gpu"),
     Metric("copy_readback_gib_s", "run vkcompute bench", r"copy 16 MiB device-local to host-visible: ([\d.]+) GiB/s", "GiB/s", "higher", 1.5, 0, "gpu"),
+    # Each a few synchronous round trips; a host-visible allocation adds its blob (Tech-Debt.md S39).
+    Metric("host_visible_buffer_ms", "run vkcompute memory", r"host-visible 4 KiB buffer: create\+allocate\+bind\+map median ([\d.]+) ms", "ms", "lower", 1.5, 0.05, "cpu"),
+    Metric("host_visible_free_ms", "run vkcompute memory", r"host-visible 4 KiB buffer: .*?free\+destroy median ([\d.]+) ms", "ms", "lower", 1.5, 0.05, "cpu"),
+    Metric("device_local_buffer_ms", "run vkcompute memory", r"device-local 4 KiB buffer: create\+allocate\+bind median ([\d.]+) ms", "ms", "lower", 1.5, 0.05, "cpu"),
     Metric("frame_app_thread_ms", "run triangle 3 --check", r"triangle: frame \d+: acquire [\d.]+ ms, record ([\d.]+) ms, submit ([\d.]+) ms, present ([\d.]+) ms",
            "ms", "lower", 1.5, 0.05, "gpu"),
     Metric("frame_interval_ms", "run triangle 3 --check", r"swapchain 1280x800 \(blob scanout\): \d+ frames shown, interval ([\d.]+) ms", "ms", "lower", 1.0, 0.6, "gpu"),

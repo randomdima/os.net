@@ -158,6 +158,72 @@ internal static unsafe class Samples
         return ok;
     }
 
+    /// <summary>
+    /// What a small buffer with memory of its own costs (Tech-Debt.md S39): create, query, allocate, bind, map (host-visible),
+    /// then unmap, free and destroy, timed separately; host-visible against device-local, and many held at once.
+    /// </summary>
+    public static bool MemoryBench(Gpu gpu, int iterations)
+    {
+        var create = new double[iterations];
+        var release = new double[iterations];
+        foreach (bool hostVisible in new[] { true, false })
+        {
+            foreach (ulong bytes in new ulong[] { 4096, 256 << 10 })
+            {
+                for (int i = 0; i < 5; i++)
+                    SmallBuffer(gpu, bytes, hostVisible, out _, out _);
+                for (int i = 0; i < iterations; i++)
+                    SmallBuffer(gpu, bytes, hostVisible, out create[i], out release[i]);
+                Array.Sort(create);
+                Array.Sort(release);
+                Console.WriteLine($"vkcompute memory: {(hostVisible ? "host-visible" : "device-local")} {bytes >> 10} KiB buffer: create+allocate+bind{(hostVisible ? "+map" : "")} " +
+                    $"median {create[iterations / 2]:F3} ms (p90 {create[iterations * 9 / 10]:F3}), free+destroy median {release[iterations / 2]:F3} ms");
+            }
+        }
+        // Every host-visible allocation is a blob mapped into the host-visible region: does holding many cost more each, or fail?
+        var held = new List<GpuBuffer>();
+        try
+        {
+            foreach (int target in new[] { 256, 1024, 4096 })
+            {
+                long start = Stopwatch.GetTimestamp();
+                int before = held.Count;
+                while (held.Count < target)
+                {
+                    GpuBuffer buffer = gpu.CreateBuffer(4096, hostVisible: true);
+                    buffer.Mapped[0] = 1;
+                    held.Add(buffer);
+                }
+                double made = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                Console.WriteLine($"vkcompute memory: host-visible 4 KiB buffers {before + 1}-{target} held at once: {made / (target - before):F3} ms each");
+            }
+        }
+        catch (VulkanFailure e)
+        {
+            Console.WriteLine($"vkcompute memory: host-visible 4 KiB buffer {held.Count + 1} held at once failed: {e.Message}");
+        }
+        finally
+        {
+            long start = Stopwatch.GetTimestamp();
+            foreach (GpuBuffer buffer in held)
+                buffer.Dispose();
+            Console.WriteLine($"vkcompute memory: {held.Count} freed in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
+        }
+        return true;
+    }
+
+    private static unsafe void SmallBuffer(Gpu gpu, ulong bytes, bool hostVisible, out double create, out double release)
+    {
+        long start = Stopwatch.GetTimestamp();
+        GpuBuffer buffer = gpu.CreateBuffer(bytes, hostVisible);
+        if (hostVisible)
+            buffer.Mapped[0] = 1;
+        create = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        start = Stopwatch.GetTimestamp();
+        buffer.Dispose();
+        release = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    }
+
     /// <summary>An iteration that measures all of <paramref name="action"/>.</summary>
     private static Func<double> Timed(Action action) => () =>
     {
