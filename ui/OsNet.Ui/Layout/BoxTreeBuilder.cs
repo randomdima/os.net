@@ -45,7 +45,7 @@ namespace OsNet.Ui.Layout
                 };
                 var childBox = new LayoutBox(kind, child, child.Style);
                 AddChildren(childBox, child);
-                if (kind == BoxKind.Inline && childBox.Children.Exists(c => c.Kind is BoxKind.Block or BoxKind.InlineContainer))
+                if (kind == BoxKind.Inline && childBox.Children.Exists(IsBlockLevel))
                     diagnostics.Warn(new SourceLocation(element.Document.Source ?? "(document)", 0, 0), "a block inside an inline element is not supported in U1; laid out as if inline");
                 children.Add(childBox);
             }
@@ -55,7 +55,7 @@ namespace OsNet.Ui.Layout
                 Adopt(box, children);
                 return;
             }
-            bool hasBlocks = children.Exists(c => c.Kind == BoxKind.Block);
+            bool hasBlocks = children.Exists(IsBlockLevel);
             if (!hasBlocks)
             {
                 if (children.Count > 0 && !AllCollapsibleWhitespace(children))
@@ -70,7 +70,7 @@ namespace OsNet.Ui.Layout
             var run = new List<LayoutBox>();
             foreach (LayoutBox child in children)
             {
-                if (child.Kind == BoxKind.Block)
+                if (IsBlockLevel(child))
                 {
                     Flush(box, run);
                     Adopt(box, child);
@@ -80,6 +80,9 @@ namespace OsNet.Ui.Layout
             }
             Flush(box, run);
         }
+
+        /// <summary>A block box, whatever its content: blocks, or lines of inline content.</summary>
+        private static bool IsBlockLevel(LayoutBox box) => box.Kind is BoxKind.Block or BoxKind.InlineContainer;
 
         private static void Flush(LayoutBox box, List<LayoutBox> run)
         {

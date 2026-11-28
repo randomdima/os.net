@@ -13,6 +13,7 @@ namespace OsNet.Ui.Layout
     public sealed class LayoutEngine
     {
         private readonly Dictionary<Element, LayoutRect> _boxes = new Dictionary<Element, LayoutRect>();
+        private readonly Dictionary<TextNode, List<TextFragment>> _fragments = new Dictionary<TextNode, List<TextFragment>>();
 
         public LayoutEngine(ITextPort text, Diagnostics diagnostics)
         {
@@ -38,6 +39,7 @@ namespace OsNet.Ui.Layout
             ViewportWidth = LayoutUnits.FromPixels(viewportWidth);
             ViewportHeight = LayoutUnits.FromPixels(viewportHeight);
             _boxes.Clear();
+            _fragments.Clear();
             Root = new BoxTreeBuilder(Diagnostics).Build(document.DocumentElement);
             Positioned.Begin();
             Block.Layout(Root, ViewportWidth, ViewportHeight);
@@ -45,16 +47,55 @@ namespace OsNet.Ui.Layout
             Place(Root, 0, 0);
         }
 
-        /// <summary>The border box of <paramref name="element"/> in the page; empty when it generated no box.</summary>
+        /// <summary>The pieces of <paramref name="text"/> on each line, in the page.</summary>
+        public IReadOnlyList<TextFragment> FragmentsOf(TextNode text) => _fragments.TryGetValue(text, out List<TextFragment> list) ? list : [];
+
+        /// <summary>The border box of <paramref name="element"/> in the page (an inline element's spans its pieces on every line); empty when it generated no box.</summary>
         public LayoutRect BoxOf(Element element) => _boxes.TryGetValue(element, out LayoutRect rect) ? rect : default;
+
+        /// <summary>Inline boxes have no position of their own; the atomic inlines inside them are placed relative to the container.</summary>
+        private void PlaceInlineContent(LayoutBox inline, int containerX, int containerY)
+        {
+            foreach (LayoutBox child in inline.Children)
+            {
+                if (child.Kind is BoxKind.Inline or BoxKind.Text)
+                    PlaceInlineContent(child, containerX, containerY);
+                else
+                    Place(child, containerX, containerY);
+            }
+        }
+
+        private static LayoutRect Union(LayoutRect a, LayoutRect b)
+        {
+            int left = System.Math.Min(a.X, b.X), top = System.Math.Min(a.Y, b.Y);
+            int right = System.Math.Max(a.X + a.Width, b.X + b.Width), bottom = System.Math.Max(a.Y + a.Height, b.Y + b.Height);
+            return new LayoutRect(left, top, right - left, bottom - top);
+        }
 
         private void Place(LayoutBox box, int parentX, int parentY)
         {
             int x = parentX + box.X + box.RelativeX, y = parentY + box.Y + box.RelativeY;
-            if (box.Element != null)
+            if (box.Element != null && box.Kind != BoxKind.Inline)
                 _boxes[box.Element] = new LayoutRect(x, y, box.Width, box.Height);
+            foreach ((TextNode node, TextFragment fragment) in box.Fragments)
+            {
+                if (!_fragments.TryGetValue(node, out List<TextFragment> list))
+                    _fragments[node] = list = new List<TextFragment>();
+                LayoutRect r = fragment.Rect;
+                list.Add(fragment with { Rect = new LayoutRect(x + r.X, y + r.Y, r.Width, r.Height) });
+            }
+            foreach ((LayoutBox inline, LayoutRect r) in box.InlineRects)
+            {
+                var placed = new LayoutRect(x + r.X, y + r.Y, r.Width, r.Height);
+                _boxes[inline.Element] = _boxes.TryGetValue(inline.Element, out LayoutRect before) ? Union(before, placed) : placed;
+            }
             foreach (LayoutBox child in box.Children)
-                Place(child, x, y);
+            {
+                if (child.Kind is not (BoxKind.Inline or BoxKind.Text))
+                    Place(child, x, y);
+                else
+                    PlaceInlineContent(child, x, y);
+            }
         }
     }
 }

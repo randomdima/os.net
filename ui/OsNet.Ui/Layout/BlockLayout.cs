@@ -80,6 +80,8 @@ namespace OsNet.Ui.Layout
                     box.MarginRight = rest;
             }
             box.Width = content + horizontal;
+            box.CollapsedTop = default(CollapsedMargin).With(box.MarginTop);
+            box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
 
             int contentHeight = box.Kind == BoxKind.InlineContainer
                 ? engine.Inline.Layout(box, content)

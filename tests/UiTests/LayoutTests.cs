@@ -24,6 +24,9 @@ public class LayoutTests
         using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", page + ".json")));
         var chromium = geometry.RootElement.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("box", out _))
             .ToDictionary(n => n.GetProperty("path").GetString()!, n => n.GetProperty("box").EnumerateArray().Select(v => (int)Math.Round(v.GetDouble() * 64)).ToArray());
+        var lines = geometry.RootElement.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("lines", out _))
+            .ToDictionary(n => n.GetProperty("path").GetString()!, n => n.GetProperty("lines").EnumerateArray()
+                .Select(l => l.EnumerateArray().Select(v => (int)Math.Round(v.GetDouble() * 64)).ToArray()).ToArray());
         var differences = new List<string>();
         foreach ((string path, Element element) in StyleTests.Elements(document.DocumentElement!, "html:0"))
         {
@@ -31,13 +34,28 @@ public class LayoutTests
             int[] ours = [box.X, box.Y, box.Width, box.Height];
             int[] theirs = chromium[path];
             if (!ours.SequenceEqual(theirs))
-                differences.Add($"{path}: [{string.Join(", ", ours.Select(v => v / 64.0))}], Chromium [{string.Join(", ", theirs.Select(v => v / 64.0))}]");
+                differences.Add($"{path}: [{Px(ours)}], Chromium [{Px(theirs)}]");
+            int textIndex = 0;
+            for (Node child = element.FirstChild; child != null; child = child.NextSibling)
+            {
+                if (child is not TextNode text)
+                    continue;
+                string textPath = $"{path}>#text:{textIndex++}";
+                if (!lines.TryGetValue(textPath, out int[][] expected))
+                    continue;
+                int[][] actual = engine.FragmentsOf(text).Select(f => new[] { f.Rect.X, f.Rect.Y, f.Rect.Width, f.Rect.Height }).ToArray();
+                if (actual.Length != expected.Length || actual.Zip(expected).Any(p => !p.First.SequenceEqual(p.Second)))
+                    differences.Add($"{textPath} lines: {string.Join(" ", actual.Select(r => "[" + Px(r) + "]"))}, Chromium {string.Join(" ", expected.Select(r => "[" + Px(r) + "]"))}");
+            }
         }
         return differences;
     }
 
+    private static string Px(int[] values) => string.Join(", ", values.Select(v => v / 64.0));
+
     [Theory]
     [InlineData("01-boxes")]
+    [InlineData("02-text")]
     public void BoxesMatchChromiumExactly(string page)
     {
         List<string> differences = Differences(page);
