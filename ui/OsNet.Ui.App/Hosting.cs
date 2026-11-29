@@ -395,6 +395,12 @@ public sealed class UiInput : IUiInputSink
         _interaction.Wheel(notchesX, notchesY, x, y);
     }
 
+    void IUiInputSink.PointerCancel()
+    {
+        FlushMove();
+        _interaction.PointerCancel();
+    }
+
     void IUiInputSink.Pan(int pixelsX, int pixelsY, int x, int y)
     {
         FlushMove();

@@ -278,6 +278,13 @@ public sealed class UiWindowFrame : IUiInputSink
             _page.Wheel(notchesX, notchesY, x - Content.X, y - Content.Y);
     }
 
+    void IUiInputSink.PointerCancel()
+    {
+        if (_inPage)
+            _page.PointerCancel();
+        _interaction.PointerCancel();
+    }
+
     void IUiInputSink.Pan(int pixelsX, int pixelsY, int x, int y)
     {
         if (InContent(x, y))

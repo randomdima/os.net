@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using OsNet.Ui.Vulkan;
 
 namespace OsNet.Ui.Platform.Android;
@@ -36,7 +37,7 @@ public sealed class AndroidPlatform : UiPlatform
         if (window == 0)
             return "the activity has no surface";
         _surface = UiSurface.Android(window);
-        _gestures = new TouchGestures(slop: 8);
+        _gestures = new TouchGestures(_view.TouchFigures);
         Title = app;
         _view.Lost = SurfaceLost;
         return null;
@@ -44,25 +45,26 @@ public sealed class AndroidPlatform : UiPlatform
 
     public override bool Wait(int milliseconds, IUiInputSink input)
     {
-        foreach (UiSurfaceView.TouchPoint touch in _view.TakeTouches(milliseconds))
+        foreach (UiSurfaceView.TouchPoint touch in _view.TakeTouches(Math.Min(milliseconds, _gestures.MillisecondsToNext(Stopwatch.GetTimestamp()))))
         {
             input.Taken(touch.Timestamp);
             switch (touch.Kind)
             {
                 case UiSurfaceView.TouchKind.Down:
-                    _gestures.Down(touch.X, touch.Y, input);
+                    _gestures.Down(touch.X, touch.Y, touch.Timestamp, input);
                     break;
                 case UiSurfaceView.TouchKind.Move:
-                    _gestures.Move(touch.X, touch.Y, input);
+                    _gestures.Move(touch.X, touch.Y, touch.Timestamp, input);
                     break;
                 case UiSurfaceView.TouchKind.Up:
-                    _gestures.Up(touch.X, touch.Y, input);
+                    _gestures.Up(touch.X, touch.Y, touch.Timestamp, input);
                     break;
                 default:
                     _gestures.Cancel(input);
                     break;
             }
         }
+        _gestures.Tick(Stopwatch.GetTimestamp(), input);
         return true;
     }
 

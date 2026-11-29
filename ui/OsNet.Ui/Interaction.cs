@@ -768,6 +768,18 @@ namespace OsNet.Ui
             }
         }
 
+        /// <summary>
+        /// The system took the pointer (a touch that became a scroll): what it pressed is released without a click, and a
+        /// scrollbar drag or text selection it began ends where it is (Pointer Events §4.1.3.4, pointercancel).
+        /// </summary>
+        public void PointerCancel()
+        {
+            _drag = null;
+            _selecting = null;
+            SetChain(ref _active, null, ElementState.Active);
+            _pressed = null;
+        }
+
         /// <summary>The pointer left the screen (or the document lost it): nothing is hovered or pressed any more.</summary>
         public void PointerLeave()
         {

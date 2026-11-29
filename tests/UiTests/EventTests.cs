@@ -38,6 +38,22 @@ public class EventTests
     }
 
     [Fact]
+    public void ACancelledPressReleasesWithoutAClick()
+    {
+        (Document document, DocumentView view, Interaction interaction, _) = Setup();
+        Element inner = Id(document, "inner");
+        int clicks = 0;
+        inner.AddEventListener(UiEventType.Click, _ => clicks++);
+        (int x, int y) = Inside(view, inner);
+        interaction.PointerDown(Interaction.PrimaryButton, x, y);
+        Assert.True(inner.State.HasFlag(ElementState.Active));
+        interaction.PointerCancel();
+        Assert.False(inner.State.HasFlag(ElementState.Active));
+        interaction.PointerUp(Interaction.PrimaryButton, x, y);
+        Assert.Equal(0, clicks);
+    }
+
+    [Fact]
     public void ListenersRunCapturingDownThenAtTheTargetThenBubblingUp()
     {
         (Document document, DocumentView view, Interaction interaction, _) = Setup();

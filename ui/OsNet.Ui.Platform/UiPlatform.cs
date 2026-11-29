@@ -89,6 +89,9 @@ public interface IUiInputSink
     /// <summary>The pointer left the window.</summary>
     void PointerLeave();
 
+    /// <summary>The system took the pointer (a touch became a scroll): what it pressed is released without a click.</summary>
+    void PointerCancel();
+
     /// <summary>Wheel notches; positive is down and right.</summary>
     void Wheel(int notchesX, int notchesY, int x, int y);
 

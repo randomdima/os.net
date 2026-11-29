@@ -44,6 +44,29 @@ public sealed class UiSurfaceView : SurfaceView, ISurfaceHolderCallback
     /// </summary>
     internal Action Lost { get; set; }
 
+    /// <summary>
+    /// Android's touch figures (ViewConfiguration), turned into the buffer's pixels; the frame's time at the rate the view asks
+    /// for (<see cref="SurfaceCreated"/>).
+    /// </summary>
+    internal TouchSettings TouchFigures
+    {
+        get
+        {
+            ViewConfiguration configuration = ViewConfiguration.Get(Context!)!;
+            float fastest = FastestRefresh();
+            return new TouchSettings(
+                Slop: (int)MathF.Ceiling(configuration.ScaledTouchSlop / _density),
+                TapTimeoutMilliseconds: ViewConfiguration.TapTimeout,
+                MinimumFlingVelocity: configuration.ScaledMinimumFlingVelocity / _density,
+                MaximumFlingVelocity: configuration.ScaledMaximumFlingVelocity / _density,
+                FlingFriction: ViewConfiguration.ScrollFriction,
+                PixelsPerInch: (Resources?.DisplayMetrics?.Ydpi ?? 160 * _density) / _density,
+                FrameMilliseconds: fastest > 0 ? 1000 / fastest : 1000 / 60.0);
+        }
+    }
+
+    private float FastestRefresh() => Display?.GetSupportedModes()?.Max(m => m.RefreshRate) ?? 0;
+
     /// <summary>The surface's buffer in pixels; (0, 0) while there is none.</summary>
     internal (int Width, int Height) BufferSize
     {
@@ -124,7 +147,7 @@ public sealed class UiSurfaceView : SurfaceView, ISurfaceHolderCallback
     /// <summary>Asks for the display's fastest refresh: an unmarked surface is left at the system's default (60 Hz on a 120 Hz phone).</summary>
     public void SurfaceCreated(ISurfaceHolder holder)
     {
-        float fastest = Display?.GetSupportedModes()?.Max(m => m.RefreshRate) ?? 0;
+        float fastest = FastestRefresh();
         if (fastest > 0)
             holder.Surface?.SetFrameRate(fastest, (int)SurfaceFrameRateCompatibility.Default);
     }
