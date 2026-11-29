@@ -219,6 +219,18 @@ public sealed class LayoutAndRepeatTests
         }));
     }
 
+    [Theory]
+    [InlineData("us", 0x2D)]
+    [InlineData("de", 0x38)]
+    public void MinusTypesMinusAndShiftUnderscore(string layout, ushort minusKey)
+    {
+        Assert.Equal("-_", Typed(layout, s =>
+        {
+            Tap(s, minusKey);
+            With(s, 0xE1, minusKey);
+        }));
+    }
+
     [Fact]
     public void DeadKeysComposeAndCapsLockShiftsUmlauts()
     {
