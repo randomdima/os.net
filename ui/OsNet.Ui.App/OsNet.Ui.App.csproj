@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The UI host (Components-Plan.md U4.1): what an app needs to show a document full screen and take input - the loop
+       htmlview had, as a library. Uses the input port and the app runtime when there (os.net), and runs without them on
+       stock .NET. -->
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+    <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
+    <ProjectReference Include="../OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+  </ItemGroup>
+</Project>

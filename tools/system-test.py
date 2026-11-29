@@ -637,6 +637,32 @@ def type_into_field(machine):
     return []
 
 
+def drive_settings(machine):
+    """
+    An action on the settings sample (Components-Plan.md U4.1), by keyboard only: Tab and Space switch the dark theme on,
+    three Tabs and Space make the text larger, Tab into the name (its text selected) and "Ann" typed over it, Tab and
+    Enter save. Then the page's background is the dark theme's, read back through VNC.
+    """
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    def press(*names):
+        machine.input_events([key(n, True) for n in names])
+        machine.input_events([key(n, False) for n in reversed(names)])
+
+    try:
+        time.sleep(0.5)
+        for names in (["tab"], ["spc"], ["tab"], ["tab"], ["tab"], ["spc"], ["tab"], ["shift", "a"], ["n"], ["n"], ["tab"], ["ret"]):
+            press(*names)
+        time.sleep(0.5)
+        width, _, pixels = vnc_framebuffer(machine)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"settings: {e}"]
+    background = tuple(pixels[(5 * width + 5) * 3:(5 * width + 5) * 3 + 3])
+    print(f"system-test: settings background at (5, 5): {background}")
+    return [] if background == (0x11, 0x18, 0x27) else [f"settings: the background is {background}, not the dark theme's (17, 24, 39)"]
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -999,6 +1025,9 @@ VENUS_STEPS = [
                                                    "vulkan: swapchain 1280x800 (blob scanout): 2", "frames shown, interval 16.", " 0 errors",
                                                    "htmlview: frame on the app thread (update to presented): median ", "htmlview exited with 0"],
          before=measure_host_load),
+    # Components-Plan.md U4.1: a C# app on the UI host, driven by keyboard: its handlers switch the theme, resize, save.
+    Step("run settings 5", ["on the screen", "settings: theme dark", "settings: saved Ann, 18 px, dark, notifications on", "settings exited with 0"],
+         PROMPT, (b"first frame presented", drive_settings)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",

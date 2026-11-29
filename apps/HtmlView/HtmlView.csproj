@@ -15,5 +15,6 @@
     <ProjectReference Include="../../ui/OsNet.Ui/OsNet.Ui.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+    <ProjectReference Include="../../ui/OsNet.Ui.App/OsNet.Ui.App.csproj" />
   </ItemGroup>
 </Project>

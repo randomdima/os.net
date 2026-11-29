@@ -21,6 +21,25 @@ namespace OsNet.Ui.Dom
         /// <summary>The root element: the document's one element child.</summary>
         public Element DocumentElement => FirstElementChild;
 
+        /// <summary>The first element in document order whose id is <paramref name="id"/>, or null.</summary>
+        public Element GetElementById(string id)
+        {
+            int atom = Atoms.Find(id);
+            return atom == AtomTable.None || DocumentElement == null ? null : Find(DocumentElement, atom);
+
+            static Element Find(Element element, int atom)
+            {
+                if (element.Id == atom)
+                    return element;
+                for (Element child = element.FirstElementChild; child != null; child = child.NextElementSibling)
+                {
+                    if (Find(child, atom) is { } found)
+                        return found;
+                }
+                return null;
+            }
+        }
+
         /// <summary>How many event listeners the document's elements have: dispatch skips the path when there are none.</summary>
         internal int ListenerCount { get; set; }
 

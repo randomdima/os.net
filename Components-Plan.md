@@ -182,3 +182,22 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
   - a handler's class toggle shown by the next update as a repaint, and a text change as a layout;
   - the hover events' order;
   - focus not bubbling but captured.
+
+**U4.1 result (done, 2026-11-29).** The UI host as a library, htmlview on it, and a first app in C#.
+
+- **`OsNet.Ui.App`** (`ui/OsNet.Ui.App`, on the guest's disk with the engine's assemblies) holds:
+  - htmlview's page (`UiPage`), loaded from a file or from markup an app gives as if it were a file, so linked sheets and images resolve beside it;
+  - the input bridge (`UiInput`) and its cursor images;
+  - the document session (`UiSession`), the frame timings and the stop token;
+  - `UiHost`. `UiHost.Run(app, page, seconds)` makes the device, renderer and screen (a device lost once is made anew) and runs the loop: input, navigation, update, present on change or every frame while something moves, the caret's blink, and the timings at the end. `UiHost.Show` is the loop on a screen already made, which htmlview uses with its measurements after the first frame.
+- **htmlview** keeps only its options, the off-screen path and its dumps.
+- **`Document.GetElementById`** joins the conveniences.
+- **`apps/Settings`** (`settings`) is a settings panel: markup for its structure, and C# for a theme checkbox (a class on the root), buttons that resize a preview, and Save, which reads the form and prints what it saved.
+- **Venus suite:** `run settings 5` driven by the virtio keyboard alone:
+  - Tab and Space switch the dark theme on;
+  - Tabs and Space make the text larger;
+  - Tab into the name selects it, and "Ann" is typed over it;
+  - Tab and Enter save.
+
+  The app prints `saved Ann, 18 px, dark, notifications on`, and VNC reads the dark background.
+- **Fixed on the way:** Space's release activated nothing. The bridge knew Space by its text, which a release does not carry, so it now knows it by its usage. htmlview had the bug too; U3's guest steps clicked rather than pressed Space.
