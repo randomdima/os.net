@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Globalization;
 using System.Text;
 
@@ -30,7 +31,7 @@ namespace OsNet.Ui.Paint
             int depth = 0;
             foreach (DisplayCommand command in list.Commands)
             {
-                if (command.Kind is DisplayCommandKind.PopClip or DisplayCommandKind.PopLayer)
+                if (command.Kind is DisplayCommandKind.PopClip or DisplayCommandKind.PopLayer or DisplayCommandKind.PopTransform)
                     depth--;
                 dump.Append(' ', 2 * depth);
                 switch (command.Kind)
@@ -95,6 +96,16 @@ namespace OsNet.Ui.Paint
                         break;
                     case DisplayCommandKind.PopLayer:
                         dump.Append("end layer");
+                        break;
+                    case DisplayCommandKind.PushTransform:
+                    {
+                        Affine m = list.Transforms[command.Index].Matrix;
+                        dump.Append("transform matrix(").Append(string.Join(", ", new[] { m.A, m.B, m.C, m.D, m.E, m.F }.Select(Number))).Append(')');
+                        depth++;
+                        break;
+                    }
+                    case DisplayCommandKind.PopTransform:
+                        dump.Append("end transform");
                         break;
                 }
                 dump.Append('\n');

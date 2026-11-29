@@ -15,6 +15,7 @@ public class StyleTests
     [
         "width", "height", "top", "right", "bottom", "left", "margin-top", "margin-right", "margin-bottom", "margin-left",
         "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "transform-origin",
     ];
 
     internal static (Document Document, StyleEngine Engine, AtomTable Atoms, Diagnostics Diagnostics) Style(string page, bool filter = true, bool cache = true)
@@ -104,6 +105,14 @@ internal static class ChromiumFormat
                 return Px(value.Number * style.FontSize);
             case CssProperty.FontWeight:
                 return Number(value.Number);
+            case CssProperty.Transform when value.Data is TransformList list:
+            {
+                // Chromium writes the functions composed, without the origin, as a matrix; percentages need the box (not compared).
+                if (list.Functions.Any(f => f.Arguments.Any(a => a.Kind == CssValueKind.Percentage)))
+                    return null;
+                Paint.Affine m = Paint.Affine.Of(list, [CssValue.Length(0, CssUnit.Px), CssValue.Length(0, CssUnit.Px)], 0, 0, 0, 0);
+                return $"matrix({string.Join(", ", new[] { m.A, m.B, m.C, m.D, m.E, m.F }.Select(v => Number(MathF.Abs(v) < 1e-6f ? 0 : v)))})";
+            }
             case CssProperty.TransitionProperty:
                 // Property ids as their names.
                 return string.Join(", ", ((ValueList)value.Data!).Items.Select(i => i.Kind == CssValueKind.Number ? CssProperties.Name((CssProperty)(int)i.Number) : atoms.Name(i.Keyword)));

@@ -506,3 +506,28 @@ Each stage is a commit with its own tests, and results go into §9.
   - `AnimationTests` covers shorthands into lists, keyframes, invalid times, easing curves, a colour and a delayed width transition (repaint, then layout), an alternating animation with fill modes, an inherited colour reaching a child, and zero bytes allocated per animated frame once warm.
   - The Chromium style dumps gained the motion longhands, and they match.
 - **Left:** `transform` and `transform-origin`, which need the renderer to draw transformed primitives (part 2); presentation for motion with MAILBOX and S44 or the copy path, and the check in the guest (part 3).
+
+**U3.6 part 2 result (2026-11-29).** 2D transforms through the whole pipeline.
+
+- **CSS:**
+  - `transform` takes `none` or translate, translateX, translateY, scale, scaleX, scaleY, rotate and matrix. Angles can be given in deg, rad, grad or turn.
+  - `transform-origin` takes one or two positions: keywords, lengths or percentages.
+  - Lengths compute to px; percentages stay, for the box.
+  - Both properties are paint-only.
+  - Chromium's computed `transform` (the functions composed, as `matrix(...)`) matches. `transform-origin`, which Chromium resolves against the box in px, joins the layout-resolved properties the style test skips.
+- **Paint:**
+  - A transformed box is a stacking context (CSS Transforms 1 §3). Its context is painted inside `PushTransform`/`PopTransform` with its matrix: its functions about its origin, composed with any enclosing transform (`Affine`).
+  - Clips pushed inside a transform are in its coordinates. The transform keeps the target clip in force where it was pushed; nested transforms keep the outermost's, a simplification.
+  - Hit regions record their transform and are tested through its inverse.
+- **Renderer:**
+  - Instances carry a transform index into a new table (binding 5): matrix, inverse, scale and outer clip. Entry 0 is the identity, which takes the shaders' old path exactly, so untransformed frames are unchanged.
+  - A transformed quad covers its transformed rectangle with a pixel's margin and computes its distances in its own coordinates, scaled to pixels.
+  - A transformed image samples through the inverse.
+  - A transformed glyph samples its mask bilinearly, unless the transform only scales uniformly and translates. Then the glyph is rasterised at the scaled size and placed untransformed, as browsers rasterise text at its final scale. That took a hovered card's ×1.1 from 0.203% to 0.148% of pixels over 32 against Chromium.
+- **Animation:** transforms interpolate function by function when their functions match, and `none` becomes the other side's functions at their identity. A transform's frame allocates its interpolated list: it is the one animated value with an object.
+- **Geometry references:** the reference tool reads computed styles first, then switches transforms off while it measures boxes, because the engine's geometry is layout's.
+- **`11-transforms.html`:** translated, rotated, scaled and combined boxes with text, a rounded one and a rotated border ring, and a hover state that scales a card.
+  - Geometry matches exactly and styles match.
+  - Frames differ from Chromium by 0.75% (0.78% hovered) of pixels over 8 and 0.14% (0.15%) over 32, within the budgets. The differences are transformed edges and rotated text.
+- **Tests:** a hit through a 90° rotation; a transform transition interpolating `none` to `translateX(100px) rotate(90deg)` with only a repaint.
+- **Fixed on the way:** list and transform grammars now copy the parser's component list before splitting a function's arguments into it.

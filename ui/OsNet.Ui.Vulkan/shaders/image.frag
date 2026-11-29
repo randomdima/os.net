@@ -12,8 +12,18 @@ layout(location = 0) out vec4 colour;
 void main()
 {
     Picture picture = pictures[index];
-    if (clipped(picture.clip, gl_FragCoord.xy))
+    int t = int(picture.paint.y);
+    vec2 p = gl_FragCoord.xy;
+    if (t != 0)
+    {
+        if (clipped(transforms[t].outer, p))
+            discard;
+        p = toLocal(transforms[t], p);
+        if (p.x < picture.dest.x || p.y < picture.dest.y || p.x >= picture.dest.x + picture.dest.z || p.y >= picture.dest.y + picture.dest.w)
+            discard;
+    }
+    if (clipped(picture.clip, p))
         discard;
-    vec4 texel = texture(image, (gl_FragCoord.xy - picture.dest.xy) / picture.dest.zw);
+    vec4 texel = texture(image, (p - picture.dest.xy) / picture.dest.zw);
     colour = texel * picture.paint.x;
 }

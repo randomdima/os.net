@@ -69,6 +69,14 @@ namespace OsNet.Ui.Paint
         /// <summary>Composites what follows, up to the matching pop, as one layer at <see cref="DisplayCommand.Opacity"/>.</summary>
         PushLayer,
         PopLayer,
+
+        /// <summary>
+        /// Draws what follows, up to the matching pop, through <see cref="DisplayList.Transforms"/>[Index] (Interaction-Plan.md
+        /// §4.8): its matrix, composed with every enclosing one, from the commands' coordinates to the target's. Clips
+        /// pushed inside are in those coordinates; the transform keeps the target clip in force where it was pushed.
+        /// </summary>
+        PushTransform,
+        PopTransform,
     }
 
     /// <summary>One command of the display list: plain data, with resource ids and indices into the list's side arrays, never GPU handles or font objects.</summary>
@@ -93,7 +101,10 @@ namespace OsNet.Ui.Paint
     /// fragment) where it is painted, clipped as its paint is. Recorded in paint order, so the last region holding a point
     /// is the topmost there.
     /// </summary>
-    public readonly record struct HitRegion(PixelRect Rect, PixelRect Clip, Element Element, HitPart Part);
+    public readonly record struct HitRegion(PixelRect Rect, PixelRect Clip, Element Element, HitPart Part, int Transform = -1);
+
+    /// <summary>A transform of the list: its composed matrix, and the target clip in force where it was pushed.</summary>
+    public readonly record struct DisplayTransform(Affine Matrix, PixelRect Outer);
 
     /// <summary>What of an element a region is.</summary>
     public enum HitPart : byte
@@ -126,6 +137,10 @@ namespace OsNet.Ui.Paint
         public List<GlyphRun> Runs { get; } = new List<GlyphRun>();
         public List<PlacedGlyph> Glyphs { get; } = new List<PlacedGlyph>();
         public List<HitRegion> HitRegions { get; } = new List<HitRegion>();
+        public List<DisplayTransform> Transforms { get; } = new List<DisplayTransform>();
+
+        // The transforms pushed and not popped, innermost last, and where the clip stack stood when each was pushed.
+        private readonly List<(int Transform, int Clips)> _transforms = new List<(int, int)>();
 
         // The intersection of the clips pushed so far, for the hit regions recorded under them.
         private readonly List<PixelRect> _clips = new List<PixelRect>();
@@ -146,13 +161,15 @@ namespace OsNet.Ui.Paint
             Glyphs.Clear();
             HitRegions.Clear();
             _clips.Clear();
+            Transforms.Clear();
+            _transforms.Clear();
         }
 
         /// <summary>Records that <paramref name="element"/> can be hit over <paramref name="rect"/>, under the clips in effect.</summary>
         public void AddHitRegion(PixelRect rect, Element element, HitPart part = HitPart.Box)
         {
             if (element != null && rect.Width > 0 && rect.Height > 0)
-                HitRegions.Add(new HitRegion(rect, _clips.Count > 0 ? _clips[^1] : Unclipped, element, part));
+                HitRegions.Add(new HitRegion(rect, LocalClip, element, part, _transforms.Count > 0 ? _transforms[^1].Transform : -1));
         }
 
         /// <summary>The topmost region holding pixel (<paramref name="x"/>, <paramref name="y"/>); no element when none does.</summary>
@@ -162,12 +179,21 @@ namespace OsNet.Ui.Paint
             for (int i = HitRegions.Count - 1; i >= 0; i--)
             {
                 HitRegion region = HitRegions[i];
-                if (Contains(region.Rect, x, y) && Contains(region.Clip, x, y))
+                float px = x + 0.5f, py = y + 0.5f;
+                if (region.Transform >= 0)
+                {
+                    // A transformed region: tested in its own coordinates, inside the clip its transform was pushed under.
+                    DisplayTransform transform = Transforms[region.Transform];
+                    if (!Contains(transform.Outer, px, py))
+                        continue;
+                    (px, py) = transform.Matrix.Inverse().Apply(px, py);
+                }
+                if (Contains(region.Rect, px, py) && Contains(region.Clip, px, py))
                     return new HitResult(region.Element, region.Part, region.Rect);
             }
             return default;
 
-            static bool Contains(PixelRect r, int x, int y) => x >= r.X && y >= r.Y && x - r.X < r.Width && y - r.Y < r.Height;
+            static bool Contains(PixelRect r, float x, float y) => x >= r.X && y >= r.Y && x < (long)r.X + r.Width && y < (long)r.Y + r.Height;
         }
 
         public void FillRect(PixelRect rect, CornerRadii radii, uint color)
@@ -196,8 +222,30 @@ namespace OsNet.Ui.Paint
         public void PushClip(PixelRect rect, CornerRadii radii)
         {
             Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushClip, Rect = rect, Radii = radii });
-            _clips.Add(_clips.Count > 0 ? Intersect(_clips[^1], rect) : rect);
+            PixelRect local = LocalClip;
+            _clips.Add(local == Unclipped ? rect : Intersect(local, rect));
         }
+
+        /// <summary>The clips pushed since the innermost transform, intersected: what hit regions and instances test locally.</summary>
+        private PixelRect LocalClip => _clips.Count > (_transforms.Count > 0 ? _transforms[^1].Clips : 0) ? _clips[^1] : Unclipped;
+
+        /// <summary>Starts drawing through <paramref name="matrix"/> (absolute: already composed with the enclosing transforms).</summary>
+        public void PushTransform(Affine matrix)
+        {
+            PixelRect outer = _transforms.Count > 0 ? Transforms[_transforms[^1].Transform].Outer : _clips.Count > 0 ? _clips[^1] : Unclipped;
+            Transforms.Add(new DisplayTransform(matrix, outer));
+            _transforms.Add((Transforms.Count - 1, _clips.Count));
+            Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushTransform, Index = Transforms.Count - 1 });
+        }
+
+        public void PopTransform()
+        {
+            _transforms.RemoveAt(_transforms.Count - 1);
+            Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PopTransform });
+        }
+
+        /// <summary>The composed matrix in force, for a transform pushed inside it.</summary>
+        public Affine CurrentTransform => _transforms.Count > 0 ? Transforms[_transforms[^1].Transform].Matrix : Affine.Identity;
 
         /// <summary>Ends the clip; one that clipped nothing is dropped with its push.</summary>
         public void PopClip()

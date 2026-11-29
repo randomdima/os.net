@@ -387,13 +387,64 @@ namespace OsNet.Ui.Animation
 
         private static bool Interpolable(CssValue a, CssValue b)
             => a.Kind == b.Kind && a.Kind is CssValueKind.Color or CssValueKind.Number or CssValueKind.Percentage
-               || (a.Kind == CssValueKind.Length && b.Kind == CssValueKind.Length && a.Unit == b.Unit);
+               || (a.Kind == CssValueKind.Length && b.Kind == CssValueKind.Length && a.Unit == b.Unit)
+               || Transforms(a, b, out _, out _);
+
+        /// <summary>
+        /// Two transforms that interpolate function by function (CSS Transforms 1 §9): the same functions in the same order,
+        /// their arguments of the same kinds; none stands for the other's functions at their identity.
+        /// </summary>
+        private static bool Transforms(CssValue a, CssValue b, out TransformFunction[] from, out TransformFunction[] to)
+        {
+            from = (a.Data as TransformList)?.Functions;
+            to = (b.Data as TransformList)?.Functions;
+            if (from == null && to == null || (from == null && !a.IsKeyword(CssKeywords.None)) || (to == null && !b.IsKeyword(CssKeywords.None)))
+                return false;
+            from ??= Array.ConvertAll(to, Identity);
+            to ??= Array.ConvertAll(from, Identity);
+            if (from.Length != to.Length)
+                return false;
+            for (int i = 0; i < from.Length; i++)
+            {
+                if (from[i].Kind != to[i].Kind || from[i].Arguments.Length != to[i].Arguments.Length)
+                    return false;
+                for (int j = 0; j < from[i].Arguments.Length; j++)
+                {
+                    if (from[i].Arguments[j].Kind != to[i].Arguments[j].Kind)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private static TransformFunction Identity(TransformFunction f) => f with
+        {
+            Arguments = f.Kind switch
+            {
+                TransformKind.Scale or TransformKind.ScaleX or TransformKind.ScaleY => Array.ConvertAll(f.Arguments, _ => CssValue.FromNumber(1)),
+                TransformKind.Matrix => [CssValue.FromNumber(1), CssValue.FromNumber(0), CssValue.FromNumber(0), CssValue.FromNumber(1), CssValue.FromNumber(0), CssValue.FromNumber(0)],
+                _ => Array.ConvertAll(f.Arguments, a => a.Kind == CssValueKind.Percentage ? CssValue.Percentage(0) : a.Kind == CssValueKind.Length ? CssValue.Length(0, CssUnit.Px) : CssValue.FromNumber(0)),
+            },
+        };
 
         /// <summary>The value <paramref name="t"/> of the way from <paramref name="a"/> to <paramref name="b"/> (t may overshoot with a Bézier); discrete values flip at half.</summary>
         internal static CssValue Interpolate(CssValue a, CssValue b, float t)
         {
             if (!Interpolable(a, b))
                 return t < 0.5f ? a : b;
+            if (Transforms(a, b, out TransformFunction[] from, out TransformFunction[] to))
+            {
+                // A transform's frame allocates its list: transforms are the one animated value with an object.
+                var functions = new TransformFunction[from.Length];
+                for (int i = 0; i < from.Length; i++)
+                {
+                    var arguments = new CssValue[from[i].Arguments.Length];
+                    for (int j = 0; j < arguments.Length; j++)
+                        arguments[j] = Interpolate(from[i].Arguments[j], to[i].Arguments[j], t);
+                    functions[i] = from[i] with { Arguments = arguments };
+                }
+                return CssValue.Transform(new TransformList(functions));
+            }
             switch (a.Kind)
             {
                 case CssValueKind.Color:

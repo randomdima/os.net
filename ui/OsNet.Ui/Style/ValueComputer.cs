@@ -57,6 +57,9 @@ namespace OsNet.Ui.Style
                     break;
                 case CssValueKind.LinearGradient:
                     return CssValue.Gradient(Gradient((LinearGradient)value.Data, context));
+                case CssValueKind.Transform:
+                case CssValueKind.List when property == CssProperty.TransformOrigin:
+                    return Absolute(value, context);
             }
             switch (property)
             {
@@ -69,6 +72,21 @@ namespace OsNet.Ui.Style
             }
             return value;
         }
+
+        /// <summary>
+        /// A transform's or an origin's lengths in px (a method of its own: lambdas capturing the context would allocate on
+        /// every Compute call, an animation frame's included).
+        /// </summary>
+        private static CssValue Absolute(CssValue value, ValueContext context)
+        {
+            if (value.Kind == CssValueKind.Transform)
+                return CssValue.Transform(new TransformList(Array.ConvertAll(((TransformList)value.Data).Functions,
+                    f => f with { Arguments = Array.ConvertAll(f.Arguments, a => Length(a, context)) })));
+            return CssValue.List(new ValueList(Array.ConvertAll(((ValueList)value.Data).Items, a => Length(a, context))));
+        }
+
+        private static CssValue Length(CssValue value, ValueContext context)
+            => value.Kind == CssValueKind.Length ? CssValue.Length(Pixels(value, context, context.FontSize), CssUnit.Px) : value;
 
         /// <summary>bolder and lighter step from the parent's weight (CSS Fonts §2.2's table).</summary>
         private static float Weight(CssValue value, float parent)

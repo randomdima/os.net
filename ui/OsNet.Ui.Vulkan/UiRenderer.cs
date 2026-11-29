@@ -33,7 +33,7 @@ namespace OsNet.Ui.Vulkan
     internal struct GlyphInstance
     {
         public int X, Y, Width, Height;
-        public int SourceX, SourceY, Page, Unused0;
+        public int SourceX, SourceY, Page, Transform;
         public uint Colour;
         public float Opacity;
         public uint Unused1, Unused2;
@@ -46,7 +46,34 @@ namespace OsNet.Ui.Vulkan
     {
         public float X, Y, Width, Height;
         public int ClipX0, ClipY0, ClipX1, ClipY1;
-        public float Opacity, Unused0, Unused1, Unused2;
+        public float Opacity, Transform, Unused1, Unused2;
+    }
+
+    /// <summary>
+    /// ui.glsl's Transform (Interaction-Plan.md §4.8): a display-list transform's matrix and its inverse, how much it scales
+    /// lengths, and the target clip in force where it was pushed; five vec4s. Entry 0 is the identity.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TransformInstance
+    {
+        public float A, B, C, D;
+        public float E, F, Scale, Unused0;
+        public float InverseA, InverseB, InverseC, InverseD;
+        public float InverseE, InverseF, Unused1, Unused2;
+        public int OuterX0, OuterY0, OuterX1, OuterY1;
+
+        public static TransformInstance Of(Affine matrix, PixelRect outer)
+        {
+            Affine inverse = matrix.Inverse();
+            return new TransformInstance
+            {
+                A = matrix.A, B = matrix.B, C = matrix.C, D = matrix.D, E = matrix.E, F = matrix.F,
+                Scale = MathF.Sqrt(MathF.Abs(matrix.A * matrix.D - matrix.B * matrix.C)),
+                InverseA = inverse.A, InverseB = inverse.B, InverseC = inverse.C, InverseD = inverse.D, InverseE = inverse.E, InverseF = inverse.F,
+                OuterX0 = Math.Max(outer.X, -(1 << 24)), OuterY0 = Math.Max(outer.Y, -(1 << 24)),
+                OuterX1 = (int)Math.Min((long)outer.X + outer.Width, 1 << 24), OuterY1 = (int)Math.Min((long)outer.Y + outer.Height, 1 << 24),
+            };
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -100,6 +127,12 @@ namespace OsNet.Ui.Vulkan
         private readonly List<(int X0, int Y0, int X1, int Y1)> _clips = new List<(int, int, int, int)>();
         private readonly List<float> _opacities = new List<float>();
 
+        // Transforms (Interaction-Plan.md §4.8): the instances' table, and the entries in force (innermost last), each with
+        // the clip stack's depth where it was pushed: clips inside a transform are in its coordinates.
+        private readonly List<TransformInstance> _transformInstances = new List<TransformInstance>();
+        private readonly List<int> _transformStack = new List<int>();
+        private readonly List<DisplayTransform> _transformsInForce = new List<DisplayTransform>();
+
         private GpuImage _atlas;
         private int _atlasLayers;
         private bool _atlasReady;
@@ -110,7 +143,7 @@ namespace OsNet.Ui.Vulkan
         private sealed class Slot
         {
             public VkDescriptorSet Set;
-            public GpuBuffer Quads, Stops, Glyphs, Pictures, Staging;
+            public GpuBuffer Quads, Stops, Glyphs, Pictures, Transforms, Staging;
         }
 
         /// <param name="images">The document's images, which image commands refer to by id; none when null.</param>
@@ -121,13 +154,14 @@ namespace OsNet.Ui.Vulkan
             _images = images;
             Format = UiDevice.Format;
 
-            VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[5];
+            VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[6];
             VkShaderStageFlags both = VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
             for (int i = 0; i < 3; i++)
                 bindings[i] = new VkDescriptorSetLayoutBinding { binding = (uint)i, descriptorType = VkDescriptorType.StorageBuffer, descriptorCount = 1, stageFlags = both };
             bindings[3] = new VkDescriptorSetLayoutBinding { binding = 3, descriptorType = VkDescriptorType.CombinedImageSampler, descriptorCount = 1, stageFlags = VkShaderStageFlags.Fragment };
             bindings[4] = new VkDescriptorSetLayoutBinding { binding = 4, descriptorType = VkDescriptorType.StorageBuffer, descriptorCount = 1, stageFlags = both };
-            var setInfo = new VkDescriptorSetLayoutCreateInfo { bindingCount = 5, pBindings = bindings };
+            bindings[5] = new VkDescriptorSetLayoutBinding { binding = 5, descriptorType = VkDescriptorType.StorageBuffer, descriptorCount = 1, stageFlags = both };
+            var setInfo = new VkDescriptorSetLayoutCreateInfo { bindingCount = 6, pBindings = bindings };
             VkDescriptorSetLayout setLayout;
             Gpu.Check(_gpu.Api.vkCreateDescriptorSetLayout(&setInfo, null, &setLayout), "vkCreateDescriptorSetLayout");
             _setLayout = setLayout;
@@ -180,7 +214,7 @@ namespace OsNet.Ui.Vulkan
             _linear = sampler;
 
             VkDescriptorPoolSize* sizes = stackalloc VkDescriptorPoolSize[2];
-            sizes[0] = new VkDescriptorPoolSize { type = VkDescriptorType.StorageBuffer, descriptorCount = 4 * Slots };
+            sizes[0] = new VkDescriptorPoolSize { type = VkDescriptorType.StorageBuffer, descriptorCount = 5 * Slots };
             sizes[1] = new VkDescriptorPoolSize { type = VkDescriptorType.CombinedImageSampler, descriptorCount = Slots };
             var poolInfo = new VkDescriptorPoolCreateInfo { maxSets = Slots, poolSizeCount = 2, pPoolSizes = sizes };
             VkDescriptorPool pool;
@@ -193,7 +227,7 @@ namespace OsNet.Ui.Vulkan
                 VkDescriptorSet set;
                 Gpu.Check(_gpu.Api.vkAllocateDescriptorSets(&allocate, &set), "vkAllocateDescriptorSets");
                 _slots[i] = new Slot { Set = set };
-                Ensure(_slots[i], 256, 64, 1024, 16);
+                Ensure(_slots[i], 256, 64, 1024, 16, 4);
             }
         }
 
@@ -233,13 +267,18 @@ namespace OsNet.Ui.Vulkan
             _batches.Clear();
             _clips.Clear();
             _opacities.Clear();
+            _transformInstances.Clear();
+            _transformStack.Clear();
+            _transformsInForce.Clear();
             _clips.Add((0, 0, list.Width, list.Height));
             _opacities.Add(1);
+            _transformInstances.Add(TransformInstance.Of(Affine.Identity, new PixelRect(0, 0, list.Width, list.Height)));
             foreach (DisplayCommand command in list.Commands)
             {
                 (int X0, int Y0, int X1, int Y1) clip = _clips[^1];
                 float opacity = _opacities[^1];
                 PixelRect r = command.Rect;
+                int transform = _transformStack.Count > 0 ? _transformStack[^1] : 0;
                 switch (command.Kind)
                 {
                     case DisplayCommandKind.Rect:
@@ -257,6 +296,7 @@ namespace OsNet.Ui.Vulkan
                             Opacity = opacity,
                             Colour0 = command.Color,
                         };
+                        int quadTransform = transform;
                         if (command.Kind == DisplayCommandKind.Gradient)
                         {
                             GradientFill g = list.Gradients[command.Index];
@@ -277,6 +317,7 @@ namespace OsNet.Ui.Vulkan
                             (quad.Top, quad.Right, quad.Bottom, quad.Left) = (b.Top, b.Right, b.Bottom, b.Left);
                             (quad.Colour0, quad.Colour1, quad.Colour2, quad.Colour3) = (b.TopColor, b.RightColor, b.BottomColor, b.LeftColor);
                         }
+                        quad.Kind |= (uint)quadTransform << 8;          // ui.glsl: the kind in the low byte, the transform above it
                         _quads.Add(quad);
                         Extend(Kind.Quad, _quads.Count - 1);
                         break;
@@ -286,6 +327,8 @@ namespace OsNet.Ui.Vulkan
                         if (r.Right <= clip.X0 || r.X >= clip.X1 || r.Bottom <= clip.Y0 || r.Y >= clip.Y1)
                             break;
                         GlyphRun run = list.Runs[command.Index];
+                        if (transform != 0 && ScaledText(_transformsInForce[^1], run, list, clip, opacity))
+                            break;
                         foreach (PlacedGlyph glyph in list.GlyphsOf(run))
                         {
                             if (!_glyphs.TryGet(run.Font, glyph.Glyph, run.Size, glyph.Subpixel, out GlyphSprite sprite))
@@ -294,7 +337,7 @@ namespace OsNet.Ui.Vulkan
                             {
                                 X = glyph.X + sprite.Left, Y = glyph.Y - sprite.Top, Width = sprite.Width, Height = sprite.Height,
                                 SourceX = sprite.X, SourceY = sprite.Y, Page = sprite.Page,
-                                Colour = run.Color, Opacity = opacity,
+                                Colour = run.Color, Opacity = opacity, Transform = transform,
                                 ClipX0 = clip.X0, ClipY0 = clip.Y0, ClipX1 = clip.X1, ClipY1 = clip.Y1,
                             });
                             Extend(Kind.Glyph, _glyphInstances.Count - 1);
@@ -310,7 +353,7 @@ namespace OsNet.Ui.Vulkan
                         {
                             X = r.X, Y = r.Y, Width = r.Width, Height = r.Height,
                             ClipX0 = clip.X0, ClipY0 = clip.Y0, ClipX1 = clip.X1, ClipY1 = clip.Y1,
-                            Opacity = opacity,
+                            Opacity = opacity, Transform = transform,
                         });
                         Extend(Kind.Image, _imageInstances.Count - 1, command.Index);
                         break;
@@ -327,8 +370,57 @@ namespace OsNet.Ui.Vulkan
                     case DisplayCommandKind.PopLayer:
                         _opacities.RemoveAt(_opacities.Count - 1);
                         break;
+                    case DisplayCommandKind.PushTransform:
+                    {
+                        // What follows is in the transform's coordinates: its clips start afresh, the target's go with the entry.
+                        DisplayTransform t = list.Transforms[command.Index];
+                        _transformInstances.Add(TransformInstance.Of(t.Matrix, t.Outer));
+                        _transformStack.Add(_transformInstances.Count - 1);
+                        _transformsInForce.Add(t);
+                        _clips.Add((-(1 << 24), -(1 << 24), 1 << 24, 1 << 24));
+                        break;
+                    }
+                    case DisplayCommandKind.PopTransform:
+                        _transformStack.RemoveAt(_transformStack.Count - 1);
+                        _transformsInForce.RemoveAt(_transformsInForce.Count - 1);
+                        _clips.RemoveAt(_clips.Count - 1);
+                        break;
                 }
             }
+        }
+
+        /// <summary>
+        /// Text under a transform that only scales uniformly and translates (a hovered card's scale(1.1)): its glyphs are
+        /// rasterised at the scaled size and placed where the transform takes them, untransformed, as a browser rasterises
+        /// text at its final scale. False for any other transform, whose glyphs are sampled through it instead.
+        /// </summary>
+        private bool ScaledText(DisplayTransform transform, GlyphRun run, DisplayList list, (int X0, int Y0, int X1, int Y1) clip, float opacity)
+        {
+            Affine m = transform.Matrix;
+            if (MathF.Abs(m.B) > 1e-6f || MathF.Abs(m.C) > 1e-6f || MathF.Abs(m.A - m.D) > 1e-6f || m.A <= 0)
+                return false;
+            // The local clip mapped to the target, within the clip the transform was pushed under.
+            PixelRect outer = transform.Outer;
+            int x0 = Math.Max((int)MathF.Floor(m.A * clip.X0 + m.E), outer.X), y0 = Math.Max((int)MathF.Floor(m.D * clip.Y0 + m.F), outer.Y);
+            int x1 = (int)Math.Min(MathF.Ceiling(Math.Min(m.A * clip.X1 + m.E, 1 << 24)), (long)outer.X + outer.Width);
+            int y1 = (int)Math.Min(MathF.Ceiling(Math.Min(m.D * clip.Y1 + m.F, 1 << 24)), (long)outer.Y + outer.Height);
+            float size = run.Size * m.A;
+            foreach (PlacedGlyph glyph in list.GlyphsOf(run))
+            {
+                (float x, float y) = m.Apply(glyph.X + glyph.Subpixel / (float)PlacedGlyph.SubpixelSteps, glyph.Y);
+                int quarters = (int)MathF.Floor(x * PlacedGlyph.SubpixelSteps + 0.5f), baseline = (int)MathF.Round(y);
+                if (!_glyphs.TryGet(run.Font, glyph.Glyph, size, quarters & 3, out GlyphSprite sprite))
+                    continue;
+                _glyphInstances.Add(new GlyphInstance
+                {
+                    X = (quarters >> 2) + sprite.Left, Y = baseline - sprite.Top, Width = sprite.Width, Height = sprite.Height,
+                    SourceX = sprite.X, SourceY = sprite.Y, Page = sprite.Page,
+                    Colour = run.Color, Opacity = opacity,
+                    ClipX0 = x0, ClipY0 = y0, ClipX1 = x1, ClipY1 = y1,
+                });
+                Extend(Kind.Glyph, _glyphInstances.Count - 1);
+            }
+            return true;
         }
 
         /// <summary>Adds instance <paramref name="index"/> of <paramref name="kind"/> to the last batch, or starts one where the kind or the texture changes.</summary>
@@ -426,8 +518,9 @@ namespace OsNet.Ui.Vulkan
         internal void Record(VkCommandBuffer commands, VkImage image, VkImageView view, VkExtent2D extent)
         {
             Slot slot = _slots[_frame++ % Slots];
-            Ensure(slot, _quads.Count, _stops.Count, _glyphInstances.Count, _imageInstances.Count);
+            Ensure(slot, _quads.Count, _stops.Count, _glyphInstances.Count, _imageInstances.Count, _transformInstances.Count);
             CollectionsMarshal.AsSpan(_quads).CopyTo(slot.Quads.As<QuadInstance>());
+            CollectionsMarshal.AsSpan(_transformInstances).CopyTo(slot.Transforms.As<TransformInstance>());
             CollectionsMarshal.AsSpan(_imageInstances).CopyTo(slot.Pictures.As<ImageInstance>());
             CollectionsMarshal.AsSpan(_stops).CopyTo(slot.Stops.As<StopInstance>());
             CollectionsMarshal.AsSpan(_glyphInstances).CopyTo(slot.Glyphs.As<GlyphInstance>());
@@ -477,9 +570,10 @@ namespace OsNet.Ui.Vulkan
         }
 
         /// <summary>Gives the slot buffers for at least these many instances, replacing outgrown ones (the slot is idle), and points its set at them.</summary>
-        private void Ensure(Slot slot, int quads, int stops, int glyphs, int images)
+        private void Ensure(Slot slot, int quads, int stops, int glyphs, int images, int transforms)
         {
             bool changed = false;
+            slot.Transforms = Grown(slot.Transforms, transforms, sizeof(TransformInstance), ref changed);
             slot.Quads = Grown(slot.Quads, quads, sizeof(QuadInstance), ref changed);
             slot.Stops = Grown(slot.Stops, stops, sizeof(StopInstance), ref changed);
             slot.Glyphs = Grown(slot.Glyphs, glyphs, sizeof(GlyphInstance), ref changed);
@@ -501,18 +595,20 @@ namespace OsNet.Ui.Vulkan
 
         private void WriteSet(Slot slot)
         {
-            VkDescriptorBufferInfo* buffers = stackalloc VkDescriptorBufferInfo[4];
+            VkDescriptorBufferInfo* buffers = stackalloc VkDescriptorBufferInfo[5];
             buffers[0] = new VkDescriptorBufferInfo { buffer = slot.Quads.Buffer, range = VK_WHOLE_SIZE };
             buffers[1] = new VkDescriptorBufferInfo { buffer = slot.Stops.Buffer, range = VK_WHOLE_SIZE };
             buffers[2] = new VkDescriptorBufferInfo { buffer = slot.Glyphs.Buffer, range = VK_WHOLE_SIZE };
             buffers[3] = new VkDescriptorBufferInfo { buffer = slot.Pictures.Buffer, range = VK_WHOLE_SIZE };
+            buffers[4] = new VkDescriptorBufferInfo { buffer = slot.Transforms.Buffer, range = VK_WHOLE_SIZE };
             var image = new VkDescriptorImageInfo { sampler = _sampler, imageView = _atlas.View, imageLayout = VkImageLayout.ShaderReadOnlyOptimal };
-            VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[5];
+            VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[6];
             for (int i = 0; i < 3; i++)
                 writes[i] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = (uint)i, descriptorCount = 1, descriptorType = VkDescriptorType.StorageBuffer, pBufferInfo = &buffers[i] };
             writes[3] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = 3, descriptorCount = 1, descriptorType = VkDescriptorType.CombinedImageSampler, pImageInfo = &image };
             writes[4] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = 4, descriptorCount = 1, descriptorType = VkDescriptorType.StorageBuffer, pBufferInfo = &buffers[3] };
-            _gpu.Api.vkUpdateDescriptorSets(5, writes, 0, null);
+            writes[5] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = 5, descriptorCount = 1, descriptorType = VkDescriptorType.StorageBuffer, pBufferInfo = &buffers[4] };
+            _gpu.Api.vkUpdateDescriptorSets(6, writes, 0, null);
         }
 
         // ---- the atlas ----
@@ -642,6 +738,8 @@ namespace OsNet.Ui.Vulkan
             _atlas?.Dispose();
             foreach ((GpuImage image, VkDescriptorSet _) in _textures.Values)
                 image.Dispose();
+            foreach (Slot slot in _slots)
+                slot?.Transforms?.Dispose();
             foreach (VkDescriptorPool pool in _texturePools)
                 _gpu.Api.vkDestroyDescriptorPool(pool, null);
             _gpu.Api.vkDestroyDescriptorPool(_pool, null);

@@ -1,0 +1,31 @@
+size 640x400
+rect 0,0 640x400 #f4f5f7ff
+rect 364,152 120x72 #2e6da4ff
+glyphs 408,179 32x17 font Liberation Sans 400 16px #ffffffff baseline 192: 70@408.50 68@416.50 85@425.25 71@430.75
+transform matrix(1, 0, 0, 1, 20, 10)
+  rect 36,36 120x72 #2e6da4ff
+  glyphs 72,63 48x17 font Liberation Sans 400 16px #ffffffff baseline 76: 80@72 82@85.25 89@94.25 72@102.25 71@111
+end transform
+transform matrix(0.966, 0.259, -0.259, 0.966, 27.358, -63.804)
+  rect 196,36 120x72 #2e6da4ff
+  glyphs 233,63 46x17 font Liberation Sans 400 16px #ffffffff baseline 76: 87@233.25 88@237.75 85@246.75 81@252 72@261 71@269.75
+end transform
+transform matrix(1.2, 0, 0, 0.8, -71.2, 7.2)
+  rect 356,36 120x72 #2e6da4ff
+  glyphs 394,63 44x17 font Liberation Sans 400 16px #ffffffff baseline 76: 74@394.25 85@403 82@408.50 90@417.25 81@429
+end transform
+transform matrix(0.779, -0.45, 0.45, 0.779, -53.425, 84.669)
+  rect 36,152 120x72 #2e8b57ff radii 12
+  glyphs 80,179 32x17 font Liberation Sans 400 16px #ffffffff baseline 192: 69@80.50 82@89.25 87@98.25 75@102.75
+end transform
+transform matrix(0.707, 0.707, -0.707, 0.707, 209.088, -128.784)
+  rect 196,148 128x80 #ffffffff
+  border 196,148 128x80 4 #e03c31ff solid
+  glyphs 247,179 26x17 font Liberation Sans 400 16px #111827ff baseline 192: 85@246.75 76@252 81@255.50 74@264.50
+end transform
+partition 0 html [0,24)
+partition 1 div [3,7) in 0
+partition 2 div [7,11) in 0
+partition 3 div [11,15) in 0
+partition 4 div [15,19) in 0
+partition 5 div [19,24) in 0

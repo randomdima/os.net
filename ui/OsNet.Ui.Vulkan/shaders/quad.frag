@@ -56,15 +56,25 @@ vec4 gradient(Quad quad, vec2 p)
 void main()
 {
     Quad quad = quads[index];
-    if (clipped(quad.clip, gl_FragCoord.xy))
-        discard;
+    uint kind = quad.mode.x & 0xFFu, t = quad.mode.x >> 8;
+    // A transformed quad is drawn in its own coordinates: distances there scaled by the transform's scale are pixels.
     vec2 p = gl_FragCoord.xy;
+    float scale = 1.0;
+    if (t != 0u)
+    {
+        if (clipped(transforms[t].outer, p))
+            discard;
+        p = toLocal(transforms[t], p);
+        scale = transforms[t].offset.z;
+    }
+    if (clipped(quad.clip, p))
+        discard;
     vec4 box = vec4(quad.rect.xy, quad.rect.xy + quad.rect.zw);
-    float cover = coverage(roundedBox(p, box, quad.radiiX, quad.radiiY));
+    float cover = coverage(roundedBox(p, box, quad.radiiX, quad.radiiY) * scale);
     vec4 paint;
-    if (quad.mode.x == 0u)
+    if (kind == 0u)
         paint = unpackColour(quad.colours.x);
-    else if (quad.mode.x == 1u)
+    else if (kind == 1u)
         paint = gradient(quad, p);
     else
     {
@@ -72,7 +82,7 @@ void main()
         vec4 inner = vec4(box.x + w.w, box.y + w.x, box.z - w.y, box.w - w.z);
         vec4 innerX = max(quad.radiiX - vec4(w.w, w.y, w.y, w.w), 0.0);
         vec4 innerY = max(quad.radiiY - vec4(w.x, w.x, w.z, w.z), 0.0);
-        float inside = inner.z > inner.x && inner.w > inner.y ? coverage(roundedBox(p, inner, innerX, innerY)) : 0.0;
+        float inside = inner.z > inner.x && inner.w > inner.y ? coverage(roundedBox(p, inner, innerX, innerY) * scale) : 0.0;
         cover *= 1.0 - inside;
         // The side whose edge is nearest, relative to its width: corners split along the line between the outer and inner corner.
         const float far = 1e9;

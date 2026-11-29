@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="osnet-viewport" content="640x400">
+<meta name="osnet-state" content="hover-card hover #card">
+<title>Transforms</title>
+<style>
+/* 2D transforms (Interaction-Plan.md U3.6): translate, rotate, scale and their combinations about origins, over boxes with
+   text, a rounded box and a border ring; a hovered card scales up. Layout is untransformed: only paint moves. */
+body { margin: 16px; font-family: sans-serif; background: #f4f5f7; color: #ffffff; }
+.tile { display: inline-block; width: 120px; height: 72px; margin: 20px; background: #2e6da4; line-height: 72px; text-align: center; }
+.moved { transform: translate(20px, 10px); }
+.turned { transform: rotate(15deg); }
+.grown { transform: scale(1.2, 0.8); transform-origin: left top; }
+.both { transform: translateX(10px) rotate(-30deg) scale(0.9); border-radius: 12px; background: #2e8b57; }
+.ring { border: 4px solid #e03c31; background: #ffffff; color: #111827; transform: rotate(45deg); }
+.card:hover { transform: scale(1.1); }
+</style>
+</head>
+<body>
+<div class="tile moved">moved</div><div class="tile turned">turned</div><div class="tile grown">grown</div>
+<div class="tile both">both</div><div class="tile ring">ring</div><div class="tile card" id="card">card</div>
+</body>
+</html>

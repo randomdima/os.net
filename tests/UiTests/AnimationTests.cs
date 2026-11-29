@@ -144,4 +144,24 @@ public class AnimationTests
         Assert.True(view.NeedsFrames);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
+
+    [Fact]
+    public void ATransformTransitionsFunctionByFunctionAndOnlyRepaints()
+    {
+        long now = 0;
+        (Document document, DocumentView view) = HitTestTests.Page("""
+            <!DOCTYPE html>
+            <html><head><style>#slide { width: 50px; height: 50px; transition: transform 1s linear; } #slide.on { transform: translateX(100px) rotate(90deg); }</style></head>
+            <body><div id="slide"></div></body></html>
+            """, v => v.Animations.Clock = () => now);
+        Element slide = Id(document, "slide");
+        slide.SetAttribute(document.Atoms.Intern("class"), "on");
+        view.Update(400, 300);
+        now += 500;
+        Assert.Equal(ViewChange.Repainted, view.Update(400, 300));
+        TransformFunction[] functions = ((TransformList)slide.Style![CssProperty.Transform].Data!).Functions;
+        Assert.Equal(50, functions[0].Arguments[0].Number);            // none to the list: from its identity
+        Assert.Equal(45, functions[1].Arguments[0].Number);
+        Assert.Contains(view.List.Commands, c => c.Kind == Paint.DisplayCommandKind.PushTransform);
+    }
 }

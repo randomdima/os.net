@@ -82,6 +82,8 @@ namespace OsNet.Ui.Css
         Order,
         RowGap,
         ColumnGap,
+        Transform,
+        TransformOrigin,
         TransitionProperty,
         TransitionDuration,
         TransitionDelay,
@@ -138,6 +140,7 @@ namespace OsNet.Ui.Css
         Decoration,
         Font,
         Flex,
+        Transform,
         Motion,
     }
 
@@ -166,6 +169,8 @@ namespace OsNet.Ui.Css
         FlexBasis,
         Integer,
         Gap,
+        Transform,
+        Origin,
         PropertyList,
         TimeList,
         TimingList,
@@ -449,7 +454,7 @@ namespace OsNet.Ui.Css
 
     public static partial class CssProperties
     {
-        public const int Count = 85;
+        public const int Count = 87;
         public const int ShorthandCount = 22;
 
         private static readonly string[] LonghandNames =
@@ -528,6 +533,8 @@ namespace OsNet.Ui.Css
             "order",
             "row-gap",
             "column-gap",
+            "transform",
+            "transform-origin",
             "transition-property",
             "transition-duration",
             "transition-delay",
@@ -605,6 +612,8 @@ namespace OsNet.Ui.Css
             true,
             true,
             true,
+            false,
+            false,
             false,
             false,
             false,
@@ -706,6 +715,8 @@ namespace OsNet.Ui.Css
             CssGroup.Flex,
             CssGroup.Flex,
             CssGroup.Flex,
+            CssGroup.Transform,
+            CssGroup.Transform,
             CssGroup.Motion,
             CssGroup.Motion,
             CssGroup.Motion,
@@ -798,6 +809,8 @@ namespace OsNet.Ui.Css
             11,
             0,
             1,
+            0,
+            1,
             2,
             3,
             4,
@@ -826,6 +839,7 @@ namespace OsNet.Ui.Css
             2,
             5,
             12,
+            2,
             11,
         ];
 
@@ -846,6 +860,7 @@ namespace OsNet.Ui.Css
             0x3UL,
             0x0UL,
             0x0UL,
+            0x3UL,
             0x7FFUL,
         ];
 
@@ -925,6 +940,8 @@ namespace OsNet.Ui.Css
             CssGrammar.Integer,
             CssGrammar.Gap,
             CssGrammar.Gap,
+            CssGrammar.Transform,
+            CssGrammar.Origin,
             CssGrammar.PropertyList,
             CssGrammar.TimeList,
             CssGrammar.TimeList,
@@ -1014,6 +1031,8 @@ namespace OsNet.Ui.Css
             "0",
             "normal",
             "normal",
+            "none",
+            "50% 50%",
             "all",
             "0s",
             "0s",
@@ -1098,6 +1117,8 @@ namespace OsNet.Ui.Css
             [CssKeywords.Normal, CssKeywords.Stretch, CssKeywords.FlexStart, CssKeywords.FlexEnd, CssKeywords.Start, CssKeywords.End, CssKeywords.Center, CssKeywords.Baseline, CssKeywords.SelfStart, CssKeywords.SelfEnd],
             [CssKeywords.Auto, CssKeywords.Normal, CssKeywords.Stretch, CssKeywords.FlexStart, CssKeywords.FlexEnd, CssKeywords.Start, CssKeywords.End, CssKeywords.Center, CssKeywords.Baseline, CssKeywords.SelfStart, CssKeywords.SelfEnd],
             [CssKeywords.Normal, CssKeywords.Stretch, CssKeywords.FlexStart, CssKeywords.FlexEnd, CssKeywords.Start, CssKeywords.End, CssKeywords.Center, CssKeywords.SpaceBetween, CssKeywords.SpaceAround, CssKeywords.SpaceEvenly],
+            null,
+            null,
             null,
             null,
             null,
@@ -1272,17 +1293,19 @@ namespace OsNet.Ui.Css
             "order" => 71,
             "row-gap" => 72,
             "column-gap" => 73,
-            "transition-property" => 74,
-            "transition-duration" => 75,
-            "transition-delay" => 76,
-            "transition-timing-function" => 77,
-            "animation-name" => 78,
-            "animation-duration" => 79,
-            "animation-delay" => 80,
-            "animation-timing-function" => 81,
-            "animation-iteration-count" => 82,
-            "animation-direction" => 83,
-            "animation-fill-mode" => 84,
+            "transform" => 74,
+            "transform-origin" => 75,
+            "transition-property" => 76,
+            "transition-duration" => 77,
+            "transition-delay" => 78,
+            "transition-timing-function" => 79,
+            "animation-name" => 80,
+            "animation-duration" => 81,
+            "animation-delay" => 82,
+            "animation-timing-function" => 83,
+            "animation-iteration-count" => 84,
+            "animation-direction" => 85,
+            "animation-fill-mode" => 86,
             _ => -1,
         };
 

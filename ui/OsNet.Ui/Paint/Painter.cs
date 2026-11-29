@@ -88,7 +88,7 @@ namespace OsNet.Ui.Paint
 
         // ---- stacking contexts and layers ----
 
-        private const byte Positioned = 1, StackingContext = 2, Atomic = 4, Clipping = 8, Decorated = 16, Translucent = 32;
+        private const byte Positioned = 1, StackingContext = 2, Atomic = 4, Clipping = 8, Decorated = 16, Translucent = 32, Transformed = 64;
 
         /// <summary>Reads what painting needs of each box's style once, into its flags.</summary>
         private static void Classify(LayoutBox box)
@@ -100,6 +100,8 @@ namespace OsNet.Ui.Paint
                 bool flexItem = box.Parent?.Element != null && box.Parent.Style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
                 if (style.Opacity.Number < 1)
                     flags |= Translucent;
+                if (style.Transform.Kind == CssValueKind.Transform && box.Kind != BoxKind.Inline)
+                    flags |= Transformed | StackingContext;             // CSS Transforms 1 §3: a transform makes a stacking context
                 if (box.Kind != BoxKind.Inline)
                 {
                     bool positioned = style.Position.Keyword != CssKeywords.Static;
@@ -161,6 +163,13 @@ namespace OsNet.Ui.Paint
         {
             if (stackingContext)
                 partition = _list.BeginPartition(box.Element, partition);
+            bool transformed = (box.PaintFlags & Transformed) != 0;
+            if (transformed)
+            {
+                Affine own = Affine.Of((TransformList)box.Style.Transform.Data, ((ValueList)box.Style.TransformOrigin.Data).Items,
+                    Snap(x), Snap(y), Snap(x + box.Width) - Snap(x), Snap(y + box.Height) - Snap(y));
+                _list.PushTransform(_list.CurrentTransform.Then(own));
+            }
             float opacity = Opacity(box);
             if (opacity < 1)
                 _list.PushLayer(opacity);
@@ -197,6 +206,8 @@ namespace OsNet.Ui.Paint
 
             if (opacity < 1)
                 _list.PopLayer();
+            if (transformed)
+                _list.PopTransform();
             if (stackingContext)
                 _list.EndPartition(partition);
         }

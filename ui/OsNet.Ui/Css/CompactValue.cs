@@ -51,6 +51,7 @@ namespace OsNet.Ui.Css
             CssValueKind.Time => CssValue.Seconds(_number),
             CssValueKind.Timing => CssValue.Timing((TimingFunction)data),
             CssValueKind.List => CssValue.List((ValueList)data),
+            CssValueKind.Transform => CssValue.Transform((TransformList)data),
             _ => default,
         };
 

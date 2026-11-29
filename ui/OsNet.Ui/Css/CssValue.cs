@@ -29,6 +29,45 @@ namespace OsNet.Ui.Css
 
         /// <summary>A comma-separated list (the transition and animation longhands): a <see cref="ValueList"/> in <see cref="CssValue.Data"/>.</summary>
         List,
+
+        /// <summary>A transform (Interaction-Plan.md §4.8): a <see cref="TransformList"/> in <see cref="CssValue.Data"/>.</summary>
+        Transform,
+    }
+
+    /// <summary>The 2D transform functions of the subset (CSS Transforms 1 §12).</summary>
+    public enum TransformKind : byte
+    {
+        Translate,
+        TranslateX,
+        TranslateY,
+        Scale,
+        ScaleX,
+        ScaleY,
+        Rotate,
+        Matrix,
+    }
+
+    /// <summary>
+    /// One transform function and its arguments: lengths or percentages for translations (percentages of the border box),
+    /// numbers for scales and matrices, and an angle for a rotation as a number of degrees.
+    /// </summary>
+    public sealed record TransformFunction(TransformKind Kind, CssValue[] Arguments)
+    {
+        public bool Equals(TransformFunction other) => other != null && Kind == other.Kind && Arguments.AsSpan().SequenceEqual(other.Arguments);
+
+        public override int GetHashCode() => (int)Kind;
+    }
+
+    /// <summary>A transform's functions, applied left to right as written (the leftmost outermost).</summary>
+    public sealed class TransformList(TransformFunction[] functions) : IEquatable<TransformList>
+    {
+        public TransformFunction[] Functions { get; } = functions;
+
+        public bool Equals(TransformList other) => other != null && Functions.AsSpan().SequenceEqual(other.Functions);
+
+        public override bool Equals(object obj) => obj is TransformList other && Equals(other);
+
+        public override int GetHashCode() => Functions.Length;
     }
 
     /// <summary><c>cubic-bezier(x1, y1, x2, y2)</c>, or <c>steps(count, position)</c> with the position a keyword atom (CSS Easing 1).</summary>
@@ -100,6 +139,7 @@ namespace OsNet.Ui.Css
         public static CssValue Seconds(float seconds) => new CssValue(CssValueKind.Time, seconds);
         public static CssValue Timing(TimingFunction function) => new CssValue(CssValueKind.Timing, data: function);
         public static CssValue List(ValueList list) => new CssValue(CssValueKind.List, data: list);
+        public static CssValue Transform(TransformList transform) => new CssValue(CssValueKind.Transform, data: transform);
 
         public bool IsKeyword(int atom) => Kind == CssValueKind.Keyword && Keyword == atom;
 

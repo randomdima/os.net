@@ -58,17 +58,27 @@ def longhands():
 # Walks the document in tree order. Elements: a path of tag:index among element siblings, the border box, and the
 # computed value of every registry longhand. Text nodes with more than white space (not a style's, script's or title's):
 # their text and one rectangle per line fragment. Written into a <script> element whose text the DOM dump carries back;
-# it is added after measuring, so it moves nothing. It runs on load: images have their sizes by then.
+# it is added after measuring, so it moves nothing. It runs on load: images have their sizes by then. Boxes are layout's,
+# untransformed: every element's computed style is read first, then transforms are switched off while boxes are measured
+# (getBoundingClientRect would give a transformed box's bounds; the engine's geometry is its layout).
 GEOMETRY_SCRIPT = """<script>
 window.addEventListener("load", function () {
   const properties = %(properties)s;
   const out = [];
   const styles = [];
   const box = r => [r.x, r.y, r.width, r.height];
+  const computedOf = new Map();
+  for (const element of document.querySelectorAll("*")) {
+    const computed = getComputedStyle(element);
+    computedOf.set(element, Object.fromEntries(properties.map(p => [p, computed.getPropertyValue(p)])));
+  }
+  for (const element of document.querySelectorAll("*")) {
+    if (computedOf.get(element).transform !== "none")
+      element.style.setProperty("transform", "none", "important");
+  }
   function walk(element, path) {
     out.push({ path: path, tag: element.localName, box: box(element.getBoundingClientRect()) });
-    const computed = getComputedStyle(element);
-    styles.push({ path: path, style: Object.fromEntries(properties.map(p => [p, computed.getPropertyValue(p)])) });
+    styles.push({ path: path, style: computedOf.get(element) });
     const counts = {};
     let text = 0;
     for (const child of element.childNodes) {

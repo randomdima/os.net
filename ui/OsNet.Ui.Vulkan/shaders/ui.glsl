@@ -9,14 +9,14 @@ struct Quad
     vec4 widths;    // a border's top, right, bottom, left
     uvec4 colours;  // a fill's colour in x; a border's sides
     ivec4 clip;
-    uvec4 mode;     // kind (0 fill, 1 gradient, 2 border), first stop, stop count, opacity (float bits)
+    uvec4 mode;     // kind (0 fill, 1 gradient, 2 border) with its transform above the low byte, first stop, stop count, opacity (float bits)
     vec4 line;      // a gradient's start and end points
 };
 
 struct Glyph
 {
     ivec4 dest;     // x, y, width, height
-    ivec4 source;   // x, y in the page; page
+    ivec4 source;   // x, y in the page; page; transform
     uvec4 paint;    // colour, opacity (float bits)
     ivec4 clip;
 };
@@ -27,8 +27,9 @@ struct Picture
 {
     vec4 dest;      // x, y, width, height
     ivec4 clip;
-    vec4 paint;     // opacity
+    vec4 paint;     // opacity, transform
 };
+
 
 layout(std430, set = 0, binding = 2) readonly buffer Glyphs { Glyph glyphs[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Pictures { Picture pictures[]; };
@@ -50,4 +51,34 @@ vec4 toClip(vec2 pixel)
 bool clipped(ivec4 clip, vec2 p)
 {
     return p.x < float(clip.x) || p.y < float(clip.y) || p.x >= float(clip.z) || p.y >= float(clip.w);
+}
+
+// A display-list transform (Interaction-Plan.md §4.8): matrix(a, b, c, d, e, f) to the target and its inverse back, how much
+// it scales lengths, and the target clip in force where it was pushed. Entry 0 is the identity, drawn as before transforms.
+struct Transform
+{
+    vec4 matrix;    // a, b, c, d
+    vec4 offset;    // e, f, scale
+    vec4 inverse;   // a, b, c, d
+    vec4 inverseOffset;
+    ivec4 outer;
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer Transforms { Transform transforms[]; };
+
+vec2 toTarget(Transform t, vec2 p)
+{
+    return vec2(t.matrix.x * p.x + t.matrix.z * p.y + t.offset.x, t.matrix.y * p.x + t.matrix.w * p.y + t.offset.y);
+}
+
+vec2 toLocal(Transform t, vec2 p)
+{
+    return vec2(t.inverse.x * p.x + t.inverse.z * p.y + t.inverseOffset.x, t.inverse.y * p.x + t.inverse.w * p.y + t.inverseOffset.y);
+}
+
+/// The corner of a rectangle a transformed instance covers, a pixel larger all round for its anti-aliased edges.
+vec4 transformedCorner(Transform t, vec4 rect, vec2 corner)
+{
+    float margin = 1.0 / max(t.offset.z, 1e-3);
+    return toClip(toTarget(t, rect.xy - margin + corner * (rect.zw + 2.0 * margin)));
 }

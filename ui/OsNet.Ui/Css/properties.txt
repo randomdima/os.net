@@ -78,6 +78,10 @@ flex-basis | not | flex | flex-basis | auto
 order | not | flex | integer | 0
 row-gap column-gap | not | flex | gap | normal
 
+# ---- transforms (Interaction-Plan.md §4.8): 2D only; a transform makes a stacking context and moves paint, never layout
+transform | not | transform | transform | none | paint
+transform-origin | not | transform | origin | 50% 50% | paint
+
 # ---- motion (Interaction-Plan.md §4.8, U3.6): comma-separated lists, one item per transition or animation
 transition-property | not | motion | property-list | all | paint
 transition-duration transition-delay | not | motion | time-list | 0s | paint

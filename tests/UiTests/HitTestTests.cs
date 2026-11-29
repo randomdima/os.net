@@ -108,4 +108,18 @@ public class HitTestTests
         LayoutRect span = view.Layout.BoxOf(ById(document, "s"));
         Assert.Same(ById(document, "s"), view.List.HitTest(span.X / 64 + 3, 8).Element);
     }
+
+    [Fact]
+    public void ATransformedBoxIsHitWhereItIsDrawn()
+    {
+        (Document document, DocumentView view) = Page("""
+            <!DOCTYPE html>
+            <html><head><style>body { margin: 0; } #bar { margin: 100px 0 0 100px; width: 200px; height: 20px; transform: rotate(90deg); }</style></head>
+            <body><div id="bar"></div></body></html>
+            """);
+        Element bar = ById(document, "bar");
+        // 200 x 20 at (100, 100), turned about its centre (200, 110): it now stands from y 10 to 210 at x 190 to 210.
+        Assert.Same(bar, view.List.HitTest(200, 30).Element);
+        Assert.NotSame(bar, view.List.HitTest(120, 110).Element);
+    }
 }

@@ -165,6 +165,10 @@ namespace OsNet.Ui.Css
                 return FontFamilies(components, 0, components.Count, out value);
             if (grammar == CssGrammar.DecorationLine)
                 return DecorationLine(components, out value);
+            if (grammar == CssGrammar.Transform)
+                return Transform(components, out value);
+            if (grammar == CssGrammar.Origin)
+                return Origin(components, out value);
             if (grammar is CssGrammar.PropertyList or CssGrammar.TimeList or CssGrammar.TimingList or CssGrammar.NameList
                 or CssGrammar.CountList or CssGrammar.DirectionList or CssGrammar.FillList)
                 return ListOf(grammar, components, out value);
@@ -196,6 +200,146 @@ namespace OsNet.Ui.Css
             };
         }
 
+        // ---- transforms (Interaction-Plan.md §4.8) ----
+
+        /// <summary>none, or 2D transform functions separated by white space.</summary>
+        private bool Transform(List<(int Start, int End)> components, out CssValue value)
+        {
+            value = default;
+            components = new List<(int Start, int End)>(components);       // a function's arguments are split into _components
+            if (components.Count == 1 && KeywordOr(components[0].Start, CssKeywords.None, out value))
+                return true;
+            var functions = new TransformFunction[components.Count];
+            for (int c = 0; c < components.Count; c++)
+            {
+                (int start, int end) = components[c];
+                if (_tokens[start].Kind != CssTokenKind.Function)
+                    return Fail(start, "a transform function was expected (translate, scale, rotate, matrix)");
+                string name = _syntax.Value(start).ToString().ToLowerInvariant();
+                TransformKind? kind = name switch
+                {
+                    "translate" => TransformKind.Translate,
+                    "translatex" => TransformKind.TranslateX,
+                    "translatey" => TransformKind.TranslateY,
+                    "scale" => TransformKind.Scale,
+                    "scalex" => TransformKind.ScaleX,
+                    "scaley" => TransformKind.ScaleY,
+                    "rotate" => TransformKind.Rotate,
+                    "matrix" => TransformKind.Matrix,
+                    _ => null,
+                };
+                if (kind == null)
+                    return Fail(start, $"'{name}()' is not a transform function the engine supports (2D: translate, scale, rotate, matrix)");
+                Split(start + 1, end - 1);
+                var arguments = new List<CssValue>();
+                for (int i = 0; i < _components.Count; i++)
+                {
+                    int token = _components[i].Start;
+                    if (_tokens[token].Kind == CssTokenKind.Comma)
+                    {
+                        if (i % 2 == 0)
+                            return Fail(token, "misplaced ','");
+                        continue;
+                    }
+                    if (i % 2 == 1)
+                        return Fail(token, "the arguments are separated by commas");
+                    CssValue argument;
+                    bool ok = kind switch
+                    {
+                        TransformKind.Translate or TransformKind.TranslateX or TransformKind.TranslateY => LengthPercentage(token, negative: true, out argument),
+                        TransformKind.Rotate => Angle(token, out argument),
+                        _ => Number(token, out argument),
+                    };
+                    if (!ok)
+                        return false;
+                    arguments.Add(argument);
+                }
+                int count = arguments.Count;
+                bool valid = kind switch
+                {
+                    TransformKind.Translate or TransformKind.Scale => count is 1 or 2,
+                    TransformKind.Matrix => count == 6,
+                    _ => count == 1,
+                };
+                if (!valid)
+                    return Fail(start, $"'{name}()' takes {(kind == TransformKind.Matrix ? "six arguments" : kind is TransformKind.Translate or TransformKind.Scale ? "one or two arguments" : "one argument")}");
+                functions[c] = new TransformFunction(kind.Value, arguments.ToArray());
+            }
+            value = CssValue.Transform(new TransformList(functions));
+            return true;
+        }
+
+        /// <summary>An angle (deg, rad, grad, turn; or 0) as degrees.</summary>
+        private bool Angle(int token, out CssValue value)
+        {
+            value = default;
+            CssToken t = _tokens[token];
+            if (t.Kind == CssTokenKind.Number && t.Number == 0)
+            {
+                value = CssValue.FromNumber(0);
+                return true;
+            }
+            if (t.Kind != CssTokenKind.Dimension)
+                return Fail(token, "an angle was expected (deg, rad, grad, turn)");
+            ReadOnlySpan<char> unit = t.Value(_syntax.Text);
+            double degrees = unit.Equals("deg", StringComparison.OrdinalIgnoreCase) ? t.Number
+                : unit.Equals("rad", StringComparison.OrdinalIgnoreCase) ? t.Number * 180 / Math.PI
+                : unit.Equals("grad", StringComparison.OrdinalIgnoreCase) ? t.Number * 0.9
+                : unit.Equals("turn", StringComparison.OrdinalIgnoreCase) ? t.Number * 360 : double.NaN;
+            if (double.IsNaN(degrees))
+                return Fail(token, $"the unit '{unit}' is not an angle (deg, rad, grad, turn)");
+            value = CssValue.FromNumber((float)degrees);
+            return true;
+        }
+
+        private bool Number(int token, out CssValue value)
+        {
+            value = default;
+            if (_tokens[token].Kind != CssTokenKind.Number)
+                return Fail(token, "a number was expected");
+            value = CssValue.FromNumber((float)_tokens[token].Number);
+            return true;
+        }
+
+        /// <summary>transform-origin: one or two positions (left, center, right, top, bottom, a length or a percentage) as [x, y].</summary>
+        private bool Origin(List<(int Start, int End)> components, out CssValue value)
+        {
+            value = default;
+            if (components.Count is < 1 or > 2)
+                return Fail(components.Count > 0 ? components[^1].Start : 0, "transform-origin takes one or two positions here (2D)");
+            CssValue x = CssValue.Percentage(50), y = CssValue.Percentage(50);
+            bool haveX = false, haveY = false;
+            for (int i = 0; i < components.Count; i++)
+            {
+                int token = components[i].Start;
+                int keyword = Keyword(token);
+                if (keyword is CssKeywords.Left or CssKeywords.Right && !haveX)
+                    (x, haveX) = (CssValue.Percentage(keyword == CssKeywords.Left ? 0 : 100), true);
+                else if (keyword is CssKeywords.Top or CssKeywords.Bottom && !haveY)
+                    (y, haveY) = (CssValue.Percentage(keyword == CssKeywords.Top ? 0 : 100), true);
+                else if (keyword == CssKeywords.Center)
+                {
+                    if (i == 0 && !haveX)
+                        haveX = true;
+                    else
+                        haveY = true;
+                }
+                else if (_tokens[token].Kind != CssTokenKind.Ident && LengthPercentage(token, negative: true, out CssValue length))
+                {
+                    if (i == 0 && !haveX)
+                        (x, haveX) = (length, true);
+                    else if (!haveY)
+                        (y, haveY) = (length, true);
+                    else
+                        return Fail(token, "a position is given twice");
+                }
+                else
+                    return Fail(token, "a position was expected (left, center, right, top, bottom, a length or a percentage)");
+            }
+            value = CssValue.List(new ValueList([x, y]));
+            return true;
+        }
+
         // ---- motion: lists of times, timing functions, names and keywords (Interaction-Plan.md U3.6) ----
 
         private static readonly int[] TimingKeywords =
@@ -211,6 +355,7 @@ namespace OsNet.Ui.Css
         private bool ListOf(CssGrammar grammar, List<(int Start, int End)> components, out CssValue value)
         {
             value = default;
+            components = new List<(int Start, int End)>(components);       // a timing function's arguments are split into _components
             var items = new List<CssValue>();
             bool expectItem = true;
             foreach ((int start, int end) in components)
