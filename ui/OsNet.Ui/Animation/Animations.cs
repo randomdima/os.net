@@ -51,6 +51,9 @@ namespace OsNet.Ui.Animation
             public int Name, Index;
             public Keyframes Keyframes;
             public long Start;
+
+            /// <summary>Keyframe values computed for the element, by keyframe and property; cleared when the element restyles.</summary>
+            public readonly Dictionary<(int Frame, CssProperty Property), CssValue> Computed = new Dictionary<(int, CssProperty), CssValue>();
         }
 
         private sealed class Animated
@@ -59,6 +62,9 @@ namespace OsNet.Ui.Animation
             public ulong Groups;
             public readonly List<Transition> Transitions = new List<Transition>();
             public readonly List<Running> Animations = new List<Running>();
+
+            // Per animated transform property, a list of its own rewritten each frame, so transform frames allocate nothing.
+            public readonly Dictionary<CssProperty, TransformList> Scratch = new Dictionary<CssProperty, TransformList>();
         }
 
         // ---- starting and stopping, as the cascade changes ----
@@ -69,6 +75,8 @@ namespace OsNet.Ui.Animation
             ComputedStyle previous = animated != null && before == animated.Shown ? animated.Base : before;
             long now = Clock();
             animated ??= new Animated();
+            foreach (Running running in animated.Animations)
+                running.Computed.Clear();               // em, rem and the like may resolve differently now
             UpdateTransitions(animated, previous, after, now);
             UpdateAnimations(animated, after, now);
             if (animated.Transitions.Count == 0 && animated.Animations.Count == 0)
@@ -125,6 +133,8 @@ namespace OsNet.Ui.Animation
                     continue;
                 CssValue shown = running != null && animated.Shown != null ? Resolve(animated.Shown, property) : from;
                 animated.Transitions.Remove(running);
+                if (Transforms(shown, to, out TransformFunction[] start, out TransformFunction[] end))
+                    (shown, to) = (CssValue.Transform(new TransformList(start)), CssValue.Transform(new TransformList(end)));     // none expanded once, not each frame
                 animated.Transitions.Add(new Transition
                 {
                     Property = property, From = shown, To = to, Timing = timings.Items[index % timings.Items.Length],
@@ -221,15 +231,15 @@ namespace OsNet.Ui.Animation
                 Transition transition = animated.Transitions[t];
                 float elapsed = (now - transition.Start) / 1000f - transition.Delay;
                 float progress = transition.Duration > 0 ? Math.Clamp(elapsed / transition.Duration, 0, 1) : elapsed >= 0 ? 1 : 0;
-                CssValue value = Interpolate(transition.From, transition.To, Easing.Apply(transition.Timing, progress));
                 if (progress >= 1)
                 {
                     animated.Transitions.RemoveAt(t);
-                    value = Resolve(animated.Base, transition.Property);
+                    Mark(shown.Write(transition.Property, Resolve(animated.Base, transition.Property)), transition.Property, ref layout, ref paint, ref inherited);
+                    continue;
                 }
-                else
-                    NeedsFrames = true;
-                Mark(shown.Write(transition.Property, value), transition.Property, ref layout, ref paint, ref inherited);
+                NeedsFrames = true;
+                Mark(WriteInterpolated(animated, transition.Property, transition.From, transition.To, Easing.Apply(transition.Timing, progress)),
+                    transition.Property, ref layout, ref paint, ref inherited);
             }
             if (layout || paint)
                 element.MarkDirty(layout ? NodeFlags.LayoutDirty | NodeFlags.PaintDirty : NodeFlags.PaintDirty);
@@ -306,7 +316,7 @@ namespace OsNet.Ui.Animation
                 foreach (CssDeclaration declaration in frame.Declarations)
                 {
                     if (!declaration.IsCustom && !Before(running.Keyframes, frame, declaration.Property))
-                        WriteKeyframed(element, animated, running.Keyframes, declaration.Property, directed, timing, ref layout, ref paint, ref inherited);
+                        WriteKeyframed(element, animated, running, declaration.Property, directed, timing, ref layout, ref paint, ref inherited);
                 }
             }
             return true;
@@ -332,19 +342,22 @@ namespace OsNet.Ui.Animation
         /// A property's value at <paramref name="progress"/> through its keyframes: between the two around it, eased by the
         /// animation's timing function over that interval; a missing first or last keyframe is the cascade's value.
         /// </summary>
-        private void WriteKeyframed(Element element, Animated animated, Keyframes keyframes, CssProperty property, float progress, CssValue timing,
+        private void WriteKeyframed(Element element, Animated animated, Running running, CssProperty property, float progress, CssValue timing,
             ref bool layout, ref bool paint, ref bool inherited)
         {
+            Keyframes keyframes = running.Keyframes;
             float fromOffset = 0, toOffset = 1;
             CssValue from = Resolve(animated.Base, property), to = from;
             bool haveTo = false;
-            foreach (Keyframe frame in keyframes.Frames)
+            for (int f = 0; f < keyframes.Frames.Length; f++)
             {
+                Keyframe frame = keyframes.Frames[f];
                 foreach (CssDeclaration d in frame.Declarations)
                 {
                     if (d.IsCustom || d.Property != property)
                         continue;
-                    CssValue value = Resolve(animated.Base, property, _style.ComputeValue(element, property, d.Value));
+                    if (!running.Computed.TryGetValue((f, property), out CssValue value))
+                        running.Computed[(f, property)] = value = Resolve(animated.Base, property, _style.ComputeValue(element, property, d.Value));
                     if (frame.Offset <= progress && (frame.Offset >= fromOffset || frame.Offset == 0))
                         (fromOffset, from) = (frame.Offset, value);
                     if (frame.Offset >= progress && !haveTo)
@@ -354,8 +367,56 @@ namespace OsNet.Ui.Animation
             if (!haveTo)
                 (toOffset, to) = (1, Resolve(animated.Base, property));
             float local = toOffset > fromOffset ? (progress - fromOffset) / (toOffset - fromOffset) : 1;
-            CssValue shown = Interpolate(from, to, Easing.Apply(timing, local));
-            Mark(animated.Shown.Write(property, shown), property, ref layout, ref paint, ref inherited);
+            Mark(WriteInterpolated(animated, property, from, to, Easing.Apply(timing, local)), property, ref layout, ref paint, ref inherited);
+        }
+
+        /// <summary>
+        /// Writes the value <paramref name="t"/> of the way from <paramref name="a"/> to <paramref name="b"/> into the shown
+        /// style; true when that changed it. A transform is written into the property's own list, rewritten in place.
+        /// </summary>
+        private static bool WriteInterpolated(Animated animated, CssProperty property, CssValue a, CssValue b, float t)
+        {
+            if (!Transforms(a, b, out TransformFunction[] from, out TransformFunction[] to))
+                return animated.Shown.Write(property, Interpolate(a, b, t));
+            if (!animated.Scratch.TryGetValue(property, out TransformList scratch) || !SameShape(scratch.Functions, from))
+            {
+                scratch = new TransformList(Array.ConvertAll(from, f => f with { Arguments = (CssValue[])f.Arguments.Clone() }));
+                animated.Scratch[property] = scratch;
+                animated.Shown.Write(property, CssValue.Transform(scratch));
+                Fill(scratch, from, to, t);
+                return true;
+            }
+            bool changed = Fill(scratch, from, to, t);
+            animated.Shown.Write(property, CssValue.Transform(scratch));
+            return changed;
+
+            static bool Fill(TransformList scratch, TransformFunction[] from, TransformFunction[] to, float t)
+            {
+                bool changed = false;
+                for (int i = 0; i < from.Length; i++)
+                {
+                    CssValue[] arguments = scratch.Functions[i].Arguments;
+                    for (int j = 0; j < arguments.Length; j++)
+                    {
+                        CssValue value = Interpolate(from[i].Arguments[j], to[i].Arguments[j], t);
+                        changed |= !value.Equals(arguments[j]);
+                        arguments[j] = value;
+                    }
+                }
+                return changed;
+            }
+
+            static bool SameShape(TransformFunction[] mine, TransformFunction[] wanted)
+            {
+                if (mine.Length != wanted.Length)
+                    return false;
+                for (int i = 0; i < mine.Length; i++)
+                {
+                    if (mine[i].Kind != wanted[i].Kind || mine[i].Arguments.Length != wanted[i].Arguments.Length)
+                        return false;
+                }
+                return true;
+            }
         }
 
         /// <summary>An animation not applying now (in its delay without backwards fill, or ended): its properties back to the cascade's values.</summary>
@@ -434,7 +495,6 @@ namespace OsNet.Ui.Animation
                 return t < 0.5f ? a : b;
             if (Transforms(a, b, out TransformFunction[] from, out TransformFunction[] to))
             {
-                // A transform's frame allocates its list: transforms are the one animated value with an object.
                 var functions = new TransformFunction[from.Length];
                 for (int i = 0; i < from.Length; i++)
                 {

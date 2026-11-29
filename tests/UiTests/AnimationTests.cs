@@ -164,4 +164,32 @@ public class AnimationTests
         Assert.Equal(45, functions[1].Arguments[0].Number);
         Assert.Contains(view.List.Commands, c => c.Kind == Paint.DisplayCommandKind.PushTransform);
     }
+
+    [Fact]
+    public void ASpinningTransformAllocatesNothingPerFrameOnceWarm()
+    {
+        long now = 0;
+        (Document document, DocumentView view) = HitTestTests.Page("""
+            <!DOCTYPE html>
+            <html><head><style>@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+            #spin { width: 40px; height: 40px; background-color: #336699; animation: spin 2s linear infinite; }</style></head>
+            <body><div id="spin">spin</div></body></html>
+            """, v => v.Animations.Clock = () => now);
+        for (int i = 0; i < 200; i++)
+        {
+            now += 16;
+            view.Update(400, 300);
+        }
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        int repainted = 0;
+        for (int i = 0; i < 20; i++)
+        {
+            now += 16;
+            repainted += view.Update(400, 300) == ViewChange.Repainted ? 1 : 0;     // no assertion inside: xunit's comparer allocates
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(20, repainted);
+        float angle = ((TransformList)Id(document, "spin").Style![CssProperty.Transform].Data!).Functions[0].Arguments[0].Number;
+        Assert.Equal(360f * (220 * 16 % 2000) / 2000, angle, 2);
+    }
 }

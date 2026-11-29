@@ -531,3 +531,18 @@ Each stage is a commit with its own tests, and results go into §9.
   - Frames differ from Chromium by 0.75% (0.78% hovered) of pixels over 8 and 0.14% (0.15%) over 32, within the budgets. The differences are transformed edges and rotated text.
 - **Tests:** a hit through a 90° rotation; a transform transition interpolating `none` to `translateX(100px) rotate(90deg)` with only a repaint.
 - **Fixed on the way:** list and transform grammars now copy the parser's component list before splitting a function's arguments into it.
+
+**U3.6 result (done, 2026-11-29).** Part 3 covers motion in the guest: frames at the display's rate and what they allocate.
+
+- **No allocation per animated frame, transforms included:**
+  - A running transform writes into a list of its own, rewritten in place each frame.
+  - Keyframe values are computed once per element and kept until it restyles.
+  - A transition's `none` side is expanded once, at its start.
+  - `AnimationTests` checks a spinning `rotate()` at 0 B a frame once warm. An xunit assertion inside the measured loop had allocated, so the check counts and asserts after the loop.
+- **`motion.html`** (in `tests/ui-motion`, on the guest's disk, not a reference page since its picture depends on the time) spins, pulses and cycles colours forever.
+- **Venus guest, FIFO, blob scanout:** 244 frames in 4 s, 242 shown at 16.65 ms (sd 0.50), present to shown 33 ms, 0 errors. The Venus suite runs it.
+  - S44's hang after the first show did not recur.
+  - The render-and-present path alone allocates 4 B a frame (`--frames 120`).
+  - htmlview's loop allocates 192 B a frame after its first second. These are its two input-port calls a frame, whose revocable proxies switch `App.Current`, an `AsyncLocal` (Tech-Debt S49). htmlview reports the figure after the first second, past first-use costs.
+- **MAILBOX** (`htmlview --mailbox`) hangs after the first frame when htmlview draws continuously (Tech-Debt S48), while the triangle's mailbox check passes. Motion stays on FIFO until S48 is fixed: it runs at the display's rate, with two frames queued, which costs present-to-shown latency (33 ms) rather than frame rate. §2's "input shown without the FIFO's queued frames" waits on S48.
+- **§3.5's choice:** blob scanout works for motion, so the copy path was not needed.

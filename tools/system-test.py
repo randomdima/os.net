@@ -991,6 +991,12 @@ VENUS_STEPS = [
     # Interaction-Plan.md U3.5: typing into a field with the keyboard, committed by Tab.
     Step("run htmlview /disk/pages/10-forms.html 4", ["on the screen", "htmlview: change on input#name.field: value 'Jane Doe Jr'", "htmlview exited with 0"],
          PROMPT, (b"first frame presented", type_into_field)),
+    # Interaction-Plan.md U3.6: continuous motion (spinning, pulsing, colour-cycling) at the display's rate through blob
+    # scanout. The engine allocates nothing per frame (AnimationTests); the viewer's two input-port calls a frame allocate
+    # through the app proxies' App.Current switch (Tech-Debt.md S49), so the step only shows the figure.
+    Step("run htmlview /disk/pages/motion.html 4", ["on the screen", "htmlview: 2", " B allocated per frame after the first second",
+                                                   "vulkan: swapchain 1280x800 (blob scanout): 2", "frames shown, interval 16.", " 0 errors", "htmlview exited with 0"],
+         before=measure_host_load),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",

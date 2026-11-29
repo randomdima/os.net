@@ -11,7 +11,7 @@ using OsNet.Ui.Style;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
 
-// htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N] [--changes N [--target ID]]:
+// htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N] [--changes N [--target ID]] [--mailbox]:
 // shows a markup file full screen (UI-Engine-Plan.md §4.11), drawing a frame only when something changed: the page, or
 // the screen's size. SECONDS (before or after PATH) 0, the default, runs until the app is stopped; --hold ignores the
 // stop request. Off screen (--offscreen, or no screen) it renders one frame at --size, or at the page's osnet-viewport.
@@ -25,7 +25,7 @@ const string App = "htmlview";
 ViewerOptions options = ViewerOptions.Parse(args, out string error);
 if (options == null)
 {
-    Console.WriteLine($"{App}: {error}; usage: {App} PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N] [--changes N [--target ID]]");
+    Console.WriteLine($"{App}: {error}; usage: {App} PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N] [--changes N [--target ID]] [--mailbox]");
     return 2;
 }
 if (!File.Exists(options.Path))
@@ -72,7 +72,7 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     using UiDevice device = UiDevice.Create(App, screen: !options.Offscreen, options.Device);
     using var renderer = new UiRenderer(device, page.Glyphs, page.Images);
     string reason = "asked for";
-    using UiScreen screen = options.Offscreen ? null : UiScreen.TryCreate(device, renderer, mailbox: false, out reason);
+    using UiScreen screen = options.Offscreen ? null : UiScreen.TryCreate(device, renderer, options.Mailbox, out reason);
     if (screen == null)
     {
         (int width, int height) = options.Size ?? page.Viewport ?? (1280, 800);
@@ -122,6 +122,9 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     var clock = Stopwatch.StartNew();
     int frames = 1;
     var session = new Session(page, App);
+    // Allocation per frame is counted after the first second, past first-use costs (JIT, caches filling).
+    long loopAllocated = -1;
+    int warmFrames = 0;
     // A frame is drawn only when the page changed (Interaction-Plan.md §4.1): input, or the screen's size, which is polled.
     while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
     {
@@ -145,8 +148,12 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
         screen.Present();
         frames++;
         pointer.Settle();
+        if (loopAllocated < 0 && clock.ElapsedMilliseconds >= 1000)
+            (loopAllocated, warmFrames) = (GC.GetAllocatedBytesForCurrentThread(), frames);
     }
-    Console.WriteLine($"{App}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s");
+    string allocation = loopAllocated >= 0 && frames > warmFrames
+        ? $", {(GC.GetAllocatedBytesForCurrentThread() - loopAllocated) / (frames - warmFrames)} B allocated per frame after the first second" : "";
+    Console.WriteLine($"{App}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s{allocation}");
     return 0;
 }
 
@@ -346,7 +353,7 @@ internal sealed class ViewerOptions
     public string Path;
     public int Seconds, Frames, Changes;
     public (int Width, int Height)? Size;
-    public bool Offscreen, Check, Hold;
+    public bool Offscreen, Check, Hold, Mailbox;
     public string Dump, Device, Target;
     public string Fonts = Directory.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "fonts")) ? System.IO.Path.Combine(AppContext.BaseDirectory, "fonts") : "/disk/fonts";
 
@@ -368,6 +375,9 @@ internal sealed class ViewerOptions
                     break;
                 case "--hold":
                     options.Hold = true;
+                    break;
+                case "--mailbox":
+                    options.Mailbox = true;
                     break;
                 case "--size" when Page.ParseSize(value) is { } size:
                     options.Size = size;
