@@ -364,3 +364,16 @@ Each stage is a commit with its own tests, and results go into §9.
   - Page Down, End, Home and arrows on the hovered box;
   - fragments to the top, focus into view, and clamping after content shrinks.
 - **Left for part 2:** overlay scrollbars (drawn while the pointer is over a scroller, draggable). **Part 3:** Chromium references for scrolled states and the guest check.
+
+**U3.3 part 2 result (2026-11-29).** Overlay scrollbars.
+
+- **Overlay, not classic (§8):** a scroller under the pointer shows a rounded, translucent black thumb, 8 px thick and 2 px inside its padding edge, for each direction its content overflows. The viewport's thumb sits at the screen's edge.
+  - Thumbs take no layout space, so they match Chromium's references, which hide scrollbars.
+  - They show only on hover, so still frames without a pointer have none.
+  - They are painted with the outlines, after their stacking context's content. A scroller's hover change repaints it even when no selector tests `:hover`.
+  - A thumb's length is in proportion to what shows, at least 20 px (`ScrollState.Thumb`).
+- **Dragging:** a thumb is a hit region of its own (`HitPart.VerticalThumb`, `HorizontalThumb`). A primary press on it captures the pointer: moves set the offset in proportion to the track, wherever the pointer goes, until the release. It neither focuses, activates nor clicks.
+- **Test:** `ScrollTests` covers three things:
+  - the thumb appears on hover;
+  - a drag of 20 px moves the offset by 20 × range ÷ (track − thumb), and one far outside clamps;
+  - leaving the box removes its thumb, while the viewport's shows.

@@ -55,6 +55,24 @@ namespace OsNet.Ui
             return true;
         }
 
+        /// <summary>An overlay scrollbar's thickness and its distance from the scroller's padding edge, in pixels.</summary>
+        public const int ThumbSize = 8, ThumbInset = 2;
+
+        /// <summary>The colour of a thumb: translucent black (RGBA).</summary>
+        public const uint ThumbColor = 0x00000073;
+
+        /// <summary>
+        /// Where a thumb goes along a track of <paramref name="track"/> pixels, for a client of <paramref name="client"/>
+        /// pixels scrolled by <paramref name="offset"/> of <paramref name="range"/>: its start and its length (at least 20 px,
+        /// in proportion to what shows).
+        /// </summary>
+        public static (int Start, int Length) Thumb(int track, int client, int range, int offset)
+        {
+            int length = System.Math.Min(track, System.Math.Max(20, (int)((long)track * client / System.Math.Max(1, client + range))));
+            int start = range > 0 ? (int)((long)(track - length) * offset / range) : 0;
+            return (start, length);
+        }
+
         /// <summary>After a layout: every offset within its scroller's new range (one whose element lost its box goes).</summary>
         internal void Clamp()
         {

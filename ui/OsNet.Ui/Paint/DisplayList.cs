@@ -93,10 +93,24 @@ namespace OsNet.Ui.Paint
     /// fragment) where it is painted, clipped as its paint is. Recorded in paint order, so the last region holding a point
     /// is the topmost there.
     /// </summary>
-    public readonly record struct HitRegion(PixelRect Rect, PixelRect Clip, Element Element, bool Text);
+    public readonly record struct HitRegion(PixelRect Rect, PixelRect Clip, Element Element, HitPart Part);
 
-    /// <summary>The topmost element under a point, and whether the point is over its text there (for <c>cursor: auto</c>).</summary>
-    public readonly record struct HitResult(Element Element, bool OverText);
+    /// <summary>What of an element a region is.</summary>
+    public enum HitPart : byte
+    {
+        Box,
+        Text,
+
+        /// <summary>The thumb of the element's vertical overlay scrollbar (Interaction-Plan.md §4.6).</summary>
+        VerticalThumb,
+        HorizontalThumb,
+    }
+
+    /// <summary>The topmost element under a point, and which part of it (its text, for <c>cursor: auto</c>; a scrollbar's thumb).</summary>
+    public readonly record struct HitResult(Element Element, HitPart Part, PixelRect Rect)
+    {
+        public bool OverText => Part == HitPart.Text;
+    }
 
     /// <summary>
     /// The display list (UI-Engine-Plan.md §4.8): a flat, backend-neutral sequence of commands in paint order, partitioned
@@ -135,10 +149,10 @@ namespace OsNet.Ui.Paint
         }
 
         /// <summary>Records that <paramref name="element"/> can be hit over <paramref name="rect"/>, under the clips in effect.</summary>
-        public void AddHitRegion(PixelRect rect, Element element, bool text = false)
+        public void AddHitRegion(PixelRect rect, Element element, HitPart part = HitPart.Box)
         {
             if (element != null && rect.Width > 0 && rect.Height > 0)
-                HitRegions.Add(new HitRegion(rect, _clips.Count > 0 ? _clips[^1] : Unclipped, element, text));
+                HitRegions.Add(new HitRegion(rect, _clips.Count > 0 ? _clips[^1] : Unclipped, element, part));
         }
 
         /// <summary>The topmost region holding pixel (<paramref name="x"/>, <paramref name="y"/>); no element when none does.</summary>
@@ -149,7 +163,7 @@ namespace OsNet.Ui.Paint
             {
                 HitRegion region = HitRegions[i];
                 if (Contains(region.Rect, x, y) && Contains(region.Clip, x, y))
-                    return new HitResult(region.Element, region.Text);
+                    return new HitResult(region.Element, region.Part, region.Rect);
             }
             return default;
 

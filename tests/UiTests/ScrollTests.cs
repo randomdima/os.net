@@ -107,4 +107,32 @@ public class ScrollTests
         Assert.True(view.Scroll.Offset(box).Y < before);
         Assert.Equal(view.Scroll.Range(box), view.Scroll.Offset(box));
     }
+
+    [Fact]
+    public void AHoveredScrollerShowsAThumbThatDragsItsContent()
+    {
+        (Document document, DocumentView view, Interaction interaction) = Setup();
+        Element box = Id(document, "box");
+        static bool HasThumb(DocumentView v) => v.List.Commands.Any(c => c.Kind == Paint.DisplayCommandKind.Rect && c.Color == ScrollState.ThumbColor);
+        Assert.False(HasThumb(view));
+        interaction.PointerMove(10, 50);
+        Assert.Equal(ViewChange.Repainted, view.Update(400, 300));
+        Paint.HitResult thumb = view.List.HitTest(200 - ScrollState.ThumbInset - 4, 10);
+        Assert.Equal(Paint.HitPart.VerticalThumb, thumb.Part);
+        Assert.Same(box, thumb.Element);
+
+        (int _, int range) = view.Scroll.Range(box);
+        int track = 100 - 2 * ScrollState.ThumbInset;
+        interaction.PointerDown(Interaction.PrimaryButton, 196, 10);
+        Assert.Null(interaction.Focused);                            // a thumb is not content: no focus, no :active
+        interaction.PointerMove(196, 30);                            // captured: 20 px of track
+        Assert.Equal(20 * range / (track - thumb.Rect.Height), view.Scroll.Offset(box).Y);
+        interaction.PointerMove(196, 500);                           // far outside the box, still dragging, clamped
+        Assert.Equal(range, view.Scroll.Offset(box).Y);
+        interaction.PointerUp(Interaction.PrimaryButton, 196, 500);
+        interaction.PointerMove(10, 250);                            // off the box: its thumb goes (the viewport's shows)
+        view.Update(400, 300);
+        Assert.NotEqual(Paint.HitPart.VerticalThumb, view.List.HitTest(196, 10).Part);
+        Assert.Equal(Paint.HitPart.VerticalThumb, view.List.HitTest(400 - ScrollState.ThumbInset - 4, 2).Part);
+    }
 }

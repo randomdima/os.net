@@ -75,6 +75,9 @@ namespace OsNet.Ui
 
         private Element _hovered, _active, _pressed, _focused, _focusWithin, _target;
         private bool _overText;
+
+        // A scrollbar thumb being dragged: its scroller, which way, and where the pointer and the offset were when it went down.
+        private (Element Scroller, bool Vertical, int Pointer, int Offset, int Track, int Thumb)? _drag;
         private readonly int _tabIndex = view.Document.Atoms.Intern("tabindex");
 
         /// <summary>Every event dispatched, in order.</summary>
@@ -110,12 +113,31 @@ namespace OsNet.Ui
 
         public void PointerMove(int x, int y)
         {
+            if (_drag is { } drag)
+            {
+                // Captured by the thumb: the offset follows the pointer along the track, whatever is under it.
+                (int rangeX, int rangeY) = view.Scroll.Range(drag.Scroller);
+                int range = drag.Vertical ? rangeY : rangeX, moved = (drag.Vertical ? y : x) - drag.Pointer;
+                int offset = drag.Offset + (int)((long)moved * range / Math.Max(1, drag.Track - drag.Thumb));
+                (int ox, int oy) = view.Scroll.Offset(drag.Scroller);
+                view.Scroll.ScrollTo(drag.Scroller, drag.Vertical ? ox : offset, drag.Vertical ? offset : oy);
+                return;
+            }
             Element target = Hover(x, y);
             Dispatch(UiEventType.PointerMove, target, x, y, -1);
         }
 
         public void PointerDown(int button, int x, int y)
         {
+            HitResult hit = view.List.HitTest(x, y);
+            if (button == PrimaryButton && hit.Part is HitPart.VerticalThumb or HitPart.HorizontalThumb)
+            {
+                bool vertical = hit.Part == HitPart.VerticalThumb;
+                (int ox, int oy) = view.Scroll.Offset(hit.Element);
+                int track = (vertical ? ClientHeight(hit.Element) : ClientWidth(hit.Element)) - 2 * ScrollState.ThumbInset;
+                _drag = (hit.Element, vertical, vertical ? y : x, vertical ? oy : ox, track, vertical ? hit.Rect.Height : hit.Rect.Width);
+                return;
+            }
             Element target = Hover(x, y);
             if (button == PrimaryButton)
             {
@@ -129,6 +151,12 @@ namespace OsNet.Ui
 
         public void PointerUp(int button, int x, int y)
         {
+            if (_drag != null && button == PrimaryButton)
+            {
+                _drag = null;
+                Hover(x, y);
+                return;
+            }
             Element target = Hover(x, y);
             Dispatch(UiEventType.PointerUp, target, x, y, button);
             if (button != PrimaryButton)
@@ -348,6 +376,15 @@ namespace OsNet.Ui
             return (dx != 0 || dy != 0) && ScrollChain(scroller, dx, dy);
         }
 
+        private int ClientWidth(Element scroller)
+        {
+            Layout.LayoutBox box = view.Layout.BoxFor(scroller);
+            if (box == null)
+                return 0;
+            int units = box == view.Layout.Root ? view.Layout.ViewportWidth : box.Width - box.BorderLeft - box.BorderRight;
+            return units / Layout.LayoutUnits.PerPixel;
+        }
+
         /// <summary>The height of what a scroller shows, in pixels: the viewport's for the root, else its padding box's.</summary>
         private int ClientHeight(Element scroller)
         {
@@ -418,14 +455,22 @@ namespace OsNet.Ui
             for (Element e = current; e != null && e != common; e = e.Parent as Element)
             {
                 if (e.SetState(state, false))
-                    style.StateChanged(e, state);
+                    Changed(e, state);
             }
             for (Element e = next; e != null && e != common; e = e.Parent as Element)
             {
                 if (e.SetState(state, true))
-                    style.StateChanged(e, state);
+                    Changed(e, state);
             }
             current = next;
+        }
+
+        /// <summary>A state changed: restyle what selectors say; a scroller's hover also shows or hides its scrollbars.</summary>
+        private void Changed(Element element, ElementState state)
+        {
+            style.StateChanged(element, state);
+            if (state == ElementState.Hover && view.Scroll.IsScroller(element) && view.Scroll.Range(element) != default)
+                element.MarkDirty(NodeFlags.PaintDirty);
         }
 
         private static Element CommonAncestor(Element a, Element b)

@@ -48,6 +48,9 @@ namespace OsNet.Ui.Paint
         // Outlines met while painting a stacking context, painted over all of its content when it ends (Appendix E step 10).
         private readonly List<(ComputedStyle Style, PixelRect Rect)> _outlines = new List<(ComputedStyle, PixelRect)>();
 
+        // Scrollers under the pointer met while painting a stacking context: their thumbs go over all of it, with the outlines.
+        private readonly List<(LayoutBox Box, PixelRect Padding)> _thumbs = new List<(LayoutBox, PixelRect)>();
+
         private DisplayList _list;
         private LayoutBox _canvasSource;
 
@@ -157,7 +160,7 @@ namespace OsNet.Ui.Paint
             if (opacity < 1)
                 _list.PushLayer(opacity);
 
-            int outlines = _outlines.Count;
+            int outlines = _outlines.Count, thumbs = _thumbs.Count;
             int first = _layers.Count;
             (int contentX, int contentY) = Content(box, x, y);
             CollectLayers(box, contentX, contentY, contentX, contentY, first);
@@ -182,7 +185,10 @@ namespace OsNet.Ui.Paint
             }
             _layers.RemoveRange(first, count);
             if (stackingContext || box == layout.Root)
+            {
                 PaintOutlines(outlines);
+                PaintThumbs(thumbs);
+            }
 
             if (opacity < 1)
                 _list.PopLayer();
@@ -332,7 +338,7 @@ namespace OsNet.Ui.Paint
                             {
                                 PaintText(child.Style, fragment, x, y);
                                 if (hittable)
-                                    _list.AddHitRegion(Snap(x + fragment.Rect.X, y + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height), child.Text.Parent as Element, text: true);
+                                    _list.AddHitRegion(Snap(x + fragment.Rect.X, y + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height), child.Text.Parent as Element, HitPart.Text);
                             }
                         }
                         break;
@@ -401,6 +407,13 @@ namespace OsNet.Ui.Paint
                 _list.AddHitRegion(Snap(x, y, box.Width, box.Height), box.Element);
             if (box.Element != null)
                 Outline(box.Style, Snap(x, y, box.Width, box.Height));
+            if (scroll != null && box.Element != null && (box.Element.State & ElementState.Hover) != 0 && scroll.IsScroller(box.Element))
+            {
+                PixelRect padding = box == layout.Root
+                    ? new PixelRect(0, 0, Snap(layout.ViewportWidth), Snap(layout.ViewportHeight))
+                    : Snap(x + box.BorderLeft, y + box.BorderTop, box.Width - box.BorderLeft - box.BorderRight, box.Height - box.BorderTop - box.BorderBottom);
+                _thumbs.Add((box, padding));
+            }
             if ((box.PaintFlags & Decorated) == 0)
                 return;
             bool canvas = box == layout.Root || box == _canvasSource;
@@ -463,6 +476,38 @@ namespace OsNet.Ui.Paint
             _outlines.RemoveRange(first, _outlines.Count - first);
 
             static CornerRadius Grow(CornerRadius r, int by) => r.X > 0 || r.Y > 0 ? new CornerRadius(Math.Max(0, r.X + by), Math.Max(0, r.Y + by)) : r;
+        }
+
+        /// <summary>
+        /// The overlay scrollbars of the hovered scrollers noted since <paramref name="first"/> (Interaction-Plan.md §4.6): a
+        /// rounded thumb inside the padding edge for each direction the content overflows, with a hit region to drag it.
+        /// </summary>
+        private void PaintThumbs(int first)
+        {
+            for (int i = first; i < _thumbs.Count; i++)
+            {
+                (LayoutBox box, PixelRect padding) = _thumbs[i];
+                (int rangeX, int rangeY) = scroll.Range(box.Element);
+                (int offsetX, int offsetY) = scroll.Offset(box.Element);
+                const int size = ScrollState.ThumbSize, inset = ScrollState.ThumbInset;
+                var radii = new CornerRadii(new CornerRadius(size / 2f, size / 2f), new CornerRadius(size / 2f, size / 2f),
+                    new CornerRadius(size / 2f, size / 2f), new CornerRadius(size / 2f, size / 2f));
+                if (rangeY > 0)
+                {
+                    (int start, int length) = ScrollState.Thumb(padding.Height - 2 * inset, padding.Height, rangeY, offsetY);
+                    var thumb = new PixelRect(padding.X + padding.Width - inset - size, padding.Y + inset + start, size, length);
+                    _list.FillRect(thumb, radii, ScrollState.ThumbColor);
+                    _list.AddHitRegion(thumb, box.Element, HitPart.VerticalThumb);
+                }
+                if (rangeX > 0)
+                {
+                    (int start, int length) = ScrollState.Thumb(padding.Width - 2 * inset, padding.Width, rangeX, offsetX);
+                    var thumb = new PixelRect(padding.X + inset + start, padding.Y + padding.Height - inset - size, length, size);
+                    _list.FillRect(thumb, radii, ScrollState.ThumbColor);
+                    _list.AddHitRegion(thumb, box.Element, HitPart.HorizontalThumb);
+                }
+            }
+            _thumbs.RemoveRange(first, _thumbs.Count - first);
         }
 
         private static bool Clips(LayoutBox box) => (box.PaintFlags & Clipping) != 0;
