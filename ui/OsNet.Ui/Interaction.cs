@@ -107,6 +107,9 @@ namespace OsNet.Ui
         /// </summary>
         public event Action<string> NavigationRequested;
 
+        /// <summary>The pointer is a finger (the platform's touch gestures drive it), so its events say <c>touch</c>.</summary>
+        public bool Touch { get; set; }
+
         /// <summary>The element with the focus; null when none has it (keys then go to the root).</summary>
         public Element Focused => _focused;
 
@@ -196,7 +199,8 @@ namespace OsNet.Ui
             }
         }
 
-        public void PointerUp(int button, int x, int y)
+        /// <summary>A button went up; <paramref name="click"/> false for a touch that was dragged, which is no tap.</summary>
+        public void PointerUp(int button, int x, int y, bool click = true)
         {
             if (_drag != null && button == PrimaryButton)
             {
@@ -213,7 +217,7 @@ namespace OsNet.Ui
             SetChain(ref _active, null, ElementState.Active);
             Element clicked = _pressed != null && target != null ? CommonAncestor(_pressed, target) : null;
             _pressed = null;
-            if (clicked != null)
+            if (clicked != null && click)
                 Click(clicked, x, y);
         }
 
@@ -651,6 +655,26 @@ namespace OsNet.Ui
         /// </summary>
         public void Pan(int dx, int dy, int x, int y) => ScrollChain(view.List.HitTest(x, y).Element, dx, dy);
 
+        /// <summary>
+        /// Whether a touch at (<paramref name="x"/>, <paramref name="y"/>) moving <paramref name="horizontally"/> (else
+        /// vertically) may pan (Pointer Events §9): <c>touch-action</c> of the element under it and its ancestors, up to the
+        /// first scroller that can move that way, must all allow it. A drag that may not pan reaches the page as pointer events.
+        /// </summary>
+        public bool TouchPans(int x, int y, bool horizontally)
+        {
+            int forbidding = horizontally ? CssKeywords.PanY : CssKeywords.PanX;
+            for (Element e = view.List.HitTest(x, y).Element ?? view.Document.DocumentElement; e != null; e = e.Parent as Element)
+            {
+                int action = e.Style?.TouchAction.Keyword ?? CssKeywords.Auto;
+                if (action == CssKeywords.None || action == forbidding)
+                    return false;
+                (int rangeX, int rangeY) = view.Scroll.Range(e);
+                if (view.Scroll.IsScroller(e) && (horizontally ? rangeX : rangeY) > 0)
+                    return true;
+            }
+            return true;
+        }
+
         /// <summary>Scrolls the first scroller from <paramref name="from"/> outwards that can move by (dx, dy); false when none can.</summary>
         private bool ScrollChain(Element from, int dx, int dy)
         {
@@ -895,6 +919,7 @@ namespace OsNet.Ui
             {
                 e.Reset(type, target);
                 (e.X, e.Y, e.Button, e.Key, e.Modifiers, e.Text, e.DeltaX, e.DeltaY) = (x, y, button, key, modifiers, text, deltaX, deltaY);
+                e.Touch = Touch;
                 path.Clear();
                 for (Element element = target; element != null; element = element.Parent as Element)
                     path.Add(element);

@@ -33,7 +33,7 @@
             <h3>Slider and colour</h3>
             <div class="sliderrow">
                 <span class="meterlabel">Hue</span>
-                <div class="slider" id="hue" tabindex="0" @onkeydown="e => Step(e, ref hue, 35)" @onpointerup="() => dragging = null" @onpointerleave="() => dragging = null">
+                <div class="slider" id="hue" tabindex="0" @onpointerdown:stopPropagation="true" @onkeydown="e => Step(e, ref hue, 35)" @onpointerup="() => dragging = null" @onpointerleave="() => dragging = null">
                     @for (int i = 0; i <= 35; i++)
                     {
                         int step = i;
@@ -45,7 +45,7 @@
             </div>
             <div class="sliderrow">
                 <span class="meterlabel">Lightness</span>
-                <div class="slider" id="light" tabindex="0" @onkeydown="e => Step(e, ref lightness, 20)" @onpointerup="() => dragging = null" @onpointerleave="() => dragging = null">
+                <div class="slider" id="light" tabindex="0" @onpointerdown:stopPropagation="true" @onkeydown="e => Step(e, ref lightness, 20)" @onpointerup="() => dragging = null" @onpointerleave="() => dragging = null">
                     @for (int i = 0; i <= 20; i++)
                     {
                         int step = i;

@@ -325,6 +325,34 @@ public class UiDemoTests
     }
 
     [Fact]
+    public void ATouchSwipeOverTheContentSwitchesTabsAndAMouseDragDoesNot()
+    {
+        using var demo = new Demo(412, 860);
+        Layout.LayoutRect body = demo.View.Layout.BoxOf(demo.Class("tabbody").Single());
+        int x = (body.X + body.Width / 2) / 64, y = (body.Y + body.Height / 2) / 64;
+        void Swipe(int dx)
+        {
+            demo.Interaction.PointerMove(x, y);
+            demo.Interaction.PointerDown(Interaction.PrimaryButton, x, y);
+            demo.Interaction.PointerMove(x + dx, y + 10);
+            demo.Interaction.PointerUp(Interaction.PrimaryButton, x + dx, y + 10, click: false);
+            demo.Settle();
+        }
+        demo.Interaction.Touch = true;
+        Swipe(-120);
+        Assert.Equal("Form", demo.Text("current"));
+        Swipe(-120);
+        Assert.Equal("Data", demo.Text("current"));
+        Swipe(120);
+        Assert.Equal("Form", demo.Text("current"));
+        Swipe(30);                                                  // too short
+        Assert.Equal("Form", demo.Text("current"));
+        demo.Interaction.Touch = false;
+        Swipe(120);
+        Assert.Equal("Form", demo.Text("current"));
+    }
+
+    [Fact]
     public void OnAPhoneTheSidePaneGoesBelowAndTheGridDropsColumns()
     {
         using var demo = new Demo(360, 760);

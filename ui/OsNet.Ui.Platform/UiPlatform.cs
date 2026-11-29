@@ -84,7 +84,14 @@ public interface IUiInputSink
 
     void PointerMove(int x, int y);
 
-    void PointerButton(int button, bool down, int x, int y);
+    /// <summary>A button went down or up; <paramref name="click"/> false for a release that is no click (a dragged touch).</summary>
+    void PointerButton(int button, bool down, int x, int y, bool click = true);
+
+    /// <summary>The pointer events that follow come from a finger (<paramref name="touch"/>) or from a mouse.</summary>
+    void PointerTouch(bool touch);
+
+    /// <summary>Whether a touch at (x, y) moving that way may pan the content (CSS touch-action); else it drags as a pointer.</summary>
+    bool TouchPans(int x, int y, bool horizontally);
 
     /// <summary>The pointer left the window.</summary>
     void PointerLeave();

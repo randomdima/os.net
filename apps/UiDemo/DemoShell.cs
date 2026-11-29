@@ -33,7 +33,7 @@ public static class DemoShell
         .tab { flex-shrink: 0; padding: 8px 16px; white-space: nowrap; border-bottom: 3px solid transparent; color: #4b5563; cursor: pointer; transition: color 150ms, border-bottom-color 150ms; }
         .tab:hover { color: #111827; background: #f3f4f6; }
         .tab.active { color: #4f46e5; border-bottom-color: #4f46e5; font-weight: bold; }
-        .tabbody { flex-grow: 1; min-height: 0; overflow: auto; }
+        .tabbody { flex-grow: 1; min-height: 0; overflow: auto; touch-action: pan-y; }
         .page { padding: 16px 20px; animation: appear 180ms ease-out; }
         @keyframes appear { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
@@ -165,7 +165,7 @@ public static class DemoShell
         .modal { box-sizing: border-box; width: 380px; max-width: 92vw; padding: 20px; border-radius: 12px; background: #ffffff; animation: pop 180ms ease-out; }
         @keyframes pop { from { transform: scale(0.92); } to { transform: none; } }
 
-        .pad { position: relative; height: 420px; border: 2px dashed #cbd5e1; border-radius: 10px; background: #f8fafc; cursor: crosshair; transition: border-color 150ms; }
+        .pad { position: relative; height: 420px; touch-action: none; border: 2px dashed #cbd5e1; border-radius: 10px; background: #f8fafc; cursor: crosshair; transition: border-color 150ms; }
         .pad.inside { border-color: #6366f1; }
         .padtext { padding: 14px; color: #6b7280; }
         .padstats { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 18px; color: #374151; font-family: monospace; }

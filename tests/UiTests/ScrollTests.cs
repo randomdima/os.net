@@ -73,6 +73,29 @@ public class ScrollTests
     }
 
     [Fact]
+    public void TouchActionDecidesWhichPansATouchMayMakeUpToTheScrollerThatMoves()
+    {
+        (Document document, DocumentView view) = HitTestTests.Page("""
+            <!DOCTYPE html>
+            <html><head><style>
+            body { margin: 0; }
+            #body { height: 200px; overflow: auto; touch-action: pan-y; }
+            #strip { width: 100px; height: 30px; overflow-x: auto; overflow-y: hidden; }
+            #plain { height: 40px; }
+            #pad { height: 40px; touch-action: none; }
+            </style></head>
+            <body><div id="body"><div id="strip"><div style="width: 400px; height: 20px"></div></div><div id="plain"></div>
+            <div id="pad"></div><div style="height: 1000px"></div></div></body></html>
+            """);
+        var interaction = new Interaction(view, view.Style);
+        Assert.False(interaction.TouchPans(10, 50, horizontally: true));     // pan-y above it, and nothing scrolls sideways first
+        Assert.True(interaction.TouchPans(10, 50, horizontally: false));
+        Assert.True(interaction.TouchPans(10, 10, horizontally: true));      // the strip scrolls sideways before pan-y is reached
+        Assert.False(interaction.TouchPans(10, 90, horizontally: false));    // none
+        Assert.False(interaction.TouchPans(10, 90, horizontally: true));
+    }
+
+    [Fact]
     public void KeysScrollTheViewportOrTheHoveredScroller()
     {
         (Document document, DocumentView view, Interaction interaction) = Setup();

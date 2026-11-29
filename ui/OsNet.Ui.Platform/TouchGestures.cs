@@ -15,6 +15,8 @@ public readonly record struct TouchSettings(int Slop, int TapTimeoutMilliseconds
 /// <list type="bullet">
 /// <item>A touch that rests <see cref="TouchSettings.TapTimeoutMilliseconds"/> presses what it touches; lifted, it clicks.</item>
 /// <item>One that moves farther than <see cref="TouchSettings.Slop"/> pans instead, pixel for pixel, and cancels its press.</item>
+/// <item>Unless the content may not pan that way (CSS touch-action, <see cref="IUiInputSink.TouchPans"/>): then it drags as the
+/// pointer, pressed where it began, and is released without a click (a swipe the page handles).</item>
 /// <item>Released fast enough, a pan flings: the content glides on and slows as Android's OverScroller has it, and a new
 /// touch stops it without clicking.</item>
 /// </list>
@@ -28,6 +30,7 @@ public sealed class TouchGestures(TouchSettings settings)
         Touching,
         Pressed,
         Panning,
+        Dragging,
         Flinging,
     }
 
@@ -52,11 +55,17 @@ public sealed class TouchGestures(TouchSettings settings)
         (_state, _startX, _startY, _lastX, _lastY, _downTime) = (State.Touching, x, y, x, y, time);
         _samples.Clear();
         _samples.Add((time, x, y));
+        sink.PointerTouch(true);
         sink.PointerMove(x, y);
     }
 
     public void Move(int x, int y, long time, IUiInputSink sink)
     {
+        if (_state == State.Dragging)
+        {
+            sink.PointerMove(x, y);
+            return;
+        }
         if (_state is not (State.Touching or State.Pressed or State.Panning))
             return;
         _samples.Add((time, x, y));
@@ -64,6 +73,14 @@ public sealed class TouchGestures(TouchSettings settings)
         {
             if (Math.Abs(x - _startX) <= settings.Slop && Math.Abs(y - _startY) <= settings.Slop)
                 return;
+            if (!sink.TouchPans(_startX, _startY, horizontally: Math.Abs(x - _startX) > Math.Abs(y - _startY)))
+            {
+                if (_state == State.Touching)
+                    sink.PointerButton(Interaction.PrimaryButton, true, _startX, _startY);
+                _state = State.Dragging;
+                sink.PointerMove(x, y);
+                return;
+            }
             if (_state == State.Pressed)
                 sink.PointerCancel();
             (_state, _lastX, _lastY) = (State.Panning, x, y);    // as Android: the content waits out the slop, then follows
@@ -89,6 +106,9 @@ public sealed class TouchGestures(TouchSettings settings)
             case State.Pressed:
                 sink.PointerButton(Interaction.PrimaryButton, false, x, y);
                 break;
+            case State.Dragging:
+                sink.PointerButton(Interaction.PrimaryButton, false, x, y, click: false);
+                break;
             case State.Panning:
                 _samples.Add((time, x, y));
                 if (Fling(time))
@@ -105,7 +125,7 @@ public sealed class TouchGestures(TouchSettings settings)
     /// <summary>The system took the gesture (a system swipe): nothing is clicked.</summary>
     public void Cancel(IUiInputSink sink)
     {
-        if (_state == State.Pressed)
+        if (_state is State.Pressed or State.Dragging)
             sink.PointerCancel();
         if (_state != State.Idle)
             sink.PointerLeave();

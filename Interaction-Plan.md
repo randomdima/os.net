@@ -165,6 +165,7 @@ What exists, as of U2's close (2026-11-29):
   - selectors: the interactive pseudo-classes of §1, `:not()` with a simple argument;
   - properties: `outline`, `cursor`, `pointer-events`, `transform`, `transform-origin`, `transition-*`, `animation-*`, `caret-color`, `accent-color` (if controls use it), `user-select` (inputs only);
   - at-rules: `@keyframes`, `@media` (§4.11.1);
+  - `touch-action` (`auto`, `none`, `pan-x`, `pan-y`, `manipulation`), for touch: which pans a touch may make, intersected from the touched element up to the scroller that would move (Pointer Events §9); a drag it may not make reaches the page as pointer events;
   - units: `s`, `ms`, `deg`, `rad`, `turn`.
 - **Anything else stays a diagnostic,** as in U1.
 

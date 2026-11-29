@@ -218,18 +218,18 @@ public sealed class UiWindowFrame : IUiInputSink
         _interaction.PointerMove(x, y);
     }
 
-    void IUiInputSink.PointerButton(int button, bool down, int x, int y)
+    void IUiInputSink.PointerButton(int button, bool down, int x, int y, bool click)
     {
         _pointer = (x, y);
         if (_pageButtons > 0 || (down && InContent(x, y)))
         {
             _pageButtons = Math.Max(0, _pageButtons + (down ? 1 : -1));
-            _page.PointerButton(button, down, x - Content.X, y - Content.Y);
+            _page.PointerButton(button, down, x - Content.X, y - Content.Y, click);
             return;
         }
         if (!down)
         {
-            _interaction.PointerUp(button, x, y);
+            _interaction.PointerUp(button, x, y, click);
             return;
         }
         UiEdges edges = EdgesAt(x, y);
@@ -263,6 +263,15 @@ public sealed class UiWindowFrame : IUiInputSink
             }
         }
     }
+
+    void IUiInputSink.PointerTouch(bool touch)
+    {
+        _page.PointerTouch(touch);
+        _interaction.Touch = touch;
+    }
+
+    bool IUiInputSink.TouchPans(int x, int y, bool horizontally)
+        => !InContent(x, y) || _page.TouchPans(x - Content.X, y - Content.Y, horizontally);
 
     void IUiInputSink.PointerLeave()
     {

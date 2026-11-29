@@ -398,14 +398,22 @@ public sealed class UiInput : IUiInputSink
 
     void IUiInputSink.PointerMove(int x, int y) => _move = (x, y);
 
-    void IUiInputSink.PointerButton(int button, bool down, int x, int y)
+    void IUiInputSink.PointerButton(int button, bool down, int x, int y, bool click)
     {
         FlushMove();
         if (down)
             _interaction.PointerDown(button, x, y);
         else
-            _interaction.PointerUp(button, x, y);
+            _interaction.PointerUp(button, x, y, click);
     }
+
+    void IUiInputSink.PointerTouch(bool touch)
+    {
+        FlushMove();
+        _interaction.Touch = touch;
+    }
+
+    bool IUiInputSink.TouchPans(int x, int y, bool horizontally) => _interaction.TouchPans(x, y, horizontally);
 
     void IUiInputSink.PointerLeave()
     {

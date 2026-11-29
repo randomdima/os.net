@@ -35,6 +35,9 @@ namespace OsNet.Ui.Dom
         public int Text { get; internal set; }
         public UiModifiers Modifiers { get; internal set; }
 
+        /// <summary>The pointer is a finger (Pointer Events' pointerType <c>touch</c>), not a mouse.</summary>
+        public bool Touch { get; internal set; }
+
         /// <summary>A wheel's notches, positive right and down.</summary>
         public int DeltaX { get; internal set; }
         public int DeltaY { get; internal set; }

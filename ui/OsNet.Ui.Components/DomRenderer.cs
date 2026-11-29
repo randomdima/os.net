@@ -450,7 +450,7 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
                 return (new MouseEventArgs { ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), Detail = 1, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
             default:
                 // PointerEventArgs for both: @onpointer* handlers take it, @onmouse* ones its base, MouseEventArgs.
-                return (new PointerEventArgs { PointerType = "mouse", PointerId = 1, IsPrimary = true, ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
+                return (new PointerEventArgs { PointerType = e.Touch ? "touch" : "mouse", PointerId = 1, IsPrimary = true, ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
         }
     }
 

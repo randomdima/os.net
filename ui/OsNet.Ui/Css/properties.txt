@@ -46,6 +46,9 @@ pointer-events | inherited | visual | keyword: auto none | auto | paint
 # none leaves its look to the page.
 appearance | not | visual | keyword: auto none | none | paint
 cursor | inherited | visual | keyword: auto default none pointer text move not-allowed grab grabbing wait progress crosshair help ew-resize ns-resize nesw-resize nwse-resize | auto | paint
+# Which pans a touch may make here (Pointer Events §9); a drag it may not make reaches the page as pointer events. Read by
+# Interaction.TouchPans, never painted.
+touch-action | not | visual | keyword: auto none pan-x pan-y manipulation | auto | paint
 
 # ---- outline (Interaction-Plan.md §4.4: the focus ring)
 outline-style | not | outline | keyword: none auto solid dashed dotted double groove ridge inset outset | none | paint

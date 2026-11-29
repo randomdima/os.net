@@ -1,5 +1,7 @@
 @* Tabs that register themselves through a cascading value; only the active one renders its content. The strip is one
-   focus stop: arrows, Home, End and the digits switch tabs. *@
+   focus stop: arrows, Home, End and the digits switch tabs. On a touch screen a sideways swipe over the content switches
+   to the next or previous tab: the body pans only up and down (touch-action: pan-y), so a sideways drag reaches it as
+   pointer events. *@
 <div class="tabpanel">
     <div class="tabs" id="tabs" tabindex="1" @onkeydown="Key">
         @for (int i = 0; i < tabs.Count; i++)
@@ -9,13 +11,17 @@
         }
     </div>
     <CascadingValue Value="this" IsFixed="true">
-        <div class="tabbody">@ChildContent</div>
+        <div class="tabbody" @onpointerdown="SwipeStart" @onpointerup="SwipeEnd">@ChildContent</div>
     </CascadingValue>
 </div>
 
 @code {
+    /// <summary>CSS pixels a finger must travel sideways, and more than twice as far as up or down, for a swipe.</summary>
+    private const double SwipeDistance = 60;
+
     private readonly List<Tab> tabs = new();
     private int active;
+    private (double X, double Y)? swipe;
 
     [Parameter] public RenderFragment ChildContent { get; set; }
 
@@ -37,6 +43,20 @@
             return Task.CompletedTask;
         active = index;
         return Changed.InvokeAsync(tabs[index].Title);
+    }
+
+    private void SwipeStart(PointerEventArgs e) => swipe = e.PointerType == "touch" ? (e.ClientX, e.ClientY) : null;
+
+    /// <summary>A swipe to the left shows the next tab, to the right the previous one; none past the ends.</summary>
+    private Task SwipeEnd(PointerEventArgs e)
+    {
+        if (swipe is not { } start || e.PointerType != "touch")
+            return Task.CompletedTask;
+        swipe = null;
+        double dx = e.ClientX - start.X, dy = e.ClientY - start.Y;
+        if (Math.Abs(dx) < SwipeDistance || Math.Abs(dx) <= 2 * Math.Abs(dy))
+            return Task.CompletedTask;
+        return Select(active + (dx < 0 ? 1 : -1));
     }
 
     private Task Key(KeyboardEventArgs e) => e.Key switch

@@ -4,7 +4,7 @@
     <div class="card grow">
         <div class="cardhead"><h3>Pad</h3><button id="clear" @onclick="Clear">Clear</button></div>
         <div class="@(inside ? "pad inside" : "pad")" id="pad" tabindex="0"
-             @onpointerdown="Down" @onpointerup="Up" @onpointermove="Move" @onpointerenter="Enter"
+             @onpointerdown="Down" @onpointerdown:stopPropagation="true" @onpointerup="Up" @onpointermove="Move" @onpointerenter="Enter"
              @onpointerleave="Leave" @onwheel="Wheel" @onkeydown="Key" @onfocus="Focused" @onblur="Blurred">
             <div class="padtext">Point, press and drag here; scroll; click, then type</div>
             <div class="padstats">

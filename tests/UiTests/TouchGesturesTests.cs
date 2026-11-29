@@ -12,6 +12,7 @@ public sealed class TouchGesturesTests
     private sealed class Recorder : IUiInputSink
     {
         public readonly List<string> Calls = [];
+        public bool Pans = true, Touch;
 
         public void Taken(long timestamp)
         {
@@ -19,7 +20,11 @@ public sealed class TouchGesturesTests
 
         public void PointerMove(int x, int y) => Calls.Add($"move {x},{y}");
 
-        public void PointerButton(int button, bool down, int x, int y) => Calls.Add($"{(down ? "down" : "up")} {button} {x},{y}");
+        public void PointerButton(int button, bool down, int x, int y, bool click) => Calls.Add($"{(down ? "down" : "up")} {button} {x},{y}{(click ? "" : " noclick")}");
+
+        public void PointerTouch(bool touch) => Touch = touch;
+
+        public bool TouchPans(int x, int y, bool horizontally) => Pans;
 
         public void PointerLeave() => Calls.Add("leave");
 
@@ -103,6 +108,20 @@ public sealed class TouchGesturesTests
         touch.Up(50, 50, At(620), sink);
         Assert.Equal(["move 50,50", "leave"], sink.Calls);
         Assert.Equal(int.MaxValue, touch.MillisecondsToNext(At(620)));
+    }
+
+    [Fact]
+    public void ADragTheContentMayNotPanIsAPointerDragReleasedWithoutAClick()
+    {
+        var sink = new Recorder { Pans = false };
+        var touch = new TouchGestures(s_phone);
+        touch.Down(100, 200, At(0), sink);
+        touch.Move(104, 201, At(10), sink);                     // within the slop
+        touch.Move(130, 202, At(20), sink);
+        touch.Move(160, 205, At(40), sink);
+        touch.Up(160, 205, At(60), sink);
+        Assert.True(sink.Touch);
+        Assert.Equal(["move 100,200", "down 0 100,200", "move 130,202", "move 160,205", "up 0 160,205 noclick", "leave"], sink.Calls);
     }
 
     [Fact]
