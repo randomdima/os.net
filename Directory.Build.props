@@ -6,7 +6,10 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <BaseOutputPath>$(MSBuildThisFileDirectory)build/bin/$(MSBuildProjectName)/</BaseOutputPath>
-    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <!-- The Android host packs the app OsNetApp names: each app gets outputs of its own. -->
+    <OsNetOutputName>$(MSBuildProjectName)</OsNetOutputName>
+    <OsNetOutputName Condition="'$(OsNetApp)' != ''">$(MSBuildProjectName)-$(OsNetApp)</OsNetOutputName>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)build/bin/$(OsNetOutputName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(OsNetOutputName)/</BaseIntermediateOutputPath>
   </PropertyGroup>
 </Project>

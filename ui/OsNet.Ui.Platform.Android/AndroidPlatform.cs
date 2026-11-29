@@ -3,10 +3,10 @@ using OsNet.Ui.Vulkan;
 namespace OsNet.Ui.Platform.Android;
 
 /// <summary>
-/// The Android platform: the runner's <see cref="UiSurfaceView"/>, full screen, presented through VK_KHR_android_surface;
-/// one finger as the pointer (<see cref="TouchGestures"/>). The UI host makes it by name, so the runner hands it the view
+/// The Android platform: the host activity's <see cref="UiSurfaceView"/>, full screen, presented through VK_KHR_android_surface;
+/// one finger as the pointer (<see cref="TouchGestures"/>). The UI host makes it by name, so the activity hands it the view
 /// through <see cref="View"/> before the app starts. When the surface goes, the app is asked to stop and the surface waits
-/// for it (Tech-Debt W22: the runner starts it again on return).
+/// for it (Tech-Debt W22: the activity starts it again on return).
 /// </summary>
 public sealed class AndroidPlatform : UiPlatform
 {
@@ -18,7 +18,7 @@ public sealed class AndroidPlatform : UiPlatform
     private UiSurface _surface;
     private TouchGestures _gestures;
 
-    /// <summary>The view the next app shows in; the runner's.</summary>
+    /// <summary>The view the app shows in; the host activity's.</summary>
     public static UiSurfaceView View { get; set; }
 
     public override string Name => "Android";
@@ -31,7 +31,7 @@ public sealed class AndroidPlatform : UiPlatform
     {
         _view = View;
         if (_view == null)
-            return "no view: Android apps run in the os.net runner";
+            return "no view: an Android app runs in its APK's activity (apps/AndroidHost)";
         nint window = _view.WaitForWindow(TimeSpan.FromSeconds(10));
         if (window == 0)
             return "the activity has no surface";

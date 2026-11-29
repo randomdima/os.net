@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The Android platform: a SurfaceView presented through VK_KHR_android_surface, touches as pointer input. Lives in the
-       runner (apps/AndroidRunner), which shows the view; ANativeWindow from libandroid (NDK, stable C API) by P/Invoke.
-       Needs the .NET android workload, so only the runner's build builds it. -->
+       APK's host (apps/AndroidHost), which shows the view; ANativeWindow from libandroid (NDK, stable C API) by P/Invoke.
+       Needs the .NET android workload, so only `make android` builds it. -->
   <PropertyGroup>
     <TargetFramework>net11.0-android</TargetFramework>
     <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>

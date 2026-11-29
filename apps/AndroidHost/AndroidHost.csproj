@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One UI app as an Android APK (`make android APP=UiDemo`): the app's project, the Android platform, the Razor packages
+       Android has no shared framework for, and the fonts as assets. The class library is trimmed to what the app uses; our
+       assemblies and the app's are kept whole (TrimMode partial: only trimmable assemblies are trimmed), since the engine
+       finds its platform by name. -->
+  <PropertyGroup>
+    <OsNetApp Condition="'$(OsNetApp)' == ''">UiDemo</OsNetApp>
+    <OsNetAppProject>../$(OsNetApp)/$(OsNetApp).csproj</OsNetAppProject>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationId>net.osnet.$(OsNetApp.ToLowerInvariant())</ApplicationId>
+    <ApplicationTitle>$(OsNetApp)</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <!-- Phones; the emulator and x86 Chromebooks would need android-x64 too, at twice the size. -->
+    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <TrimMode>partial</TrimMode>
+    <DebugType>none</DebugType>
+    <!-- The app is a desktop Exe that uses Microsoft.AspNetCore.App; here it is a library, on the Razor packages below. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="OsNet.Android.App" Value="$(OsNetApp)" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The app builds as on the desktop (portable, no RID): the SDK would otherwise pass an Exe reference the APK's RID. -->
+    <ProjectReference Include="$(OsNetAppProject)" GlobalPropertiesToRemove="OsNetApp" UndefineProperties="RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="../../ui/OsNet.Ui.Platform.Android/OsNet.Ui.Platform.Android.csproj" GlobalPropertiesToRemove="OsNetApp" />
+    <!-- What Microsoft.AspNetCore.App gives a desktop Razor app, at the same versions. -->
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <AndroidAsset Include="../../third_party/fonts/liberation/*.ttf;../../third_party/fonts/liberation/LICENSE" Link="Assets/fonts/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

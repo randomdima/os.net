@@ -346,15 +346,14 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
 
 **2026-11-29: Android, minimal.**
 
-- **One runner for every app:** `apps/AndroidRunner` is one APK, `net.osnet.runner`, that plays `dotnet`'s part. It runs an app's portable build (the release zip, unchanged) with no APK of its own: the zip opened with the runner, or a folder pushed with adb, lands in its external files directory under `apps/NAME`. Its entry point runs on a thread of its own.
-  - **What the runner carries:** the runtime (CoreCLR with its JIT on .NET 11, so any IL runs), the whole class library untrimmed, the Razor packages that Microsoft.AspNetCore.App gives the desktop, and the Android platform with the seam beneath it. The app's folder gives the rest of the engine and its fonts; the runner's copies win where both have one.
-  - **Size:** 74 MB with arm64 and x86_64; about half with one.
-  - **Rebuilt only** for a new .NET major version, a change to the seam, or native code. Google Play does not take a runner of downloaded code, so it is for testers and sideloading; a Play app would be the same APK with the app inside.
+- **One APK per app:** `make android APP=UiDemo` packs the app's project into `build/release/<app>-<date>-<commit>.apk` (`net.osnet.<app>`), through `apps/AndroidHost`: an activity that shows the app full screen and runs its entry point on a thread of its own. The app's project is unchanged; on Android it is a library on the Razor packages, since Android has no Microsoft.AspNetCore.App.
+  - **Size: 11 MB** (arm64). The class library is trimmed to what the app uses (`TrimMode` partial: our assemblies and the app's stay whole, as the engine finds its platform by name) and precompiled (ReadyToRun, an 18 MB image, compressed). Without ReadyToRun it would be about 6 MB, at the cost of startup.
+  - **A runner first:** one APK that ran any app's release zip, with nothing per app, was built and dropped the same day. It had to carry the whole class library untrimmed, 74 MB with arm64 and x86_64, and Google Play does not take an APK that runs downloaded code.
 - **The platform:** `OsNet.Ui.Platform.Android`, a `SurfaceView` presented through `VK_KHR_android_surface` (`ANativeWindow` from libandroid). Its buffer is in CSS pixels, scaled up by the compositor until the engine has a device pixel ratio (W4). `TouchGestures`, in the seam, turns one finger into the mouse: a tap clicks, a drag scrolls.
 - **Engine changes:**
   - the renderer draws in `R8G8B8A8` on Android, which its compatibility definition requires of swapchains (`B8G8R8A8` elsewhere);
   - the swapchain falls back to `INHERIT` composite alpha;
-  - `UiHost.AppDirectory`: an app loaded from elsewhere finds its fonts and documents in its own folder.
-- **Tools:** the `android` workload (user-local, in `~/.dotnet`) and the Android SDK, in dev-toolbox. `make android` builds the APK into `build/release`.
-- **Proven:** the APK builds, with the whole class library in it; unit tests cover the touch rules; the desktop runs as before.
+  - `UiHost.AppDirectory`: the fonts are assets, copied to the app's files directory, not beside the app.
+- **Tools:** the `android` workload (user-local, in `~/.dotnet`) and the Android SDK, in dev-toolbox.
+- **Proven:** the APK builds; unit tests cover the touch rules; the desktop runs as before.
 - **Not proven:** a run. There is no emulator or phone here (W22).

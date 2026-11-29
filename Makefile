@@ -590,15 +590,15 @@ release:
 	cd $(BUILD)/release && zip -qr $(RELEASE_NAME).zip $(RELEASE_NAME)
 	@echo "release: $(BUILD)/release/$(RELEASE_NAME).zip"
 
-# The Android runner (apps/AndroidRunner): one APK, signed with this machine's debug key, that runs any UI app's release
-# zip (`make release`) opened with it. Needs the android workload and SDK (dev-toolbox README "Android").
+# A UI app as an Android APK (apps/AndroidHost): APP's project with the Android platform, the class library trimmed to
+# what it uses, arm64, signed with this machine's debug key, as build/release/<app>-<date>-<commit>.apk. Needs the android
+# workload and SDK (dev-toolbox README "Android").
 ANDROID_HOME ?= $(HOME)/.local/share/android-sdk
-RUNNER_APK = $(BUILD)/release/osnet-runner-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD).apk
 android:
-	dotnet build apps/AndroidRunner -c Release --nologo -v q -p:AndroidSdkDirectory=$(ANDROID_HOME)
+	dotnet build apps/AndroidHost -c Release --nologo -v q -p:OsNetApp=$(APP) -p:AndroidSdkDirectory=$(ANDROID_HOME)
 	mkdir -p $(BUILD)/release
-	cp $(BUILD)/bin/AndroidRunner/Release/net11.0-android/net.osnet.runner-Signed.apk $(RUNNER_APK)
-	@echo "android: $(RUNNER_APK)"
+	cp $(BUILD)/bin/AndroidHost-$(APP)/Release/net11.0-android/android-arm64/net.osnet.$(shell echo $(APP) | tr A-Z a-z)-Signed.apk $(BUILD)/release/$(RELEASE_NAME).apk
+	@echo "android: $(BUILD)/release/$(RELEASE_NAME).apk"
 
 # The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
 ui-test:

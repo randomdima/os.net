@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace OsNet.AndroidRunner;
+namespace OsNet.AndroidHost;
 
 /// <summary>The console, as an Android app has none: each line to logcat (tag <c>osnet</c>), the last ones kept to show when the app fails.</summary>
 internal sealed class ConsoleLog : TextWriter

@@ -35,10 +35,7 @@ To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
 
 ## Android (preview)
 
-The same zip runs on Android 11 or later with Vulkan 1.3, in the os.net runner (`osnet-runner-….apk`):
-
-1. Install the runner's APK (allow installs from unknown sources when asked).
-2. Open this zip with the runner, for example from the Files app's "Open with". It imports the app and starts it.
+uidemo also comes as an APK (`uidemo-….apk`) for Android 11 or later on a phone with Vulkan 1.3. Install it, allowing installs from unknown sources when asked.
 
 Tap to click, drag to scroll. There is no keyboard yet, and leaving the app restarts it.
 

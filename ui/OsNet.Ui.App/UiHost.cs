@@ -12,7 +12,7 @@ namespace OsNet.Ui.App;
 /// </summary>
 public static class UiHost
 {
-    /// <summary>The AppContext data a host that loads the app from elsewhere (the Android runner) sets to the app's directory.</summary>
+    /// <summary>The AppContext data a host whose app's files are not beside it (an Android APK's) sets to their directory.</summary>
     public const string AppDirectoryData = "OsNet.Ui.AppDirectory";
 
     /// <summary>The directory the app's files are in: its fonts, its documents' base.</summary>
