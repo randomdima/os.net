@@ -140,6 +140,10 @@ namespace OsNet.Ui.Vulkan
         private int _uploadedPages;
         private int _frame;
 
+        // The page's list, and a window's frame drawn under it with the page's origin in it; the page's batches start at _pageBatch.
+        private DisplayList _list, _windowFrame;
+        private int _pageX, _pageY, _pageBatch, _listBatch;
+
         private sealed class Slot
         {
             public VkDescriptorSet Set;
@@ -171,7 +175,7 @@ namespace OsNet.Ui.Vulkan
             Gpu.Check(_gpu.Api.vkCreateDescriptorSetLayout(&imageSetInfo, null, &imageSetLayout), "vkCreateDescriptorSetLayout");
             _imageSetLayout = imageSetLayout;
 
-            var range = new VkPushConstantRange { stageFlags = both, size = 8 };
+            var range = new VkPushConstantRange { stageFlags = both, size = 16 };
             VkDescriptorSetLayout* setLayouts = stackalloc VkDescriptorSetLayout[2] { setLayout, imageSetLayout };
             var layoutInfo = new VkPipelineLayoutCreateInfo { setLayoutCount = 2, pSetLayouts = setLayouts, pushConstantRangeCount = 1, pPushConstantRanges = &range };
             VkPipelineLayout layout;
@@ -247,32 +251,54 @@ namespace OsNet.Ui.Vulkan
         /// <summary>Turns <paramref name="list"/> into instances and batches (rasterising glyphs the atlas lacks), for every frame recorded until the next.</summary>
         public void SetDisplayList(DisplayList list)
         {
+            _list = list;
+            Rebuild();
+        }
+
+        /// <summary>
+        /// A window's frame (a title bar and borders the app draws itself), drawn under the page with the page's origin at
+        /// <paramref name="pageX"/>, <paramref name="pageY"/> in it; null for none. Pixels nothing draws are transparent then.
+        /// </summary>
+        public void SetWindowFrame(DisplayList frame, int pageX, int pageY)
+        {
+            (_windowFrame, _pageX, _pageY) = (frame, pageX, pageY);
+            Rebuild();
+        }
+
+        private void Rebuild()
+        {
             int generation;
             do
             {
                 generation = _glyphs.Generation;
-                Build(list);
+                _quads.Clear();
+                _glyphInstances.Clear();
+                _imageInstances.Clear();
+                _stops.Clear();
+                _batches.Clear();
+                _transformInstances.Clear();
+                _transformInstances.Add(TransformInstance.Of(Affine.Identity, new PixelRect(0, 0, 1 << 24, 1 << 24)));
+                if (_windowFrame != null)
+                    Build(_windowFrame);
+                _pageBatch = _batches.Count;
+                if (_list != null)
+                    Build(_list);
             }
             while (generation != _glyphs.Generation);     // the atlas started again while glyphs were placed: place them all anew
             UploadImages();
             Version++;
         }
 
+        /// <summary>Appends <paramref name="list"/>'s instances and batches, in its own coordinates.</summary>
         private void Build(DisplayList list)
         {
-            _quads.Clear();
-            _glyphInstances.Clear();
-            _imageInstances.Clear();
-            _stops.Clear();
-            _batches.Clear();
+            _listBatch = _batches.Count;
             _clips.Clear();
             _opacities.Clear();
-            _transformInstances.Clear();
             _transformStack.Clear();
             _transformsInForce.Clear();
             _clips.Add((0, 0, list.Width, list.Height));
             _opacities.Add(1);
-            _transformInstances.Add(TransformInstance.Of(Affine.Identity, new PixelRect(0, 0, list.Width, list.Height)));
             foreach (DisplayCommand command in list.Commands)
             {
                 (int X0, int Y0, int X1, int Y1) clip = _clips[^1];
@@ -426,7 +452,7 @@ namespace OsNet.Ui.Vulkan
         /// <summary>Adds instance <paramref name="index"/> of <paramref name="kind"/> to the last batch, or starts one where the kind or the texture changes.</summary>
         private void Extend(Kind kind, int index, int texture = -1)
         {
-            if (_batches.Count > 0 && _batches[^1].Kind == kind && _batches[^1].Texture == texture)
+            if (_batches.Count > _listBatch && _batches[^1].Kind == kind && _batches[^1].Texture == texture)
                 _batches[^1] = _batches[^1] with { Count = _batches[^1].Count + 1 };
             else
                 _batches.Add(new Batch(kind, index, 1, texture));
@@ -534,7 +560,7 @@ namespace OsNet.Ui.Vulkan
                 imageLayout = VkImageLayout.ColorAttachmentOptimal,
                 loadOp = VkAttachmentLoadOp.Clear,
                 storeOp = VkAttachmentStoreOp.Store,
-                clearValue = new VkClearValue(1f, 1f, 1f, 1f),
+                clearValue = _windowFrame != null ? new VkClearValue(0f, 0f, 0f, 0f) : new VkClearValue(1f, 1f, 1f, 1f),
             };
             var rendering = new VkRenderingInfo
             {
@@ -547,12 +573,18 @@ namespace OsNet.Ui.Vulkan
             GraphicsPipelines.SetViewport(_gpu, commands, extent);
             VkDescriptorSet set = slot.Set;
             _gpu.Api.vkCmdBindDescriptorSets(commands, VkPipelineBindPoint.Graphics, _layout, 0, 1, &set, 0, null);
-            float* size = stackalloc float[2] { extent.width, extent.height };
-            _gpu.Api.vkCmdPushConstants(commands, _layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, 8, size);
+            float* frame = stackalloc float[4] { extent.width, extent.height, 0, 0 };
+            _gpu.Api.vkCmdPushConstants(commands, _layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, 16, frame);
             Kind bound = (Kind)255;
             int texture = -1;
-            foreach (Batch batch in _batches)
+            for (int i = 0; i < _batches.Count; i++)
             {
+                Batch batch = _batches[i];
+                if (i == _pageBatch && _windowFrame != null)
+                {
+                    (frame[2], frame[3]) = (_pageX, _pageY);
+                    _gpu.Api.vkCmdPushConstants(commands, _layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, 16, frame);
+                }
                 if (batch.Kind != bound)
                 {
                     _gpu.Api.vkCmdBindPipeline(commands, VkPipelineBindPoint.Graphics, batch.Kind switch { Kind.Quad => _quadPipeline, Kind.Glyph => _glyphPipeline, _ => _imagePipeline });

@@ -15,17 +15,17 @@ void main()
     float cover;
     if (t == 0)
     {
-        if (clipped(glyph.clip, gl_FragCoord.xy))
+        if (clipped(glyph.clip, LIST_COORD))
             discard;
-        ivec2 texel = glyph.source.xy + ivec2(gl_FragCoord.xy) - glyph.dest.xy;
+        ivec2 texel = glyph.source.xy + ivec2(LIST_COORD) - glyph.dest.xy;
         cover = texelFetch(atlas, ivec3(texel, glyph.source.z), 0).r;
     }
     else
     {
         // Transformed: the mask sampled bilinearly at the fragment's place in the glyph, nothing outside it.
-        if (clipped(transforms[t].outer, gl_FragCoord.xy))
+        if (clipped(transforms[t].outer, LIST_COORD))
             discard;
-        vec2 p = toLocal(transforms[t], gl_FragCoord.xy);
+        vec2 p = toLocal(transforms[t], LIST_COORD);
         if (clipped(glyph.clip, p))
             discard;
         vec2 q = p - vec2(glyph.dest.xy) - 0.5;

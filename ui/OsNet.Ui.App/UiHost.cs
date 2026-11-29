@@ -107,7 +107,7 @@ public static class UiHost
     public static UiScreen OpenScreen(UiPlatform platform, UiDevice device, UiRenderer renderer, bool mailbox, out string reason)
     {
         (int width, int height) = platform.Size;
-        return UiScreen.TryCreate(device, renderer, platform.Surface, mailbox || platform.PrefersMailbox, width, height, out reason);
+        return UiScreen.TryCreate(device, renderer, platform.Surface, mailbox || platform.PrefersMailbox, width, height, out reason, translucent: platform.DrawsNoFrame);
     }
 
     /// <summary>
@@ -119,8 +119,15 @@ public static class UiHost
         Action<UiPage> afterFirstFrame = null, bool readBack = false)
     {
         var pointer = new UiInput(page, app, platform);         // before "on the screen": a test clicks once it reads that
-        Console.WriteLine($"{app}: {screen.Width}x{screen.Height} on {device.Name}, on the {(platform.Surface.SizedBySurface ? "screen" : platform.Name + " window")}");
-        page.Render(renderer, screen.Width, screen.Height, app);
+        UiWindowFrame frame = platform.DrawsNoFrame && !platform.Surface.SizedBySurface
+            ? pointer.Frame = new UiWindowFrame(platform, pointer, page.Text, (GlyphCache)page.Glyphs, screen.Translucent) : null;
+        (int Width, int Height)? framed = Fit(platform, frame, screen);
+        screen.CheckResized();                                  // the first frame at the frame's size: its geometry must lie in it
+        (int width, int height) = framed ?? (screen.Width, screen.Height);
+        Console.WriteLine($"{app}: {width}x{height} on {device.Name}, on the {(platform.Surface.SizedBySurface ? "screen" : platform.Name + " window")}" +
+            (frame != null ? $", in a frame the app draws{(screen.Translucent ? " with a shadow" : "")}" : ""));
+        frame?.Render(renderer);
+        page.Render(renderer, width, height, app);
         pointer.Settle();
         double cost = screen.Present(readBack);
         Console.WriteLine($"{app}: first frame presented, {cost:F2} ms on the app thread, {Environment.TickCount64} ms after boot");
@@ -150,15 +157,16 @@ public static class UiHost
                     renderer.SetImages(page.Images);
                     pointer.SetPage(page);
                 }
-                if (!platform.Surface.SizedBySurface)
-                    screen.Resize(platform.Size.Width, platform.Size.Height);
+                framed = Fit(platform, frame, screen);
                 bool resized = screen.CheckResized();
+                (width, height) = framed ?? (screen.Width, screen.Height);
                 if (resized)
                     Console.WriteLine($"{app}: the screen is now {screen.Width}x{screen.Height}: laid out again");
-                if (screen.Width == 0 || screen.Height == 0)
+                if (screen.Width == 0 || screen.Height == 0 || width == 0 || height == 0)
                     continue;                                           // minimised: nothing to draw into
                 long frameStart = Stopwatch.GetTimestamp();
-                if (!page.Render(renderer, screen.Width, screen.Height, resized ? app : null))
+                bool frameChanged = frame?.Render(renderer) ?? false;
+                if (!page.Render(renderer, width, height, resized ? app : null) && !frameChanged)
                 {
                     pointer.OldestInput = 0;                            // input that changed nothing is shown by no frame
                     continue;
@@ -178,6 +186,24 @@ public static class UiHost
         {
             Report(app, clock, frames, loopAllocated, warmFrames, timings);
         }
+    }
+
+    /// <summary>
+    /// Asks the screen for the window's size, with the frame the app draws if any; the page's size inside that frame, else
+    /// null: the page fills the screen.
+    /// </summary>
+    private static (int Width, int Height)? Fit(UiPlatform platform, UiWindowFrame frame, UiScreen screen)
+    {
+        if (platform.Surface.SizedBySurface)
+            return null;
+        if (frame == null)
+        {
+            screen.Resize(platform.Size.Width, platform.Size.Height);
+            return null;
+        }
+        frame.Layout();
+        screen.Resize(frame.Surface.Width, frame.Surface.Height);
+        return (frame.Content.Width, frame.Content.Height);
     }
 
     /// <summary>The loop's frames, allocation per frame past the first second, and frame and input timings; however it ended (a lost screen too).</summary>

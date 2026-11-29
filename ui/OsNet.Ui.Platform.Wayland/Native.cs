@@ -137,16 +137,16 @@ internal static unsafe class Protocols
 
     static Protocols()
     {
-        Fill(XdgWmBase, 1,
+        Fill(XdgWmBase, 2,
             [("destroy", "", ""), ("create_positioner", "n", "xdg_positioner"), ("get_xdg_surface", "no", "xdg_surface wl_surface"), ("pong", "u", "")],
             [("ping", "u", "")]);
-        Fill(XdgPositioner, 1, [("destroy", "", "")], []);
-        Fill(XdgPopup, 1, [("destroy", "", "")], []);
-        Fill(XdgSurface, 1,
+        Fill(XdgPositioner, 2, [("destroy", "", "")], []);
+        Fill(XdgPopup, 2, [("destroy", "", "")], []);
+        Fill(XdgSurface, 2,
             [("destroy", "", ""), ("get_toplevel", "n", "xdg_toplevel"), ("get_popup", "n?oo", "xdg_popup xdg_surface xdg_positioner"),
              ("set_window_geometry", "iiii", ""), ("ack_configure", "u", "")],
             [("configure", "u", "")]);
-        Fill(XdgToplevel, 1,
+        Fill(XdgToplevel, 2,
             [("destroy", "", ""), ("set_parent", "?o", "xdg_toplevel"), ("set_title", "s", ""), ("set_app_id", "s", ""),
              ("show_window_menu", "ouii", "wl_seat"), ("move", "ou", "wl_seat"), ("resize", "ouu", "wl_seat"),
              ("set_max_size", "ii", ""), ("set_min_size", "ii", ""), ("set_maximized", "", ""), ("unset_maximized", "", ""),

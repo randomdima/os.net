@@ -295,7 +295,7 @@ public sealed class UiInput : IUiInputSink
     private readonly UiPlatform _platform;
     private UiPage _page;
     private Interaction _interaction;
-    private int _cursor = -1;
+    private UiCursor? _cursor;
     private (string Href, int Steps)? _navigation;
     private (int X, int Y)? _move;
     private string _pendingFragment;
@@ -314,8 +314,11 @@ public sealed class UiInput : IUiInputSink
         _interaction.Dispatched += Report;
         _interaction.NavigationRequested += href => _navigation = (href, 0);
         _pendingFragment = page.Fragment;
-        _cursor = -1;
+        _cursor = null;
     }
+
+    /// <summary>The window's frame the app draws, which input reaches the page through; null when the system draws it.</summary>
+    public UiWindowFrame Frame { get; set; }
 
     /// <summary>After a frame: a newly loaded page's fragment becomes its target, scrolled into view, now that it is laid out.</summary>
     public void Settle()
@@ -345,12 +348,13 @@ public sealed class UiInput : IUiInputSink
     /// <summary>Waits up to <paramref name="milliseconds"/> for input and handles what came; false when the platform has nothing to wait on.</summary>
     public bool Process(int milliseconds)
     {
-        bool waited = _platform.Wait(milliseconds, this);
+        bool waited = _platform.Wait(milliseconds, (IUiInputSink)Frame ?? this);
         FlushMove();
-        if (_interaction.Cursor != _cursor)
+        UiCursor cursor = Frame?.Cursor ?? UiCursors.FromCss(_interaction.Cursor);
+        if (cursor != _cursor)
         {
-            _cursor = _interaction.Cursor;
-            _platform.SetCursor(UiCursors.FromCss(_cursor));
+            _cursor = cursor;
+            _platform.SetCursor(cursor);
         }
         return waited;
     }

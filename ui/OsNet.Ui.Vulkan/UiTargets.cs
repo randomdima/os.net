@@ -136,8 +136,9 @@ namespace OsNet.Ui.Vulkan
         /// <summary>
         /// The screen on <paramref name="surface"/> for <paramref name="renderer"/>, or null with the reason. A window's
         /// surface starts at <paramref name="width"/> by <paramref name="height"/> (<see cref="Resize"/> follows it).
+        /// <paramref name="translucent"/>: the compositor blends the frames' alpha, where it can (<see cref="Translucent"/>).
         /// </summary>
-        public static UiScreen TryCreate(UiDevice device, UiRenderer renderer, UiSurface surface, bool mailbox, int width, int height, out string reason)
+        public static UiScreen TryCreate(UiDevice device, UiRenderer renderer, UiSurface surface, bool mailbox, int width, int height, out string reason, bool translucent = false)
         {
             if (device.Surface?.Kind != surface.Kind)
             {
@@ -149,7 +150,7 @@ namespace OsNet.Ui.Vulkan
                 VkSurfaceKHR handle = surface.Create(device.Gpu, out reason);
                 if (handle == VkSurfaceKHR.Null)
                     return null;
-                ScreenPresenter presenter = ScreenPresenter.TryCreate(device.Gpu, handle, UiDevice.Format, mailbox, new VkExtent2D(width, height), out reason);
+                ScreenPresenter presenter = ScreenPresenter.TryCreate(device.Gpu, handle, UiDevice.Format, mailbox, new VkExtent2D(width, height), out reason, translucent);
                 return presenter == null ? null : new UiScreen(device.Gpu, presenter, renderer);
             }
             catch (VulkanFailure e)
@@ -160,6 +161,9 @@ namespace OsNet.Ui.Vulkan
 
         public int Width => (int)_presenter.Extent.width;
         public int Height => (int)_presenter.Extent.height;
+
+        /// <summary>The compositor blends the frames' (premultiplied) alpha with what is behind the window.</summary>
+        public bool Translucent => _presenter.Translucent;
 
         /// <summary>The window's new size, for a surface that leaves it to the swapchain; taken at the next <see cref="CheckResized"/> or present.</summary>
         public void Resize(int width, int height) => _presenter.RequestedExtent = new VkExtent2D(width, height);

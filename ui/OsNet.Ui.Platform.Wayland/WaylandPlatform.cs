@@ -9,7 +9,8 @@ namespace OsNet.Ui.Platform.Wayland;
 /// <summary>
 /// A Wayland window (Cross-Platform-Plan.md X1): an xdg-shell toplevel whose <c>wl_surface</c> Vulkan presents to, sized by
 /// the compositor's configures; the first seat's pointer and keyboard (keymaps through xkbcommon, repeat done here from
-/// <c>repeat_info</c>); cursor shapes where cursor-shape-v1 is offered; server-side decorations where xdg-decoration is.
+/// <c>repeat_info</c>); cursor shapes where cursor-shape-v1 is offered; server-side decorations where xdg-decoration is,
+/// else <see cref="DrawsNoFrame"/> and the app draws them, moving and resizing through xdg_toplevel.
 /// Every event is dispatched on the UI thread, inside <see cref="Wait"/> (or <see cref="Open"/>'s round trips); listeners
 /// reach the one platform of the process through a static.
 /// </summary>
@@ -24,7 +25,11 @@ public sealed unsafe class WaylandPlatform : UiPlatform
     private int _fd;
     private UiSurface _uiSurface;
     private (int Width, int Height) _size, _pending;
-    private bool _configured, _lost;
+    private bool _configured, _lost, _serverFrame;
+    private UiWindowState _state = UiWindowState.Active, _pendingState;
+    private (int X, int Y, int Width, int Height) _geometry;
+    private (int Width, int Height) _minimum;
+    private uint _pressSerial;
     private IUiInputSink _sink;
 
     private int _pointerX, _pointerY;
@@ -49,6 +54,10 @@ public sealed unsafe class WaylandPlatform : UiPlatform
     /// <summary>Mesa's FIFO waits for the compositor's frame callbacks, which a hidden window never gets: MAILBOX does not block.</summary>
     public override bool PrefersMailbox => true;
 
+    public override bool DrawsNoFrame => !_serverFrame;
+
+    public override UiWindowState State => _state;
+
     public override string Open(string app, int width, int height)
     {
         _display = Wl.DisplayConnect(null);
@@ -68,6 +77,7 @@ public sealed unsafe class WaylandPlatform : UiPlatform
         Listen(_xdgSurface, s_xdgSurfaceListener);
         _toplevel = Wl.Request(_xdgSurface, 1, Protocols.XdgToplevel, [0]);
         Listen(_toplevel, s_toplevelListener);
+        Title = app;
         RequestString(_toplevel, 2, app);                   // set_title
         RequestString(_toplevel, 3, app);                   // set_app_id
         if (_decorationManager != null)
@@ -75,6 +85,7 @@ public sealed unsafe class WaylandPlatform : UiPlatform
             _decoration = Wl.Request(_decorationManager, 1, Protocols.ToplevelDecoration, [0, (long)_toplevel]);
             Listen(_decoration, s_decorationListener);
             Wl.Request(_decoration, 1, null, [2]);          // set_mode(server_side)
+            _serverFrame = true;                            // until its configure says otherwise
         }
         Wl.Request(_surface, 6, null, []);                  // commit, without a buffer: asks for the first configure
         for (int i = 0; i < 8 && !_configured && Wl.DisplayGetError(_display) == 0; i++)
@@ -112,6 +123,32 @@ public sealed unsafe class WaylandPlatform : UiPlatform
         _sink = null;
         return true;
     }
+
+    public override void SetWindowGeometry(int x, int y, int width, int height)
+    {
+        if (_geometry == (x, y, width, height) || width <= 0 || height <= 0)
+            return;
+        _geometry = (x, y, width, height);
+        Wl.Request(_xdgSurface, 3, null, [x, y, width, height]);
+    }
+
+    public override void SetMinimumSize(int width, int height)
+    {
+        if (_minimum == (width, height))
+            return;
+        _minimum = (width, height);
+        Wl.Request(_toplevel, 8, null, [width, height]);
+    }
+
+    public override void BeginMove() => Wl.Request(_toplevel, 5, null, [(long)_seat, _pressSerial]);
+
+    public override void BeginResize(UiEdges edges) => Wl.Request(_toplevel, 6, null, [(long)_seat, _pressSerial, (long)edges]);
+
+    public override void Minimize() => Wl.Request(_toplevel, 13, null, []);
+
+    public override void SetMaximized(bool maximized) => Wl.Request(_toplevel, maximized ? 9u : 10u, null, []);
+
+    public override void ShowWindowMenu(int x, int y) => Wl.Request(_toplevel, 4, null, [(long)_seat, _pressSerial, x, y]);
 
     public override void SetCursor(UiCursor cursor)
     {
@@ -183,7 +220,7 @@ public sealed unsafe class WaylandPlatform : UiPlatform
                 _compositor = Bind(_registry, name, Wl.Core("wl_compositor"), Math.Min(version, 4));
                 break;
             case "xdg_wm_base":
-                _wmBase = Bind(_registry, name, Protocols.XdgWmBase, 1);
+                _wmBase = Bind(_registry, name, Protocols.XdgWmBase, Math.Min(version, 2));     // 2: the tiled states
                 break;
             case "wl_seat" when _seat == null:
                 _seat = Bind(_registry, name, Wl.Core("wl_seat"), Math.Min(version, 5));
@@ -355,14 +392,29 @@ public sealed unsafe class WaylandPlatform : UiPlatform
             return;
         if (platform._pending.Width > 0 && platform._pending.Height > 0)
             platform._size = platform._pending;
+        platform._state = platform._pendingState;
         platform._configured = true;
     }
 
     [UnmanagedCallersOnly]
     private static void OnToplevelConfigure(void* data, void* toplevel, int width, int height, WlArray* states)
     {
-        if (s_current != null)
-            s_current._pending = (width, height);           // 0×0: the client chooses (it keeps its size)
+        if (s_current is not { } platform)
+            return;
+        platform._pending = (width, height);                // 0×0: the client chooses (it keeps its size)
+        UiWindowState state = UiWindowState.None;
+        for (uint* value = (uint*)states->Data, end = (uint*)((byte*)states->Data + states->Size); value < end; value++)
+        {
+            state |= *value switch
+            {
+                1 => UiWindowState.Maximized,
+                2 => UiWindowState.Fullscreen,
+                4 => UiWindowState.Active,
+                >= 5 and <= 8 => UiWindowState.Tiled,
+                _ => UiWindowState.None,
+            };
+        }
+        platform._pendingState = state;
     }
 
     [UnmanagedCallersOnly]
@@ -371,6 +423,8 @@ public sealed unsafe class WaylandPlatform : UiPlatform
     [UnmanagedCallersOnly]
     private static void OnDecorationConfigure(void* data, void* decoration, uint mode)
     {
+        if (s_current != null)
+            s_current._serverFrame = mode == 2;
     }
 
     [UnmanagedCallersOnly]
@@ -417,6 +471,8 @@ public sealed unsafe class WaylandPlatform : UiPlatform
         int dom = WaylandKeys.ButtonOf(button);
         if (s_current is not { } platform || dom < 0)
             return;
+        if (state == 1)
+            platform._pressSerial = serial;                 // a move or resize the press starts names it
         platform._sink?.Taken(Stopwatch.GetTimestamp());
         platform._sink?.PointerButton(dom, state == 1, platform._pointerX, platform._pointerY);
     }

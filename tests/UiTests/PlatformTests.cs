@@ -109,6 +109,144 @@ public class PlatformTests
         Assert.Equal(UiCursor.Default, UiCursors.FromCss(CssKeywords.Default));
     }
 
+    /// <summary>A window the system draws no frame for, 400×300, recording what the frame asks of it.</summary>
+    private sealed class FramelessPlatform : UiPlatform
+    {
+        public Action<IUiInputSink> Script = _ => { };
+        public UiWindowState WindowState = UiWindowState.Active;
+        public (int X, int Y, int Width, int Height) Geometry;
+        public int Moves, Minimised;
+        public UiEdges Resized;
+        public bool? Maximised;
+        public (int X, int Y)? Menu;
+        public UiCursor Cursor;
+
+        public FramelessPlatform() => Title = "Jane's notes";
+
+        public override string Name => "frameless";
+        public override UiSurface Surface => UiSurface.Wayland(1, 1);
+        public override (int Width, int Height) Size => (400, 300);
+        public override bool DrawsNoFrame => true;
+        public override UiWindowState State => WindowState;
+
+        public override bool Wait(int milliseconds, IUiInputSink input)
+        {
+            Script(input);
+            return true;
+        }
+
+        public override string Open(string app, int width, int height) => null;
+        public override void SetWindowGeometry(int x, int y, int width, int height) => Geometry = (x, y, width, height);
+        public override void BeginMove() => Moves++;
+        public override void BeginResize(UiEdges edges) => Resized = edges;
+        public override void Minimize() => Minimised++;
+        public override void SetMaximized(bool maximized) => Maximised = maximized;
+        public override void ShowWindowMenu(int x, int y) => Menu = (x, y);
+        public override void SetCursor(UiCursor cursor) => Cursor = cursor;
+    }
+
+    private static (UiPage Page, UiInput Input, UiWindowFrame Frame) Framed(FramelessPlatform platform)
+    {
+        UiPage page = Page();
+        var input = new UiInput(page, "test", platform);
+        var frame = input.Frame = new UiWindowFrame(platform, input, page.Text, (GlyphCache)page.Glyphs, translucent: true);
+        frame.Layout();
+        frame.Update();
+        return (page, input, frame);
+    }
+
+    [Fact]
+    public void AFloatingWindowsFrameHasAShadowAndAMaximisedOneNone()
+    {
+        using var platform = new FramelessPlatform();
+        (_, _, UiWindowFrame frame) = Framed(platform);
+        int m = UiWindowFrame.Margin, title = UiWindowFrame.TitleHeight;
+        Assert.Equal((400 + 2 * m, 300 + 2 * m), frame.Surface);
+        Assert.Equal((m, m + title, 400, 300 - title), frame.Content);
+        Assert.Equal((m, m, 400, 300), platform.Geometry);
+        platform.WindowState = UiWindowState.Maximized | UiWindowState.Active;
+        frame.Layout();
+        Assert.Equal((400, 300), frame.Surface);
+        Assert.Equal((0, title, 400, 300 - title), frame.Content);
+        Assert.Equal(UiEdges.None, frame.EdgesAt(0, 0));
+    }
+
+    [Fact]
+    public void ThePageGetsItsInputInItsOwnCoordinates()
+    {
+        using var platform = new FramelessPlatform();
+        (UiPage page, UiInput input, UiWindowFrame frame) = Framed(platform);
+        int clicks = 0;
+        page.Document.GetElementById("button").AddEventListener(UiEventType.Click, e => clicks += e.X == 10 && e.Y == 10 ? 1 : 100);
+        (int x, int y) = (frame.Content.X + 10, frame.Content.Y + 10);
+        platform.Script = sink =>
+        {
+            sink.PointerMove(x, y);
+            sink.PointerButton(0, down: true, x, y);
+            sink.PointerButton(0, down: false, x, y);
+        };
+        input.Process(0);
+        Assert.Equal(1, clicks);
+        Assert.Null(frame.Cursor);
+        Assert.Equal(UiCursor.Pointer, platform.Cursor);
+    }
+
+    [Fact]
+    public void TheTitleBarMovesAndMaximisesAndTheShadowResizes()
+    {
+        using var platform = new FramelessPlatform();
+        (_, UiInput input, UiWindowFrame frame) = Framed(platform);
+        int m = UiWindowFrame.Margin;
+        void Press(int x, int y, int button = 0)
+        {
+            platform.Script = sink =>
+            {
+                sink.PointerMove(x, y);
+                sink.PointerButton(button, down: true, x, y);
+            };
+            input.Process(0);
+        }
+        Press(m + 100, m + 20);
+        Assert.Equal(1, platform.Moves);
+        Press(m + 100, m + 20);
+        Assert.True(platform.Maximised);
+        Press(m + 100, m + 20, button: 2);
+        Assert.Equal((m + 100, m + 20), platform.Menu);
+        Press(m / 2, 150);
+        Assert.Equal(UiEdges.Left, platform.Resized);
+        Assert.Equal(UiCursor.EwResize, frame.Cursor);
+        Press(m + 400 + 2, m + 300 + 2);
+        Assert.Equal(UiEdges.Right | UiEdges.Bottom, platform.Resized);
+        Press(m + 5, m - 2);
+        Assert.Equal(UiEdges.Top | UiEdges.Left, platform.Resized);
+    }
+
+    [Fact]
+    public void TheFramesButtonsCloseMinimiseAndMaximise()
+    {
+        using var platform = new FramelessPlatform();
+        (_, UiInput input, _) = Framed(platform);
+        int m = UiWindowFrame.Margin, y = m + UiWindowFrame.TitleHeight / 2;
+        void Click(int x)
+        {
+            platform.Script = sink =>
+            {
+                sink.PointerMove(x, y);
+                sink.PointerButton(0, down: true, x, y);
+                sink.PointerButton(0, down: false, x, y);
+            };
+            input.Process(0);
+        }
+        // From the right: 8 px of padding, then 24 px buttons 8 px apart.
+        Click(m + 400 - 8 - 12);
+        Assert.True(platform.Stopping.IsCancellationRequested);
+        Click(m + 400 - 8 - 24 - 8 - 12);
+        Assert.True(platform.Maximised);
+        Click(m + 400 - 8 - 2 * 32 - 12);
+        Assert.Equal(1, platform.Minimised);
+        Assert.Equal(0, platform.Moves);
+    }
+
     [Fact]
     public void NoPlatformWithoutADisplay()
     {

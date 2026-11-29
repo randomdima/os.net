@@ -295,4 +295,19 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
   - input on Wayland by a person;
   - everything on Windows (W1).
 
-  Every other check is pending: HiDPI, decorations and the clipboard are X4; measurements are X5.
+  Every other check is pending: HiDPI and the clipboard are X4; measurements are X5.
+
+**2026-11-29: X4's decorations built.**
+
+- **Who draws the frame:** the platform says whether the system draws one (`UiPlatform.DrawsNoFrame`). Wayland asks for server-side decorations through xdg-decoration and draws none only where the compositor declines or does not offer them (GNOME). Win32's frame is the system's, and os.net has none, being full screen.
+- **The frame the app draws:** `UiWindowFrame` in `OsNet.Ui.App`. It is portable: a document of its own, with Adwaita's colours, laid out by the engine, and drawn under the page.
+  - **Rendering:** the renderer takes the frame as a second display list, and a push-constant origin places the page inside it. The shaders work in each list's coordinates.
+  - **Input:** the frame is the input sink. It keeps the title bar, buttons and edges, and passes the rest to the page, moved to the page's coordinates. A press in the page keeps the pointer for the page until it is released.
+  - **Shadow and resizing:** a floating window has a 14 px shadow outside its geometry, which is where its edges are grabbed. This needs a premultiplied-alpha swapchain; where there is none, the edges are grabbed inside the window instead.
+  - **Window controls through the seam:** move, resize, minimise, maximise, the window menu, the geometry and the minimum size. On Wayland these are `xdg_toplevel` and `xdg_surface` requests, named by the press's serial.
+- **Proven:**
+  - htmlview and uidemo run in the frame on this host;
+  - the frame read back from the swapchain shows the title, buttons and outline;
+  - unit tests cover the layout (floating and maximised), page input in page coordinates, move, double-click maximise, the window menu, the edges and corners, and the three buttons.
+- **Not yet proven:** the frame by hand on a compositor (W3).
+- **Tech-Debt:** W3 now tracks that check. W14–W17 hold the frame's approximations and an engine flex bug the frame found.

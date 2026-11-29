@@ -58,7 +58,7 @@ void main()
     Quad quad = quads[index];
     uint kind = quad.mode.x & 0xFFu, t = quad.mode.x >> 8;
     // A transformed quad is drawn in its own coordinates: distances there scaled by the transform's scale are pixels.
-    vec2 p = gl_FragCoord.xy;
+    vec2 p = LIST_COORD;
     float scale = 1.0;
     if (t != 0u)
     {

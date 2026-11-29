@@ -1,5 +1,6 @@
 // The UI renderer's instances (UiRenderer.cs keeps the same layouts): positions in target pixels, colours as
-// 0xRRGGBBAA, clips as pixel rectangles (x0, y0, x1, y1) that a fragment's centre must lie in.
+// 0xRRGGBBAA, clips as pixel rectangles (x0, y0, x1, y1) that a fragment's centre must lie in; all in the list's
+// coordinates, which the frame's origin places in the target.
 
 struct Quad
 {
@@ -34,7 +35,11 @@ struct Picture
 layout(std430, set = 0, binding = 2) readonly buffer Glyphs { Glyph glyphs[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Pictures { Picture pictures[]; };
 
-layout(push_constant) uniform Frame { vec2 size; } frame;
+// The target's size, and where the list's origin is in it (a page inside a window's frame).
+layout(push_constant) uniform Frame { vec2 size; vec2 origin; } frame;
+
+// A fragment's centre in the list's coordinates (fragment shaders only).
+#define LIST_COORD (gl_FragCoord.xy - frame.origin)
 
 const vec2 Corners[6] = vec2[](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(0, 1));
 
@@ -45,7 +50,7 @@ vec4 unpackColour(uint rgba)
 
 vec4 toClip(vec2 pixel)
 {
-    return vec4(pixel / frame.size * 2.0 - 1.0, 0.0, 1.0);
+    return vec4((pixel + frame.origin) / frame.size * 2.0 - 1.0, 0.0, 1.0);
 }
 
 bool clipped(ivec4 clip, vec2 p)

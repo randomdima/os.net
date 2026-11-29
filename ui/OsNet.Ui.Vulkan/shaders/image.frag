@@ -13,7 +13,7 @@ void main()
 {
     Picture picture = pictures[index];
     int t = int(picture.paint.y);
-    vec2 p = gl_FragCoord.xy;
+    vec2 p = LIST_COORD;
     if (t != 0)
     {
         if (clipped(transforms[t].outer, p))

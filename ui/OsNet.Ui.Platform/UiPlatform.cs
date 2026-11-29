@@ -49,6 +49,30 @@ public static class UiCursors
     };
 }
 
+/// <summary>A window's state, as the system last configured it.</summary>
+[Flags]
+public enum UiWindowState
+{
+    None = 0,
+    Maximized = 1,
+    Fullscreen = 2,
+    /// <summary>Snapped to a side of the screen: drawn without a shadow or rounded corners, as maximised.</summary>
+    Tiled = 4,
+    /// <summary>The window has the keyboard focus: its title bar is drawn as the focused one.</summary>
+    Active = 8,
+}
+
+/// <summary>The edges a resize drags, as flags; a corner is two (xdg-shell's resize_edge values are the same).</summary>
+[Flags]
+public enum UiEdges
+{
+    None = 0,
+    Top = 1,
+    Bottom = 2,
+    Left = 4,
+    Right = 8,
+}
+
 /// <summary>
 /// Input as a platform delivers it during <see cref="UiPlatform.Wait"/>, on the UI thread, in the window's pixels (the
 /// screen's on os.net). Buttons are numbered as the DOM numbers them: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward.
@@ -112,6 +136,54 @@ public abstract class UiPlatform : IDisposable
 
     /// <summary>Opens the platform's window for <paramref name="app"/> at about <paramref name="width"/> by <paramref name="height"/>; the reason it cannot, else null.</summary>
     public abstract string Open(string app, int width, int height);
+
+    /// <summary>The window's title.</summary>
+    public string Title { get; protected set; } = "";
+
+    /// <summary>
+    /// The system draws no frame around the window (GNOME's Wayland): the app draws its title bar and borders, and moves,
+    /// resizes and minimises the window through the calls below. Its <see cref="Size"/> is then the frame's outside, and
+    /// the surface may be larger by a shadow (<see cref="SetWindowGeometry"/>).
+    /// </summary>
+    public virtual bool DrawsNoFrame => false;
+
+    public virtual UiWindowState State => UiWindowState.Active;
+
+    /// <summary>The window's rectangle in its surface, from the next frame presented on: what lies outside it is shadow.</summary>
+    public virtual void SetWindowGeometry(int x, int y, int width, int height)
+    {
+    }
+
+    /// <summary>The smallest size the window may be resized to.</summary>
+    public virtual void SetMinimumSize(int width, int height)
+    {
+    }
+
+    /// <summary>The system moves the window with the pointer, from the press being delivered.</summary>
+    public virtual void BeginMove()
+    {
+    }
+
+    /// <summary>The system resizes the window by <paramref name="edges"/> with the pointer, from the press being delivered.</summary>
+    public virtual void BeginResize(UiEdges edges)
+    {
+    }
+
+    public virtual void Minimize()
+    {
+    }
+
+    public virtual void SetMaximized(bool maximized)
+    {
+    }
+
+    /// <summary>The system's menu for the window, at a point in the surface.</summary>
+    public virtual void ShowWindowMenu(int x, int y)
+    {
+    }
+
+    /// <summary>The app is asked to stop, as by the window's close.</summary>
+    public void Close() => RequestStop();
 
     protected void RequestStop() => _stop.Cancel();
 

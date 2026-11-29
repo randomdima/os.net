@@ -142,13 +142,15 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     private VkImage[] _images = [];
     private VkImageView[] _views = [];
     private readonly VkPresentModeKHR _mode;
+    private readonly bool _translucent;
     private int _frame;
 
-    private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode, VkExtent2D requested)
+    private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode, VkExtent2D requested, bool translucent)
     {
         _gpu = gpu;
         Format = format;
         _mode = mode;
+        _translucent = translucent;
         _surface = surface;
         RequestedExtent = requested;
         var poolInfo = new VkCommandPoolCreateInfo { flags = VkCommandPoolCreateFlags.ResetCommandBuffer, queueFamilyIndex = gpu.QueueFamily };
@@ -181,6 +183,9 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     /// <summary>The extent for a surface that leaves it to the swapchain (a window's size); a display's surface has its own.</summary>
     public VkExtent2D RequestedExtent { get; set; }
 
+    /// <summary>The compositor blends the frames' alpha (premultiplied) with what is behind the window: asked for, and the surface supports it.</summary>
+    public bool Translucent { get; private set; }
+
     /// <summary>The first display's surface and a swapchain on it; null, with the reason, when there is no screen to present to.</summary>
     public static ScreenPresenter TryCreate(Gpu gpu, VkFormat format, bool mailbox, out string reason)
     {
@@ -190,9 +195,10 @@ internal sealed unsafe class ScreenPresenter : IDisposable
 
     /// <summary>
     /// A swapchain on <paramref name="surface"/>, which the presenter then owns; null, with the reason, when the surface is
-    /// in use or the queue cannot present to it (the surface is destroyed then).
+    /// in use or the queue cannot present to it (the surface is destroyed then). <paramref name="translucent"/>: blend
+    /// with what is behind, where the surface can (a window's frame with its shadow).
     /// </summary>
-    public static ScreenPresenter TryCreate(Gpu gpu, VkSurfaceKHR surface, VkFormat format, bool mailbox, VkExtent2D requested, out string reason)
+    public static ScreenPresenter TryCreate(Gpu gpu, VkSurfaceKHR surface, VkFormat format, bool mailbox, VkExtent2D requested, out string reason, bool translucent = false)
     {
         VkBool32 supported;
         gpu.InstanceApi.vkGetPhysicalDeviceSurfaceSupportKHR(gpu.PhysicalDevice, gpu.QueueFamily, surface, &supported);
@@ -206,7 +212,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             }
             VkPresentModeKHR mode = mailbox && Supports(gpu, surface, VkPresentModeKHR.Mailbox) ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Fifo;
             reason = null;
-            return new ScreenPresenter(gpu, format, surface, mode, requested);
+            return new ScreenPresenter(gpu, format, surface, mode, requested, translucent);
         }
         catch (VulkanFailure e) when (e.Result == VkResult.ErrorNativeWindowInUseKHR)
         {
@@ -293,6 +299,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         VkSurfaceCapabilitiesKHR capabilities;
         Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
         VkExtent2D extent = ExtentFor(capabilities);
+        Translucent = _translucent && (capabilities.supportedCompositeAlpha & VkCompositeAlphaFlagsKHR.PreMultiplied) != 0;
         if (extent.width == 0 || extent.height == 0)
         {
             DestroySwapchain(old);
@@ -313,7 +320,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             imageUsage = VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.TransferSrc | VkImageUsageFlags.TransferDst,
             imageSharingMode = VkSharingMode.Exclusive,
             preTransform = VkSurfaceTransformFlagsKHR.Identity,
-            compositeAlpha = VkCompositeAlphaFlagsKHR.Opaque,
+            compositeAlpha = Translucent ? VkCompositeAlphaFlagsKHR.PreMultiplied : VkCompositeAlphaFlagsKHR.Opaque,
             presentMode = _mode,
             clipped = true,
             oldSwapchain = old,
