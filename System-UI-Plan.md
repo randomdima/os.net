@@ -201,3 +201,24 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
   U5.6 measures properly.
 - **Not yet:** booting into it. Until the screen hand-off (U5.3), a UI holding the lease would keep every other screen app out, so it starts on request.
+
+**U5.3 result (done, 2026-11-29).** The screen is handed over and back, input follows it, and a chord returns.
+
+- **Hand-off** (`ScreenService`):
+  - The system UI's lease (the app `SystemUi:App` names, `desktop` by default) yields: another app that asks for the screen gets it, and the system UI's lease is suspended.
+  - While suspended, the system UI's presents are kept and not scanned out.
+  - When that app's lease ends, the system UI's newest buffer is shown again. The scanout first takes back the system UI's own 2D resource, since it accepts a blob only from the resource lent to it.
+  - Other leases stay exclusive.
+  - The serial log records each change: "screen: handed from desktop (4) to triangle (7)", "screen: back to desktop (4)".
+- **Input follows the screen** (`InputService`). Queues remember the app that opened them. While the screen is lent, events go to the newest queue of the app holding it, or to none if it opened none, so a suspended system UI gets no keys. Without a known owner, the newest queue takes them, as in U2.
+- **Ctrl+Alt+Backspace** is the host's own and reaches no queue. It acts once per press, repeats and release included. It ends the shown lease:
+  - from an app the system UI handed the screen to, the system UI comes back;
+  - from the system UI, or any app with nothing under it, the console comes back.
+
+  An app sent back this way does not get the screen again in that run, because its presenter would take it straight back. The system UI ends, and the text shell is there.
+- **The desktop** starts a typed command line (`triangle 3`) when its first word names an app.
+- **Tests:**
+  - HostTests: routing to the screen owner, and the chord once per press (170 tests pass);
+  - the Venus step `run desktop 30`: after the U5.2 actions, `triangle 3` takes the screen and gives it back (VNC reads the desktop's header again), then the chord ends the desktop's lease and VNC reads the console.
+  - The full Venus suite passes (63 steps).
+- **Booting into the desktop** works with `Apps.Start=desktop` on the kernel command line. It is not the default yet: the suites' console steps read the console through VNC, and the default is §8's open decision.

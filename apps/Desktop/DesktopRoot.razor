@@ -47,7 +47,7 @@
     private IRunningApp selected;
     private string outputText = "";
 
-    private IEnumerable<string> Shown => installed.Where(name => name.Contains(filter, StringComparison.OrdinalIgnoreCase));
+    private IEnumerable<string> Shown => installed.Where(name => name.Contains(filter.Trim().Split(' ', 2)[0], StringComparison.OrdinalIgnoreCase));
 
     private int RunningCount => known.Count(app => app.State == AppState.Running);
 
@@ -104,18 +104,26 @@
 
     private void Filter(ChangeEventArgs e) => filter = (string)e.Value ?? "";
 
+    /// <summary>Enter starts the typed command line if its first word names an app ("triangle 3"), else the first app shown.</summary>
     private void LaunchOnEnter(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" && Shown.FirstOrDefault() is { } name)
+        if (e.Key != "Enter")
+            return;
+        string typed = filter.Trim();
+        string first = typed.Split(' ', 2)[0];
+        if (typed.Contains(' ') && installed.Contains(first, StringComparer.OrdinalIgnoreCase))
+            Launch(typed);
+        else if (Shown.FirstOrDefault() is { } name)
             Launch(name);
     }
 
-    private void Launch(string name)
+    private void Launch(string commandLine)
     {
+        string name = commandLine.Split(' ', 2)[0];
         IRunningApp app;
         try
         {
-            app = Apps.Start(name, new AppStartOptions { CaptureOutput = true });
+            app = Apps.Start(commandLine, new AppStartOptions { CaptureOutput = true });
         }
         catch (InvalidOperationException e)
         {

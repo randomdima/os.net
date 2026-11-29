@@ -14,8 +14,10 @@ namespace OsNet.Host
     /// their releases then.
     /// </summary>
     /// <remarks>
-    /// U2 routes by "newest open queue while lent", not by which app holds the lease: one app shows UI at a time, and a
-    /// Vulkan swapchain's lease is the front end's, not the app's object. U5's app isolation ties them exactly.
+    /// While the screen is lent, events go to the newest queue of the app that holds the screen (<see cref="ScreenOwner"/>,
+    /// System-UI-Plan.md U5.3), and to none if it opened none: a system UI the screen was handed over from gets no keys.
+    /// Without an owner known (0), the newest queue takes them, as in U2. Ctrl+Alt+Backspace is the host's own: it goes
+    /// to <see cref="ReturnRequested"/>, never to a queue.
     /// </remarks>
     /// <param name="isLent">Whether an app has the screen now (ScreenService.IsLent).</param>
     /// <param name="mode">The screen's size, which absolute pointers span and relative ones are kept within.</param>
@@ -33,8 +35,18 @@ namespace OsNet.Host
         private int _x, _y;
         private KeyboardLayout _layout = KeyboardLayout.Load("us") ?? KeyboardLayout.None;
         private int _dead;                                          // a dead key's character, waiting for the next key
+        private bool _returnHeld;                                   // the return chord's Backspace is down
 
         public string Layout => _layout.Name;
+
+        /// <summary>The app holding the screen (ScreenService.Owner); 0 when unknown.</summary>
+        public Func<int> ScreenOwner { get; init; } = () => 0;
+
+        /// <summary>The app on whose behalf a queue is opened (OsNet.Runtime.App.CurrentId in the host).</summary>
+        public Func<int> CurrentApp { get; init; } = () => 0;
+
+        /// <summary>Ctrl+Alt+Backspace was pressed: the screen goes back to whatever held it before, or to the console.</summary>
+        public Action ReturnRequested { get; set; }
 
         /// <summary>Caps Lock or Num Lock changed (keyboards show them on their LEDs); raised under the service's lock.</summary>
         public event Action<KeyModifiers> LocksChanged;
@@ -54,7 +66,7 @@ namespace OsNet.Host
             get
             {
                 lock (_lock)
-                    return isLent() && _queues.Count > 0 ? _queues[^1].Cursor : null;
+                    return Target()?.Cursor;
             }
         }
 
@@ -187,7 +199,16 @@ namespace OsNet.Host
         {
             lock (_lock)
             {
-                InputQueue target = isLent() && _queues.Count > 0 ? _queues[^1] : null;
+                InputQueue target = Target();
+                if (inputEvent.IsKey && inputEvent.Code < Keys && (IsReturnChord(inputEvent) || (_returnHeld && inputEvent.Key == NamedKey.Backspace)))
+                {
+                    // Once per press: the key's repeats and its release are the chord's too.
+                    bool down = inputEvent.Kind == InputEventKind.KeyDown;
+                    if (down && !_returnHeld)
+                        ReturnRequested?.Invoke();
+                    _returnHeld = down;
+                    return;
+                }
                 if (inputEvent.IsKey && inputEvent.Code < Keys)
                 {
                     if (inputEvent.Kind == InputEventKind.KeyUp)
@@ -214,6 +235,25 @@ namespace OsNet.Host
                 Delivered++;
             }
         }
+
+        /// <summary>Where events go now: the screen owner's newest queue while the screen is lent (any newest without a known owner); null otherwise.</summary>
+        private InputQueue Target()
+        {
+            if (!isLent() || _queues.Count == 0)
+                return null;
+            int owner = ScreenOwner();
+            if (owner == 0)
+                return _queues[^1];
+            for (int i = _queues.Count - 1; i >= 0; i--)
+            {
+                if (_queues[i].Owner == owner)
+                    return _queues[i];
+            }
+            return null;
+        }
+
+        private static bool IsReturnChord(in InputEvent e)
+            => e.Key == NamedKey.Backspace && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == (KeyModifiers.Control | KeyModifiers.Alt);
 
         /// <summary>A key no app takes, typed into the console: its text, a control character, or an editing key's ANSI sequence.</summary>
         private void Type(in InputEvent e)
@@ -325,7 +365,7 @@ namespace OsNet.Host
 
         public IInputQueue Open()
         {
-            var queue = new InputQueue(this);
+            var queue = new InputQueue(this) { Owner = CurrentApp() };
             lock (_lock)
             {
                 if (_queues.Count > 0)
@@ -355,7 +395,7 @@ namespace OsNet.Host
             lock (_lock)
             {
                 queue.Cursor = cursor;
-                if (_queues.Count > 0 && _queues[^1] == queue)
+                if (Target() == queue)
                     CursorChanged?.Invoke();
             }
         }
@@ -389,6 +429,9 @@ namespace OsNet.Host
 
         /// <summary>Set under the service's lock.</summary>
         internal PointerCursor Cursor;
+
+        /// <summary>The app that opened it (0: the host's own, or unknown).</summary>
+        internal int Owner { get; init; }
 
         public void SetCursor(PointerCursor cursor) => service.SetCursor(this, cursor);
 

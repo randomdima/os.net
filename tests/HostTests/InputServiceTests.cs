@@ -51,6 +51,51 @@ public sealed class InputServiceTests
     }
 
     [Fact]
+    public void EventsGoToTheScreenOwnersNewestQueueAndToNoneIfItOpenedNone()
+    {
+        int opening = 0, owner = 1;
+        var service = new InputService(() => true, () => (640, 400)) { CurrentApp = () => opening, ScreenOwner = () => owner };
+        opening = 1;
+        using IInputQueue desktop = service.Open();
+        opening = 2;
+        using IInputQueue app = service.Open();
+        service.Post(Key(InputEventKind.KeyDown, 4));
+        Assert.Single(Drain(desktop));                         // the newest queue is the app's, but the screen is the desktop's
+        Assert.Empty(Drain(app));
+        owner = 2;
+        service.Post(Key(InputEventKind.KeyUp, 4));            // the release follows its press
+        Assert.Single(Drain(desktop));
+        service.Post(Key(InputEventKind.KeyDown, 5));
+        Assert.Single(Drain(app));
+        owner = 3;                                             // a screen holder that reads no input: nobody gets keys
+        service.Post(Key(InputEventKind.KeyDown, 6));
+        Assert.Empty(Drain(desktop));
+        Assert.Empty(Drain(app));
+    }
+
+    [Fact]
+    public void CtrlAltBackspaceAsksToReturnOncePerPressAndReachesNoQueue()
+    {
+        int returns = 0;
+        var service = new InputService(() => true, () => (640, 400)) { ReturnRequested = () => returns++ };
+        using IInputQueue queue = service.Open();
+        service.Key(0xE0, true);                               // left Ctrl
+        service.Key(0xE2, true);                               // left Alt
+        Drain(queue);
+        service.Key(0x2A, true);                               // Backspace
+        service.Post(new InputEvent(InputEventKind.KeyDown, 0) { Code = 0x2A, Key = NamedKey.Backspace, Modifiers = KeyModifiers.Control | KeyModifiers.Alt });
+        service.Key(0x2A, false);
+        Assert.Equal(1, returns);
+        Assert.Empty(Drain(queue));
+        service.Key(0xE2, false);
+        service.Key(0xE0, false);
+        Drain(queue);
+        service.Key(0x2A, true);                               // without the modifiers it is a key again
+        Assert.Equal(1, returns);
+        Assert.Single(Drain(queue));
+    }
+
+    [Fact]
     public void AFullQueueDropsTheOldestAndCountsThem()
     {
         var service = new InputService(() => true, () => (640, 400));

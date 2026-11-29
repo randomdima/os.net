@@ -693,7 +693,8 @@ def drive_desktop(machine):
     """
     An action on the system UI (System-UI-Plan.md U5.2), by keyboard: Tab into the filter, "hello" and Enter start hello
     (which ends by itself); the filter emptied, "greets" and Enter start greetserver; Tab past its launch button to its
-    Stop, and Enter stops it.
+    Stop, and Enter stops it. Then (U5.3) "triangle 3" takes the screen from the desktop and gives it back when it ends,
+    read through VNC; Ctrl+Alt+Backspace takes it from the desktop, and the console is shown.
     """
     def key(name, down):
         return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
@@ -711,9 +712,20 @@ def drive_desktop(machine):
         time.sleep(2)
         press("tab", "tab", "ret")
         time.sleep(2)
+        # U5.3: the screen handed to a Vulkan sample, which ends by itself and gives it back; then Ctrl+Alt+Backspace
+        # takes it from the desktop, and the console is shown.
+        press("tab", "t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret")
+        time.sleep(7)
+        width, _, pixels = vnc_framebuffer(machine)
+        header = tuple(pixels[(5 * width + 5) * 3:(5 * width + 5) * 3 + 3])
+        print(f"system-test: desktop header at (5, 5) after the sample: {header}")
+        machine.input_events([key("ctrl", True), key("alt", True), key("backspace", True)])
+        machine.input_events([key("backspace", False), key("alt", False), key("ctrl", False)])
+        time.sleep(2)
+        failures = [] if header == (0x1E, 0x29, 0x3B) else [f"desktop: (5, 5) is {header} after the sample, not the desktop's header (30, 41, 59)"]
+        return failures + check_console_vnc(1280, 800)(machine)
     except (OSError, RuntimeError, ValueError) as e:
         return [f"desktop: {e}"]
-    return []
 
 
 def check_console_vnc(width, height):
@@ -1085,8 +1097,9 @@ VENUS_STEPS = [
     Step("run tasklist 8", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
                             "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
     # System-UI-Plan.md U5.2: the system UI starts an app that ends, and one that it stops, all by keys.
-    Step("run desktop 9", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
-                           "desktop: started greetserver as ", "desktop: stopped greetserver (", "desktop exited with 0"],
+    Step("run desktop 30", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
+                           "desktop: started greetserver as ", "desktop: stopped greetserver (", "desktop: started triangle as ",
+                           "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (", ") loses the screen", "desktop exited with "],
          PROMPT, (b"first frame presented", drive_desktop)),
     # Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
     Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",

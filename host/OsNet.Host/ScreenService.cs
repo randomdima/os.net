@@ -13,17 +13,34 @@ namespace OsNet.Host
     /// and flushes; or, with 3D and blobs, a blob shown in place (SET_SCANOUT_BLOB). The console keeps drawing on its own
     /// resource meanwhile, and is shown again, whole, when the lease ends.
     /// </summary>
-    internal sealed class ScreenService(IServiceProvider services) : IScreen
+    /// <remarks>
+    /// The system UI's lease (System-UI-Plan.md U5.3: the app <c>SystemUi:App</c> names, <c>desktop</c> by default) is
+    /// handed over: another app that asks for the screen gets it, the system UI's lease is suspended meanwhile (what it
+    /// shows is kept, not scanned out), and it is shown again when that app's lease ends. Other leases are exclusive.
+    /// </remarks>
+    internal sealed class ScreenService(IServiceProvider services, Microsoft.Extensions.Configuration.IConfiguration configuration) : IScreen
     {
         /// <summary>virtio-gpu reports no refresh rate; QEMU's displays refresh at about this.</summary>
         private const int RefreshMillihertz = 60_000;
 
+        private readonly Lock _lock = new Lock();
         private Lease _lease;
+        /// <summary>The system UI's lease while another app has the screen.</summary>
+        private Lease _under;
+        /// <summary>Apps <see cref="Back"/> took the screen from: they do not get it again (a presenter would take it back at once).</summary>
+        private readonly HashSet<int> _sentBack = new HashSet<int>();
 
         private VirtioGpu Gpu => services.GetService(typeof(VirtioGpu)) as VirtioGpu;
 
+        private string SystemUi => configuration["SystemUi:App"] ?? "desktop";
+
         /// <summary>Whether an app has the screen (a lease or a swapchain's): input goes to apps then (InputService).</summary>
         public bool IsLent => Volatile.Read(ref _lease) != null;
+
+        /// <summary>The app whose lease is shown, which input goes to; 0 for none, or a lease the host took itself.</summary>
+        public int Owner => Volatile.Read(ref _lease)?.Owner ?? 0;
+
+        private string NameOf(int app) => app == 0 ? "the host" : (services.GetService(typeof(Apps.AppManager)) as Apps.AppManager)?.FindRunning(app)?.Name ?? $"app {app}";
 
         public (int Width, int Height) Mode => Gpu?.Scanout is { } scanout ? Requested(Gpu, scanout) : (0, 0);
 
@@ -37,18 +54,33 @@ namespace OsNet.Host
         {
             if (Gpu is not { } gpu || gpu.Scanout is not { } scanout)
                 return null;
-            var lease = new Lease(this, gpu, scanout);
-            if (Interlocked.CompareExchange(ref _lease, lease, null) != null)
-                return null;
-            try
+            int app = OsNet.Runtime.App.CurrentId;
+            string name = NameOf(app);
+            var lease = new Lease(this, gpu, scanout, app, name == SystemUi);
+            lock (_lock)
             {
-                lease.Start();
-                return lease;
-            }
-            catch
-            {
-                Volatile.Write(ref _lease, null);
-                throw;
+                Lease shown = _lease;
+                if (_sentBack.Contains(app) || (shown != null && !(shown.YieldsToApps && shown.Owner != app && _under == null)))
+                    return null;
+                if (shown != null)
+                {
+                    shown.Suspend();
+                    _under = shown;
+                    Nucleus.Log($"screen: handed from {NameOf(shown.Owner)} ({shown.Owner}) to {name} ({app})\n");
+                }
+                _lease = lease;
+                try
+                {
+                    lease.Start();
+                    return lease;
+                }
+                catch
+                {
+                    _lease = _under;
+                    _under = null;
+                    _lease?.Resume();
+                    throw;
+                }
             }
         }
 
@@ -60,7 +92,57 @@ namespace OsNet.Host
             return lease != null;
         }
 
-        private sealed class Lease(ScreenService owner, VirtioGpu gpu, VirtioGpuScanout scanout) : IScreenLease
+        /// <summary>
+        /// Ctrl+Alt+Backspace (InputService): the shown lease ends, which shows what was under it: the system UI when the
+        /// screen was handed over from it, the console otherwise.
+        /// </summary>
+        public void Back()
+        {
+            Lease lease = Volatile.Read(ref _lease);
+            if (lease == null)
+                return;
+            Nucleus.Log($"screen: {NameOf(lease.Owner)} ({lease.Owner}) loses the screen (Ctrl+Alt+Backspace)\n");
+            if (lease.Owner != 0)
+            {
+                lock (_lock)
+                    _sentBack.Add(lease.Owner);
+            }
+            lease.Dispose();
+        }
+
+        /// <summary>A lease ended: the lease under it is shown again, or the console.</summary>
+        private void Ended(Lease lease, VirtioGpuScanout scanout)
+        {
+            lock (_lock)
+            {
+                if (_under == lease)
+                {
+                    _under = null;                      // the system UI ended while another app had the screen
+                    return;
+                }
+                if (_lease != lease)
+                    return;
+                _lease = _under;
+                _under = null;
+                if (_lease != null)
+                {
+                    Nucleus.Log($"screen: back to {NameOf(_lease.Owner)} ({_lease.Owner})\n");
+                    _lease.Resume();
+                }
+                else
+                {
+                    try
+                    {
+                        scanout.Show(null);
+                    }
+                    catch (VirtioGpuException)
+                    {
+                    }
+                }
+            }
+        }
+
+        private sealed class Lease(ScreenService owner, VirtioGpu gpu, VirtioGpuScanout scanout, int app, bool yieldsToApps) : IScreenLease
         {
             private readonly Lock _lock = new Lock();
             private VirtioGpuResource _resource;
@@ -68,6 +150,42 @@ namespace OsNet.Host
             private bool _blobShown;
             private int _errors;
             private int _disposed;
+            /// <summary>Another app has the screen: presents are kept, not shown (<see cref="Resume"/> shows the newest).</summary>
+            private bool _suspended;
+            private ScanoutBuffer _newest;
+
+            public int Owner => app;
+
+            public bool YieldsToApps => yieldsToApps;
+
+            public void Suspend()
+            {
+                lock (_lock)
+                    _suspended = true;
+            }
+
+            /// <summary>Shown again: the newest buffer it showed (or presented while suspended), or its 2D resource whole.</summary>
+            public void Resume()
+            {
+                lock (_lock)
+                {
+                    _suspended = false;
+                    if (IsLost)
+                        return;
+                    try
+                    {
+                        scanout.Show(_resource);                // the scanout takes a blob only from the resource lent to it
+                        if (_blobShown && _newest.Resource != 0)
+                            _ = scanout.ShowBlobAsync(_resource, (uint)_newest.Resource, VirtioGpuFormat.B8G8R8X8, _newest.Width, _newest.Height, _newest.Stride);
+                        else
+                            gpu.TransferAndFlush(_resource.Id, 0, 0, _resource.Width, _resource.Height, _resource.Stride);
+                    }
+                    catch (Exception e) when (e is VirtioGpuException or ObjectDisposedException)
+                    {
+                        Interlocked.Increment(ref _errors);
+                    }
+                }
+            }
 
             public void Start()
             {
@@ -105,11 +223,13 @@ namespace OsNet.Host
                         return;
                     try
                     {
-                        if (_blobShown)
+                        if (_blobShown && !_suspended)
                         {
                             scanout.Show(resource);
                             _blobShown = false;
                         }
+                        else if (_suspended)
+                            _blobShown = false;            // shown whole on resume
                         gpu.TransferAndFlush(resource.Id, x, y, width, height, resource.Stride);
                     }
                     catch (VirtioGpuException)
@@ -128,6 +248,9 @@ namespace OsNet.Host
                     if (IsLost)
                         return ValueTask.FromException(new ObjectDisposedException(nameof(IScreenLease), "the screen's lease ended"));
                     _blobShown = true;
+                    _newest = buffer;
+                    if (_suspended)
+                        return ValueTask.CompletedTask;
                     try
                     {
                         return scanout.ShowBlobAsync(_resource, (uint)buffer.Resource, VirtioGpuFormat.B8G8R8X8, buffer.Width, buffer.Height, buffer.Stride);
@@ -176,17 +299,16 @@ namespace OsNet.Host
                     if (Interlocked.Exchange(ref _disposed, 1) != 0)
                         return;
                     scanout.ModeRequested -= OnModeRequested;
+                }
+                owner.Ended(this, scanout);                     // shows what was under it before its resource goes
+                lock (_lock)
+                {
                     try
                     {
-                        scanout.Show(null);
                         gpu.Destroy(_resource);
                     }
                     catch (VirtioGpuException)
                     {
-                    }
-                    finally
-                    {
-                        Interlocked.CompareExchange(ref owner._lease, null, this);
                     }
                 }
             }
