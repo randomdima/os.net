@@ -119,4 +119,29 @@ public class FocusTests
         Assert.Equal(0x0000FFFFu, Id(document, "first").Style.Color.Rgba);
         Assert.Equal(0x800080FFu, Id(document, "never").Style.Color.Rgba);       // a list naming :visited keeps its other selectors
     }
+
+    [Fact]
+    public void AFocusedElementThatIsRemovedLosesTheFocus()
+    {
+        (Document document, _, Interaction interaction, _, _) = Setup();
+        Element button = Id(document, "button");
+        interaction.Focus(button, visible: true);
+        button.Parent!.RemoveChild(button);
+        interaction.KeyDown(UiKey.Tab, UiModifiers.None);
+        Assert.Same(Id(document, "one"), interaction.Focused);        // Tab starts again from the start
+    }
+
+    [Fact]
+    public void TabFindsElementsMadeSinceTheLastFrame()
+    {
+        (Document document, DocumentView view, Interaction interaction, _, _) = Setup();
+        Element made = document.CreateElement("button");
+        made.SetAttribute("id", "made");
+        made.TextContent = "new";
+        document.DocumentElement!.FirstElementChild!.NextElementSibling!.AppendChild(made);   // the end of the body, no frame since
+        interaction.Focus(Id(document, "jump"), visible: true);
+        interaction.KeyDown(UiKey.Tab, UiModifiers.None);
+        Assert.Same(made, interaction.Focused);
+        Assert.Equal(ViewChange.Repainted, view.Update(400, 300));     // laid out already: the frame paints it
+    }
 }

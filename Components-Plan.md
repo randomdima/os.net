@@ -201,3 +201,18 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
   The app prints `saved Ann, 18 px, dark, notifications on`, and VNC reads the dark background.
 - **Fixed on the way:** Space's release activated nothing. The bridge knew Space by its text, which a release does not carry, so it now knows it by its usage. htmlview had the bug too; U3's guest steps clicked rather than pressed Space.
+
+**U4.2 result (done, 2026-11-29).** A second app on the direct API, and what it found in the engine.
+
+- **`apps/TaskList`** (`tasklist`; `tasks` is taken by the runtime's async test app in the ramdisk) is a task list whose items the code makes:
+  - Enter in the new-task field, or Add, appends one;
+  - the filter makes the list anew as it is typed (`input` events);
+  - each item's × removes it.
+
+  Every change prints what is shown.
+- **Venus suite:** `run tasklist 5` by keyboard: "buy milk" added with Enter, "bu" typed into the filter (two shown), and the first shown task's × pressed with Enter. Both the settings and tasklist steps pass.
+- **The engine fixes it needed:**
+  - **A control's state exists from its first use** (`Element.Control`), not only from the first style pass. An app reading its filter field before the first frame got null.
+  - **An element a handler removes loses the focus, hover and press** (HTML's focusing fix-up). Focus falls back to none, and Tab starts again from the start.
+  - **Tab brings layout up to date first** (`DocumentView.EnsureLayout`: style and layout at the last frame's size, painting left to the next frame), so elements made since the last frame count as rendered. Keys arrive in batches between frames: the filter's new × buttons had no boxes yet, and Tab skipped them.
+- **The direct API was enough for both samples:** `CreateElement`, `AppendChild`, `RemoveChild`, `TextContent`, the class helpers, `GetElementById` and listeners. No builder was needed (§8's open detail: not now).

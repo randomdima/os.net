@@ -663,6 +663,25 @@ def drive_settings(machine):
     return [] if background == (0x11, 0x18, 0x27) else [f"settings: the background is {background}, not the dark theme's (17, 24, 39)"]
 
 
+def drive_tasks(machine):
+    """
+    An action on the tasklist sample (Components-Plan.md U4.2), by keyboard: a task typed into the new-task field and added
+    with Enter, "bu" typed into the filter (the list is made anew as it is typed), and the first shown task's × pressed.
+    """
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    try:
+        time.sleep(0.5)
+        for name in ["tab", "b", "u", "y", "spc", "m", "i", "l", "k", "ret", "tab", "tab", "b", "u", "tab", "ret"]:
+            machine.input_events([key(name, True)])
+            machine.input_events([key(name, False)])
+        time.sleep(0.5)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"tasks: {e}"]
+    return []
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -1028,6 +1047,9 @@ VENUS_STEPS = [
     # Components-Plan.md U4.1: a C# app on the UI host, driven by keyboard: its handlers switch the theme, resize, save.
     Step("run settings 5", ["on the screen", "settings: theme dark", "settings: saved Ann, 18 px, dark, notifications on", "settings exited with 0"],
          PROMPT, (b"first frame presented", drive_settings)),
+    # Components-Plan.md U4.2: a list made in code: added to, filtered as typed, an item removed.
+    Step("run tasklist 5", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
+                            "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",

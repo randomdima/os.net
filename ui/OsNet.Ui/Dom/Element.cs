@@ -67,8 +67,10 @@ namespace OsNet.Ui.Dom
 
         public ElementState State { get; private set; }
 
-        /// <summary>The element's form-control state, when it is one and it was made (<see cref="FormControl.Of"/>).</summary>
-        public FormControl Control { get; internal set; }
+        /// <summary>The element's form-control state when it is a control (made on first use); null for any other element.</summary>
+        public FormControl Control => ControlState ?? FormControl.Of(this);
+
+        internal FormControl ControlState;
 
         /// <summary>Sets or clears <paramref name="state"/>; true when that changed it. The caller tells the style engine (StyleEngine.StateChanged).</summary>
         internal bool SetState(ElementState state, bool on)

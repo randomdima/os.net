@@ -101,6 +101,22 @@ namespace OsNet.Ui
             return change;
         }
 
+        /// <summary>
+        /// Styles and lays out what changed since the last frame, at the last frame's size, leaving the painting to the next
+        /// <see cref="Update"/>: what needs boxes between frames (Tab looking for the next rendered element) sees them.
+        /// </summary>
+        public void EnsureLayout()
+        {
+            if (_width < 0 || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty)) == 0)
+                return;
+            style.Style(document);
+            if ((document.Flags & (NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty)) == 0)
+                return;
+            layout.Layout(document, _width, _height);
+            Scroll.Clamp();
+            document.DocumentElement?.MarkDirty(NodeFlags.PaintDirty);     // the next frame paints what was laid out here
+        }
+
         private static double Milliseconds(long from, long to) => (to - from) * 1000.0 / Stopwatch.Frequency;
     }
 }

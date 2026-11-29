@@ -194,10 +194,10 @@ namespace OsNet.Ui.Dom
         /// <summary>The element's control, made on first use; null for an element that is not one.</summary>
         public static FormControl Of(Element element)
         {
-            if (element.Control != null)
-                return element.Control;
+            if (element.ControlState != null)
+                return element.ControlState;
             ControlKind kind = KindOf(element);
-            return kind == ControlKind.None ? null : element.Control = new FormControl(element, kind);
+            return kind == ControlKind.None ? null : element.ControlState = new FormControl(element, kind);
         }
 
         public static ControlKind KindOf(Element element)

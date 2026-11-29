@@ -152,6 +152,7 @@ namespace OsNet.Ui
 
         public void PointerDown(int button, int x, int y)
         {
+            ForgetRemoved();
             HitResult hit = view.List.HitTest(x, y);
             if (button == PrimaryButton && hit.Part is HitPart.VerticalThumb or HitPart.HorizontalThumb)
             {
@@ -222,6 +223,7 @@ namespace OsNet.Ui
         /// </summary>
         public void KeyDown(UiKey key, UiModifiers modifiers, int text = 0)
         {
+            ForgetRemoved();
             Element target = _focused ?? view.Document.DocumentElement;
             if (!Dispatch(UiEventType.KeyDown, target, button: (int)key, key: key, modifiers: modifiers, text: text))
                 return;                                                 // a listener prevented the key's default action
@@ -612,6 +614,7 @@ namespace OsNet.Ui
         /// </summary>
         private Element NextInOrder(Element current, bool backwards)
         {
+            view.EnsureLayout();                // elements made since the last frame have their boxes, so they count as rendered
             var order = new System.Collections.Generic.List<(int Key, int Position, Element Element)>();
             int position = 0;
             Collect(view.Document.DocumentElement);
@@ -751,6 +754,30 @@ namespace OsNet.Ui
 
             int Align(int position, int size, int offset, int client)
                 => start ? position : position < offset ? position : position + size > offset + client ? position + size - client : offset;
+        }
+
+        /// <summary>
+        /// HTML's focusing fix-up (§6.6.4): an element the document no longer holds (a handler removed it) is neither focused
+        /// nor hovered nor pressed; focus falls back to none, and Tab starts again from the start.
+        /// </summary>
+        private void ForgetRemoved()
+        {
+            if (_focused != null && !Connected(_focused))
+                (_focused, _focusWithin) = (null, null);
+            if (_hovered != null && !Connected(_hovered))
+                _hovered = null;
+            if (_active != null && !Connected(_active))
+                _active = null;
+            if (_pressed != null && !Connected(_pressed))
+                _pressed = null;
+
+            static bool Connected(Element element)
+            {
+                ParentNode node = element;
+                while (node.Parent != null)
+                    node = node.Parent;
+                return node is Document;
+            }
         }
 
         /// <summary>The pointer left the screen (or the document lost it): nothing is hovered or pressed any more.</summary>
