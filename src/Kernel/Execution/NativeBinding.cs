@@ -24,7 +24,7 @@ namespace OsNet.Kernel.Execution
     /// <para>What a method may bind depends on its assembly (Tech-Debt E19): the runtime layer (<c>System.Private.*</c>
     /// from the ramdisk's <c>/system</c>) binds anything; the system assemblies (<see cref="s_systemAssemblies"/>, from
     /// <c>/system</c>) also bind the privileged entry points; everything else, apps and the rest of the framework,
-    /// binds the app ABI only: <c>SystemNative_*</c>, <c>CryptoNative_*</c>, <c>OsNetApps_*</c>.</para>
+    /// binds the app ABI only: <c>SystemNative_*</c>, <c>CryptoNative_*</c>, <c>CompressionNative_*</c>, <c>OsNetApps_*</c>.</para>
     /// </remarks>
     internal static unsafe class NativeBinding
     {
@@ -168,7 +168,8 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>Kernel exports every assembly may bind: the BCL's own OS ABI.</summary>
         private static bool IsAppAbi(string name)
-            => name.StartsWith("SystemNative_", StringComparison.Ordinal) || name.StartsWith("CryptoNative_", StringComparison.Ordinal);
+            => name.StartsWith("SystemNative_", StringComparison.Ordinal) || name.StartsWith("CryptoNative_", StringComparison.Ordinal)
+               || name.StartsWith("CompressionNative_", StringComparison.Ordinal);
 
         /// <summary>Whether calls to <paramref name="method"/> go to a bound address instead of compiled IL.</summary>
         public static bool IsNative(MethodDesc method)

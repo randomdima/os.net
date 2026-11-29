@@ -25,10 +25,42 @@ namespace OsNet.Apps.Bcl
             Check("ImmutableArray", Immutable);
             Check("Uri", Uris);
             Check("Regex", Regexes);
+            Check("GZip, ZLib and Deflate streams", Compression);
             Check("GC under allocation pressure", AllocationPressure);
             Check("GC.Collect and WeakReference", WeakReferences);
             Check("GC.GetAllocatedBytesForCurrentThread", AllocatedBytesForCurrentThread);
             Check("finalizers", Finalizers);
+        }
+
+        /// <summary>System.IO.Compression over os.net's shim of its native zlib (host/OsNet.Platform/CompressionNative.cs): a round trip through each wrapper.</summary>
+        public static bool Compression()
+        {
+            byte[] data = System.Text.Encoding.ASCII.GetBytes(string.Concat(System.Linq.Enumerable.Repeat("os.net compresses its own streams. ", 400)));
+            foreach (int kind in new[] { 0, 1, 2 })
+            {
+                var packed = new System.IO.MemoryStream();
+                using (System.IO.Stream writer = kind switch
+                {
+                    0 => new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true),
+                    1 => new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true),
+                    _ => new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionLevel.SmallestSize, leaveOpen: true),
+                })
+                    writer.Write(data);
+                if (packed.Length >= data.Length / 4)
+                    return false;
+                packed.Position = 0;
+                var unpacked = new System.IO.MemoryStream();
+                using (System.IO.Stream reader = kind switch
+                {
+                    0 => new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionMode.Decompress),
+                    1 => new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionMode.Decompress),
+                    _ => new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionMode.Decompress),
+                })
+                    reader.CopyTo(unpacked);
+                if (!unpacked.ToArray().AsSpan().SequenceEqual(data))
+                    return false;
+            }
+            return true;
         }
 
         public static bool MathFunctions()
