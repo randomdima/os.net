@@ -66,7 +66,7 @@ namespace OsNet.Host
                 {
                     shown.Suspend();
                     _under = shown;
-                    Nucleus.Log($"screen: handed from {NameOf(shown.Owner)} ({shown.Owner}) to {name} ({app})\n");
+                    Nucleus.Log($"screen: handed from {NameOf(shown.Owner)} ({shown.Owner}) to {name} ({app}), {Environment.TickCount64} ms after boot\n");
                 }
                 _lease = lease;
                 try
@@ -126,7 +126,7 @@ namespace OsNet.Host
                 _under = null;
                 if (_lease != null)
                 {
-                    Nucleus.Log($"screen: back to {NameOf(_lease.Owner)} ({_lease.Owner})\n");
+                    Nucleus.Log($"screen: back to {NameOf(_lease.Owner)} ({_lease.Owner}), {Environment.TickCount64} ms after boot\n");
                     _lease.Resume();
                 }
                 else

@@ -12,9 +12,11 @@ public static class RazorHost
     /// Renders <typeparamref name="T"/> into the element <paramref name="containerId"/> of the <paramref name="shell"/>
     /// markup and runs it full screen for <paramref name="seconds"/> (0: until stopped). It prints, as <paramref name="app"/>, what
     /// the first render cost, and at the end what the last event cost; returns the host's exit code.
-    /// <paramref name="configureServices"/> adds what the components inject (the host's services they use).
+    /// <paramref name="configureServices"/> adds what the components inject (the host's services they use);
+    /// <paramref name="started"/> sees the page once the components rendered into it (to watch its frames).
     /// </summary>
-    public static int Run<T>(string app, string shell, int seconds, string containerId = "app", Action<IServiceCollection> configureServices = null) where T : IComponent
+    public static int Run<T>(string app, string shell, int seconds, string containerId = "app", Action<IServiceCollection> configureServices = null,
+        Action<UiPage> started = null) where T : IComponent
     {
         (var text, var glyphs) = UiHost.LoadText();
         var page = new UiPage(Path.Combine(AppContext.BaseDirectory, app + ".html"), shell, text, glyphs);
@@ -35,6 +37,7 @@ public static class RazorHost
             return 1;
         }
         page.BeforeFrame = renderer.Pump;
+        started?.Invoke(page);
         int code = UiHost.Run(app, page, seconds);
         Console.WriteLine($"{app}: last event {renderer.LastEventMilliseconds:F3} ms, {renderer.LastEventAllocated} B allocated (handler, re-render, diff, DOM edits)");
         return code;

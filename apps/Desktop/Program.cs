@@ -3,10 +3,11 @@ using OsNet.Apps;
 using OsNet.Devices;
 using OsNet.Ui.Components;
 
-// desktop [SECONDS]: os.net's system UI (System-UI-Plan.md U5.2): the installed apps to start, the running ones with
+// desktop [SECONDS] [--measure]: os.net's system UI (System-UI-Plan.md U5.2): the installed apps to start, the running ones with
 // their state and a Stop, and the captured output of the one selected. Razor components (DesktopRoot) on the engine.
 const string App = "desktop";
 int seconds = args.Length > 0 && int.TryParse(args[0], out int s) ? s : 0;
+Desktop.Measure.Enabled = args.Contains("--measure");
 
 const string Shell = """
     <!DOCTYPE html>
@@ -47,7 +48,10 @@ const string Shell = """
     """;
 
 IServiceProvider host = OsNet.Runtime.App.Services;
-return RazorHost.Run<Desktop.DesktopRoot>(App, Shell, seconds,
+int exitCode = RazorHost.Run<Desktop.DesktopRoot>(App, Shell, seconds, started: page => { if (Desktop.Measure.Enabled) Desktop.Measure.Watch(page); },
     configureServices: services => services.AddSingleton((IAppManager)host.GetService(typeof(IAppManager)))
         .AddSingleton((IShell)host.GetService(typeof(IShell))).AddSingleton((IInput)host.GetService(typeof(IInput)))
         .AddSingleton((ISystemStatus)host.GetService(typeof(ISystemStatus))).AddSingleton((IAppEnvironment)host.GetService(typeof(IAppEnvironment))));
+if (Desktop.Measure.Enabled)
+    Desktop.Measure.Report();
+return exitCode;

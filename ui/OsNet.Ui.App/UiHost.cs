@@ -68,7 +68,7 @@ public static class UiHost
         page.Render(renderer, screen.Width, screen.Height, app);
         pointer.Settle();
         double cost = screen.Present(readBack);
-        Console.WriteLine($"{app}: first frame presented, {cost:F2} ms on the app thread");
+        Console.WriteLine($"{app}: first frame presented, {cost:F2} ms on the app thread, {Environment.TickCount64} ms after boot");
         afterFirstFrame?.Invoke(page);
         var clock = Stopwatch.StartNew();
         int frames = 1;
@@ -106,6 +106,7 @@ public static class UiHost
                 }
                 screen.Present();
                 long presented = Stopwatch.GetTimestamp();
+                page.OnPresented(Stopwatch.GetElapsedTime(frameStart, presented).TotalMilliseconds);
                 frames++;
                 timings.Frame(frameStart, presented, pointer.OldestInput);
                 pointer.OldestInput = 0;

@@ -125,6 +125,30 @@
         Console.WriteLine($"desktop: {installed.Count} apps installed");
         Refresh();
         _ = WatchAppsAsync();
+        if (Desktop.Measure.Enabled)
+            _ = MeasureScriptAsync();
+    }
+
+    /// <summary>Causes the frames <see cref="Desktop.Measure"/> reports, a few seconds apart, then leaves the status alone.</summary>
+    private async Task MeasureScriptAsync()
+    {
+        try
+        {
+            await Task.Delay(3000, stopping.Token);
+            for (int i = 0; i < 5; i++)
+            {
+                TerminalPanel.Current?.Submit("help");
+                await Task.Delay(1000, stopping.Token);
+            }
+            Launch("triangle 2");
+            await Task.Delay(5000, stopping.Token);
+            Launch("hello");
+            await Task.Delay(3000, stopping.Token);
+            Console.WriteLine("desktop: measure: the script is done; status ticks alone from here");
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     /// <summary>Follows the app manager: each change re-reads the running apps, at the UI thread's next turn.</summary>
@@ -137,6 +161,7 @@
                 long version = Apps.Version;
                 await Apps.WaitForChangeAsync(version, stopping.Token);
                 Refresh();
+                Desktop.Measure.Cause = "apps";
                 StateHasChanged();
             }
         }
@@ -201,7 +226,7 @@
         }
         if (app == null)
             return;
-        Console.WriteLine($"desktop: started {app.Name} as {app.Id}");
+        Console.WriteLine($"desktop: started {app.Name} as {app.Id}, {Environment.TickCount64} ms after boot");
         Refresh();
         Select(app);
     }

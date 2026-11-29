@@ -23,6 +23,7 @@
             {
                 await Task.Delay(1000, stopping.Token);
                 Sample();
+                Desktop.Measure.Cause = "status";
                 StateHasChanged();
             }
         }
@@ -41,7 +42,7 @@
         text = $"up {up / 3600}:{up / 60 % 60:D2}:{up % 60:D2} · CPU {Math.Clamp(cpu, 0, 100):F0}% · memory {(now.MemoryBytes - now.MemoryFreeBytes) >> 20} of {now.MemoryBytes >> 20} MiB"
             + $" · heap {now.HeapBytes >> 20} MiB · {(now.NetworkUp ? now.NetworkAddress : "no network")}";
         previous = now;
-        if (++samples <= 2)
+        if (++samples <= 2 || Desktop.Measure.Enabled)
             Console.WriteLine($"desktop: status: {text}");
     }
 

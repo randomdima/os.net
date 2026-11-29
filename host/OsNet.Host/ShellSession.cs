@@ -19,7 +19,7 @@ namespace OsNet.Host
     /// </summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
         PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
-        TextReader reader = null, TextWriter writer = null)
+        ISystemStatus status, TextReader reader = null, TextWriter writer = null)
     {
         public const string Prompt = "os.net> ";
 
@@ -66,6 +66,8 @@ namespace OsNet.Host
                     _output.WriteLine("  time        UTC wall-clock time");
                     _output.WriteLine("  uptime      time since boot");
                     _output.WriteLine("  cpu         busy CPU time, context switches, wake IPIs and timer interrupts since boot");
+                    _output.WriteLine("  status      uptime, memory used and free, the managed heap, the network (what the system UI shows)");
+                    _output.WriteLine("  sleep S     wait S seconds (scripts)");
                     _output.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
                     _output.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
                     _output.WriteLine("  profile S   sample every CPU from now (S=start), or report the samples to the nucleus log (S=report)");
@@ -114,6 +116,15 @@ namespace OsNet.Host
                     return true;
                 case "cpu":
                     _output.WriteLine("  " + Nucleus.CpuTimes());
+                    return true;
+                case "status":
+                    ShowStatus();
+                    return true;
+                case "sleep":
+                    if (int.TryParse(argument, out int seconds) && seconds >= 0)
+                        lifetime.ApplicationStopping.WaitHandle.WaitOne(TimeSpan.FromSeconds(seconds));
+                    else
+                        _output.WriteLine("usage: sleep SECONDS");
                     return true;
                 case "uptime":
                     _output.WriteLine($"  up {Environment.TickCount64 / 1000.0:F3} s");
@@ -285,6 +296,13 @@ namespace OsNet.Host
                 => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                     ? int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out value)
                     : int.TryParse(text, out value);
+        }
+
+        private void ShowStatus()
+        {
+            SystemStatus s = status.Sample();
+            _output.WriteLine($"  up {s.UptimeNanoseconds / 1_000_000} ms, {s.Processors} CPUs, busy {s.BusyNanoseconds / 1_000_000} ms; memory {(s.MemoryBytes - s.MemoryFreeBytes) >> 20} MiB used, " +
+                $"{s.MemoryFreeBytes >> 20} MiB free of {s.MemoryBytes >> 20} MiB; heap {s.HeapBytes >> 20} MiB after {s.Collections} collections; network {s.NetworkAddress ?? "down"}");
         }
 
         private void ShowNetwork()

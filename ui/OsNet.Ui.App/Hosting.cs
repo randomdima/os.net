@@ -96,6 +96,15 @@ public sealed class UiPage
     }
 
     public DocumentView View => _view;
+
+    /// <summary>
+    /// A frame after the first was presented (System-UI-Plan.md U5.6): its stages' times, and its whole time on the app
+    /// thread from the update to the present, in milliseconds. Raised on the UI thread.
+    /// </summary>
+    public event Action<FrameCosts> Presented;
+
+    internal void OnPresented(double frameMilliseconds)
+        => Presented?.Invoke(new FrameCosts(_view.StyleMilliseconds, _view.LayoutMilliseconds, _view.PaintMilliseconds, LastInstancesMilliseconds, frameMilliseconds));
     public double LastInstancesMilliseconds { get; private set; }
 
     /// <summary>
@@ -619,3 +628,5 @@ internal static class Cursors
     }
 }
 
+/// <summary>What one frame cost on the app thread, in milliseconds (<see cref="UiPage.Presented"/>); layout 0 for a paint-only one.</summary>
+public readonly record struct FrameCosts(double Style, double Layout, double Paint, double Instances, double Frame);

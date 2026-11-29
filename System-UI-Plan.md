@@ -256,3 +256,32 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
   A status tick changes text, which is a layout change in this engine, not a paint-only one: U5.6 measures it against the budgets.
 - **Found on the way:** the desktop listed itself among the running apps, with a Stop. It no longer lists its own app (`IAppEnvironment`).
+
+**U5.6 result (done, 2026-11-29).** Measured in the Venus guest under KVM, booted into `desktop --measure` (`Apps.Start=desktop+40+--measure`). The same disk was booted twice: cold, then warm with the desktop's code-cache unit written by the first boot.
+
+- **Tools added:**
+  - `UiPage.Presented`, each frame's stage times;
+  - `desktop --measure`, which names each frame's cause (status tick, terminal output, app-list change, input), runs a script of its own (five `help` bursts, `triangle 2` taking the screen and giving it back, `hello`, then status ticks alone), and prints medians and maxima;
+  - times since boot on the first frame, the desktop's starts and the screen's hand-offs;
+  - shell commands `status` and `sleep S`.
+- **Results:**
+
+  | | Cold | Warm |
+  |---|---|---|
+  | Shell ready | 726 ms after boot | 583 ms |
+  | Desktop's first frame | 1,399 ms after boot (first render 160 ms, 10.5 MB; first frame 53 ms) | 804 ms (first render 53 ms, 6.4 MB; first frame 4.1 ms) |
+  | Start of `triangle` to the screen handed over | 33 ms | 43 ms |
+  | Status tick frames (32–33) | median 2.03 ms (layout 1.41), max 3.82 ms | median 1.99 ms (layout 1.30), max 5.33 ms |
+  | Terminal frames (5 bursts of ~30 lines, coalesced into 6 frames) | median 1.93 ms, max 5.38 ms | median 3.05 ms, max 4.76 ms |
+  | App-list frames (3–4) | median 2.86 ms, max 15.16 ms | median 2.88 ms, max 22.28 ms |
+  | CPU while idle (status ticks only) | 0–1% | 0–1% |
+  | Memory used before and after six relaunches of `razortasks` | 321 → 321 MiB | 316 → 316 MiB |
+
+- **Against §2:**
+  - **No work when nothing changes:** met. A status tick a second is the only work, at 0–1% CPU.
+  - **Status ticks within ≤ 2 ms:** met at the median. A tick is a text change, so it is a layout change in this engine and not paint-only. On this page (a few hundred elements) the whole layout takes about 1.3 ms, so the frame is about 2 ms; the worst tick was 5.3 ms.
+  - **A terminal line, a layout change, within ≤ 8 ms:** met, at most 5.4 ms per burst.
+  - **App-list changes:** met at the median. One frame per run, the first list change after the sample's start or return, took 15–22 ms. It was not traced further.
+  - **Boot to first frame:** stated: 0.8 s warm, 1.4 s cold.
+  - **Relaunches:** do not grow memory, Razor apps included (they unload since U5.0).
+- **On §3.4's choice:** the terminal's DOM lines meet the budget on this page. Neither S51's kept box tree nor a grid control is needed now. The 13.7 ms p90 seen in U5.4's keyboard-driven run came from input frames during first use. The measured run's input frame was 15 ms cold and 2 ms warm.

@@ -23,8 +23,19 @@
     private TerminalWriter output;
     private readonly CancellationTokenSource stopping = new();
 
+    /// <summary>The terminal of the desktop, for <see cref="Desktop.Measure"/>'s script.</summary>
+    public static TerminalPanel Current { get; private set; }
+
+    /// <summary>Runs <paramref name="line"/> as if typed and submitted.</summary>
+    public void Submit(string line)
+    {
+        command = line;
+        SubmitOnEnter(new KeyboardEventArgs { Key = "Enter" });
+    }
+
     protected override void OnInitialized()
     {
+        Current = this;
         output = new TerminalWriter(this);
         _ = RunSessionsAsync();
     }
@@ -156,6 +167,7 @@
                 _scheduled = false;
             }
             panel.Append(text);
+            Desktop.Measure.Cause = "terminal";
             panel.StateHasChanged();
         }
     }
