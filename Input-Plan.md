@@ -171,3 +171,25 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 - **Tests:**
   - **In the guest:** in the GPU suite, `apps/InputEcho` takes the screen, and a key and a click posted from the shell arrive as their five events.
   - **Host tests** (`InputServiceTests`) cover routing, releases on a focus change, and overflow. They caught a stray release reaching the new queue, now fixed.
+
+**I2 result (done, 2026-11-29).** virtio-input works: keyboard, mouse and tablet deliver to the screen's holder.
+
+- **The driver** (`host/OsNet.Drivers/Virtio/VirtioInput.cs`):
+  - At start it reads the device's name, its event types and its absolute ranges from the configuration space. It keeps 64 eight-byte buffers in the event queue, drained by a thread on the queue's MSI-X line.
+  - Device key repeat (value 2) is dropped.
+  - A report's motion is delivered at EV_SYN, or earlier when a key or button in the same report follows it.
+  - The status queue exists, kept for LEDs (I4).
+- **Key codes:** Linux key codes become USB HID usages (`host/OsNet.Drivers/Input/KeyUsages.cs`, shared with I3's PS/2), and keys that produce no text get their names there.
+- **The sink:** drivers deliver to `IInputSink`, which `InputService` implements.
+  - It keeps the modifier state.
+  - It turns the tablet's fractions and the mouse's moves into screen pixels, clamped to `ScreenService.Mode`.
+  - It reads the position a move starts from under its lock, since devices report on threads of their own. A relative move read outside the lock had raced the tablet's.
+- **Startup:** `InputDevices` starts every device at boot and logs it, for example `keyboard: QEMU Virtio Keyboard`.
+- **Ordering:** events of two different devices have no order between them. The test waits for one device's event to arrive before injecting the next device's.
+- **Tests:** in the GPU suite, one `inputecho` run gets I1's posted key and click, then from QMP:
+  - the tablet at the screen's middle, then the mouse by (5, −3);
+  - a click and the wheel;
+  - `a`, then Shift+`a`, with modifiers.
+
+  All 16 events arrive as sent.
+- **Text:** keys arrive without text until I4's layouts.

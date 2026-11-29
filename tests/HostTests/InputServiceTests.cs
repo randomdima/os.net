@@ -20,7 +20,7 @@ public sealed class InputServiceTests
     public void EventsGoToTheNewestQueueOnlyWhileTheScreenIsLent()
     {
         bool lent = false;
-        var service = new InputService(() => lent);
+        var service = new InputService(() => lent, () => (640, 400));
         using IInputQueue older = service.Open(), newer = service.Open();
         service.Post(Key(InputEventKind.KeyDown, 4));
         Assert.Equal(1, service.Unrouted);
@@ -33,7 +33,7 @@ public sealed class InputServiceTests
     [Fact]
     public void AReleaseGoesWhereItsPressWentAndAQueueThatLosesFocusGetsItsKeysReleased()
     {
-        var service = new InputService(() => true);
+        var service = new InputService(() => true, () => (640, 400));
         IInputQueue first = service.Open();
         service.Post(Key(InputEventKind.KeyDown, 0x2C));
         service.Post(Key(InputEventKind.KeyDown, 0x04));
@@ -53,7 +53,7 @@ public sealed class InputServiceTests
     [Fact]
     public void AFullQueueDropsTheOldestAndCountsThem()
     {
-        var service = new InputService(() => true);
+        var service = new InputService(() => true, () => (640, 400));
         using IInputQueue queue = service.Open();
         for (int i = 0; i < 600; i++)
             service.Post(new InputEvent(InputEventKind.PointerMove, i) { X = i });

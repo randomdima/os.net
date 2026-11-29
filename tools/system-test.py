@@ -523,6 +523,32 @@ def expect_lines(since, until, lines):
     return check
 
 
+def inject_virtio_input(machine):
+    """Before a step: the tablet to (16384, 8192), the mouse by (5, -3), a click, the wheel down, a, then Shift+a."""
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+    def button(name, down):
+        return {"type": "btn", "data": {"down": down, "button": name}}
+    # Each device reports on a thread of its own, so events of two devices have no order: the next waits for the last.
+    def arrived(line):
+        start = max(machine.transcript.rfind(b"started inputecho"), 0)
+        if machine.read_until(line, start=start) is None:
+            raise RuntimeError(f"no {line.decode()!r}")
+    try:
+        machine.input_events([{"type": "abs", "data": {"axis": "x", "value": 16384}}, {"type": "abs", "data": {"axis": "y", "value": 8192}}])
+        arrived(b"inputecho: PointerMove 640,200")
+        machine.input_events([{"type": "rel", "data": {"axis": "x", "value": 5}}, {"type": "rel", "data": {"axis": "y", "value": -3}}])
+        arrived(b"inputecho: PointerMove 645,197")
+        machine.input_events([button("left", True)])
+        machine.input_events([button("left", False)])
+        machine.input_events([button("wheel-down", True), button("wheel-down", False)])
+        for events in ([key("a", True)], [key("a", False)], [key("shift", True)], [key("a", True)], [key("a", False)], [key("shift", False)]):
+            machine.input_events(events)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"QMP input: {e}"]
+    return []
+
+
 def inject_input_probe(machine):
     """Before a step: a key, relative and absolute motion, a button and the wheel, through QMP."""
     try:
@@ -634,13 +660,19 @@ GPU_STEPS = [
     ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1280, 800))),
     ("gpu cursor", ["gpu: cursor defined and moved 20 times; all consumed, 0 dropped"]),
     ("gpu cursor hide", ["gpu: cursor hidden"]),
-    # Input-Plan.md I1: the input port delivers to the app that holds the screen; a key's press and release, then a click.
-    ("start inputecho 30 --count 5", ["started inputecho"]),
+    # Input-Plan.md I1, I2: the input port delivers to the app that holds the screen: a key and a click posted from the
+    # shell (I1), then the virtio tablet, mouse and keyboard through QMP (I2; the tablet's middle is the screen's, 1280x800).
+    ("start inputecho 30 --count 16", ["started inputecho"]),
     Step("input send key 0x04 a", ["input: key 04 sent"], before=wait_for(b"inputecho: listening with the screen", since=b"started inputecho")),
     ("input send click 10 20", ["input: click at 10,20 sent"]),
-    Step("input", ["events delivered"], after=expect_lines(since=b"started inputecho", until=b"inputecho: 5 events, 0 dropped", lines=[
-        "inputecho: KeyDown code 04 key Character text a", "inputecho: KeyUp code 04", "inputecho: PointerMove 10,20",
-        "inputecho: ButtonDown Left at 10,20", "inputecho: ButtonUp Left at 10,20"])),
+    Step("input", ["events delivered"], before=inject_virtio_input,
+         after=expect_lines(since=b"started inputecho", until=b"inputecho: 16 events, 0 dropped", lines=[
+             "inputecho: KeyDown code 04 key Character text a", "inputecho: KeyUp code 04", "inputecho: PointerMove 10,20",
+             "inputecho: ButtonDown Left at 10,20", "inputecho: ButtonUp Left at 10,20",
+             "inputecho: PointerMove 640,200", "inputecho: PointerMove 645,197", "inputecho: ButtonDown Left at 645,197",
+             "inputecho: ButtonUp Left at 645,197", "inputecho: Wheel 0,1 at 645,197", "inputecho: KeyDown code 04 key Character modifiers None",
+             "inputecho: KeyUp code 04 key Character modifiers None", "inputecho: KeyDown code e1 key Shift modifiers Shift",
+             "inputecho: KeyDown code 04 key Character modifiers Shift", "inputecho: KeyUp code e1 key Shift modifiers None"])),
     # The present path allocates nothing (GPU-Plan.md section 4.5a).
     ("gpu bench", ["gpu: bench: full-screen present", "over 100; 0 B allocated", "gpu: bench: one text row present", "over 200; 0 B allocated",
                    "gpu: bench: draw and present", "over 50; 0 B allocated"]),

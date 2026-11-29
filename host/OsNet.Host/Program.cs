@@ -41,14 +41,17 @@ namespace OsNet.Host
             builder.Services.AddSingleton(SystemNetwork.Stack);
             builder.Services.AddSingleton(SystemNetwork.Resolver);
             builder.Services.AddSingleton<GpuCommands>();
-            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new VirtioGpuDriver());
+            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new VirtioGpuDriver(), new VirtioInputDriver());
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));
             builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));
             builder.Services.AddHostedService<NucleusLifetime>();
             builder.Services.AddHostedService<TerminalService>();
             builder.Services.AddSingleton<ScreenService>();
-            builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent));
+            builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent,
+                () => services.GetRequiredService<ScreenService>().Mode));
+            builder.Services.AddSingleton<OsNet.Drivers.Input.IInputSink>(services => services.GetRequiredService<InputService>());
+            builder.Services.AddHostedService<InputDevices>();
             builder.Services.AddSingleton<VulkanService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<VulkanService>());
             builder.Services.AddSingleton<IAppResources>(services => services.GetRequiredService<VulkanService>());

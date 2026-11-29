@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using OsNet.Devices;
+using OsNet.Drivers.Input;
 
 namespace OsNet.Host
 {
@@ -16,7 +17,8 @@ namespace OsNet.Host
     /// Vulkan swapchain's lease is the front end's, not the app's object. U5's app isolation ties them exactly.
     /// </remarks>
     /// <param name="isLent">Whether an app has the screen now (ScreenService.IsLent).</param>
-    internal sealed class InputService(Func<bool> isLent)
+    /// <param name="mode">The screen's size, which absolute pointers span and relative ones are kept within.</param>
+    internal sealed class InputService(Func<bool> isLent, Func<(int Width, int Height)> mode) : IInputSink
     {
         private const int Keys = 256;
 
@@ -25,7 +27,69 @@ namespace OsNet.Host
         private readonly InputQueue[] _pressedBy = new InputQueue[Keys];
         private readonly KeyModifiers[] _pressedModifiers = new KeyModifiers[Keys];
 
+        private KeyModifiers _modifiers;
+        private int _x, _y;
+
         public long Delivered { get; private set; }
+
+        public KeyModifiers Modifiers => _modifiers;
+        public (int X, int Y) Pointer => (_x, _y);
+
+        // ---- from drivers (IInputSink): device-independent state, then events ----
+
+        public void Key(ushort usage, bool down)
+        {
+            KeyModifiers modifier = KeyUsages.Modifier(usage);
+            lock (_lock)
+            {
+                if (modifier != KeyModifiers.None)
+                    _modifiers = down ? _modifiers | modifier : _modifiers & ~modifier;
+                Post(new InputEvent(down ? InputEventKind.KeyDown : InputEventKind.KeyUp, System.Diagnostics.Stopwatch.GetTimestamp())
+                {
+                    Code = usage,
+                    Key = KeyUsages.Name(usage),
+                    Modifiers = _modifiers,
+                });
+            }
+        }
+
+        public void PointerAbsolute(float x, float y)
+        {
+            (int width, int height) = mode();
+            lock (_lock)
+                MoveTo((int)MathF.Round(x * Math.Max(width - 1, 0)), (int)MathF.Round(y * Math.Max(height - 1, 0)), width, height);
+        }
+
+        /// <summary>Devices report on threads of their own: the position a move starts from is read under the lock.</summary>
+        public void PointerRelative(int dx, int dy)
+        {
+            (int width, int height) = mode();
+            lock (_lock)
+                MoveTo(_x + dx, _y + dy, width, height);
+        }
+
+        private void MoveTo(int x, int y, int width, int height)
+        {
+            {
+                (_x, _y) = (Math.Clamp(x, 0, Math.Max(width - 1, 0)), Math.Clamp(y, 0, Math.Max(height - 1, 0)));
+                Post(new InputEvent(InputEventKind.PointerMove, System.Diagnostics.Stopwatch.GetTimestamp()) { X = _x, Y = _y, Modifiers = _modifiers });
+            }
+        }
+
+        public void Button(PointerButton button, bool down)
+        {
+            lock (_lock)
+                Post(new InputEvent(down ? InputEventKind.ButtonDown : InputEventKind.ButtonUp, System.Diagnostics.Stopwatch.GetTimestamp())
+                {
+                    Button = button, X = _x, Y = _y, Modifiers = _modifiers,
+                });
+        }
+
+        public void Wheel(int dx, int dy)
+        {
+            lock (_lock)
+                Post(new InputEvent(InputEventKind.Wheel, System.Diagnostics.Stopwatch.GetTimestamp()) { DeltaX = dx, DeltaY = dy, X = _x, Y = _y, Modifiers = _modifiers });
+        }
 
         /// <summary>Events with nowhere to go: no queue open, or the screen not lent (the console's, from I3).</summary>
         public long Unrouted { get; private set; }

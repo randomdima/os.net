@@ -75,6 +75,20 @@ namespace OsNet.Drivers.Pci
         public object Start(PciFunction function, IServiceProvider services) => new VirtioGpu(function);
     }
 
+    /// <summary>virtio-input keyboards, mice and tablets as <see cref="VirtioInput"/>s named <c>input0</c>, …, delivering to the host's <see cref="Input.IInputSink"/>.</summary>
+    public sealed class VirtioInputDriver : IPciDriver
+    {
+        public string Name => "virtio-input";
+        public string DevicePrefix => "input";
+        public Type ServiceType => typeof(VirtioInput);
+
+        public bool Matches(PciFunctionInfo function)
+            => function.VendorId == VirtioPciTransport.VendorId && function.DeviceId == VirtioPciTransport.ModernDeviceIdBase + VirtioInput.DeviceType;
+
+        public object Start(PciFunction function, IServiceProvider services)
+            => new VirtioInput(function, services.GetRequiredService<Input.IInputSink>());
+    }
+
     public static class PciServiceCollectionExtensions
     {
         /// <summary>
