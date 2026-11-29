@@ -49,9 +49,10 @@ namespace OsNet.Host
             builder.Services.AddHostedService<TerminalService>();
             builder.Services.AddSingleton<ScreenService>();
             builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent,
-                () => services.GetRequiredService<ScreenService>().Mode));
+                () => services.GetRequiredService<ScreenService>().Mode, Nucleus.ConsoleType));
             builder.Services.AddSingleton<OsNet.Drivers.Input.IInputSink>(services => services.GetRequiredService<InputService>());
             builder.Services.AddHostedService<InputDevices>();
+            builder.Services.AddHostedService<Ps2KeyboardService>();
             builder.Services.AddSingleton<VulkanService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<VulkanService>());
             builder.Services.AddSingleton<IAppResources>(services => services.GetRequiredService<VulkanService>());

@@ -648,8 +648,7 @@ def harness_steps():
 
 
 # Input-Plan.md I0: the virtio keyboard, mouse and tablet every system test's machine has (tools/qemu.sh attaches the same).
-INPUT_DEVICES = ["-device", "virtio-keyboard-pci,disable-legacy=on", "-device", "virtio-mouse-pci,disable-legacy=on",
-                 "-device", "virtio-tablet-pci,disable-legacy=on"]
+INPUT_DEVICES = ["virtio-keyboard-pci,disable-legacy=on", "virtio-mouse-pci,disable-legacy=on", "virtio-tablet-pci,disable-legacy=on"]
 
 # virtio-gpu's default mode is 1280x800 (QEMU's xres/yres); SeaBIOS gives Limine's framebuffer (VGA) 1024x768.
 GPU_STEPS = [
@@ -670,9 +669,9 @@ GPU_STEPS = [
              "inputecho: KeyDown code 04 key Character text a", "inputecho: KeyUp code 04", "inputecho: PointerMove 10,20",
              "inputecho: ButtonDown Left at 10,20", "inputecho: ButtonUp Left at 10,20",
              "inputecho: PointerMove 640,200", "inputecho: PointerMove 645,197", "inputecho: ButtonDown Left at 645,197",
-             "inputecho: ButtonUp Left at 645,197", "inputecho: Wheel 0,1 at 645,197", "inputecho: KeyDown code 04 key Character modifiers None",
+             "inputecho: ButtonUp Left at 645,197", "inputecho: Wheel 0,1 at 645,197", "inputecho: KeyDown code 04 key Character text a modifiers None",
              "inputecho: KeyUp code 04 key Character modifiers None", "inputecho: KeyDown code e1 key Shift modifiers Shift",
-             "inputecho: KeyDown code 04 key Character modifiers Shift", "inputecho: KeyUp code e1 key Shift modifiers None"])),
+             "inputecho: KeyDown code 04 key Character text A modifiers Shift", "inputecho: KeyUp code e1 key Shift modifiers None"])),
     # The present path allocates nothing (GPU-Plan.md section 4.5a).
     ("gpu bench", ["gpu: bench: full-screen present", "over 100; 0 B allocated", "gpu: bench: one text row present", "over 200; 0 B allocated",
                    "gpu: bench: draw and present", "over 50; 0 B allocated"]),
@@ -816,6 +815,9 @@ STEPS = [
     # Input-Plan.md I0: QMP reaches each virtio-input device; nothing in the guest reads them yet.
     Step("echo input", ["input"], before=inject_input_probe),
     ("keys:echo typed on ps2 42", ["typed on ps2 42"]),
+    # Input-Plan.md I3: the PS/2 keyboard through the host's input service into the line editor, with its editing keys.
+    ("keys:echo 13{left}2{end}4", ["1234"]),
+    ("keys:echo 1x23{left}{left}{left}{delete}", ["123\n"]),
     ("apps", ["hello", "fault", "diskhello", "web", "csc", "!Microsoft.", "!OsNet.", "!missinglib"]),
     ("run smoke", ["smoke exited with 0"]),
     ("run objects", ["objects exited with 0"]),
@@ -937,7 +939,11 @@ def main():
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
     qmp_path = os.path.join(work, "qmp.sock")
     command += ["-qmp", f"unix:{qmp_path},server=on,wait=off"]
-    command += INPUT_DEVICES
+    # Without a GPU the suite tests the PS/2 keyboard: QEMU gives keys to the last keyboard the guest enabled, which a
+    # virtio keyboard would be (Input-Plan.md I3). The GPU suites test the virtio keyboard.
+    for device in INPUT_DEVICES:
+        if "gpu" in options or hostmem or "keyboard" not in device:
+            command += ["-device", device]
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
     if "pcap" in options:
         command += ["-object", f"filter-dump,id=dump0,netdev=net0,file={options['pcap']}"]
@@ -1041,9 +1047,15 @@ def main():
         return qmp("input-send-event", events=events)
 
     def type_keys(text):
-        """Types `text` and Enter on the PS/2 keyboard through QEMU's monitor (sendkey), not the serial port."""
+        """
+        Types `text` and Enter on the keyboard through QEMU's monitor (sendkey), not the serial port. "{name}" is a key
+        by QEMU's name: {left}, {home}, {delete}.
+        """
         names = {" ": "spc", ".": "dot", "-": "minus", "/": "slash"}
-        for key in [names.get(c, c) for c in text] + ["ret"]:
+        keys = []
+        for token in re.findall(r"\{[a-z_]+\}|.", text):
+            keys.append(token[1:-1] if token.startswith("{") else names.get(token, token))
+        for key in keys + ["ret"]:
             monitor_command(f"sendkey {key} 20")            # keys go one at a time
 
     def send(line):

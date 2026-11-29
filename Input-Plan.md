@@ -193,3 +193,23 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
   All 16 events arrive as sent.
 - **Text:** keys arrive without text until I4's layouts.
+
+**I3 part 1 result (done, 2026-11-29).** The PS/2 keyboard goes through the input service (option b), and keys no app takes reach the console, from any keyboard.
+
+- **The nucleus** (`Ps2Keyboard.cs`, `Console/KeyEvents.cs`):
+  - Set 1 becomes HID usages, presses and releases, with the E0 keys and Pause (E1, a press and a release). Fake shifts are left out.
+  - The keyboard's own repeat is dropped by a down-state bit per usage, so Caps Lock no longer toggles on repeat.
+  - The events go into a ring that the host claims (`OsNetHost_KeyEventsClaim`, `OsNetHost_KeyEventsRead`).
+  - An overflow reads as "release every key".
+  - While nothing claims the ring (boot, the recovery shell, after `ReturnConsole`), the keyboard types into the console as before.
+- **The host:**
+  - `Ps2KeyboardService` posts the claimed events to `InputService`.
+  - Keys no queue takes type into the console through `OsNetHost_ConsoleType`: text from the US layout (I4 makes layouts data), control characters, and ANSI sequences for the arrows, Home, End and Delete. Pointer events with nowhere to go are dropped.
+  - Key events now carry their text, and Caps Lock is a locking modifier.
+- **The line editor** (`Terminal.ReadLine`) moves the cursor with the arrows, Home and End, and deletes with Delete, from the same sequences serial terminals send.
+- **Which keyboard each suite tests:** QEMU gives keys to the keyboard the guest enabled last, which is the virtio one once its driver runs.
+  - The default system suite therefore runs without a virtio keyboard and tests PS/2. The existing `keys:` step passes, and so do two new ones with the arrows, End and Delete.
+  - The GPU suites keep the virtio keyboard; key-down events there now carry their text.
+  - Full system suite: pass. GPU suite: pass, the recovery shell included.
+- **Host tests** (`ConsoleTypingTests`) cover text, Shift, Caps Lock, editing keys, control characters, and release-all after an overflow.
+- **Left for I3's part 2:** `Console.ReadKey` key mode (Tech-Debt S27).

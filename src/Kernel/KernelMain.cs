@@ -126,6 +126,7 @@ namespace OsNet.Kernel
             Drivers.Pci.PciBus.Initialize();
             ThreadDump.Initialize();
             Console.ConsoleInput.Initialize();
+            Console.KeyEvents.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();
         }

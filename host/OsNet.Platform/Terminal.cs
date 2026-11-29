@@ -61,13 +61,15 @@ namespace OsNet.Platform
             }
         }
 
-        /// <summary>Reads a line, echoing and editing it (Backspace).</summary>
+        /// <summary>
+        /// Reads a line, echoing and editing it: Backspace, Delete, the left and right arrows, Home and End, as ANSI
+        /// sequences (what serial terminals send, and what the input service types for those keys).
+        /// </summary>
         /// <returns>The line without its terminator; null when Ctrl+C abandons it or the console belongs to another thread.</returns>
         public string ReadLine()
         {
             Span<char> line = stackalloc char[MaxLineLength];
-            Span<char> echo = stackalloc char[1];
-            int length = 0;
+            int length = 0, cursor = 0;
             lock (_inputLock)
             {
                 while (true)
@@ -81,23 +83,89 @@ namespace OsNet.Platform
                             Write("\n");
                             return new string(line.Slice(0, length));
                         case '\b':
-                            if (length > 0)
+                            if (cursor > 0)
                             {
+                                line.Slice(cursor, length - cursor).CopyTo(line.Slice(cursor - 1));
+                                cursor--;
                                 length--;
-                                Write("\b \b");
+                                Write("\b");
+                                Redraw(line, cursor, length, erased: 1);
                             }
                             continue;
                         case EndOfText:
                             Write("^C\n");
                             return null;
+                        case Escape:
+                            switch (ReadSequence())
+                            {
+                                case 'D' when cursor > 0:
+                                    cursor--;
+                                    Write("\b");
+                                    break;
+                                case 'C' when cursor < length:
+                                    Write(line.Slice(cursor++, 1));
+                                    break;
+                                case 'H':
+                                    for (; cursor > 0; cursor--)
+                                        Write("\b");
+                                    break;
+                                case 'F':
+                                    Write(line.Slice(cursor, length - cursor));
+                                    cursor = length;
+                                    break;
+                                case '~' when cursor < length:      // Delete
+                                    line.Slice(cursor + 1, length - cursor - 1).CopyTo(line.Slice(cursor));
+                                    length--;
+                                    Redraw(line, cursor, length, erased: 1);
+                                    break;
+                            }
+                            continue;
                     }
                     if (c < ' ' || length == MaxLineLength)
                         continue;
-                    line[length++] = (char)c;
-                    echo[0] = (char)c;
-                    Write(echo);
+                    line.Slice(cursor, length - cursor).CopyTo(line.Slice(cursor + 1));
+                    line[cursor] = (char)c;
+                    length++;
+                    Write(line.Slice(cursor++, 1));
+                    Redraw(line, cursor, length, erased: 0);
                 }
             }
+        }
+
+        private const char Escape = '\x1b';
+
+        /// <summary>
+        /// The final character of an ANSI sequence after ESC: 'A'-'D' arrows, 'H' Home, 'F' End, '~' for "3~" (Delete);
+        /// anything else is read and ignored.
+        /// </summary>
+        private static char ReadSequence()
+        {
+            int c = Nucleus.ConsoleRead();
+            if (c != '[' && c != 'O')
+                return '\0';
+            int parameter = 0;
+            while (true)
+            {
+                c = Nucleus.ConsoleRead();
+                if (c < 0)
+                    return '\0';
+                if (c >= '0' && c <= '9')
+                    parameter = parameter * 10 + (c - '0');
+                else if (c == '~')
+                    return parameter == 3 ? '~' : parameter is 1 or 7 ? 'H' : parameter is 4 or 8 ? 'F' : '\0';
+                else
+                    return (char)c;
+            }
+        }
+
+        /// <summary>Rewrites the line from the cursor to its end (and blanks <paramref name="erased"/> cells past it), then puts the cursor back.</summary>
+        private void Redraw(ReadOnlySpan<char> line, int cursor, int length, int erased)
+        {
+            Write(line.Slice(cursor, length - cursor));
+            for (int i = 0; i < erased; i++)
+                Write(" ");
+            for (int i = cursor; i < length + erased; i++)
+                Write("\b");
         }
     }
 }

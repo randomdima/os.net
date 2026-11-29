@@ -131,10 +131,23 @@ namespace OsNet.Kernel.Execution
         /// OsNetHost_ReturnConsole: the console belongs to the nucleus again, so a host thread blocked reading it
         /// (the shell's) sees end of input and can stop.
         /// </summary>
-        public static void ReturnConsole() => ConsoleInput.Claim(s_runner);
+        public static void ReturnConsole()
+        {
+            KeyEvents.Claim(false);                 // the keyboard types into the console again, for the recovery shell
+            ConsoleInput.Claim(s_runner);
+        }
 
         /// <summary>OsNetHost_ConsoleRead: the next typed character, waiting for it; -1 while another thread owns the console.</summary>
         public static int ConsoleRead() => ConsoleInput.TryRead(out char c) ? c : -1;
+
+        /// <summary>OsNetHost_ConsoleType: a character typed into the console by the host's input service (keys no app holds).</summary>
+        public static void ConsoleType(char c) => ConsoleInput.Push(c);
+
+        /// <summary>OsNetHost_KeyEventsClaim: the host takes the PS/2 keyboard's key events (1), or gives them back (0).</summary>
+        public static void KeyEventsClaim(int claim) => KeyEvents.Claim(claim != 0);
+
+        /// <summary>OsNetHost_KeyEventsRead: waits for PS/2 key events (HID usages, 0x8000 on a release, 0xFFFF after an overflow); -1 once given back.</summary>
+        public static int KeyEventsRead(ushort* buffer, int capacity) => KeyEvents.Read(buffer, capacity);
 
         /// <summary>OsNetHost_GcStatistics: the collections since the last reset (<see cref="Runtime.GcStatistics"/>), as lines.</summary>
         public static int GcStatistics(char* buffer, int capacity, int reset)

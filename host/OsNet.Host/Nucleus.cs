@@ -18,6 +18,18 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_Reboot")]
         public static extern void Reboot();
 
+        /// <summary>Types a character into the console (the shell's line editor reads it), from keys no app holds.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ConsoleType")]
+        public static extern void ConsoleType(char c);
+
+        /// <summary>Takes (1) or gives back (0) the PS/2 keyboard's key events; given back, the keyboard types into the console itself.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_KeyEventsClaim")]
+        public static extern void KeyEventsClaim(int claim);
+
+        /// <summary>Waits for PS/2 key events: HID usages, 0x8000 set on a release, 0xFFFF after an overflow; -1 once given back.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_KeyEventsRead")]
+        public static extern int KeyEventsRead(ushort* buffer, int capacity);
+
         /// <summary>Gives the console back to the nucleus: a thread blocked reading it sees end of input.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_ReturnConsole")]
         public static extern void ReturnConsole();

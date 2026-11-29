@@ -63,3 +63,75 @@ public sealed class InputServiceTests
         Assert.Equal(88, events[0].X);
     }
 }
+
+/// <summary>Keys no app takes type into the console (Input-Plan.md I3): text, control characters, editing keys as ANSI sequences.</summary>
+public sealed class ConsoleTypingTests
+{
+    private static string Typed(Action<InputService> keys)
+    {
+        var typed = new System.Text.StringBuilder();
+        var service = new InputService(() => false, () => (640, 400), c => typed.Append(c));
+        keys(service);
+        return typed.ToString();
+    }
+
+    private static void Tap(InputService service, ushort usage)
+    {
+        service.Key(usage, down: true);
+        service.Key(usage, down: false);
+    }
+
+    [Fact]
+    public void TextShiftAndCapsLock()
+    {
+        Assert.Equal("aB1!", Typed(s =>
+        {
+            Tap(s, 0x04);
+            s.Key(0xE1, true);
+            Tap(s, 0x05);
+            s.Key(0xE1, false);
+            Tap(s, 0x1E);
+            s.Key(0xE5, true);
+            Tap(s, 0x1E);
+            s.Key(0xE5, false);
+        }));
+        Assert.Equal("Aa", Typed(s =>
+        {
+            Tap(s, 0x39);                   // Caps Lock on
+            Tap(s, 0x04);
+            Tap(s, 0x39);
+            Tap(s, 0x04);
+        }));
+    }
+
+    [Fact]
+    public void EditingKeysAndControlCharacters()
+    {
+        Assert.Equal("\x1b[D\x1b[H\x1b[3~\n\b\x03", Typed(s =>
+        {
+            Tap(s, 0x50);                   // left
+            Tap(s, 0x4A);                   // Home
+            Tap(s, 0x4C);                   // Delete
+            Tap(s, 0x28);                   // Enter
+            Tap(s, 0x2A);                   // Backspace
+            s.Key(0xE0, true);              // Ctrl+C
+            Tap(s, 0x06);
+            s.Key(0xE0, false);
+        }));
+    }
+
+    [Fact]
+    public void ReleasingEveryKeyAfterAnOverflowClearsTheModifiers()
+    {
+        var service = new InputService(() => true, () => (640, 400));
+        using IInputQueue queue = service.Open();
+        service.Key(0xE1, true);
+        service.Key(0x04, true);
+        service.ReleaseAllKeys();
+        Assert.Equal(KeyModifiers.None, service.Modifiers);
+        int releases = 0;
+        while (queue.TryRead(out InputEvent e))
+            releases += e.Kind == InputEventKind.KeyUp ? 1 : 0;
+        Assert.Equal(2, releases);
+    }
+}

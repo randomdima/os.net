@@ -8,7 +8,8 @@ namespace OsNet.Host
 {
     /// <summary>
     /// The input port's host side (Input-Plan.md §3.3): drivers post events here, and they go to the newest open queue
-    /// while the screen is lent, else to the console (Input-Plan I3; until then they are counted and dropped). A key's
+    /// while the screen is lent; otherwise keys type into the console (characters, and ANSI sequences for the editing
+    /// keys, which the line editor reads as a serial terminal's) and pointer events are dropped. A key's
     /// release goes where its press went, and only there; a queue that loses the events while keys it got are down gets
     /// their releases then.
     /// </summary>
@@ -18,7 +19,8 @@ namespace OsNet.Host
     /// </remarks>
     /// <param name="isLent">Whether an app has the screen now (ScreenService.IsLent).</param>
     /// <param name="mode">The screen's size, which absolute pointers span and relative ones are kept within.</param>
-    internal sealed class InputService(Func<bool> isLent, Func<(int Width, int Height)> mode) : IInputSink
+    /// <param name="console">Types a character into the console; null drops what no queue takes (tests).</param>
+    internal sealed class InputService(Func<bool> isLent, Func<(int Width, int Height)> mode, Action<char> console = null) : IInputSink
     {
         private const int Keys = 256;
 
@@ -44,10 +46,16 @@ namespace OsNet.Host
             {
                 if (modifier != KeyModifiers.None)
                     _modifiers = down ? _modifiers | modifier : _modifiers & ~modifier;
+                if (down && usage == 0x39)
+                    _modifiers ^= KeyModifiers.CapsLock;
+                NamedKey key = KeyUsages.Name(usage);
+                int text = down && key == NamedKey.Character && (_modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0
+                    ? UsLayout.Text(usage, (_modifiers & KeyModifiers.Shift) != 0, (_modifiers & KeyModifiers.CapsLock) != 0) : 0;
                 Post(new InputEvent(down ? InputEventKind.KeyDown : InputEventKind.KeyUp, System.Diagnostics.Stopwatch.GetTimestamp())
                 {
                     Code = usage,
-                    Key = KeyUsages.Name(usage),
+                    Key = key,
+                    Text = text,
                     Modifiers = _modifiers,
                 });
             }
@@ -127,10 +135,65 @@ namespace OsNet.Host
                 if (target == null)
                 {
                     Unrouted++;
+                    if (console != null && inputEvent.Kind == InputEventKind.KeyDown)
+                        Type(inputEvent);
                     return;
                 }
                 target.Enqueue(inputEvent);
                 Delivered++;
+            }
+        }
+
+        /// <summary>A key no app takes, typed into the console: its text, a control character, or an editing key's ANSI sequence.</summary>
+        private void Type(in InputEvent e)
+        {
+            if ((e.Modifiers & KeyModifiers.Control) != 0 && e.Key == NamedKey.Character)
+            {
+                int plain = UsLayout.Text(e.Code, shift: false, capsLock: false);
+                if (plain is >= 'a' and <= 'z')
+                    console((char)(plain - 'a' + 1));           // Ctrl+C is 0x03
+                else if (plain == '\\')
+                    console('\x1C');                            // the nucleus's thread dump
+                return;
+            }
+            string sequence = e.Key switch
+            {
+                NamedKey.ArrowUp => "\x1b[A",
+                NamedKey.ArrowDown => "\x1b[B",
+                NamedKey.ArrowRight => "\x1b[C",
+                NamedKey.ArrowLeft => "\x1b[D",
+                NamedKey.Home => "\x1b[H",
+                NamedKey.End => "\x1b[F",
+                NamedKey.Delete => "\x1b[3~",
+                NamedKey.Enter => "\n",
+                NamedKey.Backspace => "\b",
+                NamedKey.Tab => "\t",
+                _ => null,
+            };
+            if (sequence != null)
+            {
+                foreach (char c in sequence)
+                    console(c);
+            }
+            else if (e.Text is > 0 and < 0x10000)
+                console((char)e.Text);
+        }
+
+        /// <summary>Releases every key down, where its press went (a device lost releases); the modifiers go up with them.</summary>
+        public void ReleaseAllKeys()
+        {
+            lock (_lock)
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int code = 0; code < Keys; code++)
+                {
+                    if (_pressedBy[code] is { } queue)
+                    {
+                        _pressedBy[code] = null;
+                        queue.Enqueue(new InputEvent(InputEventKind.KeyUp, now) { Code = (ushort)code });
+                    }
+                }
+                _modifiers &= KeyModifiers.CapsLock | KeyModifiers.NumLock;
             }
         }
 
