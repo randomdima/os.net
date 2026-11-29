@@ -39,6 +39,9 @@ background-color | not | background | color | transparent | paint
 background-image | not | background | image | none | paint
 opacity | not | visual | alpha | 1 | paint
 visibility | inherited | visual | keyword: visible hidden | visible | paint
+# Interaction (Interaction-Plan.md §4.3, §4.10): what the pointer hits, and how it looks there. Both follow from paint.
+pointer-events | inherited | visual | keyword: auto none | auto | paint
+cursor | inherited | visual | keyword: auto default none pointer text move not-allowed grab grabbing wait progress crosshair help ew-resize ns-resize nesw-resize nwse-resize | auto | paint
 
 # ---- text and fonts
 color | inherited | text | color | black | paint

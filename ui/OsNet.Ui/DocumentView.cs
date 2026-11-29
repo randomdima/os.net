@@ -30,6 +30,7 @@ namespace OsNet.Ui
         private float _width = -1, _height = -1;
 
         public Document Document => document;
+        public StyleEngine Style => style;
         public LayoutEngine Layout => layout;
         public DisplayList List { get; } = new DisplayList();
 

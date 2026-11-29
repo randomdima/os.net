@@ -53,6 +53,8 @@ namespace OsNet.Ui.Css
         BackgroundImage,
         Opacity,
         Visibility,
+        PointerEvents,
+        Cursor,
         Color,
         TextAlign,
         WhiteSpace,
@@ -182,70 +184,85 @@ namespace OsNet.Ui.Css
         public const int Ridge = KnownAtoms.Count + 22;
         public const int Inset = KnownAtoms.Count + 23;
         public const int Outset = KnownAtoms.Count + 24;
-        public const int Start = KnownAtoms.Count + 25;
-        public const int End = KnownAtoms.Count + 26;
-        public const int Left = KnownAtoms.Count + 27;
-        public const int Right = KnownAtoms.Count + 28;
-        public const int Center = KnownAtoms.Count + 29;
-        public const int Justify = KnownAtoms.Count + 30;
-        public const int Normal = KnownAtoms.Count + 31;
-        public const int Nowrap = KnownAtoms.Count + 32;
-        public const int PreWrap = KnownAtoms.Count + 33;
-        public const int PreLine = KnownAtoms.Count + 34;
-        public const int BreakSpaces = KnownAtoms.Count + 35;
-        public const int Italic = KnownAtoms.Count + 36;
-        public const int Oblique = KnownAtoms.Count + 37;
-        public const int Row = KnownAtoms.Count + 38;
-        public const int RowReverse = KnownAtoms.Count + 39;
-        public const int Column = KnownAtoms.Count + 40;
-        public const int ColumnReverse = KnownAtoms.Count + 41;
-        public const int Wrap = KnownAtoms.Count + 42;
-        public const int WrapReverse = KnownAtoms.Count + 43;
-        public const int FlexStart = KnownAtoms.Count + 44;
-        public const int FlexEnd = KnownAtoms.Count + 45;
-        public const int SpaceBetween = KnownAtoms.Count + 46;
-        public const int SpaceAround = KnownAtoms.Count + 47;
-        public const int SpaceEvenly = KnownAtoms.Count + 48;
-        public const int Stretch = KnownAtoms.Count + 49;
-        public const int Baseline = KnownAtoms.Count + 50;
-        public const int SelfStart = KnownAtoms.Count + 51;
-        public const int SelfEnd = KnownAtoms.Count + 52;
-        public const int Medium = KnownAtoms.Count + 53;
-        public const int Thin = KnownAtoms.Count + 54;
-        public const int Thick = KnownAtoms.Count + 55;
-        public const int Bold = KnownAtoms.Count + 56;
-        public const int Bolder = KnownAtoms.Count + 57;
-        public const int Lighter = KnownAtoms.Count + 58;
-        public const int Smaller = KnownAtoms.Count + 59;
-        public const int Larger = KnownAtoms.Count + 60;
-        public const int Currentcolor = KnownAtoms.Count + 61;
-        public const int Transparent = KnownAtoms.Count + 62;
-        public const int XxSmall = KnownAtoms.Count + 63;
-        public const int XSmall = KnownAtoms.Count + 64;
-        public const int Large = KnownAtoms.Count + 65;
-        public const int XLarge = KnownAtoms.Count + 66;
-        public const int XxLarge = KnownAtoms.Count + 67;
-        public const int XxxLarge = KnownAtoms.Count + 68;
-        public const int Super = KnownAtoms.Count + 69;
-        public const int TextTop = KnownAtoms.Count + 70;
-        public const int TextBottom = KnownAtoms.Count + 71;
-        public const int Middle = KnownAtoms.Count + 72;
-        public const int Top = KnownAtoms.Count + 73;
-        public const int Bottom = KnownAtoms.Count + 74;
-        public const int Underline = KnownAtoms.Count + 75;
-        public const int Overline = KnownAtoms.Count + 76;
-        public const int LineThrough = KnownAtoms.Count + 77;
-        public const int Serif = KnownAtoms.Count + 78;
-        public const int SansSerif = KnownAtoms.Count + 79;
-        public const int Monospace = KnownAtoms.Count + 80;
-        public const int Cursive = KnownAtoms.Count + 81;
-        public const int Fantasy = KnownAtoms.Count + 82;
-        public const int SystemUi = KnownAtoms.Count + 83;
-        public const int Initial = KnownAtoms.Count + 84;
-        public const int Inherit = KnownAtoms.Count + 85;
-        public const int Unset = KnownAtoms.Count + 86;
-        public const int Revert = KnownAtoms.Count + 87;
-        public const int To = KnownAtoms.Count + 88;
+        public const int Default = KnownAtoms.Count + 25;
+        public const int Pointer = KnownAtoms.Count + 26;
+        public const int Text = KnownAtoms.Count + 27;
+        public const int Move = KnownAtoms.Count + 28;
+        public const int NotAllowed = KnownAtoms.Count + 29;
+        public const int Grab = KnownAtoms.Count + 30;
+        public const int Grabbing = KnownAtoms.Count + 31;
+        public const int Wait = KnownAtoms.Count + 32;
+        public const int Progress = KnownAtoms.Count + 33;
+        public const int Crosshair = KnownAtoms.Count + 34;
+        public const int Help = KnownAtoms.Count + 35;
+        public const int EwResize = KnownAtoms.Count + 36;
+        public const int NsResize = KnownAtoms.Count + 37;
+        public const int NeswResize = KnownAtoms.Count + 38;
+        public const int NwseResize = KnownAtoms.Count + 39;
+        public const int Start = KnownAtoms.Count + 40;
+        public const int End = KnownAtoms.Count + 41;
+        public const int Left = KnownAtoms.Count + 42;
+        public const int Right = KnownAtoms.Count + 43;
+        public const int Center = KnownAtoms.Count + 44;
+        public const int Justify = KnownAtoms.Count + 45;
+        public const int Normal = KnownAtoms.Count + 46;
+        public const int Nowrap = KnownAtoms.Count + 47;
+        public const int PreWrap = KnownAtoms.Count + 48;
+        public const int PreLine = KnownAtoms.Count + 49;
+        public const int BreakSpaces = KnownAtoms.Count + 50;
+        public const int Italic = KnownAtoms.Count + 51;
+        public const int Oblique = KnownAtoms.Count + 52;
+        public const int Row = KnownAtoms.Count + 53;
+        public const int RowReverse = KnownAtoms.Count + 54;
+        public const int Column = KnownAtoms.Count + 55;
+        public const int ColumnReverse = KnownAtoms.Count + 56;
+        public const int Wrap = KnownAtoms.Count + 57;
+        public const int WrapReverse = KnownAtoms.Count + 58;
+        public const int FlexStart = KnownAtoms.Count + 59;
+        public const int FlexEnd = KnownAtoms.Count + 60;
+        public const int SpaceBetween = KnownAtoms.Count + 61;
+        public const int SpaceAround = KnownAtoms.Count + 62;
+        public const int SpaceEvenly = KnownAtoms.Count + 63;
+        public const int Stretch = KnownAtoms.Count + 64;
+        public const int Baseline = KnownAtoms.Count + 65;
+        public const int SelfStart = KnownAtoms.Count + 66;
+        public const int SelfEnd = KnownAtoms.Count + 67;
+        public const int Medium = KnownAtoms.Count + 68;
+        public const int Thin = KnownAtoms.Count + 69;
+        public const int Thick = KnownAtoms.Count + 70;
+        public const int Bold = KnownAtoms.Count + 71;
+        public const int Bolder = KnownAtoms.Count + 72;
+        public const int Lighter = KnownAtoms.Count + 73;
+        public const int Smaller = KnownAtoms.Count + 74;
+        public const int Larger = KnownAtoms.Count + 75;
+        public const int Currentcolor = KnownAtoms.Count + 76;
+        public const int Transparent = KnownAtoms.Count + 77;
+        public const int XxSmall = KnownAtoms.Count + 78;
+        public const int XSmall = KnownAtoms.Count + 79;
+        public const int Large = KnownAtoms.Count + 80;
+        public const int XLarge = KnownAtoms.Count + 81;
+        public const int XxLarge = KnownAtoms.Count + 82;
+        public const int XxxLarge = KnownAtoms.Count + 83;
+        public const int Super = KnownAtoms.Count + 84;
+        public const int TextTop = KnownAtoms.Count + 85;
+        public const int TextBottom = KnownAtoms.Count + 86;
+        public const int Middle = KnownAtoms.Count + 87;
+        public const int Top = KnownAtoms.Count + 88;
+        public const int Bottom = KnownAtoms.Count + 89;
+        public const int Underline = KnownAtoms.Count + 90;
+        public const int Overline = KnownAtoms.Count + 91;
+        public const int LineThrough = KnownAtoms.Count + 92;
+        public const int Serif = KnownAtoms.Count + 93;
+        public const int SansSerif = KnownAtoms.Count + 94;
+        public const int Monospace = KnownAtoms.Count + 95;
+        public const int Cursive = KnownAtoms.Count + 96;
+        public const int Fantasy = KnownAtoms.Count + 97;
+        public const int SystemUi = KnownAtoms.Count + 98;
+        public const int Initial = KnownAtoms.Count + 99;
+        public const int Inherit = KnownAtoms.Count + 100;
+        public const int Unset = KnownAtoms.Count + 101;
+        public const int Revert = KnownAtoms.Count + 102;
+        public const int To = KnownAtoms.Count + 103;
         public const int Pre = KnownAtoms.Pre;       // also an element or attribute name
         public const int Content = KnownAtoms.Content;       // also an element or attribute name
         public const int Small = KnownAtoms.Small;       // also an element or attribute name
@@ -279,6 +296,21 @@ namespace OsNet.Ui.Css
             "ridge",
             "inset",
             "outset",
+            "default",
+            "pointer",
+            "text",
+            "move",
+            "not-allowed",
+            "grab",
+            "grabbing",
+            "wait",
+            "progress",
+            "crosshair",
+            "help",
+            "ew-resize",
+            "ns-resize",
+            "nesw-resize",
+            "nwse-resize",
             "start",
             "end",
             "left",
@@ -348,7 +380,7 @@ namespace OsNet.Ui.Css
 
     public static partial class CssProperties
     {
-        public const int Count = 67;
+        public const int Count = 69;
         public const int ShorthandCount = 19;
 
         private static readonly string[] LonghandNames =
@@ -398,6 +430,8 @@ namespace OsNet.Ui.Css
             "background-image",
             "opacity",
             "visibility",
+            "pointer-events",
+            "cursor",
             "color",
             "text-align",
             "white-space",
@@ -472,6 +506,8 @@ namespace OsNet.Ui.Css
             true,
             true,
             true,
+            true,
+            true,
             false,
             false,
             true,
@@ -538,6 +574,8 @@ namespace OsNet.Ui.Css
             CssGroup.Radius,
             CssGroup.Background,
             CssGroup.Background,
+            CssGroup.Visual,
+            CssGroup.Visual,
             CssGroup.Visual,
             CssGroup.Visual,
             CssGroup.Text,
@@ -612,6 +650,8 @@ namespace OsNet.Ui.Css
             1,
             0,
             1,
+            2,
+            3,
             0,
             1,
             2,
@@ -647,7 +687,7 @@ namespace OsNet.Ui.Css
             12,
             4,
             2,
-            2,
+            4,
             3,
             2,
             5,
@@ -665,7 +705,7 @@ namespace OsNet.Ui.Css
             0xF00UL,
             0xFUL,
             0x3UL,
-            0x3UL,
+            0xFUL,
             0x1UL,
             0x3UL,
             0x0UL,
@@ -718,6 +758,8 @@ namespace OsNet.Ui.Css
             CssGrammar.Color,
             CssGrammar.Image,
             CssGrammar.Alpha,
+            CssGrammar.Keyword,
+            CssGrammar.Keyword,
             CssGrammar.Keyword,
             CssGrammar.Color,
             CssGrammar.Keyword,
@@ -790,6 +832,8 @@ namespace OsNet.Ui.Css
             "none",
             "1",
             "visible",
+            "auto",
+            "auto",
             "black",
             "start",
             "normal",
@@ -862,6 +906,8 @@ namespace OsNet.Ui.Css
             null,
             null,
             [CssKeywords.Visible, CssKeywords.Hidden],
+            [CssKeywords.Auto, CssKeywords.None],
+            [CssKeywords.Auto, CssKeywords.Default, CssKeywords.None, CssKeywords.Pointer, CssKeywords.Text, CssKeywords.Move, CssKeywords.NotAllowed, CssKeywords.Grab, CssKeywords.Grabbing, CssKeywords.Wait, CssKeywords.Progress, CssKeywords.Crosshair, CssKeywords.Help, CssKeywords.EwResize, CssKeywords.NsResize, CssKeywords.NeswResize, CssKeywords.NwseResize],
             null,
             [CssKeywords.Start, CssKeywords.End, CssKeywords.Left, CssKeywords.Right, CssKeywords.Center, CssKeywords.Justify],
             [CssKeywords.Normal, CssKeywords.Pre, CssKeywords.Nowrap, CssKeywords.PreWrap, CssKeywords.PreLine, CssKeywords.BreakSpaces],
@@ -1003,28 +1049,30 @@ namespace OsNet.Ui.Css
             "background-image" => 42,
             "opacity" => 43,
             "visibility" => 44,
-            "color" => 45,
-            "text-align" => 46,
-            "white-space" => 47,
-            "text-decoration-line" => 48,
-            "text-decoration-color" => 49,
-            "font-family" => 50,
-            "font-size" => 51,
-            "font-weight" => 52,
-            "font-style" => 53,
-            "line-height" => 54,
-            "flex-direction" => 55,
-            "flex-wrap" => 56,
-            "justify-content" => 57,
-            "align-items" => 58,
-            "align-self" => 59,
-            "align-content" => 60,
-            "flex-grow" => 61,
-            "flex-shrink" => 62,
-            "flex-basis" => 63,
-            "order" => 64,
-            "row-gap" => 65,
-            "column-gap" => 66,
+            "pointer-events" => 45,
+            "cursor" => 46,
+            "color" => 47,
+            "text-align" => 48,
+            "white-space" => 49,
+            "text-decoration-line" => 50,
+            "text-decoration-color" => 51,
+            "font-family" => 52,
+            "font-size" => 53,
+            "font-weight" => 54,
+            "font-style" => 55,
+            "line-height" => 56,
+            "flex-direction" => 57,
+            "flex-wrap" => 58,
+            "justify-content" => 59,
+            "align-items" => 60,
+            "align-self" => 61,
+            "align-content" => 62,
+            "flex-grow" => 63,
+            "flex-shrink" => 64,
+            "flex-basis" => 65,
+            "order" => 66,
+            "row-gap" => 67,
+            "column-gap" => 68,
             _ => -1,
         };
 

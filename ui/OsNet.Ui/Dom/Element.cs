@@ -3,6 +3,29 @@ using System;
 namespace OsNet.Ui.Dom
 {
     /// <summary>
+    /// What interaction makes true of an element (Interaction-Plan.md §4.2): read by the interactive pseudo-classes, set by
+    /// input routing and behaviours, never through the document's API.
+    /// </summary>
+    [Flags]
+    public enum ElementState : byte
+    {
+        None = 0,
+
+        /// <summary>The pointer is over it or a descendant: <c>:hover</c>.</summary>
+        Hover = 1,
+
+        /// <summary>It, or a descendant, is being activated (a button held down on it): <c>:active</c>.</summary>
+        Active = 2,
+        Focus = 4,
+
+        /// <summary>Focused, and the focus should show (moved by the keyboard): <c>:focus-visible</c>.</summary>
+        FocusVisible = 8,
+
+        /// <summary>It or a descendant has the focus: <c>:focus-within</c>.</summary>
+        FocusWithin = 16,
+    }
+
+    /// <summary>
     /// An element: its tag, and its attributes as atom names with string values (UI-Engine-Plan.md §4.2). The id and the
     /// classes are kept as atoms too, since selectors match on them.
     /// </summary>
@@ -35,6 +58,18 @@ namespace OsNet.Ui.Dom
 
         /// <summary>The class attribute's names as atoms, in order, without repeats.</summary>
         public int[] Classes { get; private set; } = NoClasses;
+
+        public ElementState State { get; private set; }
+
+        /// <summary>Sets or clears <paramref name="state"/>; true when that changed it. The caller tells the style engine (StyleEngine.StateChanged).</summary>
+        internal bool SetState(ElementState state, bool on)
+        {
+            ElementState next = on ? State | state : State & ~state;
+            if (next == State)
+                return false;
+            State = next;
+            return true;
+        }
 
         public int AttributeCount => _count;
         public int AttributeName(int index) => _names[index];

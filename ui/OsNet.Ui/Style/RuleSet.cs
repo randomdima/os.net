@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using OsNet.Ui.Css;
+using OsNet.Ui.Dom;
 
 namespace OsNet.Ui.Style
 {
@@ -43,6 +44,9 @@ namespace OsNet.Ui.Style
     /// indexed by atom for ids, classes and tags, and a list for the rest. An element looks only in the buckets of its own
     /// id, classes and tag.
     /// </summary>
+    /// <summary>Compound <see cref="Compound"/> of <see cref="Selector"/> tests <see cref="States"/>.</summary>
+    internal readonly record struct StateTest(Selector Selector, int Compound, ElementState States);
+
     internal sealed class RuleSet
     {
         private static readonly RuleEntry[] None = [];
@@ -56,6 +60,7 @@ namespace OsNet.Ui.Style
             var tags = new Dictionary<int, List<RuleEntry>>();
             var universal = new List<RuleEntry>();
             var all = new List<RuleEntry>();
+            var states = new List<StateTest>();
             int order = 0;
             foreach (CssStyleSheet sheet in sheets)
             {
@@ -65,6 +70,12 @@ namespace OsNet.Ui.Style
                     {
                         var entry = new RuleEntry(selector, rule, sheet.Origin, order, all.Count);
                         all.Add(entry);
+                        for (int compound = 0; compound < selector.CompoundCount; compound++)
+                        {
+                            ElementState tested = selector.StatesTested(compound);
+                            if (tested != ElementState.None)
+                                states.Add(new StateTest(selector, compound, tested));
+                        }
                         SimpleSelector? key = selector.SubjectKey;
                         Dictionary<int, List<RuleEntry>> bucket = key?.Kind switch
                         {
@@ -90,10 +101,14 @@ namespace OsNet.Ui.Style
             _byTag = ToArray(tags);
             Universal = universal.ToArray();
             Entries = all.ToArray();
+            StateTests = states.ToArray();
         }
 
         public RuleEntry[] Universal { get; }
         public RuleEntry[] Entries { get; }
+
+        /// <summary>Every compound that tests an element state: the invalidation index for state changes (Interaction-Plan.md §4.2).</summary>
+        public StateTest[] StateTests { get; }
 
         public RuleEntry[] ById(int atom) => Bucket(_byId, atom);
         public RuleEntry[] ByClass(int atom) => Bucket(_byClass, atom);

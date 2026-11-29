@@ -25,6 +25,9 @@ namespace OsNet.Ui.Css
         FirstOfType,
         LastOfType,
         Empty,
+
+        /// <summary>An interactive pseudo-class: <see cref="SimpleSelector.Atom"/> is the <see cref="ElementState"/> flag it tests.</summary>
+        State,
     }
 
     /// <summary>One test of a compound selector: its kind, the atom it names (tag, id, class, attribute) and an attribute selector's value.</summary>
@@ -135,6 +138,29 @@ namespace OsNet.Ui.Css
             }
         }
 
+        /// <summary>The element states the compound tests (its interactive pseudo-classes).</summary>
+        internal ElementState StatesTested(int compound)
+        {
+            ElementState states = ElementState.None;
+            foreach (SimpleSelector simple in Compound(compound))
+            {
+                if (simple.Kind == SimpleSelectorKind.State)
+                    states |= (ElementState)simple.Atom;
+            }
+            return states;
+        }
+
+        /// <summary>Whether <paramref name="element"/> matches compound <paramref name="compound"/> with its state tests taken as true: whether a state change can make it match.</summary>
+        internal bool MatchesCompoundIgnoringState(int compound, Element element)
+        {
+            foreach (SimpleSelector simple in Compound(compound))
+            {
+                if (simple.Kind != SimpleSelectorKind.State && !MatchesSimple(simple, element))
+                    return false;
+            }
+            return true;
+        }
+
         private static bool MatchesCompound(ReadOnlySpan<SimpleSelector> compound, Element element)
         {
             foreach (SimpleSelector simple in compound)
@@ -184,6 +210,8 @@ namespace OsNet.Ui.Css
                             return false;
                     }
                     return true;
+                case SimpleSelectorKind.State:
+                    return ((int)element.State & simple.Atom) != 0;
             }
             string value = element.GetAttribute(simple.Atom);
             if (value == null)

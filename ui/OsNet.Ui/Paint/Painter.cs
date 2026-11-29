@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OsNet.Ui.Css;
+using OsNet.Ui.Dom;
 using OsNet.Ui.Layout;
 using OsNet.Ui.Style;
 
@@ -289,8 +290,13 @@ namespace OsNet.Ui.Paint
                     case BoxKind.Text:
                         if (Visible(child.Style))
                         {
+                            bool hittable = Hittable(child.Style);
                             foreach (TextFragment fragment in child.Fragments)
+                            {
                                 PaintText(child.Style, fragment, x, y);
+                                if (hittable)
+                                    _list.AddHitRegion(Snap(x + fragment.Rect.X, y + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height), child.Text.Parent as Element, text: true);
+                            }
                         }
                         break;
                     case BoxKind.Inline:
@@ -298,9 +304,12 @@ namespace OsNet.Ui.Paint
                         float opacity = Opacity(child);
                         if (opacity < 1)
                             _list.PushLayer(opacity);
-                        if ((child.PaintFlags & Decorated) != 0)
+                        bool hittable = Hittable(child.Style);
+                        foreach (LayoutRect rect in child.Pieces)
                         {
-                            foreach (LayoutRect rect in child.Pieces)
+                            if (hittable)
+                                _list.AddHitRegion(Snap(x + rect.X, y + rect.Y, rect.Width, rect.Height), child.Element);
+                            if ((child.PaintFlags & Decorated) != 0)
                                 Decorate(child.Style, x + rect.X, y + rect.Y, rect.Width, rect.Height, background: true);
                         }
                         PaintInlineContent(child, x, y);
@@ -344,8 +353,14 @@ namespace OsNet.Ui.Paint
 
         private static bool Visible(ComputedStyle style) => style.Visibility.Keyword != CssKeywords.Hidden;
 
+        /// <summary>Whether the pointer can hit what the style paints (CSS UI 4 §5.1: hidden boxes and pointer-events: none cannot).</summary>
+        private static bool Hittable(ComputedStyle style) => Visible(style) && style.PointerEvents.Keyword != CssKeywords.None;
+
+        /// <summary>The box's hit region, and its background and border where it has any.</summary>
         private void Decorate(LayoutBox box, int x, int y)
         {
+            if (box.Element != null && Hittable(box.Style))
+                _list.AddHitRegion(Snap(x, y, box.Width, box.Height), box.Element);
             if ((box.PaintFlags & Decorated) == 0)
                 return;
             bool canvas = box == layout.Root || box == _canvasSource;

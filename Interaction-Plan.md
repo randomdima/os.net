@@ -262,3 +262,32 @@ Each stage is a commit with its own tests, and results go into §9.
   - **Partition splicing and partial instance updates are not needed yet.** Repainting the whole list costs about 0.5 ms, and the renderer culls to the viewport (16 quads and 272 glyphs here), so its update costs 0.07 ms. They stay with U3.7 for when damage-limited redraw needs them.
   - **Layout's allocations are the open cost.** A layout change allocates 4.5 MB, because the box tree and its used values are built anew. That is acceptable for a hover, and not for animating a length every frame: §3.1 B (keeping the box tree, caching measurements) comes back at U3.6 if animations of lengths are to run without collections.
 - **The hover-frame budget (§8), proposed:** at most 2 ms of the UI thread for a paint-only change and at most 8 ms for a layout change, on this page in the guest. It is to be confirmed with the user.
+
+**U3.1 part 1 result (2026-11-29).** Element state, the interactive pseudo-classes with invalidation, hit testing in paint order, and pointer interaction in the engine and in htmlview.
+
+- **State:** `ElementState` flags on elements (Hover, Active, Focus, FocusVisible, FocusWithin). `:hover`, `:active`, `:focus`, `:focus-visible` and `:focus-within` are selector tests that read them. The other interactive pseudo-classes still drop their rule, with a diagnostic pointing at the later stages.
+- **Invalidation:** the rule set indexes every compound that tests a state. `StyleEngine.StateChanged` marks only the elements that such a compound matches when its state tests are ignored.
+  - A subject or ancestor position marks the element, whose restyle reaches its subtree.
+  - A sibling position marks the following sibling, or all of them.
+  - A hover with no rule that can match restyles nothing; `.tip:hover + .note` restyles only the note.
+- **Hit testing:** the painter records hit regions in paint order: border boxes, inline pieces, and text fragments marked as text. Each carries the clip in effect. `DisplayList.HitTest` takes the last region holding the point, so z-index, positioned layers and overflow clips decide as they do when painting.
+  - `pointer-events: none` and `visibility: hidden` make no regions; `pointer-events` joined the subset.
+  - Rounded clips hit as rectangles.
+  - `LayoutEngine.ElementAt` (I5) is gone.
+- **`Interaction`:**
+  - Pointer moves, presses and releases are hit-tested. The hover chain and, for the primary button, the active chain move with them, and the style engine hears of each state change.
+  - A click goes to the nearest common ancestor of the press and the release.
+  - The resolved `cursor` (`auto` is `text` over text, else `default`) is exposed. `cursor` joined the subset, and the user-agent sheet gives `a[href]` the pointer.
+  - Events are reported through `Dispatched`; listeners and default actions come with U3.2.
+- **htmlview:**
+  - Input-port events go to the interaction, with moves coalesced to the last of each batch. Hover and active styles redraw through `DocumentView`, and clicks are printed as before (`click Left at 100,30 on div.row.fixed` in the Venus suite).
+  - The cursor's image follows the CSS cursor: a hand for `pointer`, an I-beam for `text`, hidden for `none`, the system arrow otherwise.
+- **Tests:**
+  - `HitTestTests` covers the deepest box, padding, the canvas, relative offsets, z-index against tree order, overflow clips, `pointer-events: none`, hidden boxes, and text.
+  - `InteractionTests` checks four things:
+    - A hovered card equals the same rule written as a class, repainted without layout.
+    - A state change restyles only what can match.
+    - Active state and click targets follow the press and release.
+    - The cursor follows the hovered element.
+  - The Chromium style dumps were regenerated for the two new properties.
+- **Left for part 2:** Chromium references for the states and the guest check through VNC. The reference tool drives Chromium's command line, which cannot force `:hover`, so it will render state variants with the page's state selectors rewritten to an attribute it sets on the chain.

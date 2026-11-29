@@ -92,7 +92,7 @@ public class SelectorTests
     }
 
     [Theory]
-    [InlineData("a:hover", "test.css:1:3: warning: ':hover' needs interaction, which comes with U3; the rule is dropped")]
+    [InlineData("a:checked", "test.css:1:3: warning: ':checked' comes later in U3 (Interaction-Plan.md §5); the rule is dropped")]
     [InlineData("a::before", "test.css:1:2: warning: pseudo-elements are not supported; the rule is dropped")]
     [InlineData("a:nth-child(2)", "test.css:1:3: warning: ':nth-child()' is not supported in U1; the rule is dropped")]
     [InlineData("a, , b", "test.css:1:4: warning: a selector is missing; the rule is dropped")]

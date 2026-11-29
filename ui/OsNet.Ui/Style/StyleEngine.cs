@@ -114,6 +114,32 @@ namespace OsNet.Ui.Style
                 document.DocumentElement.MarkDirty(NodeFlags.StyleDirty);
         }
 
+        /// <summary>
+        /// <paramref name="changed"/> states of <paramref name="element"/> were set or cleared: marks for restyle only what a
+        /// selector testing them can now match or stop matching (Interaction-Plan.md §4.2). A state tested in the subject
+        /// dirties the element (its subtree is restyled with it); in an ancestor position, the element too, which reaches
+        /// its descendants; in a sibling position, the siblings after it.
+        /// </summary>
+        public void StateChanged(Element element, ElementState changed)
+        {
+            foreach (StateTest test in _rules.StateTests)
+            {
+                if ((test.States & changed) == 0 || !test.Selector.MatchesCompoundIgnoringState(test.Compound, element))
+                    continue;
+                if (test.Compound == 0 || test.Selector.Combinators[test.Compound - 1] is Combinator.Descendant or Combinator.Child)
+                {
+                    element.MarkDirty(NodeFlags.StyleDirty);
+                    continue;
+                }
+                for (Element sibling = element.NextElementSibling; sibling != null; sibling = sibling.NextElementSibling)
+                {
+                    sibling.MarkDirty(NodeFlags.StyleDirty);
+                    if (test.Selector.Combinators[test.Compound - 1] == Combinator.NextSibling)
+                        break;
+                }
+            }
+        }
+
         /// <summary>The most a <see cref="Style"/> call changed: what the next stages must redo (Interaction-Plan.md §3.1).</summary>
         public StyleChange LastChange { get; private set; }
 

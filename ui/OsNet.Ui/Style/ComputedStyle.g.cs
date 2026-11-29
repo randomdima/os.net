@@ -52,6 +52,8 @@ namespace OsNet.Ui.Style
         public CssValue BackgroundImage => Groups[7].Get(1);
         public CompactValue Opacity => Groups[8].Values[0];
         public CompactValue Visibility => Groups[8].Values[1];
+        public CompactValue PointerEvents => Groups[8].Values[2];
+        public CompactValue Cursor => Groups[8].Values[3];
         public CompactValue Color => Groups[9].Values[0];
         public CompactValue TextAlign => Groups[9].Values[1];
         public CompactValue WhiteSpace => Groups[9].Values[2];

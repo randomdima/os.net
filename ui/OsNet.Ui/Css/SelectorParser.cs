@@ -1,17 +1,18 @@
 using System;
 using System.Collections.Generic;
+using OsNet.Ui.Dom;
 
 namespace OsNet.Ui.Css
 {
     /// <summary>
     /// Selectors Level 4's grammar as far as U1's subset goes (UI-Plan.md §4.5): type, universal, id, class and attribute
-    /// selectors, the structural pseudo-classes, and the four combinators. Anything else makes the whole list invalid, as
-    /// CSS requires, with a warning saying what and where; interactive pseudo-classes are U3's.
+    /// selectors, the structural pseudo-classes, the state pseudo-classes (:hover, :active, :focus, :focus-visible,
+    /// :focus-within; Interaction-Plan.md U3.1), and the four combinators. Anything else makes the whole list invalid, as
+    /// CSS requires, with a warning saying what and where.
     /// </summary>
     public sealed class SelectorParser
     {
-        private static readonly string[] InteractivePseudoClasses =
-            ["hover", "focus", "active", "focus-within", "focus-visible", "visited", "link", "any-link", "checked", "disabled", "enabled", "target"];
+        private static readonly string[] InteractivePseudoClasses = ["visited", "link", "any-link", "checked", "disabled", "enabled", "target"];
 
         private readonly CssSyntax _syntax;
         private readonly CssToken[] _tokens;
@@ -277,10 +278,25 @@ namespace OsNet.Ui.Css
                 "empty" => SimpleSelectorKind.Empty,
                 _ => null,
             };
+            ElementState state = name switch
+            {
+                "hover" => ElementState.Hover,
+                "active" => ElementState.Active,
+                "focus" => ElementState.Focus,
+                "focus-visible" => ElementState.FocusVisible,
+                "focus-within" => ElementState.FocusWithin,
+                _ => ElementState.None,
+            };
+            if (state != ElementState.None)
+            {
+                compound.Add(new SimpleSelector(SimpleSelectorKind.State, (int)state));
+                _i++;
+                return true;
+            }
             if (kind == null)
             {
                 return Fail(_i, Array.IndexOf(InteractivePseudoClasses, name) >= 0
-                    ? $"':{name}' needs interaction, which comes with U3"
+                    ? $"':{name}' comes later in U3 (Interaction-Plan.md §5)"
                     : $"':{name}' is not a pseudo-class the engine knows");
             }
             compound.Add(new SimpleSelector(kind.Value));

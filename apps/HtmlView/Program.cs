@@ -229,7 +229,7 @@ internal sealed class Page
     /// <summary>The element under a screen pixel, as a selector would name it (<c>div#id.class</c>); "nothing" when none is.</summary>
     public string ElementAt(int x, int y)
     {
-        Element element = _layout.ElementAt(_document, LayoutUnits.FromPixels(x + 0.5f), LayoutUnits.FromPixels(y + 0.5f));
+        Element element = _view.List.HitTest(x, y).Element;
         return element == null ? "nothing" : ElementName(element);
     }
 
@@ -244,6 +244,8 @@ internal sealed class Page
         }
         return null;
     }
+
+    public string Name(Element element) => ElementName(element);
 
     private string ElementName(Element element)
     {
@@ -263,7 +265,7 @@ internal sealed class Page
     public void MeasureChanges(UiRenderer renderer, int width, int height, Func<double> frame, int changes, string targetId, string app)
     {
         Element target = targetId != null ? FindById(_document.DocumentElement, _atoms.Intern(targetId))
-            : _layout.ElementAt(_document, LayoutUnits.FromPixels(width / 2f), LayoutUnits.FromPixels(height / 2f));
+            : _view.List.HitTest(width / 2, height / 2).Element;
         target ??= _document.DocumentElement;
         int styleAttribute = _atoms.Intern("style");
         string original = target.GetAttribute(styleAttribute);
@@ -407,7 +409,9 @@ internal static class StopToken
 }
 
 /// <summary>
-/// The input port on os.net (Input-Plan.md I5): clicks are reported with the element under them, which U3 builds on.
+/// The input port on os.net (Input-Plan.md I5; Interaction-Plan.md U3.1): pointer events go to the page's
+/// <see cref="Interaction"/>, moves coalesced to the last of a batch, so hover and active styles follow them; clicks are
+/// reported with the element they went to; the cursor's image follows the CSS <c>cursor</c> under the pointer.
 /// Stock .NET has no port (nor OsNet.Abstractions): only methods that are not inlined name its types.
 /// </summary>
 internal sealed class PagePointer : IDisposable
@@ -415,8 +419,17 @@ internal sealed class PagePointer : IDisposable
     private readonly Page _page;
     private readonly string _app;
     private readonly IDisposable _queue;
+    private readonly Interaction _interaction;
+    private int _cursor = -1;
 
-    private PagePointer(Page page, string app, IDisposable queue) => (_page, _app, _queue) = (page, app, queue);
+    private PagePointer(Page page, string app, IDisposable queue)
+    {
+        (_page, _app, _queue) = (page, app, queue);
+        if (queue == null)
+            return;
+        _interaction = new Interaction(page.View, page.View.Style);
+        _interaction.Dispatched += Report;
+    }
 
     public static PagePointer Open(Page page, string app)
     {
@@ -433,6 +446,12 @@ internal sealed class PagePointer : IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static IDisposable OpenQueue() => (OsNet.Runtime.App.Services?.GetService(typeof(OsNet.Devices.IInput)) as OsNet.Devices.IInput)?.Open();
 
+    private void Report(UiEvent e)
+    {
+        if (e.Type == UiEventType.Click)
+            Console.WriteLine($"{_app}: click {(e.Button == Interaction.PrimaryButton ? "Left" : e.Button.ToString())} at {e.X},{e.Y} on {_page.Name(e.Target)}");
+    }
+
     /// <summary>Waits up to <paramref name="milliseconds"/> for input and handles what came; false without a port (nothing waited).</summary>
     public bool Process(int milliseconds) => _queue != null && ProcessQueue(milliseconds);
 
@@ -442,15 +461,103 @@ internal sealed class PagePointer : IDisposable
         var queue = (OsNet.Devices.IInputQueue)_queue;
         if (!queue.Wait(milliseconds))
             return true;
+        (int X, int Y)? move = null;
         while (queue.TryRead(out OsNet.Devices.InputEvent e))
         {
-            if (e.Kind == OsNet.Devices.InputEventKind.ButtonDown)
-                Console.WriteLine($"{_app}: click {e.Button} at {e.X},{e.Y} on {_page.ElementAt(e.X, e.Y)}");
+            if (e.Kind == OsNet.Devices.InputEventKind.PointerMove)
+            {
+                move = (e.X, e.Y);
+                continue;
+            }
+            if (move is { } pending)
+                _interaction.PointerMove(pending.X, pending.Y);
+            move = null;
+            if (e.Kind is OsNet.Devices.InputEventKind.ButtonDown or OsNet.Devices.InputEventKind.ButtonUp)
+            {
+                int button = e.Button switch
+                {
+                    OsNet.Devices.PointerButton.Left => 0, OsNet.Devices.PointerButton.Middle => 1, OsNet.Devices.PointerButton.Right => 2,
+                    OsNet.Devices.PointerButton.Back => 3, _ => 4,
+                };
+                if (e.Kind == OsNet.Devices.InputEventKind.ButtonDown)
+                    _interaction.PointerDown(button, e.X, e.Y);
+                else
+                    _interaction.PointerUp(button, e.X, e.Y);
+            }
+        }
+        if (move is { } last)
+            _interaction.PointerMove(last.X, last.Y);
+        if (_interaction.Cursor != _cursor)
+        {
+            _cursor = _interaction.Cursor;
+            queue.SetCursor(Cursors.For(_cursor));
         }
         return true;
     }
 
     public void Dispose() => _queue?.Dispose();
+}
+
+/// <summary>Pointer images for the CSS cursors htmlview shows (the system's arrow for the rest): black outline, white inside.</summary>
+internal static class Cursors
+{
+    private static OsNet.Devices.PointerCursor s_hand, s_beam;
+
+    public static OsNet.Devices.PointerCursor For(int keyword)
+    {
+        if (keyword == OsNet.Ui.Css.CssKeywords.None)
+            return OsNet.Devices.PointerCursor.Hidden;
+        if (keyword == OsNet.Ui.Css.CssKeywords.Pointer)
+            return s_hand ??= Draw(5, 0,
+            [
+                "    XX",
+                "   X..X",
+                "   X..X",
+                "   X..X",
+                "   X..XXX",
+                "   X..X..XXX",
+                "XX X..X..X..XX",
+                "X..X..X..X..X.X",
+                "X...X........X",
+                " X...........X",
+                "  X..........X",
+                "  X.........X",
+                "   X........X",
+                "    X......X",
+                "    XXXXXXXX",
+            ]);
+        if (keyword == OsNet.Ui.Css.CssKeywords.Text)
+            return s_beam ??= Draw(3, 8,
+            [
+                "XXX.XXX",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "   X",
+                "XXX.XXX",
+            ]);
+        return null;
+    }
+
+    private static OsNet.Devices.PointerCursor Draw(int hotX, int hotY, string[] rows)
+    {
+        int width = rows.Max(r => r.Length);
+        var pixels = new uint[width * rows.Length];
+        for (int y = 0; y < rows.Length; y++)
+            for (int x = 0; x < rows[y].Length; x++)
+                pixels[y * width + x] = rows[y][x] switch { 'X' => 0xFF000000, '.' => 0xFFFFFFFF, _ => 0 };
+        return new OsNet.Devices.PointerCursor(width, rows.Length, hotX, hotY, pixels);
+    }
 }
 
 /// <summary>A frame (B8G8R8A8 words) as a binary PPM, as the samples dump theirs for the GPU harness.</summary>

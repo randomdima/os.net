@@ -89,6 +89,16 @@ namespace OsNet.Ui.Paint
     public readonly record struct DisplayPartition(Element Element, int Parent, int Start, int End);
 
     /// <summary>
+    /// What the pointer can hit (Interaction-Plan.md §4.3): an element's border box (or an inline box's piece, or a text
+    /// fragment) where it is painted, clipped as its paint is. Recorded in paint order, so the last region holding a point
+    /// is the topmost there.
+    /// </summary>
+    public readonly record struct HitRegion(PixelRect Rect, PixelRect Clip, Element Element, bool Text);
+
+    /// <summary>The topmost element under a point, and whether the point is over its text there (for <c>cursor: auto</c>).</summary>
+    public readonly record struct HitResult(Element Element, bool OverText);
+
+    /// <summary>
     /// The display list (UI-Engine-Plan.md §4.8): a flat, backend-neutral sequence of commands in paint order, partitioned
     /// by stacking context, with side arrays for what does not fit a command. Arrays are reused across builds.
     /// </summary>
@@ -101,6 +111,11 @@ namespace OsNet.Ui.Paint
         public List<GradientStop> Stops { get; } = new List<GradientStop>();
         public List<GlyphRun> Runs { get; } = new List<GlyphRun>();
         public List<PlacedGlyph> Glyphs { get; } = new List<PlacedGlyph>();
+        public List<HitRegion> HitRegions { get; } = new List<HitRegion>();
+
+        // The intersection of the clips pushed so far, for the hit regions recorded under them.
+        private readonly List<PixelRect> _clips = new List<PixelRect>();
+        private static readonly PixelRect Unclipped = new PixelRect(int.MinValue / 2, int.MinValue / 2, int.MaxValue, int.MaxValue);
 
         /// <summary>The viewport's size in px: what the canvas covers.</summary>
         public int Width { get; internal set; }
@@ -115,6 +130,30 @@ namespace OsNet.Ui.Paint
             Stops.Clear();
             Runs.Clear();
             Glyphs.Clear();
+            HitRegions.Clear();
+            _clips.Clear();
+        }
+
+        /// <summary>Records that <paramref name="element"/> can be hit over <paramref name="rect"/>, under the clips in effect.</summary>
+        public void AddHitRegion(PixelRect rect, Element element, bool text = false)
+        {
+            if (element != null && rect.Width > 0 && rect.Height > 0)
+                HitRegions.Add(new HitRegion(rect, _clips.Count > 0 ? _clips[^1] : Unclipped, element, text));
+        }
+
+        /// <summary>The topmost region holding pixel (<paramref name="x"/>, <paramref name="y"/>); no element when none does.</summary>
+        /// <remarks>Clips are rectangles here: a rounded clip's corners still hit.</remarks>
+        public HitResult HitTest(int x, int y)
+        {
+            for (int i = HitRegions.Count - 1; i >= 0; i--)
+            {
+                HitRegion region = HitRegions[i];
+                if (Contains(region.Rect, x, y) && Contains(region.Clip, x, y))
+                    return new HitResult(region.Element, region.Text);
+            }
+            return default;
+
+            static bool Contains(PixelRect r, int x, int y) => x >= r.X && y >= r.Y && x - r.X < r.Width && y - r.Y < r.Height;
         }
 
         public void FillRect(PixelRect rect, CornerRadii radii, uint color)
@@ -140,10 +179,25 @@ namespace OsNet.Ui.Paint
 
         public void DrawImage(PixelRect rect, int image) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Image, Rect = rect, Index = image });
 
-        public void PushClip(PixelRect rect, CornerRadii radii) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushClip, Rect = rect, Radii = radii });
+        public void PushClip(PixelRect rect, CornerRadii radii)
+        {
+            Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushClip, Rect = rect, Radii = radii });
+            _clips.Add(_clips.Count > 0 ? Intersect(_clips[^1], rect) : rect);
+        }
 
         /// <summary>Ends the clip; one that clipped nothing is dropped with its push.</summary>
-        public void PopClip() => Pop(DisplayCommandKind.PushClip, DisplayCommandKind.PopClip);
+        public void PopClip()
+        {
+            Pop(DisplayCommandKind.PushClip, DisplayCommandKind.PopClip);
+            _clips.RemoveAt(_clips.Count - 1);
+        }
+
+        private static PixelRect Intersect(PixelRect a, PixelRect b)
+        {
+            int left = Math.Max(a.X, b.X), top = Math.Max(a.Y, b.Y);
+            int right = (int)Math.Min((long)a.X + a.Width, (long)b.X + b.Width), bottom = (int)Math.Min((long)a.Y + a.Height, (long)b.Y + b.Height);
+            return new PixelRect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+        }
 
         public void PushLayer(float opacity) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushLayer, Opacity = opacity });
 
