@@ -19,7 +19,11 @@ const string Shell = """
     .panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
     #launcher { width: 260px; }
     #running { width: 420px; }
-    #output { flex-grow: 1; }
+    .column { display: flex; flex-direction: column; gap: 16px; flex-grow: 1; }
+    #output pre { height: 180px; }
+    .terminal { height: 330px; overflow: hidden; font-family: monospace; font-size: 13px; white-space: pre; }
+    .line { height: 15px; }
+    #command { width: 100%; font-family: monospace; margin-top: 6px; }
     h2 { margin: 0 0 10px 0; font-size: 16px; color: #cbd5e1; }
     input { width: 220px; margin-bottom: 8px; }
     .apps { height: 560px; overflow: auto; }
@@ -36,4 +40,5 @@ const string Shell = """
 
 IServiceProvider host = OsNet.Runtime.App.Services;
 return RazorHost.Run<Desktop.DesktopRoot>(App, Shell, seconds,
-    configureServices: services => services.AddSingleton((IAppManager)host.GetService(typeof(IAppManager))));
+    configureServices: services => services.AddSingleton((IAppManager)host.GetService(typeof(IAppManager)))
+        .AddSingleton((IShell)host.GetService(typeof(IShell))));

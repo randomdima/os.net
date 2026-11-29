@@ -71,6 +71,63 @@ public class DesktopTests
         public IRunningApp Find(string id) => Apps.FirstOrDefault(app => app.Name == id);
     }
 
+    /// <summary>A shell that prompts and answers each line, on a thread of its own as the host's does.</summary>
+    private sealed class FakeShell : IShell
+    {
+        public Task RunSessionAsync(TextReader input, TextWriter output, CancellationToken cancellationToken = default) => Task.Run(() =>
+        {
+            output.Write("os.net> ");
+            while (input.ReadLine() is { } line)
+            {
+                output.WriteLine("you said " + line);
+                output.Write("os.net> ");
+            }
+        });
+    }
+
+    private static (DomRenderer, IServiceProvider) Desktop(Document document, FakeApps apps)
+    {
+        var services = new ServiceCollection().AddUiComponents().AddSingleton<IAppManager>(apps).AddSingleton<IShell>(new FakeShell()).BuildServiceProvider();
+        return (new DomRenderer(document, services), services);
+    }
+
+    private static List<string> Lines(Document document)
+        => StyleTests.Elements(document.DocumentElement!, "html:0").Select(e => e.Element).Where(e => e.HasClass("line")).Select(e => e.TextContent).ToList();
+
+    /// <summary>Pumps until <paramref name="done"/> holds: the shell answers from its own thread.</summary>
+    private static bool PumpUntil(DomRenderer renderer, Func<bool> done)
+    {
+        for (int i = 0; i < 200 && !done(); i++)
+        {
+            Thread.Sleep(10);
+            renderer.Pump();
+        }
+        return done();
+    }
+
+    [Fact]
+    public async Task TheTerminalRunsASessionTypedIntoAndShowsItsAnswers()
+    {
+        (Document document, DocumentView view) = HitTestTests.Page(Shell);
+        (DomRenderer renderer, _) = Desktop(document, new FakeApps());
+        using (renderer)
+        {
+            await renderer.AddComponentAsync<Desktop.DesktopRoot>(document.GetElementById("app"));
+            Assert.True(PumpUntil(renderer, () => Lines(document).LastOrDefault() == "os.net> "));
+            view.Update(1280, 800);
+            var interaction = new Interaction(view, view.Style);
+            interaction.KeyDown(UiKey.Tab, UiModifiers.None);
+            interaction.KeyDown(UiKey.Tab, UiModifiers.None);           // tabindex 1 is the filter, 2 the command field
+            Assert.Equal("command", interaction.Focused?.GetAttribute(document.Atoms.Intern("id")));
+            foreach (char c in "echo hi")
+                interaction.KeyDown(c == ' ' ? UiKey.Space : UiKey.Other, UiModifiers.None, c);
+            interaction.KeyDown(UiKey.Enter, UiModifiers.None);
+            Assert.True(PumpUntil(renderer, () => Lines(document).Contains("you said echo hi")));
+            Assert.Equal(["os.net> echo hi", "you said echo hi", "os.net> "], Lines(document));
+            Assert.Equal("", document.GetElementById("command").Control.Value);
+        }
+    }
+
     private static List<string> Rows(Document document)
         => StyleTests.Elements(document.DocumentElement!, "html:0").Select(e => e.Element).Where(e => e.HasClass("row")).Select(e => e.TextContent).ToList();
 
@@ -79,8 +136,8 @@ public class DesktopTests
     {
         (Document document, DocumentView view) = HitTestTests.Page(Shell);
         var apps = new FakeApps();
-        var services = new ServiceCollection().AddUiComponents().AddSingleton<IAppManager>(apps).BuildServiceProvider();
-        using var renderer = new DomRenderer(document, services);
+        (DomRenderer created, _) = Desktop(document, apps);
+        using DomRenderer renderer = created;
         await renderer.AddComponentAsync<Desktop.DesktopRoot>(document.GetElementById("app"));
         Assert.Equal(3, StyleTests.Elements(document.DocumentElement!, "html:0").Count(e => e.Element.HasClass("launch")));
         view.Update(1280, 800);

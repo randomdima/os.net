@@ -6,7 +6,7 @@
     <main>
         <section class="panel" id="launcher">
             <h2>Apps</h2>
-            <input id="filter" placeholder="Start an app" value="@filter" @oninput="Filter" @onkeydown="LaunchOnEnter">
+            <input id="filter" tabindex="1" placeholder="Start an app" value="@filter" @oninput="Filter" @onkeydown="LaunchOnEnter">
             <div class="apps">
                 @foreach (string name in Shown)
                 {
@@ -27,10 +27,16 @@
                 </div>
             }
         </section>
-        <section class="panel" id="output">
-            <h2>@(selected == null ? "Output" : $"Output of {selected.Name} ({selected.Id})")</h2>
-            <pre id="output-text">@outputText</pre>
-        </section>
+        <div class="column">
+            <section class="panel" id="output">
+                <h2>@(selected == null ? "Output" : $"Output of {selected.Name} ({selected.Id})")</h2>
+                <pre id="output-text">@outputText</pre>
+            </section>
+            <section class="panel" id="shell">
+                <h2>Terminal</h2>
+                <TerminalPanel />
+            </section>
+        </div>
     </main>
 </div>
 

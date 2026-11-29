@@ -78,39 +78,51 @@ public static class UiHost
         long loopAllocated = -1;
         int warmFrames = 0;
         // A frame is drawn only when the page changed (Interaction-Plan.md §4.1): input, or the screen's size, which is polled.
-        while (!stopping.IsCancellationRequested && (seconds == 0 || clock.Elapsed.TotalSeconds < seconds))
+        try
         {
-            int blink = pointer.Tick();
-            // While something animates, frames follow one another, paced by presentation; otherwise wait for input or the caret.
-            int wait = page.View.NeedsFrames ? 0 : blink >= 0 ? Math.Min(250, blink) : 250;
-            if (!pointer.Process(wait))
-                stopping.WaitHandle.WaitOne(wait);
-            pointer.Tick();
-            page.BeforeFrame?.Invoke();
-            if (pointer.TakeNavigation() is { } navigation && (navigation.Href != null ? session.Follow(navigation.Href) : session.Go(navigation.Steps)) is { } next)
+            while (!stopping.IsCancellationRequested && (seconds == 0 || clock.Elapsed.TotalSeconds < seconds))
             {
-                page = next;
-                renderer.SetImages(page.Images);
-                pointer.SetPage(page);
+                int blink = pointer.Tick();
+                // While something animates, frames follow one another, paced by presentation; otherwise wait for input or the caret.
+                int wait = page.View.NeedsFrames ? 0 : blink >= 0 ? Math.Min(250, blink) : 250;
+                if (!pointer.Process(wait))
+                    stopping.WaitHandle.WaitOne(wait);
+                pointer.Tick();
+                page.BeforeFrame?.Invoke();
+                if (pointer.TakeNavigation() is { } navigation && (navigation.Href != null ? session.Follow(navigation.Href) : session.Go(navigation.Steps)) is { } next)
+                {
+                    page = next;
+                    renderer.SetImages(page.Images);
+                    pointer.SetPage(page);
+                }
+                bool resized = screen.CheckResized();
+                if (resized)
+                    Console.WriteLine($"{app}: the screen is now {screen.Width}x{screen.Height}: laid out again");
+                long frameStart = Stopwatch.GetTimestamp();
+                if (!page.Render(renderer, screen.Width, screen.Height, resized ? app : null))
+                {
+                    pointer.OldestInput = 0;                            // input that changed nothing is shown by no frame
+                    continue;
+                }
+                screen.Present();
+                long presented = Stopwatch.GetTimestamp();
+                frames++;
+                timings.Frame(frameStart, presented, pointer.OldestInput);
+                pointer.OldestInput = 0;
+                pointer.Settle();
+                if (loopAllocated < 0 && clock.ElapsedMilliseconds >= 1000)
+                    (loopAllocated, warmFrames) = (GC.GetAllocatedBytesForCurrentThread(), frames);
             }
-            bool resized = screen.CheckResized();
-            if (resized)
-                Console.WriteLine($"{app}: the screen is now {screen.Width}x{screen.Height}: laid out again");
-            long frameStart = Stopwatch.GetTimestamp();
-            if (!page.Render(renderer, screen.Width, screen.Height, resized ? app : null))
-            {
-                pointer.OldestInput = 0;                            // input that changed nothing is shown by no frame
-                continue;
-            }
-            screen.Present();
-            long presented = Stopwatch.GetTimestamp();
-            frames++;
-            timings.Frame(frameStart, presented, pointer.OldestInput);
-            pointer.OldestInput = 0;
-            pointer.Settle();
-            if (loopAllocated < 0 && clock.ElapsedMilliseconds >= 1000)
-                (loopAllocated, warmFrames) = (GC.GetAllocatedBytesForCurrentThread(), frames);
         }
+        finally
+        {
+            Report(app, clock, frames, loopAllocated, warmFrames, timings);
+        }
+    }
+
+    /// <summary>The loop's frames, allocation per frame past the first second, and frame and input timings; however it ended (a lost screen too).</summary>
+    private static void Report(string app, Stopwatch clock, int frames, long loopAllocated, int warmFrames, FrameTimings timings)
+    {
         string allocation = loopAllocated >= 0 && frames > warmFrames
             ? $", {(GC.GetAllocatedBytesForCurrentThread() - loopAllocated) / (frames - warmFrames)} B allocated per frame after the first second" : "";
         Console.WriteLine($"{app}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s{allocation}");

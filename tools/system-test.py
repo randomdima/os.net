@@ -693,7 +693,7 @@ def drive_desktop(machine):
     """
     An action on the system UI (System-UI-Plan.md U5.2), by keyboard: Tab into the filter, "hello" and Enter start hello
     (which ends by itself); the filter emptied, "greets" and Enter start greetserver; Tab past its launch button to its
-    Stop, and Enter stops it. Then (U5.3) "triangle 3" takes the screen from the desktop and gives it back when it ends,
+    Stop, and Enter stops it. The terminal (U5.4) runs "run hello" and shows hello's output. Then (U5.3) "triangle 3" takes the screen from the desktop and gives it back when it ends,
     read through VNC; Ctrl+Alt+Backspace takes it from the desktop, and the console is shown.
     """
     def key(name, down):
@@ -710,11 +710,19 @@ def drive_desktop(machine):
         time.sleep(2)
         press(*["backspace"] * 5, "g", "r", "e", "e", "t", "s", "ret")
         time.sleep(2)
-        press("tab", "tab", "ret")
+        press("tab", "tab", "tab", "ret")                  # past the command field (tabindex 2) and the launch button
         time.sleep(2)
+        # U5.4: the terminal (tabindex 2) runs a command and an app, whose output it shows.
+        press("tab", "tab", "r", "u", "n", "spc", "h", "e", "l", "l", "o", "ret")
+        time.sleep(2)
+        for _ in range(5):                                  # bursts of about 30 lines, for the frame timings
+            press("h", "e", "l", "p", "ret")
+            time.sleep(0.5)
         # U5.3: the screen handed to a Vulkan sample, which ends by itself and gives it back; then Ctrl+Alt+Backspace
         # takes it from the desktop, and the console is shown.
-        press("tab", "t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret")
+        machine.input_events([key("shift", True), key("tab", True)])
+        machine.input_events([key("tab", False), key("shift", False)])
+        press("t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret")
         time.sleep(7)
         width, _, pixels = vnc_framebuffer(machine)
         header = tuple(pixels[(5 * width + 5) * 3:(5 * width + 5) * 3 + 3])
@@ -1098,7 +1106,9 @@ VENUS_STEPS = [
                             "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
     # System-UI-Plan.md U5.2: the system UI starts an app that ends, and one that it stops, all by keys.
     Step("run desktop 30", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
-                           "desktop: started greetserver as ", "desktop: stopped greetserver (", "desktop: started triangle as ",
+                           "desktop: started greetserver as ", "desktop: stopped greetserver (",
+                           "desktop: terminal: [prompt] run hello", "desktop: terminal: Hello from IL on os.net!", "desktop: terminal:   hello exited with 0",
+                           "desktop: started triangle as ",
                            "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (", ") loses the screen", "desktop exited with "],
          PROMPT, (b"first frame presented", drive_desktop)),
     # Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.

@@ -222,3 +222,19 @@ Verified against the code on 2026-11-29 (line numbers drift).
   - the Venus step `run desktop 30`: after the U5.2 actions, `triangle 3` takes the screen and gives it back (VNC reads the desktop's header again), then the chord ends the desktop's lease and VNC reads the console.
   - The full Venus suite passes (63 steps).
 - **Booting into the desktop** works with `Apps.Start=desktop` on the kernel command line. It is not the default yet: the suites' console steps read the console through VNC, and the default is §8's open decision.
+
+**U5.4 result (done, 2026-11-29).** The desktop's terminal (`TerminalPanel`):
+
+- **A shell session of its own** over `IShell`: a line reader that the session's host thread blocks on, and a writer that collects text from any thread (the session's, and the apps it runs) and shows it at the UI thread's next turn, all at once. A session that ends is followed by another, as on the console.
+- **Shown as DOM lines** (§3.4's option A). Each output line is an element, the newest 22 are shown, and 500 are kept. The prompt stays as the partial last line, and a submitted command is echoed after it. The command field has tabindex 2 (the filter 1), so two Tabs reach it.
+- **Venus suite.** The desktop step types `run hello` into the terminal. Hello's output ("Hello from IL on os.net!", "42") and the shell's "hello exited with 0" appear in it, read from the desktop's echo of its first 40 lines to the serial log. The echo writes the prompt as `[prompt]`, because the harness stops reading at the console's own prompt. Five `help` commands then write bursts of about 30 lines.
+- **Costs, guest, that run:**
+  - frames on the app thread: median 1.44 ms, p90 13.7 ms over 70;
+  - input to presented: median 5.1 ms, max 70.9 ms;
+  - 500 KB allocated per frame.
+
+  The p90 frames are layout changes: terminal bursts, and list changes after starts and stops. They are over the 8 ms layout budget, because layout is from scratch (Tech-Debt S51). §3.4 hands that choice to U5.6: keep the box tree (S51), or a painted grid.
+- **Found on the way:**
+  - echoing every terminal line to the serial port on the UI thread made a 30-line burst take seconds under QEMU; the echo now stops after 40 lines and gives counts;
+  - `UiHost.Show` now reports its frames and timings however its loop ends (a lost screen too).
+- **Not yet:** scrolling back through the terminal (it shows the tail); an app's stdin from the terminal (§8).
