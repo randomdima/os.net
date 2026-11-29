@@ -37,3 +37,5 @@ Interrupt handlers have further constraints:
 RyuJIT treats allocation helpers as free of observable side effects. It may reorder a `new` relative to neighbouring calls and loads, so runtime-internal counters cannot be used to observe individual allocations.
 
 ILC devirtualises interface calls when whole-program analysis allows. Tests that must exercise runtime dispatch need receivers it cannot predict (see `TypeSystemTests`).
+
+Open defects and cleanups of this layer: [Tech-Debt.md](Tech-Debt.md).

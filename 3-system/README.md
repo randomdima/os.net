@@ -13,3 +13,5 @@ The JIT-compiled Generic Host the nucleus starts at boot: its composition root, 
 Every slice keeps unit tests in `tests/unit` (run by `common/tests`, `make host-test`) and IL fixtures in `tests/apps`.
 
 `OsNet.Drivers`, `OsNet.Runtime` and `OsNet.Host` are still whole assemblies spanning slices; stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) decides their split by measuring boot.
+
+Open defects and cleanups of this layer: [Tech-Debt.md](Tech-Debt.md).

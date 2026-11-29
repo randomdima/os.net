@@ -12,3 +12,5 @@ What the JIT world needs from the nucleus: types loaded from IL, code compiled b
 | `abi/` | `system-native/` (the `SystemNative_*` the nucleus serves), `exports/` (kernel and load-context exports, native binding, the export table) | |
 
 Each slice keeps in-image suites in `tests/image`, stock-.NET unit tests in `tests/unit` (`common/tests` runs them) and IL fixtures in `tests/apps`.
+
+Open defects and cleanups of this layer: [Tech-Debt.md](Tech-Debt.md).

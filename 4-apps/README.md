@@ -12,3 +12,5 @@ Everything an app sees: the app API, the UI engine and its platforms, the apps a
 | `dev/` | Roslyn on os.net: `csc`, `csi`; `disk/`, the data disk's files | |
 
 The app API (`OsNet.Runtime`) still lives with the engine bindings in one assembly, until stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them.
+
+Open defects and cleanups of this layer: [Tech-Debt.md](Tech-Debt.md).
