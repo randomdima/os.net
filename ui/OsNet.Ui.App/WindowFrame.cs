@@ -16,11 +16,11 @@ public sealed class UiWindowFrame : IUiInputSink
 {
     public const int TitleHeight = 40;
 
-    /// <summary>The shadow around a floating window, outside its geometry: where its edges are grabbed.</summary>
+    /// <summary>The shadow around a floating window, outside its geometry; only its inner <see cref="OuterGrip"/> pixels take the pointer.</summary>
     public const int Margin = 14;
 
-    /// <summary>How far inside a window without a shadow (an opaque surface) its edges are grabbed.</summary>
-    private const int InnerGrip = 4;
+    /// <summary>How far outside and inside a floating window's visible edge the edge is grabbed to resize it.</summary>
+    public const int OuterGrip = 4, InnerGrip = 2;
 
     /// <summary>How far along an edge from a corner a grab resizes both ways.</summary>
     private const int CornerGrip = 20;
@@ -90,7 +90,7 @@ public sealed class UiWindowFrame : IUiInputSink
         Surface = (width + 2 * margin, height + 2 * margin);
         Window = (margin, margin, width, height);
         Content = (margin, margin + title, width, Math.Max(0, height - title));
-        _platform.SetWindowGeometry(margin, margin, width, height);
+        _platform.SetWindowGeometry(margin, margin, width, height, margin > 0 ? OuterGrip : 0);
     }
 
     /// <summary>Brings the renderer's frame up to date with the layout and the state; false when nothing changed.</summary>
@@ -134,13 +134,16 @@ public sealed class UiWindowFrame : IUiInputSink
         return _chrome.View.Update(Surface.Width, Surface.Height) != ViewChange.None;
     }
 
-    /// <summary>The edges a press at a surface point would resize: none inside the window (but its grip), on a window that is not floating.</summary>
+    /// <summary>
+    /// The edges a press at a surface point would resize: those whose grip, across the visible edge, it is in (on an opaque
+    /// surface, with no shadow to grab, the grip is all inside); none on a window that is not floating.
+    /// </summary>
     public UiEdges EdgesAt(int x, int y)
     {
         if (!Floating)
             return UiEdges.None;
         (int wx, int wy, int width, int height) = Window;
-        int inner = Window.X > 0 ? 0 : InnerGrip;
+        int inner = wx > 0 ? InnerGrip : InnerGrip + OuterGrip;
         bool left = x < wx + inner, right = x >= wx + width - inner, top = y < wy + inner, bottom = y >= wy + height - inner;
         if (left || right)
             (top, bottom) = (top || y < wy + CornerGrip, bottom || y >= wy + height - CornerGrip);

@@ -27,7 +27,7 @@ public sealed unsafe class WaylandPlatform : UiPlatform
     private (int Width, int Height) _size, _pending;
     private bool _configured, _lost, _serverFrame;
     private UiWindowState _state = UiWindowState.Active, _pendingState;
-    private (int X, int Y, int Width, int Height) _geometry;
+    private (int X, int Y, int Width, int Height, int Grab) _geometry;
     private (int Width, int Height) _minimum;
     private uint _pressSerial;
     private IUiInputSink _sink;
@@ -124,12 +124,16 @@ public sealed unsafe class WaylandPlatform : UiPlatform
         return true;
     }
 
-    public override void SetWindowGeometry(int x, int y, int width, int height)
+    public override void SetWindowGeometry(int x, int y, int width, int height, int grab)
     {
-        if (_geometry == (x, y, width, height) || width <= 0 || height <= 0)
+        if (_geometry == (x, y, width, height, grab) || width <= 0 || height <= 0)
             return;
-        _geometry = (x, y, width, height);
+        _geometry = (x, y, width, height, grab);
         Wl.Request(_xdgSurface, 3, null, [x, y, width, height]);
+        void* region = Wl.Request(_compositor, 1, Wl.Core("wl_region"), [0]);    // create_region
+        Wl.Request(region, 1, null, [x - grab, y - grab, width + 2 * grab, height + 2 * grab]);    // add
+        Wl.Request(_surface, 5, null, [(long)region]);                            // set_input_region
+        Wl.Destroy(region, 0);
     }
 
     public override void SetMinimumSize(int width, int height)

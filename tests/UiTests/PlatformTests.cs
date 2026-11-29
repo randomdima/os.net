@@ -115,6 +115,7 @@ public class PlatformTests
         public Action<IUiInputSink> Script = _ => { };
         public UiWindowState WindowState = UiWindowState.Active;
         public (int X, int Y, int Width, int Height) Geometry;
+        public int Grab;
         public int Moves, Minimised;
         public UiEdges Resized;
         public bool? Maximised;
@@ -136,7 +137,7 @@ public class PlatformTests
         }
 
         public override string Open(string app, int width, int height) => null;
-        public override void SetWindowGeometry(int x, int y, int width, int height) => Geometry = (x, y, width, height);
+        public override void SetWindowGeometry(int x, int y, int width, int height, int grab) => (Geometry, Grab) = ((x, y, width, height), grab);
         public override void BeginMove() => Moves++;
         public override void BeginResize(UiEdges edges) => Resized = edges;
         public override void Minimize() => Minimised++;
@@ -164,6 +165,7 @@ public class PlatformTests
         Assert.Equal((400 + 2 * m, 300 + 2 * m), frame.Surface);
         Assert.Equal((m, m + title, 400, 300 - title), frame.Content);
         Assert.Equal((m, m, 400, 300), platform.Geometry);
+        Assert.Equal(UiWindowFrame.OuterGrip, platform.Grab);
         platform.WindowState = UiWindowState.Maximized | UiWindowState.Active;
         frame.Layout();
         Assert.Equal((400, 300), frame.Surface);
@@ -212,13 +214,14 @@ public class PlatformTests
         Assert.True(platform.Maximised);
         Press(m + 100, m + 20, button: 2);
         Assert.Equal((m + 100, m + 20), platform.Menu);
-        Press(m / 2, 150);
+        Press(m - UiWindowFrame.OuterGrip, 150);
         Assert.Equal(UiEdges.Left, platform.Resized);
         Assert.Equal(UiCursor.EwResize, frame.Cursor);
-        Press(m + 400 + 2, m + 300 + 2);
+        Press(m + 400 + 1, m + 300 - 1);
         Assert.Equal(UiEdges.Right | UiEdges.Bottom, platform.Resized);
-        Press(m + 5, m - 2);
+        Press(m + 10, m - 2);
         Assert.Equal(UiEdges.Top | UiEdges.Left, platform.Resized);
+        Assert.Equal(UiEdges.None, frame.EdgesAt(m + UiWindowFrame.InnerGrip, 150));
     }
 
     [Fact]

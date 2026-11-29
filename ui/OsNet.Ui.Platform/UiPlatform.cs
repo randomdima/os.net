@@ -149,8 +149,12 @@ public abstract class UiPlatform : IDisposable
 
     public virtual UiWindowState State => UiWindowState.Active;
 
-    /// <summary>The window's rectangle in its surface, from the next frame presented on: what lies outside it is shadow.</summary>
-    public virtual void SetWindowGeometry(int x, int y, int width, int height)
+    /// <summary>
+    /// The window's rectangle in its surface, from the next frame presented on: what lies outside it is shadow, which the
+    /// system does not snap. Only <paramref name="grab"/> pixels of the shadow around the window take the pointer (to resize
+    /// it); beyond them it reaches the windows behind.
+    /// </summary>
+    public virtual void SetWindowGeometry(int x, int y, int width, int height, int grab)
     {
     }
 
