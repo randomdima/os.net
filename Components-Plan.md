@@ -290,3 +290,42 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
   The suite has 341 tests; 340 pass and one is skipped.
 - **Found in the guest (Tech-Debt S33, which predates this):** a trusted app's second run in one boot fails to set a component parameter whose type is the app's own (`Action<RazorBench>`): "Unable to set property 'Ready'". The reflection stack's type for the new run is the first run's. Razor sets parameters by reflection, so child components with parameters of app types meet it too. The samples pass parameters to none, and run once per boot in the suite.
 
+**U4.5 result (done, 2026-11-29).** Measurements in the Venus guest under KVM, on the screen, warm unless stated.
+
+- **A click handler's paint-only change on the 2,852-element page:**
+  - **Measured by** `htmlview --changes N`'s new third case: a press and release over `section#toggle`, dispatched to a listener on it that toggles its background, mean of 100.
+  - **Cost:** dispatch (hit test, hover and press states, the click, the handler) 0.040 ms; update (style, paint, instances) 1.44 ms; frame 0.079 ms. That is 1.56 ms on the app thread, within the 2 ms paint-only budget proposed in U3.0. Dispatch adds no allocation: the 136,640 B per click is the restyle's and repaint's, as for the same change made directly.
+- **A Razor re-render of one changed row of 1,000** (`razortasks --bench 200`, medians of 200, two runs):
+
+  | | Re-render, diff, edits | Update (a layout change: text) | Allocated per change |
+  |---|---|---|---|
+  | Razor | 0.19 ms | 1.80 ms | 2,883 KB |
+  | Direct API (the text set) | — | 1.80 ms | 2,859 KB |
+
+  With the frame, it is about 2.1 ms: within a 60 Hz frame. Razor's own share is the 0.19 ms and about 24 KB, which is a diff over all 1,000 rows. The rest is the engine's layout from scratch, which rebuilds the box tree for any text change (new Tech-Debt S51).
+- **Input to presented** (the samples' guest steps, now with ten "y" typed and deleted in the filter, 120 ms apart, so each key has its own frame; 24 samples per app):
+
+  | | Median | Max (the first keys) | Frame on the app thread (median, p90, 33 frames) |
+  |---|---|---|---|
+  | `tasklist` (direct API) | 3.2 ms | 23.1 ms | 0.64 ms, 0.86 ms |
+  | `razortasks` (Razor) | 5.0 ms | 55.6 ms | 0.61 ms, 0.81 ms |
+
+  Each filter key makes the list anew: 1 task shown, then 4. Razor's handler, re-render and edits cost 1–4 ms per event (4.3 ms, 8,152 B for the last). That is the 1.8 ms median difference.
+- **First render:** see U4.3. The first run after install costs 81.5 ms. With the app's code-cache unit it costs 38–40 ms (within 50 ms). It costs 11 ms when another Razor app ran earlier in the boot, and 2.1–2.5 ms on a relaunch.
+- **Against §2 and §4.6:**
+  - the click handler's frame: met, within the proposed hover budget, which still awaits the user;
+  - a Razor re-render within a 60 Hz frame: met;
+  - first render: met with the code cache, not on the first run after install (§8);
+  - "a handler's update allocates in proportion to what it changes": met for paint-only changes. Not met for layout changes, which allocate in proportion to the page (S51). Within budget, so recorded rather than fixed.
+
+**U4 closed (2026-11-29).** Apps are written in C# against the DOM, directly or as Razor components layered on it, and they run full screen on `UiHost`. Their events have DOM semantics, and their changes are classified as U3.0's are.
+
+Open:
+- **Tech-Debt:**
+  - S51: layout from scratch;
+  - S33: Razor parameters of app types fail on an app's second run in a boot;
+  - C34: the GC's unload panic, seen twice in this stage's runs;
+  - S48, S49, S50: as at U3's close.
+- **First runs after install** pay the JIT of Components (81.5 ms); building app units ahead of time is not planned.
+- **The hover-frame budget** awaits the user.
+

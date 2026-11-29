@@ -667,6 +667,8 @@ def drive_tasks(machine):
     """
     An action on the tasklist sample (Components-Plan.md U4.2), by keyboard: a task typed into the new-task field and added
     with Enter, "bu" typed into the filter (the list is made anew as it is typed), and the first shown task's × pressed.
+    Then, for input-to-presented latency (U4.5), the filter is reached again and a "y" typed and deleted ten times, each
+    key 120 ms after the last, so every one gets a frame of its own.
     """
     def key(name, down):
         return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
@@ -676,6 +678,11 @@ def drive_tasks(machine):
         for name in ["tab", "b", "u", "y", "spc", "m", "i", "l", "k", "ret", "tab", "tab", "b", "u", "tab", "ret"]:
             machine.input_events([key(name, True)])
             machine.input_events([key(name, False)])
+        time.sleep(0.3)
+        for name in ["tab", "tab", "tab"] + ["y", "backspace"] * 10:
+            machine.input_events([key(name, True)])
+            machine.input_events([key(name, False)])
+            time.sleep(0.12)
         time.sleep(0.5)
     except (OSError, RuntimeError, ValueError) as e:
         return [f"tasks: {e}"]
@@ -1048,14 +1055,14 @@ VENUS_STEPS = [
     Step("run settings 5", ["on the screen", "settings: theme dark", "settings: saved Ann, 18 px, dark, notifications on", "settings exited with 0"],
          PROMPT, (b"first frame presented", drive_settings)),
     # Components-Plan.md U4.2: a list made in code: added to, filtered as typed, an item removed.
-    Step("run tasklist 5", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
+    Step("run tasklist 8", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
                             "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
     # Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
     Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                  "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],
          PROMPT, (b"first frame presented", lambda machine: drive_settings(machine, "razorsettings"))),
     # Components-Plan.md U4.3: the same list as a Razor component in the engine's DOM, by the same keys.
-    Step("run razortasks 6", ["razortasks: first render ", "on the screen", "razortasks: added buy milk; shown 5 of 5",
+    Step("run razortasks 8", ["razortasks: first render ", "on the screen", "razortasks: added buy milk; shown 5 of 5",
                               "razortasks: filter 'bu'; shown 2 of 5: Buy bread, buy milk", "razortasks: removed Buy bread; shown 1 of 4: buy milk",
                               "razortasks: last event ", "razortasks exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
