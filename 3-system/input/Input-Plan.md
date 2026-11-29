@@ -110,7 +110,7 @@ Each stage is a commit with its own tests, and results go into §9 as UI-Engine-
 | Stage | Content | Proof |
 |---|---|---|
 | I0 | QEMU devices (virtio keyboard, mouse, tablet) attached; QMP injection helpers in `system-test.py` | devices enumerate (`devices`), keys and pointer injected without effect yet |
-| I1 | The event model and the input port in `framework/OsNet.Abstractions`; the host input service with lease-following routing | unit tests on routing and the ring; an app that holds the screen receives synthetic events |
+| I1 | The event model and the input port in `3-system/common/OsNet.Abstractions`; the host input service with lease-following routing | unit tests on routing and the ring; an app that holds the screen receives synthetic events |
 | I2 | virtio-input driver: config queries (name, supported event bits, absolute ranges), the event queue, the status queue for LEDs | injected keys, motion, buttons and wheel arrive at a recording app with the right codes and screen positions |
 | I3 | PS/2 through the nucleus as raw events (option b); its known gaps fixed; the console's editor over the port with the editing keys; `Console.ReadKey` key mode | every key of the 105-key set injected by `sendkey` arrives as press and release with the right physical code; the shell edits with arrows; the recovery shell unchanged |
 | I4 | Layouts: US and one with dead keys; host repeat; modifiers and LEDs | text produced per layout matches tables checked against a reference; repeat timing; Caps behaviour |
@@ -159,10 +159,10 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
 **I1 result (done, 2026-11-29).** The input port and its host service work end to end, with synthetic events.
 
-- **The port** (`framework/OsNet.Abstractions/IInput.cs`):
+- **The port** (`3-system/common/OsNet.Abstractions/IInput.cs`):
   - `InputEvent` is a small record struct: kind, timestamp, HID usage, `NamedKey`, text code point, modifiers, repeat, position, button and wheel deltas.
   - `IInput.Open()` gives an `IInputQueue` to read without blocking (`TryRead`) or to wait on (`Wait`). A full queue drops its oldest event and counts it.
-- **The service** (`host/OsNet.Host/InputService.cs`):
+- **The service** (`3-system/host/OsNet.Host/input/InputService.cs`):
   - Events go to the newest open queue while the screen is lent (`ScreenService.IsLent`); otherwise they are counted as unrouted, which becomes the console's in I3.
   - A key's release goes only where its press went. A queue that stops receiving gets releases for the keys still down, and their physical releases later go nowhere.
   - Each app gets an `IInput` facade whose queues close with the app.
@@ -174,12 +174,12 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
 **I2 result (done, 2026-11-29).** virtio-input works: keyboard, mouse and tablet deliver to the screen's holder.
 
-- **The driver** (`host/OsNet.Drivers/Virtio/VirtioInput.cs`):
+- **The driver** (`3-system/common/OsNet.Drivers/Virtio/VirtioInput.cs`):
   - At start it reads the device's name, its event types and its absolute ranges from the configuration space. It keeps 64 eight-byte buffers in the event queue, drained by a thread on the queue's MSI-X line.
   - Device key repeat (value 2) is dropped.
   - A report's motion is delivered at EV_SYN, or earlier when a key or button in the same report follows it.
   - The status queue exists, kept for LEDs (I4).
-- **Key codes:** Linux key codes become USB HID usages (`host/OsNet.Drivers/Input/KeyUsages.cs`, shared with I3's PS/2), and keys that produce no text get their names there.
+- **Key codes:** Linux key codes become USB HID usages (`3-system/common/OsNet.Drivers/Input/KeyUsages.cs`, shared with I3's PS/2), and keys that produce no text get their names there.
 - **The sink:** drivers deliver to `IInputSink`, which `InputService` implements.
   - It keeps the modifier state.
   - It turns the tablet's fractions and the mouse's moves into screen pixels, clamped to `ScreenService.Mode`.
@@ -216,7 +216,7 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
 **I4 result (done, 2026-11-29).** Layouts are data, dead keys compose, the host repeats keys, and the lock keys show on virtio keyboards' LEDs.
 
-- **Layouts** are text files (`host/OsNet.Drivers/Input/Layouts/*.kbd`): per HID usage, what it types plain, with Shift, AltGr, and Shift+AltGr, with `dead:X` for a dead key. US and German ship.
+- **Layouts** are text files (`3-system/common/OsNet.Drivers/Input/*.kbd`): per HID usage, what it types plain, with Shift, AltGr, and Shift+AltGr, with `dead:X` for a dead key. US and German ship.
   - They sit in the images' `/system` beside the console font; elsewhere (the host tests) they are read from next to the drivers assembly. They are files, not embedded resources, because `GetManifestResourceStream` gives null in the guest.
   - Without any layout file the service types nothing rather than failing.
   - The layout comes from configuration (`input.layout=de` on the kernel command line) and changes at run time with `input layout NAME`.

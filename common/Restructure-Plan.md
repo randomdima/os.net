@@ -20,7 +20,7 @@ Code, tests, build and docs are grouped by history and language, not by layer. S
   - `System.Private.StackTraceMetadata` is a runtime substitute.
   - `OsNet.Generators` is an app build-time tool.
 - Drivers live in two places: the nucleus's own (`src/Kernel/Drivers`: PCI, PS/2, serial) and the host's (`host/OsNet.Drivers`). There are two `PsfFont.cs` files.
-- One reference points up: `4-apps/ui/engine/OsNet.Ui.Vulkan` compiles `4-apps/common/Vulkan/{Gpu,Presentation,GraphicsPipelines}.cs`, so a library depends on an app folder.
+- One reference points up: `ui/OsNet.Ui.Vulkan` compiles `apps/Vulkan/{Gpu,Presentation,GraphicsPipelines}.cs`, so a library depends on an app folder.
 - `apps/` mixes four kinds of project:
   - portable demos;
   - os.net system apps (`Desktop`);
@@ -28,7 +28,7 @@ Code, tests, build and docs are grouped by history and language, not by layer. S
   - benchmarks.
 - Many folders are wide, or mix files with subfolders:
   - `apps/` has 41 subfolders.
-  - `4-apps/ui/engine/OsNet.Ui` has 9 subfolders and 7 loose `.cs` files.
+  - `ui/OsNet.Ui` has 9 subfolders and 7 loose `.cs` files.
   - `src/Kernel/Execution` holds 41 files next to `Caching/`.
 
 **Tests**
@@ -231,7 +231,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
 
 4-apps/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.mk
   common/  [3]             app/ (portable OsNet.Runtime: App, AppHost, Cross, Revocable, Isolated), generators/
-                           (OsNet.Generators), vulkan/ (4-apps/common/Vulkan: fixes the upward reference)
+                           (OsNet.Generators), vulkan/ (apps/Vulkan: fixes the upward reference)
   ui/  [5]                 UI-Plan, UI-Engine-Plan, Interaction-Plan, Components-Plan, System-UI-Plan, Panels-Plan,
                            Cross-Platform-Plan (.md)
     engine/  [5]           OsNet.Ui, OsNet.Ui.Text, OsNet.Ui.Vulkan, fonts/ (liberation), tools/ (gen-css-*,
@@ -269,18 +269,18 @@ Tech-Debt.md splits by layer once the code has moved, when the paths its rows ci
 
 | Kind | Today | Target |
 |---|---|---|
-| Unit, stock .NET | `tests/HostTests` (4 layers), `4-apps/ui/tests/UiTests` | Sources in `<slice>/tests`. One runner project per layer in `<layer>/common/tests` globs them. UI keeps its own project. |
+| Unit, stock .NET | `tests/HostTests` (4 layers), `tests/UiTests` | Sources in `<slice>/tests`. One runner project per layer in `<layer>/common/tests` globs them. UI keeps its own project. |
 | In-image | `src/Kernel/Testing` | `<slice>/tests`, compiled into the test image as today; the harness lives in `1-boot/common/testing` |
 | IL fixtures | `apps/*` | `<slice>/tests` (rule 5) |
 | System | `tools/system-test.py` | Runner in `common/tests`, cases per slice |
-| Reference images | `4-apps/graphics/tests/reference`, `4-apps/ui/tests/reference/expected` | `4-apps/graphics/tests`, `4-apps/ui/tests/reference` |
+| Reference images | `tests/gpu-reference`, `tests/ui-reference` | `4-apps/graphics/tests`, `4-apps/ui/tests/reference` |
 
 ## 8. Stages
 
 Each stage moves code, its tests, its docs and its build rules together, then runs the full baseline and commits.
 
 0. **Baseline.**
-   - Commit or stash the work in flight. Today that is `Makefile`, the `.kbd` layouts, `InputServiceTests`, `4-apps/ui/framework/sdk` and `Interrupt-Path-Plan.md`.
+   - Commit or stash the work in flight. Today that is `Makefile`, the `.kbd` layouts, `InputServiceTests`, `ui/sdk` and `Interrupt-Path-Plan.md`.
    - Record results:
      - `make check`, host tests, `ui-test`, `gpu-test` and `venus-test`;
      - the ramdisk and disk file lists;
@@ -293,7 +293,7 @@ Each stage moves code, its tests, its docs and its build rules together, then ru
    - Create the layer folders and their `README.md` indexes.
    - Move every plan to its layer or slice under its own name (decided: names are unique and stable, so references by name need no rewrite); fix relative links; run the link check.
    - `OS-Plan.md` stays whole in `common/` (cross-layer). The README's status log moves to `common/Status.md`, its nucleus rules to `1-boot/README.md`.
-2. **Layer 4.** Move `apps/`, `ui/`, `4-apps/ui/framework/sdk` and `AndroidHost`. Move `4-apps/common/Vulkan` to `4-apps/common/vulkan`. Move test fixtures to their slices. Regroup inside `OsNet.Ui`.
+2. **Layer 4.** Move `apps/`, `ui/`, `ui/sdk` and `AndroidHost`. Move `apps/Vulkan` to `4-apps/common/vulkan`. Move test fixtures to their slices. Regroup inside `OsNet.Ui`.
 3. **Layer 3.**
    - Move `host/*` and `framework/OsNet.Abstractions` into slices. Folders only: the assemblies stay as they are.
    - Split `HostTests` by layer.

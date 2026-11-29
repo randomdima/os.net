@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The engine's hardware-free logic on stock .NET. Kernel sources are compiled in directly (against the real BCL),
+    so anything listed here must stay within the API surface the kernel corelib shares with the BCL (OS-Plan.md §7).
+  -->
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>OsNet.Kernel.HostTests</RootNamespace>
+    <!-- The tests are each slice's tests/unit, globbed below; what sits beside this project is not compiled. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../**/tests/unit/*.cs" />
+    <Compile Include="../../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

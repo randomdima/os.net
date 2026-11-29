@@ -8,7 +8,7 @@ namespace OsNet.Kernel.HostTests;
 
 /// <summary>
 /// The generated Venus encoder against venus-protocol's own C encoder, the one Mesa's Venus driver is built from: each
-/// case encodes the same call as its twin in tools/venus-vectors/vectors.c, and the streams must match byte for byte
+/// case encodes the same call as its twin in 3-system/graphics/tools/venus-vectors/vectors.c, and the streams must match byte for byte
 /// (<see cref="VenusReferenceStreams"/>).
 /// </summary>
 public unsafe class VenusEncoderTests

@@ -3,8 +3,8 @@
 # and Compile Include items:
 #   - a project never references a layer above its own (1-boot < 2-runtime < 3-system < 4-apps); errors;
 #   - a slice references only its layer's common/, its own slice and lower layers; a project at the layer root (the
-#     composition root) may reference any slice of its layer. Sibling-slice references are warnings until the
-#     assembly splits of Restructure-Plan.md stage 5.
+#     composition root) and the layer's test runner (common/tests) may reference any slice of its layer. Sibling-slice
+#     references are warnings until the assembly splits of Restructure-Plan.md stage 5.
 #
 #   common/build/check-layers.py            fail on an upward reference (make check)
 #   common/build/check-layers.py --report   list findings, exit 0
@@ -54,6 +54,7 @@ def findings(root):
         own = layer_and_slice(root, project)
         if own is None:
             continue
+        runner = name.split('/')[1:3] == ['common', 'tests']
         for kind, item, target in references(project):
             other = layer_and_slice(root, target)
             if other is None:
@@ -61,7 +62,7 @@ def findings(root):
             line = f'{name}: {kind} {item}'
             if other[0] > own[0]:
                 errors.append(f'{line}: layer {own[0]} references layer {other[0]}')
-            elif other[0] == own[0] and own[1] is not None and other[1] not in (None, 'common', own[1]):
+            elif other[0] == own[0] and own[1] is not None and not runner and other[1] not in (None, 'common', own[1]):
                 warnings.append(f'{line}: slice {own[1]} references sibling slice {other[1]}')
     return errors, warnings
 

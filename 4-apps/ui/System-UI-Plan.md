@@ -7,11 +7,11 @@ UI-Plan.md's U5: os.net boots into a graphical interface that starts and stops a
 Verified against the code on 2026-11-29 (line numbers drift).
 
 - **Apps:**
-  - **`IAppManager`** (`framework/OsNet.Abstractions/IAppManager.cs`) lists installed apps, starts, runs and finds them, and returns `IRunningApp` (id, name, command line, state, start time, open descriptors, `Completion`, `StopAsync`).
+  - **`IAppManager`** (`3-system/common/OsNet.Abstractions/IAppManager.cs`) lists installed apps, starts, runs and finds them, and returns `IRunningApp` (id, name, command line, state, start time, open descriptors, `Completion`, `StopAsync`).
   - **No lifecycle events.** A UI would have to poll `Running`.
-- **App output is not the app's:** every app's fds 0–2 are one global console descriptor (`host/OsNet.Platform/Descriptors.cs`). What an app prints goes to the serial log and the text screen, mixed with everyone else's. A UI cannot show one app's output or feed it input.
+- **App output is not the app's:** every app's fds 0–2 are one global console descriptor (`3-system/host/OsNet.Platform/Descriptors.cs`). What an app prints goes to the serial log and the text screen, mixed with everyone else's. A UI cannot show one app's output or feed it input.
 - **The shell is bound to the console:**
-  - `ShellSession` (`host/OsNet.Host/ShellSession.cs`) uses `System.Console`;
+  - `ShellSession` (`3-system/host/OsNet.Host/shell/ShellSession.cs`) uses `System.Console`;
   - `Terminal.ReadLine` reads the nucleus's console input directly;
   - commands are one hard-coded switch.
 

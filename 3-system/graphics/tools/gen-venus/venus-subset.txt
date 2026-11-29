@@ -1,4 +1,4 @@
-# What tools/gen-venus.py generates (GPU-Plan.md V3, OS-Plan.md D48): the Vulkan commands the front end forwards to
+# What 3-system/graphics/tools/gen-venus/gen-venus.py generates (GPU-Plan.md V3, OS-Plan.md D48): the Vulkan commands the front end forwards to
 # Venus, and the extension structures it encodes in their pNext chains. Every structure a listed command reaches is
 # generated; a pNext chain carries only the structures listed here (or reached otherwise), and skips the rest as Venus
 # skips structures its renderer does not know. Grow it with the front end: one line per command or structure.

@@ -138,7 +138,7 @@ UI_SOURCES := $(shell find 4-apps/ui/engine 4-apps/ui/framework 4-apps/ui/platfo
 UI_FONTS := $(wildcard 4-apps/ui/engine/fonts/*.ttf)
 UI_PAGES := $(wildcard 4-apps/ui/tests/reference/pages/*.html) $(wildcard 4-apps/ui/tests/motion/*.html)
 UI_PAGE_IMAGES := $(wildcard 4-apps/ui/tests/reference/pages/*.png)
-VULKAN_SAMPLE_SOURCES := $(wildcard 4-apps/common/Vulkan/*.cs 4-apps/common/Vulkan/*.targets 4-apps/graphics/compute/VulkanCompute/*.cs 4-apps/graphics/compute/VulkanCompute/*.csproj 4-apps/graphics/compute/VulkanCompute/*.comp) tools/spirv-cs.py
+VULKAN_SAMPLE_SOURCES := $(wildcard 4-apps/common/Vulkan/*.cs 4-apps/common/Vulkan/*.targets 4-apps/graphics/compute/VulkanCompute/*.cs 4-apps/graphics/compute/VulkanCompute/*.csproj 4-apps/graphics/compute/VulkanCompute/*.comp) 4-apps/common/Vulkan/spirv-cs.py
 DISK_APP_DLLS := $(DISKHELLO_DLL) $(INPUTECHO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL) $(SETTINGS_DLL) $(TASKLIST_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
@@ -178,7 +178,7 @@ OSNET_ABSTRACTIONS_DLL := $(BUILD)/bin/OsNet.Abstractions/$(CONFIG)/net11.0/OsNe
 OSNET_RUNTIME_DLL := $(BUILD)/bin/OsNet.Runtime/$(CONFIG)/net11.0/OsNet.Runtime.dll
 OSNET_STACKTRACE_DLL := $(BUILD)/bin/System.Private.StackTraceMetadata/$(CONFIG)/net11.0/System.Private.StackTraceMetadata.dll
 OSNET_FRAMEWORK   := $(OSNET_ABSTRACTIONS_DLL) $(OSNET_RUNTIME_DLL) $(OSNET_STACKTRACE_DLL)
-OSNET_FRAMEWORK_SOURCES := $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj framework/OsNet.Runtime/*.cs framework/OsNet.Runtime/*.csproj)
+OSNET_FRAMEWORK_SOURCES := $(wildcard 3-system/common/OsNet.Abstractions/*.cs 3-system/common/OsNet.Abstractions/*.csproj 3-system/common/OsNet.Runtime/*.cs 3-system/common/OsNet.Runtime/*.csproj)
 
 # The system host the nucleus starts at boot (OS-Plan.md §3.2), with what it needs, in the ramdisk's /system: its
 # drivers, file systems, network stack and the BCL ABI adapters (system assemblies, which bind the nucleus's privileged entry points),
@@ -190,11 +190,11 @@ PLATFORM_DLL := $(BUILD)/bin/OsNet.Platform/$(CONFIG)/net11.0/OsNet.Platform.dll
 DRIVERS_DLL  := $(BUILD)/bin/OsNet.Drivers/$(CONFIG)/net11.0/OsNet.Drivers.dll
 # The Vulkan front end with its Venus backend (GPU-Plan.md V3): not a system assembly, it binds no P/Invoke.
 VULKAN_DLL   := $(BUILD)/bin/OsNet.Vulkan/$(CONFIG)/net11.0/OsNet.Vulkan.dll
-HOST_SOURCES := $(shell find host -name '*.cs' -o -name '*.csproj')
+HOST_SOURCES := $(shell find 3-system -name tests -prune -o \( -name '*.cs' -o -name '*.csproj' \) -print)
 SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
 CONSOLE_FONT := third_party/fonts/terminus/ter-v16n.psf
 # Keyboard layouts (Input-Plan.md I4), read by the host's KeyboardLayout from /system.
-LAYOUT_FILES := $(wildcard host/OsNet.Drivers/Input/Layouts/*.kbd)
+LAYOUT_FILES := $(wildcard 3-system/common/OsNet.Drivers/Input/*.kbd)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md D4: each app domain loads its own CoreLib).
@@ -396,14 +396,14 @@ $(DISKHELLO_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskHello/*.cs 3-sys
 $(INPUTECHO_DLL): $(wildcard 3-system/input/tests/apps/InputEcho/*.cs 3-system/input/tests/apps/InputEcho/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 3-system/input/tests/apps/InputEcho -c $(CONFIG) --nologo -v q
 
-$(OSNET_ABSTRACTIONS_DLL): $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj)
-	dotnet build framework/OsNet.Abstractions -c $(CONFIG) --nologo -v q
+$(OSNET_ABSTRACTIONS_DLL): $(wildcard 3-system/common/OsNet.Abstractions/*.cs 3-system/common/OsNet.Abstractions/*.csproj)
+	dotnet build 3-system/common/OsNet.Abstractions -c $(CONFIG) --nologo -v q
 
 $(OSNET_RUNTIME_DLL): $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build framework/OsNet.Runtime -c $(CONFIG) --nologo -v q
+	dotnet build 3-system/common/OsNet.Runtime -c $(CONFIG) --nologo -v q
 
 $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build host/OsNet.Host -c $(CONFIG) --nologo -v q
+	dotnet build 3-system/host/OsNet.Host -c $(CONFIG) --nologo -v q
 
 $(OSNET_STACKTRACE_DLL): $(wildcard framework/System.Private.StackTraceMetadata/*.cs framework/System.Private.StackTraceMetadata/*.csproj)
 	dotnet build framework/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
@@ -484,10 +484,10 @@ debug: $(ISO) $(DISK_IMG)
 # Test runs boot from their own copies of the data disk, so they do not contend for QEMU's image lock with `make run`.
 # The BIOS run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind.
 # The network tests talk to a UDP and TCP echo server on the host, which the guest reaches as 10.0.2.2:5555 (DNS on
-# 5556). The port is fixed in the test image, so runs needing it take turns (tools/with-echo-server.sh).
+# 5556). The port is fixed in the test image, so runs needing it take turns (3-system/io/network/tools/echo-server/with-echo-server.sh).
 # The suites run with virtio-vga (--gpu=2d), so the host's virtio-gpu self-tests (host.virtio_gpu_*) run under both
 # firmwares; the system test keeps the standard VGA, so the terminal on the firmware framebuffer stays covered.
-WITH_ECHO := tools/with-echo-server.sh 5555
+WITH_ECHO := 3-system/io/network/tools/echo-server/with-echo-server.sh 5555
 
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
@@ -511,16 +511,19 @@ GCSTRESS_TESTS := runtime.,gc.,threads.,smp.,exceptions.,types.,ee.run_hello,ee.
 test-gcstress:
 	$(MAKE) --no-print-directory test TESTS=$(GCSTRESS_TESTS) CMDLINE="gcstress=$(GCSTRESS) gc.HeapVerify=1 $(CMDLINE)"
 
-# The generated Vulkan types and Venus encoder (host/OsNet.Vulkan/Generated) must match what tools/gen-venus.py makes from
-# third_party/venus-protocol; regenerate them with `make venus-protocol`. The GPU harness's image comparison and
+# The generated Vulkan types and Venus encoder (3-system/graphics/OsNet.Vulkan/Generated) must match what 3-system/graphics/tools/gen-venus/gen-venus.py makes from
+# 3-system/graphics/tools/venus-protocol; regenerate them with `make venus-protocol`. The GPU harness's image comparison and
 # baseline rules are checked on synthetic data.
 host-test:
-	python3 -I tools/gen-venus.py --check
+	python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py --check
 	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py self-test
-	dotnet test tests/HostTests --nologo -v q
+	dotnet test 1-boot/common/tests --nologo -v q
+	dotnet test 2-runtime/common/tests --nologo -v q
+	dotnet test 3-system/common/tests --nologo -v q
+	dotnet test 4-apps/common/tests --nologo -v q
 
 venus-protocol:
-	python3 -I tools/gen-venus.py
+	python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py
 
 # The normal image, driven through the host's shell and the recovery shell over serial. Its one kernel option
 # reaches the host's configuration: the shell gives up after two failures instead of three. CMDLINE adds flags

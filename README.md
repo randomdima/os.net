@@ -31,12 +31,10 @@ The move is in progress (Restructure-Plan.md §8): what has not moved yet is sti
 ```
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 native/       C/C++ glue for RyuJIT (jit/) and upstream's standalone GC (gc/)
-third_party/  vendored data: the Terminus console font, venus-protocol
+third_party/  vendored data: the Terminus console font
+framework/    System.Private.StackTraceMetadata (a substitute assembly)
 spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/          the nucleus (Kernel/) and upstream ILC pieces (TypeSystem/, Compiler/, MetadataTransform/)
-framework/    contracts (OsNet.Abstractions), app API and engine bindings (OsNet.Runtime), substitutes
-host/         the system host (OsNet.Host) and its assemblies: Drivers, Storage, Network, Platform, Vulkan
-tests/        host-side unit tests (HostTests)
 tools/        build, run, generation and test helpers
 ```
 
@@ -63,7 +61,7 @@ tools/        build, run, generation and test helpers
 | `make` | Build `build/osnet.iso`; on the way, one headless boot of the image (`jitcache.train`) compiles the boot set for `/system/osnet.jitcache` |
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
 | `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. `TESTS=<prefix>` runs only the tests whose names start with the prefix, e.g. `make test TESTS=ee.run_bcl`. |
-| `make host-test` | Host-side unit tests (`tests/HostTests`) for hardware-independent kernel and host logic, FAT over images mkfs.fat builds |
+| `make host-test` | Host-side unit tests for hardware-independent kernel and host logic, one runner per layer (`<layer>/common/tests`) over each slice's `tests/unit`; FAT over images mkfs.fat builds |
 | `make system-test` / `make system-test-uefi` | Boots the normal image and drives the host's shell and the recovery shell over serial (`tools/system-test.py`) |
 | `make check` | The full gate: host tests, plus kernel and shell tests under BIOS and UEFI, and the virtio-gpu test. Smaller tiers (OS-Plan.md §7): `make unit`, `make kernel`, `make e2e`, `make check-fast` (unit + kernel), `make matrix` (UEFI, SMP, GC stress); `ONLY="run text3d"` limits the system tests to matching shell steps |
 | `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`tools/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
@@ -73,7 +71,7 @@ tools/        build, run, generation and test helpers
 | `make ui-reference` | Renders the UI engine's Chromium references (`4-apps/ui/tests/reference/expected`): a screenshot and the geometry of every element and text line of each page in `4-apps/ui/tests/reference/pages`, with the vendored fonts only; `PAGES="02-text"` for some. Look at them before committing; `make ui-reference-check` renders again and reports drift |
 | `make gpu-reference` | Renders the harness's reference images (`4-apps/graphics/tests/reference`) with the sample apps on stock .NET and the host's own Vulkan driver; `SCENES="cubes"` for some. Run on purpose, and look at the images before committing them |
 | `make gpu-baseline` | Makes the last Venus run's measurements (`build/gpu-harness/measured.json`) the baseline (`4-apps/graphics/tests/harness/gpu-baseline.json`); refuses an incomplete run or one measured on a busy host unless `FORCE=1` |
-| `make venus-protocol` | Regenerates the Vulkan types and Venus encoder (`host/OsNet.Vulkan/Generated`) from `third_party/venus-protocol` and `tools/venus-subset.txt` (`tools/gen-venus.py`); `make host-test` fails when they are stale |
+| `make venus-protocol` | Regenerates the Vulkan types and Venus encoder (`3-system/graphics/OsNet.Vulkan/Generated`) from `3-system/graphics/tools/venus-protocol` and `3-system/graphics/tools/gen-venus/venus-subset.txt` (`3-system/graphics/tools/gen-venus/gen-venus.py`); `make host-test` fails when they are stale |
 | `make test SMP=8` / `make test-smp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `SMP` applies to `run` and the system tests too. |
 | `make test-gcstress` | The runtime, GC, threading, exception and type suites, the engine's apps and unloading with a collection every `GCSTRESS` allocations (2000; generations 0, 1 and 2 in turn) and the GC's heap verification after each (`gcstress=N gc.HeapVerify=1` on the kernel command line). `TESTS` takes comma-separated prefixes. |
 | `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `2-runtime/threading/tests/apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
@@ -82,7 +80,7 @@ tools/        build, run, generation and test helpers
 | `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
 | `make run CMDLINE=crash` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `make debug` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
-| `tools/venus-guest.sh` | The Venus reference (GPU-Plan.md V0): a Fedora Cloud guest (downloaded into `.tmp/venus/`) with QEMU's Venus device prints `vulkaninfo --summary` and checks host-visible memory, then powers off |
+| `3-system/graphics/tools/venus-guest/venus-guest.sh` | The Venus reference (GPU-Plan.md V0): a Fedora Cloud guest (downloaded into `.tmp/venus/`) with QEMU's Venus device prints `vulkaninfo --summary` and checks host-visible memory, then powers off |
 
 KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 

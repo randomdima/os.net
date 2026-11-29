@@ -4,11 +4,12 @@ The JIT-compiled Generic Host the nucleus starts at boot: its composition root, 
 
 | Slice | Holds | Docs |
 |---|---|---|
-| `common/` | Contracts and ports (`OsNet.Abstractions`), hardware capabilities and PCI, the virtio transport, the layer's unit-test runner | |
-| `host/` | Composition root, lifetimes, restart policy, kernel command line, power, status; the shell and terminal | |
-| `apps/` | App manager, code-cache service, the platform ABI (`OsNet.Platform`) | |
-| `io/` | Storage (virtio-blk, FAT, VFS) and network (virtio-net, IPv4, TCP, UDP, DHCP, DNS, sockets) | |
-| `input/` | virtio-input, PS/2 service, input service, keyboard layouts, pointer cursor | [Input-Plan.md](input/Input-Plan.md) |
-| `graphics/` | Display (firmware framebuffer, EDID, text screen), virtio-gpu, the Vulkan front end and Venus backend | [GPU-Plan.md](graphics/GPU-Plan.md) |
+| `common/` | `OsNet.Abstractions` (contracts and ports), `OsNet.Runtime` (app API and engine bindings), `OsNet.Drivers` (capabilities, PCI, virtio, display, input, GPU drivers), `tests/` (the layer's unit-test runner) | |
+| `host/` | `OsNet.Host`, the composition root, grouped by slice: `core/` (start, lifetimes, restart policy, command line, power, status, self-tests), `apps/` (app manager, code cache), `shell/`, `input/`, `io/`, `graphics/`; `OsNet.Platform` (the BCL ABI adapters); `tests/` | |
+| `io/` | `storage/` (`OsNet.Storage`: FAT, VFS) and `network/` (`OsNet.Network`: IPv4, TCP, UDP, DHCP, DNS; tools: echo server, `HttpLoad`), each with its tests and IL fixtures | |
+| `input/` | Tests and IL fixtures of the input path (its service is in `host/OsNet.Host/input`, its drivers and layouts in `common/OsNet.Drivers`) | [Input-Plan.md](input/Input-Plan.md) |
+| `graphics/` | `OsNet.Vulkan` (the Vulkan front end and Venus backend); `tools/` (the encoder generator, venus-protocol, reference streams, the Venus reference guest); `tests/` | [GPU-Plan.md](graphics/GPU-Plan.md) |
 
-Code still lives in `host/` and `framework/` until stage 3 of [Restructure-Plan.md](../common/Restructure-Plan.md).
+Every slice keeps unit tests in `tests/unit` (run by `common/tests`, `make host-test`) and IL fixtures in `tests/apps`.
+
+`OsNet.Drivers`, `OsNet.Runtime` and `OsNet.Host` are still whole assemblies spanning slices; stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) decides their split by measuring boot.

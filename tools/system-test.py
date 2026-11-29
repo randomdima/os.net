@@ -183,7 +183,7 @@ HTTP_LOAD = os.path.join(ROOT, "build/bin/HttpLoad/Release/net11.0/http-load.dll
 
 
 def http_load(machine, connections, seconds, rate=None, warmup=1, path="/json"):
-    """tools/HttpLoad against 4-apps/web/Web: its result line, parsed (requests_s, p50, p90, p99, p999, max in ms, client_cpu %)."""
+    """3-system/io/network/tools/HttpLoad against 4-apps/web/Web: its result line, parsed (requests_s, p50, p90, p99, p999, max in ms, client_cpu %)."""
     command = ["dotnet", HTTP_LOAD, f"--port={machine.host_port}", f"--path={path}", f"--connections={connections}",
                f"--seconds={seconds}", f"--warmup={warmup}"] + ([f"--rate={rate}"] if rate else [])
     result = subprocess.run(command, capture_output=True, text=True, timeout=seconds + warmup + 120)
@@ -220,7 +220,7 @@ def qemu_cpu_seconds(machine):
 
 def web_load_bench(machine):
     """
-    4-apps/web/Web (started in the background) under tools/HttpLoad (Runtime-Perf-Plan.md R35): the first request after it
+    4-apps/web/Web (started in the background) under 3-system/io/network/tools/HttpLoad (Runtime-Perf-Plan.md R35): the first request after it
     listens, latency one request at a time, then eight connections in a closed loop and a fixed 5,000 requests/s, each
     with the guest's busy CPU time and QEMU's host CPU time per request. Returns failures.
     """
@@ -260,7 +260,7 @@ def web_load_bench(machine):
 
 
 def web_profile_load(machine):
-    """The profiled window's load: tools/HttpLoad's closed loop when built, else the Python client. Returns failures."""
+    """The profiled window's load: 3-system/io/network/tools/HttpLoad's closed loop when built, else the Python client. Returns failures."""
     if not os.path.exists(HTTP_LOAD):
         return web_bench(machine, quit=False)
     try:
@@ -1201,7 +1201,7 @@ BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
-# --bench with tools/HttpLoad built (`make net-bench`): 4-apps/web/Web in the background, so the shell can read the nucleus's CPU
+# --bench with 3-system/io/network/tools/HttpLoad built (`make net-bench`): 4-apps/web/Web in the background, so the shell can read the nucleus's CPU
 # counters around each load (Runtime-Perf-Plan.md R35).
 HTTP_LOAD_BENCH_STEPS = [
     ("run net bench", ["net exited with 0"]),

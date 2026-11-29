@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerates tests/HostTests/VenusReferenceStreams.g.cs from venus-protocol's C encoder (vectors.c). Needs a C
+# Regenerates 3-system/graphics/tests/unit/VenusReferenceStreams.g.cs from venus-protocol's C encoder (vectors.c). Needs a C
 # compiler and Python's mako for venus-protocol's own generator, which this installs into .tmp/venus-vectors/venv
 # from the configured package index. Not part of the build: the generated file is checked in.
 set -eu
@@ -11,6 +11,6 @@ mkdir -p "$work/include"
 src=${VENUS_PROTOCOL_SRC:?set VENUS_PROTOCOL_SRC to a venus-protocol checkout at the commit THIRD_PARTY_NOTICES.md names}
 echo "/* reference */" > "$work/banner"
 (cd "$src" && "$work/venv/bin/python" vn_protocol.py --outdir "$work/include" --banner "$work/banner")
-cc -std=c11 -O1 -w -I "$root/tools/venus-vectors" -I "$work/include" -I "$src/include" \
-   "$root/tools/venus-vectors/vectors.c" -o "$work/vectors"
-"$work/vectors" > "$root/tests/HostTests/VenusReferenceStreams.g.cs"
+cc -std=c11 -O1 -w -I "$root/3-system/graphics/tools/venus-vectors" -I "$work/include" -I "$src/include" \
+   "$root/3-system/graphics/tools/venus-vectors/vectors.c" -o "$work/vectors"
+"$work/vectors" > "$root/3-system/graphics/tests/unit/VenusReferenceStreams.g.cs"

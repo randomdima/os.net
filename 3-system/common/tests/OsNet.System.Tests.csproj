@@ -1,37 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Host-side unit tests for kernel and system-host logic that has no hardware dependency. Kernel sources are
-    compiled in directly (against the real BCL), so anything listed here must stay within the API surface the
-    kernel corelib shares with the BCL; host-world assemblies are referenced as they are (OS-Plan.md §7).
+    The system host's logic on stock .NET: service logic over ports, drivers over in-memory devices, the Vulkan front
+    end over a fake backend (OS-Plan.md §7). A few host sources are compiled in; the assemblies are referenced as they are.
   -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <RootNamespace>OsNet.Kernel.HostTests</RootNamespace>
+    <!-- The tests are each slice's tests/unit, globbed below; what sits beside this project is not compiled. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../src/Kernel/Memory/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
-    <Compile Include="../../src/Kernel/Runtime/Unwinding/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
-    <Compile Include="../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
-    <Compile Include="../../src/Kernel/Security/Digests.cs" Link="Kernel/Security/Digests.cs" />
-    <Compile Include="../../host/OsNet.Host/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
-    <Compile Include="../../host/OsNet.Host/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
-    <Compile Include="../../host/OsNet.Host/InputService.cs" Link="Host/InputService.cs" />
+    <Compile Include="../../**/tests/unit/*.cs" />
+    <Compile Include="../../host/OsNet.Host/core/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
+    <Compile Include="../../host/OsNet.Host/core/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
+    <Compile Include="../../host/OsNet.Host/input/InputService.cs" Link="Host/InputService.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Service logic over ports runs here unchanged (OS-Plan.md §7). -->
-    <ProjectReference Include="../../host/OsNet.Storage/OsNet.Storage.csproj" />
-    <ProjectReference Include="../../host/OsNet.Network/OsNet.Network.csproj" />
+    <ProjectReference Include="../../io/storage/OsNet.Storage/OsNet.Storage.csproj" />
+    <ProjectReference Include="../../io/network/OsNet.Network/OsNet.Network.csproj" />
     <!-- The text screen over an in-memory display surface, and EDID parsing; nothing here touches the nucleus. -->
-    <ProjectReference Include="../../host/OsNet.Drivers/OsNet.Drivers.csproj" />
+    <ProjectReference Include="../OsNet.Drivers/OsNet.Drivers.csproj" />
     <!-- The Vulkan front end over a fake backend, and the generated Venus encoder against venus-protocol's C encoder. -->
-    <ProjectReference Include="../../host/OsNet.Vulkan/OsNet.Vulkan.csproj" />
+    <ProjectReference Include="../../graphics/OsNet.Vulkan/OsNet.Vulkan.csproj" />
     <!-- The loader's library registry (NativeLibraries). -->
     <ProjectReference Include="../../host/OsNet.Platform/OsNet.Platform.csproj" />
-    <!-- A contract assembly with its generated proxies: copying calls are encoded and dispatched without the kernel. -->
-    <ProjectReference Include="../../4-apps/ipc/Greeting/Greeting.csproj" />
   </ItemGroup>
 
   <ItemGroup>

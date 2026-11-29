@@ -791,7 +791,7 @@ With the new load generator, 4-apps/web/Web panicked on every run (#GP in `Async
 
 ### Load generator
 
-`tools/HttpLoad` (`http-load`, stock .NET on the development machine, no packages): raw keep-alive sockets, a thread per connection, latency percentiles from every request after a warm-up, either a closed loop or a fixed offered rate (paced with `nanosleep`; a request's latency counts from when it was due). It used 10–17% of a host core at 44,000 requests/s in the closed loop (7–8% at 5,000/s), where the Python client used 115% at 17,000: S0's HTTP numbers measured the client. `make net-bench` uses it when it is built (`dotnet build tools/HttpLoad -c Release`), else the Python client (`--python-client` forces it); `make net-bench PROFILE=1` profiles its closed loop, or a fixed rate with `OSNET_PROFILE_RATE`. The host shell's new `cpu` reads the nucleus's busy time, switches, wake IPIs and timer interrupts, so the bench reports guest CPU per request beside QEMU's host CPU per request (`/proc`), plus 5 s of idle.
+`3-system/io/network/tools/HttpLoad` (`http-load`, stock .NET on the development machine, no packages): raw keep-alive sockets, a thread per connection, latency percentiles from every request after a warm-up, either a closed loop or a fixed offered rate (paced with `nanosleep`; a request's latency counts from when it was due). It used 10–17% of a host core at 44,000 requests/s in the closed loop (7–8% at 5,000/s), where the Python client used 115% at 17,000: S0's HTTP numbers measured the client. `make net-bench` uses it when it is built (`dotnet build 3-system/io/network/tools/HttpLoad -c Release`), else the Python client (`--python-client` forces it); `make net-bench PROFILE=1` profiles its closed loop, or a fixed rate with `OSNET_PROFILE_RATE`. The host shell's new `cpu` reads the nucleus's busy time, switches, wake IPIs and timer interrupts, so the bench reports guest CPU per request beside QEMU's host CPU per request (`/proc`), plus 5 s of idle.
 
 The bench's HTTP part now runs 4-apps/web/Web in the background: the first request after it listens, one connection for 5 s (latency), eight connections in a closed loop for 10 s (throughput), and eight connections offering 5,000 requests/s for 10 s (latency and CPU at a fixed load).
 
@@ -904,7 +904,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
 - Host, guest and method as in §8–§13: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS.
 - Three boots per configuration, each cell the median with (min–max) across boots.
 - **Workloads, one boot each:**
-  - `make net-bench`: 4-apps/web/Web under `tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
+  - `make net-bench`: 4-apps/web/Web under `3-system/io/network/tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
   - `bench.alloc` with `bench.alloc=512`, three repetitions of sequential and parallel, alone with `bench.primes`;
   - Roslyn (`ee.csc_compiles_and_runs`) alone. Its window also holds the host's self-tests, whose stopped apps induce 4 full collections;
   - churn run and stopped 6 times through the host's shell (`tools/system-test.py --commands`).

@@ -5,7 +5,7 @@
 #
 # On first use the Fedora Cloud image is downloaded into .tmp/venus/ and checked against Fedora's checksum file. Each
 # run boots a fresh overlay with a cloud-init (NoCloud) seed: it installs the Vulkan driver and tools, prints
-# `vulkaninfo --summary`, builds and runs tools/venus-guest/hostvisible.c (maps host-visible memory, which maps a
+# `vulkaninfo --summary`, builds and runs 3-system/graphics/tools/venus-guest/hostvisible.c (maps host-visible memory, which maps a
 # host-memory blob), and powers off. Its output goes to the serial console here and to .tmp/venus/serial.log.
 #
 #   --gtk      show the guest's screen in a GTK window with GL (default: egl-headless, no window)
@@ -53,7 +53,7 @@ packages: [mesa-vulkan-drivers, vulkan-tools, vulkan-loader-devel, gcc]
 write_files:
   - path: /root/hostvisible.c
     encoding: b64
-    content: $(base64 -w0 "$root/tools/venus-guest/hostvisible.c")
+    content: $(base64 -w0 "$root/3-system/graphics/tools/venus-guest/hostvisible.c")
 runcmd:
   - [sh, -c, 'exec > /dev/ttyS0 2>&1; echo VENUS-BEGIN; uname -r; dmesg | grep -i virtio.gpu; vulkaninfo --summary; gcc -O2 -o /root/hostvisible /root/hostvisible.c -lvulkan && /root/hostvisible; echo "VENUS-END status \$?"; poweroff']
 EOF

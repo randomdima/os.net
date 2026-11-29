@@ -27,8 +27,8 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 
 **Display.**
 
-- `IScreen` lends the screen to one app at a time (`framework/OsNet.Abstractions/IScreen.cs`); apps get it through DI (`host/OsNet.Host/Apps/AppManager.cs`). A Vulkan swapchain presents through the same lease (GPU-Plan D52).
-- The Vulkan front end (`host/OsNet.Vulkan`, GPU-Plan V3–V5) runs unmodified Vortice code. It covers compute, graphics with dynamic rendering, and a FIFO or MAILBOX B8G8R8A8 swapchain on the leased screen.
+- `IScreen` lends the screen to one app at a time (`3-system/common/OsNet.Abstractions/IScreen.cs`); apps get it through DI (`3-system/host/OsNet.Host/apps/AppManager.cs`). A Vulkan swapchain presents through the same lease (GPU-Plan D52).
+- The Vulkan front end (`3-system/graphics/OsNet.Vulkan`, GPU-Plan V3–V5) runs unmodified Vortice code. It covers compute, graphics with dynamic rendering, and a FIFO or MAILBOX B8G8R8A8 swapchain on the leased screen.
   - On the app's thread a frame costs about 0.1 ms in all (record, submit, present), and nothing is allocated per frame (V4).
   - A frame presented to an idle swapchain is shown about 2 ms after its present; MAILBOX shows the newest frame about 2 ms after it at the refresh rate. A continuous FIFO app sees its frames 33 ms late: two queue, paced by the front end's own 60 Hz timer, because virtio-gpu reports no vertical blank (S41).
   - Samplers and image descriptors since S38. Every create call is a synchronous round trip of about 0.05–0.1 ms, and every host-visible allocation is a blob of its own (S39; measured as minor, so the renderer suballocates its own buffers).
@@ -37,7 +37,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 - On the hardware track, graphics shaders come late (GPU-Plan G7). Until then the AMD backend cannot run a Vulkan renderer.
 - The host has lavapipe, Mesa's CPU Vulkan driver (Vulkan 1.4), next to RADV. Vortice code runs natively on the host (`make gpu-reference`).
 
-**Text.** The only font is Terminus, a PSF bitmap font (`third_party/fonts`, `host/OsNet.Drivers/Display/PsfFont.cs`). Globalization runs in invariant mode (OS-Plan §1), so the BCL brings no Unicode line-breaking, bidi or segmentation data. `System.IO.Compression`'s native shim is not implemented, so neither inflate (PNG) nor Brotli (WOFF2) works in the guest.
+**Text.** The only font is Terminus, a PSF bitmap font (`third_party/fonts`, `3-system/common/OsNet.Drivers/Display/PsfFont.cs`). Globalization runs in invariant mode (OS-Plan §1), so the BCL brings no Unicode line-breaking, bidi or segmentation data. `System.IO.Compression`'s native shim is not implemented, so neither inflate (PNG) nor Brotli (WOFF2) works in the guest.
 
 **Input.** A PS/2 keyboard driver in the nucleus (`src/Kernel/Drivers/Ps2Keyboard.cs`) turns scan codes into characters for the console's line editor (Keyboard-Input-Path.md). It produces no key events, drops extended keys (arrows), and has known gaps. There is no pointer device. virtio-gpu's cursor works (V1).
 

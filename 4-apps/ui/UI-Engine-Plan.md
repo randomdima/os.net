@@ -364,8 +364,8 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 
 **S38 result (done, 2026-11-28).** The Vulkan front end has samplers and image descriptors; a sample samples three ways and matches the host's own driver bit for bit.
 
-- **Protocol.** `vkCreateSampler` and `vkDestroySampler` joined `tools/venus-subset.txt`; the generated encoder already carried image descriptor infos. New reference streams from venus-protocol's C encoder (`tools/venus-vectors`) match the C# encoder byte for byte: a sampler with every member set, its destruction, a layout with immutable samplers, a sampled image and a storage image, and a write of combined image samplers.
-- **Front end** (`host/OsNet.Vulkan`):
+- **Protocol.** `vkCreateSampler` and `vkDestroySampler` joined `3-system/graphics/tools/gen-venus/venus-subset.txt`; the generated encoder already carried image descriptor infos. New reference streams from venus-protocol's C encoder (`3-system/graphics/tools/venus-vectors`) match the C# encoder byte for byte: a sampler with every member set, its destruction, a layout with immutable samplers, a sampled image and a storage image, and a write of combined image samplers.
+- **Front end** (`3-system/graphics/OsNet.Vulkan`):
   - **Samplers:** core Vulkan 1.0 samplers, a new handle kind and backend call. Filters, address modes, border colours and compare operations stay within core 1.0, anisotropy needs the device's `samplerAnisotropy` feature (now recorded at `vkCreateDevice`) and stays within its limit, the LOD bias within `maxSamplerLodBias`, and unnormalised coordinates follow their rules. A chained structure (reduction mode, Y'CbCr conversion, custom border colour) is refused rather than dropped, since dropping it would change what the sampler does.
   - **Layouts:** combined image samplers, sampled images, samplers and storage images, with immutable samplers checked to be the device's. `pImmutableSamplers` is cleared for types without a sampler, because Venus would follow it. Input attachments stay refused: they need render passes, which the front end does not have.
   - **Writes:** each write and its image infos are read from the app once into scratch, then checked and cleared there, since the app may change its arrays from another thread meanwhile. Samplers must be the device's unless the binding's are immutable. Views must be the device's, with `SAMPLED` (or `STORAGE`) usage, in a read-only or `GENERAL` layout (storage: `GENERAL` only). What a type ignores reaches Venus as `VK_NULL_HANDLE`. One call writes at most 65,536 image descriptors. Copies into an immutable sampler binding are refused.
@@ -404,7 +404,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 **S41 result (done, 2026-11-28).** A frame drawn on change is shown about 2 ms after its present, and continuous motion can use `MAILBOX`. That is everything U1.8 needs from the front end.
 
 - **What was already there.** The "present-done signal" the plan asked for existed since V4: a show completes when virtio-gpu answers the fenced `RESOURCE_FLUSH` after `SET_SCANOUT_BLOB`, which QEMU holds until its display has taken the frame. A present to an idle FIFO swapchain was also shown at once. The 33 ms seen so far is a continuous FIFO app keeping two frames queued.
-- **Changes** (`host/OsNet.Vulkan/FrontEnd/Presentation.cs`, `VulkanAbi.Wsi.cs`):
+- **Changes** (`3-system/graphics/OsNet.Vulkan/FrontEnd/Presentation.cs`, `VulkanAbi.Wsi.cs`):
   - `VK_PRESENT_MODE_MAILBOX_KHR` is offered beside FIFO. The queue keeps one present, and a newer one replaces it.
   - A replaced image is free again once its fence has signalled. Acquire waits on that fence (bounded) when nothing else is free, so an image is never handed back while its rendering runs.
   - The presenter now waits for the refresh first and takes the image after it, so MAILBOX shows the newest present at each refresh. FIFO is unchanged: the same 33 ms and 16.66 ms interval as before.
@@ -757,7 +757,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Found along the way:**
   - **Blob scanout:** in the Venus guest, the second show of a blob scanout never completes, for the samples too (`run triangle`), so continuous presents hang in acquire. The copy present path (`gpu present copy`) works: 120 frames at 16.6 ms. It was seen while the host GPU was fully busy with other work. It needs a run on a quiet host before it is called a bug of the front end or of QEMU's blob path. Single-frame scenes, which is all the harness shows, are unaffected.
   - **Paint:** layer sorting no longer uses `List.Sort` with a comparer, which allocated a delegate each paint.
-- **Tests:** 212 in `4-apps/ui/tests/UiTests`; the render tests now also check that a renderer draws the same frame again through its other slots. 11 in `tests/HostTests` for the shim.
+- **Tests:** 212 in `4-apps/ui/tests/UiTests`; the render tests now also check that a renderer draws the same frame again through its other slots. 11 in `3-system/common/tests` for the shim.
 
 **U1.10 interim result (2026-11-29).** Typed groups are done and matching is tuned. The 1.5 ms style budget is not reachable by tuning, so the budget goes back to the user.
 

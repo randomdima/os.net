@@ -16,7 +16,7 @@
             "name": "Venus reference guest (Linux)",
             "type": "node-terminal",
             "request": "launch",
-            "command": "tools/venus-guest.sh --gtk --keep",
+            "command": "3-system/graphics/tools/venus-guest/venus-guest.sh --gtk --keep",
             "cwd": "${workspaceFolder}"
         }
     ],

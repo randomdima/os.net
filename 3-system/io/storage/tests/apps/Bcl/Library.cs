@@ -32,7 +32,7 @@ namespace OsNet.Apps.Bcl
             Check("finalizers", Finalizers);
         }
 
-        /// <summary>System.IO.Compression over os.net's shim of its native zlib (host/OsNet.Platform/CompressionNative.cs): a round trip through each wrapper.</summary>
+        /// <summary>System.IO.Compression over os.net's shim of its native zlib (3-system/host/OsNet.Platform/CompressionNative.cs): a round trip through each wrapper.</summary>
         public static bool Compression()
         {
             byte[] data = System.Text.Encoding.ASCII.GetBytes(string.Concat(System.Linq.Enumerable.Repeat("os.net compresses its own streams. ", 400)));

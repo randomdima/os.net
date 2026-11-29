@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs a command with tools/echo-server.py listening on PORT (and PORT + 1 for DNS): with-echo-server.sh PORT cmd...
+# Runs a command with 3-system/io/network/tools/echo-server/echo-server.py listening on PORT (and PORT + 1 for DNS): with-echo-server.sh PORT cmd...
 # The guest's port is fixed in the test image, so concurrent runs (make -j test test-uefi) take turns on a lock.
 set -uo pipefail
 
