@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The nucleus (layer 1): boot, CPU, memory and the GC heap, the runtime contract, threads, early devices. A library the
+    image (2-runtime/OsNet.Kernel.csproj) compiles in; it references nothing above it, and calls up only through hooks
+    the engine registers (UnloadingHooks, Panic.CheckedCodeName).
+  -->
+  <PropertyGroup>
+    <AssemblyName>OsNet.Nucleus</AssemblyName>
+    <RootNamespace>OsNet.Kernel</RootNamespace>
+    <OutputType>Library</OutputType>
+    <!-- Stock-.NET unit tests compile their sources on their own. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="**/tests/unit/**" />
+    <InternalsVisibleTo Include="OsNet.Kernel" />
+  </ItemGroup>
+</Project>

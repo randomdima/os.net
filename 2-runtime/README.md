@@ -1,10 +1,10 @@
 # 2-runtime: the execution engine
 
-What the JIT world needs from the nucleus: types loaded from IL, code compiled by RyuJIT and cached, load contexts and their unloading, isolated universes, app threads and async, and the BCL ABI and exports the nucleus serves. AOT-compiled into the same image as [1-boot](../1-boot/README.md), on which it builds. `OsNet.Kernel.csproj` here is the image: it compiles both layers (until stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them) and references the upstream ILC projects.
+What the JIT world needs from the nucleus: types loaded from IL, code compiled by RyuJIT and cached, load contexts and their unloading, isolated universes, app threads and async, and the BCL ABI and exports the nucleus serves. AOT-compiled into the same image as [1-boot](../1-boot/README.md), on which it builds. `OsNet.Kernel.csproj` here is the image: this layer's code over `1-boot/OsNet.Nucleus`, with the upstream ILC projects.
 
 | Slice | Holds | Docs |
 |---|---|---|
-| `common/` | `engine/` (execution engine, system-host start, statics), `image/` (`KernelMain`, the in-image test runner), `System.Private.StackTraceMetadata` (the app world's substitute), `tests/` (the layer's unit-test runner, engine suites, the basic IL fixtures and benchmarks) | [Runtime-Perf-Plan.md](common/Runtime-Perf-Plan.md) |
+| `common/` | `engine/` (execution engine, system-host start, statics), `image/` (`KernelMain`, the recovery shell, the in-image test runner), `System.Private.StackTraceMetadata` (the app world's substitute), `tests/` (the layer's unit-test runner, engine suites, the basic IL fixtures and benchmarks) | [Runtime-Perf-Plan.md](common/Runtime-Perf-Plan.md) |
 | `types/` | `upstream/` (ILC's type system, compiler pieces, metadata transform), `loader/` (app type system, type loader, runtime types, type heap), `reflection/`, `tools/` (MetadataGen, the type-system source list) | |
 | `code/` | `jit/` (JIT host, RyuJIT glue, entry points, stubs, tiering), `jit-native/` (C/C++ glue, its build, libm), `codecache/`, `frames/` (JIT frames, stack-trace names, compilation failures), `tools/` (JIT-EE layout probe, the S1 spike) | [GC-Roots-Plan.md](code/GC-Roots-Plan.md) |
 | `contexts/` | `loading/` (load contexts, assembly requests, app class library, CoreLib, address map), `isolation/`, `unloading/` | |

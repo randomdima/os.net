@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Memory;
 using OsNet.Kernel.Runtime;
 using OsNet.Kernel.Threading;
@@ -127,7 +128,25 @@ namespace OsNet.Kernel.Execution
             if (s_check)
                 s_reclaimedIds = (byte*)NativeHeap.AllocateZeroed(MaxContextIds);
             RetiredCode.Initialize();
+            UnloadingHooks.Register(new UnloadingHooks.Callbacks
+            {
+                HasUnloading = &HasUnloadingNow,
+                HasCandidates = &HasCandidatesNow,
+                BeginCollection = &BeginCollection,
+                Decide = &Decide,
+                AfterCollection = &AfterCollection,
+                HeapObject = &HeapObject,
+                KeeperOf = &KeeperOf,
+                ScanRoots = &ScanRoots,
+                Scanning = &Scanning,
+                NoteCodeWord = &NoteCodeWord,
+            });
+            if (s_check)
+                Panic.CheckedCodeName = &JitFrames.NameAtForPanic;
         }
+
+        private static bool HasUnloadingNow() => HasUnloading;
+        private static bool HasCandidatesNow() => HasCandidates;
 
         /// <summary>A new collectible context: its keeper, rooted until the context unloads.</summary>
         public static void Add(LoadContext context)

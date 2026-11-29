@@ -191,7 +191,7 @@ flowchart TD
 - **20. Reader wakes** — re-checks the ring, pops the character.
     [KernelEvent.cs:17-28](../threading/sync/KernelEvent.cs#L17-L28); [ConsoleInput.cs:44-62](console/ConsoleInput.cs#L44-L62).
 - **21. Line editing** — [LineEditor.cs:12-40](console/LineEditor.cs#L12-L40).
-- **22. Consumers** — kernel shell [KernelShell.cs:25](console/KernelShell.cs#L25); app stdin `ConsoleDevice.cs:37-54` (since removed).
+- **22. Consumers** — kernel shell [KernelShell.cs:25](../../2-runtime/common/image/KernelShell.cs#L25); app stdin `ConsoleDevice.cs:37-54` (since removed).
 
 Serial input takes the same route into `ConsoleInput`: [Serial16550.cs:43-56](legacy/Serial16550.cs#L43-L56), enabled at [KernelMain.cs:86](../../2-runtime/common/image/KernelMain.cs#L86).
 

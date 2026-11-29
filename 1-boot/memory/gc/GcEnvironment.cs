@@ -52,7 +52,7 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_gc_walk_heap"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void GcWalkHeap();
 
-        /// <summary>Visits every object on the heap (<see cref="Execution.ContextCollector.HeapObject"/>); with the world stopped.</summary>
+        /// <summary>Visits every object on the heap (<see cref="UnloadingHooks.HeapObject"/>); with the world stopped.</summary>
         internal static void WalkHeap() => GcWalkHeap();
 
         [RuntimeImport("osnet_gc_collection_count"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -146,7 +146,7 @@ namespace OsNet.Kernel.Runtime
             s_stress = AllocStressState();
             s_stress[1] = s_stressInterval;
             s_stress[0] = s_stressInterval != 0 ? 1 : 0;
-            Jit.NativeSupport.RunStaticConstructors();
+            NativeConstructors.Run();
             if (GcInitialize() == 0)
                 Panic.Halt("the GC failed to initialize");
         }
@@ -205,7 +205,7 @@ namespace OsNet.Kernel.Runtime
         /// </summary>
         private static bool MayWaitForUnloads(ulong saved)
             => (saved & InterruptFlag) != 0 && PerCpu.This->KernelLockDepth == 0 && PerCpu.This->SpinLockDepth == 0
-               && Scheduler.IsRunning && Execution.ContextCollector.HasUnloading;
+               && Scheduler.IsRunning && UnloadingHooks.HasUnloading;
 
         /// <summary>
         /// The engine's, given an allocation of <c>type</c> the heap cannot satisfy even after a collection: throws the app
@@ -365,7 +365,7 @@ namespace OsNet.Kernel.Runtime
             GcStatistics.Collection collection = SplitPause(pause, compacted != 0);
             GcStatistics.Record(&collection, heapBytes, heapBytes - fragmentedBytes);
             Smp.ResumeOthers();
-            Execution.ContextCollector.AfterCollection();
+            UnloadingHooks.AfterCollection();
         }
 
         /// <summary>The pause of the collection ending, split at the boundaries it passed (a phase not passed is 0).</summary>
@@ -417,24 +417,24 @@ namespace OsNet.Kernel.Runtime
         private static void StartWork(int condemned, int maxGeneration)
         {
             s_condemned = condemned;
-            Execution.ContextCollector.BeginCollection(condemned, maxGeneration);
+            UnloadingHooks.BeginCollection(condemned, maxGeneration);
         }
 
         [RuntimeExport("osnet_gcee_done")]
         private static void Done(int condemned)
         {
             s_phases.At[(int)GcPhase.Done] = Time.Tsc.Now;
-            Execution.ContextCollector.Decide(condemned);
+            UnloadingHooks.Decide(condemned);
         }
 
         [RuntimeExport("osnet_gcee_heap_object")]
-        private static void HeapObject(void* obj) => Execution.ContextCollector.HeapObject(obj);
+        private static void HeapObject(void* obj) => UnloadingHooks.HeapObject(obj);
 
         [RuntimeExport("osnet_gcee_enable_finalization")]
         private static void EnableFinalization() => Finalization.SignalReady();
 
         [RuntimeExport("osnet_gcee_loader_allocator")]
-        private static void* LoaderAllocator(void* obj) => Execution.ContextCollector.KeeperOf(obj);
+        private static void* LoaderAllocator(void* obj) => UnloadingHooks.KeeperOf(obj);
 
         [RuntimeExport("osnet_gcee_thread")]
         private static ThreadControlBlock* CurrentThread() => PerCpu.ReadCurrentThread();
@@ -473,14 +473,14 @@ namespace OsNet.Kernel.Runtime
             if (s_promotion)
                 Phase((int)GcPhase.StacksEnd);
             Modules.ForEachStaticBaseSlot(&ReportPrecise);
-            Execution.ContextCollector.ScanRoots(&ReportPrecise);
+            UnloadingHooks.ScanRoots(&ReportPrecise);
             if (s_promotion)
                 Phase((int)GcPhase.RootsEnd);
         }
 
         private static void ScanFromHere(ulong stackPointer)
         {
-            Execution.ContextCollector.Scanning(Scheduler.Current);
+            UnloadingHooks.Scanning(Scheduler.Current);
             ScanRange(stackPointer, Scheduler.Current->StackTop);
         }
 
@@ -496,7 +496,7 @@ namespace OsNet.Kernel.Runtime
             }
             if (thread == Scheduler.Current || thread->State == Threading.ThreadState.Exited || thread->StackTop == 0)
                 return;
-            Execution.ContextCollector.Scanning(thread);
+            UnloadingHooks.Scanning(thread);
             // A thread running on a parked CPU: its registers are spilled below SuspendedRsp; SavedRsp is stale.
             ScanRange(thread->SuspendedRsp != 0 ? thread->SuspendedRsp : thread->SavedRsp, thread->StackTop);
         }
@@ -511,13 +511,13 @@ namespace OsNet.Kernel.Runtime
             if (!s_promotion)
                 return;
             s_scannedWords += (high - low) / sizeof(ulong);
-            bool candidates = Execution.ContextCollector.HasCandidates;
+            bool candidates = UnloadingHooks.HasCandidates;
             for (ulong* word = (ulong*)low; word < (ulong*)high; word++)
             {
                 if (GcHeap.Contains((void*)*word))
                     PromoteConservative(word);
                 else if (candidates)
-                    Execution.ContextCollector.NoteCodeWord(*word, &ReportPrecise);
+                    UnloadingHooks.NoteCodeWord(*word, &ReportPrecise);
             }
         }
 

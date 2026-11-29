@@ -31,15 +31,17 @@
     <IlcDehydrate>false</IlcDehydrate>
   </PropertyGroup>
   <PropertyGroup>
-    <!-- The image is both layers: the nucleus (1-boot) and the engine (here). What builds on its own stays out: unit
+    <!-- The engine (layer 2) over the nucleus (1-boot/OsNet.Nucleus.csproj). What builds on its own stays out: unit
          tests, IL fixtures, tools, the upstream ILC projects and the substitute assembly. -->
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../1-boot/**/*.cs" Exclude="../1-boot/**/tests/unit/**" />
     <Compile Include="**/*.cs" Exclude="**/tests/unit/**;**/tests/apps/**;**/tools/**;types/upstream/**;common/System.Private.StackTraceMetadata/**" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../1-boot/OsNet.Nucleus.csproj" />
+    <!-- Its RuntimeExport and UnmanagedCallersOnly entry points are the image's too. -->
+    <UnmanagedEntryPointsAssembly Include="OsNet.Nucleus" />
     <ProjectReference Include="types/upstream/OsNet.TypeSystem/OsNet.TypeSystem.csproj" />
     <ProjectReference Include="types/upstream/OsNet.Compiler/OsNet.Compiler.csproj" />
     <ProjectReference Include="types/upstream/OsNet.MetadataTransform/OsNet.MetadataTransform.csproj" />

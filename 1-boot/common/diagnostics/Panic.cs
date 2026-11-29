@@ -13,6 +13,12 @@ namespace OsNet.Kernel.Diagnostics
     /// </remarks>
     internal static unsafe class Panic
     {
+        /// <summary>
+        /// <c>unload-check</c>: the name of the JIT-compiled method at an address and whether its code was freed; the
+        /// engine sets it when the check is on, null otherwise.
+        /// </summary>
+        internal static delegate*<ulong, out bool, string> CheckedCodeName;
+
         private const int MaxFrames = 32;
         /// <summary>Frame pointers outside this window above the first frame are treated as the end of the chain.</summary>
         private const ulong MaxStackSpan = 256 * 1024;
@@ -134,7 +140,7 @@ namespace OsNet.Kernel.Diagnostics
             Log.WriteHex(frame->Rip);
             WriteCheckedName(frame->Rip);
             Log.WriteChar('\n');
-            if (OsNet.Kernel.Execution.ContextCollector.Checking)
+            if (CheckedCodeName != null)
             {
                 Log.Write("    rax ");
                 Log.WriteHex(frame->Rax);
@@ -181,9 +187,9 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary><c>unload-check</c>: the method compiled at <paramref name="ip"/>, and whether its code was freed.</summary>
         private static void WriteCheckedName(ulong ip)
         {
-            if (!OsNet.Kernel.Execution.ContextCollector.Checking)
+            if (CheckedCodeName == null)
                 return;
-            string name = OsNet.Kernel.Execution.JitFrames.NameAtForPanic(ip, out bool freed);
+            string name = CheckedCodeName(ip, out bool freed);
             if (name == null)
                 return;
             Log.Write(freed ? "  FREED " : "  ");

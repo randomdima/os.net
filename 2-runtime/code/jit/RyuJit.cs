@@ -30,7 +30,7 @@ namespace OsNet.Kernel.Runtime.Jit
             {
                 if (s_jit == null)
                 {
-                    NativeSupport.RunStaticConstructors();
+                    NativeConstructors.Run();
                     JitStartup(Host());
                     s_jit = GetJit();
                     SetOs(s_jit, TargetOsUnix);    // SysV calling convention and unwind format

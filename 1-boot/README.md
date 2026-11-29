@@ -9,9 +9,9 @@ The ahead-of-time compiled kernel: what brings the machine up and what the nucle
 | `memory/` | Physical frames, page tables, address space, TLB shootdown, native heap; the GC heap and upstream's standalone GC glue | |
 | `runtime/` | The runtime contract (`Rh*`), MethodTables, modules, string data; hardware exceptions and unwinding | |
 | `threading/` | Scheduler, run queues, locks, events, TLS | [Scheduling-Plan.md](threading/Scheduling-Plan.md) |
-| `devices/` | PCI window and MSI-X, capabilities handed to the host, PS/2 and serial, the framebuffer console and recovery shell | [Keyboard-Input-Path.md](devices/Keyboard-Input-Path.md), [Keyboard-Code-Flow.md](devices/Keyboard-Code-Flow.md) |
+| `devices/` | PCI window and MSI-X, capabilities handed to the host, PS/2 and serial, the framebuffer console and line editor | [Keyboard-Input-Path.md](devices/Keyboard-Input-Path.md), [Keyboard-Code-Flow.md](devices/Keyboard-Code-Flow.md) |
 
-1-boot and 2-runtime still compile as one assembly (`2-runtime/OsNet.Kernel.csproj`); stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them. Each slice keeps its in-image suites in `tests/image` and its stock-.NET unit tests in `tests/unit` (`common/tests` runs them).
+`OsNet.Nucleus.csproj` builds this layer as one assembly, which the image (`2-runtime/OsNet.Kernel.csproj`) compiles in. It references nothing above it; where the nucleus must call the engine it calls through hooks the engine registers at start (`memory/gc/UnloadingHooks.cs`, `Panic.CheckedCodeName`). The recovery shell, which runs apps, lives with the image in `2-runtime/common/image`. Each slice keeps its in-image suites in `tests/image` and its stock-.NET unit tests in `tests/unit` (`common/tests` runs them).
 
 ## Image pipeline
 

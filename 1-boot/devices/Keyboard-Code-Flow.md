@@ -510,7 +510,7 @@ There are two consumers, depending on who is reading.
 
 ### Kernel shell
 
-[1-boot/devices/console/KernelShell.cs:19-30](console/KernelShell.cs#L19-L30)
+[2-runtime/common/image/KernelShell.cs:19-30](../../2-runtime/common/image/KernelShell.cs#L19-L30)
 
 ```csharp
 public static void Run()
@@ -527,7 +527,7 @@ public static void Run()
 }
 ```
 
-`Execute` ([KernelShell.cs:32-75](console/KernelShell.cs#L32-L75)) matches the first word against the built-in commands (`help`, `mem`, `run`, …).
+`Execute` ([KernelShell.cs:32-75](../../2-runtime/common/image/KernelShell.cs#L32-L75)) matches the first word against the built-in commands (`help`, `mem`, `run`, …).
 
 ### App stdin
 

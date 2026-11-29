@@ -6,27 +6,9 @@ using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel.Runtime.Jit
 {
-    /// <summary>Kernel services for the JIT's native support code (2-runtime/code/jit-native/osnet_native.h), and its static constructors.</summary>
+    /// <summary>Kernel services for the JIT's native support code (2-runtime/code/jit-native/osnet_native.h).</summary>
     internal static unsafe class NativeSupport
     {
-        [RuntimeImport("osnet_init_array_bounds"), MethodImpl(MethodImplOptions.InternalCall)]
-        private static extern void InitArrayBounds(delegate* unmanaged<void>** start, delegate* unmanaged<void>** end);
-
-        private static bool s_constructed;
-
-        /// <summary>Runs the C++ static constructors of linked native code, once, before the JIT is used.</summary>
-        public static void RunStaticConstructors()
-        {
-            if (s_constructed)
-                return;
-            s_constructed = true;
-            delegate* unmanaged<void>* start;
-            delegate* unmanaged<void>* end;
-            InitArrayBounds(&start, &end);
-            for (delegate* unmanaged<void>* constructor = start; constructor < end; constructor++)
-                (*constructor)();
-        }
-
         [RuntimeExport("osnet_native_alloc")]
         private static void* Allocate(nuint size) => NativeHeap.Allocate(size);
 
