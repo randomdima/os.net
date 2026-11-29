@@ -24,9 +24,6 @@
     <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>
   </PropertyGroup>
   <ItemGroup>
-    <RuntimeHostConfigurationOption Include="OsNet.Android.App" Value="$(OsNetApp)" />
-  </ItemGroup>
-  <ItemGroup>
     <!-- The app builds as on the desktop (portable, no RID): the SDK would otherwise pass an Exe reference the APK's RID. -->
     <ProjectReference Include="$(OsNetAppProject)" GlobalPropertiesToRemove="OsNetApp" UndefineProperties="RuntimeIdentifier;SelfContained" />
     <ProjectReference Include="../../ui/OsNet.Ui.Platform.Android/OsNet.Ui.Platform.Android.csproj" GlobalPropertiesToRemove="OsNetApp" />
@@ -38,4 +35,12 @@
   <ItemGroup>
     <AndroidAsset Include="../../third_party/fonts/liberation/*.ttf;../../third_party/fonts/liberation/LICENSE" Link="Assets/fonts/%(Filename)%(Extension)" />
   </ItemGroup>
+  <!-- The runtime option the host loads the app by: its assembly's name, which need not be its project's (uidemo, UiDemo). -->
+  <Target Name="NameOsNetApp" DependsOnTargets="ResolveProjectReferences" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache">
+    <ItemGroup>
+      <RuntimeHostConfigurationOption Include="OsNet.Android.App" Value="%(_ResolvedProjectReferencePaths.Filename)"
+          Condition="'%(_ResolvedProjectReferencePaths.OriginalItemSpec)' == '$(OsNetAppProject)'" />
+    </ItemGroup>
+    <Error Condition="'@(RuntimeHostConfigurationOption->WithMetadataValue('Identity', 'OsNet.Android.App'))' == ''" Text="The app $(OsNetApp) ($(OsNetAppProject)) built no assembly." />
+  </Target>
 </Project>

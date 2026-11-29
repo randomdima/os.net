@@ -20,7 +20,7 @@ public sealed class MainActivity : Activity
     /// <summary>The app thread's stack: a desktop main thread's, as the engine's recursive layout expects.</summary>
     private const int AppStack = 8 << 20;
 
-    private static readonly ConsoleLog s_log = ConsoleLog.Install();
+    private static ConsoleLog s_log;
 
     private FrameLayout _root;
     private Thread _thread;
@@ -29,6 +29,7 @@ public sealed class MainActivity : Activity
     protected override void OnCreate(Bundle savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        s_log ??= ConsoleLog.Install();                        // before anything prints: a field initialiser would run only at its first use
         PackedApp.Prepare(this);
         _root = new FrameLayout(this);
         _root.SetBackgroundColor(Color.Black);
