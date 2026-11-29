@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -121,6 +121,7 @@ VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
 HTMLVIEW_DIR := $(BUILD)/bin/HtmlView/$(CONFIG)/net11.0
 HTMLVIEW_DLL := $(HTMLVIEW_DIR)/htmlview.dll
 DISK_UI_DLLS := $(HTMLVIEW_DIR)/OsNet.Ui.dll $(HTMLVIEW_DIR)/OsNet.Ui.Text.dll $(HTMLVIEW_DIR)/OsNet.Ui.Vulkan.dll $(HTMLVIEW_DIR)/OsNet.Ui.App.dll \
+    $(HTMLVIEW_DIR)/OsNet.Ui.Platform.dll $(HTMLVIEW_DIR)/OsNet.Ui.Platform.OsNet.dll \
     $(BUILD)/bin/RazorTasks/$(CONFIG)/net11.0/OsNet.Ui.Components.dll
 # Apps on the UI host (Components-Plan.md U4): the engine's assemblies come with htmlview's.
 SETTINGS_DLL := $(BUILD)/bin/Settings/$(CONFIG)/net11.0/settings.dll
@@ -570,6 +571,14 @@ venus-kernel: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/venus-test-disk.img
 	$(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log \
 	    --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
+
+# A UI app in a window on this machine's desktop, on stock .NET (Cross-Platform-Plan.md X1, X2): Wayland on Linux,
+# Win32 on Windows. APP is its project under apps/ (UiDemo, RazorSettings, RazorTasks, Settings, TaskList, HtmlView), ARGS
+# its arguments: `make window APP=HtmlView ARGS="tests/ui-reference/pages/08-states.html"`.
+APP ?= UiDemo
+ARGS ?=
+window:
+	dotnet run --project apps/$(APP) -c $(CONFIG) -- $(ARGS)
 
 # The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
 ui-test:

@@ -10,8 +10,6 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
     <ProjectReference Include="../../ui/OsNet.Ui/OsNet.Ui.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />

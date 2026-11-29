@@ -97,6 +97,9 @@ internal static class SampleRun
     public const VkFormat Format = VkFormat.B8G8R8A8Unorm;
     private const double FramesPerSecond = 60;
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static CancellationToken OsNetStopping() => App.Current?.Stopping ?? CancellationToken.None;
+
     public static int Run(string app, string[] args, Func<Gpu, VkFormat, IScene> createScene)
     {
         SampleOptions options = SampleOptions.Parse(args, out string error);
@@ -105,7 +108,8 @@ internal static class SampleRun
             Console.WriteLine($"{app}: {error}; usage: {app} [SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH] [--mailbox] [--every MS]");
             return 2;
         }
-        CancellationToken stopping = options.Hold ? CancellationToken.None : App.Current?.Stopping ?? CancellationToken.None;
+        // os.net's stop request only there (OS-Plan.md §3.14): elsewhere OsNet.Runtime need not be beside the app.
+        CancellationToken stopping = options.Hold || AppContext.GetData("OsNet.System") == null ? CancellationToken.None : OsNetStopping();
         try
         {
             using var gpu = new Gpu(app, graphics: true, ScreenPresenter.InstanceExtensions, ScreenPresenter.DeviceExtensions);

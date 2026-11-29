@@ -122,9 +122,10 @@ internal sealed class OffscreenTarget : IDisposable
 }
 
 /// <summary>
-/// A scene on the screen: VK_KHR_display's one display, a plane surface on its mode, and a FIFO (or MAILBOX) swapchain, as plain
-/// Vulkan through Vortice.Vulkan. Two frames in flight, each with its command buffer, fence and acquire semaphore; a
-/// render-done semaphore per image. Recreates the swapchain when it is suboptimal or out of date (the window was resized).
+/// A scene on a surface: VK_KHR_display's one display (a plane surface on its mode) or a window's, and a FIFO (or MAILBOX)
+/// swapchain, as plain Vulkan through Vortice.Vulkan. Two frames in flight, each with its command buffer, fence and acquire
+/// semaphore; a render-done semaphore per image. Recreates the swapchain when it is suboptimal or out of date (the window
+/// was resized). A window's surface leaves the extent to the swapchain: then it is <see cref="RequestedExtent"/>.
 /// </summary>
 internal sealed unsafe class ScreenPresenter : IDisposable
 {
@@ -143,12 +144,13 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     private readonly VkPresentModeKHR _mode;
     private int _frame;
 
-    private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode)
+    private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode, VkExtent2D requested)
     {
         _gpu = gpu;
         Format = format;
         _mode = mode;
         _surface = surface;
+        RequestedExtent = requested;
         var poolInfo = new VkCommandPoolCreateInfo { flags = VkCommandPoolCreateFlags.ResetCommandBuffer, queueFamilyIndex = gpu.QueueFamily };
         VkCommandPool pool;
         Gpu.Check(gpu.Api.vkCreateCommandPool(&poolInfo, null, &pool), "vkCreateCommandPool");
@@ -176,15 +178,73 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     public VkFormat Format { get; }
     public int ImageCount => _images.Length;
 
+    /// <summary>The extent for a surface that leaves it to the swapchain (a window's size); a display's surface has its own.</summary>
+    public VkExtent2D RequestedExtent { get; set; }
+
     /// <summary>The first display's surface and a swapchain on it; null, with the reason, when there is no screen to present to.</summary>
     public static ScreenPresenter TryCreate(Gpu gpu, VkFormat format, bool mailbox, out string reason)
+    {
+        VkSurfaceKHR surface = CreateDisplaySurface(gpu, out reason);
+        return surface == VkSurfaceKHR.Null ? null : TryCreate(gpu, surface, format, mailbox, default, out reason);
+    }
+
+    /// <summary>
+    /// A swapchain on <paramref name="surface"/>, which the presenter then owns; null, with the reason, when the surface is
+    /// in use or the queue cannot present to it (the surface is destroyed then).
+    /// </summary>
+    public static ScreenPresenter TryCreate(Gpu gpu, VkSurfaceKHR surface, VkFormat format, bool mailbox, VkExtent2D requested, out string reason)
+    {
+        VkBool32 supported;
+        gpu.InstanceApi.vkGetPhysicalDeviceSurfaceSupportKHR(gpu.PhysicalDevice, gpu.QueueFamily, surface, &supported);
+        try
+        {
+            if (!supported)
+            {
+                gpu.InstanceApi.vkDestroySurfaceKHR(surface, null);
+                reason = "the queue cannot present to the surface";
+                return null;
+            }
+            VkPresentModeKHR mode = mailbox && Supports(gpu, surface, VkPresentModeKHR.Mailbox) ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Fifo;
+            reason = null;
+            return new ScreenPresenter(gpu, format, surface, mode, requested);
+        }
+        catch (VulkanFailure e) when (e.Result == VkResult.ErrorNativeWindowInUseKHR)
+        {
+            gpu.InstanceApi.vkDestroySurfaceKHR(surface, null);
+            reason = "the screen is in use by another app";
+            return null;
+        }
+        catch
+        {
+            gpu.InstanceApi.vkDestroySurfaceKHR(surface, null);
+            throw;
+        }
+    }
+
+    private static bool Supports(Gpu gpu, VkSurfaceKHR surface, VkPresentModeKHR wanted)
+    {
+        uint count = 0;
+        gpu.InstanceApi.vkGetPhysicalDeviceSurfacePresentModesKHR(gpu.PhysicalDevice, surface, &count, null);
+        VkPresentModeKHR* modes = stackalloc VkPresentModeKHR[(int)Math.Min(count, 16)];
+        count = Math.Min(count, 16);
+        gpu.InstanceApi.vkGetPhysicalDeviceSurfacePresentModesKHR(gpu.PhysicalDevice, surface, &count, modes);
+        for (int i = 0; i < count; i++)
+        {
+            if (modes[i] == wanted)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>A plane surface on the first display's first mode (VK_KHR_display); null, with the reason, when there is no display.</summary>
+    public static VkSurfaceKHR CreateDisplaySurface(Gpu gpu, out string reason)
     {
         uint count = 0;
         Gpu.Check(gpu.InstanceApi.vkGetPhysicalDeviceDisplayPropertiesKHR(gpu.PhysicalDevice, &count, null), "vkGetPhysicalDeviceDisplayPropertiesKHR");
         if (count == 0)
         {
             reason = "no display (no GPU scanout)";
-            return null;
+            return VkSurfaceKHR.Null;
         }
         VkDisplayPropertiesKHR display;
         count = 1;
@@ -202,26 +262,18 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         };
         VkSurfaceKHR surface;
         Gpu.Check(gpu.InstanceApi.vkCreateDisplayPlaneSurfaceKHR(&info, null, &surface), "vkCreateDisplayPlaneSurfaceKHR");
-        VkBool32 supported;
-        gpu.InstanceApi.vkGetPhysicalDeviceSurfaceSupportKHR(gpu.PhysicalDevice, gpu.QueueFamily, surface, &supported);
-        try
-        {
-            if (!supported)
-                throw new InvalidOperationException("the queue cannot present to the display");
-            reason = null;
-            return new ScreenPresenter(gpu, format, surface, mailbox ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Fifo);
-        }
-        catch (VulkanFailure e) when (e.Result == VkResult.ErrorNativeWindowInUseKHR)
-        {
-            gpu.InstanceApi.vkDestroySurfaceKHR(surface, null);
-            reason = "the screen is in use by another app";
-            return null;
-        }
-        catch
-        {
-            gpu.InstanceApi.vkDestroySurfaceKHR(surface, null);
-            throw;
-        }
+        reason = null;
+        return surface;
+    }
+
+    /// <summary>The surface's own extent, or for a window's (which leaves it to the swapchain) the requested one within its limits.</summary>
+    private VkExtent2D ExtentFor(in VkSurfaceCapabilitiesKHR capabilities)
+    {
+        if (capabilities.currentExtent.width != uint.MaxValue)
+            return capabilities.currentExtent;
+        return new VkExtent2D(
+            Math.Clamp(RequestedExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+            Math.Clamp(RequestedExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height));
     }
 
     private VkSemaphore Semaphore()
@@ -232,17 +284,31 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         return semaphore;
     }
 
+    /// <summary>
+    /// A swapchain at the surface's extent, replacing <paramref name="old"/>. A zero extent (a minimised window) makes none:
+    /// <see cref="Present"/> draws nothing until the surface has a size again.
+    /// </summary>
     private void CreateSwapchain(VkSwapchainKHR old)
     {
         VkSurfaceCapabilitiesKHR capabilities;
         Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        VkExtent2D extent = ExtentFor(capabilities);
+        if (extent.width == 0 || extent.height == 0)
+        {
+            DestroySwapchain(old);
+            (_swapchain, _images, _views, _rendered) = (VkSwapchainKHR.Null, [], [], []);
+            Extent = extent;
+            return;
+        }
+        // maxImageCount 0 is no limit.
+        uint imageCount = Math.Max(capabilities.minImageCount, capabilities.maxImageCount == 0 ? 3 : Math.Min(3, capabilities.maxImageCount));
         var info = new VkSwapchainCreateInfoKHR
         {
             surface = _surface,
-            minImageCount = Math.Min(3, capabilities.maxImageCount),
+            minImageCount = imageCount,
             imageFormat = Format,
             imageColorSpace = VkColorSpaceKHR.SrgbNonLinear,
-            imageExtent = capabilities.currentExtent,
+            imageExtent = extent,
             imageArrayLayers = 1,
             imageUsage = VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.TransferSrc | VkImageUsageFlags.TransferDst,
             imageSharingMode = VkSharingMode.Exclusive,
@@ -256,7 +322,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         Gpu.Check(_gpu.Api.vkCreateSwapchainKHR(&info, null, &swapchain), "vkCreateSwapchainKHR");
         DestroySwapchain(old);
         _swapchain = swapchain;
-        Extent = capabilities.currentExtent;
+        Extent = extent;
         uint count = 0;
         Gpu.Check(_gpu.Api.vkGetSwapchainImagesKHR(swapchain, &count, null), "vkGetSwapchainImagesKHR");
         _images = new VkImage[count];
@@ -280,12 +346,16 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         }
     }
 
-    /// <summary>Whether the surface's size differs from the swapchain's (the mode changed while nothing was presented); recreates the swapchain if so.</summary>
+    /// <summary>
+    /// Whether the surface's size (or the requested one) differs from the swapchain's: the mode changed while nothing was
+    /// presented, or the window was resized. Recreates the swapchain if so.
+    /// </summary>
     public bool SurfaceChanged()
     {
         VkSurfaceCapabilitiesKHR capabilities;
         Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-        if (capabilities.currentExtent.width == Extent.width && capabilities.currentExtent.height == Extent.height)
+        VkExtent2D extent = ExtentFor(capabilities);
+        if (extent.width == Extent.width && extent.height == Extent.height)
             return false;
         CreateSwapchain(_swapchain);
         return true;
@@ -314,6 +384,11 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     /// </summary>
     public FrameTimes Present(IScene scene, GpuBuffer readBack = null)
     {
+        if (_swapchain == VkSwapchainKHR.Null)
+        {
+            CreateSwapchain(VkSwapchainKHR.Null);
+            return new FrameTimes(System.Diagnostics.Stopwatch.GetTimestamp(), 0, 0, 0, 0, Recreated: _swapchain != VkSwapchainKHR.Null, Drawn: false);
+        }
         int slot = _frame++ % FramesInFlight;
         VkFence inFlight = _inFlight[slot];
         Gpu.Check(_gpu.Api.vkWaitForFences(1, &inFlight, true, ulong.MaxValue), "vkWaitForFences");

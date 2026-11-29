@@ -1,0 +1,135 @@
+using System.Runtime.InteropServices;
+using OsNet.Ui.Css;
+using OsNet.Ui.Vulkan;
+
+namespace OsNet.Ui.Platform;
+
+/// <summary>The pointer images a page can ask for: CSS <c>cursor</c>'s keywords the engine knows (CSS UI 4 §5.1), <c>auto</c> resolved.</summary>
+public enum UiCursor
+{
+    Default,
+    None,
+    Pointer,
+    Text,
+    Move,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    Wait,
+    Progress,
+    Crosshair,
+    Help,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+}
+
+public static class UiCursors
+{
+    /// <summary>The cursor for a resolved <c>cursor</c> keyword (<see cref="Interaction.Cursor"/>); the default one for any other.</summary>
+    public static UiCursor FromCss(int keyword) => keyword switch
+    {
+        CssKeywords.None => UiCursor.None,
+        CssKeywords.Pointer => UiCursor.Pointer,
+        CssKeywords.Text => UiCursor.Text,
+        CssKeywords.Move => UiCursor.Move,
+        CssKeywords.NotAllowed => UiCursor.NotAllowed,
+        CssKeywords.Grab => UiCursor.Grab,
+        CssKeywords.Grabbing => UiCursor.Grabbing,
+        CssKeywords.Wait => UiCursor.Wait,
+        CssKeywords.Progress => UiCursor.Progress,
+        CssKeywords.Crosshair => UiCursor.Crosshair,
+        CssKeywords.Help => UiCursor.Help,
+        CssKeywords.EwResize => UiCursor.EwResize,
+        CssKeywords.NsResize => UiCursor.NsResize,
+        CssKeywords.NeswResize => UiCursor.NeswResize,
+        CssKeywords.NwseResize => UiCursor.NwseResize,
+        _ => UiCursor.Default,
+    };
+}
+
+/// <summary>
+/// Input as a platform delivers it during <see cref="UiPlatform.Wait"/>, on the UI thread, in the window's pixels (the
+/// screen's on os.net). Buttons are numbered as the DOM numbers them: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward.
+/// </summary>
+public interface IUiInputSink
+{
+    /// <summary>When the input delivered next was taken, in <see cref="System.Diagnostics.Stopwatch"/> ticks: its latency's start.</summary>
+    void Taken(long timestamp);
+
+    void PointerMove(int x, int y);
+
+    void PointerButton(int button, bool down, int x, int y);
+
+    /// <summary>The pointer left the window.</summary>
+    void PointerLeave();
+
+    /// <summary>Wheel notches; positive is down and right.</summary>
+    void Wheel(int notchesX, int notchesY, int x, int y);
+
+    /// <summary>A key went down (or repeats) or up; <paramref name="text"/> is the UTF-32 character it types without Control's mapping, 0 for none.</summary>
+    void Key(UiKey key, UiModifiers modifiers, int text, bool down);
+}
+
+/// <summary>
+/// The platform an app's UI is shown on (Cross-Platform-Plan.md §4): the surface it presents to, the window's size, a
+/// timed wait that delivers input, the cursor and the stop request. One per process, used on the UI thread only. The UI
+/// host chooses it at startup: os.net, else Windows, else Wayland. Each lives in an assembly of its own, so an image
+/// carries only its own (OS-Plan.md §3.14: the os.net one is the only one that knows os.net).
+/// </summary>
+public abstract class UiPlatform : IDisposable
+{
+    /// <summary>The AppContext data os.net sets for every app (its kernel's AppContext): present only there.</summary>
+    public const string OsNetSystemData = "OsNet.System";
+
+    private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+    private PosixSignalRegistration[] _signals = [];
+
+    public abstract string Name { get; }
+
+    public abstract UiSurface Surface { get; }
+
+    /// <summary>The window's size in pixels; ignored for a surface sized by itself (<see cref="UiSurface.SizedBySurface"/>).</summary>
+    public virtual (int Width, int Height) Size => (0, 0);
+
+    /// <summary>Whether to present without waiting for the display (MAILBOX), so a hidden window never blocks the UI thread.</summary>
+    public virtual bool PrefersMailbox => false;
+
+    /// <summary>The app is asked to stop: its window was closed, or it was signalled.</summary>
+    public virtual CancellationToken Stopping => _stop.Token;
+
+    /// <summary>
+    /// Waits up to <paramref name="milliseconds"/> for input or window events, delivering what came to
+    /// <paramref name="input"/>; false when there is nothing to wait on (the host waits for the stop request instead).
+    /// </summary>
+    public abstract bool Wait(int milliseconds, IUiInputSink input);
+
+    /// <summary>The pointer's image from now on.</summary>
+    public virtual void SetCursor(UiCursor cursor)
+    {
+    }
+
+    /// <summary>Opens the platform's window for <paramref name="app"/> at about <paramref name="width"/> by <paramref name="height"/>; the reason it cannot, else null.</summary>
+    public abstract string Open(string app, int width, int height);
+
+    protected void RequestStop() => _stop.Cancel();
+
+    /// <summary>SIGINT and SIGTERM (on Windows, Ctrl+C and the console's close) stop the app as the window's close does.</summary>
+    protected void StopOnSignals()
+    {
+        void Stop(PosixSignalContext context)
+        {
+            context.Cancel = true;
+            _stop.Cancel();
+        }
+        _signals = [PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop), PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop)];
+    }
+
+    public virtual void Dispose()
+    {
+        foreach (PosixSignalRegistration signal in _signals)
+            signal.Dispose();
+        _stop.Dispose();
+    }
+}

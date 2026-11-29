@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Windows platform (Cross-Platform-Plan.md X2): a Win32 window presented through VK_KHR_win32_surface, its message
+       loop as the timed wait, mouse, wheel, keys and text, cursors, per-monitor DPI awareness; user32 and kernel32 by
+       P/Invoke. Loaded by name on Windows. -->
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OsNet.Ui.Platform/OsNet.Ui.Platform.csproj" />
+    <InternalsVisibleTo Include="OsNet.Ui.Tests" />
+  </ItemGroup>
+</Project>

@@ -272,3 +272,27 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
   - allocation per frame;
   - idle CPU;
   - memory after a minute of use.
+
+## 9. Progress
+
+**2026-11-29: X0, X1 and X2 built.**
+
+- **The seam:** `ui/OsNet.Ui.Platform`, with the platforms in `OsNet.Ui.Platform.OsNet`, `.Wayland` and `.Win32`.
+  - `UiHost.OpenPlatform` chooses among them. os.net is recognised by the AppContext data `OsNet.System`, which its kernel sets, because its framework is linux-x64's.
+  - os.net's platform is constructed directly: os.net's reflection cannot construct a type it found by name (Tech-Debt L9). The desktop platforms are loaded by name, so os.net's disk carries neither.
+  - `UiSurface` in `OsNet.Ui.Vulkan` holds what differs between the platforms: the instance extensions and the surface creation. The swapchain is shared, and takes its extent from the window when the surface leaves it open.
+- **The open decisions taken:**
+  - one assembly per platform (§3.3);
+  - the Wayland protocol tables hand-written from the published protocols (xdg-shell, cursor-shape-v1, xdg-decoration);
+  - a run starts with `make window APP=… ARGS=…`, which is `dotnet run`.
+- **Tech-Debt:** X0 closed L2 and L3, and narrowed L1 and L4. What the stages left open is in §9 (W1–W13).
+- **Proven on this host (GNOME-like compositor, RADV):**
+  - uidemo and htmlview run in a Wayland window;
+  - htmlview's first frame read back from the swapchain equals its off-screen render, byte for byte;
+  - an idle page presents nothing;
+  - UiTests cover the input path through the seam, and the Wayland and Win32 key, text, button and cursor translations.
+- **Not yet proven:**
+  - input on Wayland by a person;
+  - everything on Windows (W1).
+
+  Every other check is pending: HiDPI, decorations and the clipboard are X4; measurements are X5.

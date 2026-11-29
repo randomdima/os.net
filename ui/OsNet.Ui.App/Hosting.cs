@@ -6,6 +6,7 @@ using OsNet.Ui.Images;
 using OsNet.Ui.Layout;
 using OsNet.Ui.Paint;
 using OsNet.Ui.Parsing;
+using OsNet.Ui.Platform;
 using OsNet.Ui.Style;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
@@ -283,54 +284,32 @@ public sealed class UiPage
 }
 
 
-/// <summary>The app's stop request on os.net; none on stock .NET, where OsNet.Runtime is not there.</summary>
-public static class UiStop
-{
-    public static CancellationToken Get()
-    {
-        try
-        {
-            return FromRuntime();
-        }
-        catch (FileNotFoundException)
-        {
-            return CancellationToken.None;
-        }
-    }
-
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static CancellationToken FromRuntime() => OsNet.Runtime.App.Current?.Stopping ?? CancellationToken.None;
-}
-
-
 /// <summary>
-/// The input port on os.net (Input-Plan.md I5; Interaction-Plan.md U3.1): pointer events go to the page's
-/// <see cref="Interaction"/>, moves coalesced to the last of a batch, so hover and active styles follow them; clicks are
-/// reported with the element they went to; the cursor's image follows the CSS <c>cursor</c> under the pointer.
-/// Stock .NET has no port (nor OsNet.Abstractions): only methods that are not inlined name its types.
+/// The page's input (Input-Plan.md I5; Interaction-Plan.md U3.1), as the platform delivers it: pointer events go to the
+/// page's <see cref="Interaction"/>, moves coalesced to the last of a batch, so hover and active styles follow them; clicks
+/// are reported with the element they went to; the cursor's image follows the CSS <c>cursor</c> under the pointer.
 /// </summary>
-public sealed class UiInput : IDisposable
+public sealed class UiInput : IUiInputSink
 {
     private readonly string _app;
-    private readonly IDisposable _queue;
+    private readonly UiPlatform _platform;
     private UiPage _page;
     private Interaction _interaction;
     private int _cursor = -1;
     private (string Href, int Steps)? _navigation;
+    private (int X, int Y)? _move;
+    private string _pendingFragment;
 
-    private UiInput(UiPage page, string app, IDisposable queue)
+    public UiInput(UiPage page, string app, UiPlatform platform)
     {
-        (_app, _queue) = (app, queue);
-        if (queue != null)
-            SetPage(page);
+        (_app, _platform) = (app, platform);
+        SetPage(page);
     }
 
     /// <summary>Input goes to <paramref name="page"/> from now on, with its fragment's element as <c>:target</c>.</summary>
     public void SetPage(UiPage page)
     {
         _page = page;
-        if (_queue == null)
-            return;
         _interaction = new Interaction(page.View, page.View.Style);
         _interaction.Dispatched += Report;
         _interaction.NavigationRequested += href => _navigation = (href, 0);
@@ -338,12 +317,10 @@ public sealed class UiInput : IDisposable
         _cursor = -1;
     }
 
-    private string _pendingFragment;
-
     /// <summary>After a frame: a newly loaded page's fragment becomes its target, scrolled into view, now that it is laid out.</summary>
     public void Settle()
     {
-        if (_pendingFragment == null || _interaction == null)
+        if (_pendingFragment == null)
             return;
         _interaction.SetTarget(_pendingFragment);
         _pendingFragment = null;
@@ -357,21 +334,6 @@ public sealed class UiInput : IDisposable
         return navigation;
     }
 
-    public static UiInput Open(UiPage page, string app)
-    {
-        try
-        {
-            return new UiInput(page, app, OpenQueue());
-        }
-        catch (FileNotFoundException)
-        {
-            return new UiInput(page, app, null);
-        }
-    }
-
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static IDisposable OpenQueue() => (OsNet.Runtime.App.Services?.GetService(typeof(OsNet.Devices.IInput)) as OsNet.Devices.IInput)?.Open();
-
     private void Report(UiEvent e)
     {
         if (e.Type == UiEventType.Click)
@@ -380,94 +342,77 @@ public sealed class UiInput : IDisposable
             Console.WriteLine($"{_app}: change on {_page.Name(e.Target)}: {(control.IsText ? $"value '{control.Value}'" : control.Checked ? "checked" : "unchecked")}");
     }
 
-    /// <summary>Waits up to <paramref name="milliseconds"/> for input and handles what came; false without a port (nothing waited).</summary>
-    public bool Process(int milliseconds) => _queue != null && ProcessQueue(milliseconds);
-
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private bool ProcessQueue(int milliseconds)
+    /// <summary>Waits up to <paramref name="milliseconds"/> for input and handles what came; false when the platform has nothing to wait on.</summary>
+    public bool Process(int milliseconds)
     {
-        var queue = (OsNet.Devices.IInputQueue)_queue;
-        if (!queue.Wait(milliseconds))
-            return true;
-        (int X, int Y)? move = null;
-        while (queue.TryRead(out OsNet.Devices.InputEvent e))
-        {
-            if (OldestInput == 0)
-                OldestInput = e.Timestamp;                      // the input the next frame shows, for its latency
-            if (e.Kind == OsNet.Devices.InputEventKind.PointerMove)
-            {
-                move = (e.X, e.Y);
-                continue;
-            }
-            if (move is { } pending)
-                _interaction.PointerMove(pending.X, pending.Y);
-            move = null;
-            if (e.IsKey)
-                Key(e);
-            else if (e.Kind == OsNet.Devices.InputEventKind.Wheel)
-                _interaction.Wheel(e.DeltaX, e.DeltaY, e.X, e.Y);
-            else if (e.Kind is OsNet.Devices.InputEventKind.ButtonDown or OsNet.Devices.InputEventKind.ButtonUp)
-            {
-                int button = e.Button switch
-                {
-                    OsNet.Devices.PointerButton.Left => 0, OsNet.Devices.PointerButton.Middle => 1, OsNet.Devices.PointerButton.Right => 2,
-                    OsNet.Devices.PointerButton.Back => 3, _ => 4,
-                };
-                if (e.Kind == OsNet.Devices.InputEventKind.ButtonDown)
-                    _interaction.PointerDown(button, e.X, e.Y);
-                else
-                    _interaction.PointerUp(button, e.X, e.Y);
-            }
-        }
-        if (move is { } last)
-            _interaction.PointerMove(last.X, last.Y);
+        bool waited = _platform.Wait(milliseconds, this);
+        FlushMove();
         if (_interaction.Cursor != _cursor)
         {
             _cursor = _interaction.Cursor;
-            queue.SetCursor(Cursors.For(_cursor));
+            _platform.SetCursor(UiCursors.FromCss(_cursor));
         }
-        return true;
+        return waited;
     }
 
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private void Key(in OsNet.Devices.InputEvent e)
+    private void FlushMove()
     {
-        UiKey key = e.Key switch
-        {
-            OsNet.Devices.NamedKey.Tab => UiKey.Tab, OsNet.Devices.NamedKey.Enter => UiKey.Enter, OsNet.Devices.NamedKey.Escape => UiKey.Escape,
-            OsNet.Devices.NamedKey.Backspace => UiKey.Backspace, OsNet.Devices.NamedKey.Delete => UiKey.Delete,
-            OsNet.Devices.NamedKey.ArrowLeft => UiKey.ArrowLeft, OsNet.Devices.NamedKey.ArrowRight => UiKey.ArrowRight,
-            OsNet.Devices.NamedKey.ArrowUp => UiKey.ArrowUp, OsNet.Devices.NamedKey.ArrowDown => UiKey.ArrowDown,
-            OsNet.Devices.NamedKey.Home => UiKey.Home, OsNet.Devices.NamedKey.End => UiKey.End,
-            OsNet.Devices.NamedKey.PageUp => UiKey.PageUp, OsNet.Devices.NamedKey.PageDown => UiKey.PageDown,
-            _ when e.Code == 0x2C => UiKey.Space,                  // by its usage: a release carries no text
-            _ => UiKey.Other,
-        };
-        UiModifiers modifiers = (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Shift) ? UiModifiers.Shift : 0)
-                                | (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Control) ? UiModifiers.Control : 0)
-                                | (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Alt) ? UiModifiers.Alt : 0)
-                                | (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Meta) ? UiModifiers.Meta : 0);
-        if (e.Kind == OsNet.Devices.InputEventKind.KeyUp)
+        if (_move is { } move)
+            _interaction.PointerMove(move.X, move.Y);
+        _move = null;
+    }
+
+    void IUiInputSink.Taken(long timestamp)
+    {
+        if (OldestInput == 0)
+            OldestInput = timestamp;                            // the input the next frame shows, for its latency
+    }
+
+    void IUiInputSink.PointerMove(int x, int y) => _move = (x, y);
+
+    void IUiInputSink.PointerButton(int button, bool down, int x, int y)
+    {
+        FlushMove();
+        if (down)
+            _interaction.PointerDown(button, x, y);
+        else
+            _interaction.PointerUp(button, x, y);
+    }
+
+    void IUiInputSink.PointerLeave()
+    {
+        _move = null;
+        _interaction.PointerLeave();
+    }
+
+    void IUiInputSink.Wheel(int notchesX, int notchesY, int x, int y)
+    {
+        FlushMove();
+        _interaction.Wheel(notchesX, notchesY, x, y);
+    }
+
+    void IUiInputSink.Key(UiKey key, UiModifiers modifiers, int text, bool down)
+    {
+        FlushMove();
+        if (!down)
         {
             _interaction.KeyUp(key, modifiers);
             return;
         }
-        // The viewer's own keys (§4.5): back and forward through the history, not the page's.
+        // The viewer's own keys (Interaction-Plan.md §4.5): back and forward through the history, not the page's.
         if (modifiers == UiModifiers.Alt && key is UiKey.ArrowLeft or UiKey.ArrowRight)
         {
             _navigation = (null, key == UiKey.ArrowLeft ? -1 : 1);
             return;
         }
-        _interaction.KeyDown(key, modifiers, e.Text);
+        _interaction.KeyDown(key, modifiers, text);
     }
 
-    /// <summary>The timestamp (Stopwatch ticks, the input service's) of the oldest input not yet shown in a frame; 0 when none.</summary>
+    /// <summary>The timestamp (Stopwatch ticks) of the oldest input not yet shown in a frame; 0 when none.</summary>
     public long OldestInput { get; set; }
 
     /// <summary>The caret's blink: milliseconds until the page next changes by itself, or -1 when it does not.</summary>
-    public int Tick() => _interaction?.Tick() ?? -1;
-
-    public void Dispose() => _queue?.Dispose();
+    public int Tick() => _interaction.Tick();
 }
 
 
@@ -565,68 +510,6 @@ public sealed class UiSession(UiPage first, string app)
     }
 }
 
-
-/// <summary>Pointer images for the CSS cursors htmlview shows (the system's arrow for the rest): black outline, white inside.</summary>
-internal static class Cursors
-{
-    private static OsNet.Devices.PointerCursor s_hand, s_beam;
-
-    public static OsNet.Devices.PointerCursor For(int keyword)
-    {
-        if (keyword == OsNet.Ui.Css.CssKeywords.None)
-            return OsNet.Devices.PointerCursor.Hidden;
-        if (keyword == OsNet.Ui.Css.CssKeywords.Pointer)
-            return s_hand ??= Draw(5, 0,
-            [
-                "    XX",
-                "   X..X",
-                "   X..X",
-                "   X..X",
-                "   X..XXX",
-                "   X..X..XXX",
-                "XX X..X..X..XX",
-                "X..X..X..X..X.X",
-                "X...X........X",
-                " X...........X",
-                "  X..........X",
-                "  X.........X",
-                "   X........X",
-                "    X......X",
-                "    XXXXXXXX",
-            ]);
-        if (keyword == OsNet.Ui.Css.CssKeywords.Text)
-            return s_beam ??= Draw(3, 8,
-            [
-                "XXX.XXX",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "   X",
-                "XXX.XXX",
-            ]);
-        return null;
-    }
-
-    private static OsNet.Devices.PointerCursor Draw(int hotX, int hotY, string[] rows)
-    {
-        int width = rows.Max(r => r.Length);
-        var pixels = new uint[width * rows.Length];
-        for (int y = 0; y < rows.Length; y++)
-            for (int x = 0; x < rows[y].Length; x++)
-                pixels[y * width + x] = rows[y][x] switch { 'X' => 0xFF000000, '.' => 0xFFFFFFFF, _ => 0 };
-        return new OsNet.Devices.PointerCursor(width, rows.Length, hotX, hotY, pixels);
-    }
-}
 
 /// <summary>What one frame cost on the app thread, in milliseconds (<see cref="UiPage.Presented"/>); layout 0 for a paint-only one.</summary>
 public readonly record struct FrameCosts(double Style, double Layout, double Paint, double Instances, double Frame);

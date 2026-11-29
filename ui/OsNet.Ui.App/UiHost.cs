@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using OsNet.Ui.Platform;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
 
@@ -22,25 +23,72 @@ public static class UiHost
     }
 
     /// <summary>
-    /// Shows <paramref name="page"/> full screen for <paramref name="seconds"/> (0: until the app is asked to stop), with
-    /// a new device; a device lost once is made anew. Returns the exit code: 0, or 3 when there is no screen or Vulkan failed.
+    /// The platform this process runs on (Cross-Platform-Plan.md §4), with its window open: os.net where its kernel says so
+    /// (<see cref="UiPlatform.OsNetSystemData"/>; its framework is otherwise linux-x64's), else Windows, else a Wayland
+    /// session. Null with the reason when there is none (no display).
+    /// </summary>
+    /// <remarks>
+    /// os.net's is made directly: its reflection finds types but has no metadata to construct them. The desktop ones are
+    /// found by name, so an image without them (os.net's disk) is fine.
+    /// </remarks>
+    public static UiPlatform OpenPlatform(string app, int width, int height, out string reason)
+    {
+        UiPlatform platform;
+        if (AppContext.GetData(UiPlatform.OsNetSystemData) != null)
+            platform = new OsNet.Ui.Platform.OsNet.OsNetPlatform();
+        else
+        {
+            string name = OperatingSystem.IsWindows() ? "Win32" : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ? "Wayland" : null;
+            if (name == null)
+            {
+                reason = "no display: neither os.net, Windows nor a Wayland session (WAYLAND_DISPLAY)";
+                return null;
+            }
+            Type type = Type.GetType($"OsNet.Ui.Platform.{name}.{name}Platform, OsNet.Ui.Platform.{name}", throwOnError: false);
+            if (type == null)
+            {
+                reason = $"no display: the {name} platform (OsNet.Ui.Platform.{name}) is not beside the app";
+                return null;
+            }
+            platform = (UiPlatform)Activator.CreateInstance(type);
+        }
+        reason = platform.Open(app, width, height);
+        if (reason == null)
+            return platform;
+        platform.Dispose();
+        return null;
+    }
+
+    /// <summary>The size a window opens at: the page's osnet-viewport, else 1280×800.</summary>
+    public static (int Width, int Height) WindowSize(UiPage page) => page.Viewport ?? (1280, 800);
+
+    /// <summary>
+    /// Shows <paramref name="page"/> on the platform's screen or window (Cross-Platform-Plan.md §4) for
+    /// <paramref name="seconds"/> (0: until the app is asked to stop), with a new device; a device lost once is made anew.
+    /// Returns the exit code: 0, or 3 when there is no display or Vulkan failed.
     /// </summary>
     public static int Run(string app, UiPage page, int seconds = 0, string device = null, bool mailbox = false)
     {
-        CancellationToken stopping = UiStop.Get();
+        (int width, int height) = WindowSize(page);
+        using UiPlatform platform = OpenPlatform(app, width, height, out string noDisplay);
+        if (platform == null)
+        {
+            Console.WriteLine($"{app}: {noDisplay}");
+            return 3;
+        }
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                using UiDevice gpu = UiDevice.Create(app, screen: true, device);
+                using UiDevice gpu = UiDevice.Create(app, platform.Surface, device);
                 using var renderer = new UiRenderer(gpu, page.Glyphs, page.Images);
-                using UiScreen screen = UiScreen.TryCreate(gpu, renderer, mailbox, out string reason);
+                using UiScreen screen = OpenScreen(platform, gpu, renderer, mailbox, out string reason);
                 if (screen == null)
                 {
                     Console.WriteLine($"{app}: no screen ({reason})");
                     return 3;
                 }
-                Show(app, gpu, renderer, screen, page, seconds, stopping);
+                Show(app, platform, gpu, renderer, screen, page, seconds, platform.Stopping);
                 return 0;
             }
             catch (VulkanException e) when (e.DeviceLost && attempt == 0)
@@ -55,16 +103,23 @@ public static class UiHost
         }
     }
 
+    /// <summary>The screen on <paramref name="platform"/>'s surface, at its window's size; null with the reason when there is none.</summary>
+    public static UiScreen OpenScreen(UiPlatform platform, UiDevice device, UiRenderer renderer, bool mailbox, out string reason)
+    {
+        (int width, int height) = platform.Size;
+        return UiScreen.TryCreate(device, renderer, platform.Surface, mailbox || platform.PrefersMailbox, width, height, out reason);
+    }
+
     /// <summary>
     /// The loop on a screen already made: the first frame, then <paramref name="afterFirstFrame"/> (htmlview's
     /// measurements), then frames on change until the time is up or <paramref name="stopping"/>. Reports frames, allocation
     /// per frame past the first second, and frame and input timings.
     /// </summary>
-    public static void Show(string app, UiDevice device, UiRenderer renderer, UiScreen screen, UiPage page, int seconds, CancellationToken stopping,
+    public static void Show(string app, UiPlatform platform, UiDevice device, UiRenderer renderer, UiScreen screen, UiPage page, int seconds, CancellationToken stopping,
         Action<UiPage> afterFirstFrame = null, bool readBack = false)
     {
-        using UiInput pointer = UiInput.Open(page, app);         // before "on the screen": a test clicks once it reads that
-        Console.WriteLine($"{app}: {screen.Width}x{screen.Height} on {device.Name}, on the screen");
+        var pointer = new UiInput(page, app, platform);         // before "on the screen": a test clicks once it reads that
+        Console.WriteLine($"{app}: {screen.Width}x{screen.Height} on {device.Name}, on the {(platform.Surface.SizedBySurface ? "screen" : platform.Name + " window")}");
         page.Render(renderer, screen.Width, screen.Height, app);
         pointer.Settle();
         double cost = screen.Present(readBack);
@@ -84,7 +139,7 @@ public static class UiHost
             {
                 int blink = pointer.Tick();
                 // While something animates, frames follow one another, paced by presentation; otherwise wait for input or the caret.
-                int wait = page.View.NeedsFrames ? 0 : blink >= 0 ? Math.Min(250, blink) : 250;
+                int wait = page.View.NeedsFrames && screen.Width > 0 ? 0 : blink >= 0 ? Math.Min(250, blink) : 250;
                 if (!pointer.Process(wait))
                     stopping.WaitHandle.WaitOne(wait);
                 pointer.Tick();
@@ -95,9 +150,13 @@ public static class UiHost
                     renderer.SetImages(page.Images);
                     pointer.SetPage(page);
                 }
+                if (!platform.Surface.SizedBySurface)
+                    screen.Resize(platform.Size.Width, platform.Size.Height);
                 bool resized = screen.CheckResized();
                 if (resized)
                     Console.WriteLine($"{app}: the screen is now {screen.Width}x{screen.Height}: laid out again");
+                if (screen.Width == 0 || screen.Height == 0)
+                    continue;                                           // minimised: nothing to draw into
                 long frameStart = Stopwatch.GetTimestamp();
                 if (!page.Render(renderer, screen.Width, screen.Height, resized ? app : null))
                 {

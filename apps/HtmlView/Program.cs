@@ -7,6 +7,7 @@ using OsNet.Ui.Images;
 using OsNet.Ui.Layout;
 using OsNet.Ui.Paint;
 using OsNet.Ui.Parsing;
+using OsNet.Ui.Platform;
 using OsNet.Ui.Style;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
@@ -49,13 +50,16 @@ Console.WriteLine($"{App}: {options.Path}: {page.Diagnostics.Errors} errors, {pa
 if (options.Check && page.Diagnostics.Errors > 0)
     return 1;
 
-CancellationToken stopping = options.Hold ? CancellationToken.None : UiStop.Get();
+string noDisplay = "asked for";
+(int windowWidth, int windowHeight) = options.Size ?? UiHost.WindowSize(page);
+using UiPlatform platform = options.Offscreen ? null : UiHost.OpenPlatform(App, windowWidth, windowHeight, out noDisplay);
+CancellationToken stopping = options.Hold || platform == null ? CancellationToken.None : platform.Stopping;
 // A lost device is made anew once, from the page as it is; a second loss gives the screen back to the console.
 for (int attempt = 0; ; attempt++)
 {
     try
     {
-        return Show(page, options, stopping);
+        return Show(page, options, platform, noDisplay, stopping);
     }
     catch (VulkanException e) when (e.DeviceLost && attempt == 0)
     {
@@ -68,12 +72,11 @@ for (int attempt = 0; ; attempt++)
     }
 }
 
-static int Show(UiPage page, ViewerOptions options, CancellationToken stopping)
+static int Show(UiPage page, ViewerOptions options, UiPlatform platform, string reason, CancellationToken stopping)
 {
-    using UiDevice device = UiDevice.Create(App, screen: !options.Offscreen, options.Device);
+    using UiDevice device = UiDevice.Create(App, platform?.Surface, options.Device);
     using var renderer = new UiRenderer(device, page.Glyphs, page.Images);
-    string reason = "asked for";
-    using UiScreen screen = options.Offscreen ? null : UiScreen.TryCreate(device, renderer, options.Mailbox, out reason);
+    using UiScreen screen = platform == null ? null : UiHost.OpenScreen(platform, device, renderer, options.Mailbox, out reason);
     if (screen == null)
     {
         (int width, int height) = options.Size ?? page.Viewport ?? (1280, 800);
@@ -105,7 +108,7 @@ static int Show(UiPage page, ViewerOptions options, CancellationToken stopping)
         return 0;
     }
 
-    UiHost.Show(App, device, renderer, screen, page, options.Seconds, stopping, readBack: options.Dump != null, afterFirstFrame: shown =>
+    UiHost.Show(App, platform, device, renderer, screen, page, options.Seconds, stopping, readBack: options.Dump != null, afterFirstFrame: shown =>
     {
         if (options.Frames > 0)
             shown.MeasureFrames(renderer, screen, options.Frames, App);

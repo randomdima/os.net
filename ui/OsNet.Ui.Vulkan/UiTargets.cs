@@ -10,25 +10,32 @@ namespace OsNet.Ui.Vulkan
         /// <summary>What the renderer draws into: the samples' and the screen's format, blended in its own (sRGB) space.</summary>
         public const VkFormat Format = VkFormat.B8G8R8A8Unorm;
 
-        private UiDevice(Gpu gpu, bool screen)
+        private UiDevice(Gpu gpu, UiSurface surface)
         {
             Gpu = gpu;
-            CanPresent = screen;
+            Surface = surface;
         }
 
         internal Gpu Gpu { get; }
-        public bool CanPresent { get; }
+
+        /// <summary>The kind of surface the device can present to; null for one that only renders off the screen.</summary>
+        public UiSurface Surface { get; }
+        public bool CanPresent => Surface != null;
         public string Name => Gpu.Name;
 
         /// <summary>A device for <paramref name="application"/>; with <paramref name="screen"/>, one that can present to the display.</summary>
+        public static UiDevice Create(string application, bool screen, string preferredDevice = null)
+            => Create(application, screen ? UiSurface.Screen : null, preferredDevice);
+
+        /// <summary>A device for <paramref name="application"/> that can present to <paramref name="surface"/>'s kind; with none, off the screen only.</summary>
         /// <param name="preferredDevice">Part of a device's name to prefer: llvmpipe (lavapipe) renders the same frames on any host.</param>
         /// <exception cref="VulkanException">No Vulkan, or no device that draws.</exception>
-        public static UiDevice Create(string application, bool screen, string preferredDevice = null)
+        public static UiDevice Create(string application, UiSurface surface, string preferredDevice = null)
         {
             try
             {
-                return new UiDevice(screen ? new Gpu(application, graphics: true, ScreenPresenter.InstanceExtensions, ScreenPresenter.DeviceExtensions, preferredDevice)
-                    : new Gpu(application, graphics: true, preferredDevice: preferredDevice), screen);
+                return new UiDevice(surface != null ? new Gpu(application, graphics: true, surface.InstanceExtensions, ScreenPresenter.DeviceExtensions, preferredDevice)
+                    : new Gpu(application, graphics: true, preferredDevice: preferredDevice), surface);
             }
             catch (VulkanFailure e)
             {
@@ -105,8 +112,8 @@ namespace OsNet.Ui.Vulkan
     }
 
     /// <summary>
-    /// The screen: VK_KHR_display's display through a swapchain (UI-Engine-Plan.md §4.9). A frame is presented only when
-    /// asked, so an unchanged page costs no submission; a new screen size shows as <see cref="Resized"/>.
+    /// The screen: a surface (VK_KHR_display's display, or a window's) through a swapchain (UI-Engine-Plan.md §4.9). A frame
+    /// is presented only when asked, so an unchanged page costs no submission; a new screen size shows as <see cref="Resized"/>.
     /// </summary>
     public sealed class UiScreen : IDisposable
     {
@@ -122,17 +129,27 @@ namespace OsNet.Ui.Vulkan
             _scene = new RendererScene(renderer);
         }
 
-        /// <summary>The screen for <paramref name="renderer"/>, or null with the reason (no display, or another app has it).</summary>
+        /// <summary>The display for <paramref name="renderer"/>, or null with the reason (no display, or another app has it).</summary>
         public static UiScreen TryCreate(UiDevice device, UiRenderer renderer, bool mailbox, out string reason)
+            => TryCreate(device, renderer, UiSurface.Screen, mailbox, 0, 0, out reason);
+
+        /// <summary>
+        /// The screen on <paramref name="surface"/> for <paramref name="renderer"/>, or null with the reason. A window's
+        /// surface starts at <paramref name="width"/> by <paramref name="height"/> (<see cref="Resize"/> follows it).
+        /// </summary>
+        public static UiScreen TryCreate(UiDevice device, UiRenderer renderer, UiSurface surface, bool mailbox, int width, int height, out string reason)
         {
-            if (!device.CanPresent)
+            if (device.Surface?.Kind != surface.Kind)
             {
-                reason = "the device was made without the screen's extensions";
+                reason = $"the device was made without the {surface.Kind} surface's extensions";
                 return null;
             }
             try
             {
-                ScreenPresenter presenter = ScreenPresenter.TryCreate(device.Gpu, UiDevice.Format, mailbox, out reason);
+                VkSurfaceKHR handle = surface.Create(device.Gpu, out reason);
+                if (handle == VkSurfaceKHR.Null)
+                    return null;
+                ScreenPresenter presenter = ScreenPresenter.TryCreate(device.Gpu, handle, UiDevice.Format, mailbox, new VkExtent2D(width, height), out reason);
                 return presenter == null ? null : new UiScreen(device.Gpu, presenter, renderer);
             }
             catch (VulkanFailure e)
@@ -143,6 +160,9 @@ namespace OsNet.Ui.Vulkan
 
         public int Width => (int)_presenter.Extent.width;
         public int Height => (int)_presenter.Extent.height;
+
+        /// <summary>The window's new size, for a surface that leaves it to the swapchain; taken at the next <see cref="CheckResized"/> or present.</summary>
+        public void Resize(int width, int height) => _presenter.RequestedExtent = new VkExtent2D(width, height);
 
         /// <summary>Whether the last present read its frame back.</summary>
         public bool FrameRead { get; private set; }
