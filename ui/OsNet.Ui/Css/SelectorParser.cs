@@ -12,7 +12,6 @@ namespace OsNet.Ui.Css
     /// </summary>
     public sealed class SelectorParser
     {
-        private static readonly string[] InteractivePseudoClasses = ["checked", "disabled", "enabled"];
 
         private readonly CssSyntax _syntax;
         private readonly CssToken[] _tokens;
@@ -278,6 +277,8 @@ namespace OsNet.Ui.Css
                 "empty" => SimpleSelectorKind.Empty,
                 "any-link" or "link" => SimpleSelectorKind.AnyLink,
                 "visited" => SimpleSelectorKind.Never,
+                "disabled" => SimpleSelectorKind.Disabled,
+                "enabled" => SimpleSelectorKind.Enabled,
                 _ => null,
             };
             ElementState state = name switch
@@ -288,6 +289,7 @@ namespace OsNet.Ui.Css
                 "focus-visible" => ElementState.FocusVisible,
                 "focus-within" => ElementState.FocusWithin,
                 "target" => ElementState.Target,
+                "checked" => ElementState.Checked,
                 _ => ElementState.None,
             };
             if (state != ElementState.None)
@@ -297,12 +299,9 @@ namespace OsNet.Ui.Css
                 return true;
             }
             if (kind == null)
-            {
-                return Fail(_i, Array.IndexOf(InteractivePseudoClasses, name) >= 0
-                    ? $"':{name}' comes later in U3 (Interaction-Plan.md §5)"
-                    : $"':{name}' is not a pseudo-class the engine knows");
-            }
-            compound.Add(new SimpleSelector(kind.Value));
+                return Fail(_i, $"':{name}' is not a pseudo-class the engine knows");
+            compound.Add(kind is SimpleSelectorKind.Disabled or SimpleSelectorKind.Enabled
+                ? new SimpleSelector(kind.Value, _atoms.Intern("disabled")) : new SimpleSelector(kind.Value));
             _i++;
             return true;
         }

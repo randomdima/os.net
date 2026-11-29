@@ -336,7 +336,7 @@ namespace OsNet.Ui.Paint
                             bool hittable = Hittable(child.Style);
                             foreach (TextFragment fragment in child.Fragments)
                             {
-                                PaintText(child.Style, fragment, x, y);
+                                PaintText(child.Style, fragment, x, y, child.Placeholder);
                                 if (hittable)
                                     _list.AddHitRegion(Snap(x + fragment.Rect.X, y + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height), child.Text.Parent as Element, HitPart.Text);
                             }
@@ -369,7 +369,10 @@ namespace OsNet.Ui.Paint
             }
         }
 
-        private void PaintText(ComputedStyle style, TextFragment fragment, int containerX, int containerY)
+        /// <summary>The colour of a control's placeholder (Chromium's <c>::placeholder</c>).</summary>
+        private const uint PlaceholderColor = 0x757575FF;
+
+        private void PaintText(ComputedStyle style, TextFragment fragment, int containerX, int containerY, bool placeholder = false)
         {
             if (fragment.Glyphs.Count == 0)
                 return;
@@ -388,7 +391,7 @@ namespace OsNet.Ui.Paint
                 target[i] = new PlacedGlyph(glyphs[i].Glyph, quarters >> 2, baseline, quarters & 3);
                 pen += glyphs[i].Advance;
             }
-            uint color = ColorOf(style, style.Color);
+            uint color = placeholder ? PlaceholderColor : ColorOf(style, style.Color);
             _list.DrawGlyphs(Snap(left, containerY + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height),
                 new GlyphRun(fragment.Font, fragment.Size, color, first, fragment.Glyphs.Count));
         }
@@ -418,6 +421,9 @@ namespace OsNet.Ui.Paint
                 return;
             bool canvas = box == layout.Root || box == _canvasSource;
             Decorate(box.Style, x, y, box.Width, box.Height, background: !canvas);
+            if (box.Control is ControlKind.Checkbox or ControlKind.Radio && (box.Element.State & ElementState.Checked) != 0
+                && box.Style.Appearance.Keyword == CssKeywords.Auto && Visible(box.Style))
+                Mark(box, Snap(x, y, box.Width, box.Height));
         }
 
         /// <summary>A box's background (colour, then gradient) and border over its border box, rounded by its radii.</summary>
@@ -445,6 +451,25 @@ namespace OsNet.Ui.Paint
                 style.BorderBottomStyle.Keyword, style.BorderLeftStyle.Keyword);
             if (sides.Top + sides.Right + sides.Bottom + sides.Left > 0)
                 _list.Border(rect, radii, sides);
+        }
+
+        /// <summary>The colour of a checked control's mark: Chromium's default accent.</summary>
+        private const uint AccentColor = 0x0075FFFF;
+
+        /// <summary>
+        /// A checked checkbox's or radio button's mark, for <c>appearance: auto</c>: a filled square, or a dot, inside its
+        /// border. Chromium draws its native control there; the engine's is plainer by design.
+        /// </summary>
+        private void Mark(LayoutBox box, PixelRect border)
+        {
+            bool radio = box.Control == ControlKind.Radio;
+            int inset = radio ? 3 : 2;
+            var rect = new PixelRect(border.X + inset, border.Y + inset, border.Width - 2 * inset, border.Height - 2 * inset);
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return;
+            float r = radio ? Math.Min(rect.Width, rect.Height) / 2f : 1;
+            var radius = new CornerRadius(r, r);
+            _list.FillRect(rect, new CornerRadii(radius, radius, radius, radius), AccentColor);
         }
 
         /// <summary>Notes a box's outline, if it has one, for its stacking context to paint last.</summary>

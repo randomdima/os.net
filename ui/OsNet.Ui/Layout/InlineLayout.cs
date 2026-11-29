@@ -293,6 +293,21 @@ namespace OsNet.Ui.Layout
 
         // ---- shaping ----
 
+        /// <summary>The advance of "0" in the style's font, in px: CSS's <c>ch</c>, what form controls size their columns by.</summary>
+        internal float ZeroAdvance(ComputedStyle style)
+        {
+            var glyphs = new List<TextGlyph>(1);
+            engine.Text.Shape(FontOf(style), style.FontSize, "0", glyphs);
+            return glyphs.Count > 0 ? glyphs[0].Advance : style.FontSize / 2;
+        }
+
+        /// <summary>The height of one line of the style's text, in layout units, as a line box of it alone would be.</summary>
+        internal int LineHeight(ComputedStyle style)
+        {
+            (int ascent, int descent) = Extents(style, engine.Text.Metrics(FontOf(style), style.FontSize));
+            return ascent + descent;
+        }
+
         private int FontOf(ComputedStyle style)
             => engine.Text.MatchFont(style.FontFamilies, (int)style.FontWeight.Number,
                 style.FontStyle.Keyword != CssKeywords.Normal);

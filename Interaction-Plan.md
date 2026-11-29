@@ -391,3 +391,39 @@ Each stage is a commit with its own tests, and results go into §9.
   - End, with the pointer off the list, brings the page's green end into view.
 
   All pixels are exact.
+
+**U3.4 part 1 result (2026-11-29).** Form controls in the engine: their boxes, state and activation.
+
+- **State (`FormControl`, on the element):**
+  - A control's value and checkedness start from its attributes (a text area's from its text, less a leading newline) and then follow the person.
+  - `:checked` is an element state; `:disabled` and `:enabled` read the `disabled` attribute of `button`, `input` and `textarea`.
+  - Controls are made when a `DocumentView` is, so the `checked` attributes count from the first style.
+- **Boxes (§3.4 B):** controls are atomic boxes the user-agent sheet styles, with internal content the document never sees.
+  - A text field or text area holds its value as an anonymous text box, or its placeholder while empty, painted `#757575`. An `input` button holds its value as its label.
+  - Checkboxes and radio buttons are empty 13 px boxes. With `appearance: auto` (the user-agent sheet's, on controls; `none` initially, as in Chromium) a checked one gets a mark: a filled square or a dot in Chromium's accent colour. With `none` its look is the page's.
+  - Hidden inputs make no box.
+- **Sizes:** a field with an auto width is `size` (20) columns wide and a text area `cols` (20), measured in "0"s (the `ch` unit; HTML uses the font's average character width). A text area is `rows` (2) lines high.
+- **The user-agent sheet's controls** are close to Chromium's defaults:
+  - fonts of 13.333 px;
+  - inset 2 px borders and 1 px × 2 px padding on text controls;
+  - outset buttons on `#efefef`;
+  - `white-space: pre` and clipping on fields;
+  - monospace, pre-wrapped and scrolling text areas.
+- **Activation (`Interaction`):**
+  - A click on a checkbox toggles it; on a radio button it checks it and unchecks the others of its name. Each raises `Change`.
+  - A label passes its click, and the focus, on to its control (named by `for`, else the first inside), once even when the click was on the control itself.
+  - Space, on its release, activates buttons, checkboxes and radio buttons; Enter activates input buttons too.
+  - Disabled controls take no focus and get no click.
+  - A text control shows its focus even when pressed, and keeps its keys: no scrolling with them.
+- **htmlview** prints each change (`change on input#box: checked`).
+- **Tests:** `FormTests` covers:
+  - sizes by `size`, `cols` and `rows`;
+  - value, placeholder and text area text;
+  - checkbox toggling by click and by Space's release, with `:checked + span` and the marks (none for `appearance: none`);
+  - radio groups;
+  - labels by `for` and by nesting;
+  - disabled controls out of Tab and clicks;
+  - a field's focus and keys.
+
+  The Chromium style dumps gained `appearance`.
+- **Left for part 2:** Chromium references for controls the page styles (`appearance: none`) and the guest check. Typing into fields is U3.5's.

@@ -507,6 +507,8 @@ internal sealed class PagePointer : IDisposable
     {
         if (e.Type == UiEventType.Click)
             Console.WriteLine($"{_app}: click {(e.Button == Interaction.PrimaryButton ? "Left" : e.Button.ToString())} at {e.X},{e.Y} on {_page.Name(e.Target)}");
+        else if (e.Type == UiEventType.Change && e.Target.Control is { } control)
+            Console.WriteLine($"{_app}: change on {_page.Name(e.Target)}: {(control.IsText ? $"value '{control.Value}'" : control.Checked ? "checked" : "unchecked")}");
     }
 
     /// <summary>Waits up to <paramref name="milliseconds"/> for input and handles what came; false without a port (nothing waited).</summary>

@@ -35,6 +35,7 @@ namespace OsNet.Ui
         public DocumentView(Document document, StyleEngine style, LayoutEngine layout)
         {
             (this.document, this.style, this.layout) = (document, style, layout);
+            FormControl.Initialize(document);           // the checked attributes into the state before the first style
             Scroll = new ScrollState(document, layout);
             _painter = new Painter(layout, Scroll);
         }

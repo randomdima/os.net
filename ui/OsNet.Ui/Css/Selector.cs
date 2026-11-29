@@ -34,6 +34,12 @@ namespace OsNet.Ui.Css
 
         /// <summary>Matches nothing: <c>:visited</c>, valid so that selector lists naming it keep their other selectors.</summary>
         Never,
+
+        /// <summary><c>:disabled</c>: a <c>button</c>, <c>input</c> or <c>textarea</c> with the attribute whose atom is <see cref="SimpleSelector.Atom"/> (disabled).</summary>
+        Disabled,
+
+        /// <summary><c>:enabled</c>: one of those without it.</summary>
+        Enabled,
     }
 
     /// <summary>One test of a compound selector: its kind, the atom it names (tag, id, class, attribute) and an attribute selector's value.</summary>
@@ -222,6 +228,9 @@ namespace OsNet.Ui.Css
                     return element.Tag is KnownAtoms.A or KnownAtoms.Area && element.GetAttribute(KnownAtoms.Href) != null;
                 case SimpleSelectorKind.Never:
                     return false;
+                case SimpleSelectorKind.Disabled or SimpleSelectorKind.Enabled:
+                    return element.Tag is KnownAtoms.Button or KnownAtoms.Input or KnownAtoms.Textarea
+                           && (element.GetAttribute(simple.Atom) != null) == (simple.Kind == SimpleSelectorKind.Disabled);
             }
             string value = element.GetAttribute(simple.Atom);
             if (value == null)

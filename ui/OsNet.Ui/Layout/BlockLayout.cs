@@ -1,5 +1,6 @@
 using System;
 using OsNet.Ui.Css;
+using OsNet.Ui.Dom;
 using OsNet.Ui.Style;
 
 namespace OsNet.Ui.Layout
@@ -76,6 +77,8 @@ namespace OsNet.Ui.Layout
                 width = Math.Max(0, width.Value - horizontal);
             if (box.Replaced && width == null)
                 width = ReplacedWidth(box, containingHeight);
+            if (width == null && box.Control is ControlKind.TextField or ControlKind.TextArea)
+                width = ControlWidth(box);
             bool autoLeft = box.Element != null && style.MarginLeft.IsKeyword(CssKeywords.Auto);
             bool autoRight = box.Element != null && style.MarginRight.IsKeyword(CssKeywords.Auto);
             int content = width ?? Math.Max(0, containingWidth - box.MarginLeft - box.MarginRight - horizontal);
@@ -125,6 +128,8 @@ namespace OsNet.Ui.Layout
                 : flex ? engine.Flex.Layout(box, content, definite)
                 : box.Kind == BoxKind.InlineContainer || box.InlineContent ? engine.Inline.Layout(box, content)
                 : LayoutChildren(box, content, definite);
+            if (box.Control == ControlKind.TextArea)
+                contentHeight = ControlRows(box);
             if (forcedHeight >= 0)
             {
                 box.Height = forcedHeight;
@@ -156,6 +161,25 @@ namespace OsNet.Ui.Layout
         /// A replaced box's content width when CSS leaves it auto (CSS 2.1 §10.3.2): its width attribute, else its height
         /// (CSS's, else the attribute) times the image's ratio, else the image's width.
         /// </summary>
+        /// <summary>
+        /// A text control's width when its own is auto: its <c>size</c> (a field) or <c>cols</c> (a text area) columns of
+        /// "0", 20 by default. HTML sizes them by the font's average character width; <c>ch</c> is close and the engine's own.
+        /// </summary>
+        private int ControlWidth(LayoutBox box)
+        {
+            int columns = Number(box.Element, box.Control == ControlKind.TextArea ? "cols" : "size", 20);
+            return LayoutUnits.FromPixels(columns * engine.Inline.ZeroAdvance(box.Style));
+        }
+
+        /// <summary>A text area's content height: its <c>rows</c> (2 by default) lines; what it holds beyond them scrolls.</summary>
+        private int ControlRows(LayoutBox box) => Number(box.Element, "rows", 2) * engine.Inline.LineHeight(box.Style);
+
+        private static int Number(Element element, string name, int fallback)
+        {
+            int atom = element.Document.Atoms.Find(name);
+            return atom != AtomTable.None && int.TryParse(element.GetAttribute(atom), out int value) && value > 0 ? value : fallback;
+        }
+
         private static int ReplacedWidth(LayoutBox box, int containingHeight)
         {
             if (box.HintWidth >= 0)
@@ -288,6 +312,11 @@ namespace OsNet.Ui.Layout
         /// </summary>
         public (int Min, int Max) IntrinsicContentWidths(LayoutBox box)
         {
+            if (box.Control is ControlKind.TextField or ControlKind.TextArea)
+            {
+                int width = ControlWidth(box);
+                return (width, width);
+            }
             if (box.Replaced)
             {
                 int width = ReplacedWidth(box, -1);

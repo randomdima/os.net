@@ -41,6 +41,9 @@ opacity | not | visual | alpha | 1 | paint
 visibility | inherited | visual | keyword: visible hidden | visible | paint
 # Interaction (Interaction-Plan.md §4.3, §4.10): what the pointer hits, and how it looks there. Both follow from paint.
 pointer-events | inherited | visual | keyword: auto none | auto | paint
+# Form controls (Interaction-Plan.md U3.4): auto (the user-agent sheet's, on controls) draws a checked control's mark;
+# none leaves its look to the page.
+appearance | not | visual | keyword: auto none | none | paint
 cursor | inherited | visual | keyword: auto default none pointer text move not-allowed grab grabbing wait progress crosshair help ew-resize ns-resize nesw-resize nwse-resize | auto | paint
 
 # ---- outline (Interaction-Plan.md §4.4: the focus ring)

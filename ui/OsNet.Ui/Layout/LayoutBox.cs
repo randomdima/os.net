@@ -109,6 +109,12 @@ namespace OsNet.Ui.Layout
         /// <c>width</c> and <c>height</c> attributes as hints under CSS, and the image's ratio (CSS 2.1 §10.3.2, §10.6.2).
         /// </summary>
         internal bool Replaced;
+
+        /// <summary>A form control's box (Interaction-Plan.md U3.4): sized by its attributes where its width or height is auto.</summary>
+        internal Dom.ControlKind Control;
+
+        /// <summary>A text box holding a control's placeholder, painted in the placeholder's colour.</summary>
+        internal bool Placeholder;
         internal int ImageId = -1;
         internal int IntrinsicWidth, IntrinsicHeight;
         internal int HintWidth = -1, HintHeight = -1;

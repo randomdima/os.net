@@ -26,6 +26,9 @@ namespace OsNet.Ui.Dom
 
         /// <summary>The document's URL fragment names it: <c>:target</c>.</summary>
         Target = 32,
+
+        /// <summary>A checkbox or radio button that is checked: <c>:checked</c>.</summary>
+        Checked = 64,
     }
 
     /// <summary>
@@ -63,6 +66,9 @@ namespace OsNet.Ui.Dom
         public int[] Classes { get; private set; } = NoClasses;
 
         public ElementState State { get; private set; }
+
+        /// <summary>The element's form-control state, when it is one and it was made (<see cref="FormControl.Of"/>).</summary>
+        public FormControl Control { get; internal set; }
 
         /// <summary>Sets or clears <paramref name="state"/>; true when that changed it. The caller tells the style engine (StyleEngine.StateChanged).</summary>
         internal bool SetState(ElementState state, bool on)

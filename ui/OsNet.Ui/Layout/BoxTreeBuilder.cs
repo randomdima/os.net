@@ -45,8 +45,13 @@ namespace OsNet.Ui.Layout
                     _ => BoxKind.Block,
                 };
                 var childBox = new LayoutBox(kind, child, child.Style);
+                ControlKind control = FormControl.KindOf(child);
                 if (child.Tag == KnownAtoms.Img)
                     Replace(childBox, child);
+                else if (control == ControlKind.Hidden)
+                    continue;
+                else if (control != ControlKind.None)
+                    Control(childBox, FormControl.Of(child));
                 else
                     AddChildren(childBox, child);
                 if (kind == BoxKind.Inline && childBox.Children.Exists(IsBlockLevel))
@@ -101,6 +106,27 @@ namespace OsNet.Ui.Layout
             }
             box.HintWidth = Dimension(element, "width");
             box.HintHeight = Dimension(element, "height");
+        }
+
+        /// <summary>
+        /// A form control (Interaction-Plan.md §3.4 B): an atomic box the user-agent sheet styles, with internal content the
+        /// document never sees. A text control's is its value, or its placeholder while empty (a space when there is neither,
+        /// so the line keeps its height); a checkbox or radio button has none, its mark is painted.
+        /// </summary>
+        private static void Control(LayoutBox box, FormControl control)
+        {
+            if (box.Kind == BoxKind.Inline)
+                box.Kind = BoxKind.InlineBlock;
+            box.Control = control.Kind;
+            if (control.Kind is ControlKind.Checkbox or ControlKind.Radio)
+                return;
+            bool placeholder = control.ShowsPlaceholder;
+            string text = placeholder ? control.Placeholder : control.Value;
+            if (text.Length == 0)
+                text = " ";
+            var textBox = new LayoutBox(BoxKind.Text, null, box.Style, control.Element.Document.CreateText(text)) { Placeholder = placeholder };
+            box.InlineContent = true;
+            Adopt(box, textBox);
         }
 
         /// <summary>A size attribute's non-negative integer pixels, in layout units; -1 when absent or not one.</summary>

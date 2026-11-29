@@ -20,6 +20,9 @@ namespace OsNet.Ui
         KeyUp,
         Focus,
         Blur,
+
+        /// <summary>A control's checkedness or value changed by the person.</summary>
+        Change,
     }
 
     /// <summary>The keys the engine acts on; the rest arrive as <see cref="Other"/>, with their text when they have any.</summary>
@@ -78,7 +81,7 @@ namespace OsNet.Ui
 
         // A scrollbar thumb being dragged: its scroller, which way, and where the pointer and the offset were when it went down.
         private (Element Scroller, bool Vertical, int Pointer, int Offset, int Track, int Thumb)? _drag;
-        private readonly int _tabIndex = view.Document.Atoms.Intern("tabindex");
+        private readonly int _tabIndex = view.Document.Atoms.Intern("tabindex"), _for = view.Document.Atoms.Intern("for");
 
         /// <summary>Every event dispatched, in order.</summary>
         public event Action<UiEvent> Dispatched;
@@ -146,7 +149,11 @@ namespace OsNet.Ui
             }
             Dispatch(UiEventType.PointerDown, target, x, y, button);
             if (button == PrimaryButton)
-                Focus(FocusableAncestor(target), visible: false);       // HTML's focusing steps on a press: the nearest focusable, or none
+            {
+                // HTML's focusing steps on a press: the nearest focusable, or none. A text control shows its focus however it got it.
+                Element focus = FocusableAncestor(target);
+                Focus(focus, visible: focus != null && FormControl.Of(focus)?.IsText == true);
+            }
         }
 
         public void PointerUp(int button, int x, int y)
@@ -178,9 +185,9 @@ namespace OsNet.Ui
             Dispatch(UiEventType.KeyDown, target, 0, 0, (int)key);
             if (key == UiKey.Tab && (modifiers & (UiModifiers.Control | UiModifiers.Alt | UiModifiers.Meta)) == 0)
                 Focus(NextInOrder(_focused, backwards: (modifiers & UiModifiers.Shift) != 0), visible: true);
-            else if (key == UiKey.Enter && _focused != null && (IsLink(_focused) || _focused.Tag == KnownAtoms.Button))
+            else if (key == UiKey.Enter && _focused != null && (IsLink(_focused) || _focused.Tag == KnownAtoms.Button || FormControl.Of(_focused)?.Kind == ControlKind.InputButton))
                 Click(_focused, 0, 0);
-            else if (!(key == UiKey.Space && _focused?.Tag == KnownAtoms.Button) && _focused?.Tag is not (KnownAtoms.Input or KnownAtoms.Textarea))
+            else if (!(key == UiKey.Space && _focused != null && IsSpaceActivated(_focused)) && FormControl.Of(_focused ?? view.Document.DocumentElement)?.IsText != true)
                 ScrollByKey(key, modifiers);        // a button keeps Space for itself, a text field its editing keys
         }
 
@@ -188,7 +195,7 @@ namespace OsNet.Ui
         {
             Element target = _focused ?? view.Document.DocumentElement;
             Dispatch(UiEventType.KeyUp, target, 0, 0, (int)key);
-            if (key == UiKey.Space && _focused?.Tag == KnownAtoms.Button)
+            if (key == UiKey.Space && _focused != null && IsSpaceActivated(_focused))
                 Click(_focused, 0, 0);
         }
 
@@ -238,12 +245,30 @@ namespace OsNet.Ui
                 ScrollIntoView(next, start: true);
         }
 
-        /// <summary>A click and its default action: following the link it is in, if any.</summary>
+        /// <summary>
+        /// A click and its default action (HTML's activation behaviour), from the target outwards: a checkbox toggles, a radio
+        /// button is checked (and the others of its name not), a label passes the click on to its control, a link is followed.
+        /// A disabled control gets no click at all.
+        /// </summary>
         private void Click(Element target, int x, int y)
         {
+            if (FormControl.Of(target) is { Disabled: true })
+                return;
             Dispatch(UiEventType.Click, target, x, y, PrimaryButton);
             for (Element e = target; e != null; e = e.Parent as Element)
             {
+                if (FormControl.Of(e) is { } control && !control.Disabled && control.Kind is ControlKind.Checkbox or ControlKind.Radio)
+                {
+                    Check(control, control.Kind == ControlKind.Checkbox ? !control.Checked : true);
+                    return;
+                }
+                if (e.Tag == KnownAtoms.Label && LabelledControl(e) is { } labelled && labelled != target && !IsInside(target, labelled))
+                {
+                    if (IsFocusable(labelled))
+                        Focus(labelled, visible: FormControl.Of(labelled)?.IsText == true);
+                    Click(labelled, x, y);
+                    return;
+                }
                 if (!IsLink(e))
                     continue;
                 string href = e.GetAttribute(KnownAtoms.Href);
@@ -255,6 +280,70 @@ namespace OsNet.Ui
             }
         }
 
+        /// <summary>Sets a checkbox's or radio button's checkedness; checking a radio button unchecks the others of its name.</summary>
+        private void Check(FormControl control, bool on)
+        {
+            if (control.Checked == on)
+                return;
+            SetChecked(control.Element, on);
+            if (on && control.Kind == ControlKind.Radio && control.Element.GetAttribute(KnownAtoms.Name) is { Length: > 0 } name)
+                UncheckGroup(view.Document.DocumentElement, control.Element, name);
+            Dispatch(UiEventType.Change, control.Element, 0, 0, -1);
+
+            void UncheckGroup(Element e, Element keep, string group)
+            {
+                if (e != keep && FormControl.Of(e) is { Kind: ControlKind.Radio, Checked: true } other && e.GetAttribute(KnownAtoms.Name) == group)
+                    SetChecked(other.Element, false);
+                for (Element child = e.FirstElementChild; child != null; child = child.NextElementSibling)
+                    UncheckGroup(child, keep, group);
+            }
+        }
+
+        private void SetChecked(Element element, bool on)
+        {
+            if (!element.SetState(ElementState.Checked, on))
+                return;
+            style.StateChanged(element, ElementState.Checked);
+            element.MarkDirty(NodeFlags.PaintDirty);                 // its mark, whatever the selectors say
+        }
+
+        /// <summary>A label's control (HTML §4.10.4): the element its <c>for</c> names, else the first control inside it.</summary>
+        private Element LabelledControl(Element label)
+        {
+            if (label.GetAttribute(_for) is { } id)
+            {
+                Element named = FindById(view.Document.DocumentElement, view.Document.Atoms.Intern(id));
+                return named != null && (named.Tag == KnownAtoms.Button || FormControl.Of(named) != null) ? named : null;
+            }
+            return FirstControl(label);
+
+            static Element FirstControl(Element e)
+            {
+                for (Element child = e.FirstElementChild; child != null; child = child.NextElementSibling)
+                {
+                    if (child.Tag == KnownAtoms.Button || FormControl.KindOf(child) is not (ControlKind.None or ControlKind.Hidden))
+                        return child;
+                    if (FirstControl(child) is { } inner)
+                        return inner;
+                }
+                return null;
+            }
+        }
+
+        private static bool IsInside(Element element, Element ancestor)
+        {
+            for (Element e = element; e != null; e = e.Parent as Element)
+            {
+                if (e == ancestor)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Space activates buttons, checkboxes and radio buttons, on its release.</summary>
+        private static bool IsSpaceActivated(Element e)
+            => e.Tag == KnownAtoms.Button || FormControl.Of(e)?.Kind is ControlKind.InputButton or ControlKind.Checkbox or ControlKind.Radio;
+
         private static bool IsLink(Element e) => e.Tag is KnownAtoms.A or KnownAtoms.Area && e.GetAttribute(KnownAtoms.Href) != null;
 
         /// <summary>The element's tabindex attribute as an integer, or null when it has none (or not a valid one).</summary>
@@ -262,7 +351,12 @@ namespace OsNet.Ui
 
         /// <summary>Focusable (HTML §6.6.3): links, buttons, form fields and anything with a tabindex, when they are rendered.</summary>
         private bool IsFocusable(Element e)
-            => (IsLink(e) || e.Tag is KnownAtoms.Button or KnownAtoms.Input or KnownAtoms.Textarea || TabIndex(e) != null) && IsRendered(e);
+            => (IsLink(e) || e.Tag is KnownAtoms.Button or KnownAtoms.Input or KnownAtoms.Textarea || TabIndex(e) != null)
+               && !IsDisabled(e) && IsRendered(e);
+
+        private bool IsDisabled(Element e) => e.Tag is KnownAtoms.Button or KnownAtoms.Input or KnownAtoms.Textarea && e.GetAttribute(_disabled) != null;
+
+        private readonly int _disabled = view.Document.Atoms.Intern("disabled");
 
         private bool IsRendered(Element e)
         {
