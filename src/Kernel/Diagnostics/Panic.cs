@@ -132,7 +132,15 @@ namespace OsNet.Kernel.Diagnostics
             Log.WriteLine("  stack:");
             Log.Write("    in ");
             Log.WriteHex(frame->Rip);
+            WriteCheckedName(frame->Rip);
             Log.WriteChar('\n');
+            if (OsNet.Kernel.Execution.ContextCollector.Checking)
+            {
+                Log.Write("    rax ");
+                Log.WriteHex(frame->Rax);
+                WriteCheckedName(frame->Rax);
+                Log.WriteChar('\n');
+            }
 
             // A frameless leaf (no push rbp) keeps its return address at [rsp], invisible to the RBP walk.
             ulong top = *(ulong*)frame->Rsp;
@@ -170,10 +178,23 @@ namespace OsNet.Kernel.Diagnostics
             }
         }
 
+        /// <summary><c>unload-check</c>: the method compiled at <paramref name="ip"/>, and whether its code was freed.</summary>
+        private static void WriteCheckedName(ulong ip)
+        {
+            if (!OsNet.Kernel.Execution.ContextCollector.Checking)
+                return;
+            string name = OsNet.Kernel.Execution.JitFrames.NameAtForPanic(ip, out bool freed);
+            if (name == null)
+                return;
+            Log.Write(freed ? "  FREED " : "  ");
+            Log.Write(name);
+        }
+
         private static void WriteFrame(ulong ip)
         {
             Log.Write("    at ");
             Log.WriteHex(ip);
+            WriteCheckedName(ip - 1);
             // JIT-compiled frames are named here (the host symbolises only kernel ones). Naming allocates, so not
             // from an interrupt handler, where the panic may be the allocator's own.
             if (!KernelImage.Current.IsText(ip) && !Interrupts.InHandler && ThreadDump.DescribeCode != null)

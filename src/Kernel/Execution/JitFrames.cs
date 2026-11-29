@@ -46,6 +46,70 @@ namespace OsNet.Kernel.Execution
         /// <summary>Indexes of collected contexts' methods, whose frames were unregistered: reused.</summary>
         private static readonly Stack<int> s_freeIndexes = new Stack<int>();
 
+        // ---- unload-check (Tech-Debt C34): every compiled method's code and name, kept past its freeing, for the panic report ----
+
+        private struct NamedCode
+        {
+            public ulong Start, End;
+            public string Name;
+            public bool Freed;
+        }
+
+        private static NamedCode[] s_named = new NamedCode[0];
+        private static int s_namedCount;
+
+        private static void NoteCompiled(MethodDesc compiled, byte* code, Region[] regions, LoadContext owner)
+        {
+            uint end = 0;
+            foreach (Region region in regions)
+                end = Math.Max(end, region.EndOffset);
+            string name = owner.Name + ": " + compiled.ToString();
+            lock (s_methods)
+            {
+                if (s_namedCount == s_named.Length)
+                {
+                    var grown = new NamedCode[Math.Max(4096, 2 * s_named.Length)];
+                    Array.Copy(s_named, grown, s_namedCount);
+                    s_named = grown;
+                }
+                s_named[s_namedCount++] = new NamedCode { Start = (ulong)code, End = (ulong)code + end, Name = name };
+            }
+        }
+
+        /// <summary><c>unload-check</c>: the code in <paramref name="count"/> sorted (start, end) pairs is about to be freed.</summary>
+        public static void NoteFreed(nint* ranges, int count)
+        {
+            if (!ContextCollector.Checking)
+                return;
+            lock (s_methods)
+            {
+                for (int i = 0; i < s_namedCount; i++)
+                {
+                    for (int r = 0; r < count; r++)
+                    {
+                        if (s_named[i].Start >= (ulong)ranges[2 * r] && s_named[i].Start < (ulong)ranges[2 * r + 1])
+                            s_named[i].Freed = true;
+                    }
+                }
+            }
+        }
+
+        /// <summary><c>unload-check</c>, for a panic: the latest method compiled at <paramref name="address"/>, marked if freed; no lock, no allocation.</summary>
+        public static string NameAtForPanic(ulong address, out bool freed)
+        {
+            freed = false;
+            NamedCode[] named = s_named;
+            for (int i = Math.Min(s_namedCount, named.Length) - 1; i >= 0; i--)
+            {
+                if (address >= named[i].Start && address < named[i].End)
+                {
+                    freed = named[i].Freed;
+                    return named[i].Name;
+                }
+            }
+            return null;
+        }
+
         /// <summary>The JIT-compiled method a return address belongs to (it may point just past the method), for diagnostics; null if none.</summary>
         public static string Describe(ulong address) => MethodAt(address - 1)?.ToString();
 
@@ -92,6 +156,8 @@ namespace OsNet.Kernel.Execution
                 }
             }
             owner.RecordFrameMethod(method);
+            if (ContextCollector.Checking)
+                NoteCompiled(compiled, code, regions, owner);
 
             byte* rootLsda = BuildRootLsda(clauses, caughtTypes, owner);
             lsdas = new nint[1 + regions.Length];

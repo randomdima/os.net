@@ -323,8 +323,7 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 Open:
 - **Tech-Debt:**
   - S51: layout from scratch;
-  - S33: Razor parameters of app types fail on an app's second run in a boot;
-  - C34: the GC's unload panic, seen twice in this stage's runs;
+  - S33 and C34 (a Razor app's relaunch, and the GC's unload panic): fixed afterwards. Reflection unified named types without their type handle and served a rerun the previous run's types. Razor apps also stayed loaded until `RazorHost` disposed its renderer;
   - S48, S49, S50: as at U3's close.
 - **First runs after install** pay the JIT of Components (81.5 ms); building app units ahead of time is not planned.
 - **The hover-frame budget** was adopted by the user (paint-only ≤ 2 ms, layout ≤ 8 ms).

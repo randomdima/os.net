@@ -19,7 +19,8 @@ public static class RazorHost
         foreach (OsNet.Ui.Diagnostic diagnostic in page.Diagnostics)
             Console.WriteLine($"{app}: {diagnostic}");
         long start = Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
-        var renderer = new DomRenderer(page.Document);
+        // Disposed at the end: the renderer is referenced from Components' statics until then, which would keep the app loaded.
+        using var renderer = new DomRenderer(page.Document);
         Task rendered = renderer.AddComponentAsync<T>(page.Document.GetElementById(containerId));
         // Not waited for: a component that awaits as it initialises finishes through the pump, between frames.
         Console.WriteLine($"{app}: first render {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {(GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024} KiB allocated");

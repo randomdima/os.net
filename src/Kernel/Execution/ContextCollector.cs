@@ -58,6 +58,48 @@ namespace OsNet.Kernel.Execution
         /// <summary><c>unload-trace</c>: what keeps a context is logged.</summary>
         public static bool Tracing => s_trace;
 
+        /// <summary>
+        /// <c>unload-check</c> (Tech-Debt C34): after a full collection that collected a context, the whole heap is walked for
+        /// objects whose MethodTable is still in a collected context's type chunks, which the reclaimer is about to unmap.
+        /// The reclaimer logs what it found.
+        /// </summary>
+        private static readonly bool s_check = Boot.CommandLine.HasFlag("unload-check");
+        private const int MaxStrays = 16;
+        private struct Stray
+        {
+            public ulong Object;
+            public nint Type;
+            public int Owner;
+            public int Generation;
+            public bool Reclaimed;                                      // of a context reclaimed earlier, not of this collection's
+        }
+        private static Stray* s_strays;
+        private static int s_strayCount, s_strayTotal;
+        private static int* s_collectedIds;
+        private static int s_collectedIdCount;
+
+        /// <summary><c>unload-check</c>: reclaimed contexts' type chunks stay mapped, so a later object of their types can be found and named.</summary>
+        public static bool Checking => s_check;
+        private const int MaxContextIds = 65536;
+        private static byte* s_reclaimedIds;                            // by context id: 1 once reclaimed
+        private static readonly Dictionary<nint, string> s_reclaimedTypes = new Dictionary<nint, string>();
+
+        /// <summary>Before a context's types are forgotten: their MethodTables and names, for <see cref="ReportStrays"/>.</summary>
+        public static void RememberTypes(LoadContext context, Internal.TypeSystem.TypeDesc[] types)
+        {
+            lock (s_reclaimedTypes)
+            {
+                foreach (Internal.TypeSystem.TypeDesc type in types)
+                {
+                    nint mt = RuntimeTypes.TryGetExisting(type);
+                    if (mt != 0)
+                        s_reclaimedTypes[mt] = context.Name + ": " + type.ToString();
+                }
+            }
+            if ((uint)context.Id < MaxContextIds)
+                s_reclaimedIds[context.Id] = 1;
+        }
+
         /// <summary>Every collectible context not yet reclaimed; replaced whole when it changes.</summary>
         private static volatile LoadContext[] s_contexts = System.Array.Empty<LoadContext>();
         private static Candidate* s_candidates;
@@ -80,6 +122,10 @@ namespace OsNet.Kernel.Execution
         {
             s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
             s_kept = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
+            s_strays = (Stray*)NativeHeap.AllocateZeroed((ulong)(MaxStrays * sizeof(Stray)));
+            s_collectedIds = (int*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(int)));
+            if (s_check)
+                s_reclaimedIds = (byte*)NativeHeap.AllocateZeroed(MaxContextIds);
             RetiredCode.Initialize();
         }
 
@@ -284,14 +330,43 @@ namespace OsNet.Kernel.Execution
                 context.MarkCollected();
                 Statics.ClearThreadStatics(context.Id);
                 s_collectedAny = true;
+                if (s_check && s_collectedIdCount < MaxCandidates)
+                    s_collectedIds[s_collectedIdCount++] = context.Id;
             }
             s_candidateCount = 0;
+            if (s_check && condemned == GcEnvironment.MaxGenerationNumber)
+                GcEnvironment.WalkHeap();
+        }
+
+        /// <summary>An object of the heap walk <c>unload-check</c> asked for: noted when its type is a just-collected context's.</summary>
+        public static void HeapObject(void* obj)
+        {
+            nint type = *(nint*)obj & ~(nint)7;
+            int owner = TypeHeap.OwnerOf(type);
+            if (owner == 0)
+                return;
+            if ((uint)owner < MaxContextIds && s_reclaimedIds[owner] != 0)
+            {
+                if (s_strayCount < MaxStrays)
+                    s_strays[s_strayCount++] = new Stray { Object = (ulong)obj, Type = type, Owner = owner, Generation = GcEnvironment.GenerationOf(obj), Reclaimed = true };
+                s_strayTotal++;
+                return;
+            }
+            for (int i = 0; i < s_collectedIdCount; i++)
+            {
+                if (s_collectedIds[i] != owner)
+                    continue;
+                if (s_strayCount < MaxStrays)
+                    s_strays[s_strayCount++] = new Stray { Object = (ulong)obj, Type = type, Owner = owner, Generation = GcEnvironment.GenerationOf(obj) };
+                s_strayTotal++;
+                return;
+            }
         }
 
         /// <summary>The world runs again: wakes the reclaimer if a context went, or the trace has something to say.</summary>
         public static void AfterCollection()
         {
-            if (s_collectedAny || s_keptCount != 0 || RetiredCode.HasFreeable)
+            if (s_collectedAny || s_keptCount != 0 || RetiredCode.HasFreeable || s_strayTotal != 0)
                 s_reclaim.Set();
         }
 
@@ -345,12 +420,41 @@ namespace OsNet.Kernel.Execution
 
         // ---- the reclaimer ----
 
+        /// <summary><c>unload-check</c>'s findings, logged while the types are still known (before <see cref="LoadContext.Reclaim"/>).</summary>
+        private static void ReportStrays()
+        {
+            if (s_collectedIdCount == 0 && s_strayTotal == 0)
+                return;
+            Diagnostics.Log.WriteLine("os.net: unload-check: " + s_strayTotal.ToString() + " objects of collected or reclaimed contexts' types on the heap");
+            for (int i = 0; i < s_strayCount; i++)
+            {
+                Stray* stray = &s_strays[i];
+                MethodTable* type = (MethodTable*)stray->Type;
+                Diagnostics.Log.WriteLine("os.net: unload-check: 0x" + stray->Object.ToString("x") + " gen " + stray->Generation.ToString()
+                    + " of " + (stray->Reclaimed ? "reclaimed" : "collected") + " context " + stray->Owner.ToString() + ": " + Name(stray->Type) + " (MethodTable 0x"
+                    + ((ulong)stray->Type).ToString("x") + ", " + ((*(uint*)type & CollectibleFlag) != 0 ? "collectible" : "NOT collectible") + ")");
+            }
+            s_strayCount = s_strayTotal = s_collectedIdCount = 0;
+
+            static string Name(nint type)
+            {
+                lock (s_reclaimedTypes)
+                {
+                    if (s_reclaimedTypes.TryGetValue(type, out string name))
+                        return name;
+                }
+                return RuntimeTypes.TryTypeOf((MethodTable*)type)?.ToString() ?? "?";
+            }
+        }
+
         /// <summary>Frees what collected contexts owned, outside the collection: that takes the engine's locks.</summary>
         private static void Reclaimer(void* argument)
         {
             while (true)
             {
                 s_reclaim.Wait();
+                if (s_check)
+                    ReportStrays();
                 Statics.FreeDeadHandles();
                 RetiredCode.Reclaim();
                 for (int i = 0; i < s_keptCount; i++)

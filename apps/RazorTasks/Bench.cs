@@ -32,7 +32,7 @@ public static class Bench
         var page = new UiPage(Path.Combine(AppContext.BaseDirectory, app + "-bench.html"), Shell, text, glyphs);
         Document document = page.Document;
         DocumentView view = page.View;
-        var renderer = new DomRenderer(document);
+        using var renderer = new DomRenderer(document);
         RazorBench component = null;
         var parameters = ParameterView.FromDictionary(new Dictionary<string, object> { ["Count"] = Rows, ["Ready"] = (Action<RazorBench>)(c => component = c) });
         Task rendered = renderer.AddComponentAsync<RazorBench>(document.GetElementById("app"), parameters);

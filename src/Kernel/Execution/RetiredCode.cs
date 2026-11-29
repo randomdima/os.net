@@ -206,6 +206,7 @@ namespace OsNet.Kernel.Execution
             }
             lock (CodeCache.CodeLock)
             {
+                JitFrames.NoteFreed(sorted, ranges.Count);
                 Runtime.Unwinding.FrameIterator.UnregisterDynamic(sorted, ranges.Count);
                 JitFrames.Forget(frameMethods);
                 foreach (Item item in freed)

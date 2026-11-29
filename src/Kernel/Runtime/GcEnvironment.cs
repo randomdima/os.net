@@ -49,6 +49,12 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_gc_collect"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern int GcCollect(int generation, int mode);
 
+        [RuntimeImport("osnet_gc_walk_heap"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void GcWalkHeap();
+
+        /// <summary>Visits every object on the heap (<see cref="Execution.ContextCollector.HeapObject"/>); with the world stopped.</summary>
+        internal static void WalkHeap() => GcWalkHeap();
+
         [RuntimeImport("osnet_gc_collection_count"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern int GcCollectionCount(int generation);
 
@@ -264,6 +270,8 @@ namespace OsNet.Kernel.Runtime
         /// <summary>Bytes in use by objects now (live at the last collection plus allocated since).</summary>
         public static ulong BytesInUse => GcBytesInUse();
 
+        public static int MaxGenerationNumber => GcMaxGeneration();
+
         public static int GenerationOf(void* obj) => GcHeap.Contains(obj) ? (int)GcGeneration(obj) : GcMaxGeneration();
 
         /// <summary>gen0's budget as the GC set it up (native/gc's GCgen0size) and the most its tuning may grow it to.</summary>
@@ -418,6 +426,9 @@ namespace OsNet.Kernel.Runtime
             s_phases.At[(int)GcPhase.Done] = Time.Tsc.Now;
             Execution.ContextCollector.Decide(condemned);
         }
+
+        [RuntimeExport("osnet_gcee_heap_object")]
+        private static void HeapObject(void* obj) => Execution.ContextCollector.HeapObject(obj);
 
         [RuntimeExport("osnet_gcee_enable_finalization")]
         private static void EnableFinalization() => Finalization.SignalReady();

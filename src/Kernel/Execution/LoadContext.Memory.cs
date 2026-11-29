@@ -273,11 +273,14 @@ namespace OsNet.Kernel.Execution
             }
             ForgottenTypes = types.Length;
             ForgottenMethods = methods.Length;
+            if (ContextCollector.Checking)
+                ContextCollector.RememberTypes(this, types);
             ForgottenHandles = handles.Length;
 
             int blocks = _codeBlocks.Count / 2;
             var ranges = (nint*)NativeHeap.Allocate((ulong)(2 * Math.Max(blocks, 1)) * (ulong)sizeof(nint));
             int count = CopyCodeRanges(ranges, blocks);
+            JitFrames.NoteFreed(ranges, count);
             Runtime.Unwinding.FrameIterator.UnregisterDynamic(ranges, count);
             NativeHeap.Free(ranges);
 
@@ -299,7 +302,7 @@ namespace OsNet.Kernel.Execution
                 FreedNative += NativeHeap.SizeOf((void*)_nativeBlocks[i]);
                 NativeHeap.Free((void*)_nativeBlocks[i]);
             }
-            for (int i = 0; i + 1 < _typeChunks.Count; i += 2)
+            for (int i = 0; i + 1 < _typeChunks.Count && !ContextCollector.Checking; i += 2)
             {
                 TypeHeap.FreeChunk((ulong)_typeChunks[i], (ulong)_typeChunks[i + 1]);
                 FreedTypes += (ulong)_typeChunks[i + 1];

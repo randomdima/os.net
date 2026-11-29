@@ -260,6 +260,12 @@ extern "C"
     int64_t osnet_gc_pause_duration() { return s_heap->GetTotalPauseDuration(); }
     int osnet_gc_is_promoted(Object* obj) { return s_heap->IsPromoted(obj) ? 1 : 0; }
     int osnet_gc_in_heap(void* address) { return s_heap->IsHeapPointer(address, false) ? 1 : 0; }
+
+    // Every object of every generation, large and pinned ones too, to osnet_gcee_heap_object; with the world stopped.
+    void osnet_gc_walk_heap()
+    {
+        s_heap->DiagWalkHeap([](Object* obj, void*) { osnet_gcee_heap_object(obj); return true; }, nullptr, (int)s_heap->GetMaxGeneration(), true);
+    }
     void osnet_gc_fix_alloc_context(gc_alloc_context* context) { NoStop noStop; s_heap->FixAllocContext(context, nullptr, nullptr); }
 
     // After a collection: heap size and the free space between its objects, as of that collection.

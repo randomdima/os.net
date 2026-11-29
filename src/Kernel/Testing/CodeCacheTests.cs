@@ -69,8 +69,8 @@ namespace OsNet.Kernel.Testing
 
         /// <summary>
         /// apps/Bcl's code, exported after one run, serves a later one: exceptions, generics, reflection, LINQ from the cache.
-        /// A repeated run of an app in one boot fails a few reflection checks with or without the cache (Tech-Debt S33), so
-        /// the cached run is held to a compiled repeat's result.
+        /// A repeated run, compiled and cached, fails none of its checks: reflection serves each run its own types (Tech-Debt
+        /// S33, fixed by AppTypeLoader's named-type key).
         /// </summary>
         private static void AppRoundTrip()
         {
@@ -84,7 +84,8 @@ namespace OsNet.Kernel.Testing
             Run("bcl", null, out int compiled, out _);
             WaitUnloaded("bcl");
             Run("bcl", image, out int cached, out CacheUnit unit);
-            Assert.Equal((ulong)compiled, (ulong)cached, "failed checks: from the cache as compiled");
+            Assert.Equal(0, (ulong)compiled, "failed checks of a repeated run");
+            Assert.Equal(0, (ulong)cached, "failed checks of a run from the cache");
             Assert.True(unit != null && unit.Linked > 100, "the app's methods were linked");
             Assert.Equal(0, (ulong)(unit?.Rejected ?? 0), "methods refused");
         }

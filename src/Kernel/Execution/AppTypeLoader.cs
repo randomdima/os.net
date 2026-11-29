@@ -40,6 +40,10 @@ namespace OsNet.Kernel.Execution
                     return MethodForAddressIL(method, "TryGetMethodForStartAddress");
                 return null;
             }
+            if (owner.Name.StringEquals("UnificationKey") && method.Name.StringEquals("Equals") && method.Signature.Length == 1 && method.Signature[0] == owner
+                && owner.ContainingType is MetadataType { Name: var keyOwner, Namespace: var keyNamespace }
+                && keyOwner.StringEquals("NativeFormatRuntimeNamedTypeInfo") && keyNamespace.StringEquals("System.Reflection.Runtime.TypeInfos.NativeFormat"))
+                return NamedTypeKeyEqualsIL(method, owner);
             if (!owner.Namespace.StringEquals("Internal.Runtime.TypeLoader"))
                 return null;
             if (owner.Name.StringEquals("CanonicallyEquivalentEntryLocator") && method.Name.StringEquals("IsCanonicallyEquivalent"))
@@ -96,6 +100,49 @@ namespace OsNet.Kernel.Execution
         /// up to canonical form, as for ILC's shared code, would pick another instantiation's entry, e.g. invoke
         /// <c>Foo&lt;string&gt;</c>'s constructor for a <c>Foo&lt;List&lt;string&gt;&gt;</c>.
         /// </summary>
+        /// <summary>
+        /// <c>NativeFormatRuntimeNamedTypeInfo.UnificationKey.Equals(UnificationKey)</c> comparing the type handle too
+        /// (Tech-Debt C34, S33). Upstream unifies a named type by metadata reader and handle alone, and only asserts that the
+        /// handles agree: NativeAOT has one type per definition. On os.net an app run again gets new MethodTables for the
+        /// same definitions, and without the handle in the key, reflection would serve the new run the old run's type,
+        /// with its MethodTable and code, which are freed once its context is reclaimed.
+        /// </summary>
+        private static MethodIL NamedTypeKeyEqualsIL(MethodDesc method, MetadataType key)
+        {
+            FieldDesc reader = key.GetField("<Reader>k__BackingField"u8);
+            FieldDesc definition = key.GetField("<TypeDefinitionHandle>k__BackingField"u8);
+            FieldDesc typeHandle = key.GetField("<TypeHandle>k__BackingField"u8);
+            if (reader == null || definition == null || typeHandle == null)
+                return null;
+            TypeDesc boolean = method.Context.GetWellKnownType(WellKnownType.Boolean);
+            MethodDesc definitionEquals = definition.FieldType.GetMethod("Equals"u8, new MethodSignature(MethodSignatureFlags.None, 0, boolean, [definition.FieldType]));
+            MethodDesc handleEquals = typeHandle.FieldType.GetMethod("Equals"u8, new MethodSignature(MethodSignatureFlags.None, 0, boolean, [typeHandle.FieldType]));
+            if (definitionEquals == null || handleEquals == null)
+                return null;
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            ILCodeLabel different = emitter.NewCodeLabel();
+            foreach ((FieldDesc field, MethodDesc equals) in new[] { (definition, definitionEquals), (typeHandle, handleEquals) })
+            {
+                code.EmitLdArg(0);
+                code.Emit(ILOpcode.ldflda, emitter.NewToken(field));
+                code.EmitLdArga(1);
+                code.Emit(ILOpcode.ldfld, emitter.NewToken(field));
+                code.Emit(ILOpcode.call, emitter.NewToken(equals));
+                code.Emit(ILOpcode.brfalse, different);
+            }
+            code.EmitLdArg(0);
+            code.Emit(ILOpcode.ldfld, emitter.NewToken(reader));
+            code.EmitLdArga(1);
+            code.Emit(ILOpcode.ldfld, emitter.NewToken(reader));
+            code.Emit(ILOpcode.ceq);
+            code.Emit(ILOpcode.ret);
+            code.EmitLabel(different);
+            code.EmitLdc(0);
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
+        }
+
         private static MethodIL ExactEquivalenceIL(MethodDesc method, MetadataType locator)
         {
             FieldDesc typeToFind = locator.GetField("_typeToFind"u8);

@@ -39,6 +39,7 @@ extern "C"
     void osnet_gcee_scan_roots(promote_func* fn, ScanContext* sc, int condemned, int maxGeneration);
     void osnet_gcee_start_work(int condemned, int maxGeneration);
     void osnet_gcee_done(int condemned);
+    void osnet_gcee_heap_object(Object* obj);
     // A boundary between the GC's phases, for the pause split (GcEnvironment.GcPhase).
     void osnet_gcee_phase(int phase);
     uint8_t* osnet_gcee_loader_allocator(Object* obj);
