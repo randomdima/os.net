@@ -44,7 +44,7 @@ namespace OsNet.Kernel.Threading
     /// must not allocate.
     /// </summary>
     /// <remarks>
-    /// The first two fields are read by boot/entry.S (TCB_ExInfoHead); keep them in place.
+    /// The first two fields are read by 1-boot/machine/boot/entry.S (TCB_ExInfoHead); keep them in place.
     /// </remarks>
     [StructLayout(LayoutKind.Explicit, Size = 0x160)]
     internal unsafe struct ThreadControlBlock

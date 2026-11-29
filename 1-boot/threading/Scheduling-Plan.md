@@ -5,7 +5,7 @@ How threads, the .NET thread pool and async fit together on os.net: the options 
 ## 1. Problem
 
 Today there are two independent schedulers:
-- **The kernel scheduler** (`src/Kernel/Threading/Scheduler.cs`) multiplexes kernel threads over CPUs:
+- **The kernel scheduler** (`1-boot/threading/scheduler/Scheduler.cs`) multiplexes kernel threads over CPUs:
   - one global FIFO `s_ready` under the kernel lock;
   - round-robin on a 100 Hz tick;
   - sleepers handled on CPU 0 only.

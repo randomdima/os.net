@@ -10,7 +10,7 @@ The keyboard sends set 2 `0x1C`. The i8042 translates it to `0x1E`, latches it i
 
 ## 1. Interrupt stub
 
-[boot/entry.S:531-551](../../boot/entry.S#L531-L551)
+[1-boot/machine/boot/entry.S:531-551](../machine/boot/entry.S#L531-L551)
 
 ```asm
     .macro ISR_STUB n
@@ -40,7 +40,7 @@ Vector `0x21` lands at `osnet_isr_stubs + 0x210`. It has no CPU error code, so t
 
 ## 2. Common entry: save state, call managed code
 
-[boot/entry.S:553-593](../../boot/entry.S#L553-L593)
+[1-boot/machine/boot/entry.S:553-593](../machine/boot/entry.S#L553-L593)
 
 ```asm
 isr_common:
@@ -83,7 +83,7 @@ isr_common:
 
 The push order produces the frame below. The SSE/AVX state is saved because the managed handlers are free to use vector registers.
 
-[src/Kernel/Arch/X64/InterruptFrame.cs:10-19](../../src/Kernel/Arch/X64/InterruptFrame.cs#L10-L19)
+[1-boot/machine/x64/InterruptFrame.cs:10-19](../machine/x64/InterruptFrame.cs#L10-L19)
 
 ```csharp
 [StructLayout(LayoutKind.Sequential)]
@@ -100,7 +100,7 @@ internal struct InterruptFrame
 
 ## 3. Managed dispatch
 
-[src/Kernel/Arch/X64/Interrupts.cs:100-123](../../src/Kernel/Arch/X64/Interrupts.cs#L100-L123)
+[1-boot/machine/x64/Interrupts.cs:100-123](../machine/x64/Interrupts.cs#L100-L123)
 
 ```csharp
 /// <summary>Every handler runs with <see cref="Threading.KernelLock"/> held (interrupts are already off).</summary>
@@ -132,7 +132,7 @@ private static void DispatchCore(InterruptFrame* frame)
 
 `RuntimeExport` makes this method the `osnet_interrupt_dispatch` symbol that the asm calls. `s_handlers[0x21]` holds `&Ps2Keyboard.OnInterrupt`, stored at boot by `SetHandler`.
 
-[src/Kernel/Threading/KernelLock.cs:21-41](../../src/Kernel/Threading/KernelLock.cs#L21-L41)
+[1-boot/threading/sync/KernelLock.cs:21-41](../threading/sync/KernelLock.cs#L21-L41)
 
 ```csharp
 public static void Acquire()
@@ -162,7 +162,7 @@ There is one big lock, recursive per CPU. This handler is serialized against eve
 
 ## 4. Keyboard handler: drain the controller
 
-[src/Kernel/Drivers/Ps2Keyboard.cs:59-64](../../src/Kernel/Drivers/Ps2Keyboard.cs#L59-L64)
+[1-boot/devices/legacy/Ps2Keyboard.cs:59-64](legacy/Ps2Keyboard.cs#L59-L64)
 
 ```csharp
 private static void OnInterrupt(InterruptFrame* frame)
@@ -177,14 +177,14 @@ private static void OnInterrupt(InterruptFrame* frame)
 
 ### Port read: C# import → asm
 
-[src/Kernel/Arch/X64/Cpu.cs:14-15](../../src/Kernel/Arch/X64/Cpu.cs#L14-L15)
+[1-boot/machine/x64/Cpu.cs:14-15](../machine/x64/Cpu.cs#L14-L15)
 
 ```csharp
 [RuntimeImport("osnet_in8"), MethodImpl(MethodImplOptions.InternalCall)]
 public static extern byte In8(ushort port);
 ```
 
-[boot/entry.S:293-298](../../boot/entry.S#L293-L298)
+[1-boot/machine/boot/entry.S:293-298](../machine/boot/entry.S#L293-L298)
 
 ```asm
     .global osnet_in8
@@ -199,7 +199,7 @@ The SysV ABI passes `port` in `edi`. `in al, dx` is the instruction that actuall
 
 ## 5. Decode: scancode → character
 
-[src/Kernel/Drivers/Ps2Keyboard.cs:28-39](../../src/Kernel/Drivers/Ps2Keyboard.cs#L28-L39)
+[1-boot/devices/legacy/Ps2Keyboard.cs:28-39](legacy/Ps2Keyboard.cs#L28-L39)
 
 ```csharp
 private const byte ReleasedBit = 0x80;
@@ -216,7 +216,7 @@ private static bool s_capsLock;
 private static bool s_extended;
 ```
 
-[src/Kernel/Drivers/Ps2Keyboard.cs:66-108](../../src/Kernel/Drivers/Ps2Keyboard.cs#L66-L108)
+[1-boot/devices/legacy/Ps2Keyboard.cs:66-108](legacy/Ps2Keyboard.cs#L66-L108)
 
 ```csharp
 private static void Decode(byte scancode)
@@ -273,7 +273,7 @@ For `0x1E`:
 
 When the key is released, `0x9E` arrives as a separate interrupt, goes through steps 1–4 again, and is dropped at `if (released || extended)`.
 
-[src/Kernel/Runtime/StringData.cs:13-18](../../src/Kernel/Runtime/StringData.cs#L13-L18)
+[1-boot/runtime/contract/StringData.cs:13-18](../runtime/contract/StringData.cs#L13-L18)
 
 ```csharp
 public static char At(string text, int index)
@@ -288,7 +288,7 @@ This is a bounds-checked index that does not allocate. Managed exceptions are no
 
 ## 6. Queue the character, wake readers
 
-[src/Kernel/Console/ConsoleInput.cs:29-42](../../src/Kernel/Console/ConsoleInput.cs#L29-L42)
+[1-boot/devices/console/ConsoleInput.cs:29-42](console/ConsoleInput.cs#L29-L42)
 
 ```csharp
 /// <summary>Called from interrupt handlers (interrupts disabled); drops input when full.</summary>
@@ -307,7 +307,7 @@ public static void Push(char c)
 }
 ```
 
-[src/Kernel/Threading/KernelEvent.cs:46-63](../../src/Kernel/Threading/KernelEvent.cs#L46-L63)
+[1-boot/threading/sync/KernelEvent.cs:46-63](../threading/sync/KernelEvent.cs#L46-L63)
 
 ```csharp
 public void Set()
@@ -332,7 +332,7 @@ public void Set()
 
 `s_available` is manual-reset (`autoReset: false`), so this takes the `WakeAll` branch. `InterruptGuard.Enter` re-enters `KernelLock` on this CPU, which is already held from step 3, so it only increments the depth.
 
-[src/Kernel/Threading/Scheduler.cs:230-236](../../src/Kernel/Threading/Scheduler.cs#L230-L236), [Scheduler.cs:313-322](../../src/Kernel/Threading/Scheduler.cs#L313-L322)
+[1-boot/threading/scheduler/Scheduler.cs:230-236](../threading/scheduler/Scheduler.cs#L230-L236), [Scheduler.cs:313-322](../threading/scheduler/Scheduler.cs#L313-L322)
 
 ```csharp
 public static void WakeAll(WaitQueue* queue)
@@ -358,7 +358,7 @@ The reader thread is now on the ready queue. It runs when a CPU next schedules: 
 
 ## 7. End of interrupt
 
-[src/Kernel/Arch/X64/LocalApic.cs:108](../../src/Kernel/Arch/X64/LocalApic.cs#L108)
+[1-boot/machine/x64/LocalApic.cs:108](../machine/x64/LocalApic.cs#L108)
 
 ```csharp
 public static void EndOfInterrupt() => Write(RegisterEndOfInterrupt, 0);
@@ -368,7 +368,7 @@ This writes the LAPIC EOI register (`0x0B0`). Until this write, the LAPIC holds 
 
 ## 8. Unwind to the interrupted code
 
-[src/Kernel/Arch/X64/Interrupts.cs:107-108](../../src/Kernel/Arch/X64/Interrupts.cs#L107-L108), [src/Kernel/Threading/KernelLock.cs:43-48](../../src/Kernel/Threading/KernelLock.cs#L43-L48)
+[1-boot/machine/x64/Interrupts.cs:107-108](../machine/x64/Interrupts.cs#L107-L108), [1-boot/threading/sync/KernelLock.cs:43-48](../threading/sync/KernelLock.cs#L43-L48)
 
 ```csharp
     PerCpu.This->InterruptNesting--;
@@ -382,7 +382,7 @@ public static void Release()
 }
 ```
 
-[boot/entry.S:595-620](../../boot/entry.S#L595-L620)
+[1-boot/machine/boot/entry.S:595-620](../machine/boot/entry.S#L595-L620)
 
 ```asm
     cmp qword ptr [rip + osnet_irq_use_xsave], 0
@@ -407,7 +407,7 @@ public static void Release()
 
 The reader was parked inside `ConsoleInput.Read` → `KernelEvent.Wait` → `Scheduler.Block`. Once scheduled, it returns from `Block` and the loops re-check their conditions.
 
-[src/Kernel/Threading/Scheduler.cs:205-211](../../src/Kernel/Threading/Scheduler.cs#L205-L211)
+[1-boot/threading/scheduler/Scheduler.cs:205-211](../threading/scheduler/Scheduler.cs#L205-L211)
 
 ```csharp
 /// <summary>Puts the current thread on <paramref name="queue"/> and runs another. Requires an InterruptGuard.</summary>
@@ -419,7 +419,7 @@ public static void Block(WaitQueue* queue)
 }
 ```
 
-[src/Kernel/Threading/KernelEvent.cs:17-28](../../src/Kernel/Threading/KernelEvent.cs#L17-L28)
+[1-boot/threading/sync/KernelEvent.cs:17-28](../threading/sync/KernelEvent.cs#L17-L28)
 
 ```csharp
 public void Wait()
@@ -436,7 +436,7 @@ public void Wait()
 }
 ```
 
-[src/Kernel/Console/ConsoleInput.cs:44-62](../../src/Kernel/Console/ConsoleInput.cs#L44-L62)
+[1-boot/devices/console/ConsoleInput.cs:44-62](console/ConsoleInput.cs#L44-L62)
 
 ```csharp
 public static char Read()
@@ -464,7 +464,7 @@ public static char Read()
 
 ## 10. Line editing
 
-[src/Kernel/Console/LineEditor.cs:11-43](../../src/Kernel/Console/LineEditor.cs#L11-L43)
+[1-boot/devices/console/LineEditor.cs:11-43](console/LineEditor.cs#L11-L43)
 
 ```csharp
 /// <returns>The line without its terminator; null when Ctrl+C abandons it.</returns>
@@ -510,7 +510,7 @@ There are two consumers, depending on who is reading.
 
 ### Kernel shell
 
-[src/Kernel/Console/KernelShell.cs:19-30](../../src/Kernel/Console/KernelShell.cs#L19-L30)
+[1-boot/devices/console/KernelShell.cs:19-30](console/KernelShell.cs#L19-L30)
 
 ```csharp
 public static void Run()
@@ -527,7 +527,7 @@ public static void Run()
 }
 ```
 
-`Execute` ([KernelShell.cs:32-75](../../src/Kernel/Console/KernelShell.cs#L32-L75)) matches the first word against the built-in commands (`help`, `mem`, `run`, …).
+`Execute` ([KernelShell.cs:32-75](console/KernelShell.cs#L32-L75)) matches the first word against the built-in commands (`help`, `mem`, `run`, …).
 
 ### App stdin
 

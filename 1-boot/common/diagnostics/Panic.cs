@@ -8,7 +8,7 @@ namespace OsNet.Kernel.Diagnostics
 {
     /// <summary>Fatal kernel errors: report over serial, signal failure to the host, halt this CPU.</summary>
     /// <remarks>
-    /// Stack traces print raw addresses; <c>tools/symbolize.sh</c> resolves them against the kernel ELF on
+    /// Stack traces print raw addresses; <c>common/tools/symbolize.sh</c> resolves them against the kernel ELF on
     /// the host. <c>in 0x...</c> is an exact instruction address, <c>at 0x...</c> a return address.
     /// </remarks>
     internal static unsafe class Panic
@@ -61,7 +61,7 @@ namespace OsNet.Kernel.Diagnostics
         }
 
         /// <summary>
-        /// Runtime fail-fast (upstream <c>RhpFallbackFailFast</c>) and the stand-ins in <c>boot/entry.S</c> for
+        /// Runtime fail-fast (upstream <c>RhpFallbackFailFast</c>) and the stand-ins in <c>1-boot/machine/boot/entry.S</c> for
         /// runtime paths not implemented yet; <paramref name="reason"/> is one of the <c>FAIL_FAST_*</c> codes there.
         /// </summary>
         [RuntimeExport("osnet_fail_fast")]

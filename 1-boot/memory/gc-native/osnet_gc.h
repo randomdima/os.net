@@ -49,7 +49,7 @@ extern "C"
     void osnet_gcee_enable_finalization(void);
     void* osnet_gcee_free_type(void);
 
-    // ---- implemented in osnet_gc_ee.cpp, called from C# and boot/entry.S ----
+    // ---- implemented in osnet_gc_ee.cpp, called from C# and 1-boot/machine/boot/entry.S ----
 
     extern uint8_t* g_lowest_address;
     extern uint8_t* g_highest_address;

@@ -1,5 +1,5 @@
 // Prints the layouts of the JIT-EE structures os.net mirrors in C# (src/Kernel/Runtime/Jit/JitInterop.cs),
-// compiled against the pinned dotnet/runtime headers. Run: tools/jit-layout/probe.sh
+// compiled against the pinned dotnet/runtime headers. Run: 2-runtime/code/tools/jit-layout/probe.sh
 #include "jitpch.h"
 #include <stdio.h>
 #include <string.h>

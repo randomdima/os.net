@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace OsNet.Kernel.Runtime.Jit
 {
-    /// <summary>The in-kernel RyuJIT (built from dotnet/runtime v11.0.0, see native/jit) and its JIT-EE entry points.</summary>
+    /// <summary>The in-kernel RyuJIT (built from dotnet/runtime v11.0.0, see 2-runtime/code/jit-native) and its JIT-EE entry points.</summary>
     internal static unsafe class RyuJit
     {
         /// <summary>CORINFO_OS (corinfo.h).</summary>

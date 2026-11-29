@@ -14,7 +14,7 @@ Each section fixes a direction and its constraints. Details better decided with 
 Verified in the tree, 2026-11-29.
 
 - **One keyboard, in the nucleus.**
-  - **The driver:** `src/Kernel/Drivers/Ps2Keyboard.cs` decodes set 1, US layout only. It tracks Shift, Ctrl and Caps.
+  - **The driver:** `1-boot/devices/legacy/Ps2Keyboard.cs` decodes set 1, US layout only. It tracks Shift, Ctrl and Caps.
   - **What it drops:** releases and every E0-extended key (the arrows, Home, End, Delete, right Ctrl and Alt, the keypad's Enter). It does not recognise Pause (E1).
   - **What it hands on:** characters only, into `ConsoleInput`'s ring of 256.
   - **Its gaps,** from Keyboard-Input-Path.md:
@@ -27,7 +27,7 @@ Verified in the tree, 2026-11-29.
   - `OsNetHost_ConsoleRead` feeds `Terminal.ReadLine`'s line editor, which the host shell and apps' stdin (`ConsoleDescriptor`) both use.
   - `Console.ReadKey` has no key mode: `IsATty` is 0 (Tech-Debt S27).
 - **No other input device.**
-  - QEMU gets no virtio-input or USB device (`tools/qemu.sh`, `tools/system-test.py`); only q35's i8042 is present.
+  - QEMU gets no virtio-input or USB device (`common/tools/qemu.sh`, `common/tests/system-test.py`); only q35's i8042 is present.
   - Tests inject keys with HMP `sendkey` only.
 - **Virtio drivers have a pattern.**
   - The parts: `VirtioPciTransport`, `Virtqueue`, a receive thread on an MSI-X `InterruptLine`, and an `IPciDriver` registered as a keyed singleton.
@@ -101,7 +101,7 @@ Verified in the tree, 2026-11-29.
 - **Modifiers and lock state** live in the input service, per seat (one seat in U2). LEDs are driven from them: a virtio-input status queue, or the PS/2 LED command through the nucleus.
 - **The cursor** is virtio-gpu's when the screen's device has one. The image and hotspot are set by the holder (default: an arrow), and the position follows the pointer. A display without a cursor leaves drawing to the engine (U3).
 - **The console's editor** keeps its behaviour and gains keys. `Console.ReadKey`'s key mode (Tech-Debt S27) comes with it: an app that asks for keys gets them, not lines.
-- **QEMU and tests:** the devices are attached in `tools/qemu.sh` and `system-test.py`. Injection moves from `sendkey` to QMP `input-send-event`, which can send keys by HID code, absolute and relative motion, buttons and the wheel. A test app records what it receives.
+- **QEMU and tests:** the devices are attached in `common/tools/qemu.sh` and `system-test.py`. Injection moves from `sendkey` to QMP `input-send-event`, which can send keys by HID code, absolute and relative motion, buttons and the wheel. A test app records what it receives.
 
 ## 5. Stages
 

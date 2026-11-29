@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace OsNet.Drivers.Hardware
 {
     /// <summary>
-    /// The nucleus's hardware capabilities (<c>OsNetCap_*</c>, src/Kernel/Platform/Capabilities.cs), as handles. Only
+    /// The nucleus's hardware capabilities (<c>OsNetCap_*</c>, 1-boot/devices/capabilities/Capabilities.cs), as handles. Only
     /// the wrappers in this namespace call them; drivers see <see cref="PciFunction"/>, <see cref="MmioRegion"/>,
     /// <see cref="DmaBuffer"/>, <see cref="InterruptLine"/> and <see cref="PortRange"/>.
     /// </summary>

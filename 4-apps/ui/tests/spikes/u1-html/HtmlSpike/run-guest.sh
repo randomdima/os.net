@@ -19,6 +19,6 @@ H=build/bin/HtmlSpike/Release/net11.0
 mcopy -o -i $OUT/disk.img $H/htmlspike.dll $H/htmlspike.deps.json $H/htmlspike.runtimeconfig.json $H/AngleSharp.dll \
     $H/AngleSharp.Css.dll $H/OsNet.Ui.dll $H/OsNet.Ui.Text.dll ::/apps/
 
-python3 -I tools/system-test.py build/osnet-system.iso --smp=${SMP:-4} --timeout=${TIMEOUT:-900} --disk=$OUT/disk.img \
+python3 -I common/tests/system-test.py build/osnet-system.iso --smp=${SMP:-4} --timeout=${TIMEOUT:-900} --disk=$OUT/disk.img \
     --log=$OUT/serial.log ${KEEP:+--keep-disk-writes} --commands="run htmlspike $SCALE $ITERATIONS $MODE;gc"
 grep -aE "^(htmlspike|gc):|exited with" $OUT/serial.log || true

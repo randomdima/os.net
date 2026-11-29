@@ -10,6 +10,9 @@
 
 | Folder | What |
 |---|---|
-| `build/` | Repository checks: folder structure, layer references, Markdown links |
+| `build/` | Repository checks (folder structure, layer references, Markdown links); fetching the pinned runtime sources |
+| `tools/` | QEMU launcher, panic symbolizer, profile report |
+| `tests/` | The system test (`system-test.py`): boots an image and drives its shells over serial |
+| `third_party/` | The Terminus console font (the nucleus's console and the host's text screen) |
 
 Doc names are unique in the repository and stay stable when a doc moves, so code cites them by name and ID (`OS-Plan.md D64`, `Tech-Debt C28`).

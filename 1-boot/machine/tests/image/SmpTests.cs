@@ -149,7 +149,7 @@ namespace OsNet.Kernel.Testing
 
         /// <summary>
         /// More threads than CPUs allocate while collections stop them and the scheduler preempts them: fast paths cut off
-        /// before their commit start again (boot/entry.S), and every object comes out whole.
+        /// before their commit start again (1-boot/machine/boot/entry.S), and every object comes out whole.
         /// </summary>
         private static void AllocationsRestartCleanly()
         {
@@ -198,7 +198,7 @@ namespace OsNet.Kernel.Testing
         /// <summary>
         /// More threads than CPUs store young objects into old arrays while young and full collections stop them and the
         /// scheduler preempts them: a barrier interrupted after its store has its card marked by the interrupt entry
-        /// (boot/entry.S, Tech-Debt C36), so no young collection misses a stored object.
+        /// (1-boot/machine/boot/entry.S, Tech-Debt C36), so no young collection misses a stored object.
         /// </summary>
         private static void BarriersCompleteCleanly()
         {

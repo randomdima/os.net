@@ -13,9 +13,9 @@
 
   <ItemGroup>
     <Compile Include="../../**/tests/unit/*.cs" />
-    <Compile Include="../../../src/Kernel/Memory/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
-    <Compile Include="../../../src/Kernel/Runtime/Unwinding/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
-    <Compile Include="../../../src/Kernel/Security/Digests.cs" Link="Kernel/Security/Digests.cs" />
+    <Compile Include="../../memory/physical/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
+    <Compile Include="../../runtime/exceptions/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
+    <Compile Include="../security/Digests.cs" Link="Kernel/Security/Digests.cs" />
   </ItemGroup>
 
   <ItemGroup>

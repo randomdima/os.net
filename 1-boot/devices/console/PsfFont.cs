@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace OsNet.Kernel.Console
 {
-    /// <summary>Bitmap console font in PSF1 or PSF2 format (Linux console fonts), embedded by boot/entry.S.</summary>
+    /// <summary>Bitmap console font in PSF1 or PSF2 format (Linux console fonts), embedded by 1-boot/machine/boot/entry.S.</summary>
     internal static unsafe class PsfFont
     {
         private const ushort Psf1Magic = 0x0436;

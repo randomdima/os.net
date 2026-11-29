@@ -30,9 +30,18 @@
     <UseNativeHttpHandler>false</UseNativeHttpHandler>
     <IlcDehydrate>false</IlcDehydrate>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- The image is both layers: the nucleus (1-boot) and the engine (here). What builds on its own stays out: unit
+         tests, IL fixtures, tools, the upstream ILC projects and the substitute assembly. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
-    <ProjectReference Include="../Compiler/OsNet.Compiler.csproj" />
-    <ProjectReference Include="../MetadataTransform/OsNet.MetadataTransform.csproj" />
+    <Compile Include="../1-boot/**/*.cs" Exclude="../1-boot/**/tests/unit/**" />
+    <Compile Include="**/*.cs" Exclude="**/tests/unit/**;**/tests/apps/**;**/tools/**;types/upstream/**;common/System.Private.StackTraceMetadata/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="types/upstream/OsNet.TypeSystem/OsNet.TypeSystem.csproj" />
+    <ProjectReference Include="types/upstream/OsNet.Compiler/OsNet.Compiler.csproj" />
+    <ProjectReference Include="types/upstream/OsNet.MetadataTransform/OsNet.MetadataTransform.csproj" />
   </ItemGroup>
 </Project>

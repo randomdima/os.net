@@ -29,7 +29,7 @@ namespace OsNet.Kernel.Runtime
     /// <para>At boot every free frame but a fixed reserve is mapped into one range and handed to the GC, which takes it
     /// as its regions range of "large pages": committed once, never decommitted. The reserve serves page tables, stacks,
     /// the native, code and type heaps, DMA and the GC's bookkeeping (<c>gc.Reserve</c>, MiB, on the kernel command line).</para>
-    /// <para>Small objects are bumped from the running thread's context by boot/entry.S's <c>RhpNewFast</c> and
+    /// <para>Small objects are bumped from the running thread's context by 1-boot/machine/boot/entry.S's <c>RhpNewFast</c> and
     /// <c>RhpNewArrayFast</c> with interrupts on: the interrupt entry restarts one interrupted before its commit, so no stop
     /// for a collection lands between claiming the bytes and writing the MethodTable (OS-Plan.md D57). What they cannot do
     /// comes here, where the bump is tried again with interrupts off before the GC refills the context in
@@ -142,13 +142,13 @@ namespace OsNet.Kernel.Runtime
         [RuntimeImport("osnet_alloc_restart_count"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern ulong RestartCount();
 
-        /// <summary>Fast-path allocations interrupted before their commit and started again (boot/entry.S).</summary>
+        /// <summary>Fast-path allocations interrupted before their commit and started again (1-boot/machine/boot/entry.S).</summary>
         public static ulong FastPathRestarts => RestartCount();
 
         [RuntimeImport("osnet_barrier_completion_count"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern ulong BarrierCompletionCount();
 
-        /// <summary>Write barriers the interrupt entry found running and marked the card of (boot/entry.S).</summary>
+        /// <summary>Write barriers the interrupt entry found running and marked the card of (1-boot/machine/boot/entry.S).</summary>
         public static ulong BarrierCompletions => BarrierCompletionCount();
 
         /// <summary>RhpNewFast's slow path: the context is full, or a stress collection is due.</summary>

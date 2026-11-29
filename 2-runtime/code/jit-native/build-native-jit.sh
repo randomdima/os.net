@@ -3,10 +3,10 @@
 #
 #   build-native-jit.sh <runtime-sources> <out-dir>
 #
-# Compiles, with the kernel's code-generation flags (see spikes/s1-clrjit):
+# Compiles, with the kernel's code-generation flags (see 2-runtime/code/tools/s1-clrjit):
 #   - the x64 JIT (JIT_SOURCES + JIT_NATIVE_TARGET_SOURCES + JIT_AMD64_SOURCES of jit/CMakeLists.txt),
 #   - the GC-info encoder (gcinfo/) and the JIT-EE interface wrapper (tools/aot/jitinterface) from dotnet/runtime,
-#   - native/jit (os.net's C/C++ runtime, PAL and host glue).
+#   - 2-runtime/code/jit-native (os.net's C/C++ runtime, PAL and host glue).
 # Objects are rebuilt only when their source is newer. Produces <out-dir>/libosnet-jit.a.
 set -euo pipefail
 
@@ -24,14 +24,14 @@ defines=(-DTARGET_AMD64 -DTARGET_64BIT -DTARGET_UNIX -DUNIX_AMD64_ABI -DHOST_AMD
 includes=(-I"$src/coreclr/jit" -I"$src/coreclr/jit/jitstd" -I"$src/coreclr/inc" -I"$src/coreclr/jitshared"
           -I"$src/coreclr/pal/inc" -I"$src/coreclr/pal/inc/rt" -I"$src/native" -I"$src/coreclr"
           -I"$src/coreclr/pal/prebuilt/inc" -I"$src/coreclr/minipal" -I"$src/coreclr/tools/aot/jitinterface"
-          -I"$here/native/jit")
+          -I"$here/2-runtime/code/jit-native")
 warnings=(-Wno-invalid-offsetof -Wno-unused-parameter -Wno-unknown-pragmas -Wno-unused-variable -Wno-unused-value
           -Wno-unused-function -Wno-tautological-compare -Wno-unused-but-set-variable -Wno-unknown-warning-option
           -Wno-null-conversion -Wno-return-type)
 shim=(clang++ -std=c++17 -fno-rtti -fexceptions "${codegen[@]}" "${defines[@]}" "${includes[@]}" "${warnings[@]}")
 cxx=("${shim[@]}" -include jitpch.h)   # the JIT's precompiled header, implicit in every JIT translation unit
 # C++ uses the host's standard headers (declarations only; nothing from libstdc++ is linked). C is freestanding.
-cc=(clang -std=c11 -ffreestanding "${codegen[@]}" -I"$here/native/jit" -Wno-unused-parameter)
+cc=(clang -std=c11 -ffreestanding "${codegen[@]}" -I"$here/2-runtime/code/jit-native" -Wno-unused-parameter)
 
 jit_sources=$(python3 -I - "$src/coreclr/jit/CMakeLists.txt" <<'PY'
 import re, sys
@@ -49,8 +49,8 @@ for f in $jit_sources; do add "$src/$f" cxx; done
 for f in gcinfoencoder.cpp arraylist.cpp simplerhash.cpp; do add "$src/coreclr/gcinfo/$f" shim; done
 # The JIT-EE wrapper is built like upstream's jitinterface library: its own headers, no JIT PAL.
 for f in jitwrapper.cpp jitinterface.cpp corinfoexception.cpp; do add "$src/coreclr/tools/aot/jitinterface/$f" shim; done
-for f in "$here"/native/jit/*.cpp; do add "$f" cxx; done
-for f in "$here"/native/jit/*.c; do add "$f" cc; done
+for f in "$here"/2-runtime/code/jit-native/*.cpp; do add "$f" cxx; done
+for f in "$here"/2-runtime/code/jit-native/*.c; do add "$f" cc; done
 
 # Objects are reused only when built with the same command lines.
 signature=$(printf '%s\n' "${cxx[@]}" "${shim[@]}" "${cc[@]}" | sha256sum | cut -d' ' -f1)

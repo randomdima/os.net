@@ -164,7 +164,7 @@ namespace OsNet.Kernel.Runtime
         private static int GetCurrentThreadStackTrace(nint* buffer, uint length, nuint addressInCurrentFrame) => 0;
     }
 
-    /// <summary>Bulk memory operations: the <c>rep movsb</c>/<c>rep stosb</c> routines in boot/entry.S.</summary>
+    /// <summary>Bulk memory operations: the <c>rep movsb</c>/<c>rep stosb</c> routines in 1-boot/machine/boot/entry.S.</summary>
     internal static unsafe class MemoryOps
     {
         [RuntimeImport("memmove"), MethodImpl(MethodImplOptions.InternalCall)]

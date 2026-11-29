@@ -6,7 +6,7 @@
 #include "gc.h"
 #include "osnet_gc.h"
 
-// What the write barriers in boot/entry.S read; the GC sets them through StompWriteBarrier.
+// What the write barriers in 1-boot/machine/boot/entry.S read; the GC sets them through StompWriteBarrier.
 extern "C"
 {
     uint8_t* g_lowest_address;

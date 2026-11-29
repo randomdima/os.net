@@ -6,7 +6,7 @@
 # Compiles, with the kernel's code-generation flags:
 #   - the GC of dotnet/runtime src/coreclr/gc (GC_SOURCES and GC_WKS_SVR_SOURCES of gc/CMakeLists.txt), as its
 #     standalone build (clrgcexp: BUILD_AS_STANDALONE, regions, conservative mode) configures it, workstation only;
-#   - native/gc (GCToOSInterface, IGCToCLR and the minipal pieces over the kernel's C# exports).
+#   - 1-boot/memory/gc-native (GCToOSInterface, IGCToCLR and the minipal pieces over the kernel's C# exports).
 # Objects are rebuilt only when their source or an included header is newer. Produces <out-dir>/libosnet-gc.a.
 set -euo pipefail
 
@@ -20,7 +20,7 @@ codegen=(-O2 -fno-pic -mcmodel=kernel -mno-red-zone -fno-stack-protector -fstack
 defines=(-DTARGET_AMD64 -DTARGET_64BIT -DTARGET_UNIX -DHOST_AMD64 -DHOST_64BIT -DHOST_UNIX -DUNIX_AMD64_ABI
          -DBUILD_AS_STANDALONE -DFEATURE_CONSERVATIVE_GC -DUSE_REGIONS -DVERIFY_HEAP -DGC_CONFIG_DRIVEN
          -DFEATURE_COLLECTIBLE_TYPES -DFEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP -DFEATURE_MANUALLY_MANAGED_CARD_BUNDLES -DNDEBUG -D_FILE_OFFSET_BITS=64)
-includes=(-I"$here/native/gc" -I"$src/coreclr/gc" -I"$src/coreclr/gc/env" -I"$src/native" -I"$src/coreclr/inc")
+includes=(-I"$here/1-boot/memory/gc-native" -I"$src/coreclr/gc" -I"$src/coreclr/gc/env" -I"$src/native" -I"$src/coreclr/inc")
 warnings=(-Wno-invalid-offsetof -Wno-unused-parameter -Wno-unknown-pragmas -Wno-unused-variable -Wno-unused-value
           -Wno-unused-function -Wno-tautological-compare -Wno-unused-but-set-variable -Wno-unknown-warning-option
           -Wno-null-conversion -Wno-return-type -Wno-switch -Wno-unused-private-field)
@@ -37,7 +37,7 @@ PY
 
 jobs=()
 for f in $gc_sources; do jobs+=("$src/$f"); done
-for f in "$here"/native/gc/*.cpp; do jobs+=("$f"); done
+for f in "$here"/1-boot/memory/gc-native/*.cpp; do jobs+=("$f"); done
 
 signature=$(printf '%s\n' "${cxx[@]}" | sha256sum | cut -d' ' -f1)
 if [[ "$(cat "$out/gc-obj/.flags" 2>/dev/null)" != "$signature" ]]; then

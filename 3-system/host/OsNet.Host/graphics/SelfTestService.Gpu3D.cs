@@ -8,7 +8,7 @@ using OsNet.Drivers.Virtio;
 
 namespace OsNet.Host
 {
-    /// <summary>The virtio-gpu 3D checks (GPU-Plan.md V2), run when the device offers 3D (<c>tools/qemu.sh --gpu=venus</c>, <c>make venus-test</c>).</summary>
+    /// <summary>The virtio-gpu 3D checks (GPU-Plan.md V2), run when the device offers 3D (<c>common/tools/qemu.sh --gpu=venus</c>, <c>make venus-test</c>).</summary>
     internal sealed partial class SelfTestService
     {
         private static readonly uint VulkanVersion11 = 1u << 22 | 1u << 12;

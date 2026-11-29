@@ -7,7 +7,7 @@
     gpu_harness.py baseline record [FILE]    makes a run's measurements (build/gpu-harness/measured.json) the baseline
     gpu_harness.py self-test                 checks the comparison, the PNG codec and the baseline rules (make unit)
 
-tools/system-test.py --venus imports it: it captures each scene off screen, from the swapchain and from the scanout,
+common/tests/system-test.py --venus imports it: it captures each scene off screen, from the swapchain and from the scanout,
 compares them as they arrive, and judges the run's measurements against 4-apps/graphics/tests/harness/gpu-baseline.json.
 
 References are rendered by the same app assemblies the guest runs, on stock .NET with the host's Vulkan driver (RADV on

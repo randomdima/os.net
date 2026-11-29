@@ -1,4 +1,4 @@
-// What upstream's GC needs from the C and C++ runtimes beyond native/jit's, and the vector sort it links but may not use:
+// What upstream's GC needs from the C and C++ runtimes beyond 2-runtime/code/jit-native's, and the vector sort it links but may not use:
 // the kernel's ISA floor has no AVX (OS-Plan.md D10), so the GC sorts with introsort.
 #include <stddef.h>
 #include <stdint.h>
@@ -60,7 +60,7 @@ extern "C"
         return length;
     }
 
-    // The GC's log files: there is no file system in the nucleus (fopen64 is native/jit's).
+    // The GC's log files: there is no file system in the nucleus (fopen64 is 2-runtime/code/jit-native's).
     void* fopen(const char*, const char*) { return nullptr; }
 
     // EEThreadId's identity: the kernel thread.

@@ -14,7 +14,7 @@ through isa-debug-exit with the success status.
 --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
 with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
 against the echo server, and HTTP latency and throughput of 4-apps/web/Web through the port forward; with --profile, the nucleus's
-sampling profiler covers 4-apps/web/Web's warmed-up load instead (`make net-bench PROFILE=1`; tools/profile-report.py reads the log). --isolation-bench
+sampling profiler covers 4-apps/web/Web's warmed-up load instead (`make net-bench PROFILE=1`; common/tools/profile-report.py reads the log). --isolation-bench
 measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
 copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
 virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
@@ -1012,7 +1012,7 @@ def harness_steps():
     return steps
 
 
-# Input-Plan.md I0: the virtio keyboard, mouse and tablet every system test's machine has (tools/qemu.sh attaches the same).
+# Input-Plan.md I0: the virtio keyboard, mouse and tablet every system test's machine has (common/tools/qemu.sh attaches the same).
 INPUT_DEVICES = ["virtio-keyboard-pci,disable-legacy=on", "virtio-mouse-pci,disable-legacy=on", "virtio-tablet-pci,disable-legacy=on"]
 
 # virtio-gpu's default mode is 1280x800 (QEMU's xres/yres); SeaBIOS gives Limine's framebuffer (VGA) 1024x768.

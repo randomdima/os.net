@@ -241,7 +241,7 @@ extern "C" void minipal_mutex_leave(minipal_mutex* mt)
     RestoreFlags(flags);
 }
 
-// minipal_hires_ticks and its frequency come from native/jit (osnet_pal.cpp): the TSC.
+// minipal_hires_ticks and its frequency come from 2-runtime/code/jit-native (osnet_pal.cpp): the TSC.
 extern "C" int64_t minipal_lowres_ticks() { return (int64_t)(osnet_gcos_ticks() / (osnet_gcos_tick_frequency() / 1000)); }
 
 // Only background GC asks for this, which is off; a full fence on this CPU is what it would add on x86.

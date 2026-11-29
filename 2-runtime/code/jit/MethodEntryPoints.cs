@@ -24,7 +24,7 @@ namespace OsNet.Kernel.Execution
     ///   +26  jmp [rip+0]
     ///   +32  .quad osnet_jit_prestub
     /// </code>
-    /// <c>osnet_jit_prestub</c> (boot/entry.S) preserves the argument registers around <see cref="Prepare"/>.
+    /// <c>osnet_jit_prestub</c> (1-boot/machine/boot/entry.S) preserves the argument registers around <see cref="Prepare"/>.
     /// <para>Tiered compilation: a method is first compiled at tier 0 (quick to produce; the JIT still optimizes
     /// methods with loops, as there is no on-stack replacement). Its cell then points at a call-counting stub;
     /// the call that uses up the count queues it, and a background thread compiles it optimized and points the

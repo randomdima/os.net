@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace OsNet.Kernel.Arch.X64
 {
-    /// <summary>Privileged x86_64 instructions, implemented in <c>boot/entry.S</c>.</summary>
+    /// <summary>Privileged x86_64 instructions, implemented in <c>1-boot/machine/boot/entry.S</c>.</summary>
     /// <remarks>
     /// The single seam between kernel C# and the hardware: host unit tests substitute it,
     /// and nothing else in the kernel may reach the asm shim directly.

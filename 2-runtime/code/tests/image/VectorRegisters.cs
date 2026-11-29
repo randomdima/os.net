@@ -6,7 +6,7 @@ namespace OsNet.Kernel.Testing
 {
     /// <summary>
     /// Every vector and opmask register the enabled extended state has (<see cref="ExtendedState.VectorBytes"/>), as
-    /// boot/entry.S's test routines lay them out: xmm0-15, ymm0-15, or zmm0-31 followed by k0-7.
+    /// 1-boot/machine/boot/entry.S's test routines lay them out: xmm0-15, ymm0-15, or zmm0-31 followed by k0-7.
     /// </summary>
     internal static unsafe class VectorRegisters
     {

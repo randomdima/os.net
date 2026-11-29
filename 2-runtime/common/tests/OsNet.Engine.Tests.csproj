@@ -13,7 +13,7 @@
 
   <ItemGroup>
     <Compile Include="../../**/tests/unit/*.cs" />
-    <Compile Include="../../../src/Kernel/Execution/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
+    <Compile Include="../../contexts/loading/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
   </ItemGroup>
 
   <ItemGroup>

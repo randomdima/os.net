@@ -11,11 +11,11 @@ The ahead-of-time compiled kernel: what brings the machine up and what the nucle
 | `threading/` | Scheduler, run queues, locks, events, TLS | [Scheduling-Plan.md](threading/Scheduling-Plan.md) |
 | `devices/` | PCI window and MSI-X, capabilities handed to the host, PS/2 and serial, the framebuffer console and recovery shell | [Keyboard-Input-Path.md](devices/Keyboard-Input-Path.md), [Keyboard-Code-Flow.md](devices/Keyboard-Code-Flow.md) |
 
-Code still lives in `src/Kernel`, `boot/` and `native/gc` until stage 4 of [Restructure-Plan.md](../common/Restructure-Plan.md).
+1-boot and 2-runtime still compile as one assembly (`2-runtime/OsNet.Kernel.csproj`); stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them. Each slice keeps its in-image suites in `tests/image` and its stock-.NET unit tests in `tests/unit` (`common/tests` runs them).
 
 ## Image pipeline
 
-C# → IL → x86_64 object (`dotnet publish`: stock NativeAOT, `NativeLib=Static`, x86-64-v2; NativeAOT's C++ runtime is not linked) → `ld.lld` with the asm shim and `boot/linker.ld` → Limine hybrid ISO (`xorriso`).
+C# → IL → x86_64 object (`dotnet publish`: stock NativeAOT, `NativeLib=Static`, x86-64-v2; NativeAOT's C++ runtime is not linked) → `ld.lld` with the asm shim and `1-boot/machine/boot/linker.ld` → Limine hybrid ISO (`xorriso`).
 
 ## Kernel-world rules
 

@@ -9,7 +9,7 @@ namespace OsNet.Kernel.Boot
     /// https://github.com/limine-bootloader/limine-protocol.
     /// </summary>
     /// <remarks>
-    /// The request blocks themselves live in <c>boot/entry.S</c> (section <c>.limine_requests</c>) because
+    /// The request blocks themselves live in <c>1-boot/machine/boot/entry.S</c> (section <c>.limine_requests</c>) because
     /// ILC cannot place managed data in a chosen section; the layout of <see cref="BootRequests"/> must
     /// match that file exactly.
     /// </remarks>

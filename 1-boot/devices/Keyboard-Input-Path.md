@@ -14,7 +14,7 @@ flowchart TB
     I8042 -->|"IRQ1, edge"| IOAPIC["IOAPIC"]
     IOAPIC -->|"vector 0x21"| LAPIC["LAPIC"]
   end
-  subgraph ASM["boot/entry.S"]
+  subgraph ASM["1-boot/machine/boot/entry.S"]
     direction LR
     STUB["ISR stub 0x21"] --> COMMON["isr_common<br/>InterruptFrame + XSAVE"]
   end
@@ -86,23 +86,23 @@ sequenceDiagram
 ```
 
 - **1. IDT** — 256 gates, each pointing at a 16-byte asm stub.
-   [KernelMain.cs:46](../../src/Kernel/KernelMain.cs#L46) → [Interrupts.cs:41-59](../../src/Kernel/Arch/X64/Interrupts.cs#L41-L59); stub address [Cpu.cs:112](../../src/Kernel/Arch/X64/Cpu.cs#L112); stubs [entry.S:531-551](../../boot/entry.S#L531-L551).
+   [KernelMain.cs:46](../../2-runtime/common/image/KernelMain.cs#L46) → [Interrupts.cs:41-59](../machine/x64/Interrupts.cs#L41-L59); stub address [Cpu.cs:112](../machine/x64/Cpu.cs#L112); stubs [entry.S:531-551](../machine/boot/entry.S#L531-L551).
 - **2. Local APIC** — software-enabled via the spurious register.
-   [KernelMain.cs:71](../../src/Kernel/KernelMain.cs#L71) → [LocalApic.cs:42-50](../../src/Kernel/Arch/X64/LocalApic.cs#L42-L50).
+   [KernelMain.cs:71](../../2-runtime/common/image/KernelMain.cs#L71) → [LocalApic.cs:42-50](../machine/x64/LocalApic.cs#L42-L50).
 - **3. MADT** — IOAPIC address, ISA IRQ → GSI overrides and flags.
-   [KernelMain.cs:76-77](../../src/Kernel/KernelMain.cs#L76-L77) → [Madt.cs:50-56](../../src/Kernel/Platform/Acpi/Madt.cs#L50-L56); `IsaGsi`/`IsaFlags` [Madt.cs:68-79](../../src/Kernel/Platform/Acpi/Madt.cs#L68-L79).
+   [KernelMain.cs:76-77](../../2-runtime/common/image/KernelMain.cs#L76-L77) → [Madt.cs:50-56](../machine/acpi/Madt.cs#L50-L56); `IsaGsi`/`IsaFlags` [Madt.cs:68-79](../machine/acpi/Madt.cs#L68-L79).
 - **4. IOAPIC** — mapped, all inputs masked.
-   [KernelMain.cs:78](../../src/Kernel/KernelMain.cs#L78) → [IoApic.cs:22-28](../../src/Kernel/Arch/X64/IoApic.cs#L22-L28).
+   [KernelMain.cs:78](../../2-runtime/common/image/KernelMain.cs#L78) → [IoApic.cs:22-28](../machine/x64/IoApic.cs#L22-L28).
 - **5. Input buffer** — ring and event; must exist before input IRQs are enabled.
-   [KernelMain.cs:84](../../src/Kernel/KernelMain.cs#L84) → [ConsoleInput.cs:23-27](../../src/Kernel/Console/ConsoleInput.cs#L23-L27).
+   [KernelMain.cs:84](../../2-runtime/common/image/KernelMain.cs#L84) → [ConsoleInput.cs:23-27](console/ConsoleInput.cs#L23-L27).
 - **6. i8042 config** — polled register access.
-   [KernelMain.cs:85](../../src/Kernel/KernelMain.cs#L85) → [Ps2Keyboard.cs:41-53](../../src/Kernel/Drivers/Ps2Keyboard.cs#L41-L53); helpers [Ps2Keyboard.cs:110-133](../../src/Kernel/Drivers/Ps2Keyboard.cs#L110-L133); port I/O [Cpu.cs:14-18](../../src/Kernel/Arch/X64/Cpu.cs#L14-L18) → [entry.S:293-305](../../boot/entry.S#L293-L305).
+   [KernelMain.cs:85](../../2-runtime/common/image/KernelMain.cs#L85) → [Ps2Keyboard.cs:41-53](legacy/Ps2Keyboard.cs#L41-L53); helpers [Ps2Keyboard.cs:110-133](legacy/Ps2Keyboard.cs#L110-L133); port I/O [Cpu.cs:14-18](../machine/x64/Cpu.cs#L14-L18) → [entry.S:293-305](../machine/boot/entry.S#L293-L305).
 - **7. Handler** — `s_handlers[0x21] = OnInterrupt`.
-   [Ps2Keyboard.cs:55](../../src/Kernel/Drivers/Ps2Keyboard.cs#L55) → [Interrupts.cs:90-98](../../src/Kernel/Arch/X64/Interrupts.cs#L90-L98).
+   [Ps2Keyboard.cs:55](legacy/Ps2Keyboard.cs#L55) → [Interrupts.cs:90-98](../machine/x64/Interrupts.cs#L90-L98).
 - **8. Route IRQ1** — redirection entry: vector `0x21`, MADT polarity/trigger, destination LAPIC.
-   [Ps2Keyboard.cs:56](../../src/Kernel/Drivers/Ps2Keyboard.cs#L56) → [IoApic.cs:31-50](../../src/Kernel/Arch/X64/IoApic.cs#L31-L50); `Id` [LocalApic.cs:39](../../src/Kernel/Arch/X64/LocalApic.cs#L39).
+   [Ps2Keyboard.cs:56](legacy/Ps2Keyboard.cs#L56) → [IoApic.cs:31-50](../machine/x64/IoApic.cs#L31-L50); `Id` [LocalApic.cs:39](../machine/x64/LocalApic.cs#L39).
 - **9. `sti`**.
-   [KernelMain.cs:87](../../src/Kernel/KernelMain.cs#L87) → [Cpu.cs:41](../../src/Kernel/Arch/X64/Cpu.cs#L41) → [entry.S:371-373](../../boot/entry.S#L371-L373).
+   [KernelMain.cs:87](../../2-runtime/common/image/KernelMain.cs#L87) → [Cpu.cs:41](../machine/x64/Cpu.cs#L41) → [entry.S:371-373](../machine/boot/entry.S#L371-L373).
 
 ## Keystroke → character
 
@@ -154,22 +154,22 @@ sequenceDiagram
 
 - **10. Hardware** — keyboard sends set 2; i8042 translates, latches, sets status bit 0, raises IRQ1; IOAPIC → LAPIC → CPU vector `0x21`. Routing from step 8.
 - **11. CPU entry** — interrupt gate (`0x8E`) clears `IF`; CPU pushes `SS/RSP/RFLAGS/CS/RIP`.
-    Gate encoding [Interrupts.cs:49-54](../../src/Kernel/Arch/X64/Interrupts.cs#L49-L54).
+    Gate encoding [Interrupts.cs:49-54](../machine/x64/Interrupts.cs#L49-L54).
 - **12. Stub** — `push 0` (dummy error code), `push 0x21`, `jmp isr_common`.
-    [entry.S:531-539](../../boot/entry.S#L531-L539).
+    [entry.S:531-539](../machine/boot/entry.S#L531-L539).
 - **13. `isr_common`** — GPRs pushed → `InterruptFrame`; extended state saved; dispatch called.
-    [entry.S:553-593](../../boot/entry.S#L553-L593); layout [InterruptFrame.cs:11-18](../../src/Kernel/Arch/X64/InterruptFrame.cs#L11-L18).
+    [entry.S:553-593](../machine/boot/entry.S#L553-L593); layout [InterruptFrame.cs:11-18](../machine/x64/InterruptFrame.cs#L11-L18).
 - **14. Managed dispatch** — `KernelLock`, nesting++, handler lookup.
-    [Interrupts.cs:101-123](../../src/Kernel/Arch/X64/Interrupts.cs#L101-L123); [KernelLock.cs:21](../../src/Kernel/Threading/KernelLock.cs#L21).
+    [Interrupts.cs:101-123](../machine/x64/Interrupts.cs#L101-L123); [KernelLock.cs:21](../threading/sync/KernelLock.cs#L21).
 - **15. Read scancode** — loop while `OutputFull`; each `in 0x60` pops a byte.
-    [Ps2Keyboard.cs:59-62](../../src/Kernel/Drivers/Ps2Keyboard.cs#L59-L62); `in al, dx` [entry.S:293-298](../../boot/entry.S#L293-L298).
+    [Ps2Keyboard.cs:59-62](legacy/Ps2Keyboard.cs#L59-L62); `in al, dx` [entry.S:293-298](../machine/boot/entry.S#L293-L298).
 - **16. Decode** — prefix and modifier state, table lookup, Caps/Ctrl transforms.
-    [Ps2Keyboard.cs:66-106](../../src/Kernel/Drivers/Ps2Keyboard.cs#L66-L106); `StringData.At` [StringData.cs:13](../../src/Kernel/Runtime/StringData.cs#L13).
+    [Ps2Keyboard.cs:66-106](legacy/Ps2Keyboard.cs#L66-L106); `StringData.At` [StringData.cs:13](../runtime/contract/StringData.cs#L13).
 - **17. Push** — ring write, event set, waiters woken.
-    [Ps2Keyboard.cs:107](../../src/Kernel/Drivers/Ps2Keyboard.cs#L107) → [ConsoleInput.cs:30-42](../../src/Kernel/Console/ConsoleInput.cs#L30-L42) → [KernelEvent.cs:46-63](../../src/Kernel/Threading/KernelEvent.cs#L46-L63).
-- **18. EOI** — [Ps2Keyboard.cs:63](../../src/Kernel/Drivers/Ps2Keyboard.cs#L63) → [LocalApic.cs:108](../../src/Kernel/Arch/X64/LocalApic.cs#L108).
+    [Ps2Keyboard.cs:107](legacy/Ps2Keyboard.cs#L107) → [ConsoleInput.cs:30-42](console/ConsoleInput.cs#L30-L42) → [KernelEvent.cs:46-63](../threading/sync/KernelEvent.cs#L46-L63).
+- **18. EOI** — [Ps2Keyboard.cs:63](legacy/Ps2Keyboard.cs#L63) → [LocalApic.cs:108](../machine/x64/LocalApic.cs#L108).
 - **19. Unwind** — nesting--, `KernelLock` released, state restored, `iretq`.
-    [Interrupts.cs:107-108](../../src/Kernel/Arch/X64/Interrupts.cs#L107-L108); [KernelLock.cs:43](../../src/Kernel/Threading/KernelLock.cs#L43); [entry.S:595-620](../../boot/entry.S#L595-L620).
+    [Interrupts.cs:107-108](../machine/x64/Interrupts.cs#L107-L108); [KernelLock.cs:43](../threading/sync/KernelLock.cs#L43); [entry.S:595-620](../machine/boot/entry.S#L595-L620).
 
 ## Character → app
 
@@ -189,11 +189,11 @@ flowchart TD
 ```
 
 - **20. Reader wakes** — re-checks the ring, pops the character.
-    [KernelEvent.cs:17-28](../../src/Kernel/Threading/KernelEvent.cs#L17-L28); [ConsoleInput.cs:44-62](../../src/Kernel/Console/ConsoleInput.cs#L44-L62).
-- **21. Line editing** — [LineEditor.cs:12-40](../../src/Kernel/Console/LineEditor.cs#L12-L40).
-- **22. Consumers** — kernel shell [KernelShell.cs:25](../../src/Kernel/Console/KernelShell.cs#L25); app stdin `ConsoleDevice.cs:37-54` (since removed).
+    [KernelEvent.cs:17-28](../threading/sync/KernelEvent.cs#L17-L28); [ConsoleInput.cs:44-62](console/ConsoleInput.cs#L44-L62).
+- **21. Line editing** — [LineEditor.cs:12-40](console/LineEditor.cs#L12-L40).
+- **22. Consumers** — kernel shell [KernelShell.cs:25](console/KernelShell.cs#L25); app stdin `ConsoleDevice.cs:37-54` (since removed).
 
-Serial input takes the same route into `ConsoleInput`: [Serial16550.cs:43-56](../../src/Kernel/Drivers/Serial16550.cs#L43-L56), enabled at [KernelMain.cs:86](../../src/Kernel/KernelMain.cs#L86).
+Serial input takes the same route into `ConsoleInput`: [Serial16550.cs:43-56](legacy/Serial16550.cs#L43-L56), enabled at [KernelMain.cs:86](../../2-runtime/common/image/KernelMain.cs#L86).
 
 ## Stack at `call osnet_interrupt_dispatch`
 

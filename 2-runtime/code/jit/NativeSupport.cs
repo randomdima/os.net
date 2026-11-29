@@ -6,7 +6,7 @@ using OsNet.Kernel.Time;
 
 namespace OsNet.Kernel.Runtime.Jit
 {
-    /// <summary>Kernel services for the JIT's native support code (native/jit/osnet_native.h), and its static constructors.</summary>
+    /// <summary>Kernel services for the JIT's native support code (2-runtime/code/jit-native/osnet_native.h), and its static constructors.</summary>
     internal static unsafe class NativeSupport
     {
         [RuntimeImport("osnet_init_array_bounds"), MethodImpl(MethodImplOptions.InternalCall)]

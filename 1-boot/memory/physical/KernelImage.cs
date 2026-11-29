@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace OsNet.Kernel.Memory
 {
-    /// <summary>Section bounds of the loaded kernel image, from the symbols in <c>boot/linker.ld</c>.</summary>
+    /// <summary>Section bounds of the loaded kernel image, from the symbols in <c>1-boot/machine/boot/linker.ld</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe struct KernelImage
     {

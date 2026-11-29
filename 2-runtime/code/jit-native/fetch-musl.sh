@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches the pinned musl release source (MIT) into $1, for its libm (tools/build-libm.sh).
+# Fetches the pinned musl release source (MIT) into $1, for its libm (2-runtime/code/jit-native/build-libm.sh).
 set -euo pipefail
 
 MUSL_VERSION=1.2.5

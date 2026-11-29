@@ -1,14 +1,14 @@
 # 2-runtime: the execution engine
 
-What the JIT world needs from the nucleus: types loaded from IL, code compiled by RyuJIT and cached, load contexts and their unloading, isolated universes, app threads and async, and the BCL ABI and exports the nucleus serves. AOT-compiled into the same image as [1-boot](../1-boot/README.md), on which it builds; the image's composition root (`KernelMain`) lives here.
+What the JIT world needs from the nucleus: types loaded from IL, code compiled by RyuJIT and cached, load contexts and their unloading, isolated universes, app threads and async, and the BCL ABI and exports the nucleus serves. AOT-compiled into the same image as [1-boot](../1-boot/README.md), on which it builds. `OsNet.Kernel.csproj` here is the image: it compiles both layers (until stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them) and references the upstream ILC projects.
 
 | Slice | Holds | Docs |
 |---|---|---|
-| `common/` | Execution engine and system-host start, statics; the image's composition root; engine bindings for the JIT world | [Runtime-Perf-Plan.md](common/Runtime-Perf-Plan.md) |
-| `types/` | Upstream ILC type system, compiler pieces and metadata transform; the app type loader, runtime types, type heap, reflection metadata | |
-| `code/` | JIT host and RyuJIT glue, entry points, stubs, tiering; the persistent code cache; JIT frames, stack-trace names, GC roots in JIT frames | [GC-Roots-Plan.md](code/GC-Roots-Plan.md) |
-| `contexts/` | Load contexts, assembly requests, app class library; isolation and cross calls; unloading | |
-| `threading/` | App threads, scheduling redirects, continuations | |
-| `abi/` | `SystemNative_*` the nucleus serves, kernel and load-context exports, native binding | |
+| `common/` | `engine/` (execution engine, system-host start, statics), `image/` (`KernelMain`, the in-image test runner), `System.Private.StackTraceMetadata` (the app world's substitute), `tests/` (the layer's unit-test runner, engine suites, the basic IL fixtures and benchmarks) | [Runtime-Perf-Plan.md](common/Runtime-Perf-Plan.md) |
+| `types/` | `upstream/` (ILC's type system, compiler pieces, metadata transform), `loader/` (app type system, type loader, runtime types, type heap), `reflection/`, `tools/` (MetadataGen, the type-system source list) | |
+| `code/` | `jit/` (JIT host, RyuJIT glue, entry points, stubs, tiering), `jit-native/` (C/C++ glue, its build, libm), `codecache/`, `frames/` (JIT frames, stack-trace names, compilation failures), `tools/` (JIT-EE layout probe, the S1 spike) | [GC-Roots-Plan.md](code/GC-Roots-Plan.md) |
+| `contexts/` | `loading/` (load contexts, assembly requests, app class library, CoreLib, address map), `isolation/`, `unloading/` | |
+| `threading/` | `app-threads/` (app threads, scheduling redirects, continuations) | |
+| `abi/` | `system-native/` (the `SystemNative_*` the nucleus serves), `exports/` (kernel and load-context exports, native binding, the export table) | |
 
-Code still lives in `src/` and `native/jit` until stage 4 of [Restructure-Plan.md](../common/Restructure-Plan.md).
+Each slice keeps in-image suites in `tests/image`, stock-.NET unit tests in `tests/unit` (`common/tests` runs them) and IL fixtures in `tests/apps`.

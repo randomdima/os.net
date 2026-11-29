@@ -7,8 +7,8 @@ This plan records what a review of the interrupt path found (who handles what, a
 ## 1. Current state
 
 - **Entry is fixed AOT and asm.**
-  - The IDT is built once at boot ([Interrupts.cs](../../src/Kernel/Arch/X64/Interrupts.cs) `Initialize`) and points every vector at one of 256 asm stubs.
-  - The stubs join `isr_common` ([boot/entry.S](../../boot/entry.S)). It saves the registers, applies the allocation-restart and write-barrier card fix-ups, saves the extended state (`xsave`/`xsavec`, or `fxsave`), and calls `Interrupts.Dispatch`.
+  - The IDT is built once at boot ([Interrupts.cs](x64/Interrupts.cs) `Initialize`) and points every vector at one of 256 asm stubs.
+  - The stubs join `isr_common` ([1-boot/machine/boot/entry.S](boot/entry.S)). It saves the registers, applies the allocation-restart and write-barrier card fix-ups, saves the extended state (`xsave`/`xsavec`, or `fxsave`), and calls `Interrupts.Dispatch`.
   - `Dispatch` runs the vector's handler from `s_handlers`, then reschedules at nesting 0.
 - **All handlers are nucleus code.** They cover the timer, the wake/stop/dump IPIs, serial and PS/2, and one shared handler for all MSI/MSI-X lines (`DeviceInterrupts.Dispatch`, vectors 0x40–0xEF).
 - **JIT host code never runs in interrupt context**, by design (OS-Plan D13, §5.1).

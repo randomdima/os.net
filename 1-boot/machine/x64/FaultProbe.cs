@@ -5,7 +5,7 @@ namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
     /// Memory accesses that report a fault instead of panicking: the faulting instruction is one of the
-    /// known probe sites in <c>boot/entry.S</c>, and the dispatcher resumes at its fixup with rax = 1.
+    /// known probe sites in <c>1-boot/machine/boot/entry.S</c>, and the dispatcher resumes at its fixup with rax = 1.
     /// </summary>
     internal static unsafe class FaultProbe
     {

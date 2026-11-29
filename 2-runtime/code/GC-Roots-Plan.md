@@ -9,7 +9,7 @@ Sub-plan of [Runtime-Perf-Plan.md](../common/Runtime-Perf-Plan.md) S4, written f
 - **What is already there:**
   - The JIT's GC info is kept with each method's frames (`CallFrameInfo.GcInfo`, recorded by `JitHost` and the code cache), but nothing decodes it.
   - Upstream's decoder is in the dotnet/runtime release the tree pins (`src/coreclr/inc/gcinfodecoder.h`; its `.cpp` is not yet in the sparse checkout).
-  - `RhpPInvoke`/`RhpPInvokeReturn` and `RhpTrapThreads`/`RhpGcPoll` exist in `boot/entry.S` as no-ops: no transition frame is linked, and the trap flag is never set.
+  - `RhpPInvoke`/`RhpPInvokeReturn` and `RhpTrapThreads`/`RhpGcPoll` exist in `1-boot/machine/boot/entry.S` as no-ops: no transition frame is linked, and the trap flag is never set.
   - The kernel's own ILC-compiled frames carry ILC's GC info in the image.
 
 ## 2. What S4 measured (KVM, 4 CPUs, 512 MiB)

@@ -136,11 +136,11 @@ _start:
     .size _start, . - _start
 
     .section .rodata
-    /* Console font: Terminus 8x16 (PSF1, SIL OFL 1.1; see third_party/fonts/terminus). */
+    /* Console font: Terminus 8x16 (PSF1, SIL OFL 1.1; see common/third_party/fonts/terminus). */
     .balign 16
     .global osnet_console_font
 osnet_console_font:
-    .incbin "third_party/fonts/terminus/ter-v16n.psf"
+    .incbin "common/third_party/fonts/terminus/ter-v16n.psf"
     .global osnet_console_font_end
 osnet_console_font_end:
 
@@ -156,7 +156,7 @@ osnet_boot_requests:
     lea rax, [rip + osnet_boot_request_block]
     ret
 
-/* void osnet_kernel_layout(KernelLayout* out) — section bounds from boot/linker.ld. */
+/* void osnet_kernel_layout(KernelLayout* out) — section bounds from 1-boot/machine/boot/linker.ld. */
     .global osnet_kernel_layout
 osnet_kernel_layout:
     lea rax, [rip + __kernel_start]
@@ -979,7 +979,7 @@ osnet_test_clobber_vectors:
 /* ---- Runtime helpers referenced by ILC output ---- */
 
 /* GC write barriers: *rdi = rsi, then the card marking upstream's generational GC needs (ported from dotnet/runtime
-   src/coreclr/runtime/amd64/WriteBarriers.S, v11.0.0, MIT). The globals are the GC's (native/gc/osnet_gc_ee.cpp,
+   src/coreclr/runtime/amd64/WriteBarriers.S, v11.0.0, MIT). The globals are the GC's (1-boot/memory/gc-native/osnet_gc_ee.cpp,
    StompWriteBarrier): software write watch while a background GC runs, then the card of the slot and its card bundle
    when the reference is ephemeral. They keep rdi and rsi, and clobber only r10 and r11 (rax carries the exchanges'
    results): a thread is stopped at any instruction (OS-Plan D38), so isr_common marks the card of a barrier it
@@ -1328,7 +1328,7 @@ RhpThrowHwEx:
     call RhThrowHwEx
     int3
 
-/* Unwind data bounds for OsNet.Kernel.Runtime.Exceptions (symbols from boot/linker.ld). */
+/* Unwind data bounds for OsNet.Kernel.Runtime.Exceptions (symbols from 1-boot/machine/boot/linker.ld). */
     .global osnet_eh_frame_bounds
 osnet_eh_frame_bounds:
     lea rax, [rip + __eh_frame_start]
@@ -1743,7 +1743,7 @@ osnet_init_array_bounds:
     mov [rsi], rax
     ret
 
-/* void osnet_tls_bounds(TlsTemplate* out) — the TLS template from boot/linker.ld. */
+/* void osnet_tls_bounds(TlsTemplate* out) — the TLS template from 1-boot/machine/boot/linker.ld. */
     .global osnet_tls_bounds
 osnet_tls_bounds:
     lea rax, [rip + __tls_start]

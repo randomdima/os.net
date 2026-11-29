@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
     /// State that belongs to one CPU, reached through the GS base (<c>gs:[0]</c> holds the block's own address).
-    /// Assembly reads the current thread at <c>gs:[8]</c> and the interrupt nesting at <c>gs:[24]</c> (boot/entry.S),
+    /// Assembly reads the current thread at <c>gs:[8]</c> and the interrupt nesting at <c>gs:[24]</c> (1-boot/machine/boot/entry.S),
     /// so those offsets are fixed.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]

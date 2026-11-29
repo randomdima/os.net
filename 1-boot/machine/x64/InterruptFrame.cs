@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
-    /// Register state of an interrupted context, built by <c>isr_common</c> in <c>boot/entry.S</c>.
+    /// Register state of an interrupted context, built by <c>isr_common</c> in <c>1-boot/machine/boot/entry.S</c>.
     /// Field order is the reverse of that file's push order, followed by the CPU-pushed frame.
     /// </summary>
     /// <remarks>Handlers may modify it; the modified state is restored by <c>iretq</c>.</remarks>

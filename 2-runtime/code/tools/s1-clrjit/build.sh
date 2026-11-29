@@ -2,7 +2,7 @@
 # Spike S1 (OS-Plan.md section 6): compiles RyuJIT for x64 from dotnet/runtime v11.0.0 with kernel code-generation
 # flags and lists the symbols it imports, i.e. what the kernel must provide to host the JIT.
 #
-#   spikes/s1-clrjit/build.sh [work-dir]      (default: .tmp/s1)
+#   2-runtime/code/tools/s1-clrjit/build.sh [work-dir]      (default: .tmp/s1)
 set -euo pipefail
 
 TAG=v11.0.0

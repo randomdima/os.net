@@ -17,7 +17,7 @@ namespace OsNet.Kernel.Runtime.Unwinding
     /// when its FDE carries an LSDA: ILC's unwind block. Assembly stubs with CFI but no LSDA are unwound
     /// through without being reported. Code without CFI ends the walk.</para>
     /// <para>Exceptions thrown inside a catch or finally funclet reach the funclet-call stubs
-    /// (<c>RhpCallCatchFunclet</c>/<c>RhpCallFinallyFunclet</c> in boot/entry.S). There the walk continues
+    /// (<c>RhpCallCatchFunclet</c>/<c>RhpCallFinallyFunclet</c> in 1-boot/machine/boot/entry.S). There the walk continues
     /// from the frame the earlier dispatch was handling (a "collided unwind", as upstream's
     /// StackFrameIterator.cpp), reporting that dispatch's current clause so the search resumes after it.</para>
     /// <para>Semantics follow dotnet/runtime v11.0.0 nativeaot/Runtime (StackFrameIterator.cpp,

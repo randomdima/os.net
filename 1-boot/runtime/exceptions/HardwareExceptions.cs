@@ -11,7 +11,7 @@ namespace OsNet.Kernel.Runtime
     /// SIGSEGV/SIGFPE on Unix.
     /// </summary>
     /// <remarks>
-    /// The interrupt frame is rewritten so that <c>iretq</c> resumes in <c>RhpThrowHwEx</c> (boot/entry.S) on
+    /// The interrupt frame is rewritten so that <c>iretq</c> resumes in <c>RhpThrowHwEx</c> (1-boot/machine/boot/entry.S) on
     /// the faulting thread's stack, with that thread's registers. Faults in interrupt handlers, with interrupts
     /// disabled, in code without an ILC unwind block, or at non-null addresses stay kernel panics.
     /// </remarks>

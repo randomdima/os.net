@@ -6,7 +6,7 @@ Steady-state speed of JIT-compiled code: the code RyuJIT produces, the runtime h
 
 The system is functionally complete through P8/P9, but optimised (tier-1) code is generated with much less information than upstream gives RyuJIT, and several runtime costs were accepted along the way without being measured. Verified in the tree:
 
-- **Optimisation callbacks are stubbed** (Tech-Debt E13), in `src/Kernel/Execution/JitHost.Objects.cs` and `JitHost.Casting.cs`:
+- **Optimisation callbacks are stubbed** (Tech-Debt E13), in `2-runtime/code/jit/JitHost.Objects.cs` and `JitHost.Casting.cs`:
   - `ResolveVirtualMethod` always answers "unknown", so there is no devirtualisation at all, not even for sealed classes or exactly known types. Every virtual call stays a vtable call, and none of them can be inlined.
   - `GetExactClasses` returns -1.
   - `GetStaticFieldContent` returns nothing, so static readonly values are never folded. Feature switches, cached singletons and readonly lookup tables are read at run time, and their dead branches stay in the code.
@@ -55,7 +55,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 ## 4. Stages and key design decisions
 
 - **S0: measure** (done: results and the new order in §8). Build the microbenchmark app and its `bench` registration.
-  - Capture profiles of the four workloads with the existing sampling profiler (`src/Kernel/Diagnostics/Profiler.cs`, the `profile` flag, `tools/profile-report.py`).
+  - Capture profiles of the four workloads with the existing sampling profiler (`1-boot/common/diagnostics/Profiler.cs`, the `profile` flag, `common/tools/profile-report.py`).
   - Add a switch that measures the D40 tax, and record KVM numbers if a host allows it.
   - Output: a ranked list of where steady-state time goes. It may reorder S1–S6.
 - **S1: code-generation information (E13)** (done for the type-based answers: results in §9).
@@ -147,7 +147,7 @@ S0 is done. Where steady-state time goes, measured under KVM: calls, then the en
   - The host shell's `profile start|report` opens and reports a sampling window. `make net-bench PROFILE=1` uses it to profile 4-apps/web/Web's warmed-up load alone.
   - The tests' window now starts at the first test.
   - Ticks fall on a fixed 2 ms grid. Before, a CPU the scheduler re-armed more often than every 10 ms was never sampled: the first HTTP profile had 51 samples in 15 s.
-  - `tools/profile-report.py` sums samples into categories by innermost frame.
+  - `common/tools/profile-report.py` sums samples into categories by innermost frame.
 - **Other knobs:**
   - `jit-code=TEXT` logs the code of matching methods in hex, for disassembly on the development machine.
   - `bench.alloc=MIB` sets the allocation benchmark's size: P4's 48 MiB takes milliseconds under KVM.
@@ -270,7 +270,7 @@ What the table says, os.net (default) against stock .NET:
 
 Notes on the table:
 - Primes is arithmetic in one method on both runtimes; os.net is 6% slower sequentially and equal in parallel.
-- The HTTP client is `tools/system-test.py`'s Python with 8 threads. During the run it used about 115% of one host core (its GIL), and QEMU 445% (the guest's 4 CPUs are busy, a quarter of it spinning, below). So requests per second measure the client and the slirp port forward at least as much as the guest.
+- The HTTP client is `common/tests/system-test.py`'s Python with 8 threads. During the run it used about 115% of one host core (its GIL), and QEMU 445% (the guest's 4 CPUs are busy, a quarter of it spinning, below). So requests per second measure the client and the slirp port forward at least as much as the guest.
 
 ### Startup and boot under KVM (Tech-Debt T12, now closed)
 
@@ -588,7 +588,7 @@ So the margin is a few tens of MiB, until R36 and E23 are done.
 ### R33: allocation fast path
 
 **What was done (OS-Plan D57).**
-- `RhpNewFast` and `RhpNewArrayFast` (also `RhpNewPtrArrayFast` and `RhNewString`) are in `boot/entry.S`, and JIT-compiled code, the kernel and both CoreLibs call them directly. Each reads the thread's allocation context with one `gs`-relative load, bumps it with interrupts on, writes the MethodTable (and length) beyond the context's pointer, and commits with one store of the new pointer.
+- `RhpNewFast` and `RhpNewArrayFast` (also `RhpNewPtrArrayFast` and `RhNewString`) are in `1-boot/machine/boot/entry.S`, and JIT-compiled code, the kernel and both CoreLibs call them directly. Each reads the thread's allocation context with one `gs`-relative load, bumps it with interrupts on, writes the MethodTable (and length) beyond the context's pointer, and commits with one store of the new pointer.
 - **Restartable, not interrupt-free.** `isr_common` checks, before it dispatches, whether the interrupted instruction lies between a fast path's first instruction and its commit, and if so moves it back to the first. A collection stops CPUs with an IPI, and the stopped thread restarts and rereads a context the GC may have retired. A preempted thread does the same when it runs again, on whatever CPU. Before the commit nothing the GC reads has changed, and after it the object is whole. Upstream reaches the same end by stopping threads only at safe points, which os.net does not have (R29); C36's barriers need the same kind of fix-up and can sit beside this one.
 - **What goes to C#:** a full context, an array of 85,000 bytes or more, a length outside 0 to 2³¹−1, and GC stress (`gcstress=N`), whose countdown moved into the fast path, so `make test-gcstress` runs it too. The C# path tries the bump again with interrupts off before the GC refills the context, as before.
 - **Test `smp.allocations_restart_cleanly`:** one thread more than CPUs allocates objects, `int[]`, `byte[]` and strings without pause and checks each batch, while collections run every millisecond. It passes once 200 fast paths were restarted (counted in `isr_common`), or after 2 s. On 4 CPUs it reached 200 in 1.2 s, on 1 CPU in 1.1 s, and under GC stress it saw 21 in 2 s.
@@ -666,7 +666,7 @@ S3 is done, with AVX-512: JIT-compiled code is given the highest x86-64 level wh
 
 ### What was done
 
-- **Extended state** (`Arch/X64/ExtendedState.cs`, `isr_common` in `boot/entry.S`):
+- **Extended state** (`Arch/X64/ExtendedState.cs`, `isr_common` in `1-boot/machine/boot/entry.S`):
   - XCR0 enables the AVX state when the CPU has v3's instructions (AVX, AVX2, BMI1/2, F16C, FMA, LZCNT, MOVBE: the groups upstream's `minipal_getcpufeatures` requires) and leaf 0xD lists the state; the opmask and ZMM state likewise for v4 (AVX-512 F, BW, CD, DQ, VL). Application processors enable the same XCR0.
   - The save area is sized from CPUID leaf 0xD for exactly what XCR0 enables: 2,432 bytes compacted at v4 (2,688 standard), 832 at v3, 576 at v2.
   - Interrupt entry saves with XSAVEC when the CPU has it, XSAVE otherwise, 64-byte aligned on the interrupted thread's stack, and restores with XRSTOR. XSAVEC skips components in their initial state, so an interrupt of code whose upper halves are clean writes what v2 wrote. XSAVEOPT is not used: its modified optimization may skip a component unchanged since the last XRSTOR from the same address, and this area is stack that other frames reuse in between.
@@ -765,7 +765,7 @@ Item 3 of §8's order. HTTP against 4-apps/web/Web now serves 25% more requests 
 ### Diagnostics first: the NMI hang dump
 
 - Every CPU now has an NMI handler (`Diagnostics/ThreadDump.cs`). On QEMU's monitor `nmi` each CPU records its interrupted frame and its local APIC (in-service and requested vectors, timer count, TPR); the first to arrive prints them, the scheduler's state (idle mask, each CPU's run queues, timer and timed waits) and the pool's (parked workers, wake tokens, blocked count), then every thread's role, state, wait state and raw stack. It reads without locks while the other CPUs wait in their handlers, so it works when no thread can run. It flags timed waits missing from their CPU's list (`LOST`) and ones overdue by more than a second (`OVERDUE`), then asks for the usual dump by a self-IPI, which names JIT-compiled frames if threads still run.
-- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `tools/qemu.sh` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `tools/system-test.py` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
+- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `common/tools/qemu.sh` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `common/tests/system-test.py` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
 
 ### The lost wake-up (Tech-Debt T13, T20)
 
@@ -891,7 +891,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
 - **The boundaries** are callbacks upstream's GC makes anyway (`BeforeGcScanRoots`, `AfterGcScanRoots`, the handle ageing after compaction or the sweep), stamped with the TSC.
 - **Counters per collection:**
   - threads, words and heap-pointing words the scan read;
-  - why the GC ran, why it compacted, and how much survived pinned. These come from the GC's private state, read by `native/gc/osnet_gc_diag.cpp`, which specializes the GC's `cdac_data<gc_heap>` friend.
+  - why the GC ran, why it compacted, and how much survived pinned. These come from the GC's private state, read by `1-boot/memory/gc-native/osnet_gc_diag.cpp`, which specializes the GC's `cdac_data<gc_heap>` friend.
 - **`gc-roots-timed`** (kernel command line) also times the GC's promotion of each conservative root: `find_object` and the marking it starts. That separates the scan loop from marking.
 - **Reports:** the shell's `gc` and the suites' reports (`bench.alloc`, `ee.csc_compiles_and_runs`) print the summary line, which now also counts induced collections and the GC's share of the window, and a line per generation with p50/p99/max of each phase.
 - **Cost:** a dozen TSC reads per collection, and 139 KiB for the last 2,048 collections.
@@ -907,7 +907,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
   - `make net-bench`: 4-apps/web/Web under `3-system/io/network/tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
   - `bench.alloc` with `bench.alloc=512`, three repetitions of sequential and parallel, alone with `bench.primes`;
   - Roslyn (`ee.csc_compiles_and_runs`) alone. Its window also holds the host's self-tests, whose stopped apps induce 4 full collections;
-  - churn run and stopped 6 times through the host's shell (`tools/system-test.py --commands`).
+  - churn run and stopped 6 times through the host's shell (`common/tests/system-test.py --commands`).
 - **Host load:** 0.4–0.5% busy in the 3 s before each "before" run. Later in the day 0.6–2.2%, once 5.6% (the first 64 MiB boot).
 - **Drift:** that later window moved HTTP latency on an unchanged image too. So the budget's effect is judged against a baseline measured alongside ("baseline 2"), and Roslyn and allocation also in boots interleaved by configuration.
 
@@ -967,7 +967,7 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 
     The benchmark's sequential runs therefore take as long as before (54 against 55 ms interleaved): the collections saved pay for the misses. Its parallel runs, where the serial collections hold every thread, are 12% faster (29 against 33 ms interleaved). This is the trade upstream avoids by sizing gen0 from the L3 cache; it is kept here for the shorter time stopped and the fewer collections, and is Tech-Debt R40.
   - 64 MiB took the benchmark to 14.5%. But 4-apps/web/Web's young collections became 28 ms gen1 collections (median 13 ms against 0.9 ms), and Roslyn's compile time rose 3% (4.11 against 4.00 s), so the bound stays at 32 MiB.
-  - **Follow-up: the budget is capped at the last-level cache** (R40), which the nucleus reads from CPUID and the boot log prints (`cache:`). The 8 MiB floor wins over the cap. On this host nothing changes: QEMU synthesizes a 16 MiB L3 unless asked for the host's (`host-cache-info=on`, now in tools/qemu.sh, which TCG honours too), so the guest sees the 32 MiB L3 and gen0 stays 32 MiB. Three boots matched the "after" column (95 collections, 18.4–19.3%, sequential 51–54 ms, parallel 26–30 ms), and boots interleaved with the previous image gave the same microbenchmarks (`alloc.list16` 18.07 against 17.96 ns medians). `gc.CacheSize=12582912` gives a 12 MiB budget.
+  - **Follow-up: the budget is capped at the last-level cache** (R40), which the nucleus reads from CPUID and the boot log prints (`cache:`). The 8 MiB floor wins over the cap. On this host nothing changes: QEMU synthesizes a 16 MiB L3 unless asked for the host's (`host-cache-info=on`, now in common/tools/qemu.sh, which TCG honours too), so the guest sees the 32 MiB L3 and gen0 stays 32 MiB. Three boots matched the "after" column (95 collections, 18.4–19.3%, sequential 51–54 ms, parallel 26–30 ms), and boots interleaved with the previous image gave the same microbenchmarks (`alloc.list16` 18.07 against 17.96 ns medians). `gc.CacheSize=12582912` gives a 12 MiB budget.
 - **C36: barriers interrupted, and references copied or cleared, under a stop** (D62).
   - The four write barriers keep rdi and rsi and lie in one range. `isr_common` marks the card of the saved rdi when it interrupts code in that range. The slot left in rdi is an interior pointer that pins the parent.
   - `RhBulkMoveWithWriteBarrier` copies and marks each 16 KiB chunk with interrupts off. `RhpGcSafeZeroMemory` clears in such chunks: memmove's and memset's byte loops (overlapping moves, and anything under 32 bytes) wrote a reference a byte at a time, so a collection could have seen half of one.

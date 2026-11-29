@@ -15,7 +15,7 @@ ISO        := $(BUILD)/osnet.iso
 TEST_ISO   := $(BUILD)/osnet-test.iso
 
 RUNTIME_SRC := $(BUILD)/deps/runtime
-CS_SOURCES := $(shell find src -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
+CS_SOURCES := $(shell find 1-boot 2-runtime -name '*.cs' -o -name '*.csproj' -o -name '*.props') Directory.Build.props global.json
 
 QEMU_TIMEOUT ?= 900
 # CPUs QEMU gives the guest (`make test SMP=8`).
@@ -24,7 +24,7 @@ SMP ?= 4
 SMP_SUFFIX := $(if $(filter-out 4,$(SMP)),-smp$(SMP))
 # Kernel command line for `make run*`/`make debug`, e.g. `make run CMDLINE=crash`.
 CMDLINE ?=
-# `make run GPU=2d`: virtio-vga instead of the standard VGA, for the host's virtio-gpu driver (tools/qemu.sh --gpu);
+# `make run GPU=2d`: virtio-vga instead of the standard VGA, for the host's virtio-gpu driver (common/tools/qemu.sh --gpu);
 # `GPU=venus`: virtio-gpu-gl with Venus and a host-visible region (GPU-Plan.md V2; KVM, a GL display and a host GPU).
 GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
@@ -36,46 +36,46 @@ all: iso
 iso: $(ISO) $(TEST_ISO)
 
 $(KERNEL_OBJ): $(CS_SOURCES) $(RUNTIME_SRC)/.complete
-	dotnet publish src/Kernel -c $(CONFIG) -o $(BUILD)/kernel-publish --nologo -v q
+	dotnet publish 2-runtime/OsNet.Kernel.csproj -c $(CONFIG) -o $(BUILD)/kernel-publish --nologo -v q
 
-$(ENTRY_OBJ): boot/entry.S third_party/fonts/terminus/ter-v16n.psf
+$(ENTRY_OBJ): 1-boot/machine/boot/entry.S common/third_party/fonts/terminus/ter-v16n.psf
 	@mkdir -p $(OUT)
 	clang --target=x86_64-elf -ffreestanding -mno-red-zone -c $< -o $@
 
-# RyuJIT and its native support, from the pinned dotnet/runtime sources (native/jit/README.md).
+# RyuJIT and its native support, from the pinned dotnet/runtime sources (2-runtime/code/jit-native/README.md).
 JIT_LIB     := $(BUILD)/native/libosnet-jit.a
 
-$(RUNTIME_SRC)/.complete: tools/fetch-runtime-sources.sh
-	tools/fetch-runtime-sources.sh $(RUNTIME_SRC)
+$(RUNTIME_SRC)/.complete: common/build/fetch-runtime-sources.sh
+	common/build/fetch-runtime-sources.sh $(RUNTIME_SRC)
 
-$(JIT_LIB): $(RUNTIME_SRC)/.complete tools/build-native-jit.sh $(wildcard native/jit/*)
-	tools/build-native-jit.sh $(RUNTIME_SRC) $(BUILD)/native
+$(JIT_LIB): $(RUNTIME_SRC)/.complete 2-runtime/code/jit-native/build-native-jit.sh $(wildcard 2-runtime/code/jit-native/*)
+	2-runtime/code/jit-native/build-native-jit.sh $(RUNTIME_SRC) $(BUILD)/native
 
-# Upstream's standalone GC and its glue, from the same sources (native/gc, OS-Plan.md §3.9).
+# Upstream's standalone GC and its glue, from the same sources (1-boot/memory/gc-native, OS-Plan.md §3.9).
 GC_LIB      := $(BUILD)/native/libosnet-gc.a
 
-$(GC_LIB): $(RUNTIME_SRC)/.complete tools/build-native-gc.sh $(wildcard native/gc/*)
-	tools/build-native-gc.sh $(RUNTIME_SRC) $(BUILD)/native
+$(GC_LIB): $(RUNTIME_SRC)/.complete 1-boot/memory/gc-native/build-native-gc.sh $(wildcard 1-boot/memory/gc-native/*)
+	1-boot/memory/gc-native/build-native-gc.sh $(RUNTIME_SRC) $(BUILD)/native
 
 # musl's libm (MIT): the C math functions for RyuJIT's constant folding and app CoreLib's Math imports.
 MUSL_SRC := $(BUILD)/deps/musl
 LIBM_LIB := $(BUILD)/native/libosnet-m.a
 
-$(MUSL_SRC)/.complete: tools/fetch-musl.sh
-	tools/fetch-musl.sh $(MUSL_SRC)
+$(MUSL_SRC)/.complete: 2-runtime/code/jit-native/fetch-musl.sh
+	2-runtime/code/jit-native/fetch-musl.sh $(MUSL_SRC)
 
-$(LIBM_LIB): $(MUSL_SRC)/.complete tools/build-libm.sh
-	tools/build-libm.sh $(MUSL_SRC) $(BUILD)/native
+$(LIBM_LIB): $(MUSL_SRC)/.complete 2-runtime/code/jit-native/build-libm.sh
+	2-runtime/code/jit-native/build-libm.sh $(MUSL_SRC) $(BUILD)/native
 
 # The kernel's exported functions by name, for binding JIT-compiled app code to the kernel.
 EXPORTS_OBJ := $(OUT)/exports.o
 
-$(EXPORTS_OBJ): $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB) tools/gen-export-table.sh
-	tools/gen-export-table.sh $(OUT)/exports.S $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB)
+$(EXPORTS_OBJ): $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB) 2-runtime/abi/exports/gen-export-table.sh
+	2-runtime/abi/exports/gen-export-table.sh $(OUT)/exports.S $(ENTRY_OBJ) $(KERNEL_OBJ) $(LIBM_LIB)
 	clang --target=x86_64-elf -c $(OUT)/exports.S -o $@
 
-$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(GC_LIB) $(LIBM_LIB) boot/linker.ld
-	ld.lld -T boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 --build-id=sha1 \
+$(KERNEL_ELF): $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(GC_LIB) $(LIBM_LIB) 1-boot/machine/boot/linker.ld
+	ld.lld -T 1-boot/machine/boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 --build-id=sha1 \
 	       -Map=$(OUT)/kernel.map -o $@ $(ENTRY_OBJ) $(KERNEL_OBJ) $(EXPORTS_OBJ) $(JIT_LIB) $(GC_LIB) $(LIBM_LIB)
 
 # IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK.
@@ -192,7 +192,7 @@ DRIVERS_DLL  := $(BUILD)/bin/OsNet.Drivers/$(CONFIG)/net11.0/OsNet.Drivers.dll
 VULKAN_DLL   := $(BUILD)/bin/OsNet.Vulkan/$(CONFIG)/net11.0/OsNet.Vulkan.dll
 HOST_SOURCES := $(shell find 3-system -name tests -prune -o \( -name '*.cs' -o -name '*.csproj' \) -print)
 SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
-CONSOLE_FONT := third_party/fonts/terminus/ter-v16n.psf
+CONSOLE_FONT := common/third_party/fonts/terminus/ter-v16n.psf
 # Keyboard layouts (Input-Plan.md I4), read by the host's KeyboardLayout from /system.
 LAYOUT_FILES := $(wildcard 3-system/common/OsNet.Drivers/Input/*.kbd)
 
@@ -257,12 +257,12 @@ $(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAG
 	mcopy -i $@ $(BUILD)/bench.bin ::/bench.bin
 
 # Reflection metadata for every assembly in the image (and the data disk's apps), built on the host as ILC builds it into a NativeAOT app
-# (tools/MetadataGen); the kernel serves it to the app world (src/Kernel/Execution/AppReflection.cs).
+# (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world (2-runtime/types/reflection/AppReflection.cs).
 METADATA_GEN   := $(BUILD)/bin/MetadataGen/$(CONFIG)/net11.0/metadata-gen.dll
 IMAGE_METADATA := $(BUILD)/osnet.metadata
 
-$(METADATA_GEN): $(RUNTIME_SRC)/.complete $(wildcard tools/MetadataGen/*.cs tools/MetadataGen/*.csproj) $(shell find src/TypeSystem src/MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
-	dotnet build tools/MetadataGen -c $(CONFIG) --nologo -v q
+$(METADATA_GEN): $(RUNTIME_SRC)/.complete $(wildcard 2-runtime/types/tools/MetadataGen/*.cs 2-runtime/types/tools/MetadataGen/*.csproj) $(shell find 2-runtime/types/upstream/OsNet.TypeSystem 2-runtime/types/upstream/OsNet.MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
+	dotnet build 2-runtime/types/tools/MetadataGen -c $(CONFIG) --nologo -v q
 
 $(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) Makefile
 	@dotnet $(METADATA_GEN) --closure-in=$(ASPNET_DIR) $(DISK_ASPNET_DLLS) | grep -vxF $(addprefix -e ,$(HOST_FRAMEWORK)) > $@.new
@@ -405,12 +405,12 @@ $(OSNET_RUNTIME_DLL): $(OSNET_FRAMEWORK_SOURCES)
 $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 3-system/host/OsNet.Host -c $(CONFIG) --nologo -v q
 
-$(OSNET_STACKTRACE_DLL): $(wildcard framework/System.Private.StackTraceMetadata/*.cs framework/System.Private.StackTraceMetadata/*.csproj)
-	dotnet build framework/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
+$(OSNET_STACKTRACE_DLL): $(wildcard 2-runtime/common/System.Private.StackTraceMetadata/*.cs 2-runtime/common/System.Private.StackTraceMetadata/*.csproj)
+	dotnet build 2-runtime/common/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
 
 
-$(LIMINE)/limine: tools/fetch-limine.sh
-	tools/fetch-limine.sh $(LIMINE)
+$(LIMINE)/limine: 1-boot/machine/boot/fetch-limine.sh
+	1-boot/machine/boot/fetch-limine.sh $(LIMINE)
 
 # $(call make-iso,<output.iso>,<limine.conf>,<staging dir>[,<more /system files>])
 define make-iso
@@ -436,7 +436,7 @@ endef
 # writes the shared context's code, compiled without tiering, to a scratch disk; the images then carry it in /system.
 JITCACHE := $(BUILD)/osnet.jitcache
 
-$(BUILD)/limine-train.conf: boot/limine.conf Makefile
+$(BUILD)/limine-train.conf: 1-boot/machine/boot/limine.conf Makefile
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: jitcache.train|' $< > $@
 
 $(BUILD)/osnet-train.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) Makefile $(BUILD)/limine-train.conf $(LIMINE)/limine
@@ -446,13 +446,13 @@ $(JITCACHE): $(BUILD)/osnet-train.iso
 	rm -f $(BUILD)/train-disk.img
 	truncate -s 32M $(BUILD)/train-disk.img
 	mkfs.fat -F 16 -n TRAIN $(BUILD)/train-disk.img >/dev/null
-	tools/qemu.sh --test --smp=4 --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-train.log --symbols=$(KERNEL_ELF) \
+	common/tools/qemu.sh --test --smp=4 --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-train.log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/train-disk.img --keep-disk-writes $<
 	mcopy -n -o -i $(BUILD)/train-disk.img ::/cache/boot.jitcache $@
 	rm -f $(BUILD)/train-disk.img
 
 # Rewritten only when CMDLINE changes, so the image is not rebuilt needlessly.
-$(BUILD)/limine-run.conf: boot/limine.conf FORCE
+$(BUILD)/limine-run.conf: 1-boot/machine/boot/limine.conf FORCE
 	@mkdir -p $(BUILD)
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
@@ -462,10 +462,10 @@ $(ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES)
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
 # `make test TESTS=ee.` runs only the tests whose names start with the prefix; `PROFILE=1` samples every CPU
-# and reports at the end (tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf); CMDLINE adds
+# and reports at the end (common/tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf); CMDLINE adds
 # kernel command-line flags (e.g. `CMDLINE=eh-trace`).
 TESTS ?=
-$(BUILD)/limine-test.conf: boot/limine.conf FORCE
+$(BUILD)/limine-test.conf: 1-boot/machine/boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
@@ -473,13 +473,13 @@ $(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_F
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test,$(JITCACHE))
 
 run: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
+	common/tools/qemu.sh --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
 
 run-uefi: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --uefi --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
+	common/tools/qemu.sh --uefi --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
 
 debug: $(ISO) $(DISK_IMG)
-	tools/qemu.sh --gdb --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
+	common/tools/qemu.sh --gdb --smp=$(SMP) --disk=$(DISK_IMG) $(GPU_OPTION) $(ISO)
 
 # Test runs boot from their own copies of the data disk, so they do not contend for QEMU's image lock with `make run`.
 # The BIOS run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind.
@@ -491,13 +491,13 @@ WITH_ECHO := 3-system/io/network/tools/echo-server/with-echo-server.sh 5555
 
 test: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
-	$(WITH_ECHO) tools/qemu.sh --test --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
+	$(WITH_ECHO) common/tools/qemu.sh --test --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
 	fsck.fat -n $(BUILD)/test-disk.img
 
 test-uefi: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/test-disk-uefi.img
-	$(WITH_ECHO) tools/qemu.sh --test --uefi --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
+	$(WITH_ECHO) common/tools/qemu.sh --test --uefi --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk-uefi.img $(TEST_ISO)
 
 # The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another.
@@ -532,7 +532,7 @@ SYSTEM_TEST_CMDLINE := Shell.MaxFailures=2
 # ONLY="run text3d" limits the system tests to the shell steps starting with it (comma-separated prefixes).
 ONLY ?=
 ONLY_OPTION = $(if $(ONLY),--only="$(ONLY)")
-$(BUILD)/limine-system.conf: boot/limine.conf FORCE
+$(BUILD)/limine-system.conf: 1-boot/machine/boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
@@ -541,22 +541,22 @@ $(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FO
 
 system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk.img
-	python3 -I tools/system-test.py $< --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk.img
+	python3 -I common/tests/system-test.py $< --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk.img
 
 system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/system-disk-uefi.img
-	python3 -I tools/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk-uefi.img
+	python3 -I common/tests/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk-uefi.img
 
-# The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, tools/system-test.py --gpu): the console and
+# The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, common/tests/system-test.py --gpu): the console and
 # a test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
 # present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of `check`.
 gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/gpu-disk.img
-	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
+	python3 -I common/tests/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
 
 # The Venus tier (GPU-Plan.md V2-V5), opt-in: it needs KVM, a host GPU's render node, and QEMU with Venus and
 # egl-headless, and skips, saying which is missing (4-apps/graphics/tests/harness/gpu_harness.py preflight; then the guest's capsets). First the
-# system test (tools/system-test.py --venus): the shell's `gpu` commands and timings, the Vulkan samples, each harness
+# system test (common/tests/system-test.py --venus): the shell's `gpu` commands and timings, the Vulkan samples, each harness
 # scene compared with its reference image off screen, from the swapchain and from the scanout (read through QEMU's VNC
 # server; mismatches and difference maps go to build/gpu-harness), and the run's measurements judged against
 # 4-apps/graphics/tests/harness/gpu-baseline.json. Then the in-kernel suites with the host's self-tests under virtio-gpu-gl (not with ONLY=).
@@ -566,14 +566,14 @@ venus-test:
 
 venus-run: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/venus-disk.img
-	@status=0; python3 -I tools/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) \
+	@status=0; python3 -I common/tests/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) \
 	    --log=$(BUILD)/serial-venus-system.log $(ONLY_OPTION) --disk=$(BUILD)/venus-disk.img --keep-disk-writes || status=$$?; \
 	if [ $$status -eq 77 ]; then exit 0; elif [ $$status -ne 0 ]; then exit $$status; fi; \
 	$(if $(ONLY),true,$(MAKE) --no-print-directory venus-kernel)
 
 venus-kernel: $(TEST_ISO) $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/venus-test-disk.img
-	$(WITH_ECHO) tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log \
+	$(WITH_ECHO) common/tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log \
 	    --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
 
 # A UI app in a window on this machine's desktop, on stock .NET (Cross-Platform-Plan.md X1, X2): Wayland on Linux,
@@ -664,11 +664,11 @@ check-fast: unit kernel
 check: unit kernel e2e test-uefi system-test-uefi
 
 # Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
-# server, and 4-apps/web/Web's latency and throughput through the port forward (tools/system-test.py --bench). `PROFILE=1`
-# profiles 4-apps/web/Web's warmed-up load instead (tools/profile-report.py build/serial-bench.log build/kernel/osnet-kernel.elf).
+# server, and 4-apps/web/Web's latency and throughput through the port forward (common/tests/system-test.py --bench). `PROFILE=1`
+# profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.py build/serial-bench.log build/kernel/osnet-kernel.elf).
 net-bench: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/bench-disk.img
-	$(WITH_ECHO) python3 -I tools/system-test.py $< --bench $(if $(PROFILE),--profile) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
+	$(WITH_ECHO) python3 -I common/tests/system-test.py $< --bench $(if $(PROFILE),--profile) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
 
 clean:
 	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO_ROOT)-train $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso \

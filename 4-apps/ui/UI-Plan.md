@@ -37,9 +37,9 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 - On the hardware track, graphics shaders come late (GPU-Plan G7). Until then the AMD backend cannot run a Vulkan renderer.
 - The host has lavapipe, Mesa's CPU Vulkan driver (Vulkan 1.4), next to RADV. Vortice code runs natively on the host (`make gpu-reference`).
 
-**Text.** The only font is Terminus, a PSF bitmap font (`third_party/fonts`, `3-system/common/OsNet.Drivers/Display/PsfFont.cs`). Globalization runs in invariant mode (OS-Plan §1), so the BCL brings no Unicode line-breaking, bidi or segmentation data. `System.IO.Compression`'s native shim is not implemented, so neither inflate (PNG) nor Brotli (WOFF2) works in the guest.
+**Text.** The only font is Terminus, a PSF bitmap font (`common/third_party/fonts/terminus`, `3-system/common/OsNet.Drivers/Display/PsfFont.cs`). Globalization runs in invariant mode (OS-Plan §1), so the BCL brings no Unicode line-breaking, bidi or segmentation data. `System.IO.Compression`'s native shim is not implemented, so neither inflate (PNG) nor Brotli (WOFF2) works in the guest.
 
-**Input.** A PS/2 keyboard driver in the nucleus (`src/Kernel/Drivers/Ps2Keyboard.cs`) turns scan codes into characters for the console's line editor (Keyboard-Input-Path.md). It produces no key events, drops extended keys (arrows), and has known gaps. There is no pointer device. virtio-gpu's cursor works (V1).
+**Input.** A PS/2 keyboard driver in the nucleus (`1-boot/devices/legacy/Ps2Keyboard.cs`) turns scan codes into characters for the console's line editor (Keyboard-Input-Path.md). It produces no key events, drops extended keys (arrows), and has known gaps. There is no pointer device. virtio-gpu's cursor works (V1).
 
 **Runtime.** What the engine's code costs here, from Runtime-Perf-Plan.md §8–§12 under KVM:
 
@@ -232,7 +232,7 @@ The display list stays free of Vulkan types, so the paint layer is testable alon
 
 | | Phase | Shows | Gate |
 |---|---|---|---|
-| U1 | Static HTML | ([UI-Engine-Plan.md](UI-Engine-Plan.md); spike done; the front-end stages S38, S39 and S41 first) Liberation fonts in `third_party/fonts`; the document, style, layout (block, inline, text, flex) and paint layers; the Vulkan renderer with render on change and a glyph atlas; a viewer app showing a document from disk full screen; relayout on mode change; host references | S38 (samplers, sampled images), S39 (suballocation), S41 (show when ready) |
+| U1 | Static HTML | ([UI-Engine-Plan.md](UI-Engine-Plan.md); spike done; the front-end stages S38, S39 and S41 first) Liberation fonts in `4-apps/ui/engine/fonts`; the document, style, layout (block, inline, text, flex) and paint layers; the Vulkan renderer with render on change and a glyph atlas; a viewer app showing a document from disk full screen; relayout on mode change; host references | S38 (samplers, sampled images), S39 (suballocation), S41 (show when ready) |
 | U2 | Mouse and keyboard ([Input-Plan.md](../../3-system/input/Input-Plan.md)) | virtio-input keyboard, mouse and tablet; the PS/2 keyboard with extended keys; the input port; keyboard layouts; the console over the port; a PS/2 mouse | — (independent of U1) |
 | U3 | Interactive HTML ([Interaction-Plan.md](Interaction-Plan.md)) | hit testing, hover and focus, focus traversal, links between documents on disk, scrolling, form controls with default behaviour, text selection and editing in inputs, CSS transitions and animations; damage-limited redraw, cached layers, mailbox presentation for motion | U1, U2 |
 | U4 | .NET control logic ([Components-Plan.md](Components-Plan.md)) | the engine's C# DOM API; the chosen authoring model (§3.6) over it; event handlers in C#; sample apps | U3 |

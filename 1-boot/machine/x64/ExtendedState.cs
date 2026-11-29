@@ -4,7 +4,7 @@ namespace OsNet.Kernel.Arch.X64
 {
     /// <summary>
     /// The x87/SSE/AVX/AVX-512 register state the CPU keeps for threads, and how interrupt entry saves it
-    /// (<c>isr_common</c> in boot/entry.S).
+    /// (<c>isr_common</c> in 1-boot/machine/boot/entry.S).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -35,7 +35,7 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>Without a command-line cap, the highest level the CPU allows (D59).</summary>
         private const IsaLevel DefaultLevel = IsaLevel.V4;
 
-        /// <summary>Must match <c>isr_common</c>'s modes in boot/entry.S.</summary>
+        /// <summary>Must match <c>isr_common</c>'s modes in 1-boot/machine/boot/entry.S.</summary>
         private enum SaveInstruction : ulong
         {
             Fxsave = 0,

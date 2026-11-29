@@ -9,14 +9,14 @@
     <RootNamespace>ILCompiler.Metadata</RootNamespace>
     <OutputType>Library</OutputType>
     <IsAotCompatible>true</IsAotCompatible>
-    <RuntimeSources Condition="'$(RuntimeSources)' == ''">$(MSBuildThisFileDirectory)../../build/deps/runtime</RuntimeSources>
+    <RuntimeSources Condition="'$(RuntimeSources)' == ''">$(MSBuildThisFileDirectory)../../../../build/deps/runtime</RuntimeSources>
     <TransformSources>$(RuntimeSources)/src/coreclr/tools/aot/ILCompiler.MetadataTransform</TransformSources>
     <DefineConstants>$(DefineConstants);NATIVEFORMAT_PUBLICWRITER</DefineConstants>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);CS1591;CS8632;CA1859;IL2026;IL2070;IL2075;IL3050</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../TypeSystem/OsNet.TypeSystem.csproj" />
+    <ProjectReference Include="../OsNet.TypeSystem/OsNet.TypeSystem.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/LowLevelLinq/LowLevelEnumerable.cs" />

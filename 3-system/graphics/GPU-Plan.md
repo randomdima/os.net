@@ -24,12 +24,12 @@ This plan changes OS-Plan §1, which lists "a GUI" among the non-goals. That non
 
 **In the OS.**
 
-- The host owns PCI devices through the nucleus's capability API: MMIO, DMA, interrupt lines, port I/O and PCI config (P3, `src/Kernel/Platform/Capabilities.cs`, `3-system/common/OsNet.Drivers/`).
+- The host owns PCI devices through the nucleus's capability API: MMIO, DMA, interrupt lines, port I/O and PCI config (P3, `1-boot/devices/capabilities/Capabilities.cs`, `3-system/common/OsNet.Drivers/`).
 - The console draws on a display surface (`IDisplaySurface`, `3-system/common/OsNet.Drivers/Display/TextScreen.cs`): a virtio-gpu scanout when the machine has one (V1), else the firmware's linear framebuffer.
 - Vulkan apps present through a swapchain over the presentation port (`IPresentationPort`, V4); with virtio-gpu-gl its images are scanned out in place.
 - BAR mappings are checked against the BAR's size, which the nucleus probes at enumeration, and are uncached, write-combining or write-back, with 2 MiB pages for large ranges (V2, OS-Plan D47). A 64-bit prefetchable BAR of 4 GiB maps under both firmwares with QEMU's default q35 window.
-- The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`tools/qemu.sh`).
-- QEMU runs under KVM wherever `/dev/kvm` is writable (`tools/qemu.sh`, `tools/system-test.py`), which the sandbox now grants.
+- The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`common/tools/qemu.sh`).
+- QEMU runs under KVM wherever `/dev/kvm` is writable (`common/tools/qemu.sh`, `common/tests/system-test.py`), which the sandbox now grants.
 
 **On this machine** (read from `/sys/class/drm/card*/device/ip_discovery` on the host):
 
@@ -280,7 +280,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
   - QEMU segfaults when the guest powers off after a Venus session (exit status 139, twice in two runs), after every result is in. The sandbox has no access to the core dumps, so it is not investigated.
   - `gtk,gl=on` is not tried yet: V0 ran headless.
 
-**V1 result (done, 2026-11-27).** A managed virtio-gpu driver (`3-system/common/OsNet.Drivers/Virtio/VirtioGpu.cs`, device `gpu0`) runs over the existing transport, which gained a configuration-change interrupt and queues without a line. It drives virtio-gpu-pci and virtio-vga; `tools/qemu.sh --gpu=2d` (`make run GPU=2d`) boots with virtio-vga in a GTK window. Decision record: OS-Plan D46.
+**V1 result (done, 2026-11-27).** A managed virtio-gpu driver (`3-system/common/OsNet.Drivers/Virtio/VirtioGpu.cs`, device `gpu0`) runs over the existing transport, which gained a configuration-change interrupt and queues without a line. It drives virtio-gpu-pci and virtio-vga; `common/tools/qemu.sh --gpu=2d` (`make run GPU=2d`) boots with virtio-vga in a GTK window. Decision record: OS-Plan D46.
 
 - **Commands.** Display information and EDID; 2D resources backed by DMA memory in runs of whole rows (2 MiB each, so no large contiguous run is needed); attach backing, transfer to the host, flush, set scanout, unreference. Every control command is fenced, and its response must echo the fence. The submitter blocks until the completion thread, on the control queue's MSI-X line, finishes the command. Cursor updates and moves go on the cursor queue, which is reclaimed lazily without interrupts.
 - **Errors are reported, not hung on.** An error response throws `VirtioGpuException` naming it (`ERR_INVALID_RESOURCE_ID`, `ERR_OUT_OF_MEMORY`, `ERR_INVALID_SCANOUT_ID`, …) to the command's caller. A command not answered within 5 s throws too, and its slot is retired. The console's surface counts failures rather than failing the console's writers.
@@ -289,7 +289,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Shell.** `gpu` shows the device, the requested and EDID modes, and counters. `gpu pattern` shows colour bars in a resource of their own for a while; `gpu cursor [hide]` defines and moves an arrow cursor; `gpu wait-mode` waits for a mode change; `gpu bench` measures presents.
 - **Tests.**
   - `host.virtio_gpu_*` in `make test` and `make test-uefi`, which now boot with virtio-vga: display information against EDID; presents and fences; four error responses reported within 1 ms, with the device still working afterwards; cursor commands consumed.
-  - `make gpu-test` (`tools/system-test.py --gpu`):
+  - `make gpu-test` (`common/tests/system-test.py --gpu`):
     - the console and the colour bars, checked through QEMU's `screendump`;
     - the cursor;
     - a mode change from 1280×800 to 1152×720, asked for through QEMU's VNC server (`SetDesktopSize`, the same `dpy_set_ui_info` path a resized GTK window takes);
@@ -314,7 +314,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
   - presents are synchronous, which is enough for the console; V4's swapchain needs awaitable completions.
   - one `make test` in seven panicked in the GC after an isolated app's teardown (C34): seen while V1 was tested, not obviously related to the GPU.
 
-**V2 result (done, 2026-11-27).** The driver runs virtio-gpu's 3D side on `virtio-gpu-gl-pci` with blobs, Venus and a host-visible region; `tools/qemu.sh --gpu=venus [--hostmem=SIZE]` (`make run GPU=venus`) boots it with memfd guest RAM and a GTK window with GL, or egl-headless for tests. Decision record: OS-Plan D47.
+**V2 result (done, 2026-11-27).** The driver runs virtio-gpu's 3D side on `virtio-gpu-gl-pci` with blobs, Venus and a host-visible region; `common/tools/qemu.sh --gpu=venus [--hostmem=SIZE]` (`make run GPU=venus`) boots it with memfd guest RAM and a GTK window with GL, or egl-headless for tests. Decision record: OS-Plan D47.
 
 - **Features and capsets.** VIRGL, EDID, RESOURCE_BLOB and CONTEXT_INIT are negotiated when offered; capsets are listed at start (GET_CAPSET_INFO) and read on demand (GET_CAPSET, with a DMA buffer for answers larger than a command slot). QEMU 11.1.3 with virglrenderer 1.3.0 offers virgl (version 1, 308 bytes), virgl2 (version 2, 1408 bytes) and venus (version 0, 160 bytes): wire format 1, vk.xml 1.4.334, VK_EXT_command_serialization 1, VK_MESA_venus_protocol 3, blob id 0, wait syncs and multiple timelines supported, no guest VRAM.
 - **Contexts and submission** (`VirtioGpuContext`). CTX_CREATE names the capset (context-init); SUBMIT_3D takes up to 2016 bytes in the command's slot, or a caller's DMA buffer. Every submission is fenced on a ring (the ring-index flag), and each ring is a fence timeline (`VirtioGpuFenceTimeline`): QEMU answers a fenced command only once its fence retired, so the answer is the completion, and the completion thread advances the ring. Callers block (`SubmitAndWait`) or await (`SubmitAsync`: a pooled waiter, its continuation on the thread pool); neither allocates. A failed or unanswered submission (5 s) fails its ring for good, as device loss. Fences are taken under the enqueue's lock, since the device retires every fence up to the signalled one on a ring.
@@ -327,7 +327,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Tests.**
   - `VirtioGpuTests` on stock .NET: the region allocator, the Venus encodings byte for byte, the capset parser, fence timelines (order, failure, cancellation, blocking), and that awaiting a fence allocates nothing.
   - `host.virtio_gpu_*` self-tests when the device has 3D: capsets (every capset read at its size, the Venus fields, the region in a 64-bit prefetchable BAR); two contexts with blocking and awaited fences, none left after disposal; the Venus round trip both ways; a blob written, unmapped, mapped elsewhere and read back, a guest blob attached and detached, the region and every blob free afterwards; 64 submissions from four threads on one ring among commands on the device's own timeline, completed in order; errors reported promptly (a blob in a context of an unknown capset: ERR_UNSPEC; mapping an unknown resource: ERR_INVALID_RESOURCE_ID; mapping past the region: ERR_INVALID_PARAMETER; a command buffer too large for a slot) or by timeout (a fence on a context the render server ended, after 5 s), and Venus working afterwards. V1's error test is skipped there: virgl answers those 2D mistakes differently.
-  - `make venus-test`: the in-kernel suites with these self-tests, then `tools/system-test.py --venus`: the shell commands, `gpu bench3d` with 0 B allocated, and a host restart that finds no context or blob left and Venus working again.
+  - `make venus-test`: the in-kernel suites with these self-tests, then `common/tests/system-test.py --venus`: the shell commands, `gpu bench3d` with 0 B allocated, and a host restart that finds no context or blob left and Venus working again.
 - **Baseline** (`gpu bench3d` in `make venus-test`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV):
 
   | Measurement (ring 0 of a Venus context) | Median | p90 | Allocated |
@@ -363,7 +363,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Tests.**
   - `VenusEncoderTests` and `VulkanFrontEndTests` on stock .NET: the streams against the C encoder; handles, enumeration, the loader's levels and library names, device validation, mapping rules, descriptor writes cleared and refused, the recording state machine and one-time submission, fences, and an app's instances released with their sessions aborted, over a fake backend.
   - Host self-tests in `make venus-test`: `host.vulkan_compute_samples`; `host.vulkan_app_stop_releases` (`vkcompute loop` keeps long dispatches in flight and ignores the stop: its context, blob and every front-end object are released, the host-visible region is whole again, the app gets VK_ERROR_DEVICE_LOST and unloads); `host.vulkan_malformed_stream_is_device_loss` and `host.vulkan_ended_context_is_device_loss` (both report VK_ERROR_DEVICE_LOST to vkCreateFence, vkQueueSubmit and vkWaitForFences within the driver's 5 s timeout, then the instance is destroyed cleanly).
-  - `tools/system-test.py --venus`: `run vkcompute all`, `run vkcompute bench 1000` (0 B allocated), `run mandelbrot 3 --check`, `run text3d 3 --check` (0 B allocated after the first 2 s of warm-up), and `gpu` showing no context, blob or Vulkan object left.
+  - `common/tests/system-test.py --venus`: `run vkcompute all`, `run vkcompute bench 1000` (0 B allocated), `run mandelbrot 3 --check`, `run text3d 3 --check` (0 B allocated after the first 2 s of warm-up), and `gpu` showing no context, blob or Vulkan object left.
 - **Baselines** (`vkcompute bench 1000` in `make venus-test`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV; allocations counted on the app's thread, which runs the front end):
 
   | Measurement | Median | p90 | Allocated |
@@ -389,7 +389,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Tests.**
   - `VulkanFrontEndTests` on stock .NET: images and copies kept inside them, present layouts rewritten, pipelines with ignored state cleared, draws refused outside rendering, semaphore waits needing a signal and acquired ones dropped, the display, a swapchain showing its images in place at the port's pace, mode changes and retired swapchains, a screen in use, and an app stopped with a live swapchain, over a fake backend and port. `VenusEncoderTests`: 21 new streams.
   - Host self-test `host.vulkan_swapchain_app_stop` in `make venus-test`: `triangle 0 --hold` is stopped under its live swapchain; the screen goes back to the console and every context, blob and object is released; the app unloads.
-  - `tools/system-test.py --venus`: `run triangle 3 --check` (its first frame, 0 B allocated per frame, the screen read through VNC), the console back, off screen, the copy path, and a window resized to 1152×720 while the triangle runs (a swapchain of the new size), then back.
+  - `common/tests/system-test.py --venus`: `run triangle 3 --check` (its first frame, 0 B allocated per frame, the screen read through VNC), the console back, off screen, the copy path, and a window resized to 1152×720 while the triangle runs (a swapchain of the new size), then back.
 - **Baselines** (`make venus-test`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV, 1280×800, host GPU otherwise idle; V3's empty submission measured 0.117 ms in the same run):
 
   | Measurement | Blob scanout | Copy (the V3 way) |

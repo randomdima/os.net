@@ -42,7 +42,7 @@ for arg in "$@"; do
 done
 [[ -n "$image" ]] || { echo "usage: qemu.sh [options] <image.iso>" >&2; exit 2; }
 
-# x86-64-v2 is the kernel's ISA floor (see boot/entry.S); TCG's default qemu64 model lacks it. host-cache-info shows the
+# x86-64-v2 is the kernel's ISA floor (see 1-boot/machine/boot/entry.S); TCG's default qemu64 model lacks it. host-cache-info shows the
 # host's caches in CPUID instead of QEMU's made-up ones (a 16 MiB L3): the GC caps gen0 at the L3 (Tech-Debt R40).
 memory=512M
 machine=q35

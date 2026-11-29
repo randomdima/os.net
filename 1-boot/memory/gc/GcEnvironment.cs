@@ -11,7 +11,7 @@ namespace OsNet.Kernel.Runtime
     /// <summary>
     /// The kernel's side of upstream's standalone GC (OS-Plan.md §3.9, D37): its entry points into the GC (allocation,
     /// collection), and what the GC asks of the kernel through <c>IGCToCLR</c> and <c>GCToOSInterface</c>
-    /// (native/gc, forwarding to the <c>osnet_gcee_*</c>/<c>osnet_gcos_*</c> exports below).
+    /// (1-boot/memory/gc-native, forwarding to the <c>osnet_gcee_*</c>/<c>osnet_gcos_*</c> exports below).
     /// </summary>
     /// <remarks>
     /// <para>Cooperative mode is "interrupts off": the stop IPI cannot reach such a CPU, so a thread in the GC's allocator
@@ -101,7 +101,7 @@ namespace OsNet.Kernel.Runtime
         private static ulong s_pauseNanoseconds;
         private static int s_condemned;
 
-        /// <summary>Boundaries of a collection's pause, in the order it passes them (native/gc reports 2, 6 and 8).</summary>
+        /// <summary>Boundaries of a collection's pause, in the order it passes them (1-boot/memory/gc-native reports 2, 6 and 8).</summary>
         private enum GcPhase
         {
             Suspend, Stopped, MarkBegin, RootsBegin, StacksEnd, RootsEnd, MarkEnd, Relocate, Aged, Done, Restart, Count,
@@ -131,7 +131,7 @@ namespace OsNet.Kernel.Runtime
 
         /// <summary>GC stress (<c>gcstress=N</c>): a collection every N allocations, of generation 0, 1 and 2 in turn.</summary>
         private static int s_stressInterval;
-        /// <summary>boot/entry.S's: whether stress is on, and allocations left until its next collection.</summary>
+        /// <summary>1-boot/machine/boot/entry.S's: whether stress is on, and allocations left until its next collection.</summary>
         private static int* s_stress;
         private static int s_stressCollections;
 
@@ -274,7 +274,7 @@ namespace OsNet.Kernel.Runtime
 
         public static int GenerationOf(void* obj) => GcHeap.Contains(obj) ? (int)GcGeneration(obj) : GcMaxGeneration();
 
-        /// <summary>gen0's budget as the GC set it up (native/gc's GCgen0size) and the most its tuning may grow it to.</summary>
+        /// <summary>gen0's budget as the GC set it up (1-boot/memory/gc-native's GCgen0size) and the most its tuning may grow it to.</summary>
         public static void Gen0Budget(out ulong initialBytes, out ulong mostBytes)
         {
             nuint initial, most;
@@ -320,7 +320,7 @@ namespace OsNet.Kernel.Runtime
             return context->Bytes + context->BytesUoh - (long)(context->Limit - context->Pointer);
         }
 
-        // ---- IGCToCLR (native/gc/osnet_gc_ee.cpp) ----
+        // ---- IGCToCLR (1-boot/memory/gc-native/osnet_gc_ee.cpp) ----
 
         [RuntimeExport("osnet_gcee_cooperative")]
         private static int Cooperative(int set)
@@ -547,7 +547,7 @@ namespace OsNet.Kernel.Runtime
                 GcPromote(s_promote, slot, s_scanContext, 0);
         }
 
-        // ---- GCToOSInterface (native/gc/osnet_gc_os.cpp) ----
+        // ---- GCToOSInterface (1-boot/memory/gc-native/osnet_gc_os.cpp) ----
 
         [RuntimeExport("osnet_gcos_heap")]
         private static void Heap(ulong* start, ulong* bytes)

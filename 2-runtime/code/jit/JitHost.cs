@@ -24,7 +24,7 @@ namespace OsNet.Kernel.Execution
     /// (tools/aot/jitinterface) hands to RyuJIT; each receives (thisHandle, ppException, ...). A managed
     /// exception escaping a callback unwinds through RyuJIT's frames into <see cref="Compile(MethodDesc, bool, out bool)"/>,
     /// which fails the method with <see cref="JitFailure"/>. Slots without an implementation route to stubs
-    /// in boot/entry.S that panic with the callback's name.</para>
+    /// in 1-boot/machine/boot/entry.S that panic with the callback's name.</para>
     /// <para>Compilations run concurrently, one per thread at most, never nested (Tech-Debt E15): what belongs to the
     /// compilation in progress is thread-static, as RyuJIT keeps its own per thread, and the engine's shared tables
     /// have their own locks. Handles given to the JIT index <see cref="s_handleChunks"/> and stay valid for the life of

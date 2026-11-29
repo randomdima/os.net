@@ -10,7 +10,7 @@
     <RootNamespace>OsNet.Tools.MetadataGen</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/TypeSystem/OsNet.TypeSystem.csproj" />
-    <ProjectReference Include="../../src/MetadataTransform/OsNet.MetadataTransform.csproj" />
+    <ProjectReference Include="../../upstream/OsNet.TypeSystem/OsNet.TypeSystem.csproj" />
+    <ProjectReference Include="../../upstream/OsNet.MetadataTransform/OsNet.MetadataTransform.csproj" />
   </ItemGroup>
 </Project>

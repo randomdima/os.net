@@ -26,18 +26,6 @@ The repository is four layers, each depending only on the ones below it, plus `c
 | [4-apps](4-apps/README.md) | The app API, the UI, apps, the SDK | JIT, or stock .NET elsewhere |
 | [common](common/README.md) | Build, cross-layer tools and docs, shared third-party data | |
 
-The move is in progress (Restructure-Plan.md §8): what has not moved yet is still in the old roots below.
-
-```
-boot/         asm shim (entry, privileged instructions), linker script, Limine config
-native/       C/C++ glue for RyuJIT (jit/) and upstream's standalone GC (gc/)
-third_party/  vendored data: the Terminus console font
-framework/    System.Private.StackTraceMetadata (a substitute assembly)
-spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
-src/          the nucleus (Kernel/) and upstream ILC pieces (TypeSystem/, Compiler/, MetadataTransform/)
-tools/        build, run, generation and test helpers
-```
-
 ## Prerequisites
 
 - .NET SDK 11.0.100 (pinned in `global.json`).
@@ -50,9 +38,9 @@ tools/        build, run, generation and test helpers
   Optional: `gdb`.
 - Fetched automatically on first build:
   - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;
-  - dotnet/runtime sources `v11.0.0`, pinned by commit in `tools/fetch-runtime-sources.sh`. RyuJIT, the type system and the metadata generator are built from them;
-  - musl 1.2.5 (libm), `tools/fetch-musl.sh`;
-  - Limine 12.11.1, pinned with SHA-256 in `tools/fetch-limine.sh`.
+  - dotnet/runtime sources `v11.0.0`, pinned by commit in `common/build/fetch-runtime-sources.sh`. RyuJIT, the type system and the metadata generator are built from them;
+  - musl 1.2.5 (libm), `2-runtime/code/jit-native/fetch-musl.sh`;
+  - Limine 12.11.1, pinned with SHA-256 in `1-boot/machine/boot/fetch-limine.sh`.
 
 ## Build and run
 
@@ -62,12 +50,12 @@ tools/        build, run, generation and test helpers
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
 | `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. `TESTS=<prefix>` runs only the tests whose names start with the prefix, e.g. `make test TESTS=ee.run_bcl`. |
 | `make host-test` | Host-side unit tests for hardware-independent kernel and host logic, one runner per layer (`<layer>/common/tests`) over each slice's `tests/unit`; FAT over images mkfs.fat builds |
-| `make system-test` / `make system-test-uefi` | Boots the normal image and drives the host's shell and the recovery shell over serial (`tools/system-test.py`) |
+| `make system-test` / `make system-test-uefi` | Boots the normal image and drives the host's shell and the recovery shell over serial (`common/tests/system-test.py`) |
 | `make check` | The full gate: host tests, plus kernel and shell tests under BIOS and UEFI, and the virtio-gpu test. Smaller tiers (OS-Plan.md §7): `make unit`, `make kernel`, `make e2e`, `make check-fast` (unit + kernel), `make matrix` (UEFI, SMP, GC stress); `ONLY="run text3d"` limits the system tests to matching shell steps |
-| `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`tools/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
-| `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`tools/qemu.sh --gpu=2d`) |
-| `make run GPU=venus` | Boot with virtio-gpu-gl, Venus and a 1 GiB host-visible region in a GTK window with GL (`tools/qemu.sh --gpu=venus [--hostmem=SIZE]`); no VGA, so boot is on serial until the host shows the console. Needs KVM and a host GPU |
-| `make venus-test` | Opt-in, the GPU harness: the shell's `gpu` 3D commands, the Vulkan samples, the presented triangle (read back through QEMU's VNC server), a window resize under a swapchain, every scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches and difference maps in `build/gpu-harness`), and the submission, copy, pacing and present timings judged against `4-apps/graphics/tests/harness/gpu-baseline.json` (`tools/system-test.py --venus`, `4-apps/graphics/tests/harness/gpu_harness.py`); then the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors; `host.vulkan_*`: the compute samples, an app stopped with GPU work in flight or with a live swapchain, device loss), on virtio-gpu-gl with egl-headless. Needs KVM, a host GPU's render node and QEMU with Venus; skips without |
+| `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`common/tests/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
+| `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`common/tools/qemu.sh --gpu=2d`) |
+| `make run GPU=venus` | Boot with virtio-gpu-gl, Venus and a 1 GiB host-visible region in a GTK window with GL (`common/tools/qemu.sh --gpu=venus [--hostmem=SIZE]`); no VGA, so boot is on serial until the host shows the console. Needs KVM and a host GPU |
+| `make venus-test` | Opt-in, the GPU harness: the shell's `gpu` 3D commands, the Vulkan samples, the presented triangle (read back through QEMU's VNC server), a window resize under a swapchain, every scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches and difference maps in `build/gpu-harness`), and the submission, copy, pacing and present timings judged against `4-apps/graphics/tests/harness/gpu-baseline.json` (`common/tests/system-test.py --venus`, `4-apps/graphics/tests/harness/gpu_harness.py`); then the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors; `host.vulkan_*`: the compute samples, an app stopped with GPU work in flight or with a live swapchain, device loss), on virtio-gpu-gl with egl-headless. Needs KVM, a host GPU's render node and QEMU with Venus; skips without |
 | `make ui-reference` | Renders the UI engine's Chromium references (`4-apps/ui/tests/reference/expected`): a screenshot and the geometry of every element and text line of each page in `4-apps/ui/tests/reference/pages`, with the vendored fonts only; `PAGES="02-text"` for some. Look at them before committing; `make ui-reference-check` renders again and reports drift |
 | `make gpu-reference` | Renders the harness's reference images (`4-apps/graphics/tests/reference`) with the sample apps on stock .NET and the host's own Vulkan driver; `SCENES="cubes"` for some. Run on purpose, and look at the images before committing them |
 | `make gpu-baseline` | Makes the last Venus run's measurements (`build/gpu-harness/measured.json`) the baseline (`4-apps/graphics/tests/harness/gpu-baseline.json`); refuses an incomplete run or one measured on a busy host unless `FORCE=1` |
@@ -77,7 +65,7 @@ tools/        build, run, generation and test helpers
 | `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `2-runtime/threading/tests/apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
 | `make net-bench` | Boot time to the host's shell, `net bench` (TCP throughput through the host's echo server and over loopback, round trips) and 4-apps/web/Web's HTTP latency and throughput through the port forward |
 | `make run CMDLINE=jitcache=off` | Boot without linking cached code (`jitcache-trace` logs what a cache image refuses and what cannot be cached) |
-| `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
+| `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `common/tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
 | `make run CMDLINE=crash` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `make debug` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
 | `3-system/graphics/tools/venus-guest/venus-guest.sh` | The Venus reference (GPU-Plan.md V0): a Fedora Cloud guest (downloaded into `.tmp/venus/`) with QEMU's Venus device prints `vulkaninfo --summary` and checks host-visible memory, then powers off |

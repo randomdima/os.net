@@ -18,7 +18,7 @@ namespace OsNet.Kernel.Execution
     /// (System.Private.TypeLoader, System.Private.Reflection.Execution) reads it unchanged.
     /// </summary>
     /// <remarks>
-    /// <para>EmbeddedMetadata: built with the image (<c>tools/MetadataGen</c>, upstream ILC's MetadataTransform over
+    /// <para>EmbeddedMetadata: built with the image (<c>2-runtime/types/tools/MetadataGen</c>, upstream ILC's MetadataTransform over
     /// every assembly in the ramdisk) and read in place from <see cref="MetadataFile"/>, which also maps each
     /// assembly's type definitions to their metadata handles. Without the file, reflection finds no metadata.</para>
     /// <para>ILC's mapping tables (TypeMap, InvokeMap) are not built: they would have to be rebuilt as MethodTables
@@ -95,7 +95,7 @@ namespace OsNet.Kernel.Execution
             return blob.Start;
         }
 
-        /// <summary>Parses <see cref="MetadataFile"/> (format: tools/MetadataGen/Program.cs).</summary>
+        /// <summary>Parses <see cref="MetadataFile"/> (format: 2-runtime/types/tools/MetadataGen/Program.cs).</summary>
         private static void EnsureLoaded()
         {
             if (s_loaded)
