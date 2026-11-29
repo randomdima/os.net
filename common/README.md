@@ -6,6 +6,7 @@
 | [Status.md](Status.md) | What each milestone and phase delivered |
 | [Tech-Debt.md](Tech-Debt.md) | The tech-debt register: its rules, where each ID is (each layer keeps its own), and the cross-layer items |
 | [OS-Research.md](OS-Research.md) | Background research and measurements |
+| [Engineering-Notes.md](Engineering-Notes.md) | Gotchas, debugging switches, measuring recipes, this machine's facts |
 | [Restructure-Plan.md](Restructure-Plan.md) | The layer and slice layout, its rules and the move |
 
 | Folder | What |

@@ -1,0 +1,36 @@
+# os.net — working here
+
+Instructions for agents and contributors. What os.net is: [README.md](README.md). The plan, its phases and decisions: [common/OS-Plan.md](common/OS-Plan.md); where things stand: [common/Status.md](common/Status.md).
+
+## Knowledge lives in the repository
+
+Put what you learn where the next person will look, not in an agent's private memory:
+
+| What | Where |
+|---|---|
+| A design choice, rule or decision | the plan it belongs to; OS-wide ones in OS-Plan.md (principles, §3, the decisions record §4) |
+| A stage's result and measurements | the plan's results section, and Status.md when a phase or track moves |
+| A defect, gap or cleanup | the layer's `Tech-Debt.md`, indexed in [common/Tech-Debt.md](common/Tech-Debt.md), under its rules |
+| A gotcha, tool, debugging switch or environment fact | [common/Engineering-Notes.md](common/Engineering-Notes.md) |
+| How to work here | this file |
+
+Update the doc in the same commit as the change that taught it. A doc that has gone stale is fixed when found. Docs are cited by name and ID (`Tech-Debt C34`, `OS-Plan D64`), so names and IDs are stable.
+
+## How work is done
+
+- **By stages.** OS-Plan's phases (P0–P9) and the tracks' plans (GPU-Plan, UI-Plan, System-UI-Plan, Panels-Plan, Input-Plan, Runtime-Perf-Plan, …) are split into stages. Commit on `master` after each completed stage, once its gate is green, without waiting to be asked. The commit body says in full prose what was done and what was found. `.claude/` and `.tmp/` are never committed.
+- **Optional plans wait.** Interrupt-Path-Plan.md is a list of possible improvements: none of its stages starts, or is folded into other work, unless the user asks.
+- **Gates.** The test tiers and what to run before a commit are in OS-Plan.md §7. `make tree-check` (folder rules, layer references, links) is part of `make unit`.
+- **Layout.** Code goes in its layer and slice (Restructure-Plan.md §4.1): unit tests in `<slice>/tests/unit`, IL fixture apps in `<slice>/tests/apps`, in-image suites in `<slice>/tests/image`. A move is a renames-only commit first, then the path fixes.
+- **Temporary files** go in `.tmp/` (ignored); scripts there are throwaway, so anything worth keeping becomes a make target or a tool in its slice.
+- **The UI engine is Blazor Native,** a project of its own beside this one (`../blazor-native`), consumed as packages ([4-apps/ui/README.md](4-apps/ui/README.md)). Engine work happens there, under its own instructions; here only os.net's platform, the desktop and the samples package's use.
+
+## Direction (the user's decisions)
+
+- **.NET is the native platform.** A C# nucleus compiled by ILC hosts the runtime; everything else is IL JIT-compiled in the kernel. ILC is only the boot-image writer: never propose per-app NativeAOT binaries as the app model.
+- **Everything in the image is IL;** no native user libraries. Upstream C/C++ is acceptable in the nucleus where dotnet/runtime provides it (RyuJIT, the GC). Prefer official dotnet/runtime source over writing our own (OS-Plan §3.13).
+- **Apps are trusted and share objects** (D34) for performance. Isolated apps (P9) are opt-in and reserved for later: never add cost to the trusted path for them, and do not design new features around them.
+- **Async where it pays, blocking where it is simpler;** a small preemptive scheduler stays because BCL code blocks.
+- **Everything above the platform layer is portable .NET** (OS-Plan §3.14, D64), and **every UI is built on Blazor Native**; Vulkan and driver tests are not UIs (D65).
+- **Licences:** only open-source licences with no further conditions (OS-Plan §5.4); check a package, and its build targets, before adopting or even spiking it.
+- **Verified on target** (OS-Plan §7): code for a device, firmware or desktop is done only once it has run there; until then its Tech-Debt item says "never run".

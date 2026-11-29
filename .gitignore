@@ -4,3 +4,4 @@ bin/
 obj/
 *.iso
 __pycache__/
+.claude/

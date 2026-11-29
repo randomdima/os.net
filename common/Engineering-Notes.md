@@ -1,0 +1,76 @@
+# os.net — engineering notes
+
+Gotchas, debugging switches, measuring recipes and environment facts that are neither decisions (those are in [OS-Plan.md](OS-Plan.md) and the plans) nor defects (those are in the layers' Tech-Debt, indexed in [Tech-Debt.md](Tech-Debt.md)). Add to it when something costs time to find out. Most of it was first kept in agent memory, phase by phase, and moved here on 2026-11-29.
+
+## The shell around QEMU
+
+- **Never `pkill -f` a pattern that appears in your own command line** (`qemu`, `testhost`, …): it kills the calling shell. Kill by PID, or `pkill -x qemu-system-x86`.
+- QEMU segfaults at exit after a virtio-gpu-gl device was reset (Tech-Debt T14); the Venus runs judge by the guest's verdict.
+- QEMU's stderr is merged into the serial stream, so a host line (Mesa's "radv is not a conformant Vulkan implementation") can split a marker the harness waits for (T22). A rerun decides.
+- system-test output has CR stripped: expectations use `\n` only.
+- `common/tests/system-test.py ISO [--venus|--gpu] [--disk=COPY] [--keep-disk-writes] "--commands=a;b"` runs ad hoc shell commands; `--only=` filters steps (`--only=__none__` for boot time alone), `--pcap=FILE` records network traffic. `make venus-test ONLY="run triangle,stop triangle"` iterates on a few steps.
+- Kernel command-line words are added with `CMDLINE=` (`make run CMDLINE=Apps.Start=mandelbrot+0`); `Apps.Start=APP+ARG+…` starts apps at boot.
+
+## Debugging switches
+
+| Switch | What it does |
+|---|---|
+| Ctrl+\ (serial) | dumps every thread; the system test dumps on failure |
+| `unload-trace` | logs why a context is kept: thread role, universe or the object type holding it; dumps a stuck universe's threads |
+| `unload-check` | keeps reclaimed type chunks mapped, walks the heap at each full GC for objects of collected contexts' types, and names freed JIT frames in panics |
+| `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |
+| `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`make test-gcstress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
+| `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report.py LOG build/kernel/osnet-kernel.elf` symbolises |
+
+## Runtime invariants
+
+- **Reflection caches keyed by (reader, handle)** assume one type per definition. A trusted app run again in the same boot has new types for the same handles, so every such cache needs the app's type handle in its key, or a redirect around it (`AppTypeLoader`; Tech-Debt S33, C34, and the by-name cache of 2026-11-29). Check any new upstream cache of that shape.
+- **Never enter the GC under a kernel lock or spinlock** (it panics). Lazy class constructors run under `InterruptGuard` are the usual culprit.
+- GC callbacks run while objects move: read only native data there. Data handed to RyuJIT is copied to native memory (`JitHost.Pin`).
+- The GC heap is premapped in the lower half (regions tell offsets from addresses by sign) and seen as large pages, never decommitted. Cooperative mode is interrupts off.
+- A native-memory block of an isolated universe is freed only after the universe is collected (frozen objects live there). Anything isolated code allocates through the kernel (handles, mappings, monitors, socket event ports) must be tracked, or teardown leaks or never finishes.
+- Per-universe exports are told apart by binding, never by scanning the stack.
+- A private assembly name loads in one live context at a time.
+- The upstream reflection sources come from the sparse checkout in `build/deps/runtime`; widen it with `git sparse-checkout add src/coreclr/nativeaot/...`.
+
+## Code gotchas
+
+- A lazily initialised static read inside a measured loop allocates: use a constant. An xunit `Assert` in a measured loop allocates too.
+- `async` methods cannot be in an `unsafe` class.
+- A `System.Threading.Timer` one-shot never fired in the presenter: pacing uses a thread that sleeps.
+- `Assembly.GetManifestResourceStream` returns null in the guest (S45): ship data as files (keyboard layouts are `.kbd` files in `/system`).
+- Kernel tests that need the network call `SystemHostTests.Ensure()`.
+- Python heredocs that write C# need raw strings, or `\n` ends up in the code.
+
+## Measuring
+
+- **Microbenchmarks:** `make test TESTS=bench SMP=n` (the `bench.*` tests are skipped otherwise); `make test TESTS=bench.runtime` with the same assembly on stock .NET for comparison.
+- **Network:** `make net-bench`; the echo server sets `TCP_NODELAY`, since Nagle and delayed ACKs between slirp and the guest add 40 ms.
+- **Unloading:** `make test TESTS=ee.unload` (the Churn app twenty times).
+- **Code cache and boot:** prebuilt images with command-line words appended, one primed disk per workload (`--keep-disk-writes`), cold, warm and boot runs compared; results in OS-Plan P8.
+- **Host load moves every number.** Check the host GPU's `gpu_busy_percent` before measuring; the GPU baselines are judged only after a quiet before-step (GPU ≤ 10%, CPUs ≤ 50%; T17). Compare A and B inside one guest boot where possible.
+
+## GPU, Venus and QEMU
+
+- `make run GPU=venus` (VS Code "os.net: boot", BIOS, venus) gives a guest with Venus; `make run GPU=2d` a 2D virtio-gpu in GTK, where resizing the window is a mode change. Shell `gpu [info|caps|venus|blob|bench|bench3d|present copy|blob|wait-mode S]`.
+- Samples: `APP [SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH]`; `run vkcompute all|info|bench N|loop`.
+- The harness (`4-apps/graphics/tests/harness/gpu_harness.py`): references are re-rendered on the host by `make gpu-reference [SCENES=…]` (look at the PNGs before committing), baselines recorded by `make gpu-baseline [FORCE=1]`. Mismatches go to `build/gpu-harness/<scene>.<kind>.{actual,reference,diff}.png`.
+- Read GPU results back from `HOST_CACHED` memory: an uncached mapping costs 24 ms per 4 MB frame. A read-back into host-cached memory still costs about 12 ms of GPU per 1280×800 frame, natively too.
+- `screendump` cannot read a GL scanout ("no surface"): the tests read the screen through QEMU's VNC server (egl-headless). VNC never sends the cursor's position, and screendump omits the cursor.
+- A fence on a Venus ring above 0 needs a bound `VkQueue`; otherwise the render server kills the context (S36).
+- Host preview without QEMU: link the sample's glue and shader into a console app in `.tmp`, run it on the host's RADV (with validation layers), dump raw frames.
+- Load test: a native `dotnet vkcompute.dll loop` drives the host GPU to 100%; kill it by PID afterwards.
+- Venus protocol vectors: `VENUS_PROTOCOL_SRC=$PWD/.tmp/ref/venus-protocol sh 3-system/graphics/tools/venus-vectors/run.sh`; the encoder is regenerated by `make venus-protocol`.
+
+## Input
+
+- QMP `input-send-event` must not get a `device` argument: it names a display console, and without a display QEMU aborts. Events go to the most recently activated handler.
+- The default system suite runs without a virtio keyboard, so `sendkey` reaches PS/2; the GPU suites keep virtio devices. Devices report on separate threads, so there is no ordering across devices: tests wait per device.
+- Virtio LEDs go only to devices with `EV_LED` (QEMU asserts on LEDs sent to a mouse or tablet).
+- Two app starts back to back can fail while the first is still unloading (its assembly in use).
+
+## This machine
+
+- Host GPU: AMD RX 9070 XT (RDNA 4, RADV), also driving the desktop and other workloads, so often busy. IOMMU groups: the RX 9070 at 03:00.0 is group 14 (its audio 15), the integrated GPU group 25.
+- The hardware track's G0 needs the user: the monitors moved to the integrated GPU, 03:00.0 bound to vfio-pci, and the sandbox granted `/dev/vfio/vfio`, `/dev/vfio/14` and more locked memory (8 MiB today).
+- The V0 reference guest (`3-system/graphics/tools/venus-guest/venus-guest.sh`) downloads Fedora Cloud into `.tmp/venus/`.
