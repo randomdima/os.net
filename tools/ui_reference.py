@@ -7,7 +7,11 @@
 #   tools/ui_reference.py references [NAMES]   render the references into tests/ui-reference (review before committing)
 #   tools/ui_reference.py check [NAMES]        render again into build/ui-reference and report what differs
 #
-# A page sets its viewport with <meta name="osnet-viewport" content="WIDTHxHEIGHT"> (640x400 otherwise).
+# A page sets its viewport with <meta name="osnet-viewport" content="WIDTHxHEIGHT"> (640x400 otherwise). It may name
+# interaction states to render as well (Interaction-Plan.md U3.1), each <meta name="osnet-state" content="NAME STATES #ID">:
+# NAME.png is the page with the pointer on the element with that id (STATES: hover, or hover,active with a button down
+# over it). The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
+# that a script sets on the element and its ancestors, which is what those pseudo-classes match.
 
 import argparse
 import glob
@@ -135,6 +139,34 @@ def font_digests():
     return {os.path.basename(p): hashlib.sha256(open(p, "rb").read()).hexdigest() for p in sorted(glob.glob(os.path.join(FONTS, "*.ttf")))}
 
 
+STATE_ATTRIBUTES = {"hover": "data-osnet-hover", "active": "data-osnet-active"}
+
+
+def states(html):
+    """The page's osnet-state variants: [(name, [state...], id)]."""
+    found = []
+    for content in re.findall(r'<meta\s+name="osnet-state"\s+content="([^"]+)"', html):
+        name, wanted, target = content.split()
+        unknown = [w for w in wanted.split(",") if w not in STATE_ATTRIBUTES]
+        if unknown or not target.startswith("#"):
+            raise ValueError(f"osnet-state {content!r}: STATES are {', '.join(STATE_ATTRIBUTES)} and the target an #id")
+        found.append((name, wanted.split(","), target[1:]))
+    return found
+
+
+def state_variant(html, wanted, target):
+    """The page as it looks in a state: its state pseudo-classes as attributes, set on the target and its ancestors."""
+    def rewrite(match):
+        css = match.group(2)
+        for state, attribute in STATE_ATTRIBUTES.items():
+            css = re.sub(r":%s\b" % state, f"[{attribute}]", css)
+        return match.group(1) + css + match.group(3)
+    html = re.sub(r"(<style[^>]*>)(.*?)(</style>)", rewrite, html, flags=re.S)
+    marks = "".join(f'e.setAttribute("{STATE_ATTRIBUTES[s]}", "");' for s in wanted)
+    script = f'<script>for (let e = document.getElementById("{target}"); e; e = e.parentElement) {{ {marks} }}</script>'
+    return html.replace("</body>", script + "</body>", 1)
+
+
 def viewport(html):
     match = re.search(r'<meta\s+name="osnet-viewport"\s+content="(\d+)x(\d+)"', html)
     return (int(match.group(1)), int(match.group(2))) if match else DEFAULT_VIEWPORT
@@ -204,6 +236,16 @@ def render(browser, name, out_dir, work):
     dumped = json.loads(match.group(1))                # a script's text is serialised raw, unescaped
     if dumped["viewport"] != list(size):
         raise RuntimeError(f"{name}: the DOM dump's viewport is {dumped['viewport']}, not {list(size)}: the screenshot and the geometry would disagree")
+    variants = {}
+    for state_name, wanted, target in states(html):
+        variant = os.path.join(pages_copy, f"{name}.{state_name}.html")
+        with open(variant, "w") as f:
+            f.write(state_variant(html, wanted, target))
+        variant_shot = os.path.join(out_dir, f"{name}.{state_name}.png")
+        result = run(browser, work, size, [f"--screenshot={variant_shot}", "file://" + variant])
+        if not os.path.exists(variant_shot):
+            raise RuntimeError(f"{name}.{state_name}: no screenshot: {result.stderr[-500:]}")
+        variants[state_name] = hashlib.sha256(open(variant_shot, "rb").read()).hexdigest()
     nodes, styles = dumped["nodes"], dumped["styles"]
     off_grid = [n["path"] for n in nodes for v in (n.get("box") or [c for line in n.get("lines", []) for c in line]) if v * 64 != int(v * 64)]
     if off_grid:
@@ -220,7 +262,8 @@ def render(browser, name, out_dir, work):
         f.write("\n  ]\n}\n")
     return {"viewport": list(size), "nodes": len(nodes), "png_sha256": hashlib.sha256(open(shot, "rb").read()).hexdigest(),
             "geometry_sha256": hashlib.sha256(json.dumps(geometry, sort_keys=True).encode()).hexdigest(),
-            "style_sha256": hashlib.sha256(json.dumps(styles, sort_keys=True).encode()).hexdigest()}
+            "style_sha256": hashlib.sha256(json.dumps(styles, sort_keys=True).encode()).hexdigest(),
+            **({"states_sha256": variants} if variants else {})}
 
 
 def page_names(names):
@@ -272,7 +315,8 @@ def check(names):
     differing = []
     for name, entry in entries.items():
         reference = manifest["pages"].get(name)
-        what = [key.split("_")[0] for key in ("geometry_sha256", "style_sha256", "png_sha256") if reference is None or reference.get(key) != entry[key]]
+        what = [key.split("_")[0] for key in ("geometry_sha256", "style_sha256", "png_sha256", "states_sha256")
+                if reference is None or reference.get(key) != entry.get(key)]
         if what:
             differing.append(name)
             print(f"ui-reference: {name}: {' and '.join(what)} differ from the reference")

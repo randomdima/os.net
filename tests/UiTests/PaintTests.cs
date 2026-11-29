@@ -13,7 +13,7 @@ namespace OsNet.Ui.Tests;
 [Collection(TextPorts.Collection)]
 public class PaintTests
 {
-    public static TheoryData<string> Pages => new TheoryData<string> { "01-boxes", "02-text", "03-flex", "04-panel", "05-flex-cases", "06-baselines", "07-images" };
+    public static TheoryData<string> Pages => new TheoryData<string> { "01-boxes", "02-text", "03-flex", "04-panel", "05-flex-cases", "06-baselines", "07-images", "08-states" };
 
     private static (Document Document, LayoutEngine Engine, DisplayList List) Paint(string page)
     {

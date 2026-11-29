@@ -459,6 +459,48 @@ def click_at(x, y, width=1280, height=800):
     return click
 
 
+def check_states_vnc(machine):
+    """
+    An action on htmlview showing 08-states.html at 1280x800 (Interaction-Plan.md U3.1): through VNC, the card's padding
+    turns its hover colour when the tablet moves onto it, and the button its :active colour while the left button is
+    held over it; then a click is released there.
+    """
+    def pixel(x, y):
+        width, _, pixels = vnc_framebuffer(machine)
+        return tuple(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3])
+
+    def move(x, y, events=()):
+        machine.input_events([{"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / 1279)}},
+                              {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / 799)}}, *events])
+        time.sleep(0.5)                                         # a frame is drawn on change, at the display's rate
+
+    def button(down):
+        return {"type": "btn", "data": {"down": down, "button": "left"}}
+
+    failures = []
+    try:
+        time.sleep(0.5)
+        checks = [("card at rest", (250, 25), (0xFF, 0xFF, 0xFF))]
+        found = [pixel(250, 25)]
+        move(20, 20)
+        checks.append(("card hovered", (250, 25), (0xEE, 0xF4, 0xFB)))
+        found.append(pixel(250, 25))
+        move(40, 62)
+        checks.append(("button hovered", (35, 62), (0x25, 0x5A, 0x88)))
+        found.append(pixel(35, 62))
+        move(40, 62, [button(True)])
+        checks.append(("button held", (35, 62), (0x1B, 0x42, 0x66)))
+        found.append(pixel(35, 62))
+        move(40, 62, [button(False)])
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"states: {e}"]
+    for (what, at, expected), got in zip(checks, found):
+        print(f"system-test: {what} at {at}: {got}, expected {expected}")
+        if max(abs(a - b) for a, b in zip(got, expected)) > 2:
+            failures.append(f"{what}: pixel {at} is {got}, not {expected}")
+    return failures
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -801,6 +843,9 @@ VENUS_STEPS = [
     Step("run htmlview /disk/pages/01-boxes.html 3", ["on the screen", "htmlview: click Left at 100,30 on div.row.fixed", "htmlview exited with 0"],
          PROMPT, (b"on the screen", click_at(100, 30))),
     ("input", ["cursor: arrow at 100,30"]),
+    # Interaction-Plan.md U3.1: hover and active styles follow the tablet, read back through VNC; the click goes to the button.
+    Step("run htmlview /disk/pages/08-states.html 5", ["on the screen", "htmlview: click Left at 40,62 on div#button.button", "htmlview exited with 0"],
+         PROMPT, (b"first frame presented", check_states_vnc)),
     ("run triangle 1 --check --offscreen", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
     # The V3 way, for comparison: the swapchain copies each frame into the screen's 2D resource and presents it.
     ("gpu present copy", ["copy their images"]),

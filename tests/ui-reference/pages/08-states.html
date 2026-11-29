@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="osnet-viewport" content="640x400">
+<meta name="osnet-state" content="hover-card hover #card">
+<meta name="osnet-state" content="hover-tip hover #tip">
+<meta name="osnet-state" content="active-button hover,active #button">
+<meta name="osnet-state" content="hover-link hover #link">
+<title>States</title>
+<style>
+/* Interaction states (Interaction-Plan.md U3.1): :hover on an element and through its ancestors, a descendant restyled by
+   an ancestor's state, a sibling by its predecessor's, :active over :hover. Each osnet-state meta names a variant the
+   reference tool renders with the pointer on (and the button down over) the element with that id. */
+body { margin: 16px; font-family: sans-serif; background: #f4f5f7; color: #111827; }
+.card { width: 280px; padding: 12px; border: 2px solid #d1d5db; border-radius: 8px; background: #ffffff; }
+.card:hover { border-color: #2e6da4; background: #eef4fb; }
+.card:hover .label { color: #2e6da4; }
+.label { margin: 0 0 8px 0; font-size: 18px; }
+.button { display: inline-block; padding: 6px 14px; border-radius: 6px; background: #2e6da4; color: #ffffff; }
+.button:hover { background: #255a88; }
+.button:active { background: #1b4266; }
+.tip { margin-top: 16px; width: 200px; height: 24px; background: #e5e7eb; }
+.tip:hover + .note { color: #b91c1c; }
+.note { margin-top: 4px; }
+a { color: #2e6da4; text-decoration: none; }
+a:hover { text-decoration: underline; color: #1b4266; }
+</style>
+</head>
+<body>
+<div class="card" id="card"><p class="label">Network</p><div class="button" id="button">Connect</div></div>
+<div class="tip" id="tip"></div>
+<p class="note">The note turns red when the bar above is hovered.</p>
+<p>A <a href="01-boxes.html" id="link">link to the boxes</a> in a line of text.</p>
+</body>
+</html>

@@ -291,3 +291,19 @@ Each stage is a commit with its own tests, and results go into §9.
     - The cursor follows the hovered element.
   - The Chromium style dumps were regenerated for the two new properties.
 - **Left for part 2:** Chromium references for the states and the guest check through VNC. The reference tool drives Chromium's command line, which cannot force `:hover`, so it will render state variants with the page's state selectors rewritten to an attribute it sets on the chain.
+
+**U3.1 result (done, 2026-11-29).** Part 2 adds Chromium references for interaction states and the check in the guest.
+
+- **References for states:** a page names its states with `<meta name="osnet-state" content="NAME STATES #ID">`. `tools/ui_reference.py` renders each as `PAGE.NAME.png`, with the page's `:hover` and `:active` rewritten to attribute selectors and a script setting the attributes on the element and its ancestors. That is what those pseudo-classes match, since the command line cannot force a pseudo-class. The manifest records each state's digest, and `check` compares them.
+- **`08-states.html`** covers four states:
+  - a card hovered, with a descendant restyled through it;
+  - a bar whose hover restyles the next sibling;
+  - a button held down (`:active` over `:hover`);
+  - a link hovered.
+- **`RenderTests.StatesMatchChromium`** reaches each state through `Interaction`: the pointer just inside the element's border box, and the button pressed for `:active`. It renders on lavapipe and compares with Chromium within U1's budgets: 0.48–0.53% of pixels differ by more than 8 and 0.02–0.08% by more than 32, against 2% and 0.2%.
+- **Venus suite:** htmlview shows `08-states.html` at 1280×800, and the tablet moves through QMP. Read back through VNC:
+  - the card's padding goes from white to its hover colour;
+  - the button takes its hover colour, then its `:active` colour while the left button is held;
+  - releasing it prints the click on `div#button.button`.
+
+  All pixels are exact.

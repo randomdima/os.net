@@ -90,6 +90,22 @@
         640,
         400
       ]
+    },
+    "08-states": {
+      "geometry_sha256": "c72fbea6cdffdfbfaad4107346f309f89c7894502112606fd603da04cee3abcd",
+      "nodes": 23,
+      "png_sha256": "319f4f093ce22eb33a1a6c49c7cfc9c5428b97c131c082348c8581d2bf00cbb4",
+      "states_sha256": {
+        "active-button": "1eefc43411ad89d2e2e977867ce136cac6b1b5602483e52455dd23afe4b9ebbd",
+        "hover-card": "2d99d33326073be84e23936b07d25826dbda6f818904c7b9457c062f233c4739",
+        "hover-link": "00c53b431373b02f59e978b473db709f7802e2e0d14e7ce1cce5c268a3da542b",
+        "hover-tip": "ff627b0b7e3849902b1f81e7873754ee232f239a21454f36469798be4d6651c1"
+      },
+      "style_sha256": "c58263fec6c73b78c19679250507da43dc0bf5dbb9186f7090df8fa384c6c79a",
+      "viewport": [
+        640,
+        400
+      ]
     }
   },
   "preferences": {

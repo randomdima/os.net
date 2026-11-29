@@ -62,9 +62,63 @@ public class RenderTests(ITestOutputHelper output)
     [MemberData(nameof(PaintTests.Pages), MemberType = typeof(PaintTests))]
     public void FramesMatchChromium(string page)
     {
-        if (Render(page) is not var (pixels, width, height))
+        if (Render(page) is var (pixels, width, height))
+            Compare(page, pixels, width, height);
+    }
+
+    /// <summary>The page's interaction states (its osnet-state metas, Interaction-Plan.md U3.1) by page and variant name.</summary>
+    public static TheoryData<string, string> States()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (string page in PaintTests.Pages)
+        {
+            string html = File.ReadAllText(Repository.Path("tests", "ui-reference", "pages", page + ".html"));
+            foreach (System.Text.RegularExpressions.Match state in System.Text.RegularExpressions.Regex.Matches(html, "<meta\\s+name=\"osnet-state\"\\s+content=\"([^ ]+) "))
+                data.Add(page, state.Groups[1].Value);
+        }
+        return data;
+    }
+
+    /// <summary>
+    /// A state as the engine reaches it: the pointer moved onto the variant's element (just inside its border box's top
+    /// left), with the primary button pressed there for :active; the frame against Chromium's rendering of that state.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(States))]
+    public void StatesMatchChromium(string page, string state)
+    {
+        (UiDevice device, string problem) = Device.Value;
+        if (device == null)
+        {
+            output.WriteLine($"no Vulkan: {problem}");
             return;
-        (int refWidth, int refHeight, uint[] reference) = Png.Read(Repository.Path("tests", "ui-reference", page + ".png"));
+        }
+        string html = File.ReadAllText(Repository.Path("tests", "ui-reference", "pages", page + ".html"));
+        string[] spec = System.Text.RegularExpressions.Regex.Match(html, $"<meta\\s+name=\"osnet-state\"\\s+content=\"{state} ([^\"]+)\"").Groups[1].Value.Split(' ');
+        (DocumentView view, float width, float height) = IncrementalTests.View(page);
+        Element target = HitTestTests.ById(view.Document, spec[1].TrimStart('#'));
+        LayoutRect box = view.Layout.BoxOf(target);
+        int x = box.X / 64 + 3, y = box.Y / 64 + 3;
+        var interaction = new Interaction(view, view.Style);
+        interaction.PointerMove(x, y);
+        Assert.Same(target, interaction.Hovered);
+        if (spec[0].Split(',').Contains("active"))
+            interaction.PointerDown(Interaction.PrimaryButton, x, y);
+        Assert.NotEqual(ViewChange.None, view.Update(width, height));
+        using var renderer = new UiRenderer(device, Glyphs.Value, view.Layout.Images);
+        renderer.SetDisplayList(view.List);
+        using var offscreen = new UiOffscreen(device, view.List.Width, view.List.Height);
+        uint[] pixels = offscreen.Render(renderer).ToArray();
+        for (int i = 0; i < pixels.Length; i++)
+            pixels[i] &= 0xFFFFFF;
+        Compare($"{page}.{state}", pixels, view.List.Width, view.List.Height);
+    }
+
+    /// <summary>A frame against the Chromium screenshot <paramref name="name"/>.png, within the budgets below.</summary>
+    private void Compare(string name, uint[] pixels, int width, int height)
+    {
+        string page = name;
+        (int refWidth, int refHeight, uint[] reference) = Png.Read(Repository.Path("tests", "ui-reference", name + ".png"));
         Assert.Equal((refWidth, refHeight), (width, height));
         int over8 = 0, over32 = 0, worst = 0;
         var diff = new uint[pixels.Length];

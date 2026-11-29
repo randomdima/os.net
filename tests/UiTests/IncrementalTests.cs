@@ -16,7 +16,7 @@ public class IncrementalTests
     public static TheoryData<string> Pages => PaintTests.Pages;
 
     /// <summary>A reference page in a view, brought up to date once at the reference viewport.</summary>
-    private static (DocumentView View, float Width, float Height) View(string page)
+    internal static (DocumentView View, float Width, float Height) View(string page)
     {
         (Document document, Style.StyleEngine style, _, Diagnostics diagnostics) = StyleTests.Style(page);
         using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", page + ".json")));

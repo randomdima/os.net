@@ -1,0 +1,29 @@
+{
+  "page": "08-states",
+  "viewport": [640, 400],
+  "nodes": [
+    {"path": "html:0", "tag": "html", "box": [0, 0, 640, 215]},
+    {"path": "html:0>head:0", "tag": "head", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>meta:0", "tag": "meta", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>meta:1", "tag": "meta", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>meta:2", "tag": "meta", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>meta:3", "tag": "meta", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>meta:4", "tag": "meta", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>title:0", "tag": "title", "box": [0, 0, 0, 0]},
+    {"path": "html:0>head:0>style:0", "tag": "style", "box": [0, 0, 0, 0]},
+    {"path": "html:0>body:0", "tag": "body", "box": [16, 16, 608, 183]},
+    {"path": "html:0>body:0>div:0", "tag": "div", "box": [16, 16, 308, 87]},
+    {"path": "html:0>body:0>div:0>p:0", "tag": "p", "box": [30, 30, 280, 21]},
+    {"path": "html:0>body:0>div:0>p:0>#text:0", "text": "Network", "lines": [[30, 30, 66.015625, 20]]},
+    {"path": "html:0>body:0>div:0>div:0", "tag": "div", "box": [30, 59, 87.59375, 30]},
+    {"path": "html:0>body:0>div:0>div:0>#text:0", "text": "Connect", "lines": [[44, 65, 59.59375, 17]]},
+    {"path": "html:0>body:0>div:1", "tag": "div", "box": [16, 119, 200, 24]},
+    {"path": "html:0>body:0>p:0", "tag": "p", "box": [16, 147, 608, 18]},
+    {"path": "html:0>body:0>p:0>#text:0", "text": "The note turns red when the bar above is hovered.", "lines": [[16, 147, 358.453125, 17]]},
+    {"path": "html:0>body:0>p:1", "tag": "p", "box": [16, 181, 608, 18]},
+    {"path": "html:0>body:0>p:1>#text:0", "text": "A ", "lines": [[16, 181, 14.234375, 17]]},
+    {"path": "html:0>body:0>p:1>a:0", "tag": "a", "box": [30.234375, 181, 115.625, 17]},
+    {"path": "html:0>body:0>p:1>a:0>#text:0", "text": "link to the boxes", "lines": [[30.234375, 181, 115.625, 17]]},
+    {"path": "html:0>body:0>p:1>#text:1", "text": " in a line of text.", "lines": [[145.859375, 181, 112.0625, 17]]}
+  ]
+}
