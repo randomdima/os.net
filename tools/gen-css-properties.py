@@ -10,11 +10,11 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / 'ui' / 'OsNet.Ui' / 'Css' / 'properties.txt'
-KNOWN = ROOT / 'ui' / 'OsNet.Ui' / 'KnownAtoms.cs'
-OUT = ROOT / 'ui' / 'OsNet.Ui' / 'Css' / 'Properties.g.cs'
-ACCESSORS = ROOT / 'ui' / 'OsNet.Ui' / 'Style' / 'ComputedStyle.g.cs'
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists())
+SOURCE = ROOT / 'ui/OsNet.Ui/Css/properties.txt'
+KNOWN = ROOT / 'ui/OsNet.Ui/KnownAtoms.cs'
+OUT = ROOT / 'ui/OsNet.Ui/Css/Properties.g.cs'
+ACCESSORS = ROOT / 'ui/OsNet.Ui/Style/ComputedStyle.g.cs'
 
 EXPANSIONS = {'box4': 'Box4', 'pair': 'Pair', 'any-order': 'AnyOrder', 'border': 'Border', 'flex': 'Flex', 'font': 'Font',
               'transition': 'Transition', 'animation': 'Animation'}

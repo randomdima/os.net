@@ -10,8 +10,8 @@ public class ShaperTests
     [MemberData(nameof(FontFileTests.Fonts), MemberType = typeof(FontFileTests))]
     public void ShapingAgreesWithHarfBuzz(string file)
     {
-        Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party", "fonts", "liberation", file)), out _)!;
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", "text", "shaping.json")));
+        Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", file)), out _)!;
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text/shaping.json")));
         string[] texts = reference.RootElement.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToArray();
         JsonElement[] runs = reference.RootElement.GetProperty("fonts").GetProperty(file).EnumerateArray().ToArray();
         var glyphs = new List<ShapedGlyph>();

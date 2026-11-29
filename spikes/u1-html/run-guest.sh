@@ -3,7 +3,7 @@
 # (system-test.py --commands). Needs build/osnet-system.iso and build/osnet-disk.img (make system-test builds them).
 # Output: .tmp/u1-spike/serial.log; the app's lines start with "htmlspike:".
 set -e
-cd "$(dirname "$0")/../.."
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 OUT=.tmp/u1-spike
 SCALE=${SCALE:-4}
 ITERATIONS=${ITERATIONS:-9}

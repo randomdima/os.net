@@ -19,10 +19,10 @@ public class IncrementalTests
     internal static (DocumentView View, float Width, float Height) View(string page)
     {
         (Document document, Style.StyleEngine style, _, Diagnostics diagnostics) = StyleTests.Style(page);
-        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", page + ".json")));
+        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference", page + ".json")));
         JsonElement viewport = geometry.RootElement.GetProperty("viewport");
         var images = new ImageStore();
-        images.LoadAsync(document, Repository.Path("tests", "ui-reference", "pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
+        images.LoadAsync(document, Repository.Path("tests/ui-reference/pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
         var view = new DocumentView(document, style, new LayoutEngine(TextPorts.Vendored, diagnostics) { Images = images });
         (float width, float height) = (viewport[0].GetSingle(), viewport[1].GetSingle());
         Assert.Equal(ViewChange.LaidOut, view.Update(width, height));
@@ -57,10 +57,10 @@ public class IncrementalTests
     {
         (Document document, Style.StyleEngine style, _, Diagnostics diagnostics) = StyleTests.Style(page);
         mutate(document);
-        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", page + ".json")));
+        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference", page + ".json")));
         JsonElement viewport = geometry.RootElement.GetProperty("viewport");
         var images = new ImageStore();
-        images.LoadAsync(document, Repository.Path("tests", "ui-reference", "pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
+        images.LoadAsync(document, Repository.Path("tests/ui-reference/pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
         var view = new DocumentView(document, style, new LayoutEngine(TextPorts.Vendored, diagnostics) { Images = images });
         view.Update(viewport[0].GetSingle(), viewport[1].GetSingle());
         return (view, viewport[0].GetSingle(), viewport[1].GetSingle());

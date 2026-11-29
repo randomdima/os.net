@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / 'ui' / 'OsNet.Ui.Text' / 'Generated' / 'LineBreakData.g.cs'
+OUT = next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()) / 'ui/OsNet.Ui.Text/Generated/LineBreakData.g.cs'
 
 LINE_BREAK, EAST_ASIAN_WIDTH, GENERAL_CATEGORY, EXTENDED_PICTOGRAPHIC = 0x1008, 0x1004, 0x1005, 0x40
 EAW_HALFWIDTH, EAW_FULLWIDTH, EAW_WIDE = 2, 3, 5

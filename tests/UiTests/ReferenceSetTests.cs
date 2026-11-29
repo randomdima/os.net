@@ -9,7 +9,7 @@ namespace OsNet.Ui.Tests;
 /// </summary>
 public class ReferenceSetTests
 {
-    private static readonly string References = Repository.Path("tests", "ui-reference");
+    private static readonly string References = Repository.Path("tests/ui-reference");
 
     private static JsonElement Manifest() => JsonDocument.Parse(File.ReadAllText(Path.Combine(References, "references.json"))).RootElement;
 
@@ -54,7 +54,7 @@ public class ReferenceSetTests
     {
         foreach (JsonProperty font in Manifest().GetProperty("fonts").EnumerateObject())
         {
-            byte[] data = File.ReadAllBytes(Repository.Path("third_party", "fonts", "liberation", font.Name));
+            byte[] data = File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", font.Name));
             Assert.Equal(font.Value.GetString(), Convert.ToHexStringLower(SHA256.HashData(data)));
         }
     }

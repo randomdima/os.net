@@ -15,10 +15,11 @@ import ctypes
 import json
 import os
 import sys
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONTS = os.path.join(ROOT, "third_party", "fonts", "liberation")
-OUT = os.path.join(ROOT, "tests", "ui-reference", "text")
+ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
+FONTS = os.path.join(ROOT, "third_party/fonts/liberation")
+OUT = os.path.join(ROOT, "tests/ui-reference/text")
 
 # ASCII, Latin-1 (accented letters are composite glyphs in these fonts), and the punctuation UI text uses.
 CHARACTERS = list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)) + [
@@ -123,7 +124,7 @@ PROBES = ["AVA To Wa Ty Yo LT P. r, f) ff fi fl ffi", "Kerning pairs: AVA, To, W
 
 def page_texts():
     texts = []
-    reference = os.path.join(ROOT, "tests", "ui-reference")
+    reference = os.path.join(ROOT, "tests/ui-reference")
     for name in sorted(os.listdir(reference)):
         if name.endswith(".json") and not name.endswith(".style.json") and name != "references.json":
             with open(os.path.join(reference, name)) as f:

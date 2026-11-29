@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / 'ui' / 'OsNet.Ui' / 'Css' / 'NamedColors.g.cs'
+OUT = next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()) / 'ui/OsNet.Ui/Css/NamedColors.g.cs'
 
 NAMES = """aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
 cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen

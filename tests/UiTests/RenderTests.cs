@@ -91,7 +91,7 @@ public class RenderTests(ITestOutputHelper output)
         var data = new TheoryData<string, string>();
         foreach (string page in PaintTests.Pages)
         {
-            string html = File.ReadAllText(Repository.Path("tests", "ui-reference", "pages", page + ".html"));
+            string html = File.ReadAllText(Repository.Path("tests/ui-reference/pages", page + ".html"));
             foreach (System.Text.RegularExpressions.Match state in System.Text.RegularExpressions.Regex.Matches(html, "<meta\\s+name=\"osnet-state\"\\s+content=\"([^ ]+) "))
                 data.Add(page, state.Groups[1].Value);
         }
@@ -112,7 +112,7 @@ public class RenderTests(ITestOutputHelper output)
             output.WriteLine($"no Vulkan: {problem}");
             return;
         }
-        string html = File.ReadAllText(Repository.Path("tests", "ui-reference", "pages", page + ".html"));
+        string html = File.ReadAllText(Repository.Path("tests/ui-reference/pages", page + ".html"));
         string[] spec = System.Text.RegularExpressions.Regex.Match(html, $"<meta\\s+name=\"osnet-state\"\\s+content=\"{state} ([^\"]+)\"").Groups[1].Value.Split(' ');
         (DocumentView view, float width, float height) = IncrementalTests.View(page);
         if (spec[0] == "scroll")
@@ -178,7 +178,7 @@ public class RenderTests(ITestOutputHelper output)
     private void Compare(string name, uint[] pixels, int width, int height)
     {
         string page = name;
-        (int refWidth, int refHeight, uint[] reference) = Png.Read(Repository.Path("tests", "ui-reference", name + ".png"));
+        (int refWidth, int refHeight, uint[] reference) = Png.Read(Repository.Path("tests/ui-reference", name + ".png"));
         Assert.Equal((refWidth, refHeight), (width, height));
         int over8 = 0, over32 = 0, worst = 0;
         var diff = new uint[pixels.Length];
@@ -195,7 +195,7 @@ public class RenderTests(ITestOutputHelper output)
         output.WriteLine($"{page}: {share8:0.000}% of pixels differ by more than 8, {share32:0.000}% by more than 32, worst {worst}");
         if (Environment.GetEnvironmentVariable("OSNET_RENDER_DUMP") == "1")
         {
-            string directory = Repository.Path(".tmp", "ui-render");
+            string directory = Repository.Path(".tmp/ui-render");
             Directory.CreateDirectory(directory);
             Png.Write(Path.Combine(directory, page + ".actual.png"), width, height, pixels);
             Png.Write(Path.Combine(directory, page + ".diff.png"), width, height, diff);

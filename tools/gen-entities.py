@@ -10,7 +10,7 @@ import html.entities
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / 'ui' / 'OsNet.Ui' / 'Generated' / 'Entities.g.cs'
+OUT = next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()) / 'ui/OsNet.Ui/Generated/Entities.g.cs'
 
 
 def literal(text):

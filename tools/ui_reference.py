@@ -24,12 +24,13 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PAGES = os.path.join(ROOT, "tests", "ui-reference", "pages")
-REFERENCES = os.path.join(ROOT, "tests", "ui-reference")
-WORK = os.path.join(ROOT, "build", "ui-reference")
-FONTS = os.path.join(ROOT, "third_party", "fonts", "liberation")
+ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
+PAGES = os.path.join(ROOT, "tests/ui-reference/pages")
+REFERENCES = os.path.join(ROOT, "tests/ui-reference")
+WORK = os.path.join(ROOT, "build/ui-reference")
+FONTS = os.path.join(ROOT, "third_party/fonts/liberation")
 DEFAULT_VIEWPORT = (640, 400)
 GEOMETRY_ID = "__osnet_geometry"
 
@@ -42,7 +43,7 @@ FLAGS = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
          "--force-device-scale-factor=1", "--force-color-profile=srgb"]
 
 # The longhands of the engine's registry: Chromium's computed value of each is dumped for every element (U1.3's oracle).
-PROPERTIES = os.path.join(ROOT, "ui", "OsNet.Ui", "Css", "properties.txt")
+PROPERTIES = os.path.join(ROOT, "ui/OsNet.Ui/Css/properties.txt")
 
 
 def longhands():

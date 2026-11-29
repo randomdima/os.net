@@ -12,7 +12,7 @@ set -euo pipefail
 
 src=${1:?usage: build-native-jit.sh <runtime-sources> <out-dir>}/src
 out=${2:?usage: build-native-jit.sh <runtime-sources> <out-dir>}
-here=$(cd "$(dirname "$0")/.." && pwd)
+here=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 mkdir -p "$out/obj"
 
 # -fstack-clash-protection: frames larger than a page probe each page, so overflow hits the stack's guard

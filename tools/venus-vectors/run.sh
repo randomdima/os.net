@@ -3,7 +3,7 @@
 # compiler and Python's mako for venus-protocol's own generator, which this installs into .tmp/venus-vectors/venv
 # from the configured package index. Not part of the build: the generated file is checked in.
 set -eu
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 work=$root/.tmp/venus-vectors
 mkdir -p "$work/include"
 [ -x "$work/venv/bin/python" ] || { python3 -m venv "$work/venv" && "$work/venv/bin/pip" install -q mako; }

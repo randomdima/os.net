@@ -11,7 +11,7 @@ internal static class Repository
     {
         for (string directory = AppContext.BaseDirectory; directory != null; directory = System.IO.Path.GetDirectoryName(directory))
         {
-            if (File.Exists(System.IO.Path.Combine(directory, "UI-Engine-Plan.md")))
+            if (File.Exists(System.IO.Path.Combine(directory, "global.json")))
                 return directory;
         }
         throw new InvalidOperationException("the repository root is not above " + AppContext.BaseDirectory);

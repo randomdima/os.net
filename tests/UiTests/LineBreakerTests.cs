@@ -21,7 +21,7 @@ public class LineBreakerTests
     [Fact]
     public void BreaksAreIcusAsChromiumBreaksLines()
     {
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", "text", "breaks.json")));
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text/breaks.json")));
         var breaks = new List<BreakOpportunity>();
         var mismatches = new List<string>();
         int compared = 0;

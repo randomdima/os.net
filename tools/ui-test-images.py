@@ -4,8 +4,9 @@ interlacing the decoder handles, made here so their bytes are known. Run once; t
 import os
 import struct
 import zlib
+from pathlib import Path
 
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "ui-reference", "pages", "images")
+OUT = os.path.join(str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists())), "tests/ui-reference/pages/images")
 
 
 def chunk(kind, body):

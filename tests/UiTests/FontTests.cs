@@ -12,9 +12,9 @@ public class FontTests
     [MemberData(nameof(Fonts))]
     public void TheReaderAgreesWithHarfBuzz(string file)
     {
-        Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party", "fonts", "liberation", file)), out string error);
+        Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", file)), out string error);
         Assert.True(font != null, error);
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", "text", Path.ChangeExtension(file, ".json"))));
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text", Path.ChangeExtension(file, ".json"))));
         JsonElement root = reference.RootElement;
         Assert.Equal(root.GetProperty("upem").GetInt32(), font.UnitsPerEm);
         Assert.Equal(root.GetProperty("glyph_count").GetInt32(), font.GlyphCount);

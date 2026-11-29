@@ -12,7 +12,7 @@ set -euo pipefail
 
 src=${1:?usage: build-native-gc.sh <runtime-sources> <out-dir>}/src
 out=${2:?usage: build-native-gc.sh <runtime-sources> <out-dir>}
-here=$(cd "$(dirname "$0")/.." && pwd)
+here=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 mkdir -p "$out/gc-obj"
 
 codegen=(-O2 -fno-pic -mcmodel=kernel -mno-red-zone -fno-stack-protector -fstack-clash-protection -fno-omit-frame-pointer

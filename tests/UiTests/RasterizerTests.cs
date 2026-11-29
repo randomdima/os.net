@@ -9,14 +9,14 @@ public class RasterizerTests
     [Fact]
     public void MasksAgreeWithFreeType()
     {
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", "text", "masks.json")));
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text/masks.json")));
         var rasterizer = new GlyphRasterizer();
         var mismatches = new List<string>();
         int pixels = 0, maxDifference = 0, over4 = 0;
         long totalDifference = 0;
         foreach (JsonProperty file in reference.RootElement.GetProperty("fonts").EnumerateObject())
         {
-            Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party", "fonts", "liberation", file.Name)), out _)!;
+            Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", file.Name)), out _)!;
             foreach (JsonElement entry in file.Value.EnumerateArray())
             {
                 int size = entry.GetProperty("size").GetInt32(), glyph = entry.GetProperty("glyph").GetInt32();

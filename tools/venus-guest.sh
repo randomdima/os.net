@@ -23,7 +23,7 @@ for arg in "$@"; do
     esac
 done
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 work=$root/.tmp/venus
 mkdir -p "$work/dl" "$work/seed"
 base=$work/dl/fedora$release.qcow2

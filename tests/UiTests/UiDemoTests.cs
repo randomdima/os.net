@@ -311,7 +311,7 @@ public class UiDemoTests
         if (Environment.GetEnvironmentVariable("OSNET_RENDER_DUMP") != "1" || RenderTests.Device.Value.Device is not { } device)
             return;
         using var demo = new Demo(width, height);
-        string directory = Repository.Path(".tmp", "ui-render");
+        string directory = Repository.Path(".tmp/ui-render");
         Directory.CreateDirectory(directory);
         foreach (string tab in new[] { "dashboard", "form", "data", "widgets", "events", "scroll" })
         {

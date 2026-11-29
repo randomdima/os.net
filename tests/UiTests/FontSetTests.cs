@@ -8,7 +8,7 @@ public class FontSetTests
     private static FontSet Load()
     {
         var errors = new List<string>();
-        FontSet set = FontSet.Load(Repository.Path("third_party", "fonts", "liberation"), errors);
+        FontSet set = FontSet.Load(Repository.Path("third_party/fonts/liberation"), errors);
         Assert.Empty(errors);
         return set;
     }
