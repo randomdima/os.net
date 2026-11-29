@@ -44,7 +44,14 @@ public class RenderTests(ITestOutputHelper output)
         using var renderer = new UiRenderer(device, Glyphs.Value, engine.Images);
         renderer.SetDisplayList(list);
         using var target = new UiOffscreen(device, list.Width, list.Height);
-        uint[] pixels = target.Render(renderer).ToArray();
+        uint[] first = target.Render(renderer).ToArray();
+        // Frames again from the same renderer, through its other slots: each must be the first one again.
+        for (int again = 0; again < 3; again++)
+        {
+            renderer.SetDisplayList(list);
+            Assert.True(target.Render(renderer).SequenceEqual(first), $"{page}: frame {again + 2} differs from the first");
+        }
+        uint[] pixels = first;
         for (int i = 0; i < pixels.Length; i++)
             pixels[i] &= 0xFFFFFF;
         output.WriteLine($"{page}: {list.Width}x{list.Height} on {device.Name}: {renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.ImageCount} images, {renderer.BatchCount} batches");

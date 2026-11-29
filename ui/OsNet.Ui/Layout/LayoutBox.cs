@@ -99,8 +99,10 @@ namespace OsNet.Ui.Layout
         internal bool CollapsesThrough;
 
         /// <summary>A text run's fragments, or an inline box's pieces, one per line it is on, relative to its container's border box.</summary>
-        internal readonly List<TextFragment> Fragments = new List<TextFragment>();
-        internal readonly List<LayoutRect> Pieces = new List<LayoutRect>();
+        internal List<TextFragment> Fragments => _fragments ??= new List<TextFragment>();
+        internal List<LayoutRect> Pieces => _pieces ??= new List<LayoutRect>();
+        private List<TextFragment> _fragments;
+        private List<LayoutRect> _pieces;
 
         /// <summary>
         /// A replaced element (<c>img</c>): no children; sized by its image's intrinsic size (0 when it has none), its

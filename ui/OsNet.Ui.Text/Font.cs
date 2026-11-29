@@ -37,6 +37,10 @@ namespace OsNet.Ui.Text
         private readonly int _horizontalMetrics;
         private readonly int _cmapOffset;               // the chosen subtable, within the cmap table
         private readonly ushort _cmapFormat;
+        private readonly ReadOnlyMemory<byte> _cmap, _hmtx, _loca, _glyf;
+
+        /// <summary>The glyphs of the first code points, looked up once each (-1: not yet).</summary>
+        private readonly int[] _latin = new int[0x250];
 
         private Font(FontFile file)
         {
@@ -48,6 +52,9 @@ namespace OsNet.Ui.Text
             _horizontalMetrics = U16(hhea, 34);
             (Ascender, Descender, LineGap) = VerticalMetrics(file, hhea);
             (_cmapOffset, _cmapFormat) = ChooseCmap(file.Table(Cmap));
+            _cmap = file.TableMemory(Cmap)[_cmapOffset..];
+            (_hmtx, _loca, _glyf) = (file.TableMemory(Hmtx), file.TableMemory(Loca), file.TableMemory(Glyf));
+            Array.Fill(_latin, -1);
             Kerning = Kerning.For(file);
             ReadOnlySpan<byte> os2 = file.Table(Os2);
             Weight = os2.Length >= 6 ? U16(os2, 4) : 400;
@@ -154,9 +161,17 @@ namespace OsNet.Ui.Text
         /// <summary>The glyph for <paramref name="codePoint"/>; 0 (.notdef) when the font has none.</summary>
         public int GlyphFor(int codePoint)
         {
-            ReadOnlySpan<byte> table = _file.Table(Cmap)[_cmapOffset..];
-            return _cmapFormat == 12 ? Format12(table, codePoint) : Format4(table, codePoint);
+            if ((uint)codePoint < (uint)_latin.Length)
+            {
+                int known = _latin[codePoint];
+                if (known >= 0)
+                    return known;
+                return _latin[codePoint] = Lookup(codePoint);
+            }
+            return Lookup(codePoint);
         }
+
+        private int Lookup(int codePoint) => _cmapFormat == 12 ? Format12(_cmap.Span, codePoint) : Format4(_cmap.Span, codePoint);
 
         private static int Format12(ReadOnlySpan<byte> table, int codePoint)
         {
@@ -212,7 +227,7 @@ namespace OsNet.Ui.Text
         /// <summary>The glyph's advance width in font units (the last long metric's for glyphs past them, as hmtx defines).</summary>
         public int Advance(int glyph)
         {
-            ReadOnlySpan<byte> hmtx = _file.Table(Hmtx);
+            ReadOnlySpan<byte> hmtx = _hmtx.Span;
             int index = Math.Min(glyph, _horizontalMetrics - 1);
             return U16(hmtx, index * 4);
         }
@@ -223,10 +238,10 @@ namespace OsNet.Ui.Text
         {
             if ((uint)glyph >= (uint)GlyphCount)
                 return ReadOnlySpan<byte>.Empty;
-            ReadOnlySpan<byte> loca = _file.Table(Loca);
+            ReadOnlySpan<byte> loca = _loca.Span;
             int start = _longLoca ? (int)U32(loca, glyph * 4) : U16(loca, glyph * 2) * 2;
             int end = _longLoca ? (int)U32(loca, glyph * 4 + 4) : U16(loca, glyph * 2 + 2) * 2;
-            return end > start ? _file.Table(Glyf)[start..end] : ReadOnlySpan<byte>.Empty;
+            return end > start ? _glyf.Span[start..end] : ReadOnlySpan<byte>.Empty;
         }
 
         /// <summary>The ink box from the glyph's header; zero for a glyph without outline.</summary>

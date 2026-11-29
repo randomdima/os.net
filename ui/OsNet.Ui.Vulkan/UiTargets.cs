@@ -153,8 +153,12 @@ namespace OsNet.Ui.Vulkan
         /// <summary>The screen wants another size: the swapchain was made anew, and the page should be laid out again at it.</summary>
         public bool Resized { get; private set; }
 
+        /// <summary>The last present's wait for a swapchain image, in milliseconds (the screen's pace, not work).</summary>
+        public double LastAcquireMilliseconds { get; private set; }
+
         /// <summary>
-        /// Presents a frame of the renderer's display list; returns the app thread's milliseconds for it. With
+        /// Presents a frame of the renderer's display list; returns the app thread's milliseconds of work for it (recording,
+        /// submitting, presenting; the wait for an image is <see cref="LastAcquireMilliseconds"/>). With
         /// <paramref name="readBack"/>, also copies the swapchain image into <see cref="Frame"/> and waits for it.
         /// </summary>
         public double Present(bool readBack = false)
@@ -169,8 +173,9 @@ namespace OsNet.Ui.Vulkan
                 }
                 ScreenPresenter.FrameTimes times = _presenter.Present(_scene, readBack ? _readBack : null);
                 FrameRead = readBack && times.Drawn;
-                Resized = times.Recreated || _presenter.SurfaceChanged();
-                return times.Acquire + times.Record + times.Submit + times.Present;
+                Resized = times.Recreated;
+                LastAcquireMilliseconds = times.Acquire;
+                return times.Record + times.Submit + times.Present;
             }
             catch (VulkanFailure e)
             {

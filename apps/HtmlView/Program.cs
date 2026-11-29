@@ -11,12 +11,13 @@ using OsNet.Ui.Style;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
 
-// htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME]:
+// htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N]:
 // shows a markup file full screen (UI-Engine-Plan.md §4.11), drawing a frame only when something changed: the page, or
 // the screen's size. SECONDS (before or after PATH) 0, the default, runs until the app is stopped; --hold ignores the
 // stop request. Off screen (--offscreen, or no screen) it renders one frame at --size, or at the page's osnet-viewport.
 // --dump writes the first frame as a binary PPM. --check fails when the page has errors. --fonts defaults to the app's
-// fonts directory, else /disk/fonts. --device prefers a Vulkan device by name (llvmpipe: lavapipe).
+// fonts directory, else /disk/fonts. --device prefers a Vulkan device by name (llvmpipe: lavapipe). --frames N measures
+// steady frames: the page painted and presented N more times, with what each costs the app thread and allocates.
 const string App = "htmlview";
 ViewerOptions options = ViewerOptions.Parse(args, out string error);
 if (options == null)
@@ -77,6 +78,18 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
         long started = Stopwatch.GetTimestamp();
         ReadOnlySpan<uint> frame = target.Render(renderer);
         Console.WriteLine($"{App}: frame drawn in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2} ms (record, submit, wait)");
+        if (options.Frames > 0)
+        {
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < options.Frames; i++)
+            {
+                renderer.SetDisplayList(page.List);
+                target.Render(renderer);
+            }
+            Console.WriteLine($"{App}: off screen over {options.Frames} frames: {Stopwatch.GetElapsedTime(start).TotalMilliseconds / options.Frames:F3} ms each (instances, record, submit, wait), " +
+                $"{(GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / options.Frames} B allocated per frame");
+        }
         if (options.Dump != null)
         {
             Ppm.Write(options.Dump, frame, width, height);
@@ -89,6 +102,8 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     page.Render(renderer, screen.Width, screen.Height, App);
     double cost = screen.Present(readBack: options.Dump != null);
     Console.WriteLine($"{App}: first frame presented, {cost:F2} ms on the app thread");
+    if (options.Frames > 0)
+        page.MeasureFrames(renderer, screen, options.Frames, App);
     if (options.Dump != null && screen.FrameRead)
     {
         Ppm.Write(options.Dump, screen.Frame, screen.Width, screen.Height);
@@ -142,6 +157,7 @@ internal sealed class Page
         _layout = new LayoutEngine(textPort, Diagnostics) { Images = Images };
     }
 
+    public DisplayList List => _list;
     public Diagnostics Diagnostics { get; }
     public IGlyphCache Glyphs { get; }
     public ImageStore Images { get; } = new ImageStore();
@@ -166,6 +182,36 @@ internal sealed class Page
             $"({_list.Commands.Count} commands), instances {Ms(painted, consumed):F2} ms ({renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.ImageCount} images, {renderer.BatchCount} draws)");
     }
 
+    /// <summary>
+    /// Steady frames: the page painted again into its display list, the renderer's instances rebuilt and a frame
+    /// presented, <paramref name="frames"/> times after as many to warm up; the app thread's time and allocations per frame.
+    /// </summary>
+    public void MeasureFrames(UiRenderer renderer, UiScreen screen, int frames, string app)
+    {
+        var painter = new Painter(_layout);
+        double paint = 0, instances = 0, present = 0, acquire = 0;
+        long allocated = 0;
+        for (int i = 0; i < 2 * frames; i++)
+        {
+            bool measured = i >= frames;
+            long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+            painter.Paint(_list);
+            long painted = Stopwatch.GetTimestamp();
+            renderer.SetDisplayList(_list);
+            long built = Stopwatch.GetTimestamp();
+            double presented = screen.Present();
+            if (!measured)
+                continue;
+            paint += Stopwatch.GetElapsedTime(start, painted).TotalMilliseconds;
+            instances += Stopwatch.GetElapsedTime(painted, built).TotalMilliseconds;
+            present += presented;
+            acquire += screen.LastAcquireMilliseconds;
+            allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Console.WriteLine($"{app}: steady over {frames} frames: paint {paint / frames:F3} ms, instances {instances / frames:F3} ms, " +
+            $"record, submit and present {present / frames:F3} ms (waiting for an image {acquire / frames:F2} ms), {allocated / frames} B allocated per frame");
+    }
+
     public static (int Width, int Height)? ParseSize(string text)
     {
         int x = text?.IndexOf('x') ?? -1;
@@ -177,7 +223,7 @@ internal sealed class Page
 internal sealed class ViewerOptions
 {
     public string Path;
-    public int Seconds;
+    public int Seconds, Frames;
     public (int Width, int Height)? Size;
     public bool Offscreen, Check, Hold;
     public string Dump, Device;
@@ -212,6 +258,10 @@ internal sealed class ViewerOptions
                     break;
                 case "--fonts" when value != null:
                     options.Fonts = value;
+                    i++;
+                    break;
+                case "--frames" when int.TryParse(value, out int frames) && frames > 0:
+                    options.Frames = frames;
                     i++;
                     break;
                 case "--device" when value != null:

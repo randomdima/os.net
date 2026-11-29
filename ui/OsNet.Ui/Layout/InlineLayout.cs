@@ -46,8 +46,9 @@ namespace OsNet.Ui.Layout
             public LayoutBox Box;               // the text run, inline box or atomic inline
             public ComputedStyle Style;
             public int Start, End;
-            public int[] SourceOffsets;
-            public float[] Prefix;              // Prefix[i]: advance of characters Start..Start+i
+            public int BreakSource;              // a forced break's offset in its text node
+            public float[] Prefix;              // Prefix[PrefixStart + i]: advance of characters Start..Start+i
+            public int PrefixStart;
             public FontMetrics Metrics;
             public int Font;
             public TextGlyph[] Glyphs;          // clusters relative to Start
@@ -64,14 +65,61 @@ namespace OsNet.Ui.Layout
         /// <remarks>Each call works on state of its own: an inline-block's content is laid out while its line is.</remarks>
         public int Layout(LayoutBox box, int width)
         {
-            var work = new InlineLayout(engine);
-            string text = work.Prepare(box);
-            foreach (Item item in work._items)
+            InlineLayout work = Rent();
+            try
             {
-                item.Box.Fragments.Clear();
-                item.Box.Pieces.Clear();
+                string text = work.Prepare(box);
+                foreach (Item item in work._items)
+                {
+                    item.Box.Fragments.Clear();
+                    item.Box.Pieces.Clear();
+                }
+                return work.BreakLines(box, text, width);
             }
-            return work.BreakLines(box, text, width);
+            finally
+            {
+                _free.Add(work);
+            }
+        }
+
+        // Workers, one per level of nesting (an inline-block's content is laid out while its line is), reused with their buffers.
+        private readonly List<InlineLayout> _free = new List<InlineLayout>();
+
+        private InlineLayout Rent()
+        {
+            if (_free.Count == 0)
+                return new InlineLayout(engine);
+            InlineLayout work = _free[^1];
+            _free.RemoveAt(_free.Count - 1);
+            return work;
+        }
+
+        private readonly List<Item> _itemPool = new List<Item>();
+        private int _itemsUsed;
+        private readonly List<Placed> _placedPool = new List<Placed>();
+        private int _placedUsed;
+        private float[] _prefix = new float[1024];
+        private int _prefixUsed;
+        private readonly List<Placed> _line = new List<Placed>();
+        private readonly Dictionary<LayoutBox, (int Left, int Right)> _inlineBoxes = new Dictionary<LayoutBox, (int, int)>();
+
+        private Item NewItem(ItemKind kind, LayoutBox box, int start, int end)
+        {
+            if (_itemsUsed == _itemPool.Count)
+                _itemPool.Add(new Item());
+            Item item = _itemPool[_itemsUsed++];
+            (item.Kind, item.Box, item.Style, item.Start, item.End) = (kind, box, box.Style, start, end);
+            (item.BreakSource, item.Prefix, item.PrefixStart, item.Glyphs, item.InlineStart, item.InlineEnd) = (0, null, 0, null, 0, 0);
+            return item;
+        }
+
+        private Placed NewPlaced(Item item, int from, int to, int x, int width)
+        {
+            if (_placedUsed == _placedPool.Count)
+                _placedPool.Add(new Placed());
+            Placed placed = _placedPool[_placedUsed++];
+            (placed.Item, placed.From, placed.To, placed.X, placed.Width) = (item, from, to, x, width);
+            return placed;
         }
 
         private string Prepare(LayoutBox box)
@@ -79,6 +127,7 @@ namespace OsNet.Ui.Layout
             _items.Clear();
             _text.Clear();
             _sourceOffsets.Clear();
+            _itemsUsed = _placedUsed = _prefixUsed = 0;
             bool collapseSpace = true;
             Collect(box, ref collapseSpace);
             string text = _text.ToString();
@@ -91,16 +140,28 @@ namespace OsNet.Ui.Layout
         /// The content's min-content width (its widest piece between break opportunities) and max-content width (its widest
         /// line with only forced breaks), trailing spaces hanging, inline box edges and atomic inlines included.
         /// </summary>
-        public (int Min, int Max) IntrinsicWidths(LayoutBox box) => new InlineLayout(engine).Intrinsic(box);
+        public (int Min, int Max) IntrinsicWidths(LayoutBox box)
+        {
+            InlineLayout work = Rent();
+            try
+            {
+                return work.Intrinsic(box);
+            }
+            finally
+            {
+                _free.Add(work);
+            }
+        }
 
         private (int Min, int Max) Intrinsic(LayoutBox box)
         {
             string text = Prepare(box);
-            Item[] items = _items.ToArray();
+            List<Item> items = _items;
             int max = 0, line = 0, min = 0, piece = 0;
             int nextBreak = 0;
-            foreach (Item item in items)
+            for (int index = 0; index < items.Count; index++)
             {
+                Item item = items[index];
                 switch (item.Kind)
                 {
                     case ItemKind.Open:
@@ -137,7 +198,7 @@ namespace OsNet.Ui.Layout
                 }
                 piece += TextWidth(item, from, item.End);
                 line += TextWidth(item, item.Start, item.End);
-                if (item == items[^1] || items[Array.IndexOf(items, item) + 1].Kind == ItemKind.ForcedBreak)
+                if (index == items.Count - 1 || items[index + 1].Kind == ItemKind.ForcedBreak)
                     line -= TrailingSpaces(item, item.Start, item.End, text);
             }
             max = Math.Max(max, line);
@@ -158,23 +219,24 @@ namespace OsNet.Ui.Layout
                         break;
                     case BoxKind.Inline:
                         BlockLayout.BoxModel(child, 0);
-                        var open = new Item { Kind = ItemKind.Open, Box = child, Style = child.Style, Start = _text.Length, End = _text.Length };
+                        Item open = NewItem(ItemKind.Open, child, _text.Length, _text.Length);
                         open.InlineStart = child.MarginLeft + child.BorderLeft + child.PaddingLeft;
                         _items.Add(open);
                         if (child.Element?.Tag == KnownAtoms.Br)
                         {
-                            _items.Add(new Item { Kind = ItemKind.ForcedBreak, Box = child, Style = child.Style, Start = _text.Length, End = _text.Length + 1, SourceOffsets = [0] });
+                            _items.Add(NewItem(ItemKind.ForcedBreak, child, _text.Length, _text.Length + 1));
                             _text.Append('\n');
                             _sourceOffsets.Add(-1);
                             afterSpace = true;
                         }
                         Collect(child, ref afterSpace);
-                        _items.Add(new Item { Kind = ItemKind.Close, Box = child, Style = child.Style, Start = _text.Length, End = _text.Length,
-                                              InlineEnd = child.PaddingRight + child.BorderRight + child.MarginRight });
+                        Item close = NewItem(ItemKind.Close, child, _text.Length, _text.Length);
+                        close.InlineEnd = child.PaddingRight + child.BorderRight + child.MarginRight;
+                        _items.Add(close);
                         break;
                     default:
                         // An atomic inline (inline-block): a replaced character in the text for breaking, laid out as a block.
-                        _items.Add(new Item { Kind = ItemKind.Atomic, Box = child, Style = child.Style, Start = _text.Length, End = _text.Length + 1 });
+                        _items.Add(NewItem(ItemKind.Atomic, child, _text.Length, _text.Length + 1));
                         _text.Append('￼');
                         _sourceOffsets.Add(-1);
                         afterSpace = false;
@@ -189,7 +251,7 @@ namespace OsNet.Ui.Layout
             int whiteSpace = run.Style[CssProperty.WhiteSpace].Keyword;
             bool preserveSpaces = whiteSpace is CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces;
             bool preserveBreaks = preserveSpaces || whiteSpace == CssKeywords.PreLine;
-            var item = new Item { Kind = ItemKind.Text, Box = run, Style = run.Style, Start = _text.Length };
+            Item item = NewItem(ItemKind.Text, run, _text.Length, _text.Length);
             string data = run.Text.Data;
             for (int i = 0; i < data.Length; i++)
             {
@@ -198,10 +260,12 @@ namespace OsNet.Ui.Layout
                 {
                     // A preserved line break ends the line: the text so far is one item, the break another.
                     Close(item);
-                    _items.Add(new Item { Kind = ItemKind.ForcedBreak, Box = run, Style = run.Style, Start = _text.Length, End = _text.Length + 1, SourceOffsets = [i] });
+                    Item forced = NewItem(ItemKind.ForcedBreak, run, _text.Length, _text.Length + 1);
+                    forced.BreakSource = i;
+                    _items.Add(forced);
                     _text.Append('\n');
                     _sourceOffsets.Add(i);
-                    item = new Item { Kind = ItemKind.Text, Box = run, Style = run.Style, Start = _text.Length };
+                    item = NewItem(ItemKind.Text, run, _text.Length, _text.Length);
                     afterSpace = true;
                     continue;
                 }
@@ -224,10 +288,7 @@ namespace OsNet.Ui.Layout
         {
             item.End = _text.Length;
             if (item.End > item.Start)
-            {
-                item.SourceOffsets = _sourceOffsets.GetRange(item.Start, item.End - item.Start).ToArray();
                 _items.Add(item);
-            }
         }
 
         // ---- shaping ----
@@ -249,19 +310,24 @@ namespace OsNet.Ui.Layout
                     continue;
                 engine.Text.Shape(font, size, text.AsSpan(item.Start, item.End - item.Start), _glyphs);
                 item.Glyphs = _glyphs.ToArray();
-                var prefix = new float[item.End - item.Start + 1];
+                int length = item.End - item.Start + 1;
+                if (_prefixUsed + length > _prefix.Length)
+                    _prefix = new float[Math.Max(_prefix.Length * 2, length)];     // earlier items keep the old array, which holds their sums
+                Span<float> prefix = _prefix.AsSpan(_prefixUsed, length);
+                prefix.Clear();
                 foreach (TextGlyph glyph in _glyphs)
                     prefix[glyph.Cluster + 1] += glyph.Advance;
                 for (int i = 1; i < prefix.Length; i++)
                     prefix[i] += prefix[i - 1];
-                item.Prefix = prefix;
+                (item.Prefix, item.PrefixStart) = (_prefix, _prefixUsed);
+                _prefixUsed += length;
             }
         }
 
         /// <summary>The width of characters [from, to) of a text item, rounded up to the layout unit as Chromium snaps a text fragment's width.</summary>
         private static int TextWidth(Item item, int from, int to)
         {
-            float width = item.Prefix[to - item.Start] - item.Prefix[from - item.Start];
+            float width = item.Prefix[item.PrefixStart + to - item.Start] - item.Prefix[item.PrefixStart + from - item.Start];
             return (int)MathF.Ceiling(width * LayoutUnits.PerPixel - 0.001f);
         }
 
@@ -288,7 +354,7 @@ namespace OsNet.Ui.Layout
                 if (item.Kind == ItemKind.Atomic)
                     engine.Block.Layout(item.Box, available, -1, shrinkToFit: true);
             }
-            var line = new List<Placed>();
+            List<Placed> line = _line;
             int y = 0, start = SkipSpaces(0, text), breakIndex = 0;
             while (start < text.Length || (start == text.Length && HasEdgesAt(start) && y == 0))
             {
@@ -320,7 +386,15 @@ namespace OsNet.Ui.Layout
         }
 
 
-        private bool HasEdgesAt(int position) => _items.Exists(i => i.Kind is ItemKind.Open or ItemKind.Close && i.Start == position);
+        private bool HasEdgesAt(int position)
+        {
+            foreach (Item item in _items)
+            {
+                if (item.Kind is ItemKind.Open or ItemKind.Close && item.Start == position)
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>Past the collapsible spaces at a line's start.</summary>
         private int SkipSpaces(int position, string text)
@@ -377,32 +451,33 @@ namespace OsNet.Ui.Layout
         private List<Placed> Line(List<Placed> line, int start, int end, string text)
         {
             line.Clear();
+            _placedUsed = 0;
             int x = 0;
             foreach (Item item in _items)
             {
                 switch (item.Kind)
                 {
                     case ItemKind.Open when item.Start >= start && item.Start < end || (item.Start == end && end == text.Length && item.Start == start):
-                        line.Add(new Placed { Item = item, X = x });
+                        line.Add(NewPlaced(item, 0, 0, x, 0));
                         x += item.InlineStart;
                         break;
                     case ItemKind.Close when item.Start > start && item.Start <= end || (item.Start == start && start == end):
                         x += item.InlineEnd;
-                        line.Add(new Placed { Item = item, X = x });
+                        line.Add(NewPlaced(item, 0, 0, x, 0));
                         break;
                     case ItemKind.Atomic when item.Start >= start && item.Start < end:
-                        line.Add(new Placed { Item = item, X = x + item.Box.MarginLeft, Width = item.Box.Width });
+                        line.Add(NewPlaced(item, 0, 0, x + item.Box.MarginLeft, item.Box.Width));
                         x += item.Box.MarginLeft + item.Box.Width + item.Box.MarginRight;
                         break;
                     case ItemKind.ForcedBreak when item.Start >= start && item.Start < end:
                         if (item.Box.Kind == BoxKind.Text)
-                            line.Add(new Placed { Item = item, From = item.Start, To = item.Start, X = x, Width = 0 });
+                            line.Add(NewPlaced(item, item.Start, item.Start, x, 0));
                         break;
                     case ItemKind.Text when item.End > start && item.Start < end:
                     {
                         int from = Math.Max(start, item.Start), to = Math.Min(end, item.End);
                         int width = TextWidth(item, from, to);
-                        line.Add(new Placed { Item = item, From = from, To = to, X = x, Width = width });
+                        line.Add(NewPlaced(item, from, to, x, width));
                         x += width;
                         break;
                     }
@@ -488,7 +563,8 @@ namespace OsNet.Ui.Layout
                 descent = Math.Max(descent, d);
             }
             int baseline = top + ascent;
-            var inlineBoxes = new Dictionary<LayoutBox, (int Left, int Right)>();
+            Dictionary<LayoutBox, (int Left, int Right)> inlineBoxes = _inlineBoxes;
+            inlineBoxes.Clear();
             foreach (Placed placed in line)
             {
                 Item item = placed.Item;
@@ -500,8 +576,8 @@ namespace OsNet.Ui.Layout
                         if (item.Box.Kind != BoxKind.Text)
                             break;
                         var rect = new LayoutRect(container.ContentLeft + offset + placed.X, container.ContentTop + baseline - contentAscent, placed.Width, contentHeight);
-                        int start = item.Kind == ItemKind.ForcedBreak ? item.SourceOffsets[0] : item.SourceOffsets[placed.From - item.Start];
-                        int end = item.Kind == ItemKind.ForcedBreak ? start + 1 : placed.To > placed.From ? item.SourceOffsets[placed.To - 1 - item.Start] + 1 : start;
+                        int start = item.Kind == ItemKind.ForcedBreak ? item.BreakSource : _sourceOffsets[placed.From];
+                        int end = item.Kind == ItemKind.ForcedBreak ? start + 1 : placed.To > placed.From ? _sourceOffsets[placed.To - 1] + 1 : start;
                         item.Box.Fragments.Add(new TextFragment(rect, start, end)
                         {
                             Font = item.Font, Size = item.Style.FontSize, Ascent = contentAscent,

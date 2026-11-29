@@ -707,3 +707,50 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - **Budgets:** 2% over 8 and 0.2% over 32.
   - **The residue:** anti-aliasing of thin rounded rings (the chips) and per-glyph rasterisation detail. No text block is offset as a whole.
 - **Tests:** 204 in `tests/UiTests`. Without Vulkan, the render tests pass and say why.
+
+**U1.9 result (done, 2026-11-29, apart from the style-speed decision below).** The viewer shows the reference pages in the guest and has images. Budgets were measured in the guest and profiled with the nucleus's sampling profiler.
+
+- **Viewer in the guest** (part 1, `9a53c81`):
+  - `htmlview` and the engine's assemblies are on the data disk, with the fonts (`/disk/fonts`) and the reference pages (`/disk/pages`).
+  - The GPU harness gains four page scenes: `page-text`, `page-flex`, `page-panel` and `page-images`, laid out at 640×400. Their swapchain, scanout and off-screen frames in the Venus guest are bit-identical to host RADV.
+  - An idle page submits nothing: each run shows one frame.
+- **Inflate** (part 2, `08c3f15`): `System.IO.Compression`'s native zlib shim is in `OsNet.Platform`, for every app, as the user decided (§10).
+- **Images** (part 3, `8e1752a`):
+  - PNG (every colour type and depth, palettes, tRNS, Adam7), decoded off the UI thread before the first layout.
+  - `img` as a replaced box.
+  - An image pipeline with premultiplied textures.
+  - The reference harness now measures geometry on `load`.
+  - The new page `07-images` is within the render budget on lavapipe.
+- **Guest measurements:** KVM, 4 CPUs, warm code cache; the spike's page of 2,852 elements (`spikes/u1-html/run-guest.sh`, `KEEP=1`); the viewer's `--frames N` for steady frames.
+
+  | Stage | Target | Measured (median) | |
+  |---|---|---|---|
+  | Parse markup | ≤ 0.5 ms | 0.52 ms (min 0.48) | about met |
+  | Parse CSS and build the index | ≤ 0.5 ms | 0.53 ms | about met |
+  | Style every element | ≤ 1.5 ms | 5.05 ms | missed: decision pending |
+  | Restyle a subtree of 178 elements | ≤ 0.1 ms | 0.147 ms | missed |
+  | Lay out the page | ≤ 3 ms | 5.2 ms (was 18.8 ms), 4.2 MB allocated | missed |
+  | Build the display list | ≤ 1 ms | 0.57 ms, 8 KiB allocated | met |
+  | Record, submit and present a frame (panel) | ≤ 0.2 ms CPU | 0.10 ms | met |
+  | Record, submit and present a frame (images page) | ≤ 0.2 ms CPU | 0.34 ms (one descriptor bind per image) | missed |
+  | Steady frame: paint plus instances | — | 0.03–0.05 ms | |
+  | Allocated per frame once warm | 0 B | 1 B on average (≈300 B over 300 frames) | about met |
+  | Idle page | 0 submissions | 0 | met |
+  | File to first frame, warm | ≤ 50 ms | about 45 ms (`04-panel`: load 33 ms, style 1.6, layout 5.6, paint 1.1, instances 0.9, present 3.7) | met |
+  | First use in a process | ≤ 100 ms | about 290 ms on the first run after boot | missed (JIT) |
+
+- **Layout, fixed by profiling** (18.8 → 5.2 ms):
+  - **Line-break classes:** `Array.BinarySearch<int>` goes through a generic comparer that os.net's JIT does not devirtualise, and it was ~24% of layout. It is now a direct table below U+3000 and a written-out search.
+  - **Text-port caches:** shaping, line breaks, font matching and metrics are now cached by their inputs. Shaping and breaks use span-keyed alternate lookups, so a hit allocates nothing.
+  - **Font tables:** fonts keep their table memory, plus a glyph table for the first code points.
+  - **Inline layout:** workers, items and line entries are pooled, and prefix sums and source offsets live in shared buffers. Allocation went from 13.5 MB to 4.2 MB.
+- **Where layout's time goes now:** reading computed values (`ComputedStyle` indexer, ~7%), rebuilding the box tree every pass (incremental layout is U3), and the glyph arrays kept per text item.
+- **Style, profiled for the decision** (§10):
+  - ~15% is value computation (`ComputeValues`, `GroupValues`), and ~13% selector matching (`MatchesSimple`, `MatchesFrom`).
+  - ~5% is allocation, and ~4% the ancestor filter (`AncestorsMayMatch`).
+  - The rest is cascade and custom properties.
+  - Typed groups address value computation and the reads in layout and paint, but not matching. On their own they are estimated to reach about 3 ms, not 1.5 ms.
+- **Found along the way:**
+  - **Blob scanout:** in the Venus guest, the second show of a blob scanout never completes, for the samples too (`run triangle`), so continuous presents hang in acquire. The copy present path (`gpu present copy`) works: 120 frames at 16.6 ms. It was seen while the host GPU was fully busy with other work. It needs a run on a quiet host before it is called a bug of the front end or of QEMU's blob path. Single-frame scenes, which is all the harness shows, are unaffected.
+  - **Paint:** layer sorting no longer uses `List.Sort` with a comparer, which allocated a delegate each paint.
+- **Tests:** 212 in `tests/UiTests`; the render tests now also check that a renderer draws the same frame again through its other slots. 11 in `tests/HostTests` for the shim.

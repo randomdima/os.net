@@ -12,10 +12,35 @@ namespace OsNet.Ui.Text
     {
         public const int EastAsian = 1 << 6, InitialQuote = 1 << 7, FinalQuote = 1 << 8, PictographicUnassigned = 1 << 9, Mark = 1 << 10;
 
-        public static int Of(int codePoint)
+        /// <summary>Below this, a direct table: Latin, Greek, Cyrillic and the common punctuation and symbols.</summary>
+        private const int DirectLimit = 0x3000;
+
+        private static readonly ushort[] s_direct = Direct();
+
+        private static ushort[] Direct()
         {
-            int index = Array.BinarySearch(Starts, codePoint);
-            return Values[index >= 0 ? index : ~index - 1];
+            var direct = new ushort[DirectLimit];
+            for (int i = 0; i < direct.Length; i++)
+                direct[i] = (ushort)Search(i);
+            return direct;
+        }
+
+        public static int Of(int codePoint) => (uint)codePoint < DirectLimit ? s_direct[codePoint] : Search(codePoint);
+
+        /// <summary>The last range starting at or before <paramref name="codePoint"/>; written out, as Array.BinarySearch's comparer is not devirtualised under os.net's JIT.</summary>
+        private static int Search(int codePoint)
+        {
+            int[] starts = Starts;
+            int low = 0, high = starts.Length - 1;
+            while (low < high)
+            {
+                int middle = (low + high + 1) >>> 1;
+                if (starts[middle] <= codePoint)
+                    low = middle;
+                else
+                    high = middle - 1;
+            }
+            return Values[low];
         }
     }
 

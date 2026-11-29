@@ -85,7 +85,10 @@ namespace OsNet.Ui.Text
         }
 
         /// <summary>The table with <paramref name="tag"/>, or an empty span when the font has none (tags are sorted: a binary search).</summary>
-        public ReadOnlySpan<byte> Table(uint tag)
+        public ReadOnlySpan<byte> Table(uint tag) => TableMemory(tag).Span;
+
+        /// <summary><see cref="Table"/> as memory, for readers that keep it: a lookup once, not per glyph.</summary>
+        public ReadOnlyMemory<byte> TableMemory(uint tag)
         {
             int low = 0, high = _tables.Length - 1;
             while (low <= high)
@@ -93,13 +96,13 @@ namespace OsNet.Ui.Text
                 int middle = (low + high) >>> 1;
                 uint found = _tables[middle].Tag;
                 if (found == tag)
-                    return new ReadOnlySpan<byte>(_data, _tables[middle].Offset, _tables[middle].Length);
+                    return new ReadOnlyMemory<byte>(_data, _tables[middle].Offset, _tables[middle].Length);
                 if (found < tag)
                     low = middle + 1;
                 else
                     high = middle - 1;
             }
-            return ReadOnlySpan<byte>.Empty;
+            return ReadOnlyMemory<byte>.Empty;
         }
 
         public bool Has(uint tag) => !Table(tag).IsEmpty;

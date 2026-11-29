@@ -22,11 +22,17 @@ namespace OsNet.Ui.Paint
     {
         private readonly record struct Layer(LayoutBox Box, int X, int Y, int Z);
 
-        private sealed class ByZ : IComparer<Layer>
+        /// <summary>Insertion sort by Z (unique: z-index, then tree order): layers are few and mostly in order, and List.Sort with a comparer allocates.</summary>
+        private void SortByZ(int first, int count)
         {
-            public static readonly ByZ Instance = new ByZ();
-
-            public int Compare(Layer a, Layer b) => a.Z.CompareTo(b.Z);
+            for (int i = first + 1; i < first + count; i++)
+            {
+                Layer layer = _layers[i];
+                int j = i - 1;
+                for (; j >= first && _layers[j].Z > layer.Z; j--)
+                    _layers[j + 1] = _layers[j];
+                _layers[j + 1] = layer;
+            }
         }
 
         // Stacks shared by the recursion: a context's layers, and a layer's clips, are a range at the end, removed when done.
@@ -134,7 +140,7 @@ namespace OsNet.Ui.Paint
             int first = _layers.Count;
             CollectLayers(box, x, y, x, y, first);
             int count = _layers.Count - first;
-            _layers.Sort(first, count, ByZ.Instance);       // unstable, but Z is unique: (z-index, tree order)
+            SortByZ(first, count);
 
             Decorate(box, x, y);
             for (int i = first; i < first + count; i++)
