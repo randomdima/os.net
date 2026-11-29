@@ -1,0 +1,13 @@
+<Project>
+  <!-- Import into an app's project to build it on the os.net UI: references every assembly beside this file, the ASP.NET Core
+       shared framework for Razor components, and copies the fonts beside the app, where UiHost looks for them. -->
+  <PropertyGroup>
+    <!-- No web root: the engine is not a browser, so the Razor SDK's static web asset manifests have no reader. -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Reference Include="$(MSBuildThisFileDirectory)*.dll" Private="true" />
+    <None Include="$(MSBuildThisFileDirectory)fonts/*" Link="fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

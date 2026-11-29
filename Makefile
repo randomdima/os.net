@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release android
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release sdk android
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -589,6 +589,26 @@ release:
 	cp apps/$(APP)/README.md $(BUILD)/release/$(RELEASE_NAME)/
 	cd $(BUILD)/release && zip -qr $(RELEASE_NAME).zip $(RELEASE_NAME)
 	@echo "release: $(BUILD)/release/$(RELEASE_NAME).zip"
+
+# The UI SDK for app developers outside this repository (ui/sdk/README.md): apps/UiDemo as a standalone project, with the
+# UI assemblies and their XML docs, Vortice.Vulkan and the fonts in its lib/ beside an MSBuild import that references them;
+# zipped as build/release/osnet-ui-sdk-<date>-<commit>.zip. Doc-comment warnings stay warnings here: the repository's
+# builds do not generate docs, so nothing else checks them.
+SDK_NAME = osnet-ui-sdk-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD)
+SDK_DIR = $(BUILD)/release/$(SDK_NAME)
+SDK_NOWARN = BL0006%3BCS1591%3BCS1573%3BCS1734%3BCS0419%3BCS1574%3BCS1572%3BCS1570%3BCS1571%3BCS1580%3BCS1584%3BCS1587%3BCS1658
+sdk:
+	rm -rf $(SDK_DIR) $(SDK_DIR).zip $(BUILD)/sdk-publish
+	dotnet publish apps/UiDemo -c Release -o $(BUILD)/sdk-publish --nologo -v q -p:DebugType=none -p:DebugSymbols=false \
+		-p:StaticWebAssetsEnabled=false -p:GenerateDocumentationFile=true -p:TreatWarningsAsErrors=false "-p:NoWarn=$(SDK_NOWARN)"
+	mkdir -p $(SDK_DIR)
+	cp -r ui/sdk/. $(SDK_DIR)/
+	mv $(SDK_DIR)/UiDemo.csproj.template $(SDK_DIR)/UiDemo.csproj
+	cp $(BUILD)/sdk-publish/OsNet.Ui*.dll $(BUILD)/sdk-publish/OsNet.Ui*.xml $(BUILD)/sdk-publish/Vortice.Vulkan.dll $(SDK_DIR)/lib/
+	cp -r $(BUILD)/sdk-publish/fonts $(SDK_DIR)/lib/
+	cp apps/UiDemo/*.cs apps/UiDemo/*.razor $(SDK_DIR)/
+	cd $(BUILD)/release && zip -qr $(SDK_NAME).zip $(SDK_NAME)
+	@echo "sdk: $(SDK_DIR).zip"
 
 # A UI app as an Android APK (apps/AndroidHost): APP's project with the Android platform, the class library trimmed to
 # what it uses, arm64, signed with this machine's debug key, as build/release/<app>-<date>-<commit>.apk. Needs the android
