@@ -4,6 +4,7 @@ using OsNet.Ui.Dom;
 using OsNet.Ui.Platform;
 using OsNet.Ui.Platform.Wayland;
 using OsNet.Ui.Platform.Win32;
+using OsNet.Ui.Platform.X11;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
 
@@ -282,10 +283,48 @@ public class PlatformTests
         Assert.Equal(0xFFFFFFFFu, At(cx + 10, cy + 10));
     }
 
+    // A German keyboard's row for Q as an XKB server shows it to core clients: q Q, the second layout's й Й, AltGr's @ Ω.
+    private static readonly uint[] s_q = [0x71, 0x51, 0x6ca, 0x6ea, 0x40, 0x7d9];
+
+    [Theory]
+    [InlineData(0u, 0x71u)]
+    [InlineData(X11Keys.Shift, 0x51u)]
+    [InlineData(X11Keys.Lock, 0x51u)]
+    [InlineData(X11Keys.Shift | X11Keys.Lock, 0x71u)]
+    [InlineData(X11Keys.Mod5, 0x40u)]
+    [InlineData(0x2000u, 0x6cau)]
+    [InlineData(0x2000u | X11Keys.Shift, 0x6eau)]
+    public void X11KeysReadTheCoreMappingsGroupsAndLevels(uint state, uint keysym) => Assert.Equal(keysym, X11Keys.KeysymFor(s_q, state));
+
+    [Fact]
+    public void X11CapsLockShiftsLettersOnlyAndNumLockTheKeypad()
+    {
+        Assert.Equal(0x31u, X11Keys.KeysymFor([0x31, 0x21], X11Keys.Lock));
+        Assert.Equal(0x1000414u, X11Keys.KeysymFor([0x1000434], X11Keys.Shift));     // a lone д: Д with Shift
+        Assert.Equal(0xc9u, X11Keys.KeysymFor([0xe9], X11Keys.Lock));                 // é
+        uint[] keypad = [0xff95, 0xffb7];                                             // KP_Home, KP_7
+        Assert.Equal(0xff95u, X11Keys.KeysymFor(keypad, 0));
+        Assert.Equal(0xffb7u, X11Keys.KeysymFor(keypad, X11Keys.Mod2));
+        Assert.Equal(0xff95u, X11Keys.KeysymFor(keypad, X11Keys.Mod2 | X11Keys.Shift));
+    }
+
+    [Fact]
+    public void X11ButtonsModifiersAndCursors()
+    {
+        Assert.Equal(0, X11Keys.ButtonOf(1));
+        Assert.Equal(2, X11Keys.ButtonOf(3));
+        Assert.Equal(3, X11Keys.ButtonOf(8));
+        Assert.Equal(-1, X11Keys.ButtonOf(X11Keys.WheelDown));
+        Assert.Equal(UiModifiers.Control | UiModifiers.Alt, X11Keys.ModifiersOf(X11Keys.Control | X11Keys.Mod1 | X11Keys.Mod2));
+        Assert.Equal(-1, X11Keys.GlyphOf(UiCursor.None));
+        Assert.Equal(68, X11Keys.GlyphOf(UiCursor.Default));
+        Assert.Equal(152, X11Keys.GlyphOf(UiCursor.Text));
+    }
+
     [Fact]
     public void NoPlatformWithoutADisplay()
     {
-        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is { Length: > 0 })
+        if (OperatingSystem.IsWindows() || new[] { "WAYLAND_DISPLAY", "DISPLAY", "OSNET_UI_PLATFORM" }.Any(v => Environment.GetEnvironmentVariable(v) is { Length: > 0 }))
             return;
         Assert.Null(UiHost.OpenPlatform("test", 100, 100, out string reason));
         Assert.StartsWith("no display", reason);
@@ -304,17 +343,17 @@ public class PlatformTests
     [InlineData(0xff55u, UiKey.PageUp)]
     [InlineData(0xff9bu, UiKey.PageDown)]
     [InlineData(0x61u, UiKey.Other)]
-    public void WaylandKeysymsMapToKeys(uint keysym, UiKey key) => Assert.Equal(key, WaylandKeys.KeyOf(keysym));
+    public void WaylandKeysymsMapToKeys(uint keysym, UiKey key) => Assert.Equal(key, Keysyms.KeyOf(keysym));
 
     [Fact]
     public void WaylandTextLeavesOutControlCharacters()
     {
-        Assert.Equal('a', WaylandKeys.TextOf('a'));
-        Assert.Equal('@', WaylandKeys.TextOf('@'));
-        Assert.Equal(0x1F600, WaylandKeys.TextOf(0x1F600));
-        Assert.Equal(0, WaylandKeys.TextOf(0x0D));
-        Assert.Equal(0, WaylandKeys.TextOf(0x7F));
-        Assert.Equal(0, WaylandKeys.TextOf(0));
+        Assert.Equal('a', Keysyms.TextOf('a'));
+        Assert.Equal('@', Keysyms.TextOf('@'));
+        Assert.Equal(0x1F600, Keysyms.TextOf(0x1F600));
+        Assert.Equal(0, Keysyms.TextOf(0x0D));
+        Assert.Equal(0, Keysyms.TextOf(0x7F));
+        Assert.Equal(0, Keysyms.TextOf(0));
     }
 
     [Fact]

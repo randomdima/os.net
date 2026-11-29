@@ -327,3 +327,19 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
   - **Vortice 3.4 already has what it needs:** `vkCreateMetalSurfaceEXT`, the `EnumeratePortabilityKHR` instance flag, and the macOS library names (`libvulkan.1.dylib`, `libMoltenVK.dylib`). The device must also enable `VK_KHR_portability_subset`.
   - **A gotcha:** `vkInitialize` succeeds for a library that is not there, so the loader must be probed first, as `VulkanSupport` does.
   - **Testing** needs a Mac, as Windows needs a Windows machine.
+
+**2026-11-29: X11.**
+
+- **The platform:** `OsNet.Ui.Platform.X11`, through libxcb alone. The window manager draws the frame, and Vulkan presents through `VK_KHR_xcb_surface`.
+  - **Keys:** read through the core keyboard mapping, so no XKB extension or `libxkbcommon-x11` is needed. The mapping gives two levels per group; the second layout (state bits 13-14) and AltGr's level 3 are handled. `libxkbcommon` only turns keysyms into text.
+  - **Auto-repeat:** the server's repeat (a release and a press at the same time) is folded into repeated presses.
+  - **Cursors:** from the core cursor font.
+  - **Close:** `WM_DELETE_WINDOW`.
+- **The keysym table** (keys and text) moved into the seam assembly (`Keysyms`), where Wayland and X11 share it.
+- **The platform choice on Linux:** Wayland when `WAYLAND_DISPLAY` is set, else X11 when `DISPLAY` is set. `OSNET_UI_PLATFORM` names one instead, so X11 can be tried under a Wayland session's XWayland.
+- **The startup check** adds libxcb and whether the X server can be reached.
+- **Proven:**
+  - libxcb loads, and the check runs;
+  - an unreachable server is reported with its fix;
+  - unit tests cover the key rules (groups, levels, Caps Lock, Num Lock), the buttons, the modifiers and the cursors.
+- **Not proven:** a window. This sandbox has no X server (no Xwayland or Xvfb), so X11 is tested by hand (W20).

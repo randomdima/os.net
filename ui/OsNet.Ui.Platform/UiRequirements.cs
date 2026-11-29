@@ -40,6 +40,7 @@ public static class LinuxPackages
         ["vulkan-driver"] = ("mesa-vulkan-drivers", "mesa-vulkan-drivers", "vulkan-radeon vulkan-intel", "libvulkan_radeon libvulkan_intel"),
         ["wayland-client"] = ("libwayland-client", "libwayland-client0", "wayland", "libwayland-client0"),
         ["xkbcommon"] = ("libxkbcommon", "libxkbcommon0", "libxkbcommon", "libxkbcommon0"),
+        ["xcb"] = ("libxcb", "libxcb1", "libxcb", "libxcb1"),
     };
 
     /// <summary>The family of the distribution an os-release file describes, by its ID and ID_LIKE.</summary>

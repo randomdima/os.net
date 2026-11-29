@@ -15,7 +15,7 @@ The same files run on Linux and on Windows.
   Both are on Microsoft's .NET download page. Run `dotnet --list-runtimes` to check: it should list both `Microsoft.NETCore.App 11.0.x` and `Microsoft.AspNetCore.App 11.0.x`.
 - **A GPU driver with Vulkan.** Current AMD, NVIDIA and Intel drivers include it.
 - **Windows:** Windows 10 or 11, x64.
-- **Linux:** a Wayland desktop session, such as GNOME or KDE.
+- **Linux:** a desktop session, either Wayland (GNOME, KDE) or X11 (Xfce, MATE, Cinnamon).
 
 ## Running
 
@@ -27,7 +27,7 @@ dotnet uidemo.dll
 
 To stop the app, close the window or press Ctrl+C in the terminal.
 
-If something the app needs is missing, the app says what is missing and how to install it, then stops. This covers Vulkan, the GPU driver, the Wayland libraries and a Wayland session.
+If something the app needs is missing, the app says what is missing and how to install it, then stops. This covers Vulkan, the GPU driver, the desktop session, and the Wayland or X11 libraries.
 
 To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
 - on Linux: `OSNET_UI_CHECK=1 dotnet uidemo.dll`;
@@ -35,7 +35,6 @@ To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
 
 ## Known limitations
 
-- **Linux:** an X11-only session is not supported.
 - **Windows:** the window's content does not update while you drag or resize it.
 - **High-DPI screens (scaling above 100 %):** text is not sharp.
 - **Copy and paste** works only inside the app.

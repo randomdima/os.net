@@ -15,6 +15,9 @@ namespace OsNet.Ui.Vulkan
 
         /// <summary>VK_KHR_win32_surface: an <c>HWND</c> of an <c>HINSTANCE</c>.</summary>
         Win32,
+
+        /// <summary>VK_KHR_xcb_surface: an X11 window on an <c>xcb_connection_t</c>.</summary>
+        Xcb,
     }
 
     /// <summary>
@@ -28,10 +31,10 @@ namespace OsNet.Ui.Vulkan
 
         public UiSurfaceKind Kind { get; }
 
-        /// <summary>The <c>wl_display*</c> or <c>HINSTANCE</c>; 0 for a display.</summary>
+        /// <summary>The <c>wl_display*</c>, <c>HINSTANCE</c> or <c>xcb_connection_t*</c>; 0 for a display.</summary>
         public nint Display { get; }
 
-        /// <summary>The <c>wl_surface*</c> or <c>HWND</c>; 0 for a display.</summary>
+        /// <summary>The <c>wl_surface*</c>, <c>HWND</c> or X11 window id; 0 for a display.</summary>
         public nint Window { get; }
 
         /// <summary>The GPU's first display, as os.net has it.</summary>
@@ -41,6 +44,8 @@ namespace OsNet.Ui.Vulkan
 
         public static UiSurface Win32(nint instance, nint window) => new UiSurface(UiSurfaceKind.Win32, instance, window);
 
+        public static UiSurface Xcb(nint connection, uint window) => new UiSurface(UiSurfaceKind.Xcb, connection, (nint)window);
+
         /// <summary>Whether the swapchain's extent follows the surface (a display's mode) rather than the window's size.</summary>
         public bool SizedBySurface => Kind == UiSurfaceKind.Display;
 
@@ -48,6 +53,7 @@ namespace OsNet.Ui.Vulkan
         {
             UiSurfaceKind.Wayland => ["VK_KHR_surface", "VK_KHR_wayland_surface"],
             UiSurfaceKind.Win32 => ["VK_KHR_surface", "VK_KHR_win32_surface"],
+            UiSurfaceKind.Xcb => ["VK_KHR_surface", "VK_KHR_xcb_surface"],
             _ => ScreenPresenter.InstanceExtensions,
         };
 
@@ -68,6 +74,12 @@ namespace OsNet.Ui.Vulkan
                 {
                     var info = new VkWin32SurfaceCreateInfoKHR { hinstance = Display, hwnd = Window };
                     Gpu.Check(gpu.InstanceApi.vkCreateWin32SurfaceKHR(&info, null, &surface), "vkCreateWin32SurfaceKHR");
+                    return surface;
+                }
+                case UiSurfaceKind.Xcb:
+                {
+                    var info = new VkXcbSurfaceCreateInfoKHR { connection = Display, window = (uint)Window };
+                    Gpu.Check(gpu.InstanceApi.vkCreateXcbSurfaceKHR(&info, null, &surface), "vkCreateXcbSurfaceKHR");
                     return surface;
                 }
                 default:

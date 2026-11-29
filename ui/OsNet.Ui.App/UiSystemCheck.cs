@@ -36,13 +36,10 @@ public static class UiSystemCheck
     {
         if (UiHost.DesktopPlatform == null)
         {
-            bool x11 = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"));
             return
             [
-                new UiRequirement("a Wayland session", UiRequirementState.Missing,
-                    x11 ? "this is an X11 session, which the app does not support yet" : "no desktop session (WAYLAND_DISPLAY is not set)",
-                    x11 ? "log out, and choose a Wayland session on the login screen (GNOME's default, or \"Plasma (Wayland)\")"
-                        : "run the app from a terminal of a Wayland desktop session"),
+                new UiRequirement("a desktop session", UiRequirementState.Missing, "neither WAYLAND_DISPLAY nor DISPLAY is set",
+                    "run the app from a terminal of a desktop session"),
             ];
         }
         using UiPlatform platform = UiHost.CreatePlatform(out string reason);
@@ -55,6 +52,7 @@ public static class UiSystemCheck
     {
         "Wayland" => UiSurface.Wayland(0, 0),
         "Win32" => UiSurface.Win32(0, 0),
+        "X11" => UiSurface.Xcb(0, 0),
         _ => null,
     };
 

@@ -59,7 +59,7 @@ public static class UiHost
         string name = DesktopPlatform;
         if (name == null)
         {
-            reason = "no display: neither os.net, Windows nor a Wayland session (WAYLAND_DISPLAY)";
+            reason = "no display: neither os.net, Windows, a Wayland session (WAYLAND_DISPLAY) nor an X server (DISPLAY)";
             return null;
         }
         Type type = Type.GetType($"OsNet.Ui.Platform.{name}.{name}Platform, OsNet.Ui.Platform.{name}", throwOnError: false);
@@ -71,9 +71,15 @@ public static class UiHost
         return (UiPlatform)Activator.CreateInstance(type);
     }
 
-    /// <summary>The desktop platform's name: Win32 on Windows, Wayland in a Wayland session, else null.</summary>
+    /// <summary>
+    /// The desktop platform's name: Win32 on Windows; on Linux Wayland in a Wayland session, else X11 with an X server; else
+    /// null. OSNET_UI_PLATFORM names one instead (X11 under a Wayland session's XWayland).
+    /// </summary>
     internal static string DesktopPlatform
-        => OperatingSystem.IsWindows() ? "Win32" : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ? "Wayland" : null;
+        => Environment.GetEnvironmentVariable("OSNET_UI_PLATFORM") is { Length: > 0 } chosen ? chosen
+            : OperatingSystem.IsWindows() ? "Win32"
+            : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ? "Wayland"
+            : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) ? "X11" : null;
 
     /// <summary>The size a window opens at: the page's osnet-viewport, else 1280×800.</summary>
     public static (int Width, int Height) WindowSize(UiPage page) => page.Viewport ?? (1280, 800);

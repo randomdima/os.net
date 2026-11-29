@@ -312,7 +312,7 @@ public sealed unsafe class WaylandPlatform : UiPlatform
             return;
         uint keysym = Xkb.StateKeyGetOneSym(_xkbState, keycode);
         _sink.Taken(Stopwatch.GetTimestamp());
-        _sink.Key(WaylandKeys.KeyOf(keysym), Modifiers(), WaylandKeys.TextOf(Xkb.KeysymToUtf32(keysym)), down);
+        _sink.Key(Keysyms.KeyOf(keysym), Modifiers(), Keysyms.TextOf(Xkb.KeysymToUtf32(keysym)), down);
     }
 
     private void Key(uint key, bool pressed)
