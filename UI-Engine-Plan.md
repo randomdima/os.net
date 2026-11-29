@@ -132,7 +132,7 @@ flowchart LR
   - New pseudo-classes (U3's `:hover`, `:focus`) are new kinds of simple tests that read element state flags.
 - **The user-agent stylesheet** is the subset of the WHATWG HTML rendering section's rules that U1's elements need. Ladybird's `Default.css` (BSD-2) is a reference that may be ported.
 - **U1's property and selector subset is UI-Plan §4.5's list.** Anything outside it produces a diagnostic naming the stylesheet location, and is otherwise ignored, as CSS ignores invalid declarations.
-- **Decided in U1.2:** `!important` is in U1. `@media` and `@font-face` are not: every at-rule is reported and ignored until a reference page needs one, when it arrives with that page (§8, scope creep).
+- **Decided in U1.2:** `!important` is in U1. `@media` and `@font-face` are not: every at-rule is reported and ignored until a reference page needs one, when it arrives with that page (§8, scope creep). `@keyframes` came in U3.6 and `@media` for uidemo's adaptive layout (Interaction-Plan.md §4.11.1).
 
 ### 4.5 Style
 

@@ -16,14 +16,16 @@ public class UiDemoTests
         public readonly DocumentView View;
         public readonly DomRenderer Razor;
         public readonly Interaction Interaction;
+        public readonly int Width, Height;
         private long _now;
 
-        public Demo()
+        public Demo(int width = 1280, int height = 800)
         {
+            (Width, Height) = (width, height);
             (Document, View) = HitTestTests.Page(UiDemo.DemoShell.Html, view => view.Animations.Clock = () => _now);
             Razor = new DomRenderer(Document);
             Razor.AddComponentAsync<UiDemo.DemoRoot>(Document.GetElementById("app")).GetAwaiter().GetResult();
-            View.Update(1280, 800);
+            View.Update(Width, Height);
             Interaction = new Interaction(View, View.Style);
         }
 
@@ -39,7 +41,7 @@ public class UiDemoTests
         public void Click(Element element)
         {
             _now += 1000;
-            View.Update(1280, 800);
+            View.Update(Width, Height);
             Layout.LayoutRect box = View.Layout.BoxOf(element);
             int x = (box.X + box.Width / 2) / 64, y = (box.Y + box.Height / 2) / 64;
             for (Element a = element.Parent as Element; a != null; a = a.Parent as Element)
@@ -51,7 +53,14 @@ public class UiDemoTests
             Interaction.PointerMove(x, y);
             Interaction.PointerDown(Interaction.PrimaryButton, x, y);
             Interaction.PointerUp(Interaction.PrimaryButton, x, y);
-            View.Update(1280, 800);
+            View.Update(Width, Height);
+        }
+
+        /// <summary>Lets transitions and animations finish.</summary>
+        public void Settle()
+        {
+            _now += 1000;
+            View.Update(Width, Height);
         }
 
         public void Press(UiKey key, int text = 0)
@@ -288,13 +297,20 @@ public class UiDemoTests
         Assert.True(demo.View.Scroll.Offset(outer).Y > 0);
     }
 
-    /// <summary>With OSNET_RENDER_DUMP=1, each tab drawn to .tmp/ui-render/uidemo.TAB.png, to look at; otherwise nothing.</summary>
-    [Fact]
-    public void EachTabDrawsToAPngOnRequest()
+    /// <summary>
+    /// With OSNET_RENDER_DUMP=1, each tab drawn to .tmp/ui-render/uidemo.TAB.WxH.png, to look at, at a desktop window's
+    /// size, a narrow one's, and a phone's either way up; otherwise nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(1280, 800)]
+    [InlineData(800, 700)]
+    [InlineData(412, 860)]
+    [InlineData(860, 380)]
+    public void EachTabDrawsToAPngOnRequest(int width, int height)
     {
         if (Environment.GetEnvironmentVariable("OSNET_RENDER_DUMP") != "1" || RenderTests.Device.Value.Device is not { } device)
             return;
-        using var demo = new Demo();
+        using var demo = new Demo(width, height);
         string directory = Repository.Path(".tmp", "ui-render");
         Directory.CreateDirectory(directory);
         foreach (string tab in new[] { "dashboard", "form", "data", "widgets", "events", "scroll" })
@@ -302,8 +318,22 @@ public class UiDemoTests
             demo.Click(demo.Id("tab-" + tab));
             if (tab == "form")
                 demo.Type(demo.Id("fullname"), "Jane Doe");
-            demo.Click(demo.Id("tabs"));
-            Png.Write(Path.Combine(directory, $"uidemo.{tab}.png"), 1280, 800, RenderTests.Frame(device, demo.View));
+            demo.Interaction.Focus(demo.Id("tabs"), visible: true);
+            demo.Settle();
+            Png.Write(Path.Combine(directory, $"uidemo.{tab}.{width}x{height}.png"), width, height, RenderTests.Frame(device, demo.View));
         }
+    }
+
+    [Fact]
+    public void OnAPhoneTheSidePaneGoesBelowAndTheGridDropsColumns()
+    {
+        using var demo = new Demo(360, 760);
+        demo.Click(demo.Id("tab-data"));
+        Element side = demo.Class("side").Single();
+        Layout.LayoutRect grid = demo.View.Layout.BoxOf(demo.Class("grid").Single()), pane = demo.View.Layout.BoxOf(side);
+        Assert.True(pane.Y >= grid.Y + grid.Height, "the details pane is below the grid");
+        Assert.True(grid.X + grid.Width <= 360 * 64 && pane.X + pane.Width <= 360 * 64, "nothing is wider than the phone");
+        Assert.All(demo.Class("c-memory"), cell => Assert.Equal(0, demo.View.Layout.BoxOf(cell).Width));
+        Assert.True(demo.View.Scroll.Range(demo.Id("tabs")).X > 0, "the tab strip scrolls sideways");
     }
 }

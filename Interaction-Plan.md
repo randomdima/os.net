@@ -164,9 +164,21 @@ What exists, as of U2's close (2026-11-29):
 - **Every addition is listed:**
   - selectors: the interactive pseudo-classes of §1, `:not()` with a simple argument;
   - properties: `outline`, `cursor`, `pointer-events`, `transform`, `transform-origin`, `transition-*`, `animation-*`, `caret-color`, `accent-color` (if controls use it), `user-select` (inputs only);
-  - at-rules: `@keyframes`;
+  - at-rules: `@keyframes`, `@media` (§4.11.1);
   - units: `s`, `ms`, `deg`, `rad`, `turn`.
 - **Anything else stays a diagnostic,** as in U1.
+
+#### 4.11.1 `@media`
+
+Added for uidemo's adaptive layout: one page that suits a desktop window, a narrow one and a phone either way up.
+
+- **Subset of Media Queries Level 4:**
+  - the media types `all` and `screen` (`print` and others never match); `not` and `only`;
+  - the features `width` and `height`, with `min-`/`max-` or the range forms (`<`, `<=`, `>`, `>=`, `=`, either way round), in `px`, `em` or `rem` (an em is the initial 16 px);
+  - `orientation`;
+  - features joined by `and`, queries by commas; `@media` nested in `@media`.
+- **Outside the subset:** a query is reported and matches nothing, as the spec has an unknown one. That covers `or`, `hover`, `pointer`, `aspect-ratio` and resolution.
+- **Cascade:** a rule inside `@media` keeps its place in source order. The rule set holds only the rules whose media match the viewport. It is rebuilt when a new viewport size changes what matches, and a resize already restyles the whole document.
 
 ## 5. Stages
 

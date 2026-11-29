@@ -18,13 +18,17 @@ namespace OsNet.Ui.Css
         public bool IsCustom => CustomName != AtomTable.None;
     }
 
-    /// <summary>A style rule: its selectors and its declarations in source order; <see cref="Order"/> is its place in its sheet.</summary>
-    public sealed class CssStyleRule(Selector[] selectors, CssDeclaration[] declarations, int order, SourceLocation location)
+    /// <summary>
+    /// A style rule: its selectors and its declarations in source order; <see cref="Order"/> is its place in its sheet;
+    /// <see cref="Media"/> the <c>@media</c> it is in, which applies it only while the viewport matches (null: always).
+    /// </summary>
+    public sealed class CssStyleRule(Selector[] selectors, CssDeclaration[] declarations, int order, SourceLocation location, CssMedia media = null)
     {
         public Selector[] Selectors { get; } = selectors;
         public CssDeclaration[] Declarations { get; } = declarations;
         public int Order { get; } = order;
         public SourceLocation Location { get; } = location;
+        public CssMedia Media { get; } = media;
     }
 
     /// <summary>One keyframe of an <c>@keyframes</c> rule: its offset in 0..1 and its declarations.</summary>
@@ -44,17 +48,21 @@ namespace OsNet.Ui.Css
     /// </summary>
     public sealed class CssStyleSheet
     {
-        private CssStyleSheet(string source, CssOrigin origin, CssStyleRule[] rules, Keyframes[] keyframes)
+        private CssStyleSheet(string source, CssOrigin origin, CssStyleRule[] rules, Keyframes[] keyframes, CssMedia[] media)
         {
             Source = source;
             Origin = origin;
             Rules = rules;
             Keyframes = keyframes;
+            Media = media;
         }
 
         public string Source { get; }
         public CssOrigin Origin { get; }
         public CssStyleRule[] Rules { get; }
+
+        /// <summary>Every <c>@media</c> of the sheet, nested ones included: what a new viewport size may switch on or off.</summary>
+        public CssMedia[] Media { get; }
 
         /// <summary>The sheet's <c>@keyframes</c> rules, in order (a later one of a name replaces an earlier one).</summary>
         public Keyframes[] Keyframes { get; }
@@ -66,27 +74,42 @@ namespace OsNet.Ui.Css
         {
             CssSyntax syntax = CssSyntax.ParseStyleSheet(text, source, diagnostics);
             if (keyframesBlock)
-                return new CssStyleSheet(source, origin, [], []) { _syntax = syntax, _frameRules = new List<CssRuleSyntax>(syntax.Rules) };
+                return new CssStyleSheet(source, origin, [], [], []) { _syntax = syntax, _frameRules = new List<CssRuleSyntax>(syntax.Rules) };
             var values = new CssValueParser(syntax, atoms);
             var rules = new List<CssStyleRule>();
             var keyframes = new List<Keyframes>();
-            foreach (CssRuleSyntax rule in syntax.Rules)
+            var media = new List<CssMedia>();
+            void Add(CssRuleSyntax[] list, CssMedia within)
             {
-                if (rule.IsAtRule)
+                foreach (CssRuleSyntax rule in list)
                 {
-                    if (syntax.Value(rule.AtKeyword).Equals("keyframes", StringComparison.OrdinalIgnoreCase) && ParseKeyframes(syntax, rule, source, atoms, diagnostics) is { } parsed)
-                        keyframes.Add(parsed);
-                    else if (!syntax.Value(rule.AtKeyword).Equals("keyframes", StringComparison.OrdinalIgnoreCase))
-                        diagnostics.Warn(syntax.Locate(rule.AtKeyword), $"@{syntax.Value(rule.AtKeyword)} is not supported; ignored");
-                    continue;
+                    if (rule.IsAtRule)
+                    {
+                        ReadOnlySpan<char> name = syntax.Value(rule.AtKeyword);
+                        if (name.Equals("keyframes", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (ParseKeyframes(syntax, rule, source, atoms, diagnostics) is { } parsed)
+                                keyframes.Add(parsed);
+                        }
+                        else if (name.Equals("media", StringComparison.OrdinalIgnoreCase) && rule.BlockStart >= 0)
+                        {
+                            CssMedia query = CssMedia.Parse(syntax, rule.PreludeStart, rule.PreludeEnd, within, diagnostics);
+                            media.Add(query);
+                            Add(rule.Rules, query);
+                        }
+                        else
+                            diagnostics.Warn(syntax.Locate(rule.AtKeyword), $"@{name} is not supported; ignored");
+                        continue;
+                    }
+                    Selector[] selectors = SelectorParser.Parse(syntax, rule.PreludeStart, rule.PreludeEnd, atoms, diagnostics);
+                    if (selectors == null)
+                        continue;
+                    CssDeclaration[] declarations = Declarations(syntax, values, rule.Declarations, atoms, diagnostics);
+                    rules.Add(new CssStyleRule(selectors, declarations, rules.Count, syntax.Locate(rule.PreludeStart), within));
                 }
-                Selector[] selectors = SelectorParser.Parse(syntax, rule.PreludeStart, rule.PreludeEnd, atoms, diagnostics);
-                if (selectors == null)
-                    continue;
-                CssDeclaration[] declarations = Declarations(syntax, values, rule.Declarations, atoms, diagnostics);
-                rules.Add(new CssStyleRule(selectors, declarations, rules.Count, syntax.Locate(rule.PreludeStart)));
             }
-            return new CssStyleSheet(source, origin, rules.ToArray(), keyframes.ToArray());
+            Add(syntax.Rules, null);
+            return new CssStyleSheet(source, origin, rules.ToArray(), keyframes.ToArray(), media.ToArray());
         }
 
         /// <summary>

@@ -24,6 +24,9 @@ namespace OsNet.Ui.Css
 
         public CssDeclarationSyntax[] Declarations { get; init; } = [];
 
+        /// <summary>For an at-rule whose block holds rules (<c>@media</c>), those rules.</summary>
+        public CssRuleSyntax[] Rules { get; init; } = [];
+
         public bool IsAtRule => AtKeyword >= 0;
     }
 
@@ -137,7 +140,15 @@ namespace OsNet.Ui.Css
                 if (kind == CssTokenKind.LeftBrace)
                 {
                     int after = Block(i, end, out int contentEnd);
-                    var rule = new CssRuleSyntax { AtKeyword = keyword, PreludeStart = preludeStart, PreludeEnd = i, BlockStart = i + 1, BlockEnd = contentEnd };
+                    var rule = new CssRuleSyntax
+                    {
+                        AtKeyword = keyword,
+                        PreludeStart = preludeStart,
+                        PreludeEnd = i,
+                        BlockStart = i + 1,
+                        BlockEnd = contentEnd,
+                        Rules = Tokens[keyword].Is(CssTokenKind.AtKeyword, Text, "media") ? ConsumeRules(i + 1, contentEnd, topLevel: false).ToArray() : [],
+                    };
                     i = after;
                     return rule;
                 }

@@ -135,7 +135,7 @@ public class CssValueTests
     public void StyleSheetsKeepRulesInOrderAndReportWhatTheyDrop()
     {
         var diagnostics = new Diagnostics();
-        CssStyleSheet sheet = CssStyleSheet.Parse("@media print { p { } }\na:indeterminate { color: red }\n.a, #b > c { margin: 0; color: blue !important }\np { width: 1px }",
+        CssStyleSheet sheet = CssStyleSheet.Parse("@font-face { p { } }\na:indeterminate { color: red }\n.a, #b > c { margin: 0; color: blue !important }\np { width: 1px }",
             "page.css", CssOrigin.Author, _atoms, diagnostics);
         Assert.Equal(2, sheet.Rules.Length);
         Assert.Equal([0, 1], sheet.Rules.Select(r => r.Order));
@@ -144,7 +144,7 @@ public class CssValueTests
         Assert.True(sheet.Rules[0].Declarations[^1].Important);
         Assert.Equal("page.css:3:1", sheet.Rules[0].Location.ToString());
         Assert.Equal(
-            ["page.css:1:1: warning: @media is not supported; ignored",
+            ["page.css:1:1: warning: @font-face is not supported; ignored",
              "page.css:2:3: warning: ':indeterminate' is not a pseudo-class the engine knows; the rule is dropped"],
             Enumerable.Range(0, diagnostics.Count).Select(i => diagnostics[i].ToString()));
     }

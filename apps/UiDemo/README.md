@@ -6,6 +6,8 @@ It does not use a browser, WebView or JavaScript. Its own HTML and CSS engine dr
 
 The same files run on Linux and on Windows.
 
+The layout adapts to the window: below about 960 px wide, side panes move under the main one. Below about 640 px (a phone), the paddings shrink, form rows and plans stack, and the grid hides its Kind and Memory columns, which the details pane still shows. On a short window, such as a phone held sideways, the header and tabs scroll away with the page.
+
 ## Requirements
 
 - **The .NET 11 runtimes.** Install both:

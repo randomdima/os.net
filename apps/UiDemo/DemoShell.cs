@@ -29,8 +29,8 @@ public static class DemoShell
         .hint { flex-grow: 1; color: #9ca3af; font-size: 12px; }
         .current { color: #a5b4fc; }
         .tabpanel { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; }
-        .tabs { display: flex; gap: 4px; padding: 8px 20px 0 20px; background: #ffffff; border-bottom: 1px solid #d1d5db; }
-        .tab { padding: 8px 16px; border-bottom: 3px solid transparent; color: #4b5563; cursor: pointer; transition: color 150ms, border-bottom-color 150ms; }
+        .tabs { display: flex; flex-shrink: 0; gap: 4px; padding: 8px 20px 0 20px; overflow-x: auto; overflow-y: hidden; background: #ffffff; border-bottom: 1px solid #d1d5db; }
+        .tab { flex-shrink: 0; padding: 8px 16px; white-space: nowrap; border-bottom: 3px solid transparent; color: #4b5563; cursor: pointer; transition: color 150ms, border-bottom-color 150ms; }
         .tab:hover { color: #111827; background: #f3f4f6; }
         .tab.active { color: #4f46e5; border-bottom-color: #4f46e5; font-weight: bold; }
         .tabbody { flex-grow: 1; min-height: 0; overflow: auto; }
@@ -101,7 +101,7 @@ public static class DemoShell
         .pname { font-size: 18px; font-weight: bold; }
         .pbio { color: #374151; margin-top: 8px; white-space: pre-wrap; }
 
-        .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+        .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
         .toolbar .input { width: 200px; }
         .segmented { display: flex; }
         .seg { border-radius: 0; margin-left: -1px; }
@@ -128,7 +128,7 @@ public static class DemoShell
         .dot.degraded { background: #f59e0b; }
         .dot.down { background: #ef4444; }
         .empty { padding: 20px; text-align: center; color: #6b7280; }
-        .pager { display: flex; align-items: center; gap: 4px; margin-top: 12px; }
+        .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; }
         .pagebtn.on { background: #4f46e5; border-color: #4f46e5; color: #ffffff; }
         .pager .muted { margin-left: 12px; }
         .kv { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #f3f4f6; }
@@ -162,7 +162,7 @@ public static class DemoShell
         .close:hover { background: transparent; color: #ffffff; }
         .overlay { position: fixed; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; background: rgba(17, 24, 39, 0.55); animation: fade 150ms; }
         @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-        .modal { width: 380px; padding: 20px; border-radius: 12px; background: #ffffff; animation: pop 180ms ease-out; }
+        .modal { box-sizing: border-box; width: 380px; max-width: 92vw; padding: 20px; border-radius: 12px; background: #ffffff; animation: pop 180ms ease-out; }
         @keyframes pop { from { transform: scale(0.92); } to { transform: none; } }
 
         .pad { position: relative; height: 420px; border: 2px dashed #cbd5e1; border-radius: 10px; background: #f8fafc; cursor: crosshair; transition: border-color 150ms; }
@@ -199,6 +199,46 @@ public static class DemoShell
         .outer { height: 120px; overflow: auto; padding: 8px; border: 1px solid #e5e7eb; border-radius: 8px; }
         .inner { height: 64px; overflow: auto; margin: 8px 0; padding: 0 8px; border: 1px solid #a5b4fc; border-radius: 6px; background: #eef2ff; }
         .innerline { padding: 2px 0; font-size: 13px; }
+
+        @media (max-width: 960px) {
+            .split { flex-direction: column; align-items: stretch; }
+            .side, .wide { width: auto; }
+            .split > .card, .split > div > .card:last-child { margin-bottom: 0; }
+        }
+        @media (max-width: 640px) {
+            header { gap: 12px; padding: 10px 12px; }
+            .brand { flex-grow: 1; }
+            .hint { display: none; }
+            .tabs { gap: 0; padding: 4px 4px 0 4px; }
+            .tab { padding: 8px 9px; }
+            .page { padding: 12px; }
+            .card { padding: 12px; }
+            .split, .column, .cards { gap: 12px; }
+            .cards { margin-bottom: 12px; }
+            .fieldrow { flex-direction: column; gap: 0; }
+            .plans { flex-direction: column; }
+            .field label.plancard { flex: none; }
+            .toolbar .input { flex: 1 1 100%; width: auto; }
+            .c-kind, .c-memory { display: none; }
+            .c-name, .c-cpu { width: 100px; }
+            .articlebox { flex-direction: column; }
+            .toc { flex-direction: row; flex-wrap: wrap; width: auto; }
+            .article { height: 60vh; }
+            .message { max-width: 75%; }
+            .pad { height: 300px; }
+            .log { height: 240px; }
+            .toasts { left: 12px; right: 12px; bottom: 12px; width: auto; }
+        }
+        @media (max-height: 500px) {
+            .demo { height: auto; }
+            .tabbody { overflow: visible; }
+            header { padding-top: 6px; padding-bottom: 6px; }
+            .brand { flex-grow: 1; }
+            .hint { display: none; }
+            .tab { padding-top: 6px; padding-bottom: 6px; }
+            .pad, .log { height: 240px; }
+            .article { height: 300px; }
+        }
         </style></head>
         <body><div id="app"></div></body></html>
         """;

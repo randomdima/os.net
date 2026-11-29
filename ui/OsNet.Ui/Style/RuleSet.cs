@@ -39,21 +39,21 @@ namespace OsNet.Ui.Style
                                                                                        && !CssProperties.IsInherited(d.Property));
     }
 
-    /// <summary>
-    /// The rules of a set of stylesheets, bucketed by their subject's most selective key (UI-Engine-Plan.md §4.5): arrays
-    /// indexed by atom for ids, classes and tags, and a list for the rest. An element looks only in the buckets of its own
-    /// id, classes and tag.
-    /// </summary>
     /// <summary>Compound <see cref="Compound"/> of <see cref="Selector"/> tests <see cref="States"/>.</summary>
     internal readonly record struct StateTest(Selector Selector, int Compound, ElementState States);
 
+    /// <summary>
+    /// The rules of a set of stylesheets that apply at a viewport size (their <c>@media</c> matches), bucketed by their
+    /// subject's most selective key (UI-Engine-Plan.md §4.5): arrays indexed by atom for ids, classes and tags, and a list
+    /// for the rest. An element looks only in the buckets of its own id, classes and tag.
+    /// </summary>
     internal sealed class RuleSet
     {
         private static readonly RuleEntry[] None = [];
 
         private RuleEntry[][] _byId = [], _byClass = [], _byTag = [];
 
-        public RuleSet(IReadOnlyList<CssStyleSheet> sheets)
+        public RuleSet(IReadOnlyList<CssStyleSheet> sheets, float viewportWidth, float viewportHeight)
         {
             var ids = new Dictionary<int, List<RuleEntry>>();
             var classes = new Dictionary<int, List<RuleEntry>>();
@@ -66,6 +66,11 @@ namespace OsNet.Ui.Style
             {
                 foreach (CssStyleRule rule in sheet.Rules)
                 {
+                    if (rule.Media != null && !rule.Media.Matches(viewportWidth, viewportHeight))
+                    {
+                        order++;
+                        continue;
+                    }
                     foreach (Selector selector in rule.Selectors)
                     {
                         var entry = new RuleEntry(selector, rule, sheet.Origin, order, all.Count);

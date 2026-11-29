@@ -18,8 +18,9 @@ namespace OsNet.Ui.Style
         private const int CacheCapacity = 512;
 
         private readonly AtomTable _atoms;
-        private readonly RuleSet _rules;
         private readonly IReadOnlyList<CssStyleSheet> _sheets;
+        private RuleSet _rules;
+        private bool[] _mediaMatched;               // each sheet's @media in turn, at the viewport _rules was built for
         private readonly Diagnostics _diagnostics;
         private readonly CssValue[] _initial = new CssValue[CssProperties.Count];
         private readonly CssValue[] _initialComputed = new CssValue[CssProperties.Count];
@@ -53,11 +54,12 @@ namespace OsNet.Ui.Style
         public StyleEngine(AtomTable atoms, IReadOnlyList<CssStyleSheet> sheets, float viewportWidth, float viewportHeight, Diagnostics diagnostics)
         {
             _atoms = atoms;
-            _rules = new RuleSet(sheets);
             _sheets = sheets;
             _diagnostics = diagnostics;
             ViewportWidth = viewportWidth;
             ViewportHeight = viewportHeight;
+            _rules = new RuleSet(sheets, viewportWidth, viewportHeight);
+            _mediaMatched = MediaMatched();
             for (int i = 0; i < CssProperties.Count; i++)
             {
                 var property = (CssProperty)i;
@@ -106,14 +108,34 @@ namespace OsNet.Ui.Style
         public int SelectorsRejectedByFilter { get; private set; }
         public int CacheHits { get; private set; }
 
-        /// <summary>A new viewport: vw and vh change, so every cached style goes and the whole document is restyled.</summary>
+        /// <summary>
+        /// A new viewport: vw and vh change, so every cached style goes and the whole document is restyled; the rules come
+        /// anew when an <c>@media</c> starts or stops matching.
+        /// </summary>
         public void SetViewport(float width, float height, Document document)
         {
             ViewportWidth = width;
             ViewportHeight = height;
+            bool[] matched = MediaMatched();
+            if (!matched.AsSpan().SequenceEqual(_mediaMatched))
+            {
+                _rules = new RuleSet(_sheets, width, height);
+                _mediaMatched = matched;
+            }
             _cache.Clear();
             if (document.DocumentElement != null)
                 document.DocumentElement.MarkDirty(NodeFlags.StyleDirty);
+        }
+
+        private bool[] MediaMatched()
+        {
+            var matched = new List<bool>();
+            foreach (CssStyleSheet sheet in _sheets)
+            {
+                foreach (CssMedia media in sheet.Media)
+                    matched.Add(media.Matches(ViewportWidth, ViewportHeight));
+            }
+            return matched.ToArray();
         }
 
         /// <summary>
