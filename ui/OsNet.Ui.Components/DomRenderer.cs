@@ -316,6 +316,12 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
     {
         if (node.Reference != null)
             _references.Remove(node.Reference);
+        // Razor disposes a removed element's handlers; the engine may still raise an event at it (a pointerleave).
+        if (node.Events != null)
+        {
+            foreach (EventBinding binding in node.Events.Values)
+                binding.Handler = 0;
+        }
         foreach (Logical child in node.Children)
             Forget(child);
     }

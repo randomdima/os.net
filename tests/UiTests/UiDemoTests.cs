@@ -353,6 +353,21 @@ public class UiDemoTests
     }
 
     [Fact]
+    public void ATabSwitchedAwayUnderThePointerTakesItsHandlersAlong()
+    {
+        using var demo = new Demo(412, 860);
+        demo.Click(demo.Id("tab-events"));
+        Layout.LayoutRect pad = demo.View.Layout.BoxOf(demo.Id("pad"));
+        demo.Interaction.PointerMove((pad.X + pad.Width / 2) / 64, (pad.Y + pad.Height / 2) / 64);
+        demo.Interaction.Focus(demo.Id("tabs"), visible: true);
+        demo.Press(UiKey.Other, '4');                               // the pad goes, its pointerleave handler with it
+        demo.Settle();
+        demo.Interaction.PointerLeave();                            // a lifted finger
+        demo.Interaction.PointerMove(10, 10);
+        Assert.Equal("Widgets", demo.Text("current"));
+    }
+
+    [Fact]
     public void OnAPhoneTheSidePaneGoesBelowAndTheGridDropsColumns()
     {
         using var demo = new Demo(360, 760);

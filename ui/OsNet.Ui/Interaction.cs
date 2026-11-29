@@ -807,6 +807,7 @@ namespace OsNet.Ui
         /// <summary>The pointer left the screen (or the document lost it): nothing is hovered or pressed any more.</summary>
         public void PointerLeave()
         {
+            ForgetRemoved();
             SetChain(ref _hovered, null, ElementState.Hover);
             SetChain(ref _active, null, ElementState.Active);
             _pressed = null;
@@ -816,6 +817,7 @@ namespace OsNet.Ui
         /// <summary>The element at the point (the root where nothing is: the canvas belongs to it), made the hover chain's start.</summary>
         private Element Hover(int x, int y)
         {
+            ForgetRemoved();                                            // no leave events at elements a handler removed
             HitResult hit = view.List.HitTest(x, y);
             Element target = hit.Element ?? view.Document.DocumentElement;
             _overText = hit.OverText;
