@@ -13,4 +13,9 @@
     <InternalsVisibleTo Include="OsNet.Kernel.HostTests" />
     <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Keyboard layouts as data (Input-Plan.md I4), read by KeyboardLayout: files, not resources:
+         GetManifestResourceStream gives null in the guest. The images carry them in /system (Makefile LAYOUT_FILES). -->
+    <None Include="Input/Layouts/*.kbd" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -672,6 +672,15 @@ GPU_STEPS = [
              "inputecho: ButtonUp Left at 645,197", "inputecho: Wheel 0,1 at 645,197", "inputecho: KeyDown code 04 key Character text a modifiers None",
              "inputecho: KeyUp code 04 key Character modifiers None", "inputecho: KeyDown code e1 key Shift modifiers Shift",
              "inputecho: KeyDown code 04 key Character text A modifiers Shift", "inputecho: KeyUp code e1 key Shift modifiers None"])),
+    # Input-Plan.md I4: the German layout through the virtio keyboard into the console (Y and Z swapped, Shift+2 a quote);
+    # Caps Lock on the keyboard's LED (a status report the device takes), and off again.
+    ("input layout de", ["input: layout de"]),
+    ("keys:echo yz{shift-2}", ['\nzy"\n']),
+    ("keys:echo a{caps_lock}", ["\na\n"]),
+    ("input", ["layout de, locks CapsLock", "keyboard: QEMU Virtio Keyboard", "1 LED reports"]),
+    ("keys:{caps_lock}echo b", ["\nb\n"]),
+    ("input layout us", ["input: layout us"]),
+    ("input", ["layout us, locks None", "2 LED reports"]),
     # The present path allocates nothing (GPU-Plan.md section 4.5a).
     ("gpu bench", ["gpu: bench: full-screen present", "over 100; 0 B allocated", "gpu: bench: one text row present", "over 200; 0 B allocated",
                    "gpu: bench: draw and present", "over 50; 0 B allocated"]),
@@ -1053,7 +1062,7 @@ def main():
         """
         names = {" ": "spc", ".": "dot", "-": "minus", "/": "slash"}
         keys = []
-        for token in re.findall(r"\{[a-z_]+\}|.", text):
+        for token in re.findall(r"\{[a-z_0-9-]+\}|.", text):
             keys.append(token[1:-1] if token.startswith("{") else names.get(token, token))
         for key in keys + ["ret"]:
             monitor_command(f"sendkey {key} 20")            # keys go one at a time

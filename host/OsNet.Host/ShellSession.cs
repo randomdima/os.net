@@ -14,7 +14,7 @@ namespace OsNet.Host
 {
     /// <summary>One interactive session of the shell: reads commands from the console until <c>exit</c>, end of input or a stop.</summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input)
+        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices)
     {
         public const string Prompt = "os.net> ";
 
@@ -63,6 +63,7 @@ namespace OsNet.Host
                     GpuCommands.Help();
                     Console.WriteLine("  input       the input port: open queues, events delivered and unrouted");
                     Console.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
+                    Console.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
                     Console.WriteLine("  net         the network's configuration");
                     Console.WriteLine("  ping ADDR   send ICMP echo requests");
                     Console.WriteLine("  host NAME   resolve a name (DNS)");
@@ -251,12 +252,22 @@ namespace OsNet.Host
                 Console.WriteLine($"input: click at {x},{y} sent");
                 return;
             }
-            if (words.Length > 0)
+            if (words.Length is 1 or 2 && words[0] == "layout")
             {
-                Console.WriteLine("input: usage: input [send key USAGE [CHAR] | send click X Y]");
+                if (words.Length == 2 && !input.SetLayout(words[1]))
+                    Console.WriteLine($"input: no layout {words[1]} ({string.Join(", ", OsNet.Drivers.Input.KeyboardLayout.Available)})");
+                else
+                    Console.WriteLine($"input: layout {input.Layout}");
                 return;
             }
-            Console.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted");
+            if (words.Length > 0)
+            {
+                Console.WriteLine("input: usage: input [send key USAGE [CHAR] | send click X Y | layout [NAME]]");
+                return;
+            }
+            Console.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted; " +
+                $"layout {input.Layout}, locks {input.Modifiers & (KeyModifiers.CapsLock | KeyModifiers.NumLock)}");
+            Console.Write(inputDevices.Describe());
 
             static bool TryNumber(string text, out int value)
                 => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)

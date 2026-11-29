@@ -31,6 +31,37 @@ namespace OsNet.Host
 
         private KeyModifiers _modifiers;
         private int _x, _y;
+        private KeyboardLayout _layout = KeyboardLayout.Load("us") ?? KeyboardLayout.None;
+        private int _dead;                                          // a dead key's character, waiting for the next key
+
+        public string Layout => _layout.Name;
+
+        /// <summary>Caps Lock or Num Lock changed (keyboards show them on their LEDs); raised under the service's lock.</summary>
+        public event Action<KeyModifiers> LocksChanged;
+
+        /// <summary>The layout to start with (configuration Input:Layout, e.g. input.layout=de on the kernel command line); US when unset or unknown.</summary>
+        public string InitialLayout
+        {
+            init
+            {
+                if (value != null)
+                    SetLayout(value);
+            }
+        }
+
+        /// <summary>Switches the layout keys type through; false when there is no layout of that name.</summary>
+        public bool SetLayout(string name)
+        {
+            KeyboardLayout layout = KeyboardLayout.Load(name);
+            if (layout == null)
+                return false;
+            lock (_lock)
+            {
+                _layout = layout;
+                _dead = 0;
+            }
+            return true;
+        }
 
         public long Delivered { get; private set; }
 
@@ -46,18 +77,38 @@ namespace OsNet.Host
             {
                 if (modifier != KeyModifiers.None)
                     _modifiers = down ? _modifiers | modifier : _modifiers & ~modifier;
+                KeyModifiers lockBefore = _modifiers & (KeyModifiers.CapsLock | KeyModifiers.NumLock);
                 if (down && usage == 0x39)
                     _modifiers ^= KeyModifiers.CapsLock;
+                if (down && usage == 0x53)
+                    _modifiers ^= KeyModifiers.NumLock;
+                if ((_modifiers & (KeyModifiers.CapsLock | KeyModifiers.NumLock)) != lockBefore)
+                    LocksChanged?.Invoke(_modifiers);
                 NamedKey key = KeyUsages.Name(usage);
-                int text = down && key == NamedKey.Character && (_modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0
-                    ? UsLayout.Text(usage, (_modifiers & KeyModifiers.Shift) != 0, (_modifiers & KeyModifiers.CapsLock) != 0) : 0;
-                Post(new InputEvent(down ? InputEventKind.KeyDown : InputEventKind.KeyUp, System.Diagnostics.Stopwatch.GetTimestamp())
+                int text = 0;
+                if (down && key == NamedKey.Character && (_modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0)
+                {
+                    text = _layout.Text(usage, (_modifiers & KeyModifiers.Shift) != 0, (_modifiers & KeyModifiers.AltGraph) != 0,
+                        (_modifiers & KeyModifiers.CapsLock) != 0);
+                    if (text < 0)
+                    {
+                        (_dead, key, text) = (-text, NamedKey.Dead, 0);
+                    }
+                    else if (_dead != 0 && text != 0)
+                    {
+                        text = KeyboardLayout.Compose(_dead, text);
+                        _dead = 0;
+                    }
+                }
+                var inputEvent = new InputEvent(down ? InputEventKind.KeyDown : InputEventKind.KeyUp, System.Diagnostics.Stopwatch.GetTimestamp())
                 {
                     Code = usage,
                     Key = key,
                     Text = text,
                     Modifiers = _modifiers,
-                });
+                };
+                Post(inputEvent);
+                Repeat(inputEvent, modifier != KeyModifiers.None || usage is 0x39 or 0x53 or 0x47 || key == NamedKey.Dead);
             }
         }
 
@@ -149,7 +200,7 @@ namespace OsNet.Host
         {
             if ((e.Modifiers & KeyModifiers.Control) != 0 && e.Key == NamedKey.Character)
             {
-                int plain = UsLayout.Text(e.Code, shift: false, capsLock: false);
+                int plain = _layout.Text(e.Code, shift: false, altGraph: false, capsLock: false);
                 if (plain is >= 'a' and <= 'z')
                     console((char)(plain - 'a' + 1));           // Ctrl+C is 0x03
                 else if (plain == '\\')
@@ -179,6 +230,60 @@ namespace OsNet.Host
                 console((char)e.Text);
         }
 
+        // ---- repeat (Input-Plan.md §4): the host's, the same for every device ----
+
+        /// <summary>Delay before a held key repeats, and the interval between repeats.</summary>
+        public int RepeatDelayMilliseconds { get; set; } = 500;
+        public int RepeatIntervalMilliseconds { get; set; } = 33;
+
+        private InputEvent _repeating;
+        private long _repeatDue;
+        private Thread _repeater;
+
+        /// <summary>A key pressed starts repeating (unless <paramref name="never"/>: modifiers, lock keys, dead keys); its release, or another key, stops it.</summary>
+        private void Repeat(in InputEvent inputEvent, bool never)
+        {
+            if (inputEvent.Kind == InputEventKind.KeyUp)
+            {
+                if (_repeating.Code == inputEvent.Code)
+                    _repeating = default;
+                return;
+            }
+            if (never)
+                return;
+            _repeating = inputEvent with { Repeat = true };
+            _repeatDue = Environment.TickCount64 + RepeatDelayMilliseconds;
+            if (_repeater == null)
+            {
+                _repeater = new Thread(RepeatLoop) { IsBackground = true, Name = "key repeat" };
+                _repeater.Start();
+            }
+            Monitor.PulseAll(_lock);
+        }
+
+        private void RepeatLoop()
+        {
+            lock (_lock)
+            {
+                while (true)
+                {
+                    if (_repeating.Code == 0)
+                    {
+                        Monitor.Wait(_lock);
+                        continue;
+                    }
+                    long wait = _repeatDue - Environment.TickCount64;
+                    if (wait > 0)
+                    {
+                        Monitor.Wait(_lock, (int)wait);
+                        continue;
+                    }
+                    Post(_repeating with { Timestamp = System.Diagnostics.Stopwatch.GetTimestamp() });
+                    _repeatDue += RepeatIntervalMilliseconds;
+                }
+            }
+        }
+
         /// <summary>Releases every key down, where its press went (a device lost releases); the modifiers go up with them.</summary>
         public void ReleaseAllKeys()
         {
@@ -194,6 +299,7 @@ namespace OsNet.Host
                     }
                 }
                 _modifiers &= KeyModifiers.CapsLock | KeyModifiers.NumLock;
+                _repeating = default;
             }
         }
 

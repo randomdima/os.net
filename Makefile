@@ -180,6 +180,8 @@ VULKAN_DLL   := $(BUILD)/bin/OsNet.Vulkan/$(CONFIG)/net11.0/OsNet.Vulkan.dll
 HOST_SOURCES := $(shell find host -name '*.cs' -o -name '*.csproj')
 SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
 CONSOLE_FONT := third_party/fonts/terminus/ter-v16n.psf
+# Keyboard layouts (Input-Plan.md I4), read by the host's KeyboardLayout from /system.
+LAYOUT_FILES := $(wildcard host/OsNet.Drivers/Input/Layouts/*.kbd)
 
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md D4: each app domain loads its own CoreLib).
@@ -385,9 +387,9 @@ define make-iso
 	mkdir -p $(3)/boot/limine $(3)/EFI/BOOT $(3)/apps $(3)/system
 	cp $(KERNEL_ELF) $(3)/boot/
 	cp $(APP_DLLS) $(3)/apps/
-	cp $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(IMAGE_METADATA) $(CONSOLE_FONT) $(4) $(3)/system/
+	cp $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(IMAGE_METADATA) $(CONSOLE_FONT) $(LAYOUT_FILES) $(4) $(3)/system/
 	cp $(2) $(3)/boot/limine/limine.conf
-	for f in $(3)/system/*.dll $(3)/system/*.metadata $(3)/system/*.psf $(3)/system/*.jitcache $(3)/apps/*.dll; do \
+	for f in $(3)/system/*.dll $(3)/system/*.metadata $(3)/system/*.psf $(3)/system/*.kbd $(3)/system/*.jitcache $(3)/apps/*.dll; do \
 	    if [ -e "$$f" ]; then echo "    module_path: boot():/$${f#$(3)/}"; fi; done >> $(3)/boot/limine/limine.conf
 	cp $(addprefix $(LIMINE)/,limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin) $(3)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(3)/EFI/BOOT/
@@ -406,7 +408,7 @@ JITCACHE := $(BUILD)/osnet.jitcache
 $(BUILD)/limine-train.conf: boot/limine.conf Makefile
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: jitcache.train|' $< > $@
 
-$(BUILD)/osnet-train.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_METADATA) Makefile $(BUILD)/limine-train.conf $(LIMINE)/limine
+$(BUILD)/osnet-train.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) Makefile $(BUILD)/limine-train.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-train.conf,$(ISO_ROOT)-train)
 
 $(JITCACHE): $(BUILD)/osnet-train.iso
@@ -424,7 +426,7 @@ $(BUILD)/limine-run.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT),$(JITCACHE))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
@@ -436,7 +438,7 @@ $(BUILD)/limine-test.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test,$(JITCACHE))
 
 run: $(ISO) $(DISK_IMG)
@@ -500,7 +502,7 @@ $(BUILD)/limine-system.conf: boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-system.conf $(LIMINE)/limine
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) Makefile $(BUILD)/limine-system.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-system.conf,$(ISO_ROOT)-system,$(JITCACHE))
 
 system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)

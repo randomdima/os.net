@@ -212,4 +212,19 @@ The PS/2 mouse is not a stage unless the open decision adds it.
   - The GPU suites keep the virtio keyboard; key-down events there now carry their text.
   - Full system suite: pass. GPU suite: pass, the recovery shell included.
 - **Host tests** (`ConsoleTypingTests`) cover text, Shift, Caps Lock, editing keys, control characters, and release-all after an overflow.
-- **Left for I3's part 2:** `Console.ReadKey` key mode (Tech-Debt S27).
+- **Deferred, not part 2:** `Console.ReadKey` key mode stays with Tech-Debt S27. It needs terminal emulation inside .NET's Unix console layer, and U3 does not need it: UI apps read the input port.
+
+**I4 result (done, 2026-11-29).** Layouts are data, dead keys compose, the host repeats keys, and the lock keys show on virtio keyboards' LEDs.
+
+- **Layouts** are text files (`host/OsNet.Drivers/Input/Layouts/*.kbd`): per HID usage, what it types plain, with Shift, AltGr, and Shift+AltGr, with `dead:X` for a dead key. US and German ship.
+  - They sit in the images' `/system` beside the console font; elsewhere (the host tests) they are read from next to the drivers assembly. They are files, not embedded resources, because `GetManifestResourceStream` gives null in the guest.
+  - Without any layout file the service types nothing rather than failing.
+  - The layout comes from configuration (`input.layout=de` on the kernel command line) and changes at run time with `input layout NAME`.
+- **Dead keys** compose through `compose.kbd` (´ then e gives é; ^ then e gives ê). A space after a dead key types the accent itself, and a key that does not compose with it types alone. A dead key arrives as `NamedKey.Dead`.
+- **Caps Lock** shifts letters only, umlauts included; Num Lock is tracked as a locking modifier too.
+- **Repeat** is the host's, the same for every keyboard: 500 ms, then every 33 ms, as `KeyDown` with `Repeat` set. Modifiers, lock keys and dead keys do not repeat. The devices' own repeat is dropped (virtio value 2; PS/2 by its down-state bits since I3).
+- **LEDs:** a lock change sends EV_LED and a sync on the virtio keyboard's status queue. Only devices that report EV_LED get them: QEMU aborts on LED events to the mouse or tablet, whose buttons also set EV_KEY. PS/2 LEDs are not done (a keyboard command from the nucleus).
+- **The shell's `input`** shows the layout, the locks, and per device its events and LED reports.
+- **Tests:**
+  - Host tests (`LayoutAndRepeatTests`) cover the German layout, AltGr, dead keys, Caps Lock on umlauts, and repeat timing.
+  - The GPU suite types `echo yz` and Shift+2 through the virtio keyboard with the German layout, and gets `zy"`. It turns Caps Lock on (one LED report) and off (a second).

@@ -135,3 +135,79 @@ public sealed class ConsoleTypingTests
         Assert.Equal(2, releases);
     }
 }
+
+/// <summary>Layouts as data, dead keys and the host's repeat (Input-Plan.md I4).</summary>
+public sealed class LayoutAndRepeatTests
+{
+    private static string Typed(string layout, Action<InputService> keys)
+    {
+        var typed = new System.Text.StringBuilder();
+        var service = new InputService(() => false, () => (640, 400), c => typed.Append(c)) { InitialLayout = layout };
+        keys(service);
+        return typed.ToString();
+    }
+
+    private static void Tap(InputService service, ushort usage)
+    {
+        service.Key(usage, down: true);
+        service.Key(usage, down: false);
+    }
+
+    private static void With(InputService service, ushort modifier, ushort usage)
+    {
+        service.Key(modifier, down: true);
+        Tap(service, usage);
+        service.Key(modifier, down: false);
+    }
+
+    [Fact]
+    public void GermanSwapsZAndYAndTypesAltGraphAndShiftLevels()
+    {
+        Assert.Equal("yz@\"ß?", Typed("de", s =>
+        {
+            Tap(s, 0x1D);                   // the US Z key
+            Tap(s, 0x1C);                   // the US Y key
+            With(s, 0xE6, 0x14);            // AltGr+Q
+            With(s, 0xE1, 0x1F);            // Shift+2
+            Tap(s, 0x2D);
+            With(s, 0xE1, 0x2D);
+        }));
+    }
+
+    [Fact]
+    public void DeadKeysComposeAndCapsLockShiftsUmlauts()
+    {
+        Assert.Equal("éê´Ü", Typed("de", s =>
+        {
+            Tap(s, 0x2E);                   // ´
+            Tap(s, 0x08);                   // e
+            Tap(s, 0x35);                   // ^
+            Tap(s, 0x08);
+            Tap(s, 0x2E);                   // ´ then space: the accent itself
+            Tap(s, 0x2C);
+            Tap(s, 0x39);                   // Caps Lock
+            Tap(s, 0x2F);                   // ü
+        }));
+    }
+
+    [Fact]
+    public void AHeldKeyRepeatsAfterTheDelayUntilReleased()
+    {
+        var service = new InputService(() => true, () => (640, 400)) { RepeatDelayMilliseconds = 50, RepeatIntervalMilliseconds = 10 };
+        using IInputQueue queue = service.Open();
+        service.Key(0x04, down: true);
+        Thread.Sleep(200);
+        service.Key(0x04, down: false);
+        int repeats = 0, after = 0;
+        bool released = false;
+        while (queue.TryRead(out InputEvent e))
+        {
+            if (e.Kind == InputEventKind.KeyUp)
+                released = true;
+            else if (e.Repeat)
+                (repeats, after) = (repeats + 1, after + (released ? 1 : 0));
+        }
+        Assert.InRange(repeats, 5, 20);
+        Assert.Equal(0, after);
+    }
+}

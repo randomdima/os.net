@@ -24,12 +24,18 @@ namespace OsNet.Drivers.Virtio
         private const ushort AbsX = 0, AbsY = 1;
         private const ushort ButtonLeft = 0x110, ButtonExtra = 0x114;
         private const int EventBytes = 8, Buffers = 64, PollMilliseconds = 2;
+        private const ushort EvLed = 0x11, LedNumLock = 0, LedCapsLock = 1;
+        private const int StatusEvents = 3;
 
         private readonly PciFunction _pci;
         private readonly VirtioPciTransport _transport;
         private readonly Virtqueue _events;
         private readonly Virtqueue _status;
         private readonly DmaBuffer _memory;
+        private readonly DmaBuffer _statusMemory;
+        private readonly Lock _statusLock = new Lock();
+        private long _ledReports;
+        private static readonly object s_statusToken = new object();
         private readonly object[] _tokens = new object[Buffers];
         private readonly IInputSink _sink;
         private readonly Thread _reader;
@@ -52,6 +58,7 @@ namespace OsNet.Drivers.Virtio
             HasKeys = Supports(EvKey);
             HasRelative = Supports(EvRel);
             HasAbsolute = Supports(EvAbs);
+            HasLeds = Supports(EvLed);
             if (HasAbsolute)
             {
                 _absX = AbsRange(AbsX);
@@ -61,6 +68,7 @@ namespace OsNet.Drivers.Virtio
             _status = _transport.CreateQueue(1, 8);
             _status.SuppressInterrupts();
             _memory = DmaBuffer.Allocate(_events.Size * EventBytes);
+            _statusMemory = DmaBuffer.Allocate(StatusEvents * EventBytes);
             for (int i = 0; i < _events.Size; i++)
             {
                 _tokens[i] = i;
@@ -76,8 +84,54 @@ namespace OsNet.Drivers.Virtio
         public bool HasKeys { get; }
         public bool HasRelative { get; }
         public bool HasAbsolute { get; }
+
+        /// <summary>The device takes LED reports: a keyboard. Not <see cref="HasKeys"/>, which a mouse's buttons set too (QEMU aborts on LED events to a device without keys).</summary>
+        public bool HasLeds { get; }
         public long Events => Interlocked.Read(ref _eventCount);
         public long Reports => Interlocked.Read(ref _reports);
+
+        /// <summary>LED reports the device took back (it read them).</summary>
+        public long LedReports => Interlocked.Read(ref _ledReports);
+
+        /// <summary>
+        /// Shows the lock state on the keyboard's LEDs: EV_LED events and a sync through the status queue. One report is
+        /// in flight at a time; the previous one is reclaimed first.
+        /// </summary>
+        public void SetLeds(bool capsLock, bool numLock)
+        {
+            if (!HasLeds || _disposed)
+                return;
+            lock (_statusLock)
+            {
+                while (_status.TryTakeUsed(out _, out _))
+                    Interlocked.Increment(ref _ledReports);
+                byte* e = _statusMemory.Pointer;
+                Write(e, EvLed, LedCapsLock, capsLock ? 1 : 0);
+                Write(e + EventBytes, EvLed, LedNumLock, numLock ? 1 : 0);
+                Write(e + 2 * EventBytes, EvSyn, 0, 0);
+                Span<Virtqueue.Buffer> chain = stackalloc Virtqueue.Buffer[1];
+                chain[0] = new Virtqueue.Buffer { Physical = _statusMemory.Physical, Length = StatusEvents * EventBytes };
+                if (_status.Add(chain, s_statusToken))
+                    _status.Notify();
+            }
+
+            static void Write(byte* at, ushort type, ushort code, int value)
+            {
+                *(ushort*)at = type;
+                *(ushort*)(at + 2) = code;
+                *(int*)(at + 4) = value;
+            }
+        }
+
+        /// <summary>Reclaims a finished LED report, for <see cref="LedReports"/>.</summary>
+        public void ReclaimStatus()
+        {
+            lock (_statusLock)
+            {
+                while (_status.TryTakeUsed(out _, out _))
+                    Interlocked.Increment(ref _ledReports);
+            }
+        }
 
         public string Kind => HasAbsolute ? "tablet" : HasRelative ? "mouse" : HasKeys ? "keyboard" : "input";
 
@@ -223,6 +277,7 @@ namespace OsNet.Drivers.Virtio
             _events.Dispose();
             _status.Dispose();
             _memory.Dispose();
+            _statusMemory.Dispose();
             _pci.Dispose();
         }
     }

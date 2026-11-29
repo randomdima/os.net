@@ -1,0 +1,50 @@
+# German (Germany, ISO 105 keys, T1). Columns as in us.kbd: usage, plain, Shift, AltGr, Shift+AltGr.
+04 a A
+05 b B
+06 c C
+07 d D
+08 e E €
+09 f F
+0A g G
+0B h H
+0C i I
+0D j J
+0E k K
+0F l L
+10 m M µ
+11 n N
+12 o O
+13 p P
+14 q Q @
+15 r R
+16 s S
+17 t T
+18 u U
+19 v V
+1A w W
+1B x X
+1C z Z
+1D y Y
+1E 1 !
+1F 2 " ²
+20 3 § ³
+21 4 $
+22 5 %
+23 6 &
+24 7 / {
+25 8 ( [
+26 9 ) ]
+27 0 = }
+2C U+0020 U+0020
+2D ß ? \
+2E dead:´ dead:`
+2F ü Ü
+30 + * ~
+32 # '
+33 ö Ö
+34 ä Ä
+35 dead:^ °
+36 , ;
+37 . :
+38 - _
+64 < > |
