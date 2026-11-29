@@ -10,7 +10,7 @@ public class FontFileTests
         "LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LiberationSans-Italic.ttf", "LiberationMono-Regular.ttf",
     };
 
-    private static byte[] Read(string name) => File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", name));
+    private static byte[] Read(string name) => File.ReadAllBytes(Repository.Path("4-apps/ui/engine/fonts", name));
 
     [Theory]
     [MemberData(nameof(Fonts))]

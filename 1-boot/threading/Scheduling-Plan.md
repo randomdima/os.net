@@ -196,8 +196,8 @@ These are stages, each independently useful and measured. S1 was done in P0, S2�
 - **No oversubscription:** CPU-bound work items on an `-smp 4` guest keep about 4 runnable workers.
 - **Wake-up latency:** interrupt → driver thread → socket waiter → app continuation. Measured before and after S5.
 - **Memory:** 10 000 blocked threads fit in a bounded footprint (S6).
-- **Regression:** runtime-async and classic async ordering semantics (`WhenAll`, fire-and-forget, `AsyncLocal` flow, `ConfigureAwait`) stay as upstream. `apps/Tasks` and `apps/Bcl` cover them.
-- **Throughput:** `apps/Net`, HTTP requests per second and Roslyn compile time, recorded per stage.
+- **Regression:** runtime-async and classic async ordering semantics (`WhenAll`, fire-and-forget, `AsyncLocal` flow, `ConfigureAwait`) stay as upstream. `2-runtime/threading/tests/apps/Tasks` and `3-system/io/storage/tests/apps/Bcl` cover them.
+- **Throughput:** `3-system/io/network/tests/apps/Net`, HTTP requests per second and Roslyn compile time, recorded per stage.
 
 ## 8. Decisions taken in P4
 

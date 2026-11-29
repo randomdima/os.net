@@ -3,7 +3,7 @@ using OsNet.Ui.Text;
 
 namespace OsNet.Ui.Tests;
 
-/// <summary>UAX #14 against ICU's line breaking (tests/ui-reference/text/breaks.json): the reference pages' texts, every pair of classes, probes.</summary>
+/// <summary>UAX #14 against ICU's line breaking (4-apps/ui/tests/reference/text/breaks.json): the reference pages' texts, every pair of classes, probes.</summary>
 public class LineBreakerTests
 {
     /// <summary>South East Asian text (class SA): ICU breaks it with dictionaries, which U1 does not have.</summary>
@@ -21,7 +21,7 @@ public class LineBreakerTests
     [Fact]
     public void BreaksAreIcusAsChromiumBreaksLines()
     {
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text/breaks.json")));
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/text/breaks.json")));
         var breaks = new List<BreakOpportunity>();
         var mismatches = new List<string>();
         int compared = 0;

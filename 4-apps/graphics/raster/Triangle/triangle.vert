@@ -1,5 +1,5 @@
 #version 450
-// The triangle of apps/Triangle, turned by the push constants (TriangleFrame.cs keeps the same layout).
+// The triangle of 4-apps/graphics/raster/Triangle, turned by the push constants (TriangleFrame.cs keeps the same layout).
 
 layout(location = 0) in vec2 position;
 layout(location = 1) in vec3 colour;

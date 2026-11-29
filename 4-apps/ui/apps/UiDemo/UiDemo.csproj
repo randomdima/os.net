@@ -12,6 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
+    <ProjectReference Include="../../framework/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
   </ItemGroup>
 </Project>

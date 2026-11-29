@@ -1,7 +1,7 @@
 using OsNet.Ui.Components;
 using RazorSettings;
 
-// razorsettings [SECONDS]: apps/Settings's panel as a Razor component (Components-Plan.md U4.4): the same controls and
+// razorsettings [SECONDS]: 4-apps/ui/apps/settings/Settings's panel as a Razor component (Components-Plan.md U4.4): the same controls and
 // output, the theme and sizes as component state, the form read through @bind.
 const string App = "razorsettings";
 int seconds = args.Length > 0 && int.TryParse(args[0], out int s) ? s : 0;

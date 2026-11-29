@@ -167,7 +167,7 @@ public class CssValueTests
     public void ReferencePageStyleSheetsAreInTheSubset(string page)
     {
         var diagnostics = new Diagnostics();
-        Document document = MarkupParser.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/pages", page + ".html")), page + ".html", _atoms, diagnostics)!;
+        Document document = MarkupParser.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/pages", page + ".html")), page + ".html", _atoms, diagnostics)!;
         Element head = document.DocumentElement!.FirstElementChild!;
         for (Element element = head.FirstElementChild; element != null; element = element.NextElementSibling)
         {

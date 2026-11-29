@@ -29,17 +29,14 @@ The repository is four layers, each depending only on the ones below it, plus `c
 The move is in progress (Restructure-Plan.md §8): what has not moved yet is still in the old roots below.
 
 ```
-apps/         IL apps for the ramdisk and data disk (plain SDK projects)
-disk/         files for the FAT32 data disk image
 boot/         asm shim (entry, privileged instructions), linker script, Limine config
 native/       C/C++ glue for RyuJIT (jit/) and upstream's standalone GC (gc/)
-third_party/  vendored data: fonts, venus-protocol
-spikes/       reproducible feasibility spikes
+third_party/  vendored data: the Terminus console font, venus-protocol
+spikes/       reproducible feasibility spikes (S1: freestanding RyuJIT)
 src/          the nucleus (Kernel/) and upstream ILC pieces (TypeSystem/, Compiler/, MetadataTransform/)
-framework/    contracts (OsNet.Abstractions), app API and engine bindings (OsNet.Runtime), proxy generator, substitutes
+framework/    contracts (OsNet.Abstractions), app API and engine bindings (OsNet.Runtime), substitutes
 host/         the system host (OsNet.Host) and its assemblies: Drivers, Storage, Network, Platform, Vulkan
-ui/           the UI engine, its platforms and SDK
-tests/        host-side unit tests, UI tests, reference images
+tests/        host-side unit tests (HostTests)
 tools/        build, run, generation and test helpers
 ```
 
@@ -72,15 +69,15 @@ tools/        build, run, generation and test helpers
 | `make gpu-test` | Boots the normal image with virtio-vga and checks the virtio-gpu driver (`tools/system-test.py --gpu`): the console and colour bars through QEMU's `screendump`, the cursor, a mode change asked for through QEMU's VNC server, the recovery shell back on VGA, and present timings (`gpu bench`) |
 | `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`tools/qemu.sh --gpu=2d`) |
 | `make run GPU=venus` | Boot with virtio-gpu-gl, Venus and a 1 GiB host-visible region in a GTK window with GL (`tools/qemu.sh --gpu=venus [--hostmem=SIZE]`); no VGA, so boot is on serial until the host shows the console. Needs KVM and a host GPU |
-| `make venus-test` | Opt-in, the GPU harness: the shell's `gpu` 3D commands, the Vulkan samples, the presented triangle (read back through QEMU's VNC server), a window resize under a swapchain, every scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches and difference maps in `build/gpu-harness`), and the submission, copy, pacing and present timings judged against `tests/gpu-baseline.json` (`tools/system-test.py --venus`, `tools/gpu_harness.py`); then the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors; `host.vulkan_*`: the compute samples, an app stopped with GPU work in flight or with a live swapchain, device loss), on virtio-gpu-gl with egl-headless. Needs KVM, a host GPU's render node and QEMU with Venus; skips without |
-| `make ui-reference` | Renders the UI engine's Chromium references (`tests/ui-reference`): a screenshot and the geometry of every element and text line of each page in `tests/ui-reference/pages`, with the vendored fonts only; `PAGES="02-text"` for some. Look at them before committing; `make ui-reference-check` renders again and reports drift |
-| `make gpu-reference` | Renders the harness's reference images (`tests/gpu-reference`) with the sample apps on stock .NET and the host's own Vulkan driver; `SCENES="cubes"` for some. Run on purpose, and look at the images before committing them |
-| `make gpu-baseline` | Makes the last Venus run's measurements (`build/gpu-harness/measured.json`) the baseline (`tests/gpu-baseline.json`); refuses an incomplete run or one measured on a busy host unless `FORCE=1` |
+| `make venus-test` | Opt-in, the GPU harness: the shell's `gpu` 3D commands, the Vulkan samples, the presented triangle (read back through QEMU's VNC server), a window resize under a swapchain, every scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches and difference maps in `build/gpu-harness`), and the submission, copy, pacing and present timings judged against `4-apps/graphics/tests/harness/gpu-baseline.json` (`tools/system-test.py --venus`, `4-apps/graphics/tests/harness/gpu_harness.py`); then the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors; `host.vulkan_*`: the compute samples, an app stopped with GPU work in flight or with a live swapchain, device loss), on virtio-gpu-gl with egl-headless. Needs KVM, a host GPU's render node and QEMU with Venus; skips without |
+| `make ui-reference` | Renders the UI engine's Chromium references (`4-apps/ui/tests/reference/expected`): a screenshot and the geometry of every element and text line of each page in `4-apps/ui/tests/reference/pages`, with the vendored fonts only; `PAGES="02-text"` for some. Look at them before committing; `make ui-reference-check` renders again and reports drift |
+| `make gpu-reference` | Renders the harness's reference images (`4-apps/graphics/tests/reference`) with the sample apps on stock .NET and the host's own Vulkan driver; `SCENES="cubes"` for some. Run on purpose, and look at the images before committing them |
+| `make gpu-baseline` | Makes the last Venus run's measurements (`build/gpu-harness/measured.json`) the baseline (`4-apps/graphics/tests/harness/gpu-baseline.json`); refuses an incomplete run or one measured on a busy host unless `FORCE=1` |
 | `make venus-protocol` | Regenerates the Vulkan types and Venus encoder (`host/OsNet.Vulkan/Generated`) from `third_party/venus-protocol` and `tools/venus-subset.txt` (`tools/gen-venus.py`); `make host-test` fails when they are stale |
 | `make test SMP=8` / `make test-smp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `SMP` applies to `run` and the system tests too. |
 | `make test-gcstress` | The runtime, GC, threading, exception and type suites, the engine's apps and unloading with a collection every `GCSTRESS` allocations (2000; generations 0, 1 and 2 in turn) and the GC's heap verification after each (`gcstress=N gc.HeapVerify=1` on the kernel command line). `TESTS` takes comma-separated prefixes. |
-| `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
-| `make net-bench` | Boot time to the host's shell, `net bench` (TCP throughput through the host's echo server and over loopback, round trips) and apps/Web's HTTP latency and throughput through the port forward |
+| `make test TESTS=bench SMP=4` | Scheduling benchmarks (`bench.*`, `2-runtime/threading/tests/apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
+| `make net-bench` | Boot time to the host's shell, `net bench` (TCP throughput through the host's echo server and over loopback, round trips) and 4-apps/web/Web's HTTP latency and throughput through the port forward |
 | `make run CMDLINE=jitcache=off` | Boot without linking cached code (`jitcache-trace` logs what a cache image refuses and what cannot be cached) |
 | `make test PROFILE=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
 | `make run CMDLINE=crash` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |

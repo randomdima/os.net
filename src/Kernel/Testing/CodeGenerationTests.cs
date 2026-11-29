@@ -89,7 +89,7 @@ namespace OsNet.Kernel.Testing
         private static void ValueTypes() => Check("Devirtualization", "ValueTypes", 1232, "boxed value types' own and inherited overrides", resolves: false);
 
         /// <summary>
-        /// objects.dll's Dispatch is compiled optimized in the shared context against its own subclasses; then apps/Derived,
+        /// objects.dll's Dispatch is compiled optimized in the shared context against its own subclasses; then 2-runtime/code/tests/apps/Derived,
         /// in a context of its own, calls it with subclasses of its own.
         /// </summary>
         private static void LaterSubclass()

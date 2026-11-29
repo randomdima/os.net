@@ -68,7 +68,7 @@ namespace OsNet.Kernel.Testing
         }
 
         /// <summary>
-        /// apps/Bcl's code, exported after one run, serves a later one: exceptions, generics, reflection, LINQ from the cache.
+        /// 3-system/io/storage/tests/apps/Bcl's code, exported after one run, serves a later one: exceptions, generics, reflection, LINQ from the cache.
         /// A repeated run, compiled and cached, fails none of its checks: reflection serves each run its own types (Tech-Debt
         /// S33, fixed by AppTypeLoader's named-type key).
         /// </summary>

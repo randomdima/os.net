@@ -3,20 +3,20 @@ using OsNet.Ui.Text;
 
 namespace OsNet.Ui.Tests;
 
-/// <summary>Glyph masks against FreeType's unhinted smooth rasteriser (tests/ui-reference/text/masks.json): boxes exactly, coverage within a level or two.</summary>
+/// <summary>Glyph masks against FreeType's unhinted smooth rasteriser (4-apps/ui/tests/reference/text/masks.json): boxes exactly, coverage within a level or two.</summary>
 public class RasterizerTests
 {
     [Fact]
     public void MasksAgreeWithFreeType()
     {
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text/masks.json")));
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/text/masks.json")));
         var rasterizer = new GlyphRasterizer();
         var mismatches = new List<string>();
         int pixels = 0, maxDifference = 0, over4 = 0;
         long totalDifference = 0;
         foreach (JsonProperty file in reference.RootElement.GetProperty("fonts").EnumerateObject())
         {
-            Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", file.Name)), out _)!;
+            Font font = Font.Load(File.ReadAllBytes(Repository.Path("4-apps/ui/engine/fonts", file.Name)), out _)!;
             foreach (JsonElement entry in file.Value.EnumerateArray())
             {
                 int size = entry.GetProperty("size").GetInt32(), glyph = entry.GetProperty("glyph").GetInt32();

@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui/OsNet.Ui.csproj" />
     <ProjectReference Include="../OsNet.Ui.App/OsNet.Ui.App.csproj" />
   </ItemGroup>
 </Project>

@@ -8,16 +8,16 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Platform/OsNet.Ui.Platform.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Platform.OsNet/OsNet.Ui.Platform.OsNet.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Platform.Wayland/OsNet.Ui.Platform.Wayland.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Platform.Win32/OsNet.Ui.Platform.Win32.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Platform.X11/OsNet.Ui.Platform.X11.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+    <ProjectReference Include="../../platforms/common/OsNet.Ui.Platform/OsNet.Ui.Platform.csproj" />
+    <ProjectReference Include="../../platforms/OsNet.Ui.Platform.OsNet/OsNet.Ui.Platform.OsNet.csproj" />
+    <ProjectReference Include="../../platforms/OsNet.Ui.Platform.Wayland/OsNet.Ui.Platform.Wayland.csproj" />
+    <ProjectReference Include="../../platforms/OsNet.Ui.Platform.Win32/OsNet.Ui.Platform.Win32.csproj" />
+    <ProjectReference Include="../../platforms/OsNet.Ui.Platform.X11/OsNet.Ui.Platform.X11.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../third_party/fonts/liberation/*.ttf;../../third_party/fonts/liberation/LICENSE" Link="fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../../engine/fonts/*.ttf;../../engine/fonts/LICENSE" Link="fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

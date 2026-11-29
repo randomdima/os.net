@@ -31,7 +31,7 @@
     <!-- The loader's library registry (NativeLibraries). -->
     <ProjectReference Include="../../host/OsNet.Platform/OsNet.Platform.csproj" />
     <!-- A contract assembly with its generated proxies: copying calls are encoded and dispatched without the kernel. -->
-    <ProjectReference Include="../../apps/Greeting/Greeting.csproj" />
+    <ProjectReference Include="../../4-apps/ipc/Greeting/Greeting.csproj" />
   </ItemGroup>
 
   <ItemGroup>

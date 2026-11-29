@@ -111,7 +111,7 @@ VKCOMPUTE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/vkcompute.dll
 MANDELBROT_DLL := $(BUILD)/bin/Mandelbrot/$(CONFIG)/net11.0/mandelbrot.dll
 TEXT3D_DLL := $(BUILD)/bin/Text3D/$(CONFIG)/net11.0/text3d.dll
 # Vulkan graphics presented through a swapchain (GPU-Plan.md V4), and depth, instancing and blending (V5). The samples
-# share their Vulkan glue as source (apps/Vulkan).
+# share their Vulkan glue as source (4-apps/common/Vulkan).
 TRIANGLE_DLL := $(BUILD)/bin/Triangle/$(CONFIG)/net11.0/triangle.dll
 CUBES_DLL := $(BUILD)/bin/Cubes/$(CONFIG)/net11.0/cubes.dll
 TEXTURES_DLL := $(BUILD)/bin/Textures/$(CONFIG)/net11.0/textures.dll
@@ -133,11 +133,12 @@ RAZORSETTINGS_DLL := $(BUILD)/bin/RazorSettings/$(CONFIG)/net11.0/razorsettings.
 # The system UI (System-UI-Plan.md U5).
 DESKTOP_DLL := $(BUILD)/bin/Desktop/$(CONFIG)/net11.0/desktop.dll
 UIDEMO_DLL := $(BUILD)/bin/UiDemo/$(CONFIG)/net11.0/uidemo.dll
-UI_SOURCES := $(wildcard ui/*/*.cs ui/*/*/*.cs ui/*/*.csproj ui/OsNet.Ui.Vulkan/shaders/* ui/OsNet.Ui/Css/properties.txt)
-UI_FONTS := $(wildcard third_party/fonts/liberation/*.ttf)
-UI_PAGES := $(wildcard tests/ui-reference/pages/*.html) $(wildcard tests/ui-motion/*.html)
-UI_PAGE_IMAGES := $(wildcard tests/ui-reference/pages/images/*.png)
-VULKAN_SAMPLE_SOURCES := $(wildcard apps/Vulkan/*.cs apps/Vulkan/*.targets apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
+UI_SOURCES := $(shell find 4-apps/ui/engine 4-apps/ui/framework 4-apps/ui/platforms -name '*.cs' -o -name '*.csproj' -o -name '*.vert' -o -name '*.frag' \
+    -o -name '*.glsl' -o -name properties.txt)
+UI_FONTS := $(wildcard 4-apps/ui/engine/fonts/*.ttf)
+UI_PAGES := $(wildcard 4-apps/ui/tests/reference/pages/*.html) $(wildcard 4-apps/ui/tests/motion/*.html)
+UI_PAGE_IMAGES := $(wildcard 4-apps/ui/tests/reference/pages/*.png)
+VULKAN_SAMPLE_SOURCES := $(wildcard 4-apps/common/Vulkan/*.cs 4-apps/common/Vulkan/*.targets 4-apps/graphics/compute/VulkanCompute/*.cs 4-apps/graphics/compute/VulkanCompute/*.csproj 4-apps/graphics/compute/VulkanCompute/*.comp) tools/spirv-cs.py
 DISK_APP_DLLS := $(DISKHELLO_DLL) $(INPUTECHO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL) $(SETTINGS_DLL) $(TASKLIST_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
@@ -231,7 +232,7 @@ DISK_ASPNET_LIST := $(BUILD)/disk-aspnet.list
 
 # Data disk (virtio-blk): a FAT32 file system with files the storage tests read.
 DISK_IMG := $(BUILD)/osnet-disk.img
-DISK_FILES := $(wildcard disk/*)
+DISK_FILES := $(wildcard 4-apps/dev/disk/*)
 
 # What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
 DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
@@ -241,15 +242,15 @@ $(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAG
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
-	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages ::/pages/images
+	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages
 	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
 	mcopy -i $@ $(UI_FONTS) ::/fonts/
 	mcopy -i $@ $(UI_PAGES) ::/pages/
-	mcopy -i $@ $(UI_PAGE_IMAGES) ::/pages/images/
+	mcopy -i $@ $(UI_PAGE_IMAGES) ::/pages/
 	mcopy -i $@ $$(cat $(DISK_ASPNET_LIST)) ::/shared/Microsoft.AspNetCore.App/
 	$(if $(DISK_SHARED_DLLS),mcopy -i $@ $(DISK_SHARED_DLLS) ::/shared/)
 	mcopy -i $@ $(DISK_FILES) ::/
-	mcopy -i $@ disk/readme.txt ::/docs/nested.txt
+	mcopy -i $@ 4-apps/dev/disk/readme.txt ::/docs/nested.txt
 	for i in $$(seq 1280); do printf 0123456789abcdef; done > $(BUILD)/pattern.bin
 	mcopy -i $@ $(BUILD)/pattern.bin "::/docs/A long file name.bin"
 	for i in $$(seq 256); do cat $(BUILD)/pattern.bin $(BUILD)/pattern.bin $(BUILD)/pattern.bin $(BUILD)/pattern.bin $(BUILD)/pattern.bin; done | head -c 4194304 > $(BUILD)/bench.bin
@@ -270,130 +271,130 @@ $(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) Makefile
 $(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
 	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
 
-$(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
-	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
+$(SMOKE_DLL): $(wildcard 2-runtime/common/tests/apps/Smoke/*.cs 2-runtime/common/tests/apps/Smoke/*.csproj)
+	dotnet build 2-runtime/common/tests/apps/Smoke -c $(CONFIG) --nologo -v q
 
-$(OBJECTS_DLL): $(wildcard apps/Objects/*.cs apps/Objects/*.csproj)
-	dotnet build apps/Objects -c $(CONFIG) --nologo -v q
+$(OBJECTS_DLL): $(wildcard 2-runtime/code/tests/apps/Objects/*.cs 2-runtime/code/tests/apps/Objects/*.csproj)
+	dotnet build 2-runtime/code/tests/apps/Objects -c $(CONFIG) --nologo -v q
 
-$(HELLO_DLL): $(wildcard apps/Hello/*.cs apps/Hello/*.csproj)
-	dotnet build apps/Hello -c $(CONFIG) --nologo -v q
+$(HELLO_DLL): $(wildcard 2-runtime/common/tests/apps/Hello/*.cs 2-runtime/common/tests/apps/Hello/*.csproj)
+	dotnet build 2-runtime/common/tests/apps/Hello -c $(CONFIG) --nologo -v q
 
-$(THREADS_DLL): $(wildcard apps/Threads/*.cs apps/Threads/*.csproj)
-	dotnet build apps/Threads -c $(CONFIG) --nologo -v q
+$(THREADS_DLL): $(wildcard 2-runtime/threading/tests/apps/Threads/*.cs 2-runtime/threading/tests/apps/Threads/*.csproj)
+	dotnet build 2-runtime/threading/tests/apps/Threads -c $(CONFIG) --nologo -v q
 
-$(TASKS_DLL): $(wildcard apps/Tasks/*.cs apps/Tasks/*.csproj)
-	dotnet build apps/Tasks -c $(CONFIG) --nologo -v q
+$(TASKS_DLL): $(wildcard 2-runtime/threading/tests/apps/Tasks/*.cs 2-runtime/threading/tests/apps/Tasks/*.csproj)
+	dotnet build 2-runtime/threading/tests/apps/Tasks -c $(CONFIG) --nologo -v q
 
-$(FAULT_DLL): $(wildcard apps/Fault/*.cs apps/Fault/*.csproj)
-	dotnet build apps/Fault -c $(CONFIG) --nologo -v q
+$(FAULT_DLL): $(wildcard 2-runtime/code/tests/apps/Fault/*.cs 2-runtime/code/tests/apps/Fault/*.csproj)
+	dotnet build 2-runtime/code/tests/apps/Fault -c $(CONFIG) --nologo -v q
 
-$(BCL_DLL): $(wildcard apps/Bcl/*.cs apps/Bcl/*.csproj)
-	dotnet build apps/Bcl -c $(CONFIG) --nologo -v q
+$(BCL_DLL): $(wildcard 3-system/io/storage/tests/apps/Bcl/*.cs 3-system/io/storage/tests/apps/Bcl/*.csproj)
+	dotnet build 3-system/io/storage/tests/apps/Bcl -c $(CONFIG) --nologo -v q
 
-$(NET_DLL): $(wildcard apps/Net/*.cs apps/Net/*.csproj)
-	dotnet build apps/Net -c $(CONFIG) --nologo -v q
+$(NET_DLL): $(wildcard 3-system/io/network/tests/apps/Net/*.cs 3-system/io/network/tests/apps/Net/*.csproj)
+	dotnet build 3-system/io/network/tests/apps/Net -c $(CONFIG) --nologo -v q
 
 # Its dependency missinglib.dll is deliberately left out of the image.
-$(MISSING_DLL): $(wildcard apps/Missing/*.cs apps/Missing/*.csproj apps/Missing/Lib/*)
-	dotnet build apps/Missing -c $(CONFIG) --nologo -v q
+$(MISSING_DLL): $(wildcard 2-runtime/contexts/tests/apps/Missing/*.cs 2-runtime/contexts/tests/apps/Missing/*.csproj 2-runtime/contexts/tests/apps/MissingLib/*)
+	dotnet build 2-runtime/contexts/tests/apps/Missing -c $(CONFIG) --nologo -v q
 
-$(HTTPD_DLL): $(wildcard apps/Httpd/*.cs apps/Httpd/*.csproj)
-	dotnet build apps/Httpd -c $(CONFIG) --nologo -v q
+$(HTTPD_DLL): $(wildcard 4-apps/web/Httpd/*.cs 4-apps/web/Httpd/*.csproj)
+	dotnet build 4-apps/web/Httpd -c $(CONFIG) --nologo -v q
 
-$(PRIMES_DLL): $(wildcard apps/Primes/*.cs apps/Primes/*.csproj)
-	dotnet build apps/Primes -c $(CONFIG) --nologo -v q
+$(PRIMES_DLL): $(wildcard 2-runtime/common/tests/apps/Primes/*.cs 2-runtime/common/tests/apps/Primes/*.csproj)
+	dotnet build 2-runtime/common/tests/apps/Primes -c $(CONFIG) --nologo -v q
 
-$(DISKBENCH_DLL): $(wildcard apps/DiskBench/*.cs apps/DiskBench/*.csproj)
-	dotnet build apps/DiskBench -c $(CONFIG) --nologo -v q
+$(DISKBENCH_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskBench/*.cs 3-system/io/storage/tests/apps/DiskBench/*.csproj)
+	dotnet build 3-system/io/storage/tests/apps/DiskBench -c $(CONFIG) --nologo -v q
 
-$(SCHEDBENCH_DLL): $(wildcard apps/SchedBench/*.cs apps/SchedBench/*.csproj)
-	dotnet build apps/SchedBench -c $(CONFIG) --nologo -v q
+$(SCHEDBENCH_DLL): $(wildcard 2-runtime/threading/tests/apps/SchedBench/*.cs 2-runtime/threading/tests/apps/SchedBench/*.csproj)
+	dotnet build 2-runtime/threading/tests/apps/SchedBench -c $(CONFIG) --nologo -v q
 
-$(RUNTIMEBENCH_DLL): $(wildcard apps/RuntimeBench/*.cs apps/RuntimeBench/*.csproj)
-	dotnet build apps/RuntimeBench -c $(CONFIG) --nologo -v q
+$(RUNTIMEBENCH_DLL): $(wildcard 2-runtime/common/tests/apps/RuntimeBench/*.cs 2-runtime/common/tests/apps/RuntimeBench/*.csproj)
+	dotnet build 2-runtime/common/tests/apps/RuntimeBench -c $(CONFIG) --nologo -v q
 
-$(LEAKY_DLL): $(wildcard apps/Leaky/*.cs apps/Leaky/*.csproj)
-	dotnet build apps/Leaky -c $(CONFIG) --nologo -v q
+$(LEAKY_DLL): $(wildcard 2-runtime/contexts/tests/apps/Leaky/*.cs 2-runtime/contexts/tests/apps/Leaky/*.csproj)
+	dotnet build 2-runtime/contexts/tests/apps/Leaky -c $(CONFIG) --nologo -v q
 
-$(CHURN_DLL): $(wildcard apps/Churn/*.cs apps/Churn/*.csproj)
-	dotnet build apps/Churn -c $(CONFIG) --nologo -v q
+$(CHURN_DLL): $(wildcard 2-runtime/contexts/tests/apps/Churn/*.cs 2-runtime/contexts/tests/apps/Churn/*.csproj)
+	dotnet build 2-runtime/contexts/tests/apps/Churn -c $(CONFIG) --nologo -v q
 
-$(DERIVED_DLL): $(wildcard apps/Derived/*.cs apps/Derived/*.csproj) $(OBJECTS_DLL)
-	dotnet build apps/Derived -c $(CONFIG) --nologo -v q
+$(DERIVED_DLL): $(wildcard 2-runtime/code/tests/apps/Derived/*.cs 2-runtime/code/tests/apps/Derived/*.csproj) $(OBJECTS_DLL)
+	dotnet build 2-runtime/code/tests/apps/Derived -c $(CONFIG) --nologo -v q
 
-GENERATOR_SOURCES := $(wildcard framework/OsNet.Generators/*.cs framework/OsNet.Generators/*.csproj)
+GENERATOR_SOURCES := $(wildcard 4-apps/common/OsNet.Generators/*.cs 4-apps/common/OsNet.Generators/*.csproj)
 
-$(GREETING_DLL): $(wildcard apps/Greeting/*.cs apps/Greeting/*.csproj) $(GENERATOR_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Greeting -c $(CONFIG) --nologo -v q
+$(GREETING_DLL): $(wildcard 4-apps/ipc/Greeting/*.cs 4-apps/ipc/Greeting/*.csproj) $(GENERATOR_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ipc/Greeting -c $(CONFIG) --nologo -v q
 
-$(GREETSERVER_DLL): $(wildcard apps/GreetServer/*.cs apps/GreetServer/*.csproj) $(GREETING_DLL)
-	dotnet build apps/GreetServer -c $(CONFIG) --nologo -v q
+$(GREETSERVER_DLL): $(wildcard 4-apps/ipc/GreetServer/*.cs 4-apps/ipc/GreetServer/*.csproj) $(GREETING_DLL)
+	dotnet build 4-apps/ipc/GreetServer -c $(CONFIG) --nologo -v q
 
-$(GREETCLIENT_DLL): $(wildcard apps/GreetClient/*.cs apps/GreetClient/*.csproj) $(GREETING_DLL)
-	dotnet build apps/GreetClient -c $(CONFIG) --nologo -v q
+$(GREETCLIENT_DLL): $(wildcard 4-apps/ipc/GreetClient/*.cs 4-apps/ipc/GreetClient/*.csproj) $(GREETING_DLL)
+	dotnet build 4-apps/ipc/GreetClient -c $(CONFIG) --nologo -v q
 
-$(HOSTILE_DLL): $(wildcard apps/Hostile/*.cs apps/Hostile/*.csproj) $(GREETING_DLL)
-	dotnet build apps/Hostile -c $(CONFIG) --nologo -v q
+$(HOSTILE_DLL): $(wildcard 4-apps/ipc/tests/Hostile/*.cs 4-apps/ipc/tests/Hostile/*.csproj) $(GREETING_DLL)
+	dotnet build 4-apps/ipc/tests/Hostile -c $(CONFIG) --nologo -v q
 
 $(VKCOMPUTE_DLL) $(VORTICE_DLL) &: $(VULKAN_SAMPLE_SOURCES)
-	dotnet build apps/VulkanCompute -c $(CONFIG) --nologo -v q
+	dotnet build 4-apps/graphics/compute/VulkanCompute -c $(CONFIG) --nologo -v q
 
-$(MANDELBROT_DLL): $(wildcard apps/Mandelbrot/*.cs apps/Mandelbrot/*.csproj) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Mandelbrot -c $(CONFIG) --nologo -v q
+$(MANDELBROT_DLL): $(wildcard 4-apps/graphics/compute/Mandelbrot/*.cs 4-apps/graphics/compute/Mandelbrot/*.csproj) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/graphics/compute/Mandelbrot -c $(CONFIG) --nologo -v q
 
-$(TEXT3D_DLL): $(wildcard apps/Text3D/*.cs apps/Text3D/*.csproj apps/Text3D/shaders/*.comp) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Text3D -c $(CONFIG) --nologo -v q
+$(TEXT3D_DLL): $(wildcard 4-apps/graphics/compute/Text3D/*.cs 4-apps/graphics/compute/Text3D/*.csproj 4-apps/graphics/compute/Text3D/*.comp) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/graphics/compute/Text3D -c $(CONFIG) --nologo -v q
 
-$(TRIANGLE_DLL): $(wildcard apps/Triangle/*.cs apps/Triangle/*.csproj apps/Triangle/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Triangle -c $(CONFIG) --nologo -v q
+$(TRIANGLE_DLL): $(wildcard 4-apps/graphics/raster/Triangle/*.cs 4-apps/graphics/raster/Triangle/*.csproj 4-apps/graphics/raster/Triangle/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/graphics/raster/Triangle -c $(CONFIG) --nologo -v q
 
-$(CUBES_DLL): $(wildcard apps/Cubes/*.cs apps/Cubes/*.csproj apps/Cubes/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Cubes -c $(CONFIG) --nologo -v q
+$(CUBES_DLL): $(wildcard 4-apps/graphics/raster/Cubes/*.cs 4-apps/graphics/raster/Cubes/*.csproj 4-apps/graphics/raster/Cubes/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/graphics/raster/Cubes -c $(CONFIG) --nologo -v q
 
-$(TEXTURES_DLL): $(wildcard apps/Textures/*.cs apps/Textures/*.csproj apps/Textures/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Textures -c $(CONFIG) --nologo -v q
+$(TEXTURES_DLL): $(wildcard 4-apps/graphics/raster/Textures/*.cs 4-apps/graphics/raster/Textures/*.csproj 4-apps/graphics/raster/Textures/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/graphics/raster/Textures -c $(CONFIG) --nologo -v q
 
-$(HTMLVIEW_DLL): $(wildcard apps/HtmlView/*.cs apps/HtmlView/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/HtmlView -c $(CONFIG) --nologo -v q
+$(HTMLVIEW_DLL): $(wildcard 4-apps/ui/apps/HtmlView/*.cs 4-apps/ui/apps/HtmlView/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/HtmlView -c $(CONFIG) --nologo -v q
 
 $(DISK_UI_DLLS): $(HTMLVIEW_DLL) $(RAZORTASKS_DLL) ;
 
-$(SETTINGS_DLL): $(wildcard apps/Settings/*.cs apps/Settings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Settings -c $(CONFIG) --nologo -v q
+$(SETTINGS_DLL): $(wildcard 4-apps/ui/apps/settings/Settings/*.cs 4-apps/ui/apps/settings/Settings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/settings/Settings -c $(CONFIG) --nologo -v q
 
-$(TASKLIST_DLL): $(wildcard apps/TaskList/*.cs apps/TaskList/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/TaskList -c $(CONFIG) --nologo -v q
+$(TASKLIST_DLL): $(wildcard 4-apps/ui/apps/tasks/TaskList/*.cs 4-apps/ui/apps/tasks/TaskList/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/tasks/TaskList -c $(CONFIG) --nologo -v q
 
-$(RAZORTASKS_DLL): $(wildcard apps/RazorTasks/*.cs apps/RazorTasks/*.razor apps/RazorTasks/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/RazorTasks -c $(CONFIG) --nologo -v q
+$(RAZORTASKS_DLL): $(wildcard 4-apps/ui/apps/tasks/RazorTasks/*.cs 4-apps/ui/apps/tasks/RazorTasks/*.razor 4-apps/ui/apps/tasks/RazorTasks/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/tasks/RazorTasks -c $(CONFIG) --nologo -v q
 
-$(RAZORSETTINGS_DLL): $(wildcard apps/RazorSettings/*.cs apps/RazorSettings/*.razor apps/RazorSettings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/RazorSettings -c $(CONFIG) --nologo -v q
+$(RAZORSETTINGS_DLL): $(wildcard 4-apps/ui/apps/settings/RazorSettings/*.cs 4-apps/ui/apps/settings/RazorSettings/*.razor 4-apps/ui/apps/settings/RazorSettings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/settings/RazorSettings -c $(CONFIG) --nologo -v q
 
-$(DESKTOP_DLL): $(wildcard apps/Desktop/*.cs apps/Desktop/*.razor apps/Desktop/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Desktop -c $(CONFIG) --nologo -v q
+$(DESKTOP_DLL): $(wildcard 4-apps/ui/apps/Desktop/*.cs 4-apps/ui/apps/Desktop/*.razor 4-apps/ui/apps/Desktop/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/Desktop -c $(CONFIG) --nologo -v q
 
-$(UIDEMO_DLL): $(wildcard apps/UiDemo/*.cs apps/UiDemo/*.razor apps/UiDemo/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/UiDemo -c $(CONFIG) --nologo -v q
+$(UIDEMO_DLL): $(wildcard 4-apps/ui/apps/UiDemo/*.cs 4-apps/ui/apps/UiDemo/*.razor 4-apps/ui/apps/UiDemo/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/apps/UiDemo -c $(CONFIG) --nologo -v q
 
-$(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
-	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
+$(CSC_DLL): $(wildcard 4-apps/dev/Csc/*.cs 4-apps/dev/Csc/*.csproj)
+	dotnet build 4-apps/dev/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
-$(WEB_DLL): $(wildcard apps/Web/*.cs apps/Web/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Web -c $(CONFIG) --nologo -v q
+$(WEB_DLL): $(wildcard 4-apps/web/Web/*.cs 4-apps/web/Web/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/web/Web -c $(CONFIG) --nologo -v q
 
-$(GENERICHOST_DLL): $(wildcard apps/GenericHost/*.cs apps/GenericHost/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/GenericHost -c $(CONFIG) --nologo -v q
+$(GENERICHOST_DLL): $(wildcard 4-apps/web/GenericHost/*.cs 4-apps/web/GenericHost/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/web/GenericHost -c $(CONFIG) --nologo -v q
 
-$(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.cs) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/Csi -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
+$(CSI_DLL): $(wildcard 4-apps/dev/Csi/*.cs 4-apps/dev/Csi/*.csproj 4-apps/dev/Csc/CSharpCompiler.cs) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/dev/Csi -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
 
-$(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
-	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q
+$(DISKHELLO_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskHello/*.cs 3-system/io/storage/tests/apps/DiskHello/*.csproj)
+	dotnet build 3-system/io/storage/tests/apps/DiskHello -c $(CONFIG) --nologo -v q
 
-$(INPUTECHO_DLL): $(wildcard apps/InputEcho/*.cs apps/InputEcho/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build apps/InputEcho -c $(CONFIG) --nologo -v q
+$(INPUTECHO_DLL): $(wildcard 3-system/input/tests/apps/InputEcho/*.cs 3-system/input/tests/apps/InputEcho/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 3-system/input/tests/apps/InputEcho -c $(CONFIG) --nologo -v q
 
 $(OSNET_ABSTRACTIONS_DLL): $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj)
 	dotnet build framework/OsNet.Abstractions -c $(CONFIG) --nologo -v q
@@ -515,7 +516,7 @@ test-gcstress:
 # baseline rules are checked on synthetic data.
 host-test:
 	python3 -I tools/gen-venus.py --check
-	python3 -I tools/gpu_harness.py self-test
+	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py self-test
 	dotnet test tests/HostTests --nologo -v q
 
 venus-protocol:
@@ -551,13 +552,13 @@ gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	python3 -I tools/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
 
 # The Venus tier (GPU-Plan.md V2-V5), opt-in: it needs KVM, a host GPU's render node, and QEMU with Venus and
-# egl-headless, and skips, saying which is missing (tools/gpu_harness.py preflight; then the guest's capsets). First the
+# egl-headless, and skips, saying which is missing (4-apps/graphics/tests/harness/gpu_harness.py preflight; then the guest's capsets). First the
 # system test (tools/system-test.py --venus): the shell's `gpu` commands and timings, the Vulkan samples, each harness
 # scene compared with its reference image off screen, from the swapchain and from the scanout (read through QEMU's VNC
 # server; mismatches and difference maps go to build/gpu-harness), and the run's measurements judged against
-# tests/gpu-baseline.json. Then the in-kernel suites with the host's self-tests under virtio-gpu-gl (not with ONLY=).
+# 4-apps/graphics/tests/harness/gpu-baseline.json. Then the in-kernel suites with the host's self-tests under virtio-gpu-gl (not with ONLY=).
 venus-test:
-	@status=0; python3 -I tools/gpu_harness.py preflight || status=$$?; \
+	@status=0; python3 -I 4-apps/graphics/tests/harness/gpu_harness.py preflight || status=$$?; \
 	if [ $$status -eq 0 ]; then $(MAKE) --no-print-directory venus-run; elif [ $$status -ne 77 ]; then exit $$status; fi
 
 venus-run: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
@@ -573,24 +574,26 @@ venus-kernel: $(TEST_ISO) $(DISK_IMG)
 	    --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
 
 # A UI app in a window on this machine's desktop, on stock .NET (Cross-Platform-Plan.md X1, X2): Wayland on Linux,
-# Win32 on Windows. APP is its project under apps/ (UiDemo, RazorSettings, RazorTasks, Settings, TaskList, HtmlView), ARGS
-# its arguments: `make window APP=HtmlView ARGS="tests/ui-reference/pages/08-states.html"`.
+# Win32 on Windows. APP is its project's name (UiDemo, RazorSettings, RazorTasks, Settings, TaskList, HtmlView), ARGS
+# its arguments: `make window APP=HtmlView ARGS="4-apps/ui/tests/reference/pages/08-states.html"`.
 APP ?= UiDemo
 ARGS ?=
+# The folder of APP's project, wherever its slice keeps it.
+APP_DIR = $(patsubst %/,%,$(dir $(firstword $(shell git ls-files '*/$(APP)/$(APP).csproj'))))
 window:
-	dotnet run --project apps/$(APP) -c $(CONFIG) -- $(ARGS)
+	dotnet run --project $(APP_DIR) -c $(CONFIG) -- $(ARGS)
 
 # A UI app as customers get it (Cross-Platform-Plan.md §9): one framework-dependent build for Linux and Windows, without
-# debug symbols, with its README (apps/$(APP)/README.md) and the fonts' licence, zipped as build/release/<app>-<date>-<commit>.zip.
+# debug symbols, with its README ($(APP_DIR)/README.md) and the fonts' licence, zipped as build/release/<app>-<date>-<commit>.zip.
 RELEASE_NAME = $(shell echo $(APP) | tr A-Z a-z)-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD)
 release:
 	rm -rf $(BUILD)/release/$(RELEASE_NAME) $(BUILD)/release/$(RELEASE_NAME).zip
-	dotnet publish apps/$(APP) -c Release -o $(BUILD)/release/$(RELEASE_NAME) -p:DebugType=none -p:DebugSymbols=false -p:StaticWebAssetsEnabled=false
-	cp apps/$(APP)/README.md $(BUILD)/release/$(RELEASE_NAME)/
+	dotnet publish $(APP_DIR) -c Release -o $(BUILD)/release/$(RELEASE_NAME) -p:DebugType=none -p:DebugSymbols=false -p:StaticWebAssetsEnabled=false
+	cp $(APP_DIR)/README.md $(BUILD)/release/$(RELEASE_NAME)/
 	cd $(BUILD)/release && zip -qr $(RELEASE_NAME).zip $(RELEASE_NAME)
 	@echo "release: $(BUILD)/release/$(RELEASE_NAME).zip"
 
-# The UI SDK for app developers outside this repository (ui/sdk/README.md): apps/UiDemo as a standalone project, with the
+# The UI SDK for app developers outside this repository (4-apps/ui/framework/sdk/README.md): 4-apps/ui/apps/UiDemo as a standalone project, with the
 # UI assemblies and their XML docs, Vortice.Vulkan and the fonts in its lib/ beside an MSBuild import that references them;
 # zipped as build/release/osnet-ui-sdk-<date>-<commit>.zip. Doc-comment warnings stay warnings here: the repository's
 # builds do not generate docs, so nothing else checks them.
@@ -599,54 +602,55 @@ SDK_DIR = $(BUILD)/release/$(SDK_NAME)
 SDK_NOWARN = BL0006%3BCS1591%3BCS1573%3BCS1734%3BCS0419%3BCS1574%3BCS1572%3BCS1570%3BCS1571%3BCS1580%3BCS1584%3BCS1587%3BCS1658
 sdk:
 	rm -rf $(SDK_DIR) $(SDK_DIR).zip $(BUILD)/sdk-publish
-	dotnet publish apps/UiDemo -c Release -o $(BUILD)/sdk-publish --nologo -v q -p:DebugType=none -p:DebugSymbols=false \
+	dotnet publish 4-apps/ui/apps/UiDemo -c Release -o $(BUILD)/sdk-publish --nologo -v q -p:DebugType=none -p:DebugSymbols=false \
 		-p:StaticWebAssetsEnabled=false -p:GenerateDocumentationFile=true -p:TreatWarningsAsErrors=false "-p:NoWarn=$(SDK_NOWARN)"
 	mkdir -p $(SDK_DIR)
-	cp -r ui/sdk/. $(SDK_DIR)/
-	mv $(SDK_DIR)/UiDemo.csproj.template $(SDK_DIR)/UiDemo.csproj
+	cp -r 4-apps/ui/framework/sdk/. $(SDK_DIR)/
+	mv $(SDK_DIR)/template/UiDemo.csproj.template $(SDK_DIR)/UiDemo.csproj
+	rmdir $(SDK_DIR)/template
 	cp $(BUILD)/sdk-publish/OsNet.Ui*.dll $(BUILD)/sdk-publish/OsNet.Ui*.xml $(BUILD)/sdk-publish/Vortice.Vulkan.dll $(SDK_DIR)/lib/
 	cp -r $(BUILD)/sdk-publish/fonts $(SDK_DIR)/lib/
-	cp apps/UiDemo/*.cs apps/UiDemo/*.razor $(SDK_DIR)/
+	cp 4-apps/ui/apps/UiDemo/*.cs 4-apps/ui/apps/UiDemo/*.razor $(SDK_DIR)/
 	cd $(BUILD)/release && zip -qr $(SDK_NAME).zip $(SDK_NAME)
 	@echo "sdk: $(SDK_DIR).zip"
 
-# A UI app as an Android APK (apps/AndroidHost): APP's project with the Android platform, the class library trimmed to
+# A UI app as an Android APK (4-apps/ui/platforms/android/AndroidHost): APP's project with the Android platform, the class library trimmed to
 # what it uses, arm64, signed with this machine's debug key, as build/release/<app>-<date>-<commit>.apk. Needs the android
 # workload and SDK (dev-toolbox README "Android").
 ANDROID_HOME ?= $(HOME)/.local/share/android-sdk
 android:
-	dotnet build apps/AndroidHost -c Release --nologo -v q -p:OsNetApp=$(APP) -p:AndroidSdkDirectory=$(ANDROID_HOME)
+	dotnet build 4-apps/ui/platforms/android/AndroidHost -c Release --nologo -v q -p:OsNetApp=$(APP) -p:OsNetAppProject=$(abspath $(APP_DIR))/$(APP).csproj -p:AndroidSdkDirectory=$(ANDROID_HOME)
 	mkdir -p $(BUILD)/release
 	cp $(BUILD)/bin/AndroidHost-$(APP)/Release/net11.0-android/android-arm64/net.osnet.$(shell echo $(APP) | tr A-Z a-z)-Signed.apk $(BUILD)/release/$(RELEASE_NAME).apk
 	@echo "android: $(BUILD)/release/$(RELEASE_NAME).apk"
 
 # The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
 ui-test:
-	python3 -I tools/gen-entities.py --check
-	python3 -I tools/gen-css-properties.py --check
-	dotnet test tests/UiTests --nologo -v q
+	python3 -I 4-apps/ui/engine/tools/gen-entities.py --check
+	python3 -I 4-apps/ui/engine/tools/gen-css-properties.py --check
+	dotnet test 4-apps/ui/tests/UiTests --nologo -v q
 
-# The UI engine's Chromium references (tests/ui-reference): screenshots and geometry of tests/ui-reference/pages, rendered
+# The UI engine's Chromium references (4-apps/ui/tests/reference/expected): screenshots and geometry of 4-apps/ui/tests/reference/pages, rendered
 # with the vendored fonts only. Run on purpose (PAGES="02-text" for some) and look at them before committing; the check
 # renders again and reports drift, as after a Chromium update.
 PAGES ?=
 ui-reference:
-	python3 -I tools/ui_reference.py references $(PAGES)
+	python3 -I 4-apps/ui/tests/tools/ui_reference.py references $(PAGES)
 
 ui-reference-check:
-	python3 -I tools/ui_reference.py check $(PAGES)
+	python3 -I 4-apps/ui/tests/tools/ui_reference.py check $(PAGES)
 
-# The harness's reference images (tests/gpu-reference), rendered by the same app assemblies on stock .NET and the host's
+# The harness's reference images (4-apps/graphics/tests/reference), rendered by the same app assemblies on stock .NET and the host's
 # own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before
 # committing them.
 SCENES ?=
 gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL)
-	python3 -I tools/gpu_harness.py references $(SCENES)
+	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py references $(SCENES)
 
-# Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline (tests/gpu-baseline.json);
+# Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline (4-apps/graphics/tests/harness/gpu-baseline.json);
 # refuses a run measured while the host was busy, unless FORCE=1.
 gpu-baseline:
-	python3 -I tools/gpu_harness.py baseline record
+	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py baseline record
 
 # Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
 unit: host-test ui-test
@@ -657,8 +661,8 @@ check-fast: unit kernel
 check: unit kernel e2e test-uefi system-test-uefi
 
 # Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
-# server, and apps/Web's latency and throughput through the port forward (tools/system-test.py --bench). `PROFILE=1`
-# profiles apps/Web's warmed-up load instead (tools/profile-report.py build/serial-bench.log build/kernel/osnet-kernel.elf).
+# server, and 4-apps/web/Web's latency and throughput through the port forward (tools/system-test.py --bench). `PROFILE=1`
+# profiles 4-apps/web/Web's warmed-up load instead (tools/profile-report.py build/serial-bench.log build/kernel/osnet-kernel.elf).
 net-bench: $(BUILD)/osnet-system.iso $(DISK_IMG)
 	cp $(DISK_IMG) $(BUILD)/bench-disk.img
 	$(WITH_ECHO) python3 -I tools/system-test.py $< --bench $(if $(PROFILE),--profile) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img

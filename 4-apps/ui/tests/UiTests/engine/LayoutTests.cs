@@ -12,10 +12,10 @@ public class LayoutTests
     internal static (Document Document, LayoutEngine Engine) Layout(string page)
     {
         (Document document, _, _, Diagnostics diagnostics) = StyleTests.Style(page);
-        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference", page + ".json")));
+        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/expected", page + ".json")));
         JsonElement viewport = geometry.RootElement.GetProperty("viewport");
         var images = new ImageStore();
-        images.LoadAsync(document, Repository.Path("tests/ui-reference/pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
+        images.LoadAsync(document, Repository.Path("4-apps/ui/tests/reference/pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
         var engine = new LayoutEngine(TextPorts.Vendored, diagnostics) { Images = images };
         engine.Layout(document, viewport[0].GetSingle(), viewport[1].GetSingle());
         return (document, engine);
@@ -25,7 +25,7 @@ public class LayoutTests
     internal static List<string> Differences(string page)
     {
         (Document document, LayoutEngine engine) = Layout(page);
-        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference", page + ".json")));
+        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/expected", page + ".json")));
         var chromium = geometry.RootElement.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("box", out _))
             .ToDictionary(n => n.GetProperty("path").GetString()!, n => n.GetProperty("box").EnumerateArray().Select(v => (int)Math.Round(v.GetDouble() * 64)).ToArray());
         var lines = geometry.RootElement.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("lines", out _))

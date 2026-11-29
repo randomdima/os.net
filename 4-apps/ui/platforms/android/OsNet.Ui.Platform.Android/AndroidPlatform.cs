@@ -32,7 +32,7 @@ public sealed class AndroidPlatform : UiPlatform
     {
         _view = View;
         if (_view == null)
-            return "no view: an Android app runs in its APK's activity (apps/AndroidHost)";
+            return "no view: an Android app runs in its APK's activity (4-apps/ui/platforms/android/AndroidHost)";
         nint window = _view.WaitForWindow(TimeSpan.FromSeconds(10));
         if (window == 0)
             return "the activity has no surface";

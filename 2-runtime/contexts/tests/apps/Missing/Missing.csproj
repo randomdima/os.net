@@ -8,7 +8,6 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Lib/**" />
-    <ProjectReference Include="Lib/MissingLib.csproj" />
+    <ProjectReference Include="../MissingLib/MissingLib.csproj" />
   </ItemGroup>
 </Project>

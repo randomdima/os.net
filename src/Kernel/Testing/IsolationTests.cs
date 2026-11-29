@@ -21,7 +21,7 @@ namespace OsNet.Kernel.Testing
         }
 
         /// <summary>
-        /// apps/Bcl's checks, reflection and System.Text.Json among them, in a universe of its own, twice: each run has a
+        /// 3-system/io/storage/tests/apps/Bcl's checks, reflection and System.Text.Json among them, in a universe of its own, twice: each run has a
         /// reflection stack of its own, so the second passes as the first (as a trusted rerun now does too).
         /// </summary>
         private static void IsolatedBcl()

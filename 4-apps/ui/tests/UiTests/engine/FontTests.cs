@@ -3,7 +3,7 @@ using OsNet.Ui.Text;
 
 namespace OsNet.Ui.Tests;
 
-/// <summary>The font reader against HarfBuzz (tests/ui-reference/text, tools/text_reference.py): metrics, characters, advances, extents and outlines.</summary>
+/// <summary>The font reader against HarfBuzz (4-apps/ui/tests/reference/text, 4-apps/ui/tests/tools/text_reference.py): metrics, characters, advances, extents and outlines.</summary>
 public class FontTests
 {
     public static TheoryData<string> Fonts => FontFileTests.Fonts;
@@ -12,9 +12,9 @@ public class FontTests
     [MemberData(nameof(Fonts))]
     public void TheReaderAgreesWithHarfBuzz(string file)
     {
-        Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", file)), out string error);
+        Font font = Font.Load(File.ReadAllBytes(Repository.Path("4-apps/ui/engine/fonts", file)), out string error);
         Assert.True(font != null, error);
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text", Path.ChangeExtension(file, ".json"))));
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/text", Path.ChangeExtension(file, ".json"))));
         JsonElement root = reference.RootElement;
         Assert.Equal(root.GetProperty("upem").GetInt32(), font.UnitsPerEm);
         Assert.Equal(root.GetProperty("glyph_count").GetInt32(), font.GlyphCount);

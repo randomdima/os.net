@@ -32,7 +32,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
   - On the app's thread a frame costs about 0.1 ms in all (record, submit, present), and nothing is allocated per frame (V4).
   - A frame presented to an idle swapchain is shown about 2 ms after its present; MAILBOX shows the newest frame about 2 ms after it at the refresh rate. A continuous FIFO app sees its frames 33 ms late: two queue, paced by the front end's own 60 Hz timer, because virtio-gpu reports no vertical blank (S41).
   - Samplers and image descriptors since S38. Every create call is a synchronous round trip of about 0.05–0.1 ms, and every host-visible allocation is a blob of its own (S39; measured as minor, so the renderer suballocates its own buffers).
-  - Shaders are compiled to SPIR-V on the build host (`apps/Vulkan/Shaders.targets`). The guest has no shader compiler, so a renderer needs a fixed set of shaders.
+  - Shaders are compiled to SPIR-V on the build host (`4-apps/common/Vulkan/Shaders.targets`). The guest has no shader compiler, so a renderer needs a fixed set of shaders.
   - While the host's GPU is busy, every Venus number moves with it (V5; T17).
 - On the hardware track, graphics shaders come late (GPU-Plan G7). Until then the AMD backend cannot run a Vulkan renderer.
 - The host has lavapipe, Mesa's CPU Vulkan driver (Vulkan 1.4), next to RADV. Vortice code runs natively on the host (`make gpu-reference`).
@@ -97,7 +97,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 
 **Rough size of our own parts:** a strict markup parser and the DOM are small. CSS parsing, selector matching and the cascade are medium. Layout (block, inline, flex, then grid, incremental) is large. The display list and the Vulkan renderer are medium.
 
-**Measured by the spike** ([spikes/u1-html](../../spikes/u1-html/README.md), in the guest under KVM):
+**Measured by the spike** ([4-apps/ui/tests/spikes/u1-html](tests/spikes/u1-html/README.md), in the guest under KVM):
 
 - A prototype written to §4.2's rules styles a page of 2,852 elements in 1.08 ms, within 1.1–1.3 times stock .NET.
 - AngleSharp.Css takes 52.7 ms through its best API and 1.05 s through `GetComputedStyle`, at 2.6 times stock.
@@ -108,7 +108,7 @@ The split above stands, with text moved to our own code.
 ### 3.3 Text
 
 - **Shaping, Unicode algorithms and glyph rasterising are ours.** Each glyph is rasterised once on the CPU, by size and subpixel position, into a coverage atlas that the GPU samples. That is preparation of data, not rendering of frames, and a compute shader may take it over later.
-- **Fonts:** Liberation Sans (Regular, Bold, Italic) and Liberation Mono (Regular), OFL-1.1 with TrueType outlines, in `third_party/fonts/liberation/` with notices. That is the minimum: more families and scripts are added later as files.
+- **Fonts:** Liberation Sans (Regular, Bold, Italic) and Liberation Mono (Regular), OFL-1.1 with TrueType outlines, in `4-apps/ui/engine/fonts/` with notices. That is the minimum: more families and scripts are added later as files.
 - **Our own shaper** covers Latin first (kerning, ligatures). Complex-script shaping is HarfBuzz-sized: it comes later, ported from HarfBuzz or HarfRust (MIT), not written from scratch.
 - **Unicode data** (line-break, bidi and script classes) is generated at build time from the Unicode Character Database (Unicode License v3), since invariant globalization brings none.
 

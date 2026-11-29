@@ -162,7 +162,7 @@ public class RazorTests(ITestOutputHelper output)
             interaction.KeyDown(key, modifiers, text);
             interaction.KeyUp(key, modifiers);
         }
-        // apps/Settings's guest step (tools/system-test.py drive_settings): the theme, the larger text, the name, Save.
+        // 4-apps/ui/apps/settings/Settings's guest step (tools/system-test.py drive_settings): the theme, the larger text, the name, Save.
         Press(UiKey.Tab);
         Press(UiKey.Space);
         Press(UiKey.Tab);

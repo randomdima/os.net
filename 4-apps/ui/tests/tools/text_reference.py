@@ -2,13 +2,13 @@
 # The UI engine's text references (UI-Engine-Plan.md §9, U1.4), made on the host with the libraries it has: HarfBuzz for
 # font metrics, glyph outlines and shaping. Called through ctypes; nothing of them is linked into os.net.
 #
-#   tools/text_reference.py fonts     write tests/ui-reference/text/FONT.json for each vendored font: metrics, and for the
+#   4-apps/ui/tests/tools/text_reference.py fonts     write 4-apps/ui/tests/reference/text/FONT.json for each vendored font: metrics, and for the
 #                                     characters below their glyph, advance, extents and outline (font units)
-#   tools/text_reference.py shaping   write tests/ui-reference/text/shaping.json: HarfBuzz's shaping (default features, Latin,
+#   4-apps/ui/tests/tools/text_reference.py shaping   write 4-apps/ui/tests/reference/text/shaping.json: HarfBuzz's shaping (default features, Latin,
 #                                     left to right) of every text of the reference pages and of kerning probes, in each font
-#   tools/text_reference.py masks     write tests/ui-reference/text/masks.json: FreeType's unhinted grayscale masks (its
+#   4-apps/ui/tests/tools/text_reference.py masks     write 4-apps/ui/tests/reference/text/masks.json: FreeType's unhinted grayscale masks (its
 #                                     smooth rasteriser, as Skia uses it) of some glyphs at a few sizes, at whole-pixel origins
-#   tools/text_reference.py breaks    write tests/ui-reference/text/breaks.json: ICU's line-break opportunities (UAX #14, as
+#   4-apps/ui/tests/tools/text_reference.py breaks    write 4-apps/ui/tests/reference/text/breaks.json: ICU's line-break opportunities (UAX #14, as
 #                                     Chromium breaks lines) in the reference pages' texts, every pair of classes, and probes
 
 import ctypes
@@ -18,8 +18,8 @@ import sys
 from pathlib import Path
 
 ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
-FONTS = os.path.join(ROOT, "third_party/fonts/liberation")
-OUT = os.path.join(ROOT, "tests/ui-reference/text")
+FONTS = os.path.join(ROOT, "4-apps/ui/engine/fonts")
+OUT = os.path.join(ROOT, "4-apps/ui/tests/reference/text")
 
 # ASCII, Latin-1 (accented letters are composite glyphs in these fonts), and the punctuation UI text uses.
 CHARACTERS = list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)) + [
@@ -124,7 +124,7 @@ PROBES = ["AVA To Wa Ty Yo LT P. r, f) ff fi fl ffi", "Kerning pairs: AVA, To, W
 
 def page_texts():
     texts = []
-    reference = os.path.join(ROOT, "tests/ui-reference")
+    reference = os.path.join(ROOT, "4-apps/ui/tests/reference/expected")
     for name in sorted(os.listdir(reference)):
         if name.endswith(".json") and not name.endswith(".style.json") and name != "references.json":
             with open(os.path.join(reference, name)) as f:
@@ -290,7 +290,7 @@ def masks():
 
 def main():
     if sys.argv[1:] not in (["fonts"], ["shaping"], ["breaks"], ["masks"]):
-        print("usage: tools/text_reference.py fonts|shaping|breaks|masks")
+        print("usage: 4-apps/ui/tests/tools/text_reference.py fonts|shaping|breaks|masks")
         return 2
     if sys.argv[1] == "masks":
         masks()

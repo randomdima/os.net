@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # The UI engine's reference harness on the host (UI-Engine-Plan.md §9, U1.0): headless Chromium renders each page of
-# tests/ui-reference/pages with the vendored fonts only, and writes a screenshot, the geometry of every element and
+# 4-apps/ui/tests/reference/pages with the vendored fonts only, and writes a screenshot, the geometry of every element and
 # text line, and every element's computed style, which the engine's tests compare against (geometry exactly, in
 # Chromium's 1/64 px units).
 #
-#   tools/ui_reference.py references [NAMES]   render the references into tests/ui-reference (review before committing)
-#   tools/ui_reference.py check [NAMES]        render again into build/ui-reference and report what differs
+#   4-apps/ui/tests/tools/ui_reference.py references [NAMES]   render the references into 4-apps/ui/tests/reference/expected (review before committing)
+#   4-apps/ui/tests/tools/ui_reference.py check [NAMES]        render again into build/ui-reference and report what differs
 #
 # A page sets its viewport with <meta name="osnet-viewport" content="WIDTHxHEIGHT"> (640x400 otherwise). It may name
 # interaction states to render as well (Interaction-Plan.md U3.1), each <meta name="osnet-state" content="NAME STATES #ID">:
@@ -27,10 +27,10 @@ import sys
 from pathlib import Path
 
 ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
-PAGES = os.path.join(ROOT, "tests/ui-reference/pages")
-REFERENCES = os.path.join(ROOT, "tests/ui-reference")
+PAGES = os.path.join(ROOT, "4-apps/ui/tests/reference/pages")
+REFERENCES = os.path.join(ROOT, "4-apps/ui/tests/reference/expected")
 WORK = os.path.join(ROOT, "build/ui-reference")
-FONTS = os.path.join(ROOT, "third_party/fonts/liberation")
+FONTS = os.path.join(ROOT, "4-apps/ui/engine/fonts")
 DEFAULT_VIEWPORT = (640, 400)
 GEOMETRY_ID = "__osnet_geometry"
 
@@ -43,7 +43,7 @@ FLAGS = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
          "--force-device-scale-factor=1", "--force-color-profile=srgb"]
 
 # The longhands of the engine's registry: Chromium's computed value of each is dumped for every element (U1.3's oracle).
-PROPERTIES = os.path.join(ROOT, "ui/OsNet.Ui/Css/properties.txt")
+PROPERTIES = os.path.join(ROOT, "4-apps/ui/engine/OsNet.Ui/css/properties.txt")
 
 
 def longhands():

@@ -12,7 +12,7 @@
   <ItemGroup>
     <PackageReference Include="AngleSharp" Version="1.11.0" />
     <PackageReference Include="AngleSharp.Css" Version="1.6.1-beta.474" />
-    <ProjectReference Include="../../../ui/OsNet.Ui/OsNet.Ui.csproj" />
-    <ProjectReference Include="../../../ui/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
+    <ProjectReference Include="../../../../engine/OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../../../../engine/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
   </ItemGroup>
 </Project>

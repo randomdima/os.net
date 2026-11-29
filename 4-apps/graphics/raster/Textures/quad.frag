@@ -1,5 +1,5 @@
 #version 450
-// apps/Textures: the three ways a shader reaches an image, one per quad.
+// 4-apps/graphics/raster/Textures: the three ways a shader reaches an image, one per quad.
 
 layout(set = 0, binding = 0) uniform sampler2D palette;                // combined image sampler: linear, clamped
 layout(set = 0, binding = 1) uniform texture2D paletteImage;           // sampled image ...

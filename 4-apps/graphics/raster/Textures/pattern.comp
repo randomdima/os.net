@@ -1,5 +1,5 @@
 #version 450
-// apps/Textures: fills a storage image once, with values exact in 8 bits (TexturesScene.cs computes the same texels
+// 4-apps/graphics/raster/Textures: fills a storage image once, with values exact in 8 bits (TexturesScene.cs computes the same texels
 // for its check): red and green ramps of 4/255 per texel, blue a checker of 8-texel squares.
 
 layout(local_size_x = 8, local_size_y = 8) in;

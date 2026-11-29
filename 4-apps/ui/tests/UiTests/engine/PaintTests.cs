@@ -28,7 +28,7 @@ public class PaintTests
     public void DisplayListsMatchSnapshots(string page)
     {
         string dump = DisplayListDump.Write(Paint(page).List, TextPorts.Vendored);
-        string path = Repository.Path("tests/UiTests/Snapshots", page + ".paint.txt");
+        string path = Repository.Path("4-apps/ui/tests/UiTests/snapshots", page + ".paint.txt");
         if (Environment.GetEnvironmentVariable("OSNET_UPDATE_SNAPSHOTS") == "1")
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -52,7 +52,7 @@ public class PaintTests
     public void BackgroundsFillChromiumsSnappedBoxes(string page)
     {
         (Document document, LayoutEngine engine, DisplayList list) = Paint(page);
-        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference", page + ".json")));
+        using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/expected", page + ".json")));
         var chromium = geometry.RootElement.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("box", out _))
             .ToDictionary(n => n.GetProperty("path").GetString()!, n => n.GetProperty("box").EnumerateArray().Select(v => v.GetDouble()).ToArray());
         var fills = list.Commands.Where(c => c.Kind == DisplayCommandKind.Rect).Select(c => (c.Rect, c.Color)).ToHashSet();

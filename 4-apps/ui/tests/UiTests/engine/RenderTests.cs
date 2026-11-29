@@ -91,7 +91,7 @@ public class RenderTests(ITestOutputHelper output)
         var data = new TheoryData<string, string>();
         foreach (string page in PaintTests.Pages)
         {
-            string html = File.ReadAllText(Repository.Path("tests/ui-reference/pages", page + ".html"));
+            string html = File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/pages", page + ".html"));
             foreach (System.Text.RegularExpressions.Match state in System.Text.RegularExpressions.Regex.Matches(html, "<meta\\s+name=\"osnet-state\"\\s+content=\"([^ ]+) "))
                 data.Add(page, state.Groups[1].Value);
         }
@@ -112,7 +112,7 @@ public class RenderTests(ITestOutputHelper output)
             output.WriteLine($"no Vulkan: {problem}");
             return;
         }
-        string html = File.ReadAllText(Repository.Path("tests/ui-reference/pages", page + ".html"));
+        string html = File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/pages", page + ".html"));
         string[] spec = System.Text.RegularExpressions.Regex.Match(html, $"<meta\\s+name=\"osnet-state\"\\s+content=\"{state} ([^\"]+)\"").Groups[1].Value.Split(' ');
         (DocumentView view, float width, float height) = IncrementalTests.View(page);
         if (spec[0] == "scroll")
@@ -178,7 +178,7 @@ public class RenderTests(ITestOutputHelper output)
     private void Compare(string name, uint[] pixels, int width, int height)
     {
         string page = name;
-        (int refWidth, int refHeight, uint[] reference) = Png.Read(Repository.Path("tests/ui-reference", name + ".png"));
+        (int refWidth, int refHeight, uint[] reference) = Png.Read(Repository.Path("4-apps/ui/tests/reference/expected", name + ".png"));
         Assert.Equal((refWidth, refHeight), (width, height));
         int over8 = 0, over32 = 0, worst = 0;
         var diff = new uint[pixels.Length];

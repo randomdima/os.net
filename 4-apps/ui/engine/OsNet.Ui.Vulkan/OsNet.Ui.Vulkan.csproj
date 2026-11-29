@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The UI engine's renderer (UI-Engine-Plan.md §3.1, §4.9): consumes the core's display list with Vulkan through
        Vortice: pipelines, the glyph atlas, instance buffers, off-screen targets and the screen. The only assembly of the
-       engine that knows Vulkan. The samples' Vulkan glue (apps/Vulkan) is shared as source and stays internal. -->
+       engine that knows Vulkan. The samples' Vulkan glue (4-apps/common/Vulkan) is shared as source and stays internal. -->
   <PropertyGroup>
     <RootNamespace>OsNet.Ui.Vulkan</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -11,9 +11,9 @@
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
     <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
-    <Compile Include="../../apps/Vulkan/Gpu.cs;../../apps/Vulkan/Presentation.cs;../../apps/Vulkan/GraphicsPipelines.cs" LinkBase="Glue" />
-    <Shader Include="shaders/quad.vert;shaders/quad.frag;shaders/glyph.vert;shaders/glyph.frag;shaders/image.vert;shaders/image.frag" />
-    <ShaderInclude Include="shaders/ui.glsl" />
+    <Compile Include="../../../common/Vulkan/Gpu.cs;../../../common/Vulkan/Presentation.cs;../../../common/Vulkan/GraphicsPipelines.cs" LinkBase="Glue" />
+    <Shader Include="quad.vert;quad.frag;glyph.vert;glyph.frag;image.vert;image.frag" />
+    <ShaderInclude Include="ui.glsl" />
   </ItemGroup>
-  <Import Project="../../apps/Vulkan/Shaders.targets" />
+  <Import Project="../../../common/Vulkan/Shaders.targets" />
 </Project>

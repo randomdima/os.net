@@ -161,7 +161,7 @@ namespace OsNet.Kernel.Testing
         }
 
         /// <summary>
-        /// apps/RuntimeBench (Runtime-Perf-Plan.md S0), five runs of each benchmark; <c>runtimebench=PREFIX,...</c> on the
+        /// 2-runtime/common/tests/apps/RuntimeBench (Runtime-Perf-Plan.md S0), five runs of each benchmark; <c>runtimebench=PREFIX,...</c> on the
         /// kernel command line selects some.
         /// </summary>
         private static void RuntimeMicrobenchmarks()

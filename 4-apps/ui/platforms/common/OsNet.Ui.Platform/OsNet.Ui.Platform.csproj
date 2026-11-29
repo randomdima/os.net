@@ -8,7 +8,7 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
-    <ProjectReference Include="../OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+    <ProjectReference Include="../../../engine/OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../../../engine/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
   </ItemGroup>
 </Project>

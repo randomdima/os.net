@@ -9,8 +9,8 @@
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+    <ProjectReference Include="../../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
     <ProjectReference Include="../Greeting/Greeting.csproj" Private="false" />
   </ItemGroup>
 </Project>

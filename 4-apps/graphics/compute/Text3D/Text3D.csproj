@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- "OS.Net" in 3D on the screen (GPU-Plan.md V3, on a swapchain since V5): ray marched by a Vulkan compute shader
        through Vortice.Vulkan and presented through a VK_KHR_display swapchain, frame times on the console. Shares the
-       Vulkan glue with the other samples as source (apps/Vulkan), which is the unsafe part; the app itself is safe code. -->
+       Vulkan glue with the other samples as source (4-apps/common/Vulkan), which is the unsafe part; the app itself is safe code. -->
   <PropertyGroup>
     <AssemblyName>text3d</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -13,10 +13,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
-    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <Compile Include="../Vulkan/*.cs" LinkBase="Vulkan" />
-    <Shader Include="shaders/text3d.comp" />
+    <ProjectReference Include="../../../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+    <Compile Include="../../../common/Vulkan/*.cs" LinkBase="Vulkan" />
+    <Shader Include="text3d.comp" />
   </ItemGroup>
-  <Import Project="../Vulkan/Shaders.targets" />
+  <Import Project="../../../common/Vulkan/Shaders.targets" />
 </Project>

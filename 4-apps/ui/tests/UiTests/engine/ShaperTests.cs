@@ -3,15 +3,15 @@ using OsNet.Ui.Text;
 
 namespace OsNet.Ui.Tests;
 
-/// <summary>U1's shaper against HarfBuzz's shaping of the reference pages' texts and kerning probes (tests/ui-reference/text/shaping.json).</summary>
+/// <summary>U1's shaper against HarfBuzz's shaping of the reference pages' texts and kerning probes (4-apps/ui/tests/reference/text/shaping.json).</summary>
 public class ShaperTests
 {
     [Theory]
     [MemberData(nameof(FontFileTests.Fonts), MemberType = typeof(FontFileTests))]
     public void ShapingAgreesWithHarfBuzz(string file)
     {
-        Font font = Font.Load(File.ReadAllBytes(Repository.Path("third_party/fonts/liberation", file)), out _)!;
-        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests/ui-reference/text/shaping.json")));
+        Font font = Font.Load(File.ReadAllBytes(Repository.Path("4-apps/ui/engine/fonts", file)), out _)!;
+        using JsonDocument reference = JsonDocument.Parse(File.ReadAllText(Repository.Path("4-apps/ui/tests/reference/text/shaping.json")));
         string[] texts = reference.RootElement.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToArray();
         JsonElement[] runs = reference.RootElement.GetProperty("fonts").GetProperty(file).EnumerateArray().ToArray();
         var glyphs = new List<ShapedGlyph>();

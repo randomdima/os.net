@@ -6,7 +6,7 @@ using OsNet.Ui.Vulkan;
 
 namespace OsNet.Ui.Tests;
 
-/// <summary>apps/UiDemo's tab panel and its examples, driven by pointer and keyboard as a person would.</summary>
+/// <summary>4-apps/ui/apps/UiDemo's tab panel and its examples, driven by pointer and keyboard as a person would.</summary>
 [Collection(TextPorts.Collection)]
 public class UiDemoTests
 {

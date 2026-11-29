@@ -1,4 +1,4 @@
-# The UI engine's CSS properties (UI-Engine-Plan.md §4.4): the one place a property is defined. tools/gen-css-properties.py
+# The UI engine's CSS properties (UI-Engine-Plan.md §4.4): the one place a property is defined. 4-apps/ui/engine/tools/gen-css-properties.py
 # turns it into Properties.g.cs (ids, names, inheritance, groups, grammars, initial values, keyword atoms, shorthands),
 # so nothing can drift apart; `make ui-test` checks the generated file is current. U1's subset is UI-Plan.md §4.5's.
 #

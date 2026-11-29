@@ -2,13 +2,13 @@
 """The GPU harness's host side (GPU-Plan.md V5): reference images, their comparison, and performance baselines.
 
     gpu_harness.py preflight                 exit 0 when Venus can run here, 77 (skip) with the reason otherwise
-    gpu_harness.py references [SCENE...]     renders reference images on the host's own Vulkan driver (tests/gpu-reference)
+    gpu_harness.py references [SCENE...]     renders reference images on the host's own Vulkan driver (4-apps/graphics/tests/reference)
     gpu_harness.py compare ACTUAL SCENE      compares an image (PPM or PNG) with a scene's reference
     gpu_harness.py baseline record [FILE]    makes a run's measurements (build/gpu-harness/measured.json) the baseline
     gpu_harness.py self-test                 checks the comparison, the PNG codec and the baseline rules (make unit)
 
 tools/system-test.py --venus imports it: it captures each scene off screen, from the swapchain and from the scanout,
-compares them as they arrive, and judges the run's measurements against tests/gpu-baseline.json.
+compares them as they arrive, and judges the run's measurements against 4-apps/graphics/tests/harness/gpu-baseline.json.
 
 References are rendered by the same app assemblies the guest runs, on stock .NET with the host's Vulkan driver (RADV on
 the GPU Venus forwards to), from the same SPIR-V, off screen with --frame and --size: the guest's images must then match
@@ -30,8 +30,8 @@ from collections import namedtuple
 from pathlib import Path
 
 ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
-REFERENCE_DIR = os.path.join(ROOT, "tests/gpu-reference")
-BASELINE_FILE = os.path.join(ROOT, "tests/gpu-baseline.json")
+REFERENCE_DIR = os.path.join(ROOT, "4-apps/graphics/tests/reference")
+BASELINE_FILE = os.path.join(ROOT, "4-apps/graphics/tests/harness/gpu-baseline.json")
 OUTPUT_DIR = os.path.join(ROOT, "build/gpu-harness")
 SKIP = 77
 
@@ -52,7 +52,7 @@ class Tolerance(namedtuple("Tolerance", "threshold radius budget")):
 EXACT = Tolerance(threshold=0, radius=0, budget=0.0)
 RASTER = Tolerance(threshold=2, radius=1, budget=0.0005)
 
-# An app's still frame (--frame), or the UI engine's viewer (htmlview) with a reference page (tests/ui-reference/pages).
+# An app's still frame (--frame), or the UI engine's viewer (htmlview) with a reference page (4-apps/ui/tests/reference/pages).
 Scene = namedtuple("Scene", "app frame tolerance page", defaults=[None])
 
 # Each scene's still frame (--frame) and how closely the guest must match its reference.
@@ -77,8 +77,8 @@ APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot"
 
 # Where the guest's data disk keeps the reference pages and the fonts (the Makefile's disk image).
 GUEST_PAGES = "/disk/pages/"
-HOST_PAGES = os.path.join(ROOT, "tests/ui-reference/pages") + os.sep
-FONTS = os.path.join(ROOT, "third_party/fonts/liberation")
+HOST_PAGES = os.path.join(ROOT, "4-apps/ui/tests/reference/pages") + os.sep
+FONTS = os.path.join(ROOT, "4-apps/ui/engine/fonts")
 
 
 def scene_arguments(name):

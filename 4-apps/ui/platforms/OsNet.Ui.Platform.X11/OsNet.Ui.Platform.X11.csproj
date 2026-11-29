@@ -8,7 +8,7 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../OsNet.Ui.Platform/OsNet.Ui.Platform.csproj" />
+    <ProjectReference Include="../common/OsNet.Ui.Platform/OsNet.Ui.Platform.csproj" />
     <InternalsVisibleTo Include="OsNet.Ui.Tests" />
   </ItemGroup>
 </Project>

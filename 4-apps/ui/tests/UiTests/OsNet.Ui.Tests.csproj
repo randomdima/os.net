@@ -1,18 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
   <!-- The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): every layer, against the vendored fonts and the
-       Chromium references in tests/ui-reference; the renderer's frames on lavapipe. Part of `make unit`. -->
+       Chromium references in 4-apps/ui/tests/reference/expected; the renderer's frames on lavapipe. Part of `make unit`. -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <RootNamespace>OsNet.Ui.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../ui/OsNet.Ui/OsNet.Ui.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
-    <ProjectReference Include="../../apps/RazorTasks/RazorTasks.csproj" />
-    <ProjectReference Include="../../apps/RazorSettings/RazorSettings.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
+    <ProjectReference Include="../../engine/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+    <ProjectReference Include="../../framework/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
+    <ProjectReference Include="../../apps/tasks/RazorTasks/RazorTasks.csproj" />
+    <ProjectReference Include="../../apps/settings/RazorSettings/RazorSettings.csproj" />
     <ProjectReference Include="../../apps/Desktop/Desktop.csproj" />
     <ProjectReference Include="../../apps/UiDemo/UiDemo.csproj" />
   </ItemGroup>

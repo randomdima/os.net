@@ -13,8 +13,8 @@ through isa-debug-exit with the success status.
 
 --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
 with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
-against the echo server, and HTTP latency and throughput of apps/Web through the port forward; with --profile, the nucleus's
-sampling profiler covers apps/Web's warmed-up load instead (`make net-bench PROFILE=1`; tools/profile-report.py reads the log). --isolation-bench
+against the echo server, and HTTP latency and throughput of 4-apps/web/Web through the port forward; with --profile, the nucleus's
+sampling profiler covers 4-apps/web/Web's warmed-up load instead (`make net-bench PROFILE=1`; tools/profile-report.py reads the log). --isolation-bench
 measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
 copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
 virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
@@ -24,10 +24,10 @@ a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D pl
 Venus round trip, a blob written and read back through its mapping, submission timings, the Vulkan samples against the
 CPU, the demos with their first frames checked, the Vulkan timings (GPU-Plan.md V3), a swapchain's frames on the screen
 (V4), and that a restarted host finds no context or blob left (`make venus-test`; needs KVM and a host GPU). It also
-runs the GPU harness (V5, tools/gpu_harness.py): each scene at the harness's screen size, compared with its reference
+runs the GPU harness (V5, 4-apps/graphics/tests/harness/gpu_harness.py): each scene at the harness's screen size, compared with its reference
 image as the app read it back off screen and from its swapchain (the apps write them to the data disk, so the run keeps
 the disk's writes) and as the scanout shows it; and the run's measurements, written to build/gpu-harness/measured.json
-with the host's load before each, judged against tests/gpu-baseline.json. It exits 77 (skipped) when the device offers
+with the host's load before each, judged against 4-apps/graphics/tests/harness/gpu-baseline.json. It exits 77 (skipped) when the device offers
 no Venus capset.
 """
 import atexit
@@ -53,7 +53,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
-sys.path.insert(0, os.path.dirname(os.path.join(ROOT, "tools/gpu_harness.py")))
+sys.path.insert(0, os.path.dirname(os.path.join(ROOT, "4-apps/graphics/tests/harness/gpu_harness.py")))
 sys.dont_write_bytecode = True                      # no __pycache__ beside the harness
 import gpu_harness  # noqa: E402  (-I keeps its folder off the path)
 
@@ -94,7 +94,7 @@ def query_httpd(machine):
 
 
 def query_web(machine):
-    """ASP.NET Core (apps/Web) through the port forward: the root page, JSON, then /quit stops the host."""
+    """ASP.NET Core (4-apps/web/Web) through the port forward: the root page, JSON, then /quit stops the host."""
     host_port = machine.host_port
     failures = []
     for path, expected in [("/", "Hello from ASP.NET Core on os.net (request 1"), ("/json", '"os":"os.net"')]:
@@ -183,7 +183,7 @@ HTTP_LOAD = os.path.join(ROOT, "build/bin/HttpLoad/Release/net11.0/http-load.dll
 
 
 def http_load(machine, connections, seconds, rate=None, warmup=1, path="/json"):
-    """tools/HttpLoad against apps/Web: its result line, parsed (requests_s, p50, p90, p99, p999, max in ms, client_cpu %)."""
+    """tools/HttpLoad against 4-apps/web/Web: its result line, parsed (requests_s, p50, p90, p99, p999, max in ms, client_cpu %)."""
     command = ["dotnet", HTTP_LOAD, f"--port={machine.host_port}", f"--path={path}", f"--connections={connections}",
                f"--seconds={seconds}", f"--warmup={warmup}"] + ([f"--rate={rate}"] if rate else [])
     result = subprocess.run(command, capture_output=True, text=True, timeout=seconds + warmup + 120)
@@ -220,7 +220,7 @@ def qemu_cpu_seconds(machine):
 
 def web_load_bench(machine):
     """
-    apps/Web (started in the background) under tools/HttpLoad (Runtime-Perf-Plan.md R35): the first request after it
+    4-apps/web/Web (started in the background) under tools/HttpLoad (Runtime-Perf-Plan.md R35): the first request after it
     listens, latency one request at a time, then eight connections in a closed loop and a fixed 5,000 requests/s, each
     with the guest's busy CPU time and QEMU's host CPU time per request. Returns failures.
     """
@@ -274,7 +274,7 @@ def web_profile_load(machine):
 
 
 def web_warm(machine, seconds=5):
-    """Waits for apps/Web (started in the background) to answer, then loads it until its code has tiered up. Returns failures."""
+    """Waits for 4-apps/web/Web (started in the background) to answer, then loads it until its code has tiered up. Returns failures."""
     give_up_at = time.monotonic() + 300
     while True:
         try:
@@ -693,7 +693,7 @@ def drive_tasks(machine):
 
 def drive_uidemo(machine):
     """
-    A walk through apps/UiDemo by keyboard: Tab to the tab strip, the arrows through all six tabs and Home back, 4 to the
+    A walk through 4-apps/ui/apps/UiDemo by keyboard: Tab to the tab strip, the arrows through all six tabs and Home back, 4 to the
     widgets; there the first switch toggled with Space, a toast shown with Enter (and read through VNC in the bottom right
     corner), the dialog opened with Enter and closed with Escape.
     """
@@ -800,7 +800,7 @@ def check_console_vnc(width, height):
     return check
 
 
-# apps/Triangle's background, and the colour at the screen's centre: the triangle turns about it, so its corners'
+# 4-apps/graphics/raster/Triangle's background, and the colour at the screen's centre: the triangle turns about it, so its corners'
 # weights there, and the colour, stay (red 3/7, green and blue 2/7 each).
 TRIANGLE_BACKGROUND = (0x0D, 0x0D, 0x1A)
 TRIANGLE_CENTRE = (109, 73, 73)
@@ -1159,7 +1159,7 @@ VENUS_STEPS = [
     Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                  "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],
          PROMPT, (b"first frame presented", lambda machine: drive_settings(machine, "razorsettings"))),
-    # apps/UiDemo: a tab panel of examples, walked by keys: every tab, a switch, a toast seen on the screen, a dialog.
+    # 4-apps/ui/apps/UiDemo: a tab panel of examples, walked by keys: every tab, a switch, a toast seen on the screen, a dialog.
     Step("run uidemo 10", ["uidemo: first render ", "on the screen", "uidemo: tab Form", "uidemo: tab Data", "uidemo: tab Widgets",
                            "uidemo: tab Events", "uidemo: tab Scrolling", "uidemo: tab Dashboard", "uidemo: Wi-Fi off", "uidemo: toast 1", "uidemo: dialog cancelled",
                            "uidemo: last event ", "uidemo exited with 0"], PROMPT, (b"first frame presented", drive_uidemo)),
@@ -1201,7 +1201,7 @@ BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
-# --bench with tools/HttpLoad built (`make net-bench`): apps/Web in the background, so the shell can read the nucleus's CPU
+# --bench with tools/HttpLoad built (`make net-bench`): 4-apps/web/Web in the background, so the shell can read the nucleus's CPU
 # counters around each load (Runtime-Perf-Plan.md R35).
 HTTP_LOAD_BENCH_STEPS = [
     ("run net bench", ["net exited with 0"]),
@@ -1212,7 +1212,7 @@ HTTP_LOAD_BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
-# --bench --profile: the nucleus's sampling profiler over apps/Web's steady state only (Runtime-Perf-Plan.md S0): the app
+# --bench --profile: the nucleus's sampling profiler over 4-apps/web/Web's steady state only (Runtime-Perf-Plan.md S0): the app
 # runs in the background, warmed up before the window opens; the window closes before it stops.
 PROFILE_BENCH_STEPS = [
     ("gc reset", ["gc: "]),
@@ -1306,7 +1306,7 @@ STEPS = [
 
 def judge_measurements(results, captures):
     """
-    The run's measurements (tools/gpu_harness.py METRICS), each with the host's load before its step, written to
+    The run's measurements (4-apps/graphics/tests/harness/gpu_harness.py METRICS), each with the host's load before its step, written to
     measured.json in `captures` and judged against the baseline. Returns the regressions.
     """
     metrics = {}
@@ -1325,7 +1325,7 @@ def judge_measurements(results, captures):
         json.dump(measured, f, indent=2, sort_keys=True)
         f.write("\n")
     if not os.path.exists(gpu_harness.BASELINE_FILE):
-        print("system-test: no baseline yet (tests/gpu-baseline.json): `make gpu-baseline` records this run's")
+        print("system-test: no baseline yet (4-apps/graphics/tests/harness/gpu-baseline.json): `make gpu-baseline` records this run's")
         return []
     with open(gpu_harness.BASELINE_FILE) as f:
         baseline = json.load(f)

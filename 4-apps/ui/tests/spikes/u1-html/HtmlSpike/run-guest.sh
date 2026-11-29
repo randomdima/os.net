@@ -8,7 +8,7 @@ OUT=.tmp/u1-spike
 SCALE=${SCALE:-4}
 ITERATIONS=${ITERATIONS:-9}
 
-dotnet build spikes/u1-html/HtmlSpike -c Release -v q --nologo
+dotnet build 4-apps/ui/tests/spikes/u1-html/HtmlSpike -c Release -v q --nologo
 
 mkdir -p $OUT
 # KEEP=1: reuse the disk and keep the guest's writes, so the host's JIT code cache from the previous run is warm (P8).

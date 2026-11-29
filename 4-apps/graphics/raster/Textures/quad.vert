@@ -1,5 +1,5 @@
 #version 450
-// apps/Textures: one quad per draw from the vertex index alone, placed and given texture coordinates by the push
+// 4-apps/graphics/raster/Textures: one quad per draw from the vertex index alone, placed and given texture coordinates by the push
 // constants (TexturesScene.cs keeps their layout and uses the same mapping in its check).
 
 layout(push_constant) uniform Quad

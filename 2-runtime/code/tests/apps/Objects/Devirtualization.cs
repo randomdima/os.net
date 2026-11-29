@@ -145,7 +145,7 @@ namespace OsNet.Apps.Objects
         }
     }
 
-    /// <summary>Calls compiled before another app's subclasses exist (Runtime-Perf-Plan.md §6): apps/Derived calls them with its own.</summary>
+    /// <summary>Calls compiled before another app's subclasses exist (Runtime-Perf-Plan.md §6): 2-runtime/code/tests/apps/Derived calls them with its own.</summary>
     public static class Dispatch
     {
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]

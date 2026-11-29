@@ -61,7 +61,7 @@ namespace OsNet.Apps.SchedBench
         }
 
         /// <summary>
-        /// apps/Primes' work on one plain thread per CPU taking 256 chunks in turn, without the pool or Parallel.For:
+        /// 2-runtime/common/tests/apps/Primes' work on one plain thread per CPU taking 256 chunks in turn, without the pool or Parallel.For:
         /// what the kernel scheduler alone makes of it.
         /// </summary>
         public static int PrimesOnThreads(int limit)
@@ -142,7 +142,7 @@ namespace OsNet.Apps.SchedBench
         [System.Runtime.InteropServices.DllImport("libSystem.Native", EntryPoint = "SystemNative_GetCpuUtilization")]
         private static extern unsafe double GetCpuUtilization(CpuSample* previous);
 
-        /// <summary>apps/Primes' Parallel.For, with how busy the CPUs were meanwhile (the pool's own measure).</summary>
+        /// <summary>2-runtime/common/tests/apps/Primes' Parallel.For, with how busy the CPUs were meanwhile (the pool's own measure).</summary>
         public static unsafe int PrimesParallelFor(int limit)
         {
             const int Chunks = 64;

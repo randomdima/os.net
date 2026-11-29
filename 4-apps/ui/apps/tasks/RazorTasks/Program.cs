@@ -1,7 +1,7 @@
 using OsNet.Ui.Components;
 using RazorTasks;
 
-// razortasks [SECONDS] | --bench N [FONTDIR]: apps/TaskList's task list as a Razor component, rendered into the engine's DOM by DomRenderer
+// razortasks [SECONDS] | --bench N [FONTDIR]: 4-apps/ui/apps/tasks/TaskList's task list as a Razor component, rendered into the engine's DOM by DomRenderer
 // (Components-Plan.md U4.3, U4.4). RazorHost reports what the first render cost, and at the end what the last event cost.
 const string App = "razortasks";
 if (args.Length >= 2 && args[0] == "--bench" && int.TryParse(args[1], out int changes) && changes > 0)

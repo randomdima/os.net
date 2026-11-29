@@ -89,7 +89,7 @@ namespace OsNet.Host
         private Apps.AppManager AppManager => services.GetRequiredService<Apps.AppManager>();
 
         /// <summary>
-        /// apps/Leaky opens files and sockets, ignores the stop request and blocks on a socket: stopping it closes all of them,
+        /// 2-runtime/contexts/tests/apps/Leaky opens files and sockets, ignores the stop request and blocks on a socket: stopping it closes all of them,
         /// which wakes it, and its listener's port can be bound again.
         /// </summary>
         private async Task<bool> AppReleasesDescriptors()
@@ -199,7 +199,7 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// apps/GreetServer exports a greeter; apps/GreetClient imports it, exchanges objects by reference, then keeps calling
+        /// 4-apps/ipc/GreetServer exports a greeter; 4-apps/ipc/GreetClient imports it, exchanges objects by reference, then keeps calling
         /// while the server stops: its calls fail with ServiceRevokedException and it carries on to exit 0.
         /// </summary>
         private async Task<bool> AppsShareServices()
@@ -220,7 +220,7 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// apps/GreetClient, isolated (OS-Plan.md P9), uses apps/GreetServer's greeter through the same contract: strings, a
+        /// 4-apps/ipc/GreetClient, isolated (OS-Plan.md P9), uses 4-apps/ipc/GreetServer's greeter through the same contract: strings, a
         /// record, a list and its wrapped callback cross by copy, and a private object is refused. Then both proxies are
         /// timed, forwarding and copying, and the isolated client survives the server's stop, as the trusted one does.
         /// </summary>
@@ -244,7 +244,7 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// apps/Hostile, isolated, leaks descriptors, 32 MiB, threads, a timer and GC handles, hands the greeter a private
+        /// 4-apps/ipc/tests/Hostile, isolated, leaks descriptors, 32 MiB, threads, a timer and GC handles, hands the greeter a private
         /// object and tries to write the code cache, then crashes. It ends with 255; its descriptors close, its port is free,
         /// its universe is reclaimed with its memory, the cache is as it was, and the host, a trusted app and the greeter work.
         /// </summary>

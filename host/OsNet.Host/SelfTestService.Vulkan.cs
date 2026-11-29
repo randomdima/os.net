@@ -16,7 +16,7 @@ namespace OsNet.Host
     {
         private static VulkanDriver Vulkan => VulkanDriver.Current;
 
-        /// <summary>apps/VulkanCompute's samples (vector add, a reduction, a Mandelbrot image) match the CPU through Vortice.Vulkan.</summary>
+        /// <summary>4-apps/graphics/compute/VulkanCompute's samples (vector add, a reduction, a Mandelbrot image) match the CPU through Vortice.Vulkan.</summary>
         private Task<bool> VulkanComputeSamples()
         {
             int before = Gpu.LiveContexts;
@@ -26,7 +26,7 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// apps/VulkanCompute keeps long dispatches in flight and ignores the stop request: stopping it releases its instance,
+        /// 4-apps/graphics/compute/VulkanCompute keeps long dispatches in flight and ignores the stop request: stopping it releases its instance,
         /// and with it the Venus context, its blobs and every front-end object, while its GPU work is still running; the
         /// app's waiting thread gets VK_ERROR_DEVICE_LOST and returns, and the app unloads.
         /// </summary>
@@ -55,7 +55,7 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// apps/Triangle presents through a swapchain and ignores the stop request: stopping it releases its instance under
+        /// 4-apps/graphics/raster/Triangle presents through a swapchain and ignores the stop request: stopping it releases its instance under
         /// the live swapchain. The presenter stops, the console is shown again before the swapchain's images go with the
         /// context, every object and blob is released, the app gets VK_ERROR_DEVICE_LOST and unloads.
         /// </summary>

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Turning cubes in depth under a translucent band (GPU-Plan.md V5): indexed and instanced draws, a depth attachment
        and alpha blending through Vortice.Vulkan, presented through a VK_KHR_display swapchain or rendered off screen. The
-       Vulkan glue is shared with the other samples as source (apps/Vulkan) and is the unsafe part. -->
+       Vulkan glue is shared with the other samples as source (4-apps/common/Vulkan) and is the unsafe part. -->
   <PropertyGroup>
     <AssemblyName>cubes</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -13,10 +13,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
-    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <Compile Include="../Vulkan/*.cs" LinkBase="Vulkan" />
-    <Shader Include="shaders/cube.vert;shaders/cube.frag;shaders/band.vert;shaders/band.frag" />
+    <ProjectReference Include="../../../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+    <Compile Include="../../../common/Vulkan/*.cs" LinkBase="Vulkan" />
+    <Shader Include="cube.vert;cube.frag;band.vert;band.frag" />
   </ItemGroup>
-  <Import Project="../Vulkan/Shaders.targets" />
+  <Import Project="../../../common/Vulkan/Shaders.targets" />
 </Project>

@@ -1,6 +1,6 @@
 # Spike U1: HTML/CSS engine building blocks
 
-**Question** ([UI-Plan.md](../../4-apps/ui/UI-Plan.md) §3.2, §3.3): which layers of the U1 engine can come from packages, and how do they run on os.net against stock .NET and against code of our own written to the plan's rules (§4.2: sealed classes, arrays, dense ints)?
+**Question** ([UI-Plan.md](../../../UI-Plan.md) §3.2, §3.3): which layers of the U1 engine can come from packages, and how do they run on os.net against stock .NET and against code of our own written to the plan's rules (§4.2: sealed classes, arrays, dense ints)?
 
 **Result (2026-11-28):**
 
@@ -94,8 +94,8 @@ The code cache was warm for these runs. The figures with it cold (the first boot
 
 - Stock .NET:
   ```
-  dotnet build spikes/u1-html/HtmlSpike -c Release
+  dotnet build 4-apps/ui/tests/spikes/u1-html/HtmlSpike -c Release
   DOTNET_TieredCompilation=0 dotnet build/bin/HtmlSpike/Release/net11.0/htmlspike.dll [SCALE] [ITERATIONS]
   ```
 - `htmlspike SCALE ITERATIONS parse` (`MODE=parse` for the guest script) runs only the prototype's parser against the engine's (UI-Engine-Plan.md U1.1).
-- The guest: `spikes/u1-html/run-guest.sh` needs `build/osnet-system.iso` and `build/osnet-disk.img`. It writes `.tmp/u1-spike/serial.log`. `KEEP=1` keeps the disk and its code cache between runs; the apps are copied onto it every time.
+- The guest: `4-apps/ui/tests/spikes/u1-html/HtmlSpike/run-guest.sh` needs `build/osnet-system.iso` and `build/osnet-disk.img`. It writes `.tmp/u1-spike/serial.log`. `KEEP=1` keeps the disk and its code cache between runs; the apps are copied onto it every time.

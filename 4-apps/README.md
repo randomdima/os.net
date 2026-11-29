@@ -4,11 +4,11 @@ Everything an app sees: the app API, the UI engine and its platforms, the apps a
 
 | Slice | Holds | Docs |
 |---|---|---|
-| `common/` | The app API, the proxy generator, the Vulkan glue the samples and the UI share | |
-| `ui/` | The engine (markup, CSS, layout, text, paint, Vulkan renderer), components and hosting, platforms (os.net, Wayland, X11, Win32, Android), the desktop and samples, the SDK | [UI-Plan.md](ui/UI-Plan.md) and the U-plans beside it |
-| `graphics/` | Vulkan samples (compute and raster) and the GPU harness's references | |
+| `common/` | `OsNet.Generators` (revocable and copying proxies), `Vulkan` (the glue the samples and the UI's renderer share, and its shader build) | |
+| `ui/` | `engine/` (markup, CSS, style, layout, paint, view; text; the Vulkan renderer; fonts and generators), `framework/` (components, hosting, the SDK), `platforms/` (the seam, os.net, Wayland, X11, Win32, Android), `apps/` (desktop, demo, settings, tasks, viewer), `tests/` | [UI-Plan.md](ui/UI-Plan.md) and the U-plans beside it |
+| `graphics/` | Vulkan samples: `compute/` (VulkanCompute, Mandelbrot, Text3D) and `raster/` (Triangle, Cubes, Textures); `tests/` the GPU harness, its references and baseline | |
 | `web/` | ASP.NET Core and Generic Host apps, a small HTTP server | |
-| `ipc/` | Services shared between apps through revocable proxies | |
-| `dev/` | Roslyn on os.net: `csc`, `csi`, the data disk's sample sources | |
+| `ipc/` | A service one app exports and others import through revocable proxies; `tests/` an untrusted app run isolated | |
+| `dev/` | Roslyn on os.net: `csc`, `csi`; `disk/`, the data disk's files | |
 
-Code still lives in `apps/`, `ui/` and `framework/` until stage 2 of [Restructure-Plan.md](../common/Restructure-Plan.md).
+The app API (`OsNet.Runtime`) still lives with the engine bindings in one assembly, until stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them.

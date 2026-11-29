@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Textured quads (Tech-Debt.md S38): samplers, sampled and storage images, an upload through vkCmdCopyBufferToImage
        and a compute shader writing an image, through Vortice.Vulkan, presented through a VK_KHR_display swapchain or
-       rendered off screen. The Vulkan glue is shared with the other samples as source (apps/Vulkan) and is the unsafe part. -->
+       rendered off screen. The Vulkan glue is shared with the other samples as source (4-apps/common/Vulkan) and is the unsafe part. -->
   <PropertyGroup>
     <AssemblyName>textures</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -13,10 +13,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
-    <ProjectReference Include="../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <Compile Include="../Vulkan/*.cs" LinkBase="Vulkan" />
-    <Shader Include="shaders/quad.vert;shaders/quad.frag;shaders/pattern.comp" />
+    <ProjectReference Include="../../../../framework/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../../../framework/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+    <Compile Include="../../../common/Vulkan/*.cs" LinkBase="Vulkan" />
+    <Shader Include="quad.vert;quad.frag;pattern.comp" />
   </ItemGroup>
-  <Import Project="../Vulkan/Shaders.targets" />
+  <Import Project="../../../common/Vulkan/Shaders.targets" />
 </Project>

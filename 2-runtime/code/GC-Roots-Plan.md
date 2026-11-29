@@ -16,9 +16,9 @@ Sub-plan of [Runtime-Perf-Plan.md](../common/Runtime-Perf-Plan.md) S4, written f
 
 What precise roots would and would not change, by phase of the pause (Runtime-Perf-Plan.md §14):
 
-- **The scan loop itself is small.** Timing the GC's promotion of each conservative root (`gc-roots-timed`) separates the loop from the marking it starts. An ephemeral collection of apps/Web scans 60–70 threads and about 40 KiB of stack, of which about 1,000 words point into the heap: the loop costs about 30 µs of a 0.6–0.9 ms pause. In a full collection the stack phase is 8–19 ms, but 99% of it is marking the objects the stack roots reach, which precise roots reach too.
+- **The scan loop itself is small.** Timing the GC's promotion of each conservative root (`gc-roots-timed`) separates the loop from the marking it starts. An ephemeral collection of 4-apps/web/Web scans 60–70 threads and about 40 KiB of stack, of which about 1,000 words point into the heap: the loop costs about 30 µs of a 0.6–0.9 ms pause. In a full collection the stack phase is 8–19 ms, but 99% of it is marking the objects the stack roots reach, which precise roots reach too.
 - **Pinning is large in full collections.**
-  - Of what survived a full collection, a third to a half survived pinned in place: apps/Web 9.2 of 26.6 MiB, the churn stops 4.9 of 9.9 MiB, Roslyn 16 of 47 MiB, the allocation benchmark's one full collection 2.3 of 3.9 MiB.
+  - Of what survived a full collection, a third to a half survived pinned in place: 4-apps/web/Web 9.2 of 26.6 MiB, the churn stops 4.9 of 9.9 MiB, Roslyn 16 of 47 MiB, the allocation benchmark's one full collection 2.3 of 3.9 MiB.
   - (The GC counts a pinned plug, the run of live objects around a pinned one, so this overstates the objects pinned, not the space compaction cannot move.)
   - Ephemeral collections pin little: 1–10% of survivors.
 - **Stale words keep unloaded apps.**

@@ -10,10 +10,10 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../../ui/OsNet.Ui/OsNet.Ui.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.App/OsNet.Ui.App.csproj" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
+    <ProjectReference Include="../../../engine/OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../../../engine/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
+    <ProjectReference Include="../../../engine/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+    <ProjectReference Include="../../../framework/OsNet.Ui.App/OsNet.Ui.App.csproj" />
+    <ProjectReference Include="../../../framework/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
   </ItemGroup>
 </Project>

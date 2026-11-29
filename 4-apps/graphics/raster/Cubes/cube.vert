@@ -1,5 +1,5 @@
 #version 450
-// apps/Cubes: a unit cube turned about its own centre, then placed, sized and coloured per instance (CubesScene.cs keeps
+// 4-apps/graphics/raster/Cubes: a unit cube turned about its own centre, then placed, sized and coloured per instance (CubesScene.cs keeps
 // the vertex layouts and the push constants).
 
 layout(location = 0) in vec3 position;

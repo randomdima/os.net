@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Writes the UI engine's test images (tests/ui-reference/pages/images): small PNGs in the colour types, bit depths and
+"""Writes the UI engine's test images (4-apps/ui/tests/reference/pages): small PNGs in the colour types, bit depths and
 interlacing the decoder handles, made here so their bytes are known. Run once; the files are committed."""
 import os
 import struct
 import zlib
 from pathlib import Path
 
-OUT = os.path.join(str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists())), "tests/ui-reference/pages/images")
+OUT = os.path.join(str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists())), "4-apps/ui/tests/reference/pages")
 
 
 def chunk(kind, body):

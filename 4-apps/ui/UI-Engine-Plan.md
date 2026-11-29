@@ -4,7 +4,7 @@ This plan details U1 of [UI-Plan.md](UI-Plan.md): an engine that reads HTML and 
 
 U1 also builds the engine that U3–U6 extend. So its structure is decided here for those later phases too, while its feature set is U1's alone.
 
-- **Grounding:** the spike [spikes/u1-html](../../spikes/u1-html/README.md), which measured packages and a prototype on os.net and on stock .NET.
+- **Grounding:** the spike [4-apps/ui/tests/spikes/u1-html](tests/spikes/u1-html/README.md), which measured packages and a prototype on os.net and on stock .NET.
 - **The aim:** the engine is native to os.net (.NET from end to end, shaped by this runtime's costs), fast, efficient in memory and allocation, and open to extension without reshaping it.
 
 Each section below fixes the direction and its constraints. Details that are better decided with the code at hand are listed as that section's open details.
@@ -76,7 +76,7 @@ flowchart LR
 - **The renderer:** implements the display-list consumer over Vortice. It holds pipelines, the atlas textures, uploads and presentation. It is the only assembly that knows Vulkan.
 - **The viewer app:** composes the three, holds the screen, and offers the harness's options (§9).
 - **Where they live:** the libraries go in `/disk/shared` like Vortice, loaded once for every app, which U5 needs.
-- **Where they live in the repo:** a top-level `ui/` next to `host/` and `apps/` holds the core (`ui/OsNet.Ui`), the text library (`ui/OsNet.Ui.Text`) and the renderer (`ui/OsNet.Ui.Vulkan`); the viewer is `apps/HtmlView` (`htmlview`), and the tests are `tests/UiTests` (U1.0).
+- **Where they live in the repo:** a top-level `ui/` next to `host/` and `apps/` holds the core (`4-apps/ui/engine/OsNet.Ui`), the text library (`4-apps/ui/engine/OsNet.Ui.Text`) and the renderer (`4-apps/ui/engine/OsNet.Ui.Vulkan`); the viewer is `4-apps/ui/apps/HtmlView` (`htmlview`), and the tests are `4-apps/ui/tests/UiTests` (U1.0).
 
 ### 3.2 Threads and ownership
 
@@ -124,7 +124,7 @@ flowchart LR
 
 - **A tokenizer and parser following CSS Syntax Level 3,** fully and not only as far as U1 needs. U6 reuses them unchanged; only the set of properties and selectors grows.
 - **A property registry is the one place a property is defined:** name, atom, inherited or not, initial value, value parser, how the computed value is derived, and which computed-style group holds it.
-  - Generated from a declarative list (`ui/OsNet.Ui/Css/properties.txt`), so ids, dispatch and computed-style fields cannot drift apart. U1.2 chose a Python generator with checked-in output (`tools/gen-css-properties.py`, checked by `make ui-test`) over a Roslyn one, like the repo's other generators: the generated code is reviewed in diffs.
+  - Generated from a declarative list (`4-apps/ui/engine/OsNet.Ui/css/properties.txt`), so ids, dispatch and computed-style fields cannot drift apart. U1.2 chose a Python generator with checked-in output (`4-apps/ui/engine/tools/gen-css-properties.py`, checked by `make ui-test`) over a Roslyn one, like the repo's other generators: the generated code is reviewed in diffs.
   - Shorthands are registry entries that expand into longhands at parse time.
 - **Values are typed when parsed:** lengths with units, percentages, colours, keywords as atoms, and function values such as gradients, so the cascade does no parsing.
   - A declaration containing `var()` keeps its tokens and is parsed after substitution, at computed-value time, as the spec requires.
@@ -177,7 +177,7 @@ flowchart LR
   - Keyed by glyph, font, size and subpixel position.
   - Packed into atlas pages by a bucketed allocator, as etagere does (MIT/Apache).
   - The renderer uploads new masks with the next frame.
-- **Fonts are bundled files:** Liberation Sans (Regular, Bold, Italic) and Liberation Mono (Regular), OFL-1.1 with TrueType outlines, in `third_party/fonts/liberation/` with their licence, as Terminus is. That is the minimum. Every font file stands alone, so more families and scripts are added later as files, with nothing else changing. Generic families map onto them. Chromium's references load the same files through `@font-face`, so metrics agree.
+- **Fonts are bundled files:** Liberation Sans (Regular, Bold, Italic) and Liberation Mono (Regular), OFL-1.1 with TrueType outlines, in `4-apps/ui/engine/fonts/` with their licence, as Terminus is. That is the minimum. Every font file stands alone, so more families and scripts are added later as files, with nothing else changing. Generic families map onto them. Chromium's references load the same files through `@font-face`, so metrics agree.
 - **Yardstick:** SixLabors.Fonts shaped 10,000 Latin characters in 1.76 ms in the guest, without allocations (spike, finding 6). Our shaper, which does less, should do at least as well.
 - **Open details:** subpixel positions per pixel (recommended: 4 horizontally, none vertically); the gamma and contrast curve for coverage; atlas page size (recommended: 1024², growing to the device limit).
 
@@ -279,7 +279,7 @@ flowchart LR
 | S38 | Samplers and sampled images | `vkCreateSampler` and `vkDestroySampler` through the Venus subset and encoder; image descriptor types (combined image sampler, sampled image, sampler, storage image) in set layouts, pools and descriptor writes; usage and layout checks; a textured sample uploaded through `vkCmdCopyBufferToImage`, with a reference image in the GPU harness | — |
 | S39 | Allocation costs | measure small allocations, host-visible (a blob each) against device-local, and many held at once; the allocation times as baselines; suballocation in the front end or asynchronous creation only if the measurements show they matter (result: neither, §11) | S38 |
 | S41 | Show when ready | a present on an empty queue shown at once, capped at the display's rate; `MAILBOX`; a present-done signal from virtio-gpu's flush fence; present-to-shown latency as a baseline (target: render time plus about 2 ms); the existing scenes unchanged | S39 |
-| U1.0 | Foundations | Liberation Sans and Mono bundled (§4.6); the reference harness on the host (Chromium screenshots and geometry); the first reference pages; the skeleton under `ui/` and `apps/HtmlView`, with its test project in `make check` and the notices | S41 |
+| U1.0 | Foundations | Liberation Sans and Mono bundled (§4.6); the reference harness on the host (Chromium screenshots and geometry); the first reference pages; the skeleton under `ui/` and `4-apps/ui/apps/HtmlView`, with its test project in `make check` and the notices | S41 |
 | U1.1 | Document | atom table, document and its mutation API, strict parser with entities; parse tests and budgets | U1.0 |
 | U1.2 | CSS | tokenizer and parser, property registry and its generator, U1's properties and selectors, user-agent stylesheet, diagnostics | U1.1 |
 | U1.3 | Style | buckets, ancestor filter, cascade, inheritance, `var()`, computed groups, matched-properties cache; computed styles match Chromium's for the reference pages | U1.2 |
@@ -370,7 +370,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - **Layouts:** combined image samplers, sampled images, samplers and storage images, with immutable samplers checked to be the device's. `pImmutableSamplers` is cleared for types without a sampler, because Venus would follow it. Input attachments stay refused: they need render passes, which the front end does not have.
   - **Writes:** each write and its image infos are read from the app once into scratch, then checked and cleared there, since the app may change its arrays from another thread meanwhile. Samplers must be the device's unless the binding's are immutable. Views must be the device's, with `SAMPLED` (or `STORAGE`) usage, in a read-only or `GENERAL` layout (storage: `GENERAL` only). What a type ignores reaches Venus as `VK_NULL_HANDLE`. One call writes at most 65,536 image descriptors. Copies into an immutable sampler binding are refused.
   - **Image views** need their image bound to memory, as the specification requires.
-- **Sample** `apps/Textures` (`run textures`):
+- **Sample** `4-apps/graphics/raster/Textures` (`run textures`):
   - It draws three quads: a 4×4 palette uploaded through a staging buffer with padded rows (`vkCmdCopyBufferToImage`), magnified through a combined image sampler (linear, clamped); the same palette tiled through a sampled image and a separate sampler (nearest, repeated, scrolling); and a 64×64 pattern a compute shader writes once as a storage image, sampled in `GENERAL` through an immutable sampler.
   - `--check` compares 24 probes with the same sampling done on the CPU.
   - Harness scene `textures` (frame 60, `RASTER`): off screen, from the swapchain and on the scanout, all bit-identical to the reference rendered by host RADV. The other scenes are unchanged, and nothing is allocated per frame.
@@ -399,7 +399,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - Pooling in the driver would save about 0.1 ms per small allocation and its freeing, but costs offset translation in every bind, map and flush, memory held by the pools, and alignment rules for images. Mesa's Venus driver dropped its own pool for the same trade-off: Vulkan apps suballocate.
   - The UI renderer allocates a few persistently mapped buffers once and suballocates them itself (§4.9), so it pays these costs a handful of times at start and on growth, never per frame.
   - Asynchronous creation, which would cut the round trips, stays in Tech-Debt S39 until an app's setup or resizing is measured to suffer.
-- **Baselines:** `host_visible_buffer_ms`, `host_visible_free_ms` and `device_local_buffer_ms` joined `tests/gpu-baseline.json`'s metrics (sixteen then), judged when the host's CPUs are quiet. Their values are recorded with `make gpu-baseline` from a run on a quiet host.
+- **Baselines:** `host_visible_buffer_ms`, `host_visible_free_ms` and `device_local_buffer_ms` joined `4-apps/graphics/tests/harness/gpu-baseline.json`'s metrics (sixteen then), judged when the host's CPUs are quiet. Their values are recorded with `make gpu-baseline` from a run on a quiet host.
 
 **S41 result (done, 2026-11-28).** A frame drawn on change is shown about 2 ms after its present, and continuous motion can use `MAILBOX`. That is everything U1.8 needs from the front end.
 
@@ -426,9 +426,9 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 
 **U1.0 result (done, 2026-11-28).** The engine has its fonts, its references and a skeleton to grow in.
 
-- **Fonts:** Liberation Sans Regular, Bold and Italic and Liberation Mono Regular 2.1.5 (OFL-1.1, 1.5 MiB) in `third_party/fonts/liberation`, with their licence, a README of their hashes and a row in `THIRD_PARTY_NOTICES.md`. All have TrueType outlines and `GPOS`, `GSUB` and `GDEF`; the Sans faces also have `kern`.
-- **Reference harness** (`tools/ui_reference.py`; `make ui-reference`, `make ui-reference-check`):
-  - Headless Chromium renders each page of `tests/ui-reference/pages` at its viewport (a `<meta name="osnet-viewport">`, 640×400 otherwise), seeing only the vendored fonts through a fontconfig file of its own.
+- **Fonts:** Liberation Sans Regular, Bold and Italic and Liberation Mono Regular 2.1.5 (OFL-1.1, 1.5 MiB) in `4-apps/ui/engine/fonts`, with their licence, a README of their hashes and a row in `THIRD_PARTY_NOTICES.md`. All have TrueType outlines and `GPOS`, `GSUB` and `GDEF`; the Sans faces also have `kern`.
+- **Reference harness** (`4-apps/ui/tests/tools/ui_reference.py`; `make ui-reference`, `make ui-reference-check`):
+  - Headless Chromium renders each page of `4-apps/ui/tests/reference/pages` at its viewport (a `<meta name="osnet-viewport">`, 640×400 otherwise), seeing only the vendored fonts through a fontconfig file of its own.
   - It writes a screenshot from the page as it is, and geometry from a copy with an injected script, read back through `--dump-dom`. The DevTools protocol was not needed, which settles that open decision.
   - The geometry is every element's border box by path (`html:0>body:0>div:3`) and every text node's line fragments. Every value is on the 1/64 px grid, which the tool checks.
   - A manifest records Chromium's version, the flags and the fonts' hashes. Renders are reproducible byte for byte, and `check` re-renders and reports drift.
@@ -439,24 +439,24 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - `03-flex`: a toolbar and a sidebar: gaps, growth, justification, wrapping.
   - `04-panel` (800×500): custom properties, rem, em, vw and vh, attribute and structural selectors, inline-block, absolute and fixed positioning, overflow clipping, opacity.
 - **Skeleton:**
-  - `ui/OsNet.Ui` holds the diagnostics every layer reports through: location, severity, message.
-  - `ui/OsNet.Ui.Text` has the first piece of the font reader: the table directory, refusing CFF outlines and tables that lie outside the file or fail their checksums.
-  - `ui/OsNet.Ui.Vulkan` is empty until U1.8. `apps/HtmlView` takes the viewer's command line and says the engine does not render yet; it is not on the disk until U1.9.
-  - `tests/UiTests` is in `make unit`. Its 9 tests cover the vendored fonts' tables, damaged files, diagnostics, and the reference set's completeness, its grid and its fonts.
+  - `4-apps/ui/engine/OsNet.Ui` holds the diagnostics every layer reports through: location, severity, message.
+  - `4-apps/ui/engine/OsNet.Ui.Text` has the first piece of the font reader: the table directory, refusing CFF outlines and tables that lie outside the file or fail their checksums.
+  - `4-apps/ui/engine/OsNet.Ui.Vulkan` is empty until U1.8. `4-apps/ui/apps/HtmlView` takes the viewer's command line and says the engine does not render yet; it is not on the disk until U1.9.
+  - `4-apps/ui/tests/UiTests` is in `make unit`. Its 9 tests cover the vendored fonts' tables, damaged files, diagnostics, and the reference set's completeness, its grid and its fonts.
 
 **U1.1 result (done, 2026-11-28).** The document layer: atoms, the DOM with its mutation API, the strict parser.
 
-- **Atom table** (`ui/OsNet.Ui/AtomTable.cs`): open addressing over spans with an inline FNV-1a hash, names in one char buffer, strings made only when asked for. The well-known names are constants (`KnownAtoms`).
-- **Document** (`ui/OsNet.Ui/Dom`):
+- **Atom table** (`4-apps/ui/engine/OsNet.Ui/markup/AtomTable.cs`): open addressing over spans with an inline FNV-1a hash, names in one char buffer, strings made only when asked for. The well-known names are constants (`KnownAtoms`).
+- **Document** (`4-apps/ui/engine/OsNet.Ui/markup`):
   - sealed `Element`, `TextNode` and `Comment` under `Node` and `ParentNode`, and `Document`;
   - `AppendChild`, `InsertBefore` (it also moves nodes), `RemoveChild`, `SetAttribute`, `RemoveAttribute`, `TextNode.Data`, each setting §3.3's dirty flags and the "child" flags up the tree;
   - the id and classes kept as atoms in step with their attributes;
   - the previous and next element sibling, found by walking the siblings.
-- **Strict parser** (`ui/OsNet.Ui/Parsing/MarkupParser.cs`):
+- **Strict parser** (`4-apps/ui/engine/OsNet.Ui/markup/MarkupParser.cs`):
   - It accepts what §4.3 lists: the doctype, comments, void elements with or without `/>`, the raw text of `style` and `script`, the escapable raw text of `title` and `textarea`, quoted and boolean attributes, and references ending in `;`.
   - It folds names to lower case, turns line breaks into LF, and drops the line break after `<pre>` and `<textarea>`, as HTML does.
   - It stops at the first error, with file, line and column. Eighteen malformed cases are tested, each with its exact location.
-  - The 2,125 named references are generated from WHATWG's table (`tools/gen-entities.py`, checked by `make ui-test`).
+  - The 2,125 named references are generated from WHATWG's table (`4-apps/ui/engine/tools/gen-entities.py`, checked by `make ui-test`).
 - **Against Chromium:** each reference page parses without a diagnostic into Chromium's own tree: the same elements by path and the same text, in order (white-space-only text aside, which HTML5's tree builder moves where nothing renders it).
 - **Budget** (§7: parse markup ≤ 0.5 ms in the guest), on the spike's 2,852-element page (`htmlspike 4 25 parse`), with the host busy with other work:
 
@@ -469,11 +469,11 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - The parser misses the target by about 10 %. It does more than the prototype did, keeping every attribute value and linking nodes both ways, and allocates twice as much.
   - Fast paths for the parser (appending without the tree walk, attributes without re-marking) took it from 0.79 to 0.55 ms on stock. Replacing the per-tag string comparisons changed nothing, so the rest is the model itself.
   - U1.9 profiles it against the revised budget before changing the model.
-- **Tests:** 40 in `tests/UiTests` (atoms, mutations and flags, the parser, the reference pages' trees).
+- **Tests:** 40 in `4-apps/ui/tests/UiTests` (atoms, mutations and flags, the parser, the reference pages' trees).
 
 **U1.2 result (done, 2026-11-28).** The CSS layer, in three commits: syntax, selectors, then registry and values.
 
-- **Syntax** (`ui/OsNet.Ui/Css/CssTokenizer.cs`, `CssSyntax.cs`):
+- **Syntax** (`4-apps/ui/engine/OsNet.Ui/css/CssTokenizer.cs`, `CssSyntax.cs`):
   - all of CSS Syntax Level 3's tokenizer, including preprocessing, escapes, numbers and dimensions, strings, `url()` and comments, with token values as spans of the source;
   - the parser into rules and declaration lists, with the spec's error recovery; every drop is a warning with file, line and column.
 - **Selectors** (`Selector.cs`, `SelectorParser.cs`):
@@ -485,12 +485,12 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - The keyword atoms follow `KnownAtoms` in every atom table, so keyword checks compare ints. A keyword that is also an element or attribute name (`pre`, `small`, `sub`, `content`) shares its atom.
 - **Values** (`CssValue.cs`, `CssValueParser.cs`):
   - Typed when parsed: lengths in px, em, rem, vw and vh, percentages, numbers, keywords, colours, `linear-gradient()` and font-family lists.
-  - Colours are hex in all four lengths, the 148 named colours (valued by Chromium, `tools/gen-css-colors.py`), `rgb()` and `hsl()` in both syntaxes, `transparent` and `currentcolor`.
+  - Colours are hex in all four lengths, the 148 named colours (valued by Chromium, `4-apps/ui/engine/tools/gen-css-colors.py`), `rgb()` and `hsl()` in both syntaxes, `transparent` and `currentcolor`.
   - Shorthands expand where they are written: four-sided, pairs, any-order, `border`, `flex` and `font`. Each longhand a shorthand leaves out is set to `initial`.
   - The CSS-wide keywords are kept. A value with `var()` is kept as text, with its shorthand if it came through one, for substitution at computed-value time (U1.3). Custom properties keep their text.
 - **Stylesheets** (`CssStyleSheet.cs`): style rules with compiled selectors and typed declarations in source order; style attributes; at-rules reported and ignored.
 - **User-agent stylesheet** (`UserAgentStyleSheet.cs`): the WHATWG rendering rules for U1's elements, inside the subset. Lists are blocks without markers for now.
-- **Tests:** 134 in `tests/UiTests`, of which 94 are U1.2's. They cover the tokenizer's cases, the parser's recovery with locations, every selector kind and combinator matched on a parsed page, every initial value through its own grammar, the values and shorthands, and the invalid ones with their reasons. The user-agent sheet and every reference page's stylesheet parse with no diagnostics at all.
+- **Tests:** 134 in `4-apps/ui/tests/UiTests`, of which 94 are U1.2's. They cover the tokenizer's cases, the parser's recovery with locations, every selector kind and combinator matched on a parsed page, every initial value through its own grammar, the values and shorthands, and the invalid ones with their reasons. The user-agent sheet and every reference page's stylesheet parse with no diagnostics at all.
 - **For U1.3:** the engine's initial `font-family` is the family Liberation Sans, and monospace text has the same 16 px default as any other. The harness sets Chromium's font preferences to match (U1.3), rather than the engine copying Chromium's 13 px default for `monospace`, a legacy of browsers.
 
 **U1.3 result (done, 2026-11-28; the budget is missed and stays open).** The style engine computes every element's style as Chromium does on the reference pages, but takes 3.4 times its budget to style the spike's page from cold.
@@ -499,7 +499,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - The harness also dumps Chromium's `getComputedStyle` for every registry longhand of every element (`NAME.style.json`).
   - Chromium's profile now sets the engine's font defaults: Liberation Sans for unstyled text, and 16 px for monospace like any other text.
 - **Harness bug, found and fixed.** `--dump-dom` gave the page 143 px less height than `--screenshot` (browser chrome), so a page's geometry and screenshot came from viewports of different sizes. The harness now measures that offset, sizes the window to match, and refuses any dump whose viewport differs. Only `04-panel`'s fixed footer moved, to where its screenshot shows it.
-- **Engine** (`ui/OsNet.Ui/Style`):
+- **Engine** (`4-apps/ui/engine/OsNet.Ui/style`):
   - **Rule set:** buckets by id, class and tag, plus a universal list.
   - **Ancestor filter:** exact counts per atom.
   - **Cascade:** user-agent normal < author normal < style attribute < author important < style attribute important < user-agent important; specificity, then order.
@@ -530,7 +530,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - The spike's random page is also the cache's worst case: 58 hits in 2,853 elements. Real pages repeat components.
   - Typed groups generated from the registry are the next step. The decision is in §10 and comes before U1.9's budget review.
 
-**U1.4 result (done, 2026-11-29).** The text library (`ui/OsNet.Ui.Text`) reads, shapes, breaks and rasterises Latin text as Chromium's own libraries do. The oracles are the host's HarfBuzz 15.0, ICU 78 and FreeType 2.14, called through `ctypes` by `tools/text_reference.py` (nothing of them is linked into os.net).
+**U1.4 result (done, 2026-11-29).** The text library (`4-apps/ui/engine/OsNet.Ui.Text`) reads, shapes, breaks and rasterises Latin text as Chromium's own libraries do. The oracles are the host's HarfBuzz 15.0, ICU 78 and FreeType 2.14, called through `ctypes` by `4-apps/ui/tests/tools/text_reference.py` (nothing of them is linked into os.net).
 
 - **Font reader** (`Font.cs`):
   - The tables it reads: `head`, `hhea`, `OS/2` (with the use-typo-metrics rule), `maxp`, `hmtx`, `cmap` formats 4 and 12, and `name` (family).
@@ -540,7 +540,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - Characters to glyphs and advances, then pair kerning: GPOS `kern` (formats 1 and 2, extension lookups, `latn` then `DFLT`), else the `kern` table.
   - The vendored fonts have no default ligatures, so that is all their default shaping does (§10's feature question is settled).
   - The reference pages' texts and the kerning probes shape as HarfBuzz shapes them, glyph for glyph, in all four fonts.
-- **Line breaking** (`LineBreaker.cs`, `tools/gen-unicode.py`):
+- **Line breaking** (`LineBreaker.cs`, `4-apps/ui/engine/tools/gen-unicode.py`):
   - The data: the Line_Break class and the other properties UAX #14 tests, generated from the UCD 17.0 as ICU carries it.
   - The rules LB1–LB31 in order, including Unicode 15.1's number rules and 16's HH class.
   - All 6,122 cases agree with ICU, which Chromium breaks lines with: every pair of classes with 0–2 spaces, the pages' texts, and probes.
@@ -561,11 +561,11 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   | Find their line breaks | 0.34 ms, 0 B | — |
   | Rasterise 94 glyphs at 16 px | 0.11 ms | 0.06 ms (outlines only) |
 
-- **Tests:** 170 in `tests/UiTests`.
+- **Tests:** 170 in `4-apps/ui/tests/UiTests`.
 
 **U1.5 result (done, 2026-11-29).** Block, inline, positioned and inline-block layout produce Chromium's geometry exactly, in 1/64 px, on every page without flex.
 
-- **Box tree** (`ui/OsNet.Ui/Layout/BoxTreeBuilder.cs`): from display. Anonymous blocks wrap inline runs beside blocks; white space alone generates nothing; an inline-block with inline content lays out lines.
+- **Box tree** (`4-apps/ui/engine/OsNet.Ui/layout/BoxTreeBuilder.cs`): from display. Anonymous blocks wrap inline runs beside blocks; white space alone generates nothing; an inline-block with inline content lays out lines.
 - **Block layout** (`BlockLayout.cs`):
   - widths from the containing block, with auto margins, min and max sizes, and box-sizing;
   - heights from content;
@@ -588,7 +588,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 
 **U1.6 result (done, 2026-11-29).** Flex layout produces Chromium's geometry exactly on all five reference pages, including a new page of the algorithm's corner cases.
 
-- **Not a Taffy port.** Taffy and its fixtures are not available offline, so the algorithm (`ui/OsNet.Ui/Layout/FlexLayout.cs`) was written from CSS Flexbox 1 §9 and checked against Chromium. The fixtures remain worth adding when a download is approved. The Taffy port stays an option if later pages show gaps; the current code is about 400 lines.
+- **Not a Taffy port.** Taffy and its fixtures are not available offline, so the algorithm (`4-apps/ui/engine/OsNet.Ui/layout/FlexLayout.cs`) was written from CSS Flexbox 1 §9 and checked against Chromium. The fixtures remain worth adding when a download is approved. The Taffy port stays an option if later pages show gaps; the current code is about 400 lines.
 - **What it covers:**
   - rows and columns, reversed or not;
   - `nowrap` and `wrap`, with `row-gap` and `column-gap`;
@@ -619,11 +619,11 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - `wrap-reverse`, which acts as `wrap`;
   - `order`;
   - a column container's min and max heights while its lines are resolved.
-- **Tests:** 179 in `tests/UiTests`.
+- **Tests:** 179 in `4-apps/ui/tests/UiTests`.
 
 **U1.7 result (done, 2026-11-29).** Painting turns the laid-out page into a display list in CSS 2.1 Appendix E's order. The list's backgrounds land exactly on Chromium's boxes snapped to pixels.
 
-- **The display list** (`ui/OsNet.Ui/Paint/DisplayList.cs`):
+- **The display list** (`4-apps/ui/engine/OsNet.Ui/paint/DisplayList.cs`):
   - **Commands:** filled rectangles, gradients, border rings, glyph runs, clips and layers. Each command carries its rectangle and corner radii, with side arrays for borders, gradient stops and glyphs.
   - **Contents:** resource ids only. Fonts are text-port ids, and glyphs are ids with whole-pixel origins.
   - **Partitions:** one per stacking context, each a range of the list nested in its parent's.
@@ -643,7 +643,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - Text fragments now carry their glyphs, font, size and baseline.
   - Fragments and inline-box pieces are kept on their own boxes, so painting needs no lookups.
   - The text port names fonts (`FontName`), because font ids depend on the order of first match.
-- **Dump format** (`DisplayListDump.cs`): one command a line, indented in clips and layers, fonts by name, then the partitions. The snapshots are `tests/UiTests/Snapshots/*.paint.txt`, rewritten with `OSNET_UPDATE_SNAPSHOTS=1` and reviewed by diff.
+- **Dump format** (`DisplayListDump.cs`): one command a line, indented in clips and layers, fonts by name, then the partitions. The snapshots are `4-apps/ui/tests/UiTests/snapshots/*.paint.txt`, rewritten with `OSNET_UPDATE_SNAPSHOTS=1` and reviewed by diff.
 - **Against Chromium:** on all five reference pages, every block-level element with a background colour fills exactly Chromium's border box rounded to pixels. Glyph placement is checked against the screenshots in U1.8.
 - **Speed** (stock .NET on a busy host, the spike's page of 2,852 elements, `htmlspike 4 25 layout FONTDIR`):
 
@@ -659,11 +659,11 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - border styles other than solid, which the renderer decides;
   - positioned descendants of a z-index-auto positioned box or an atomic box, which paint within it rather than in the enclosing context;
   - positioned inline boxes, which paint in flow.
-- **Tests:** 190 in `tests/UiTests`. Layout and paint tests share one text port and run as one collection, because the port, like the engine, belongs to one thread.
+- **Tests:** 190 in `4-apps/ui/tests/UiTests`. Layout and paint tests share one text port and run as one collection, because the port, like the engine, belongs to one thread.
 
 **U1.8 result (done, 2026-11-29).** The renderer draws the reference pages on lavapipe close to Chromium's screenshots: at most 0.104% of a page's pixels differ by more than 32 of 255. RADV draws the same frames within 1 level.
 
-- **The renderer** (`ui/OsNet.Ui.Vulkan/UiRenderer.cs`):
+- **The renderer** (`4-apps/ui/engine/OsNet.Ui.Vulkan/UiRenderer.cs`):
   - **Instances and draws:** the display list becomes per-kind instance arrays in storage buffers. Batches are cut where the kind changes, and a frame is one instanced draw per batch.
   - **Two pipelines:**
     - Quads cover fills, linear gradients and border rings, with coverage from signed distances to the rounded box. Corners are elliptical, the inner radii follow the border widths, and per-side colours split at the corners.
@@ -681,7 +681,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - **`UiOffscreen`:** renders a frame and reads it back.
   - **`UiScreen`:** presents through the `VK_KHR_display` swapchain only when asked. It polls the display's size and makes the swapchain anew when the size changed.
   - **Device loss** surfaces as `VulkanException.DeviceLost`.
-- **The viewer** (`apps/HtmlView`):
+- **The viewer** (`4-apps/ui/apps/HtmlView`):
   - **What it does:** parses, styles, lays out, paints and renders a file. On the screen it draws a frame only for the first view and after a size change, so an idle page submits nothing.
   - **Off screen:** it renders at `--size` or the page's own viewport, and `--dump` writes a PPM.
   - **Device loss:** a lost device is made anew once, from the page.
@@ -710,7 +710,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 
   - **Budgets:** 2% over 8 and 0.2% over 32.
   - **The residue:** anti-aliasing of thin rounded rings (the chips) and per-glyph rasterisation detail. No text block is offset as a whole.
-- **Tests:** 204 in `tests/UiTests`. Without Vulkan, the render tests pass and say why.
+- **Tests:** 204 in `4-apps/ui/tests/UiTests`. Without Vulkan, the render tests pass and say why.
 
 **U1.9 result (done, 2026-11-29, apart from the style-speed decision below).** The viewer shows the reference pages in the guest and has images. Budgets were measured in the guest and profiled with the nucleus's sampling profiler.
 
@@ -725,7 +725,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - An image pipeline with premultiplied textures.
   - The reference harness now measures geometry on `load`.
   - The new page `07-images` is within the render budget on lavapipe.
-- **Guest measurements:** KVM, 4 CPUs, warm code cache; the spike's page of 2,852 elements (`spikes/u1-html/run-guest.sh`, `KEEP=1`); the viewer's `--frames N` for steady frames.
+- **Guest measurements:** KVM, 4 CPUs, warm code cache; the spike's page of 2,852 elements (`4-apps/ui/tests/spikes/u1-html/HtmlSpike/run-guest.sh`, `KEEP=1`); the viewer's `--frames N` for steady frames.
 
   | Stage | Target | Measured (median) | |
   |---|---|---|---|
@@ -757,7 +757,7 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Found along the way:**
   - **Blob scanout:** in the Venus guest, the second show of a blob scanout never completes, for the samples too (`run triangle`), so continuous presents hang in acquire. The copy present path (`gpu present copy`) works: 120 frames at 16.6 ms. It was seen while the host GPU was fully busy with other work. It needs a run on a quiet host before it is called a bug of the front end or of QEMU's blob path. Single-frame scenes, which is all the harness shows, are unaffected.
   - **Paint:** layer sorting no longer uses `List.Sort` with a comparer, which allocated a delegate each paint.
-- **Tests:** 212 in `tests/UiTests`; the render tests now also check that a renderer draws the same frame again through its other slots. 11 in `tests/HostTests` for the shim.
+- **Tests:** 212 in `4-apps/ui/tests/UiTests`; the render tests now also check that a renderer draws the same frame again through its other slots. 11 in `tests/HostTests` for the shim.
 
 **U1.10 interim result (2026-11-29).** Typed groups are done and matching is tuned. The 1.5 ms style budget is not reachable by tuning, so the budget goes back to the user.
 

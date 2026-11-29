@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 
-// Compiled into apps/Derived too, whose copy lives in an app's own load context.
+// Compiled into 2-runtime/code/tests/apps/Derived too, whose copy lives in an app's own load context.
 #if DERIVED
 namespace OsNet.Apps.Derived
 #else

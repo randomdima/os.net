@@ -6,7 +6,8 @@
        the app is kept whole, since the host loads it by name. -->
   <PropertyGroup>
     <OsNetApp Condition="'$(OsNetApp)' == ''">UiDemo</OsNetApp>
-    <OsNetAppProject>../$(OsNetApp)/$(OsNetApp).csproj</OsNetAppProject>
+    <!-- The Makefile passes the app's project; UiDemo's is the default. -->
+    <OsNetAppProject Condition="'$(OsNetAppProject)' == ''">$(MSBuildThisFileDirectory)../../apps/UiDemo/UiDemo.csproj</OsNetAppProject>
     <TargetFramework>net11.0-android</TargetFramework>
     <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
     <OutputType>Exe</OutputType>
@@ -36,7 +37,7 @@
   <ItemGroup>
     <!-- The app builds as on the desktop (portable, no RID): the SDK would otherwise pass an Exe reference the APK's RID. -->
     <ProjectReference Include="$(OsNetAppProject)" GlobalPropertiesToRemove="OsNetApp" UndefineProperties="RuntimeIdentifier;SelfContained" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Platform.Android/OsNet.Ui.Platform.Android.csproj" GlobalPropertiesToRemove="OsNetApp" />
+    <ProjectReference Include="../OsNet.Ui.Platform.Android/OsNet.Ui.Platform.Android.csproj" GlobalPropertiesToRemove="OsNetApp" />
     <!-- What Microsoft.AspNetCore.App gives a desktop Razor app, at the same versions. -->
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="11.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
@@ -54,10 +55,10 @@
     </XmlPeek>
     <ItemGroup>
       <_OsNetFont Include="$([MSBuild]::Unescape($(_OsNetFonts)))" />
-      <_OsNetFontFile Include="@(_OsNetFont->'../../third_party/fonts/liberation/%(Identity).ttf')" />
-      <_OsNetFontFile Include="../../third_party/fonts/liberation/*.ttf" Condition="'$(_OsNetFonts)' == ''" />
+      <_OsNetFontFile Include="@(_OsNetFont->'../../../engine/fonts/%(Identity).ttf')" />
+      <_OsNetFontFile Include="../../../engine/fonts/*.ttf" Condition="'$(_OsNetFonts)' == ''" />
       <AndroidAsset Include="@(_OsNetFontFile)" Link="Assets/fonts/%(_OsNetFontFile.Filename)%(_OsNetFontFile.Extension)" />
-      <AndroidAsset Include="../../third_party/fonts/liberation/LICENSE" Link="Assets/fonts/LICENSE" />
+      <AndroidAsset Include="../../../engine/fonts/LICENSE" Link="Assets/fonts/LICENSE" />
     </ItemGroup>
     <Error Condition="!Exists('%(_OsNetFontFile.Identity)')" Text="$(OsNetApp) names a font there is none of: %(_OsNetFontFile.Identity)" />
   </Target>

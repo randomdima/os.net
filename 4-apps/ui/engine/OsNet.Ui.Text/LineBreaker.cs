@@ -46,7 +46,7 @@ namespace OsNet.Ui.Text
 
     /// <summary>
     /// Line-break opportunities by Unicode's line breaking algorithm, UAX #14 (UI-Engine-Plan.md §4.6), its rules LB1 to
-    /// LB31 in order, with the data of tools/gen-unicode.py. Checked against ICU, which Chromium breaks lines with.
+    /// LB31 in order, with the data of 4-apps/ui/engine/tools/gen-unicode.py. Checked against ICU, which Chromium breaks lines with.
     /// </summary>
     /// <remarks>
     /// Without tailoring, and without dictionaries: South East Asian scripts (class SA) break only where the rules allow,

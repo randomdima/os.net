@@ -17,7 +17,7 @@ What exists as of U3's close (2026-11-29):
 
   Every mutation sets dirty state, and `DocumentView.Update` redoes only what is needed (U3.0). There is no `CreateElement` for code, and no convenience for classes or inline style.
 - **Events reach no app code.** `Interaction` dispatches pointer, key, focus, click, input and change events to its own default actions (focusing, following links, toggling controls, editing). It reports them through one `Dispatched` callback. There are no listeners, no propagation path, and no way to cancel a default action (U3.2 left that to U4).
-- **Hosting is htmlview's.** The loop that opens the screen and the input port, applies input, updates, renders, presents and blinks the caret lives in `apps/HtmlView/Program.cs` with its `Page`, `PagePointer` and `Session` classes. An app that wants a UI has to copy it.
+- **Hosting is htmlview's.** The loop that opens the screen and the input port, applies input, updates, renders, presents and blinks the caret lives in `4-apps/ui/apps/HtmlView/Program.cs` with its `Page`, `PagePointer` and `Session` classes. An app that wants a UI has to copy it.
 - **Razor components** (`Microsoft.AspNetCore.Components`) ship with the SDK's shared framework. The guest disk carries the ASP.NET assemblies the web app needs (`build/disk-aspnet.list`), not yet Components.
 - **Costs to keep in mind:**
   - an app's call into a host service allocates about 96 B (Tech-Debt S49);
@@ -186,14 +186,14 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
 **U4.1 result (done, 2026-11-29).** The UI host as a library, htmlview on it, and a first app in C#.
 
-- **`OsNet.Ui.App`** (`ui/OsNet.Ui.App`, on the guest's disk with the engine's assemblies) holds:
+- **`OsNet.Ui.App`** (`4-apps/ui/framework/OsNet.Ui.App`, on the guest's disk with the engine's assemblies) holds:
   - htmlview's page (`UiPage`), loaded from a file or from markup an app gives as if it were a file, so linked sheets and images resolve beside it;
   - the input bridge (`UiInput`) and its cursor images;
   - the document session (`UiSession`), the frame timings and the stop token;
   - `UiHost`. `UiHost.Run(app, page, seconds)` makes the device, renderer and screen (a device lost once is made anew) and runs the loop: input, navigation, update, present on change or every frame while something moves, the caret's blink, and the timings at the end. `UiHost.Show` is the loop on a screen already made, which htmlview uses with its measurements after the first frame.
 - **htmlview** keeps only its options, the off-screen path and its dumps.
 - **`Document.GetElementById`** joins the conveniences.
-- **`apps/Settings`** (`settings`) is a settings panel: markup for its structure, and C# for a theme checkbox (a class on the root), buttons that resize a preview, and Save, which reads the form and prints what it saved.
+- **`4-apps/ui/apps/settings/Settings`** (`settings`) is a settings panel: markup for its structure, and C# for a theme checkbox (a class on the root), buttons that resize a preview, and Save, which reads the form and prints what it saved.
 - **Venus suite:** `run settings 5` driven by the virtio keyboard alone:
   - Tab and Space switch the dark theme on;
   - Tabs and Space make the text larger;
@@ -205,7 +205,7 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
 **U4.2 result (done, 2026-11-29).** A second app on the direct API, and what it found in the engine.
 
-- **`apps/TaskList`** (`tasklist`; `tasks` is taken by the runtime's async test app in the ramdisk) is a task list whose items the code makes:
+- **`4-apps/ui/apps/tasks/TaskList`** (`tasklist`; `tasks` is taken by the runtime's async test app in the ramdisk) is a task list whose items the code makes:
   - Enter in the new-task field, or Add, appends one;
   - the filter makes the list anew as it is typed (`input` events);
   - each item's × removes it.
@@ -220,11 +220,11 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
 **U4.3 result (spike done, 2026-11-29; the authoring decision is the user's, §8).** Razor components rendered into the engine's DOM.
 
-- **`OsNet.Ui.Components`** (`ui/OsNet.Ui.Components`, on the guest's disk with the engine's assemblies) holds:
+- **`OsNet.Ui.Components`** (`4-apps/ui/framework/OsNet.Ui.Components`, on the guest's disk with the engine's assemblies) holds:
   - `DomRenderer`, a `Renderer` subclass that applies each render batch to the DOM. It keeps a logical tree beside the DOM, because components and regions have no element of their own. It handles inserts, removals, attribute and text updates, markup, keyed permutations, and a field's `value`.
   - Event handler attributes as engine listeners: `onclick`, `oninput`, `onchange`, `onkeydown`, `onfocus`, `onblur`, with the matching `MouseEventArgs`, `ChangeEventArgs` (with the field info `@bind` needs) or `KeyboardEventArgs`.
   - `UiDispatcher`, which runs work inline on the UI thread and queues it from others. The host drains that queue before each frame (`UiPage.BeforeFrame`).
-- **`apps/RazorTasks`** (`razortasks`) is `tasklist` as a Razor component: `@bind` with `oninput` on the new-task field, Enter by `@onkeydown`, a filter by `@oninput`, and `@foreach` with `@key`. Components comes from the ASP.NET shared framework already on the disk.
+- **`4-apps/ui/apps/tasks/RazorTasks`** (`razortasks`) is `tasklist` as a Razor component: `@bind` with `oninput` on the new-task field, Enter by `@onkeydown`, a filter by `@oninput`, and `@foreach` with `@key`. Components comes from the ASP.NET shared framework already on the disk.
 - **Venus suite:** `run razortasks 6`, with the same keys as `tasklist`. It prints the same lines, and both steps pass.
 - **Measurements:**
 
@@ -270,7 +270,7 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
   - **Error boundaries:** `ErrorBoundary` shows its error content, and the rest of the component lives on. The default services carry an `IErrorBoundaryLogger` that prints (`AddUiComponents`).
   - **Components by id in a list,** not a dictionary (§4.4). `@ref` ids are the renderer's strings, so they stay keyed.
 - **`RazorHost.Run<T>(app, shell, seconds)`** runs a Razor app full screen: the shell page, the root component in it, the renderer pumped before each frame, and the first render's and last event's costs printed.
-- **`apps/RazorSettings`** (`razorsettings`) is `settings` as one component. The theme and the text size are component state, and the form is read through `@bind`, with `@bind:after` for the theme. The theme's class sits on a full-height wrapper, because a component owns only its container. `razortasks` now runs on `RazorHost`.
+- **`4-apps/ui/apps/settings/RazorSettings`** (`razorsettings`) is `settings` as one component. The theme and the text size are component state, and the form is read through `@bind`, with `@bind:after` for the theme. The theme's class sits on a full-height wrapper, because a component owns only its container. `razortasks` now runs on `RazorHost`.
 - **Venus suite:** `run razorsettings 6` uses `settings`'s keys (`drive_settings`). It prints the same lines, and VNC reads the same dark background. `razortasks`, `settings` and `tasklist` pass beside it.
 - **The engine fixes it needed:**
   - **An input whose `type` changes becomes that control.** The control state was made on first use and kept, so the renderer, which sets attributes one by one, made a text field of a checkbox by reading its control before `type` was set. The control is now made again, and laid out again, on its next use.

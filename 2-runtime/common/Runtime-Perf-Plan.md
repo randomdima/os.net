@@ -30,7 +30,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 
 - **A repeatable runtime benchmark suite exists**, and every stage records results before and after. It has two parts:
   - microbenchmarks, reported in ns per operation: virtual, interface and delegate calls; static access; `Dictionary`/`HashSet` operations; `List.Contains`; sorting; casts; generic-dictionary lookups; allocation; span and string search;
-  - the existing workloads: Roslyn (`ee.csc_compiles_and_runs`), HTTP against apps/Web (`make net-bench`), `apps/Primes`, and parallel allocation (`make test TESTS=bench SMP=n`).
+  - the existing workloads: Roslyn (`ee.csc_compiles_and_runs`), HTTP against 4-apps/web/Web (`make net-bench`), `2-runtime/common/tests/apps/Primes`, and parallel allocation (`make test TESTS=bench SMP=n`).
 - **Every stage that ships improves at least one workload measurably, with ranges over at least 3 runs, and regresses none beyond noise.** The regression checks cover cold and warm boot, the first HTTP request, `make check`, `make test-smp` and `make test-gcstress`.
 - **Profile evidence decides the order and the cut.** A stage whose profile shows no measurable share of time is recorded as not worth doing, not built.
 - **KVM numbers are recorded wherever a KVM host is available**, and TCG-only conclusions are labelled as such.
@@ -104,7 +104,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - **Static readonly folding:** constructors with side effects, constructors that throw, and per-universe values.
 - **Comparers:** enums, nullables, strings, custom `IEquatable<T>` types and reference types with overridden equality.
 - **AVX:** many threads keep distinct values in vector registers across preemption, interrupts and migration between CPUs, and detect any corruption. Vectorised BCL operations give the same results with and without AVX.
-- **Precise roots:** `make test-gcstress` passes with precise roots on; unloading (`apps/Churn`) still reclaims as it did in P6; pause statistics are recorded against P7's numbers.
+- **Precise roots:** `make test-gcstress` passes with precise roots on; unloading (`2-runtime/contexts/tests/apps/Churn`) still reclaims as it did in P6; pause statistics are recorded against P7's numbers.
 - **No regressions:**
   - `make check`, `make test-smp` and `make test-gcstress` all pass;
   - `make net-bench` stays within its ranges;
@@ -137,14 +137,14 @@ S0 is done. Where steady-state time goes, measured under KVM: calls, then the en
 
 ### Tooling added
 
-- **`apps/RuntimeBench`** (`runtimebench`): 49 microbenchmarks.
+- **`2-runtime/common/tests/apps/RuntimeBench`** (`runtimebench`): 49 microbenchmarks.
   - On os.net: `make test TESTS=bench.runtime`, 5 timed runs each; `CMDLINE=runtimebench=PREFIX,...` selects some.
-  - On stock .NET: `dotnet run --project apps/RuntimeBench -c Release -- --runs=5`.
+  - On stock .NET: `dotnet run --project 2-runtime/common/tests/apps/RuntimeBench -c Release -- --runs=5`.
   - Each benchmark returns a checksum of its work. The checksums were equal in all 18 runs on both runtimes, and a run whose checksum changes between repetitions exits 1.
 - **`bench.branches`:** what a direct, a register-indirect and a memory-indirect call cost in the nucleus at CPL 0.
 - **`jit.runtimestate`** (kernel command line, measurement only): compiles without `CORJIT_FLAG_RELOC` and reports a class whose constructor has completed as initialised. Such code is never cached (its record is marked uncacheable), so it cannot reach a cache image. It is ignored in the training boot.
 - **Profiler:**
-  - The host shell's `profile start|report` opens and reports a sampling window. `make net-bench PROFILE=1` uses it to profile apps/Web's warmed-up load alone.
+  - The host shell's `profile start|report` opens and reports a sampling window. `make net-bench PROFILE=1` uses it to profile 4-apps/web/Web's warmed-up load alone.
   - The tests' window now starts at the first test.
   - Ticks fall on a fixed 2 ms grid. Before, a CPU the scheduler re-armed more often than every 10 ms was never sampled: the first HTTP profile had 51 samples in 15 s.
   - `tools/profile-report.py` sums samples into categories by innermost frame.
@@ -258,14 +258,14 @@ What the table says, os.net (default) against stock .NET:
 | Roslyn, `ee.csc_compiles_and_runs` (fresh disk: Roslyn compiled cold) | test 4.44 s (4.42–4.47), compile 4.04 s (4.02–4.07); `jitcache=off` 4.71 s | — (not comparable: stock Roslyn is ReadyToRun) |
 | Roslyn, warm (csc's cache on the disk) | test 3.09 s (3.09–3.10), compile 2.81 s (2.81–2.82) | — |
 | Unloading Roslyn's context afterwards | 1.57 s cold (1.56–1.57), 0.64 s warm (E31) | — |
-| apps/Primes 6,000,000, sequential | 993 ms (991–994) | 938 ms (937–938) |
-| apps/Primes, `Parallel.For` | 308 ms (285–329), 3.2x | 301 ms (292–301), 3.1x |
+| 2-runtime/common/tests/apps/Primes 6,000,000, sequential | 993 ms (991–994) | 938 ms (937–938) |
+| 2-runtime/common/tests/apps/Primes, `Parallel.For` | 308 ms (285–329), 3.2x | 301 ms (292–301), 3.1x |
 | `schedbench primes`, one thread per CPU | 250 ms (250–251), 4.0x | — |
 | `schedbench alloc 512`, sequential | 133 ms (128–146), 174 collections in 3 runs, pauses 40–158 ms in all | 58 ms, 32 collections, 1 ms pauses per run |
 | `schedbench alloc 512`, parallel | 48 ms (44–65): 2.8x, 3.1x outside collections; 8 CPUs 2.6x, 5.1x outside collections; 1 CPU 1.0x | 20–22 ms, 2.6–2.9x |
-| HTTP against apps/Web, eight connections | 17,125 requests/s (16,984–17,209) | — (the client is the limit, below) |
+| HTTP against 4-apps/web/Web, eight connections | 17,125 requests/s (16,984–17,209) | — (the client is the limit, below) |
 | HTTP, one at a time | median 0.17 ms (0.16–0.23), p90 0.18 ms | — |
-| apps/Web's collections during the run | 9, pauses total 124–166 ms, max 32–37 ms, median 12–24 ms | — |
+| 4-apps/web/Web's collections during the run | 9, pauses total 124–166 ms, max 32–37 ms, median 12–24 ms | — |
 | Network, `net bench` | TCP via the host 94.9 MiB/s (90–99), 100 KB round trip 1.0 ms, TCP round trip 71 µs, UDP 72 µs | — |
 
 Notes on the table:
@@ -280,11 +280,11 @@ Three runs each. "Cold" is `jitcache=off`; "boot image" is a fresh data disk; "w
 |---|---|---|
 | Boot to the host's shell, from QEMU start | cold 1.6 s, boot image 1.4 s (1.3–1.4), warm 1.3 s | cold 5.1 s (5.1–5.2), boot image 5.0 s (4.9–5.0), warm 4.9 s |
 | `Shell ready` after kernel entry | cold 701 ms (697–708), boot image 499 ms (476–505), warm 433 ms (432–438) | cold 689 ms (688–700), boot image 485 ms (482–491), warm 436 ms (429–438) |
-| First HTTP request to apps/Web | cold 410 ms (408–411), boot image 404 ms (403–428), warm 171 ms (170–171) | cold 374 ms (358–374), boot image 404 ms (383–406), warm 167 ms (167–168) |
+| First HTTP request to 4-apps/web/Web | cold 410 ms (408–411), boot image 404 ms (403–428), warm 171 ms (170–171) | cold 374 ms (358–374), boot image 404 ms (383–406), warm 167 ms (167–168) |
 | `ee.run_net` (alone, starts the host) | 562 ms (560–564) | — |
 
 - UEFI's extra 3.5 s from QEMU start is OVMF.
-- As under TCG, the boot image's cache does not help the first request: apps/Web's code is not in the boot set. The warm disk cache cuts it by 58%.
+- As under TCG, the boot image's cache does not help the first request: 4-apps/web/Web's code is not in the boot set. The warm disk cache cuts it by 58%.
 - P8's exit criterion (warm faster than cold under KVM) holds.
 
 ### Where steady-state time goes (profiles)
@@ -352,7 +352,7 @@ S1 is done for the answers that depend only on types: devirtualisation and the d
 - **`getDefaultComparerClass`, `getDefaultEqualityComparerClass`** (`JitHost.Casting.cs`): upstream's, through ILC's `ComparerIntrinsics`. The IL provider builds `Comparer<T>.Create` and `EqualityComparer<T>.Create` from the same decision, so the class the JIT is told is the class CoreLib creates. The JIT then devirtualises and inlines the comparer's methods (through `resolveVirtualMethod`).
 - **Tests** (in-kernel, `ee.devirt_*`, `ee.comparers_*`, against objects.dll compiled optimized):
   - one per devirtualisation shape of §5: sealed class, exact type, final method, covariant return (an explicit override of the base slot), generic virtual methods, generic classes over reference and value types, default interface methods, variance, explicit and re-abstracted implementations (with a diamond), boxed value types. Each checks the sum only the right targets produce and, where a call should resolve, that the JIT resolved one;
-  - `ee.devirt_later_subclass`: objects.dll's `Dispatch` is compiled optimized in the shared context against its own types, then the new `apps/Derived`, in its own context, calls it with its own subclasses;
+  - `ee.devirt_later_subclass`: objects.dll's `Dispatch` is compiled optimized in the shared context against its own types, then the new `2-runtime/code/tests/apps/Derived`, in its own context, calls it with its own subclasses;
   - comparers for enums, nullables, strings, IEquatable/IComparable types (a struct and an unsealed class) and a class overriding Equals: the default comparer's class, and answers from the comparer and from `Dictionary`, `HashSet`, `List.Contains`/`IndexOf`, `Array.Sort` and `BinarySearch` that a wrong comparer would get wrong.
 
 ### What was not done, and why
@@ -412,7 +412,7 @@ The other 25 benchmarks are within ±2.2% of before, except three below 0.4 ns (
 |---|---|---|
 | Roslyn, `ee.csc_compiles_and_runs` (fresh disk) | test 4.30 s (4.29–4.31), compile 3.90 s (3.90–3.92) | test 4.28 s (4.27–4.28), compile 3.89 s (3.89–3.89) |
 | Unloading Roslyn's context | 1.38 s (1.38–1.40) | 1.40 s (1.40–1.42) |
-| apps/Primes, sequential / `Parallel.For` | 994 ms (993–996) / 307 ms (282–330) | 995 ms (993–996) / 309 ms (284–320) |
+| 2-runtime/common/tests/apps/Primes, sequential / `Parallel.For` | 994 ms (993–996) / 307 ms (282–330) | 995 ms (993–996) / 309 ms (284–320) |
 | `schedbench alloc 512`, sequential / parallel (9 runs) | 135 ms (128–142) / 50 ms (42–63) | 132 ms (128–143) / 48 ms (44–55) |
 | HTTP, eight connections | 16,914 requests/s (16,873–17,183) | 17,176 requests/s (17,079–17,341) |
 | HTTP, one at a time, median | 0.19 ms (0.17–0.24) | 0.18 ms (0.17–0.21) |
@@ -511,7 +511,7 @@ Of the other 13 benchmarks, static access, sealed calls, inline casts and unboxi
 |---|---|---|
 | Roslyn, `ee.csc_compiles_and_runs` (fresh disk) | test 4.30 s (4.28–4.30), compile 3.91 s (3.89–3.91) | test 4.23 s (4.22–4.25), compile 3.85 s (3.84–3.87) |
 | Unloading Roslyn's context | 1.41 s (1.40–1.42) | 1.43 s (1.42–1.43) |
-| apps/Primes, sequential / `Parallel.For` | 994 ms (992–997) / 308 ms (306–328) | 949 ms (948–953) / 298 ms (273–340) |
+| 2-runtime/common/tests/apps/Primes, sequential / `Parallel.For` | 994 ms (992–997) / 308 ms (306–328) | 949 ms (948–953) / 298 ms (273–340) |
 | `schedbench primes`, one thread per CPU | 251 ms (251–252) | 240 ms (239–241) |
 | `schedbench alloc 512`, sequential / parallel (9 runs) | 132 ms (127–143) / 48 ms (46–55) | 129 ms (125–142) / 50 ms (44–57) |
 | HTTP, eight connections (boot image / warm / cold) | 17,033 (16,967–17,088) / 17,036 (16,959–17,221) / 17,099 (17,028–17,219) requests/s | 17,143 (17,105–17,223) / 17,244 (16,970–17,301) / 17,138 (16,748–17,405) requests/s |
@@ -680,7 +680,7 @@ S3 is done, with AVX-512: JIT-compiled code is given the highest x86-64 level wh
   - Vector&lt;T&gt; stays 16 bytes (VectorT128): the app type system lays it out at 16 bytes. Stock .NET makes it 32 bytes on AVX2 hardware (Tech-Debt E35).
   - The code cache's ISA fingerprint hashes these flags, so an image trained at another level or on another CPU is refused whole ("made for another instruction set"). A boot with `isa=` below the training boot's level therefore starts cold (Tech-Debt E37).
 - **Switch and default** (§7, D59): `isa=v2`, `isa=v3` or `isa=v4` on the kernel command line caps the level; without one it is the highest the CPU allows. The boot log's `cpu:` line reports the save area, the level and XCR0 (`extended-state=2432 B compacted, isa=v4 of v4, xcr0=0x...e7`).
-- **Tooling:** `bench.interrupts` (a million breakpoints to a handler that returns at once, clean and then with every register of the enabled width dirty), `bench.pingpong` (apps/SchedBench's new `pingpong`: two threads wake each other through a pair of events).
+- **Tooling:** `bench.interrupts` (a million breakpoints to a handler that returns at once, clean and then with every register of the enabled width dirty), `bench.pingpong` (2-runtime/threading/tests/apps/SchedBench's new `pingpong`: two threads wake each other through a pair of events).
 
 ### Why AVX-512 is on by default
 
@@ -731,7 +731,7 @@ Host, guest and method as in §8–§11: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BI
 | | before | S3 (v4) |
 |---|---|---|
 | Roslyn, `ee.csc_compiles_and_runs` (6 boots each, interleaved): test / compile / unload | 4.14 s (4.13–4.15) / 3.76 s (3.75–3.77) / 61 ms (59–62) | 4.15 s (4.14–4.24) / 3.77 s (3.76–3.84) / 58 ms (50–61) |
-| apps/Primes, sequential / `Parallel.For` | 951 ms (949–953) / 306 ms (296–318) | 949 ms (948–952) / 297 ms (249–312) |
+| 2-runtime/common/tests/apps/Primes, sequential / `Parallel.For` | 951 ms (949–953) / 306 ms (296–318) | 949 ms (948–952) / 297 ms (249–312) |
 | `schedbench primes`, one thread per CPU | 240 ms (240–246) | 240 ms (240–248) |
 | `schedbench alloc 512`, sequential / parallel (9 runs) | 63 ms (51–76) / 31 ms (27–54) | 50 ms (49–63) / 30 ms (25–42) |
 | HTTP, eight connections (boot image / warm / cold) | 17,094 / 17,219 / 17,185 requests/s | 17,265 / 17,354 / 17,301 requests/s |
@@ -760,7 +760,7 @@ Host, guest and method as in §8–§11: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BI
 
 ## 13. R35 result: the pool's wake path (with T13, T20)
 
-Item 3 of §8's order. HTTP against apps/Web now serves 25% more requests per second at 18% less host CPU per request, with p50 and p99 lower at every load measured; a thread wake-up round trip takes 21 µs instead of 37. On the way, the lost wake-up behind Tech-Debt T13 and T20 was found and fixed, and a crash in runtime-async methods that only a faster client exposed.
+Item 3 of §8's order. HTTP against 4-apps/web/Web now serves 25% more requests per second at 18% less host CPU per request, with p50 and p99 lower at every load measured; a thread wake-up round trip takes 21 µs instead of 37. On the way, the lost wake-up behind Tech-Debt T13 and T20 was found and fixed, and a crash in runtime-async methods that only a faster client exposed.
 
 ### Diagnostics first: the NMI hang dump
 
@@ -787,13 +787,13 @@ Item 3 of §8's order. HTTP against apps/Web now serves 25% more requests per se
 
 ### A crash a faster client exposed: runtime-async and tier-0 reclaim
 
-With the new load generator, apps/Web panicked on every run (#GP in `AsyncHelpers.DispatchContinuations` reading int3 filler), on the commit before this work too. A runtime-async method's continuation points at resume data in the code version that suspended it, and the resumption stub calls the method through its precode. When such a method tiered up with a continuation pending, the tier-0 code was freed once no stack held it (OS-Plan D42), and the continuation read the freed data; with the tier-0 code kept, tier-1 code would have resumed a tier-0 continuation, whose layout and state numbering differ. Methods of the async calling convention are now compiled optimized from the start (OS-Plan D61). The cost, three boots each of the commits before and after (`7a7b427`, `000eae6`): the first HTTP request 382 (381–406) → 417 (392–417) ms, since apps/Web's async methods compile optimized cold; `Shell ready` 459 (456–465) → 455 (454–458) ms and Roslyn 4.47 s (4.47–4.47) → 4.47 s (4.47–4.49) unchanged.
+With the new load generator, 4-apps/web/Web panicked on every run (#GP in `AsyncHelpers.DispatchContinuations` reading int3 filler), on the commit before this work too. A runtime-async method's continuation points at resume data in the code version that suspended it, and the resumption stub calls the method through its precode. When such a method tiered up with a continuation pending, the tier-0 code was freed once no stack held it (OS-Plan D42), and the continuation read the freed data; with the tier-0 code kept, tier-1 code would have resumed a tier-0 continuation, whose layout and state numbering differ. Methods of the async calling convention are now compiled optimized from the start (OS-Plan D61). The cost, three boots each of the commits before and after (`7a7b427`, `000eae6`): the first HTTP request 382 (381–406) → 417 (392–417) ms, since 4-apps/web/Web's async methods compile optimized cold; `Shell ready` 459 (456–465) → 455 (454–458) ms and Roslyn 4.47 s (4.47–4.47) → 4.47 s (4.47–4.49) unchanged.
 
 ### Load generator
 
 `tools/HttpLoad` (`http-load`, stock .NET on the development machine, no packages): raw keep-alive sockets, a thread per connection, latency percentiles from every request after a warm-up, either a closed loop or a fixed offered rate (paced with `nanosleep`; a request's latency counts from when it was due). It used 10–17% of a host core at 44,000 requests/s in the closed loop (7–8% at 5,000/s), where the Python client used 115% at 17,000: S0's HTTP numbers measured the client. `make net-bench` uses it when it is built (`dotnet build tools/HttpLoad -c Release`), else the Python client (`--python-client` forces it); `make net-bench PROFILE=1` profiles its closed loop, or a fixed rate with `OSNET_PROFILE_RATE`. The host shell's new `cpu` reads the nucleus's busy time, switches, wake IPIs and timer interrupts, so the bench reports guest CPU per request beside QEMU's host CPU per request (`/proc`), plus 5 s of idle.
 
-The bench's HTTP part now runs apps/Web in the background: the first request after it listens, one connection for 5 s (latency), eight connections in a closed loop for 10 s (throughput), and eight connections offering 5,000 requests/s for 10 s (latency and CPU at a fixed load).
+The bench's HTTP part now runs 4-apps/web/Web in the background: the first request after it listens, one connection for 5 s (latency), eight connections in a closed loop for 10 s (throughput), and eight connections offering 5,000 requests/s for 10 s (latency and CPU at a fixed load).
 
 ### Where the time went
 
@@ -835,12 +835,12 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 | HTTP 5,000 requests/s, 8 connections: p50 / p99 | 0.123 (0.121–0.123) / 0.201 (0.200–0.201) ms | 0.106 (0.104–0.107) / 0.176 (0.170–0.177) ms |
 | … guest busy / QEMU host CPU per request | 254.8 (251.3–255.2) / 561.4 (561.2–561.6) µs | 289.4 (287.5–294.7) / 520.4 (511.2–522.2) µs |
 | HTTP one connection: p50 / p99 | 0.101 (0.101–0.103) / 0.136 (0.128–0.138) ms | 0.074 (0.073–0.075) / 0.123 (0.113–0.128) ms |
-| apps/Web idle 5 s: guest busy | 2.4 (2.2–2.5) ms/s | 2.6 (2.5–2.7) ms/s |
+| 4-apps/web/Web idle 5 s: guest busy | 2.4 (2.2–2.5) ms/s | 2.6 (2.5–2.7) ms/s |
 | First HTTP request (boot image; both with D61) | 416 (379–417) ms | 402 (389–413) ms |
 | `Shell ready` after kernel entry (boot image) | 458 (450–459) ms | 452 (445–454) ms |
 | `net bench`: TCP via the host, TCP / UDP round trip | 105 MiB/s (93–111), 58 (56–78) / 72 (72–72) µs | 117 MiB/s (110–118), 36 (32–40) / 40 (36–53) µs |
 | `bench.pingpong` round trip (two wakes and switches) | 37.0 (36.6–37.0) µs | 20.6 (20.3–20.9) µs |
-| apps/Primes sequential / `Parallel.For` (third repetition) | 979 (960–999) / 299 (258–303) ms | 963 (962–965) / 304 (298–329) ms |
+| 2-runtime/common/tests/apps/Primes sequential / `Parallel.For` (third repetition) | 979 (960–999) / 299 (258–303) ms | 963 (962–965) / 304 (298–329) ms |
 | `schedbench pfor` / `primes` on threads | 302 (300–350) / 244 (244–244) ms | 300 (284–301) / 244 (244–244) ms |
 | `schedbench alloc 512` sequential / parallel (6 boots, alone) | 51 (50–52) / 32 (27–34) ms | 54 (50–70) / 32 (28–50) ms |
 | `schedbench blocking`: queued work's start, every worker blocked | 0 (0–3) ms | 0 (0–17) ms |
@@ -849,7 +849,7 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 - The client used 10–17% of a host core in the closed loop and 7–8% at 5,000/s.
 - Switches per request rose slightly in the closed loop: workers that no longer spin park and are woken more often; each wake is now cheap.
 - The allocation benchmark's sequential run is bimodal from boot to boot (§11, §12): one of the six "after" boots ran all three repetitions slow (70–73 ms), the other five matched "before". The parallel medians are equal.
-- `schedbench blocking`'s 17 ms was one boot's monitor case, while the host's self-tests stopped `apps/Hostile` alongside; P4's bound is 250 ms.
+- `schedbench blocking`'s 17 ms was one boot's monitor case, while the host's self-tests stopped `4-apps/ipc/tests/Hostile` alongside; P4's bound is 250 ms.
 - Primes, `schedbench`'s numbers and Roslyn were measured in one boot per configuration together (`bench.primes`, `bench.alloc`, `bench.pingpong`, `bench.blocking`, `ee.csc_compiles_and_runs`); the first two Primes repetitions run while Roslyn's tier-up still compiles and are slower in both configurations, so the third is reported. Alone, the image runs all three at 957–961 ms.
 
 ### Tests
@@ -872,7 +872,7 @@ S4's first part is done. Every collection's pause is now split into phases. Meas
 - in full collections, single-threaded marking of everything live.
 
 Two changes shipped:
-- **The gen0 budget is retuned for KVM** (OS-Plan D63). The allocation benchmark's share of time in collections fell from 26–29% to 17–21%, and apps/Web's run took 17 collections instead of 29, with Roslyn and HTTP unchanged. It costs cache locality: allocation microbenchmarks are 4–11% slower, so the benchmark's sequential wall time is unchanged and only its parallel runs gain (12%).
+- **The gen0 budget is retuned for KVM** (OS-Plan D63). The allocation benchmark's share of time in collections fell from 26–29% to 17–21%, and 4-apps/web/Web's run took 17 collections instead of 29, with Roslyn and HTTP unchanged. It costs cache locality: allocation microbenchmarks are 4–11% slower, so the benchmark's sequential wall time is unchanged and only its parallel runs gain (12%).
 - **Tech-Debt C36 is fixed** (D62): a barrier a collection interrupts has its card marked, and reference copies and clears can no longer be seen half-done.
 
 A region-aware write barrier was measured and not shipped. The host's induced collections at an app's end were found to be the minimum already. Precise roots have a sub-plan of their own ([GC-Roots-Plan.md](../code/GC-Roots-Plan.md)), which recommends a phase of its own (§7).
@@ -904,7 +904,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
 - Host, guest and method as in §8–§13: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS.
 - Three boots per configuration, each cell the median with (min–max) across boots.
 - **Workloads, one boot each:**
-  - `make net-bench`: apps/Web under `tools/HttpLoad`; its GC window runs from `gc reset` before apps/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
+  - `make net-bench`: 4-apps/web/Web under `tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
   - `bench.alloc` with `bench.alloc=512`, three repetitions of sequential and parallel, alone with `bench.primes`;
   - Roslyn (`ee.csc_compiles_and_runs`) alone. Its window also holds the host's self-tests, whose stopped apps induce 4 full collections;
   - churn run and stopped 6 times through the host's shell (`tools/system-test.py --commands`).
@@ -915,7 +915,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
 
 Medians across boots of each phase's p50. Ranges are in the scratch data.
 
-| | apps/Web, young (gen1, 23 of 29) | apps/Web, full (5: 2 induced, 2 by large/pinned allocation) | allocation, young (gen0, 169 of 173) | Roslyn, young (gen0, 2 of 9) | Roslyn, full (7: 4 induced, 2 large) | churn stops, full (22, all induced) |
+| | 4-apps/web/Web, young (gen1, 23 of 29) | 4-apps/web/Web, full (5: 2 induced, 2 by large/pinned allocation) | allocation, young (gen0, 169 of 173) | Roslyn, young (gen0, 2 of 9) | Roslyn, full (7: 4 induced, 2 large) | churn stops, full (22, all induced) |
 |---|---:|---:|---:|---:|---:|---:|
 | pause | 0.90 ms (p99 25, after a full one) | 23.7 ms (max 40.6) | 0.34 ms (p99 1.7, max 8.5) | 57 ms | 29 ms (max 70) | 6.8 ms (max 12) |
 | stop | 0.019 | 0.022 | 0.038 (p99 1.50) | 0.039 | 0.019 | 0.021 |
@@ -929,14 +929,14 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 | scanned | 66 threads, 42 KiB, 1,090 words into the heap | 46 threads, 39 KiB, 850 | 65 threads, 49 KiB, 1,070 | 57 threads, 48 KiB, 900 | 39 threads, 41 KiB, 850 | — |
 
 - **GC share of time:**
-  - apps/Web 0.4% (169 ms of collections over a 39 s run);
+  - 4-apps/web/Web 0.4% (169 ms of collections over a 39 s run);
   - allocation benchmark 29% (86 ms);
   - Roslyn 7.3% (318 ms over 4.3 s);
   - six churn stops: 128 ms of collections, 16 of them the host's.
-- **Fixed cost per collection.** Stop, start, the scan loop and finish add up to about 60 µs: 7% of an apps/Web young collection and 18% of an allocation one.
-  - The scan loop is 30–40 µs per collection for about 40 KiB of stack (`gc-roots-timed`: apps/Web's young stacks phase 68 µs, 41 µs of it inside the GC's promotion).
+- **Fixed cost per collection.** Stop, start, the scan loop and finish add up to about 60 µs: 7% of an 4-apps/web/Web young collection and 18% of an allocation one.
+  - The scan loop is 30–40 µs per collection for about 40 KiB of stack (`gc-roots-timed`: 4-apps/web/Web's young stacks phase 68 µs, 41 µs of it inside the GC's promotion).
   - The stop's median is 20–40 µs, an IPI and every CPU's interrupt entry under KVM. In the allocation benchmark's gen0 mode its p99 is 1.2–1.5 ms. On every late stop recorded, the last CPU to park left an interrupts-off section through `osnet_restore_flags` (Tech-Debt R39).
-- **Marking a young collection is mostly cards.** The diagnosis patch split an apps/Web gen1 collection's mark (0.46 ms):
+- **Marking a young collection is mostly cards.** The diagnosis patch split an 4-apps/web/Web gen1 collection's mark (0.46 ms):
   - stack roots and what they reach: 0.1–0.17 ms;
   - handles: 7–8 µs;
   - finalization queues and dependent handles: a few µs;
@@ -945,9 +945,9 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
   - The stack phase is 99% marking from what the stacks reach (8.48 of 8.52 ms with `gc-roots-timed`). Precise roots would reach the same objects.
   - A third to a half of what survives a full collection survives pinned (the plugs around conservatively pinned objects).
 - **The GC compacts nearly every collection,** with the reason "high fragmentation": upstream's fragmentation limits for gen0–gen2 are 40,000–200,000 bytes, against generations of megabytes here.
-- **Full collections nobody asked for** come from the 3 MiB budgets of the large and pinned object heaps: apps/Web 2 per run, `net bench` 2.
+- **Full collections nobody asked for** come from the 3 MiB budgets of the large and pinned object heaps: 4-apps/web/Web 2 per run, `net bench` 2.
 - **The allocation benchmark is bimodal from boot to boot.** In some boots every collection is gen1, 0.95 ms against 0.35 ms, and 36% of the time against 28%. gen1's dynamic budget decides, and its 256 KiB minimum is under one collection's survival.
-- **The host's induced collections at an app's end are already the minimum** (`unload-trace` on churn). The first finds the app's last finalizable objects and keeps the context through them ("a delegate to its code"); the second, after their finalizers, collects it. churn's own `GC.Collect` makes the third. apps/Web needs one or two, csc four (§11).
+- **The host's induced collections at an app's end are already the minimum** (`unload-trace` on churn). The first finds the app's last finalizable objects and keeps the context through them ("a delegate to its code"); the second, after their finalizers, collects it. churn's own `GC.Collect` makes the third. 4-apps/web/Web needs one or two, csc four (§11).
 
 ### What was changed, and why
 
@@ -966,7 +966,7 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
     - `alloc.bytes64` 5.1 against 4.8 ns.
 
     The benchmark's sequential runs therefore take as long as before (54 against 55 ms interleaved): the collections saved pay for the misses. Its parallel runs, where the serial collections hold every thread, are 12% faster (29 against 33 ms interleaved). This is the trade upstream avoids by sizing gen0 from the L3 cache; it is kept here for the shorter time stopped and the fewer collections, and is Tech-Debt R40.
-  - 64 MiB took the benchmark to 14.5%. But apps/Web's young collections became 28 ms gen1 collections (median 13 ms against 0.9 ms), and Roslyn's compile time rose 3% (4.11 against 4.00 s), so the bound stays at 32 MiB.
+  - 64 MiB took the benchmark to 14.5%. But 4-apps/web/Web's young collections became 28 ms gen1 collections (median 13 ms against 0.9 ms), and Roslyn's compile time rose 3% (4.11 against 4.00 s), so the bound stays at 32 MiB.
   - **Follow-up: the budget is capped at the last-level cache** (R40), which the nucleus reads from CPUID and the boot log prints (`cache:`). The 8 MiB floor wins over the cap. On this host nothing changes: QEMU synthesizes a 16 MiB L3 unless asked for the host's (`host-cache-info=on`, now in tools/qemu.sh, which TCG honours too), so the guest sees the 32 MiB L3 and gen0 stays 32 MiB. Three boots matched the "after" column (95 collections, 18.4–19.3%, sequential 51–54 ms, parallel 26–30 ms), and boots interleaved with the previous image gave the same microbenchmarks (`alloc.list16` 18.07 against 17.96 ns medians). `gc.CacheSize=12582912` gives a 12 MiB budget.
 - **C36: barriers interrupted, and references copied or cleared, under a stop** (D62).
   - The four write barriers keep rdi and rsi and lie in one range. `isr_common` marks the card of the saved rdi when it interrupts code in that range. The slot left in rdi is an interior pointer that pins the parent.
@@ -979,7 +979,7 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 
 - **A region-aware write barrier**, CoreCLR's region barrier in byte form: a card only when the GC's region-to-generation map says the reference is younger than the slot's region.
   - With regions the ephemeral range is the whole heap, so the current barrier marks a card for every reference store into the heap.
-  - With the map checked (the map's pointer and shift passed through `StompWriteBarrier`, checked live), apps/Web's cards took the same 0.30 ms median per young collection, and Roslyn's young marking the same 14 ms.
+  - With the map checked (the map's pointer and shift passed through `StompWriteBarrier`, checked live), 4-apps/web/Web's cards took the same 0.30 ms median per young collection, and Roslyn's young marking the same 14 ms.
   - So the cards those collections scan are genuine old-to-young references, or set by the GC itself after compaction. Not shipped, by §2's rule.
 - **Younger or fewer induced collections:**
   - A context's keeper lives in the pinned object heap and its objects can be in gen2, so only a full collection can decide an unload (D33).
@@ -1000,8 +1000,8 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 | … p50 / p99 / p99.9 | 0.167 / 0.385 / 0.505 ms | 0.170 / 0.386 / 0.508 ms | 0.171 / 0.387 / 0.500 ms |
 | HTTP 5,000 requests/s: p50 / p99 | 0.102 / 0.162 ms | 0.105 / 0.173 ms | 0.107 / 0.174 ms |
 | HTTP one connection p50; first request | 0.072 ms; 383 ms | 0.078 ms; 391 ms | 0.079 ms; 392 ms |
-| apps/Web's run: collections, total, median, p95, max | 29, 169 ms, 0.91, 25.3, 40.6 ms | 29, 175 ms, 0.94, 26.4, 41.7 ms | 17, 178 ms, 1.19, 42.6, 42.6 ms |
-| apps/Web young collections: count, p50 pause | 23, 0.90 ms | 23, 0.91 ms | 11, 0.91 ms |
+| 4-apps/web/Web's run: collections, total, median, p95, max | 29, 169 ms, 0.91, 25.3, 40.6 ms | 29, 175 ms, 0.94, 26.4, 41.7 ms | 17, 178 ms, 1.19, 42.6, 42.6 ms |
+| 4-apps/web/Web young collections: count, p50 pause | 23, 0.90 ms | 23, 0.91 ms | 11, 0.91 ms |
 | allocation benchmark: sequential / parallel (9 runs) | 52 (49–83) / 30 (28–38) ms | 54 (51–84) / 30 (30–31) ms | 54 (53–83) / 30 (28–31) ms |
 | … collections, total, share | 173, 86.0 ms, 29.3% | 173, 79.5 ms, 26.3% | 95, 55.0 ms, 18.3% |
 | … pause p50 / p95 / max | 0.34 / 1.63 / 8.5 ms | 0.35 / 1.40 / 8.1 ms | 0.35 / 2.84 / 8.3 ms |
@@ -1012,7 +1012,7 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 | microbenchmarks (`bench.runtime`, 49, three boots each; "before" here is the session's start, `36859af`) | — | — | median change 0.0%; all within ±3.4% except `alloc.object24` +4.0% (3.73 → 3.88 ns) and `alloc.list16` +11.5% (16.1 → 17.9 ns) |
 
 - **The allocation benchmark** spends a third less time in collections: share 29 → 18%, total 86 → 55 ms. The same per-collection pause, paid half as often. Its p95 is higher because fewer, larger collections remain (the max is unchanged). Its wall time is unchanged sequentially and 12% shorter in parallel; allocation itself is 4–11% slower in the microbenchmarks (above).
-- **apps/Web** runs 17 collections instead of 29. Their total is unchanged, the young ones are the same, and the median and p95 rise because the full collections (5 in both) are a larger share of fewer.
+- **4-apps/web/Web** runs 17 collections instead of 29. Their total is unchanged, the young ones are the same, and the median and p95 rise because the full collections (5 in both) are a larger share of fewer.
 - **HTTP latency and throughput** against baseline 2 are within noise. Both are slower than "before" by the same few percent, which is the host's later load, not the change.
 - **Roslyn's compile** read 1.5% slower in the campaign and equal in the interleaved boots (4.04 against 4.05 s). The difference is drift.
 - **C36 alone** ("before" against C36's commit, three boots each): every row within noise. HTTP closed loop 45,244 → 45,458 requests/s, the allocation share 29.3 → 27.3%, Roslyn 3.98 → 3.97 s, churn 128 → 132 ms.

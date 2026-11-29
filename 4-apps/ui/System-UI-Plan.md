@@ -140,7 +140,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
 ## 8. Open decisions
 
-- **The system UI's name and assembly:** `desktop` (`apps/Desktop`). **Boot default** (user, 2026-11-29): opt-in for now, with `Apps.Start=desktop`; revisit after U5.6's boot-to-first-frame numbers.
+- **The system UI's name and assembly:** `desktop` (`4-apps/ui/apps/Desktop`). **Boot default** (user, 2026-11-29): opt-in for now, with `Apps.Start=desktop`; revisit after U5.6's boot-to-first-frame numbers.
 - **The return-to-console chord:** Ctrl+Alt+Backspace (U5.3). Taken from the system UI itself, the console stays (user, 2026-11-29), and `start desktop` brings the UI back.
 - **Output sinks:** stdin for apps started from the UI or output only; ring size; how long an ended app's output is kept.
 - **Settings persistence:** where settings changed in the UI are stored (a file on `/disk`, read as configuration at boot).
@@ -174,7 +174,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
   For example: "up 5397 ms, 4 CPUs, busy 1552 ms, 141 of 511 MiB free, heap 21 MiB, 11 collections, network 10.0.2.15".
 - **Not yet:** an app's stdin from the UI (output only, as §8 left open); a command registry (the shell's commands stay one switch).
 
-**U5.2 result (done, 2026-11-29).** The system UI app, `desktop` (`apps/Desktop`), in Razor:
+**U5.2 result (done, 2026-11-29).** The system UI app, `desktop` (`4-apps/ui/apps/Desktop`), in Razor:
 
 - **One page:**
   - a launcher of the installed apps (`IAppManager.List()`) with a filter field (Enter starts the first match);

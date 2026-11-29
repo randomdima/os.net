@@ -18,24 +18,24 @@ In Blazor every render batch and every event crosses a boundary into JavaScript:
 
 Here a click is one synchronous chain of C# calls on the UI thread:
 
-`Interaction` → the listener `DomRenderer` attached → `Renderer.DispatchEventAsync` → the handler → Razor's diff → `DomRenderer.Apply` → `OsNet.Ui.Dom` (`ui/OsNet.Ui.Components/DomRenderer.cs`).
+`Interaction` → the listener `DomRenderer` attached → `Renderer.DispatchEventAsync` → the handler → Razor's diff → `DomRenderer.Apply` → `OsNet.Ui.Dom` (`4-apps/ui/framework/OsNet.Ui.Components/DomRenderer.cs`).
 
 There is no serialization and no second process or runtime. Measured in the guest (System-UI-Plan U5.6, uidemo): input to presented has a median of about 6 ms, and the first render takes 27 ms.
 
 ### 1.2 The engine is already portable
 
 - `OsNet.Ui` (DOM, CSS, style, layout, paint), `OsNet.Ui.Text` (own fonts, shaping and line breaking) and `OsNet.Ui.Components` have no os.net dependency.
-- UiTests run them on stock .NET, rendering through `UiOffscreen` on host Vulkan (`tests/UiTests/RenderTests.cs`).
+- UiTests run them on stock .NET, rendering through `UiOffscreen` on host Vulkan (`4-apps/ui/tests/UiTests/engine/RenderTests.cs`).
 - The renderer is Vortice.Vulkan over the system loader, and its shaders are SPIR-V. Both are the same on every OS.
 
 ### 1.3 The edges are os.net's
 
 Three things tie a running app to the guest:
 
-- **Presentation:** `UiScreen` → `ScreenPresenter.TryCreate` (`apps/Vulkan/Presentation.cs`) makes a `VK_KHR_display` plane surface. On a desktop the compositor or window manager owns the display.
+- **Presentation:** `UiScreen` → `ScreenPresenter.TryCreate` (`4-apps/common/Vulkan/Presentation.cs`) makes a `VK_KHR_display` plane surface. On a desktop the compositor or window manager owns the display.
   - Only surface creation, and who chooses the swapchain's extent, are display-specific.
   - The swapchain, frames in flight and the present logic are generic.
-- **Input:** `UiInput` (`ui/OsNet.Ui.App/Hosting.cs`) reads `OsNet.Devices.IInput`. Off os.net it opens nothing (the `FileNotFoundException` path), so a window would ignore input.
+- **Input:** `UiInput` (`4-apps/ui/framework/OsNet.Ui.App/Hosting.cs`) reads `OsNet.Devices.IInput`. Off os.net it opens nothing (the `FileNotFoundException` path), so a window would ignore input.
 - **Stop:** `UiStop` reads `OsNet.Runtime.App.Current.Stopping`, and gets none off os.net.
 
 ### 1.4 What Blazor apps use JS interop for has no reachable replacement
@@ -51,7 +51,7 @@ None of it is reachable from a component. `Interaction` belongs to the host's `U
 
 ### 1.5 Smaller gaps
 
-- **Fonts:** `UiHost.DefaultFonts` is `fonts/` beside the app, else `/disk/fonts`. The repo vendors Liberation in `third_party/fonts/liberation`.
+- **Fonts:** `UiHost.DefaultFonts` is `fonts/` beside the app, else `/disk/fonts`. The repo vendors Liberation in `4-apps/ui/engine/fonts`.
 - **Clipboard:** `Interaction.Clipboard` is a process-wide string (Interaction-Plan §4.7).
 - **HiDPI:** the engine has no device pixel ratio. One CSS px is one device pixel.
 
@@ -67,7 +67,7 @@ None of it is reachable from a component. `Interaction` belongs to the host's `U
 
 ## 2. Goal and success criteria
 
-- **One app, three platforms.** `apps/UiDemo`, unchanged, runs on:
+- **One app, three platforms.** `4-apps/ui/apps/UiDemo`, unchanged, runs on:
   - os.net, full screen as today;
   - Linux, in a Wayland window;
   - Windows, in a Win32 window.
@@ -164,7 +164,7 @@ None of it is reachable from a component. `Interaction` belongs to the host's `U
   - frames are still drawn only on change;
   - presenting must never block the UI thread while a window is hidden, minimised or zero-sized;
   - the mechanism per platform (FIFO, MAILBOX, frame callbacks) is chosen by measurement.
-- **Fonts** come from beside the app first (copied from `third_party/fonts/liberation` at build), so every platform renders the same. System fonts are an open decision.
+- **Fonts** come from beside the app first (copied from `4-apps/ui/engine/fonts` at build), so every platform renders the same. System fonts are an open decision.
 - **Platform gotchas to handle:**
   - **Wayland:**
     - requests through `wl_proxy_marshal_array_flags` (the per-request helpers are `static inline`, not exported);
@@ -277,7 +277,7 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
 
 **2026-11-29: X0, X1 and X2 built.**
 
-- **The seam:** `ui/OsNet.Ui.Platform`, with the platforms in `OsNet.Ui.Platform.OsNet`, `.Wayland` and `.Win32`.
+- **The seam:** `4-apps/ui/platforms/common/OsNet.Ui.Platform`, with the platforms in `OsNet.Ui.Platform.OsNet`, `.Wayland` and `.Win32`.
   - `UiHost.OpenPlatform` chooses among them. os.net is recognised by the AppContext data `OsNet.System`, which its kernel sets, because its framework is linux-x64's.
   - os.net's platform is constructed directly: os.net's reflection cannot construct a type it found by name (Tech-Debt L9). The desktop platforms are loaded by name, so os.net's disk carries neither.
   - `UiSurface` in `OsNet.Ui.Vulkan` holds what differs between the platforms: the instance extensions and the surface creation. The swapchain is shared, and takes its extent from the window when the surface leaves it open.
@@ -346,7 +346,7 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
 
 **2026-11-29: Android, minimal.**
 
-- **One APK per app:** `make android APP=UiDemo` packs the app's project into `build/release/<app>-<date>-<commit>.apk` (`net.osnet.<app>`), through `apps/AndroidHost`: an activity that shows the app full screen and runs its entry point on a thread of its own. The app's project is unchanged; on Android it is a library on the Razor packages, since Android has no Microsoft.AspNetCore.App.
+- **One APK per app:** `make android APP=UiDemo` packs the app's project into `build/release/<app>-<date>-<commit>.apk` (`net.osnet.<app>`), through `4-apps/ui/platforms/android/AndroidHost`: an activity that shows the app full screen and runs its entry point on a thread of its own. The app's project is unchanged; on Android it is a library on the Razor packages, since Android has no Microsoft.AspNetCore.App.
   - **Size: 3.6 MB** (arm64), NativeAOT since 2026-11-29: one 6.7 MB library (2.9 MB compressed) of only the code the app uses, with no runtime, JIT or IL beside it, and nothing compiled while the app runs. The fonts are the other 0.6 MB.
     - **Fonts per app:** the app's project names the faces it uses in `OsNetFonts` (uidemo: no italics, −0.43 MB); without it, all are packed. A missing italic falls back to the upright face.
     - **Release switches,** overridable per build: `InvariantGlobalization` (−0.09 MB; formats are the invariant culture's, whatever the phone's language) and `StackTraceSupport` off (−0.25 MB; a crash in the log shows addresses, not method names). `OptimizationPreference=Size` was measured at −0.03 MB for slower code, and is not used.

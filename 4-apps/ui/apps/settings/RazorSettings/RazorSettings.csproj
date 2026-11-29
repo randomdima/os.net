@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
-  <!-- The settings panel of apps/Settings again, as a Razor component (Components-Plan.md U4.4). -->
+  <!-- The settings panel of 4-apps/ui/apps/settings/Settings again, as a Razor component (Components-Plan.md U4.4). -->
   <PropertyGroup>
     <AssemblyName>razorsettings</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -10,6 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../../ui/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
+    <ProjectReference Include="../../../framework/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
   </ItemGroup>
 </Project>
