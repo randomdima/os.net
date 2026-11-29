@@ -58,6 +58,4 @@ This layer's open items. The columns, the phases and the rules (remove an item w
 
 Found in a survey of project references and os.net-specific code on 2026-11-29, against OS-Plan.md §3.14 (D64): apps and their libraries must run unchanged on any .NET runtime. **X0** is Cross-Platform-Plan.md's stage of that name.
 
-| ID | Where | Problem | Fix | Size | Phase |
-|---|---|---|---|---|---|
-| L9 | os.net's reflection (`2-runtime/types`, the type loader) | `Type.GetType("T, Assembly")` finds a type in an app's assembly, but `Activator.CreateInstance` on it throws `NotSupportedException: Reflection_InsufficientMetadata_EdbNeeded`: the type has no invoke metadata. Portable code that creates types by name (plugins, the UI host's desktop platforms) works on stock .NET and fails on os.net; the UI host constructs os.net's platform directly for this. | Give JIT-loaded app types the metadata reflection needs to construct them (and invoke methods), as CoreCLR has; a Bcl test that creates and invokes an app type by name. | M | Any |
+None open in this layer.

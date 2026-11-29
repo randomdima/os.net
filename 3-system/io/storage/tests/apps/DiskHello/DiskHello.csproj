@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- An app that is not in the boot ramdisk: it ships on the FAT data disk (/disk/apps) and loads from there. -->
+  <!-- An app that is not in the boot ramdisk: it ships on the FAT data disk (/disk/apps) and loads from there, with a
+       private library it reaches only by name. -->
   <PropertyGroup>
     <AssemblyName>diskhello</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -7,4 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <DebugType>none</DebugType>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../DiskHelloLib/DiskHelloLib.csproj" />
+  </ItemGroup>
 </Project>

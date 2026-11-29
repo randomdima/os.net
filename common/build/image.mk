@@ -3,6 +3,9 @@
 
 DISK_APP_DLLS := $(DISKHELLO_DLL) $(INPUTECHO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL) $(SETTINGS_DLL) $(TASKLIST_DLL)
 
+# Libraries beside the disk's apps: in /disk/apps, without manifests of their own.
+DISK_LIB_DLLS := $(DISKHELLO_LIB_DLL)
+
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(RUNTIMEBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL) $(DERIVED_DLL)
 
 CONSOLE_FONT := common/third_party/fonts/terminus/ter-v16n.psf
@@ -18,13 +21,13 @@ DISK_FILES := $(wildcard 4-apps/dev/disk/*)
 # What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
 DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAGES) $(UI_PAGE_IMAGES) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) $(BUILD_FILES)
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAGES) $(UI_PAGE_IMAGES) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) $(BUILD_FILES)
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
 	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages
-	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
+	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
 	mcopy -i $@ $(UI_FONTS) ::/fonts/
 	mcopy -i $@ $(UI_PAGES) ::/pages/
 	mcopy -i $@ $(UI_PAGE_IMAGES) ::/pages/
@@ -43,8 +46,8 @@ $(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) $(BUILD_FILES)
 	@dotnet $(METADATA_GEN) --closure-in=$(ASPNET_DIR) $(DISK_ASPNET_DLLS) | grep -vxF $(addprefix -e ,$(HOST_FRAMEWORK)) > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(BUILD_FILES)
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(BUILD_FILES)
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
 
 # $(call make-iso,<output.iso>,<limine.conf>,<staging dir>[,<more /system files>])
 define make-iso

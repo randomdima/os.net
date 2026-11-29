@@ -368,8 +368,9 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// The module named <paramref name="simpleName"/> reflection in <paramref name="universe"/> means. In the trusted
-        /// universe: a live app's, else one stopped but not yet collected, else the shared context's (loaded now if it can
-        /// be). In an isolated one, its own.
+        /// universe: a live app's, else the calling app's (loaded now if it can be: reflection's metadata covers assemblies
+        /// no code has loaded yet, as <c>Type.GetType("T, Assembly")</c> names them), else one stopped but not yet
+        /// collected, else the shared context's (loaded now if it can be). In an isolated one, its own.
         /// </summary>
         public static EcmaModule FindLoadedModule(string simpleName, AppTypeSystemContext universe)
         {
@@ -389,6 +390,13 @@ namespace OsNet.Kernel.Execution
                         unloading ??= module;
                     }
                 }
+            }
+            LoadContext caller = OfCallingCode();
+            if (caller != null && !caller.IsIsolated && caller._state == LoadContextState.Live)
+            {
+                EcmaModule loaded = caller.Load(simpleName, throwIfNotFound: false);
+                if (loaded != null)
+                    return loaded;
             }
             return unloading ?? ExecutionEngine.Context.Shared.Load(simpleName, throwIfNotFound: false);
         }

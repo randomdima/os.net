@@ -9,6 +9,8 @@ DISKBENCH_DLL := $(BUILD)/bin/DiskBench/$(CONFIG)/net11.0/diskbench.dll
 
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
+# diskhello's private library, reached only by name (Tech-Debt L9).
+DISKHELLO_LIB_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhellolib.dll
 # Prints what the input port delivers (Input-Plan.md I1).
 INPUTECHO_DLL := $(BUILD)/bin/InputEcho/$(CONFIG)/net11.0/inputecho.dll
 
@@ -61,8 +63,10 @@ $(NET_DLL): $(wildcard 3-system/io/network/tests/apps/Net/*.cs 3-system/io/netwo
 $(DISKBENCH_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskBench/*.cs 3-system/io/storage/tests/apps/DiskBench/*.csproj)
 	dotnet build 3-system/io/storage/tests/apps/DiskBench -c $(CONFIG) --nologo -v q
 
-$(DISKHELLO_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskHello/*.cs 3-system/io/storage/tests/apps/DiskHello/*.csproj)
+$(DISKHELLO_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskHello/*.cs 3-system/io/storage/tests/apps/DiskHello/*.csproj 3-system/io/storage/tests/apps/DiskHelloLib/*)
 	dotnet build 3-system/io/storage/tests/apps/DiskHello -c $(CONFIG) --nologo -v q
+
+$(DISKHELLO_LIB_DLL): $(DISKHELLO_DLL) ;
 
 $(INPUTECHO_DLL): $(wildcard 3-system/input/tests/apps/InputEcho/*.cs 3-system/input/tests/apps/InputEcho/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 3-system/input/tests/apps/InputEcho -c $(CONFIG) --nologo -v q

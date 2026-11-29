@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- diskhello's private library on the data disk, which diskhello reaches only by name (Tech-Debt L9): no code of the
+       app references its types, so it is not loaded until reflection asks for it. -->
+  <PropertyGroup>
+    <AssemblyName>diskhellolib</AssemblyName>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>
