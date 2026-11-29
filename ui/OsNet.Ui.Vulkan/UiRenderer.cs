@@ -80,7 +80,7 @@ namespace OsNet.Ui.Vulkan
 
         private readonly Gpu _gpu;
         private readonly IGlyphCache _glyphs;
-        private readonly Images.ImageStore _images;
+        private Images.ImageStore _images;
         private readonly VkDescriptorSetLayout _setLayout, _imageSetLayout;
         private readonly VkPipelineLayout _layout;
         private readonly VkPipeline _quadPipeline, _glyphPipeline, _imagePipeline;
@@ -607,6 +607,25 @@ namespace OsNet.Ui.Vulkan
             Barriers.Image(_gpu, commands, _atlas.Image, VkImageLayout.TransferDstOptimal, VkImageLayout.ShaderReadOnlyOptimal,
                 VkPipelineStageFlags2.Copy, VkAccessFlags2.TransferWrite, VkPipelineStageFlags2.FragmentShader, VkAccessFlags2.ShaderSampledRead, VkImageAspectFlags.Color, _atlasLayers);
             _atlasReady = true;
+        }
+
+        /// <summary>
+        /// Another document's images (Interaction-Plan.md §4.5): the textures of the old ones are destroyed once the GPU is
+        /// idle; the pipelines, the glyph atlas and the instance buffers stay.
+        /// </summary>
+        public void SetImages(Images.ImageStore images)
+        {
+            if (images == _images)
+                return;
+            Gpu.Check(_gpu.Api.vkDeviceWaitIdle(), "vkDeviceWaitIdle");
+            foreach ((GpuImage image, VkDescriptorSet _) in _textures.Values)
+                image.Dispose();
+            _textures.Clear();
+            foreach (VkDescriptorPool pool in _texturePools)
+                _gpu.Api.vkDestroyDescriptorPool(pool, null);
+            _texturePools.Clear();
+            _texturePoolFree = 0;
+            _images = images;
         }
 
         public void Dispose()

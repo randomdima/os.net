@@ -135,7 +135,7 @@ public class CssValueTests
     public void StyleSheetsKeepRulesInOrderAndReportWhatTheyDrop()
     {
         var diagnostics = new Diagnostics();
-        CssStyleSheet sheet = CssStyleSheet.Parse("@media print { p { } }\na:visited { color: red }\n.a, #b > c { margin: 0; color: blue !important }\np { width: 1px }",
+        CssStyleSheet sheet = CssStyleSheet.Parse("@media print { p { } }\na:checked { color: red }\n.a, #b > c { margin: 0; color: blue !important }\np { width: 1px }",
             "page.css", CssOrigin.Author, _atoms, diagnostics);
         Assert.Equal(2, sheet.Rules.Length);
         Assert.Equal([0, 1], sheet.Rules.Select(r => r.Order));
@@ -145,7 +145,7 @@ public class CssValueTests
         Assert.Equal("page.css:3:1", sheet.Rules[0].Location.ToString());
         Assert.Equal(
             ["page.css:1:1: warning: @media is not supported in U1; ignored",
-             "page.css:2:3: warning: ':visited' comes later in U3 (Interaction-Plan.md §5); the rule is dropped"],
+             "page.css:2:3: warning: ':checked' comes later in U3 (Interaction-Plan.md §5); the rule is dropped"],
             Enumerable.Range(0, diagnostics.Count).Select(i => diagnostics[i].ToString()));
     }
 

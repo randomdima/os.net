@@ -10,7 +10,7 @@
 # A page sets its viewport with <meta name="osnet-viewport" content="WIDTHxHEIGHT"> (640x400 otherwise). It may name
 # interaction states to render as well (Interaction-Plan.md U3.1), each <meta name="osnet-state" content="NAME STATES #ID">:
 # NAME.png is the page with the pointer on the element with that id (STATES: hover, or hover,active with a button down
-# over it). The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
+# over it), or with the focus on it (focus,focus-visible: the keyboard's). The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
 # that a script sets on the element and its ancestors, which is what those pseudo-classes match.
 
 import argparse
@@ -139,7 +139,8 @@ def font_digests():
     return {os.path.basename(p): hashlib.sha256(open(p, "rb").read()).hexdigest() for p in sorted(glob.glob(os.path.join(FONTS, "*.ttf")))}
 
 
-STATE_ATTRIBUTES = {"hover": "data-osnet-hover", "active": "data-osnet-active"}
+STATE_ATTRIBUTES = {"hover": "data-osnet-hover", "active": "data-osnet-active", "focus-visible": "data-osnet-focus-visible",
+                    "focus": "data-osnet-focus"}
 
 
 def states(html):
@@ -159,11 +160,14 @@ def state_variant(html, wanted, target):
     def rewrite(match):
         css = match.group(2)
         for state, attribute in STATE_ATTRIBUTES.items():
-            css = re.sub(r":%s\b" % state, f"[{attribute}]", css)
+            css = re.sub(r":%s(?![\w-])" % state, f"[{attribute}]", css)
         return match.group(1) + css + match.group(3)
     html = re.sub(r"(<style[^>]*>)(.*?)(</style>)", rewrite, html, flags=re.S)
-    marks = "".join(f'e.setAttribute("{STATE_ATTRIBUTES[s]}", "");' for s in wanted)
-    script = f'<script>for (let e = document.getElementById("{target}"); e; e = e.parentElement) {{ {marks} }}</script>'
+    # :hover and :active reach the ancestors; :focus and :focus-visible are the element's alone.
+    chain = "".join(f'e.setAttribute("{STATE_ATTRIBUTES[s]}", "");' for s in wanted if s in ("hover", "active"))
+    own = "".join(f't.setAttribute("{STATE_ATTRIBUTES[s]}", "");' for s in wanted if s.startswith("focus"))
+    script = (f'<script>const t = document.getElementById("{target}"); {own}'
+              f'for (let e = t; e; e = e.parentElement) {{ {chain} }}</script>')
     return html.replace("</body>", script + "</body>", 1)
 
 

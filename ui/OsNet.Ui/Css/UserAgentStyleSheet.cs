@@ -37,6 +37,7 @@ namespace OsNet.Ui.Css
             s { text-decoration: line-through; }
             mark { background-color: yellow; color: black; }
             a[href] { color: #0000ee; text-decoration: underline; cursor: pointer; }
+            :focus-visible { outline: 2px solid #101010; }
             hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; }
             img { overflow: clip; }
             """;

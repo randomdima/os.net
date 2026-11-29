@@ -28,6 +28,12 @@ namespace OsNet.Ui.Css
 
         /// <summary>An interactive pseudo-class: <see cref="SimpleSelector.Atom"/> is the <see cref="ElementState"/> flag it tests.</summary>
         State,
+
+        /// <summary><c>:any-link</c> and <c>:link</c>: an <c>a</c> or <c>area</c> with an <c>href</c> (no history is kept, so nothing is <c>:visited</c>).</summary>
+        AnyLink,
+
+        /// <summary>Matches nothing: <c>:visited</c>, valid so that selector lists naming it keep their other selectors.</summary>
+        Never,
     }
 
     /// <summary>One test of a compound selector: its kind, the atom it names (tag, id, class, attribute) and an attribute selector's value.</summary>
@@ -212,6 +218,10 @@ namespace OsNet.Ui.Css
                     return true;
                 case SimpleSelectorKind.State:
                     return ((int)element.State & simple.Atom) != 0;
+                case SimpleSelectorKind.AnyLink:
+                    return element.Tag is KnownAtoms.A or KnownAtoms.Area && element.GetAttribute(KnownAtoms.Href) != null;
+                case SimpleSelectorKind.Never:
+                    return false;
             }
             string value = element.GetAttribute(simple.Atom);
             if (value == null)

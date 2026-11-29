@@ -187,6 +187,7 @@ namespace OsNet.Ui.Css
                 CssGrammar.NonNegativeNumber => NonNegativeNumber(start, out value),
                 CssGrammar.FlexBasis => KeywordOr(start, CssKeywords.Auto, out value) || KeywordOr(start, CssKeywords.Content, out value) || LengthPercentage(start, negative: false, out value),
                 CssGrammar.Gap => KeywordOr(start, CssKeywords.Normal, out value) || LengthPercentage(start, negative: false, out value),
+                CssGrammar.Length => Length(start, negative: true, out value),
                 _ => Fail(start, $"no grammar for '{name}'"),
             };
         }

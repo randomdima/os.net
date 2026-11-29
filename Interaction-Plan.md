@@ -307,3 +307,33 @@ Each stage is a commit with its own tests, and results go into §9.
   - releasing it prints the click on `div#button.button`.
 
   All pixels are exact.
+
+**U3.2 result (done, 2026-11-29).** Focus, activation and links, in the engine and in the viewer.
+
+- **Focus (`Interaction`):**
+  - Tab and Shift+Tab walk the sequential order: positive `tabindex` first, then document order, skipping negative `tabindex` and what is not rendered. Past the last element the focus leaves the document; the next Tab starts again.
+  - A press focuses the nearest focusable element, or clears the focus.
+  - Keyboard focus is `:focus-visible`; a press's is not. `:focus-within` follows on the ancestors.
+  - Focusable means links with `href`, `button`, `input`, `textarea` and anything with a `tabindex`; `disabled` comes with U3.4.
+- **Activation:**
+  - A click, or Enter on a focused link or button, runs the default action. Space activates a focused button on its release, as HTML does.
+  - Following a link raises `NavigationRequested` with the `href`. A fragment of this document sets `:target` instead (scrolling it into view is U3.3's).
+  - Listeners, and with them cancellation, are U4's.
+- **Selectors and properties:**
+  - `:target` is a state.
+  - `:any-link` and `:link` match `a` and `area` with an `href`. `:visited` parses and never matches, so lists naming it keep their other selectors.
+  - `outline-style`, `outline-width`, `outline-color`, `outline-offset` and the `outline` shorthand are paint-only. The painter draws outlines after all the content of their stacking context (Appendix E step 10), following the border radii grown by the offset.
+  - The user-agent sheet gives `:focus-visible` a 2 px solid ring. Chromium's `auto` ring differs by design, so references style their own.
+  - Chromium keeps `outline-width` when the style is `none` (CSS UI 4 no longer zeroes it), and so does the engine.
+- **The viewer's session (htmlview):**
+  - It keeps a history of documents. A link loads its target relative to the current document, along with that document's `<link rel="stylesheet">` sheets. Alt+Left and Alt+Right go back and forward.
+  - Pages share the text port and glyph cache. The renderer stays, swapping only its images (`UiRenderer.SetImages`).
+  - A URL's fragment sets `:target` on load.
+  - Keys from the input port reach the interaction.
+- **Tests:**
+  - `FocusTests` covers Tab order with `tabindex`, unrendered elements and wrapping; focus-visible and focus-within with the repaint they cause; focus on press; links by click and Enter; fragments and `:target`; Space on a button; `:link` and `:visited` lists.
+  - `08-states.html` gained a keyboard-focus state, and `RenderTests` reaches it by Tab and matches Chromium: 0.48% of pixels over 8, 0.03% over 32.
+  - The Venus suite runs htmlview on `08-states.html` and, with the virtio keyboard and tablet, does three things, each load seen in its output:
+    - Tab and Enter follow the link;
+    - Alt+Left comes back;
+    - a click follows it again.

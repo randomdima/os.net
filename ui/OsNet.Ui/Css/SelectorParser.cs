@@ -12,7 +12,7 @@ namespace OsNet.Ui.Css
     /// </summary>
     public sealed class SelectorParser
     {
-        private static readonly string[] InteractivePseudoClasses = ["visited", "link", "any-link", "checked", "disabled", "enabled", "target"];
+        private static readonly string[] InteractivePseudoClasses = ["checked", "disabled", "enabled"];
 
         private readonly CssSyntax _syntax;
         private readonly CssToken[] _tokens;
@@ -276,6 +276,8 @@ namespace OsNet.Ui.Css
                 "first-of-type" => SimpleSelectorKind.FirstOfType,
                 "last-of-type" => SimpleSelectorKind.LastOfType,
                 "empty" => SimpleSelectorKind.Empty,
+                "any-link" or "link" => SimpleSelectorKind.AnyLink,
+                "visited" => SimpleSelectorKind.Never,
                 _ => null,
             };
             ElementState state = name switch
@@ -285,6 +287,7 @@ namespace OsNet.Ui.Css
                 "focus" => ElementState.Focus,
                 "focus-visible" => ElementState.FocusVisible,
                 "focus-within" => ElementState.FocusWithin,
+                "target" => ElementState.Target,
                 _ => ElementState.None,
             };
             if (state != ElementState.None)

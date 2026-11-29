@@ -40,6 +40,9 @@ namespace OsNet.Ui.Paint
         private readonly List<Layer> _layers = new List<Layer>();
         private readonly List<(LayoutBox Box, int X, int Y)> _clips = new List<(LayoutBox, int, int)>();
 
+        // Outlines met while painting a stacking context, painted over all of its content when it ends (Appendix E step 10).
+        private readonly List<(ComputedStyle Style, PixelRect Rect)> _outlines = new List<(ComputedStyle, PixelRect)>();
+
         private DisplayList _list;
         private LayoutBox _canvasSource;
 
@@ -138,6 +141,7 @@ namespace OsNet.Ui.Paint
             if (opacity < 1)
                 _list.PushLayer(opacity);
 
+            int outlines = _outlines.Count;
             int first = _layers.Count;
             CollectLayers(box, x, y, x, y, first);
             int count = _layers.Count - first;
@@ -160,6 +164,8 @@ namespace OsNet.Ui.Paint
                     PaintLayer(_layers[i], box, partition);
             }
             _layers.RemoveRange(first, count);
+            if (stackingContext || box == layout.Root)
+                PaintOutlines(outlines);
 
             if (opacity < 1)
                 _list.PopLayer();
@@ -309,6 +315,7 @@ namespace OsNet.Ui.Paint
                         {
                             if (hittable)
                                 _list.AddHitRegion(Snap(x + rect.X, y + rect.Y, rect.Width, rect.Height), child.Element);
+                            Outline(child.Style, Snap(x + rect.X, y + rect.Y, rect.Width, rect.Height));
                             if ((child.PaintFlags & Decorated) != 0)
                                 Decorate(child.Style, x + rect.X, y + rect.Y, rect.Width, rect.Height, background: true);
                         }
@@ -361,6 +368,8 @@ namespace OsNet.Ui.Paint
         {
             if (box.Element != null && Hittable(box.Style))
                 _list.AddHitRegion(Snap(x, y, box.Width, box.Height), box.Element);
+            if (box.Element != null)
+                Outline(box.Style, Snap(x, y, box.Width, box.Height));
             if ((box.PaintFlags & Decorated) == 0)
                 return;
             bool canvas = box == layout.Root || box == _canvasSource;
@@ -392,6 +401,37 @@ namespace OsNet.Ui.Paint
                 style.BorderBottomStyle.Keyword, style.BorderLeftStyle.Keyword);
             if (sides.Top + sides.Right + sides.Bottom + sides.Left > 0)
                 _list.Border(rect, radii, sides);
+        }
+
+        /// <summary>Notes a box's outline, if it has one, for its stacking context to paint last.</summary>
+        private void Outline(ComputedStyle style, PixelRect border)
+        {
+            if (style.OutlineStyle.Keyword != CssKeywords.None && style.OutlineWidth.Number > 0 && Visible(style))
+                _outlines.Add((style, border));
+        }
+
+        /// <summary>
+        /// The outlines noted since <paramref name="first"/>: rings outside the border box at outline-offset, following its
+        /// radii grown by as much (CSS UI 4 §4.4). <c>auto</c> is drawn as <c>solid</c>.
+        /// </summary>
+        private void PaintOutlines(int first)
+        {
+            for (int i = first; i < _outlines.Count; i++)
+            {
+                (ComputedStyle style, PixelRect border) = _outlines[i];
+                int width = (int)style.OutlineWidth.Number, grow = width + (int)style.OutlineOffset.Number;
+                var rect = new PixelRect(border.X - grow, border.Y - grow, border.Width + 2 * grow, border.Height + 2 * grow);
+                if (rect.Width <= 0 || rect.Height <= 0)
+                    continue;
+                CornerRadii radii = Radii(style, border.Width, border.Height);
+                radii = new CornerRadii(Grow(radii.TopLeft, grow), Grow(radii.TopRight, grow), Grow(radii.BottomRight, grow), Grow(radii.BottomLeft, grow));
+                uint color = ColorOf(style, style.OutlineColor);
+                int line = style.OutlineStyle.Keyword == CssKeywords.Auto ? CssKeywords.Solid : style.OutlineStyle.Keyword;
+                _list.Border(rect, radii, new BorderSides(width, width, width, width, color, color, color, color, line, line, line, line));
+            }
+            _outlines.RemoveRange(first, _outlines.Count - first);
+
+            static CornerRadius Grow(CornerRadius r, int by) => r.X > 0 || r.Y > 0 ? new CornerRadius(Math.Max(0, r.X + by), Math.Max(0, r.Y + by)) : r;
         }
 
         private static bool Clips(LayoutBox box) => (box.PaintFlags & Clipping) != 0;

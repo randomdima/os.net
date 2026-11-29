@@ -81,7 +81,7 @@ public class RenderTests(ITestOutputHelper output)
 
     /// <summary>
     /// A state as the engine reaches it: the pointer moved onto the variant's element (just inside its border box's top
-    /// left), with the primary button pressed there for :active; the frame against Chromium's rendering of that state.
+    /// left), with the primary button pressed there for :active, or Tab pressed until it has the focus; the frame against Chromium's rendering of that state.
     /// </summary>
     [Theory]
     [MemberData(nameof(States))]
@@ -100,10 +100,22 @@ public class RenderTests(ITestOutputHelper output)
         LayoutRect box = view.Layout.BoxOf(target);
         int x = box.X / 64 + 3, y = box.Y / 64 + 3;
         var interaction = new Interaction(view, view.Style);
-        interaction.PointerMove(x, y);
-        Assert.Same(target, interaction.Hovered);
-        if (spec[0].Split(',').Contains("active"))
+        string[] states = spec[0].Split(',');
+        if (states.Contains("hover"))
+        {
+            interaction.PointerMove(x, y);
+            Assert.Same(target, interaction.Hovered);
+        }
+        if (states.Contains("active"))
             interaction.PointerDown(Interaction.PrimaryButton, x, y);
+        if (states.Contains("focus-visible"))
+        {
+            while (interaction.Focused != target)                      // as the keyboard gets there
+            {
+                interaction.KeyDown(UiKey.Tab, UiModifiers.None);
+                Assert.NotNull(interaction.Focused);
+            }
+        }
         Assert.NotEqual(ViewChange.None, view.Update(width, height));
         using var renderer = new UiRenderer(device, Glyphs.Value, view.Layout.Images);
         renderer.SetDisplayList(view.List);

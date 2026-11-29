@@ -23,6 +23,9 @@ namespace OsNet.Ui.Dom
 
         /// <summary>It or a descendant has the focus: <c>:focus-within</c>.</summary>
         FocusWithin = 16,
+
+        /// <summary>The document's URL fragment names it: <c>:target</c>.</summary>
+        Target = 32,
     }
 
     /// <summary>

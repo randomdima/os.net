@@ -6,11 +6,12 @@
 <meta name="osnet-state" content="hover-tip hover #tip">
 <meta name="osnet-state" content="active-button hover,active #button">
 <meta name="osnet-state" content="hover-link hover #link">
+<meta name="osnet-state" content="focus-link focus,focus-visible #link">
 <title>States</title>
 <style>
 /* Interaction states (Interaction-Plan.md U3.1): :hover on an element and through its ancestors, a descendant restyled by
-   an ancestor's state, a sibling by its predecessor's, :active over :hover. Each osnet-state meta names a variant the
-   reference tool renders with the pointer on (and the button down over) the element with that id. */
+   an ancestor's state, a sibling by its predecessor's, :active over :hover, a focus ring (outline) on keyboard focus. Each osnet-state meta names a variant the
+   reference tool renders with the pointer on (and the button down over), or the focus on, the element with that id. */
 body { margin: 16px; font-family: sans-serif; background: #f4f5f7; color: #111827; }
 .card { width: 280px; padding: 12px; border: 2px solid #d1d5db; border-radius: 8px; background: #ffffff; }
 .card:hover { border-color: #2e6da4; background: #eef4fb; }
@@ -24,6 +25,7 @@ body { margin: 16px; font-family: sans-serif; background: #f4f5f7; color: #11182
 .note { margin-top: 4px; }
 a { color: #2e6da4; text-decoration: none; }
 a:hover { text-decoration: underline; color: #1b4266; }
+a:focus-visible { outline: 2px solid #b45309; outline-offset: 2px; }
 </style>
 </head>
 <body>

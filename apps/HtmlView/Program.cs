@@ -40,7 +40,8 @@ if (!Directory.Exists(options.Fonts))
 }
 
 var clock = Stopwatch.StartNew();
-var page = new Page(options.Path, options.Fonts);
+var text = TextPort.Load(options.Fonts);
+var page = new Page(options.Path, text, new GlyphCache(text));
 foreach (Diagnostic diagnostic in page.Diagnostics)
     Console.WriteLine($"{App}: {diagnostic}");
 Console.WriteLine($"{App}: {options.Path}: {page.Diagnostics.Errors} errors, {page.Diagnostics.Count - page.Diagnostics.Errors} warnings, loaded in {clock.Elapsed.TotalMilliseconds:F1} ms");
@@ -119,11 +120,18 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     }
     var clock = Stopwatch.StartNew();
     int frames = 1;
+    var session = new Session(page, App);
     // A frame is drawn only when the page changed (Interaction-Plan.md §4.1): input, or the screen's size, which is polled.
     while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
     {
         if (!pointer.Process(250))
             stopping.WaitHandle.WaitOne(250);
+        if (pointer.TakeNavigation() is { } navigation && (navigation.Href != null ? session.Follow(navigation.Href) : session.Go(navigation.Steps)) is { } next)
+        {
+            page = next;
+            renderer.SetImages(page.Images);
+            pointer.SetPage(page);
+        }
         bool resized = screen.CheckResized();
         if (resized)
             Console.WriteLine($"{App}: the screen is now {screen.Width}x{screen.Height}: laid out again");
@@ -144,8 +152,10 @@ internal sealed class Page
     private readonly DocumentView _view;
     private readonly AtomTable _atoms;
 
-    public Page(string path, string fonts)
+    /// <summary>Loads the document at <paramref name="path"/>; the text port and glyph cache are shared by every page a viewer shows.</summary>
+    public Page(string path, TextPort textPort, GlyphCache glyphs)
     {
+        Path = path;
         var atoms = _atoms = new AtomTable();
         Diagnostics = new Diagnostics();
         string name = System.IO.Path.GetFileName(path);
@@ -156,11 +166,20 @@ internal sealed class Page
         {
             if (element.Tag == KnownAtoms.Style && element.FirstChild is TextNode css)
                 sheets.Add(CssStyleSheet.Parse(css.Data, name, CssOrigin.Author, atoms, Diagnostics));
+            if (element.Tag == KnownAtoms.Link && element.GetAttribute(KnownAtoms.Rel) == "stylesheet" && element.GetAttribute(KnownAtoms.Href) is { } href)
+            {
+                // Linked stylesheets load beside the document (Interaction-Plan.md §4.5), in order with the style elements.
+                string sheet = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path) ?? "", Uri.UnescapeDataString(href));
+                if (File.Exists(sheet))
+                    sheets.Add(CssStyleSheet.Parse(File.ReadAllText(sheet), System.IO.Path.GetFileName(sheet), CssOrigin.Author, atoms, Diagnostics));
+                else
+                    Console.WriteLine($"htmlview: {name}: no stylesheet {href}");
+            }
             if (element.Tag == KnownAtoms.Meta && element.GetAttribute(atoms.Intern("name")) == "osnet-viewport")
                 Viewport = ParseSize(element.GetAttribute(atoms.Intern("content")));
         }
-        var textPort = TextPort.Load(fonts);
-        Glyphs = new GlyphCache(textPort);
+        Glyphs = glyphs;
+        Text = textPort;
         var style = new StyleEngine(atoms, sheets, 1280, 800, Diagnostics);
         // U1's pages are static: every image is decoded (off this thread) before the first layout.
         Images.LoadAsync(_document, path, new FileResources(), Diagnostics).GetAwaiter().GetResult();
@@ -168,6 +187,11 @@ internal sealed class Page
         _view = new DocumentView(_document, style, _layout);
     }
 
+    public string Path { get; }
+    public TextPort Text { get; }
+
+    /// <summary>The fragment the page was loaded with (<c>page.html#id</c>), whose element becomes <c>:target</c>; null without one.</summary>
+    public string Fragment { get; init; }
     public Document Document => _document;
     public DisplayList List => _view.List;
     public Diagnostics Diagnostics { get; }
@@ -416,19 +440,39 @@ internal static class StopToken
 /// </summary>
 internal sealed class PagePointer : IDisposable
 {
-    private readonly Page _page;
     private readonly string _app;
     private readonly IDisposable _queue;
-    private readonly Interaction _interaction;
+    private Page _page;
+    private Interaction _interaction;
     private int _cursor = -1;
+    private (string Href, int Steps)? _navigation;
 
     private PagePointer(Page page, string app, IDisposable queue)
     {
-        (_page, _app, _queue) = (page, app, queue);
-        if (queue == null)
+        (_app, _queue) = (app, queue);
+        if (queue != null)
+            SetPage(page);
+    }
+
+    /// <summary>Input goes to <paramref name="page"/> from now on, with its fragment's element as <c>:target</c>.</summary>
+    public void SetPage(Page page)
+    {
+        _page = page;
+        if (_queue == null)
             return;
         _interaction = new Interaction(page.View, page.View.Style);
         _interaction.Dispatched += Report;
+        _interaction.NavigationRequested += href => _navigation = (href, 0);
+        _interaction.SetTarget(page.Fragment);
+        _cursor = -1;
+    }
+
+    /// <summary>A link followed (an href) or a step through the history (Alt+Left: -1, Alt+Right: +1) since the last call.</summary>
+    public (string Href, int Steps)? TakeNavigation()
+    {
+        (string, int)? navigation = _navigation;
+        _navigation = null;
+        return navigation;
     }
 
     public static PagePointer Open(Page page, string app)
@@ -472,7 +516,9 @@ internal sealed class PagePointer : IDisposable
             if (move is { } pending)
                 _interaction.PointerMove(pending.X, pending.Y);
             move = null;
-            if (e.Kind is OsNet.Devices.InputEventKind.ButtonDown or OsNet.Devices.InputEventKind.ButtonUp)
+            if (e.IsKey)
+                Key(e);
+            else if (e.Kind is OsNet.Devices.InputEventKind.ButtonDown or OsNet.Devices.InputEventKind.ButtonUp)
             {
                 int button = e.Button switch
                 {
@@ -495,7 +541,99 @@ internal sealed class PagePointer : IDisposable
         return true;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void Key(in OsNet.Devices.InputEvent e)
+    {
+        UiKey key = e.Key switch
+        {
+            OsNet.Devices.NamedKey.Tab => UiKey.Tab, OsNet.Devices.NamedKey.Enter => UiKey.Enter, OsNet.Devices.NamedKey.Escape => UiKey.Escape,
+            OsNet.Devices.NamedKey.Backspace => UiKey.Backspace, OsNet.Devices.NamedKey.Delete => UiKey.Delete,
+            OsNet.Devices.NamedKey.ArrowLeft => UiKey.ArrowLeft, OsNet.Devices.NamedKey.ArrowRight => UiKey.ArrowRight,
+            OsNet.Devices.NamedKey.ArrowUp => UiKey.ArrowUp, OsNet.Devices.NamedKey.ArrowDown => UiKey.ArrowDown,
+            OsNet.Devices.NamedKey.Home => UiKey.Home, OsNet.Devices.NamedKey.End => UiKey.End,
+            OsNet.Devices.NamedKey.PageUp => UiKey.PageUp, OsNet.Devices.NamedKey.PageDown => UiKey.PageDown,
+            OsNet.Devices.NamedKey.Character when e.Text == ' ' => UiKey.Space,
+            _ => UiKey.Other,
+        };
+        UiModifiers modifiers = (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Shift) ? UiModifiers.Shift : 0)
+                                | (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Control) ? UiModifiers.Control : 0)
+                                | (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Alt) ? UiModifiers.Alt : 0)
+                                | (e.Modifiers.HasFlag(OsNet.Devices.KeyModifiers.Meta) ? UiModifiers.Meta : 0);
+        if (e.Kind == OsNet.Devices.InputEventKind.KeyUp)
+        {
+            _interaction.KeyUp(key, modifiers);
+            return;
+        }
+        // The viewer's own keys (§4.5): back and forward through the history, not the page's.
+        if (modifiers == UiModifiers.Alt && key is UiKey.ArrowLeft or UiKey.ArrowRight)
+        {
+            _navigation = (null, key == UiKey.ArrowLeft ? -1 : 1);
+            return;
+        }
+        _interaction.KeyDown(key, modifiers);
+    }
+
     public void Dispose() => _queue?.Dispose();
+}
+
+/// <summary>
+/// The viewer's documents (Interaction-Plan.md §4.5): the one shown, and the history behind and ahead of it. Links load
+/// relative to the current document; a document that cannot be loaded is reported and nothing changes.
+/// </summary>
+internal sealed class Session(Page first, string app)
+{
+    private readonly List<string> _back = new List<string>(), _forward = new List<string>();
+    private Page _current = first;
+    private string _currentUrl = first.Path;
+
+    public Page Follow(string href)
+    {
+        string url = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_current.Path) ?? "/", Uri.UnescapeDataString(href)));
+        Page next = Load(url);
+        if (next == null)
+            return null;
+        _back.Add(_currentUrl);
+        _forward.Clear();
+        return Show(next, url);
+    }
+
+    /// <summary>Back (-1) or forward (+1) through the history; null at its end.</summary>
+    public Page Go(int steps)
+    {
+        List<string> from = steps < 0 ? _back : _forward, to = steps < 0 ? _forward : _back;
+        if (from.Count == 0)
+            return null;
+        string url = from[^1];
+        Page next = Load(url);
+        if (next == null)
+            return null;
+        from.RemoveAt(from.Count - 1);
+        to.Add(_currentUrl);
+        return Show(next, url);
+    }
+
+    private Page Show(Page page, string url)
+    {
+        (_current, _currentUrl) = (page, url);
+        return page;
+    }
+
+    private Page Load(string url)
+    {
+        int hash = url.IndexOf('#');
+        string path = hash >= 0 ? url[..hash] : url, fragment = hash >= 0 ? url[(hash + 1)..] : null;
+        if (!File.Exists(path))
+        {
+            Console.WriteLine($"{app}: no document {path}");
+            return null;
+        }
+        long start = Stopwatch.GetTimestamp();
+        var page = new Page(path, _current.Text, (GlyphCache)_current.Glyphs) { Fragment = fragment };
+        foreach (Diagnostic diagnostic in page.Diagnostics)
+            Console.WriteLine($"{app}: {diagnostic}");
+        Console.WriteLine($"{app}: loaded {url} in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
+        return page;
+    }
 }
 
 /// <summary>Pointer images for the CSS cursors htmlview shows (the system's arrow for the rest): black outline, white inside.</summary>

@@ -501,6 +501,43 @@ def check_states_vnc(machine):
     return failures
 
 
+def navigate_by_keys_and_click(machine):
+    """
+    An action on htmlview showing 08-states.html (Interaction-Plan.md U3.2): Tab focuses its link and Enter follows it,
+    Alt+Left comes back, and a click on the link with the tablet follows it again; each load is awaited in the output.
+    """
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    def press(*names):
+        machine.input_events([key(n, True) for n in names])
+        machine.input_events([key(n, False) for n in reversed(names)])
+
+    start = machine.transcript.rfind(b"first frame presented")
+
+    def loaded(page, count):
+        marker = f"htmlview: loaded /disk/pages/{page}".encode()
+        deadline = time.monotonic() + 20
+        while machine.transcript.count(marker, start) < count:
+            if time.monotonic() > deadline or machine.read_until(b"\n", start=len(machine.transcript)) is None:
+                raise RuntimeError(f"no {marker.decode()!r} ({count})")
+
+    try:
+        press("tab")
+        press("ret")
+        loaded("01-boxes.html", 1)
+        press("alt", "left")
+        loaded("08-states.html", 1)
+        machine.input_events([{"type": "abs", "data": {"axis": "x", "value": round(60 * 32767 / 1279)}},
+                              {"type": "abs", "data": {"axis": "y", "value": round(188 * 32767 / 799)}}])
+        machine.input_events([{"type": "btn", "data": {"down": True, "button": "left"}}])
+        machine.input_events([{"type": "btn", "data": {"down": False, "button": "left"}}])
+        loaded("01-boxes.html", 2)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"navigation: {e}"]
+    return []
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -846,6 +883,11 @@ VENUS_STEPS = [
     # Interaction-Plan.md U3.1: hover and active styles follow the tablet, read back through VNC; the click goes to the button.
     Step("run htmlview /disk/pages/08-states.html 5", ["on the screen", "htmlview: click Left at 40,62 on div#button.button", "htmlview exited with 0"],
          PROMPT, (b"first frame presented", check_states_vnc)),
+    # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
+    Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
+                                                      "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",
+                                                      "htmlview exited with 0"],
+         PROMPT, (b"first frame presented", navigate_by_keys_and_click)),
     ("run triangle 1 --check --offscreen", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
     # The V3 way, for comparison: the swapchain copies each frame into the screen's 2D resource and presents it.
     ("gpu present copy", ["copy their images"]),

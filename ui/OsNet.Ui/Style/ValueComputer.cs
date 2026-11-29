@@ -64,7 +64,7 @@ namespace OsNet.Ui.Style
                     return CssValue.FromNumber(Weight(value, parent?[CssProperty.FontWeight].Number ?? 400));
                 case CssProperty.LineHeight when value.Kind == CssValueKind.Percentage:
                     return CssValue.Length(context.FontSize * value.Number / 100, CssUnit.Px);
-                case CssProperty.BorderTopWidth or CssProperty.BorderRightWidth or CssProperty.BorderBottomWidth or CssProperty.BorderLeftWidth:
+                case CssProperty.BorderTopWidth or CssProperty.BorderRightWidth or CssProperty.BorderBottomWidth or CssProperty.BorderLeftWidth or CssProperty.OutlineWidth:
                     return CssValue.Length(BorderWidth(value), CssUnit.Px);
             }
             return value;

@@ -43,6 +43,12 @@ visibility | inherited | visual | keyword: visible hidden | visible | paint
 pointer-events | inherited | visual | keyword: auto none | auto | paint
 cursor | inherited | visual | keyword: auto default none pointer text move not-allowed grab grabbing wait progress crosshair help ew-resize ns-resize nesw-resize nwse-resize | auto | paint
 
+# ---- outline (Interaction-Plan.md §4.4: the focus ring)
+outline-style | not | outline | keyword: none auto solid dashed dotted double groove ridge inset outset | none | paint
+outline-width | not | outline | border-width | medium | paint
+outline-color | not | outline | color | currentcolor | paint
+outline-offset | not | outline | length | 0 | paint
+
 # ---- text and fonts
 color | inherited | text | color | black | paint
 text-align | inherited | text | keyword: start end left right center justify | start
@@ -87,6 +93,7 @@ flex-flow = flex-direction flex-wrap | any-order
 flex = flex-grow flex-shrink flex-basis | flex
 background = background-color background-image | any-order
 text-decoration = text-decoration-line text-decoration-color | any-order
+outline = outline-width outline-style outline-color | any-order
 font = font-style font-weight font-size line-height font-family | font
 
 keywords: auto none normal medium thin thick bold bolder lighter smaller larger content currentcolor transparent
