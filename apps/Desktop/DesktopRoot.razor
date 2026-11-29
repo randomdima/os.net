@@ -1,8 +1,10 @@
 @* The system UI's one page (System-UI-Plan.md U5.2): launcher, running apps, the selected app's output. *@
 @implements IDisposable
 @inject IAppManager Apps
-<div class="desktop">
-    <header><span class="brand">os.net</span><span class="summary" id="summary">@RunningCount running</span></header>
+@inject IInput Input
+@inject IServiceProvider Services
+<div class="@(light ? "desktop light" : "desktop")">
+    <header><span class="brand">os.net</span><StatusLine /><span class="summary" id="summary">@RunningCount running</span></header>
     <main>
         <section class="panel" id="launcher">
             <h2>Apps</h2>
@@ -36,6 +38,16 @@
                 <h2>Terminal</h2>
                 <TerminalPanel />
             </section>
+            <section class="panel" id="settings">
+                <h2>Settings</h2>
+                <div class="setting"><input type="checkbox" id="light" @bind="light" @bind:after="Save"><label for="light">Light theme</label></div>
+                <div class="setting">Keyboard
+                    @foreach (string keyboard in Input.Layouts)
+                    {
+                        <button class="@(keyboard == Input.Layout ? "layout chosen" : "layout")" @key="keyboard" @onclick="() => SetLayout(keyboard)">@keyboard</button>
+                    }
+                </div>
+            </section>
         </div>
     </main>
 </div>
@@ -57,8 +69,58 @@
 
     private int RunningCount => known.Count(app => app.State == AppState.Running);
 
+    /// <summary>Where the desktop keeps its settings, applied again when it starts.</summary>
+    private const string SettingsFile = "/disk/config/desktop.conf";
+
+    private bool light;
+
+    private void SetLayout(string layout)
+    {
+        if (Input.SetLayout(layout))
+            Save();
+    }
+
+    /// <summary>Writes the settings as name=value lines; the disk may be read-only or missing, which leaves them for this run.</summary>
+    private void Save()
+    {
+        string saved = $"theme {(light ? "light" : "dark")}, layout {Input.Layout}";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
+            File.WriteAllText(SettingsFile, $"theme={(light ? "light" : "dark")}\nlayout={Input.Layout}\n");
+            Console.WriteLine($"desktop: settings: {saved} (saved)");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"desktop: settings: {saved} (not saved: {e.Message})");
+        }
+    }
+
+    private void LoadSettings()
+    {
+        try
+        {
+            if (!File.Exists(SettingsFile))
+                return;
+            foreach (string line in File.ReadAllLines(SettingsFile))
+            {
+                string[] pair = line.Split('=', 2, StringSplitOptions.TrimEntries);
+                if (pair is ["theme", var theme])
+                    light = theme == "light";
+                else if (pair is ["layout", var layout])
+                    Input.SetLayout(layout);
+            }
+            Console.WriteLine($"desktop: settings loaded: theme {(light ? "light" : "dark")}, layout {Input.Layout}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"desktop: settings not loaded: {e.Message}");
+        }
+    }
+
     protected override void OnInitialized()
     {
+        LoadSettings();
         installed = Apps.List();
         Console.WriteLine($"desktop: {installed.Count} apps installed");
         Refresh();
@@ -86,7 +148,8 @@
     /// <summary>The running apps, then the ended ones still known (most recent first), up to <see cref="EndedKept"/> of those.</summary>
     private void Refresh()
     {
-        IReadOnlyList<IRunningApp> running = Apps.Running;
+        int self = (Services.GetService(typeof(IAppEnvironment)) as IAppEnvironment)?.Id ?? 0;     // not listed: its Stop would end the UI
+        IReadOnlyList<IRunningApp> running = Apps.Running.Where(app => app.Id != self).ToList();
         var ended = known.Where(app => !running.Contains(app)).Take(EndedKept).ToList();
         known.Clear();
         known.AddRange(running.Reverse());

@@ -693,7 +693,8 @@ def drive_desktop(machine):
     """
     An action on the system UI (System-UI-Plan.md U5.2), by keyboard: Tab into the filter, "hello" and Enter start hello
     (which ends by itself); the filter emptied, "greets" and Enter start greetserver; Tab past its launch button to its
-    Stop, and Enter stops it. The terminal (U5.4) runs "run hello" and shows hello's output. Then (U5.3) "triangle 3" takes the screen from the desktop and gives it back when it ends,
+    Stop, and Enter stops it. The terminal (U5.4) runs "run hello" and shows hello's output. Settings (U5.5): the light
+    theme, the keyboard layouts de and us. Then (U5.3) "triangle 3" takes the screen from the desktop and gives it back when it ends,
     read through VNC; Ctrl+Alt+Backspace takes it from the desktop, and the console is shown.
     """
     def key(name, down):
@@ -718,11 +719,13 @@ def drive_desktop(machine):
         for _ in range(5):                                  # bursts of about 30 lines, for the frame timings
             press("h", "e", "l", "p", "ret")
             time.sleep(0.5)
+        # U5.5: from the command field, past greetserver's launch button to the light theme (Space), then the keyboard
+        # layouts de and us (Enter each); then status ticks alone for a while.
+        press("tab", "tab", "spc", "tab", "ret", "tab", "ret")
+        time.sleep(5)
         # U5.3: the screen handed to a Vulkan sample, which ends by itself and gives it back; then Ctrl+Alt+Backspace
-        # takes it from the desktop, and the console is shown.
-        machine.input_events([key("shift", True), key("tab", True)])
-        machine.input_events([key("tab", False), key("shift", False)])
-        press("t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret")
+        # takes it from the desktop, and the console is shown. Tab wraps from the last control to the filter.
+        press("tab", "tab", "t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret")
         time.sleep(7)
         width, _, pixels = vnc_framebuffer(machine)
         header = tuple(pixels[(5 * width + 5) * 3:(5 * width + 5) * 3 + 3])
@@ -730,7 +733,7 @@ def drive_desktop(machine):
         machine.input_events([key("ctrl", True), key("alt", True), key("backspace", True)])
         machine.input_events([key("backspace", False), key("alt", False), key("ctrl", False)])
         time.sleep(2)
-        failures = [] if header == (0x1E, 0x29, 0x3B) else [f"desktop: (5, 5) is {header} after the sample, not the desktop's header (30, 41, 59)"]
+        failures = [] if header == (0xE2, 0xE8, 0xF0) else [f"desktop: (5, 5) is {header} after the sample, not the light theme's header (226, 232, 240)"]
         return failures + check_console_vnc(1280, 800)(machine)
     except (OSError, RuntimeError, ValueError) as e:
         return [f"desktop: {e}"]
@@ -1108,7 +1111,8 @@ VENUS_STEPS = [
     Step("run desktop 30", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
                            "desktop: started greetserver as ", "desktop: stopped greetserver (",
                            "desktop: terminal: [prompt] run hello", "desktop: terminal: Hello from IL on os.net!", "desktop: terminal:   hello exited with 0",
-                           "desktop: started triangle as ",
+                           "desktop: status: up ", "desktop: settings: theme light, layout us (saved)", "desktop: settings: theme light, layout de (saved)",
+                           "desktop: settings: theme light, layout us (saved)", "desktop: started triangle as ",
                            "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (", ") loses the screen", "desktop exited with "],
          PROMPT, (b"first frame presented", drive_desktop)),
     # Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.

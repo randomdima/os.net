@@ -1,0 +1,49 @@
+@* The desktop's status (System-UI-Plan.md U5.5): the system's state, sampled once a second (ISystemStatus). *@
+@implements IDisposable
+@inject ISystemStatus Status
+<span class="status" id="status">@text</span>
+
+@code {
+    private readonly CancellationTokenSource stopping = new();
+    private SystemStatus previous;
+    private string text = "";
+    private int samples;
+
+    protected override void OnInitialized()
+    {
+        Sample();
+        _ = TickAsync();
+    }
+
+    private async Task TickAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(1000, stopping.Token);
+                Sample();
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>The newest sample, CPU use as the busy share of all processors since the last one.</summary>
+    private void Sample()
+    {
+        SystemStatus now = Status.Sample();
+        long elapsed = previous == null ? 0 : (now.UptimeNanoseconds - previous.UptimeNanoseconds) * Math.Max(1, now.Processors);
+        double cpu = elapsed <= 0 ? 0 : 100.0 * (now.BusyNanoseconds - previous.BusyNanoseconds) / elapsed;
+        long up = now.UptimeNanoseconds / 1_000_000_000;
+        text = $"up {up / 3600}:{up / 60 % 60:D2}:{up % 60:D2} · CPU {Math.Clamp(cpu, 0, 100):F0}% · memory {(now.MemoryBytes - now.MemoryFreeBytes) >> 20} of {now.MemoryBytes >> 20} MiB"
+            + $" · heap {now.HeapBytes >> 20} MiB · {(now.NetworkUp ? now.NetworkAddress : "no network")}";
+        previous = now;
+        if (++samples <= 2)
+            Console.WriteLine($"desktop: status: {text}");
+    }
+
+    public void Dispose() => stopping.Cancel();
+}

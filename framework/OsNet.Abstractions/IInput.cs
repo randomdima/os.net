@@ -114,6 +114,15 @@ namespace OsNet.Devices
     {
         /// <summary>A queue of this app's events, until disposed (or the app stops).</summary>
         IInputQueue Open();
+
+        /// <summary>The keyboard layout keys are read with, for every app and the console (its name, as "us").</summary>
+        string Layout { get; }
+
+        /// <summary>The keyboard layouts there are (in <c>/system</c>), by name.</summary>
+        System.Collections.Generic.IReadOnlyList<string> Layouts { get; }
+
+        /// <summary>Reads keys with the layout named <paramref name="name"/> from now on; false if there is none.</summary>
+        bool SetLayout(string name);
     }
 
     /// <summary>Events in arrival order, read on the app's UI thread; full, it drops the oldest and counts them.</summary>

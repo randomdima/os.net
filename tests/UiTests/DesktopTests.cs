@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using OsNet.Apps;
+using OsNet.Devices;
 using OsNet.Ui.Components;
 using OsNet.Ui.Dom;
 
@@ -85,10 +86,59 @@ public class DesktopTests
         });
     }
 
-    private static (DomRenderer, IServiceProvider) Desktop(Document document, FakeApps apps)
+    private sealed class FakeInput : IInput
     {
-        var services = new ServiceCollection().AddUiComponents().AddSingleton<IAppManager>(apps).AddSingleton<IShell>(new FakeShell()).BuildServiceProvider();
+        public IInputQueue Open() => throw new NotSupportedException();
+        public string Layout { get; private set; } = "us";
+        public IReadOnlyList<string> Layouts => ["de", "us"];
+
+        public bool SetLayout(string name)
+        {
+            if (!Layouts.Contains(name))
+                return false;
+            Layout = name;
+            return true;
+        }
+    }
+
+    private sealed class FakeStatus : ISystemStatus
+    {
+        public SystemStatus Sample() => new SystemStatus
+        {
+            UptimeNanoseconds = 3_723_000_000_000, Processors = 4, MemoryBytes = 512L << 20, MemoryFreeBytes = 128L << 20,
+            HeapBytes = 20L << 20, NetworkUp = true, NetworkAddress = "10.0.2.15",
+        };
+    }
+
+    private static (DomRenderer, IServiceProvider) Desktop(Document document, FakeApps apps, FakeInput input = null)
+    {
+        var services = new ServiceCollection().AddUiComponents().AddSingleton<IAppManager>(apps).AddSingleton<IShell>(new FakeShell())
+            .AddSingleton<IInput>(input ?? new FakeInput()).AddSingleton<ISystemStatus>(new FakeStatus()).BuildServiceProvider();
         return (new DomRenderer(document, services), services);
+    }
+
+    [Fact]
+    public async Task TheStatusShowsASampleAndSettingsChangeTheLayoutAndTheme()
+    {
+        (Document document, DocumentView view) = HitTestTests.Page(Shell);
+        var input = new FakeInput();
+        (DomRenderer renderer, _) = Desktop(document, new FakeApps(), input);
+        using (renderer)
+        {
+            await renderer.AddComponentAsync<Desktop.DesktopRoot>(document.GetElementById("app"));
+            Assert.Equal("up 1:02:03 · CPU 0% · memory 384 of 512 MiB · heap 20 MiB · 10.0.2.15", document.GetElementById("status").TextContent);
+            view.Update(1280, 800);
+            var interaction = new Interaction(view, view.Style);
+            Element de = StyleTests.Elements(document.DocumentElement!, "html:0").Select(e => e.Element).First(e => e.HasClass("layout") && e.TextContent == "de");
+            interaction.Focus(de, visible: true);
+            interaction.KeyDown(UiKey.Enter, UiModifiers.None);
+            Assert.Equal("de", input.Layout);
+            Assert.True(de.HasClass("chosen"));
+            interaction.Focus(document.GetElementById("light"), visible: true);
+            interaction.KeyDown(UiKey.Space, UiModifiers.None, ' ');
+            interaction.KeyUp(UiKey.Space, UiModifiers.None);
+            Assert.True(document.GetElementById("app").FirstElementChild.HasClass("light"));
+        }
     }
 
     private static List<string> Lines(Document document)

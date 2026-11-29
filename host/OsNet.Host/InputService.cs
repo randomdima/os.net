@@ -506,6 +506,12 @@ namespace OsNet.Host
             return queue;
         }
 
+        public string Layout => service.Layout;
+
+        public IReadOnlyList<string> Layouts => OsNet.Drivers.Input.KeyboardLayout.Available;
+
+        public bool SetLayout(string name) => service.SetLayout(name);
+
         public void Dispose()
         {
             lock (_queues)

@@ -238,3 +238,21 @@ Verified against the code on 2026-11-29 (line numbers drift).
   - echoing every terminal line to the serial port on the UI thread made a 30-line burst take seconds under QEMU; the echo now stops after 40 lines and gives counts;
   - `UiHost.Show` now reports its frames and timings however its loop ends (a lost screen too).
 - **Not yet:** scrolling back through the terminal (it shows the tail); an app's stdin from the terminal (§8).
+
+**U5.5 result (done, 2026-11-29).** Status and settings in the desktop:
+
+- **Status** (`StatusLine`, in the header). It shows uptime, CPU use (the busy share of all processors since the previous sample), memory used of total, the managed heap, and the network address. It comes from `ISystemStatus.Sample()` once a second, on a delay whose continuation runs on the UI thread. The desktop prints the first two samples for the guest test.
+- **Settings** (a panel under the terminal, last in Tab order):
+  - a light theme;
+  - the keyboard layouts the system has, chosen through a new `IInput.Layout`/`Layouts`/`SetLayout` on the host's input contract, for every app and the console.
+- **Persistence:**
+  - the desktop writes `/disk/config/desktop.conf` (`theme=`, `layout=`) on each change, and applies it when it starts;
+  - the host's configuration is built before `/disk` is mounted, so the desktop keeps its settings itself (§8's question, answered this way for now).
+- **Venus suite:** the desktop step sets the light theme with Space, then the `de` and `us` layouts with Enter, each saved. After the sample, VNC reads the light theme's header. Five seconds of status ticks alone follow.
+- **That run, guest:**
+  - frames on the app thread: median 1.83 ms, p90 9.9 ms over 84;
+  - input to presented: median 4.9 ms;
+  - about 590 KB allocated per frame (layout from scratch, S51).
+
+  A status tick changes text, which is a layout change in this engine, not a paint-only one: U5.6 measures it against the budgets.
+- **Found on the way:** the desktop listed itself among the running apps, with a Stop. It no longer lists its own app (`IAppEnvironment`).

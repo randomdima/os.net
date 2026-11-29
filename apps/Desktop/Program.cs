@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using OsNet.Apps;
+using OsNet.Devices;
 using OsNet.Ui.Components;
 
 // desktop [SECONDS]: os.net's system UI (System-UI-Plan.md U5.2): the installed apps to start, the running ones with
@@ -14,14 +15,21 @@ const string Shell = """
     .desktop { display: flex; flex-direction: column; min-height: 100vh; }
     header { display: flex; justify-content: space-between; padding: 10px 18px; background: #1e293b; border-bottom: 1px solid #334155; }
     .brand { font-weight: bold; }
-    .summary { color: #94a3b8; }
+    .summary, .status { color: #94a3b8; }
+    .light, .light body { background: #f1f5f9; color: #0f172a; }
+    .light header { background: #e2e8f0; border-color: #cbd5e1; }
+    .light .panel { background: #ffffff; border-color: #cbd5e1; }
+    .light h2 { color: #334155; }
+    .setting { margin-bottom: 6px; }
+    .layout { margin-left: 6px; padding: 1px 8px; }
+    .layout.chosen { font-weight: bold; }
     main { display: flex; gap: 16px; padding: 16px; }
     .panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
     #launcher { width: 260px; }
     #running { width: 420px; }
     .column { display: flex; flex-direction: column; gap: 16px; flex-grow: 1; }
-    #output pre { height: 180px; }
-    .terminal { height: 330px; overflow: hidden; font-family: monospace; font-size: 13px; white-space: pre; }
+    #output pre { height: 160px; }
+    .terminal { height: 270px; overflow: hidden; font-family: monospace; font-size: 13px; white-space: pre; }
     .line { height: 15px; }
     #command { width: 100%; font-family: monospace; margin-top: 6px; }
     h2 { margin: 0 0 10px 0; font-size: 16px; color: #cbd5e1; }
@@ -41,4 +49,5 @@ const string Shell = """
 IServiceProvider host = OsNet.Runtime.App.Services;
 return RazorHost.Run<Desktop.DesktopRoot>(App, Shell, seconds,
     configureServices: services => services.AddSingleton((IAppManager)host.GetService(typeof(IAppManager)))
-        .AddSingleton((IShell)host.GetService(typeof(IShell))));
+        .AddSingleton((IShell)host.GetService(typeof(IShell))).AddSingleton((IInput)host.GetService(typeof(IInput)))
+        .AddSingleton((ISystemStatus)host.GetService(typeof(ISystemStatus))).AddSingleton((IAppEnvironment)host.GetService(typeof(IAppEnvironment))));
