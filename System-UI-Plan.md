@@ -145,3 +145,30 @@ Verified against the code on 2026-11-29 (line numbers drift).
 - **Settings persistence:** where settings changed in the UI are stored (a file on `/disk`, read as configuration at boot).
 - **The terminal control** (DOM lines or grid), decided from U5.4's numbers (§3.4).
 - **Apps contributing UI to the system document** (UI-Plan §8): how, who owns the elements, what happens when the app stops. To decide with the user after U5.6, and plan on its own.
+
+## 9. Results
+
+**U5.0 result (done, 2026-11-29, e877525).** Before the UI, apps could not be relaunched safely. Reflection unified a named type by metadata reader and handle alone, so an app run again in one boot was served the earlier run's types. With them it allocated objects of freed MethodTables (the GC's page faults, Tech-Debt C34), called freed code, and failed reflection checks (S33). `AppTypeLoader` now redirects the unification key's `Equals` to compare the type handle too. Razor apps also stayed loaded until `RazorHost` disposed its renderer. `unload-check` is a boot flag for diagnosing what keeps or outlives a context.
+
+**U5.1 result (done, 2026-11-29).** The host contracts the system UI needs, each tested by a host self-test in `make test`:
+
+- **App changes** (`host.app_changes_announced`):
+  - `IAppManager.Version` counts starts, state changes, ends and unloads;
+  - `WaitForChangeAsync(version, token)` completes when it moves on.
+
+  The host keeps no app delegate past the wait.
+- **Captured output** (`host.app_output_captured`). `Start(commandLine, new AppStartOptions { CaptureOutput = true })` gives an app descriptors 0–2 of its own:
+  - stdin is empty;
+  - stdout and stderr go into a ring of the newest characters, `IRunningApp.Output` (`Written`, `Oldest`, `Read`, `WaitForOutputAsync`);
+  - they also go to the serial log, and to a forwarding writer if one is given.
+
+  `DescriptorTable` resolves descriptors 0–2 per calling app, so the shared `Console.Out` finds them at each write.
+- **Shell sessions over streams** (`host.shell_session_streams`). `IShell.RunSessionAsync(reader, writer, token)` runs the console's commands on a host thread. The apps it runs print into its writer. The console's session is the same code over `Console.In` and `Console.Out`, and `make system-test` passes unchanged.
+- **System status** (`host.system_status`). `ISystemStatus.Sample()` gives:
+  - uptime, processors, busy time and context switches;
+  - physical memory managed and free (a new `OsNetHost_Memory` export);
+  - the managed heap's size and collections;
+  - the network's address.
+
+  For example: "up 5397 ms, 4 CPUs, busy 1552 ms, 141 of 511 MiB free, heap 21 MiB, 11 collections, network 10.0.2.15".
+- **Not yet:** an app's stdin from the UI (output only, as §8 left open); a command registry (the shell's commands stay one switch).

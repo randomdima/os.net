@@ -118,6 +118,7 @@ namespace OsNet.Kernel.Execution
             "OsNetHost_GcStatistics" => (delegate*<char*, int, int, int>)&SystemHost.GcStatistics,
             "OsNetHost_Profile" => (delegate*<int, void>)&SystemHost.Profile,
             "OsNetHost_CpuTimes" => (delegate*<ulong*, int, int>)&SystemHost.CpuTimes,
+            "OsNetHost_Memory" => (delegate*<ulong*, int, int>)&SystemHost.Memory,
             "OsNetHost_RamdiskCount" => (delegate*<int>)&SystemHost.RamdiskCount,
             "OsNetHost_RamdiskFile" => (delegate*<int, byte**, byte**, ulong*, int>)&SystemHost.RamdiskFile,
             "OsNetHost_CreateContext" => (delegate*<char*, int, int>)&LoadContextExports.Create,

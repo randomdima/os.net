@@ -81,6 +81,27 @@ namespace OsNet.Host
                 $"cpu: {v[1]} CPUs, up {upMs:F3} ms, busy {busyMs:F3} ms, switches {v[3]}, wake IPIs {v[4]}, timer interrupts {v[5]}");
         }
 
+        /// <summary>The raw values of <see cref="CpuTimes"/>: nanoseconds since boot, CPUs, idle nanoseconds of all CPUs, context switches; false if unavailable.</summary>
+        public static bool CpuValues(out ulong upNanoseconds, out int processors, out ulong idleNanoseconds, out ulong switches)
+        {
+            ulong* v = stackalloc ulong[4];
+            bool ok = CpuTimesNative(v, 4) == 4;
+            (upNanoseconds, processors, idleNanoseconds, switches) = ok ? (v[0], (int)v[1], v[2], v[3]) : (0, 0, 0, 0);
+            return ok;
+        }
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_Memory")]
+        private static extern int MemoryNative(ulong* values, int count);
+
+        /// <summary>Physical memory the nucleus manages, free now, and the fewest free since boot; false if unavailable.</summary>
+        public static bool Memory(out ulong managedBytes, out ulong freeBytes, out ulong lowestFreeBytes)
+        {
+            ulong* v = stackalloc ulong[3];
+            bool ok = MemoryNative(v, 3) == 3;
+            (managedBytes, freeBytes, lowestFreeBytes) = ok ? (v[0], v[1], v[2]) : (0, 0, 0);
+            return ok;
+        }
+
         /// <summary>0: start a new window of the nucleus's sampling profiler; 1: report it to the nucleus log and stop.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_Profile")]
         public static extern void Profile(int action);

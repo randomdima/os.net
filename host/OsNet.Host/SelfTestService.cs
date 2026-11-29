@@ -38,6 +38,7 @@ namespace OsNet.Host
             await Check("host.app_output_captured", AppOutputCaptured);
             await Check("host.app_changes_announced", AppChangesAnnounced);
             await Check("host.shell_session_streams", ShellSessionOverStreams);
+            await Check("host.system_status", SystemStatusSampled);
             await Check("host.isolated_uses_service", IsolatedUsesService);
             await Check("host.isolated_contained", IsolatedContained);
             if (Gpu != null)
@@ -171,6 +172,22 @@ namespace OsNet.Host
             logger.LogInformation("a shell session over streams wrote {Length} characters: {Text}", text.Length, text.Replace("\n", "|"));
             return ended && text.Contains(ShellSession.Prompt) && text.Contains("from the session") && text.Contains("Hello from IL on os.net!")
                 && text.Contains("hello exited with 0") && text.Contains("up ") && text.Contains("unknown command: nosuch");
+        }
+
+        /// <summary>Two samples of the system's status (System-UI-Plan.md U5.1): plausible values, and counters that move on.</summary>
+        private async Task<bool> SystemStatusSampled()
+        {
+            var status = services.GetRequiredService<OsNet.Apps.ISystemStatus>();
+            OsNet.Apps.SystemStatus first = status.Sample();
+            await Task.Delay(200);
+            OsNet.Apps.SystemStatus second = status.Sample();
+            logger.LogInformation("system status: up {Up} ms, {Processors} CPUs, busy {Busy} ms, {Free} of {Memory} MiB free, heap {Heap} MiB, {Collections} collections, network {Address}",
+                second.UptimeNanoseconds / 1_000_000, second.Processors, second.BusyNanoseconds / 1_000_000, second.MemoryFreeBytes >> 20, second.MemoryBytes >> 20,
+                second.HeapBytes >> 20, second.Collections, second.NetworkAddress ?? "down");
+            return second.UptimeNanoseconds - first.UptimeNanoseconds >= 150_000_000 && second.Processors == Environment.ProcessorCount
+                && second.BusyNanoseconds >= first.BusyNanoseconds && second.BusyNanoseconds <= second.UptimeNanoseconds * second.Processors
+                && second.MemoryFreeBytes > 0 && second.MemoryFreeBytes < second.MemoryBytes && second.HeapBytes > 0
+                && second.NetworkUp && second.NetworkAddress != null;
         }
 
         /// <summary>Whether <paramref name="app"/>'s load context is reclaimed within half a minute of its stop.</summary>

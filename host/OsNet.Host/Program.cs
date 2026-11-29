@@ -42,6 +42,7 @@ namespace OsNet.Host
             builder.Services.AddSingleton(SystemNetwork.Resolver);
             builder.Services.AddSingleton<GpuCommands>();
             builder.Services.AddSingleton<ShellSessions>();
+            builder.Services.AddSingleton<OsNet.Apps.ISystemStatus, SystemStatusService>();
             builder.Services.AddSingleton<OsNet.Apps.IShell>(services => services.GetRequiredService<ShellSessions>());
             builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new VirtioGpuDriver(), new VirtioInputDriver());
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));

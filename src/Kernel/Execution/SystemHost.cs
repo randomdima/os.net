@@ -178,6 +178,23 @@ namespace OsNet.Kernel.Execution
             return written;
         }
 
+        /// <summary>
+        /// OsNetHost_Memory: bytes of physical memory the frame allocator manages, bytes of it free now, and the fewest free
+        /// since boot, in that order, as many as <paramref name="count"/> holds.
+        /// </summary>
+        /// <returns>How many were written.</returns>
+        public static int Memory(ulong* values, int count)
+        {
+            ulong* all = stackalloc ulong[3];
+            all[0] = OsNet.Kernel.Memory.PhysicalMemory.ManagedBytes;
+            all[1] = OsNet.Kernel.Memory.PhysicalMemory.FreeBytes;
+            all[2] = OsNet.Kernel.Memory.PhysicalMemory.LowestFreeBytes;
+            int written = count < 3 ? count : 3;
+            for (int i = 0; i < written; i++)
+                values[i] = all[i];
+            return written;
+        }
+
         /// <summary>OsNetHost_Profile: 0 starts a new sampling window (<see cref="Diagnostics.Profiler"/>), 1 reports it to the log and stops.</summary>
         public static void Profile(int action)
         {

@@ -219,6 +219,7 @@ namespace OsNet.Host.Apps
             services.AddSingleton<IScreen>(_ => new AppScreen(_screen));
             services.AddSingleton<IInput>(_ => new AppInput(_input));
             services.AddSingleton<IShell>(_ => _hostServices.GetRequiredService<ShellSessions>());     // late: the shell needs the app manager
+            services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemStatus>());
             return services;
         }
 
