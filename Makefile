@@ -120,10 +120,14 @@ VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
 # and the reference pages (/disk/pages).
 HTMLVIEW_DIR := $(BUILD)/bin/HtmlView/$(CONFIG)/net11.0
 HTMLVIEW_DLL := $(HTMLVIEW_DIR)/htmlview.dll
-DISK_UI_DLLS := $(HTMLVIEW_DIR)/OsNet.Ui.dll $(HTMLVIEW_DIR)/OsNet.Ui.Text.dll $(HTMLVIEW_DIR)/OsNet.Ui.Vulkan.dll $(HTMLVIEW_DIR)/OsNet.Ui.App.dll
+DISK_UI_DLLS := $(HTMLVIEW_DIR)/OsNet.Ui.dll $(HTMLVIEW_DIR)/OsNet.Ui.Text.dll $(HTMLVIEW_DIR)/OsNet.Ui.Vulkan.dll $(HTMLVIEW_DIR)/OsNet.Ui.App.dll \
+    $(BUILD)/bin/RazorTasks/$(CONFIG)/net11.0/OsNet.Ui.Components.dll
 # Apps on the UI host (Components-Plan.md U4): the engine's assemblies come with htmlview's.
 SETTINGS_DLL := $(BUILD)/bin/Settings/$(CONFIG)/net11.0/settings.dll
 TASKLIST_DLL := $(BUILD)/bin/TaskList/$(CONFIG)/net11.0/tasklist.dll
+# The Razor spike (Components-Plan.md U4.3): an ASP.NET app (Components comes with the shared framework's closure) and the renderer.
+RAZORTASKS_DIR := $(BUILD)/bin/RazorTasks/$(CONFIG)/net11.0
+RAZORTASKS_DLL := $(RAZORTASKS_DIR)/razortasks.dll
 UI_SOURCES := $(wildcard ui/*/*.cs ui/*/*/*.cs ui/*/*.csproj ui/OsNet.Ui.Vulkan/shaders/* ui/OsNet.Ui/Css/properties.txt)
 UI_FONTS := $(wildcard third_party/fonts/liberation/*.ttf)
 UI_PAGES := $(wildcard tests/ui-reference/pages/*.html) $(wildcard tests/ui-motion/*.html)
@@ -158,7 +162,7 @@ HOST_FRAMEWORK := $(addprefix $(ASPNET_DIR),$(addsuffix .dll,$(HOST_ASPNET_LIBS)
 DEPENDENCY_MODEL := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Microsoft.Extensions.DependencyModel.dll
 WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
-DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL)
+DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(RAZORTASKS_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(RUNTIMEBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL) $(DERIVED_DLL)
 
@@ -348,13 +352,16 @@ $(TEXTURES_DLL): $(wildcard apps/Textures/*.cs apps/Textures/*.csproj apps/Textu
 $(HTMLVIEW_DLL): $(wildcard apps/HtmlView/*.cs apps/HtmlView/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/HtmlView -c $(CONFIG) --nologo -v q
 
-$(DISK_UI_DLLS): $(HTMLVIEW_DLL) ;
+$(DISK_UI_DLLS): $(HTMLVIEW_DLL) $(RAZORTASKS_DLL) ;
 
 $(SETTINGS_DLL): $(wildcard apps/Settings/*.cs apps/Settings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Settings -c $(CONFIG) --nologo -v q
 
 $(TASKLIST_DLL): $(wildcard apps/TaskList/*.cs apps/TaskList/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/TaskList -c $(CONFIG) --nologo -v q
+
+$(RAZORTASKS_DLL): $(wildcard apps/RazorTasks/*.cs apps/RazorTasks/*.razor apps/RazorTasks/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/RazorTasks -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)

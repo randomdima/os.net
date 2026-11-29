@@ -216,3 +216,29 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
   - **An element a handler removes loses the focus, hover and press** (HTML's focusing fix-up). Focus falls back to none, and Tab starts again from the start.
   - **Tab brings layout up to date first** (`DocumentView.EnsureLayout`: style and layout at the last frame's size, painting left to the next frame), so elements made since the last frame count as rendered. Keys arrive in batches between frames: the filter's new × buttons had no boxes yet, and Tab skipped them.
 - **The direct API was enough for both samples:** `CreateElement`, `AppendChild`, `RemoveChild`, `TextContent`, the class helpers, `GetElementById` and listeners. No builder was needed (§8's open detail: not now).
+
+**U4.3 result (spike done, 2026-11-29; the authoring decision is the user's, §8).** Razor components rendered into the engine's DOM.
+
+- **`OsNet.Ui.Components`** (`ui/OsNet.Ui.Components`, on the guest's disk with the engine's assemblies) holds:
+  - `DomRenderer`, a `Renderer` subclass that applies each render batch to the DOM. It keeps a logical tree beside the DOM, because components and regions have no element of their own. It handles inserts, removals, attribute and text updates, markup, keyed permutations, and a field's `value`.
+  - Event handler attributes as engine listeners: `onclick`, `oninput`, `onchange`, `onkeydown`, `onfocus`, `onblur`, with the matching `MouseEventArgs`, `ChangeEventArgs` (with the field info `@bind` needs) or `KeyboardEventArgs`.
+  - `UiDispatcher`, which runs work inline on the UI thread and queues it from others. The host drains that queue before each frame (`UiPage.BeforeFrame`).
+- **`apps/RazorTasks`** (`razortasks`) is `tasklist` as a Razor component: `@bind` with `oninput` on the new-task field, Enter by `@onkeydown`, a filter by `@oninput`, and `@foreach` with `@key`. Components comes from the ASP.NET shared framework already on the disk.
+- **Venus suite:** `run razortasks 6`, with the same keys as `tasklist`. It prints the same lines, and both steps pass.
+- **Measurements:**
+
+  | | Stock .NET (host) | Guest (KVM) | `tasklist`, direct API, guest |
+  |---|---|---|---|
+  | First render (component into the DOM, cold: includes the Components JIT) | 19.5 ms, 87 KiB | 81.5 ms, 6,269 KiB | — |
+  | First frame on the app thread | — | 7.9 ms | 21.4 ms (builds its DOM in that frame) |
+  | Add an item (handler, re-render, diff, DOM edits) | 0.87 ms, 5,408 B | — | — |
+  | A filter keystroke | 0.021 ms, 1,440 B | — | — |
+  | Remove an item, the last event | — | 1.02 ms, 3,376 B | — |
+  | The frame after it, on the app thread | — | 1.11 ms | 1.13 ms |
+  | Input to presented, one sample | — | 45.6 ms | 20.0 ms |
+
+- **Against §4.6:**
+  - **A re-render of a changed list:** about 1 ms of handler, diff and edits, plus a 1.1 ms frame. That is well within a 60 Hz frame. Met.
+  - **First render:** cold, it is 81.5 ms against UI-Engine-Plan §7's 50 ms, which is set after first-use costs. The cost is the JIT and first use of Components and the renderer. It allocates about 6 MiB, mostly at first use; the host allocated 87 KiB. Warm first render was not measured separately.
+  - **Input to presented** of 45.6 ms is a single sample, so it shows when the display presented rather than the event's cost. The event's own cost is the 1.02 ms above.
+- **Not in the spike:** error boundaries, `NavigationManager`, JS interop (not applicable), `@ref` to elements, and the other event types. Those belong to U4.4 if Razor is adopted.

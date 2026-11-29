@@ -10,6 +10,8 @@
     <ProjectReference Include="../../ui/OsNet.Ui/OsNet.Ui.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Text/OsNet.Ui.Text.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
+    <ProjectReference Include="../../ui/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
+    <ProjectReference Include="../../apps/RazorTasks/RazorTasks.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

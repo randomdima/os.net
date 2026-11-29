@@ -86,6 +86,7 @@ public static class UiHost
             if (!pointer.Process(wait))
                 stopping.WaitHandle.WaitOne(wait);
             pointer.Tick();
+            page.BeforeFrame?.Invoke();
             if (pointer.TakeNavigation() is { } navigation && (navigation.Href != null ? session.Follow(navigation.Href) : session.Go(navigation.Steps)) is { } next)
             {
                 page = next;

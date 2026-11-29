@@ -64,6 +64,9 @@ public sealed class UiPage
     }
 
     public string Path { get; }
+
+    /// <summary>Called on the UI thread before each frame is brought up to date: work queued for the page (Razor's dispatcher).</summary>
+    public Action BeforeFrame { get; set; }
     public TextPort Text { get; }
 
     /// <summary>The fragment the page was loaded with (<c>page.html#id</c>), whose element becomes <c>:target</c>; null without one.</summary>

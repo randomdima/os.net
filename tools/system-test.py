@@ -1050,6 +1050,10 @@ VENUS_STEPS = [
     # Components-Plan.md U4.2: a list made in code: added to, filtered as typed, an item removed.
     Step("run tasklist 5", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
                             "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
+    # Components-Plan.md U4.3: the same list as a Razor component in the engine's DOM, by the same keys.
+    Step("run razortasks 6", ["razortasks: first render ", "on the screen", "razortasks: added buy milk; shown 5 of 5",
+                              "razortasks: filter 'bu'; shown 2 of 5: Buy bread, buy milk", "razortasks: removed Buy bread; shown 1 of 4: buy milk",
+                              "razortasks: last event ", "razortasks exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",

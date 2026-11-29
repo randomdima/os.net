@@ -1,0 +1,50 @@
+@* The task list of apps/TaskList as a Razor component (Components-Plan.md U4.3): the same behaviour, written declaratively. *@
+<div class="panel">
+    <h1>Tasks</h1>
+    <div class="row"><input id="new" placeholder="New task" @bind="newTask" @bind:event="oninput" @onkeydown="AddOnEnter"> <button id="add" @onclick="Add">Add</button></div>
+    <div class="row"><input id="filter" placeholder="Filter" value="@filter" @oninput="Filter"></div>
+    <ul>
+        @foreach (string task in Shown)
+        {
+            <li @key="task">@task<button class="remove" @onclick="() => Remove(task)">×</button></li>
+        }
+    </ul>
+    <div id="count">@Shown.Count() of @tasks.Count shown</div>
+</div>
+
+@code {
+    private readonly List<string> tasks = new() { "Write report", "Buy bread", "Call Jane", "Water plants" };
+    private string newTask = "", filter = "";
+
+    private IEnumerable<string> Shown => tasks.Where(t => t.Contains(filter, StringComparison.OrdinalIgnoreCase));
+
+    private void Report(string change) => Console.WriteLine($"razortasks: {change}; shown {Shown.Count()} of {tasks.Count}: {string.Join(", ", Shown)}");
+
+    private void Add()
+    {
+        string task = newTask.Trim();
+        if (task.Length == 0)
+            return;
+        tasks.Add(task);
+        newTask = "";
+        Report($"added {task}");
+    }
+
+    private void AddOnEnter(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            Add();
+    }
+
+    private void Filter(ChangeEventArgs e)
+    {
+        filter = e.Value?.ToString() ?? "";
+        Report($"filter '{filter}'");
+    }
+
+    private void Remove(string task)
+    {
+        tasks.Remove(task);
+        Report($"removed {task}");
+    }
+}
