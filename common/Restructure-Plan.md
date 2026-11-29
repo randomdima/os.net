@@ -346,12 +346,13 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
    - Option one: one assembly per slice (for example, virtio-net beside `OsNet.Network`).
    - Option two: keep the grouped `OsNet.Drivers` and `OsNet.Host`, which glob from the slices.
    - Decide by measuring boot time and code-cache size.
-3. **Placing the GC.** Where exactly the line falls between `1-boot/memory/gc` and `2-runtime/contexts/unloading`, for `ContextCollector` and the unload keepers.
+   - Decided for now: grouped (option two), the assemblies whole in `3-system/common` and `3-system/host`, grouped by slice inside. A split adds assemblies to `/system` that every boot loads, links from the code cache and describes in `osnet.metadata`; take it only with a measurement: boot to the host's shell cold and warm (`make net-bench`, `jitcache=off`), and the boot image's code-cache and metadata sizes, before and after.
+3. **Placing the GC.** Decided: the GC and its EE glue in `1-boot/memory/gc`; the load-context side (`ContextCollector`, keepers) in `2-runtime/contexts/unloading`, reached through `UnloadingHooks`.
 4. **Citation format in comments.** Decided: doc name + ID, unchanged; doc names are unique and stable.
-5. **Splitting UiTests.** Keep one UI project, or one per UI sub-slice.
-6. **System-test case registration.** A Python module per slice, or a data manifest.
-7. **Fixtures that reference upper layers.** For example `Hostile`, which needs `Greeting`: keep rule 5, or move `Greeting` to `4-apps/common`.
-8. **Index files.** Whether build manifests (`*.csproj`, `*.mk`) count as index files under rule 2. This plan assumes they do. Otherwise, each composition project needs a folder of its own, which costs a slot at the layer root.
+5. **Splitting UiTests.** Decided: one project, grouped by area inside (engine, interaction, components, hosting).
+6. **System-test case registration.** Decided: neither. The system test boots the whole stack and drives apps of every layer, so by rule 5 it is a cross-layer suite and stays whole in `common/tests`; its steps run in order in one boot, and each names the plan stage it checks.
+7. **Fixtures that reference upper layers.** Decided: rule 5; `Hostile` is in `4-apps/ipc/tests` beside `Greeting`, and `CrossCallTests` in `4-apps/ipc/tests/unit`.
+8. **Index files.** Decided: build manifests (`*.csproj`, `*.mk`, `Directory.Build.*`) count as index files; `common/build/check-structure.py` allows them.
 
 ## 12. Progress
 
@@ -362,5 +363,6 @@ As of 2026-11-29, on master. Each stage was checked with `make check` (and `venu
 - **Stages 2–4, done.** Every layer moved; each move is a renames-only commit followed by the path fixes, so history follows the files. The tree meets §4.1 everywhere (`make tree-check`, in the unit tier, enforcing).
   - Deviations from §5: projects keep their names as folder names; `OsNet.Drivers`, `OsNet.Runtime` and `OsNet.Abstractions` sit whole in `3-system/common`, `OsNet.Host` in `3-system/host` (grouped by slice inside); the reference pages sit beside their images (`/disk/pages/*.png`, the HTML changed accordingly); `KernelTests.cs` (the in-image runner, with the M1 suites) sits in `2-runtime/common/image`.
   - Host-side unit tests run as one project per layer (`<layer>/common/tests`) over each slice's `tests/unit`.
-- **Stage 5, in part.** The nucleus is its own assembly, `1-boot/OsNet.Nucleus.csproj`; its three upward calls became `UnloadingHooks`, `Panic.CheckedCodeName` and the recovery shell's move to `2-runtime/common/image`. Not done: the `OsNet.Runtime` split (Tech-Debt L1), the `OsNet.Abstractions` split (L6), the driver and service assembly granularity (open decision 2). They change public API or boot, and wait for a decision.
-- **Stage 6, in part.** The Makefile is split by layer (`<layer>/layer.mk`, `common/build/image.mk`, `common/build/tests.mk`); every target's dry run matched the single Makefile's. `Tech-Debt.md` is split by layer with an ID index in `common/`. Not done: the system test's cases by slice (open decision 6).
+- **Stage 5, in part.** The nucleus is its own assembly, `1-boot/OsNet.Nucleus.csproj`; its three upward calls became `UnloadingHooks`, `Panic.CheckedCodeName` and the recovery shell's move to `2-runtime/common/image`. Not part of the restructure after all: the `OsNet.Runtime` split (Tech-Debt L1) and the `OsNet.Abstractions` split (L6) change what apps reference, and the register leaves both to the portability review (L7); the assemblies sit in `3-system/common` until then. The driver and service assemblies stay grouped (open decision 2).
+- **Stage 6, in part.** The Makefile is split by layer (`<layer>/layer.mk`, `common/build/image.mk`, `common/build/tests.mk`); every target's dry run matched the single Makefile's. `Tech-Debt.md` is split by layer with an ID index in `common/`. The system test stays whole (open decision 6).
+- **Found on the way.** Tech-Debt C34 (the GC faulting on an unloaded context's freed MethodTables) recurred once in a Venus run; recorded with its evidence in `2-runtime/Tech-Debt.md`.

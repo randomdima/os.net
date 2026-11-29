@@ -11,6 +11,6 @@ Everything an app sees: the app API, the UI engine and its platforms, the apps a
 | `ipc/` | A service one app exports and others import through revocable proxies; `tests/` an untrusted app run isolated | |
 | `dev/` | Roslyn on os.net: `csc`, `csi`; `disk/`, the data disk's files | |
 
-The app API (`OsNet.Runtime`) still lives with the engine bindings in one assembly, until stage 5 of [Restructure-Plan.md](../common/Restructure-Plan.md) splits them.
+The app API (`OsNet.Runtime`) and the contracts (`OsNet.Abstractions`) live in `3-system/common`, the app API with the engine bindings in one assembly; separating them is Tech-Debt L1 and L6 (`3-system/Tech-Debt.md`).
 
 Open defects and cleanups of this layer: [Tech-Debt.md](Tech-Debt.md).
