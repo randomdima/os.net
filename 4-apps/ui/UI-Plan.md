@@ -10,7 +10,7 @@ os.net's own user interface, written in .NET from the parser to the GPU:
 
 **The engine is Blazor Native** (2026-11-29): U1–U4's engine, its Razor renderer, the desktop and Android platforms, the samples, the engine's design (this plan's former §3.1–§3.4, §3.6, §4.1–§4.3, §4.5–§4.6, now its Design.md) and their plans (UI-Engine-Plan, Interaction-Plan, Components-Plan, Cross-Platform-Plan) moved to a project of their own, which os.net consumes as packages ([4-apps/ui/README.md](README.md)). os.net keeps this plan, its platform, the system UI (U5) and the browser (U6).
 
-This is the goal for os.net's UI as a whole. GPU-Plan.md's "no UI toolkit" applied only to the GPU driver work. OS-Plan §1 still lists "a GUI" among the non-goals; this plan replaces that line (§8).
+This is the goal for os.net's UI as a whole. GPU-Plan.md's "no UI toolkit" applied only to the GPU driver work. OS-Plan §1 no longer lists "a GUI" among the non-goals. The line now reads "a window system or compositor", this plan's own not-goal.
 
 **The phases, in order:**
 
@@ -169,7 +169,7 @@ U1's engine layers up to the display list do not need the front-end items, so th
 
 ## 8. Open decisions
 
-- **OS-Plan placement:** replace "a GUI" in §1's non-goals, record the decisions (D64 onwards), and decide whether U1–U6 are phases after P9 or a parallel track like the GPU plan.
+- **OS-Plan placement:** record the decisions (D64 onwards), and decide whether U1–U6 are phases after P9 or a parallel track like the GPU plan. The tracks are ranked against OS-Plan §8's purpose decision (12). The non-goal is replaced.
 - **The engine's questions** (fonts, image formats, glyph rasterising, threads) are in Blazor Native's `docs/Design.md` §7; references (Chromium) and the authoring model (Razor on the direct API) are decided.
 - **Input:** whether the PS/2 mouse is in U2 or waits; when USB HID through xHCI starts.
 - **Contributions to the OS interface (U5):** decided (user, 2026-11-29): panels through exports, trusted apps first, planned in Panels-Plan.md (System-UI-Plan U5.7). P9's isolated apps stay out of scope unless U6 asks for them.

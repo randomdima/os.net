@@ -16,7 +16,7 @@ Paths cited below are in this repository unless they name dotnet/runtime.
 These are the goals the design answers to. Each is followed by the refinement that makes it buildable.
 
 1. **Minimal bootstrap; everything else is regular .NET.** Only what cannot be JIT-compiled, or must run before the JIT exists, is compiled into the boot image. That means memory, the GC, trap handling, CPU bring-up, the scheduler core and the execution engine itself. Drivers, services and apps are IL, loaded and compiled at run time.
-2. **Official sources first; author glue in C#.** We take components from dotnet/runtime wherever one fits, unmodified and pinned to one release. That covers RyuJIT, ILC's type system, NativeAOT's managed runtime layer, CoreLib and the BCL, and later the standalone GC (§3.13). We write only what binds them to bare metal: the JIT-EE host, the OS ABI, the unwinder, and the GC's glue. Upstream C/C++ is acceptable inside the nucleus, as RyuJIT already is. We don't author new native code beyond thin glue.
+2. **Official sources first; author glue in C#.** For hardware, the official source is the specification, and code cites it (§5.2). We take components from dotnet/runtime wherever one fits, unmodified and pinned to one release. That covers RyuJIT, ILC's type system, NativeAOT's managed runtime layer, CoreLib and the BCL, and later the standalone GC (§3.13). We write only what binds them to bare metal: the JIT-EE host, the OS ABI, the unwinder, and the GC's glue. Upstream C/C++ is acceptable inside the nucleus, as RyuJIT already is. We don't author new native code beyond thin glue.
 3. **The runtime owns the machine.** It gets all RAM and all cores, since nothing else on the system needs them. Memory management and scheduling are therefore simpler than on a general-purpose OS, though not absent:
    - paging stays for the null page, guard pages and W^X;
    - collection and compaction stay because garbage and fragmentation still accumulate;
@@ -48,7 +48,7 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 **Non-goals for now:**
 - POSIX or Linux compatibility, and native (non-IL) user code;
-- multiple users, a GUI, globalization (invariant mode);
+- multiple users, a window system or compositor (the UI shows one full-screen document at a time, [UI-Plan.md](../4-apps/ui/UI-Plan.md)), globalization (invariant mode);
 - `Reflection.Emit`;
 - hardware memory isolation between apps: an isolated app is kept apart by its type universe, not by page tables (see §3.11).
 
@@ -526,29 +526,32 @@ Rejected for now, kept for reference:
 ## 5. Constraints carried forward
 
 ### 5.1 Nucleus coding rules
-- **No GC allocation, lazy class constructors, exceptions, or locks that GC-suspendable code can hold** in:
-  - interrupt handlers;
-  - the scheduler core;
-  - the allocator slow path;
-  - stop-the-world;
-  - the panic path.
-- **No managed code before `Modules.Initialize`** may touch reference-type statics.
-- **GC roots.** An object referenced only from unmanaged memory must also be reachable from a root: stacks, saved registers, TLS, statics, handles.
-- **Interrupt entry** saves full register and XSAVE state and keeps RSP 16-byte aligned. #DF, NMI and #MC use IST stacks. Native code is built `-mno-red-zone`.
-- **A null dereference while the kernel lock is held must panic**, not unwind. Today it unwinds; see [Tech-Debt.md](Tech-Debt.md).
-- **Lock order** (P4): the kernel lock, then a wait object's spinlock, then a CPU's timer lock, then one run-queue lock. The kernel lock is never taken under a spinlock (a CPU spinning for it may park for a collection), and no thread switches holding a lock, except the run-queue lock the switch hands to the next thread.
-- **Interrupts are off only for microseconds:** inside IRQ-safe locks (§3.8), the context switch, the idle loop's `sti; hlt`, and interrupt handlers, which only acknowledge and signal. Everything else runs with interrupts on. IF=0 time is measured per call site (Tech-Debt R24).
-- **Apps reach the nucleus only through the app ABI exports**, never through privileged entry points: the binder decides by the calling assembly (D19).
-
-These rules apply only to the nucleus. Host code is ordinary .NET.
+The rules for code compiled into the boot image live with the nucleus: [1-boot/README.md](../1-boot/README.md), "Kernel-world rules". They cover allocation-free paths, GC roots, faults with interrupts off, lock order, interrupt entry and handlers, the app ABI boundary, and citing the hardware manuals. They apply only to the nucleus. Host code is ordinary .NET.
 
 ### 5.2 Hardware access
 - **MMIO** uses volatile accesses at the register's native width.
 - **DMA memory** comes from the frame allocator.
 - **Privileged instructions** go through the asm shim's small C# facade, which is also the seam for host unit tests.
+- **Primary specifications.** Principle 2 applied to hardware: code follows the manual, not recalled practice or tutorials.
+  - Privileged mechanisms cite the Intel SDM, AMD APM, ACPI or PCI section they implement (the 1-boot rules).
+  - Drivers cite their device's specification: virtio 1.2 today; later NVMe and xHCI.
 
 ### 5.3 Version pinning
 All vendored and compiled-in upstream pieces come from one dotnet/runtime release (11.0.x): RyuJIT, the type system and compiler sources, the NativeAOT CoreLib, and the runtime pack. The JIT-EE GUID, the MethodTable layout and CoreLib internals must match exactly. Upgrading .NET is an explicit task gated by the full test matrix.
+
+Like any compatibility layer, the surface os.net binds to moves with every release. The policy:
+
+- **Patch releases** (11.0.x) are taken when one fixes something os.net meets. They keep the JIT-EE GUID and the layouts, so the test matrix decides.
+- **Major releases:** by default, the next LTS (12, November 2027). An STS release only for a feature a phase needs.
+- **Every major upgrade starts with a spike** that diffs what os.net binds to:
+  - the JIT-EE interface (`CorInfo*`, the GUID);
+  - the GC's interfaces (`IGCToCLR`, `GCToOSInterface`);
+  - the MethodTable layout and the CoreLib internals the runtime contract reaches;
+  - ILC's type-system sources;
+  - the `SystemNative_*` and other exports the BCL ABI serves.
+
+  It records each diff's size. The upgrade becomes a phase of its own when the diffs call for one.
+- **One version variable first** (Tech-Debt B6), so an upgrade starts from one edit.
 
 ### 5.4 Licensing
 - os.net is MIT, like dotnet/runtime.
@@ -791,7 +794,10 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 - **Exit criteria:** an isolated app talks to shared services through the same contracts; its crash or leaks cannot affect the other apps or the host.
 
 ### Later
-- **Real hardware:** uACPI, NVMe or AHCI, xHCI and HID, booting from USB on lab machines.
+- **Real hardware:**
+  - **First:** one lab machine boots from USB to the host's shell, logging on serial where it has a port and on the framebuffer console otherwise (Tech-Debt T23).
+    - It tests the nucleus's assumptions about firmware, ACPI, APIC and SMP for far less than the GPU's hardware track, so it is worth doing before GPU-Plan G0.
+  - **Then:** uACPI, NVMe or AHCI, xHCI and HID.
 - **TLS:** managed ciphers and keys.
 - **Isolation beyond type universes:** ring 3 domains or per-universe page tables behind the same contracts; quotas per universe (Tech-Debt C33); refusing unverifiable IL in isolated apps, so `unsafe` code cannot forge references; an asynchronous copying transport with cancellation (E28).
 - **Self-hosting:** ILC running on os.net and rebuilding its own boot image.
@@ -838,6 +844,14 @@ What to run before a commit:
   - long soak runs before closing P4 and P7.
 - **Performance baselines.** `make test TESTS=bench.runtime` runs the runtime microbenchmarks (2-runtime/common/tests/apps/RuntimeBench, the same assembly on stock .NET for reference); `make net-bench PROFILE=1` profiles 4-apps/web/Web's steady state. Record boot time, first-app time, Roslyn compile time, the network round trip and HTTP requests per second at the end of each phase, so moving code into the host world is measured, not assumed. The GPU's are a file the Venus tier judges every run against (`4-apps/graphics/tests/harness/gpu-baseline.json`, D54).
 - **SMP runs.** `make test SMP=n` runs the suites on n CPUs and `make test-smp` on 1, 2, 4 and 8 (P4); `make test TESTS=bench SMP=n` runs the scheduling benchmarks (`bench.*`, `2-runtime/threading/tests/apps/SchedBench`), which the plain suites skip.
+- **Verified on target.** Code for a platform, device or firmware is done only once it has run there:
+  - a driver on its device;
+  - a UI platform on its desktop or phone;
+  - nucleus machine code on real firmware.
+
+  Until then, its Tech-Debt item says "never run" and what was checked instead. Today that is every boot (all of them QEMU's, T23) and the Win32, X11 and Android UI platforms (W1, W20, W22).
+
+  A track starts no new target while two of its own targets have never run. With three today, the next UI platform (macOS, W18) waits.
 - **CI.** One configuration today. Add `-smp 1`, a firmware smoke subset for UEFI instead of the full suite twice, and KVM where the runner has it.
 
 ## 8. Open decisions
@@ -855,3 +869,17 @@ Handed to implementation; each is decided when its phase starts.
 9. ~~Object sharing between apps~~: settled in P6 (§3.11, D34).
 10. ~~Hard-isolation proxies~~: settled in P9 (D44).
 11. ~~Whether the framebuffer console survives in the nucleus~~: it does, for boot, panics and recovery (D22).
+12. **Purpose and audience.** §1 says how os.net is built, not whom it is for.
+    - The layering (§3.14) made two products visible:
+      - **the OS** (layers 1–3): a demonstration, with measurements, that .NET can be the native platform;
+      - **the portable stack** (layer 4): the UI engine, its components and platforms, and the SDK, which run on stock .NET without os.net.
+    - Decide which is primary and what each is for.
+    - The tracks (UI-Plan, GPU-Plan's hardware track, Runtime-Perf-Plan; Blazor Native's Cross-Platform-Plan is its own project's) are then ranked against that answer before they start.
+13. **Public names.** "os.net" is a working name. Before the first public release, or the SDK's first outside user, choose names for:
+    - the OS;
+    - ~~the portable stack, if it stands alone~~: it does, as **Blazor Native** (2026-11-29), a project of its own (`BlazorNative.*`); os.net is one of its runtimes and consumes its packages.
+
+    Constraints and costs:
+    - **Trademark.** Microsoft's trademark guidelines ask that its product names stay out of others' product and domain names; compatibility may be stated instead ("runs .NET"). `.NET` is not on Microsoft's trademark list (November 2026), but the list says it is non-exhaustive.
+    - **Domain.** Another party has held the domain os.net since 1997.
+    - **Cost.** A rename touches 30 of 76 projects and what apps reference. It therefore goes with the Tech-Debt L1/L6 split, which changes those references anyway.

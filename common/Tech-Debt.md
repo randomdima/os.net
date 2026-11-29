@@ -8,13 +8,19 @@ Defects, cleanups and simplifications found in the code review of 2026-11-26 (co
 
 Remove an item when it is fixed: git history keeps the record. Line numbers are as of the review and will drift.
 
+- **A fix cites its evidence:** the faulting site, a reproducer, or a test that failed before the fix and passes after it. A plausible cause without one is a lead, and the item stays open.
+- **An item whose root cause is unknown stays open.** Not recurring is not a fix.
+  - It closes when the cause is found, or by a recorded decision to stop chasing it that says what would reopen it.
+  - Until then it keeps its trap: what to record on the next occurrence.
+- **Never run.** Code written for a target it has never run on (a device, a desktop, a phone, real firmware) has an item. The item says "never run" and what was checked instead (OS-Plan.md §7, "Verified on target").
+
 ## Where each item is
 
 Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones that span layers (build, tests, layering). IDs are stable: a reference such as `Tech-Debt C28` finds its row through this index.
 
 | Layer | Items |
 |---|---|
-| [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R27, R28, R36, R37, R38, R39, R40, R41, R14, R15, R16, R17, R18, R24, R25, S46, S35, T5, T19, T20 |
+| [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R27, R28, R36, R37, R38, R39, R40, R41, R14, R15, R16, R17, R18, R24, R25, S46, S35, T5, T19, T20, T23 |
 | [2-runtime](../2-runtime/Tech-Debt.md) | C31, C32, C33, C34, E38, E5, E10, E13, E20, E21, E22, E23, E24, E25, E29, E33, E34, E32, E27, E35, E36, S40, B15, B17, B19, T4, T11 |
 | [3-system](../3-system/Tech-Debt.md) | C30, E39, E26, S31, S32, S27, S36, S38, S39, S41, S44, S45, S48, S49, S29, S34, S30, T16, T18, L1, L6 |
 | [4-apps](../4-apps/Tech-Debt.md) | E28, S47, T17, L5 |
