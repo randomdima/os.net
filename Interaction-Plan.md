@@ -240,4 +240,25 @@ Each stage is a commit with its own tests, and results go into §9.
 
 ## 9. Results
 
-None yet.
+**U3.0 result (done, 2026-11-29).** Style changes are classified, and a paint-only change skips layout. A view with nothing dirty does nothing. htmlview draws only when the page changed.
+
+- **Classification:**
+  - `properties.txt` marks the paint-only properties: colours, backgrounds, radii, opacity, visibility, z-index, text decoration. The generator turns them into a mask per computed-style group.
+  - `ComputedStyle.Compare` says what a restyle changed (`StyleChange` None, Paint or Layout), comparing groups by reference and then slot by slot.
+  - `StyleEngine.Style` marks an element for layout, for paint only, or for nothing, and reports the largest change.
+  - `NodeFlags` gained `ChildPaintDirty`, so the document's flags tell a frame which stages to run.
+- **`DocumentView`** (in `OsNet.Ui`) runs a frame's stages over a document: style what is dirty; lay out on a layout change or a new viewport; otherwise re-point the boxes at their elements' new styles (`LayoutEngine.RefreshStyles`) and keep layout's results; then paint. htmlview's page runs through it, and its loop presents only when something changed.
+- **Tests:** `IncrementalTests` apply each change to a laid-out view and to a fresh one before its first pass, and compare the display lists, on all seven reference pages. The changes are paint-only properties on every third element, layout properties, an inherited colour reaching text and anonymous boxes, and a text change. They also check that nothing dirty, or a restyle to the same values, changes nothing, and that a new size lays out again.
+- **Measured** with `htmlview --changes N --target ID` on the spike's page (2,852 elements; `htmlspike 4 1 page PATH` writes it), changing the style attribute of the `toggle` section, which has a few hundred descendants. Venus guest under KVM, on the screen, warm, mean of 100 changes:
+
+  | Change | Style | Layout | Paint | Instances | Frame | Allocated |
+  |---|---|---|---|---|---|---|
+  | Paint-only (background) | 0.51 ms | — | 0.52 ms | 0.07 ms | 0.06 ms | 130 KB |
+  | Layout (padding) | 0.48 ms | 4.78 ms | 0.49 ms | 0.07 ms | 0.08 ms | 4.5 MB |
+
+  - A paint-only change costs about 1.2 ms of the UI thread; a layout change about 5.9 ms, within a 60 Hz frame but nowhere near free.
+  - The restyle includes parsing the style attribute, so it is above the 0.15 ms class-toggle budget.
+- **Decided by these numbers:**
+  - **Partition splicing and partial instance updates are not needed yet.** Repainting the whole list costs about 0.5 ms, and the renderer culls to the viewport (16 quads and 272 glyphs here), so its update costs 0.07 ms. They stay with U3.7 for when damage-limited redraw needs them.
+  - **Layout's allocations are the open cost.** A layout change allocates 4.5 MB, because the box tree and its used values are built anew. That is acceptable for a hover, and not for animating a length every frame: §3.1 B (keeping the box tree, caching measurements) comes back at U3.6 if animations of lengths are to run without collections.
+- **The hover-frame budget (§8), proposed:** at most 2 ms of the UI thread for a paint-only change and at most 8 ms for a layout change, on this page in the guest. It is to be confirmed with the user.

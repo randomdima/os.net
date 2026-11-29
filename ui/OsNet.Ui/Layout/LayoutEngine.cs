@@ -50,6 +50,25 @@ namespace OsNet.Ui.Layout
             Block.Layout(Root, ViewportWidth, ViewportHeight);
             Positioned.LayoutDeferred();
             Place(Root, 0, 0);
+            document.ClearFlags(NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty);
+        }
+
+        /// <summary>
+        /// Points every box at its element's current style, after a restyle that changed only paint-only properties
+        /// (<see cref="Style.StyleChange.Paint"/>): the used values stand, and paint reads the new colours. Text and
+        /// anonymous boxes share the style of the box they are in, as BoxTreeBuilder gives it them.
+        /// </summary>
+        public void RefreshStyles()
+        {
+            if (Root != null)
+                Refresh(Root, Root.Style);
+        }
+
+        private static void Refresh(LayoutBox box, Style.ComputedStyle parent)
+        {
+            box.Style = box.Element?.Style ?? parent;
+            foreach (LayoutBox child in box.Children)
+                Refresh(child, box.Style);
         }
 
         /// <summary>The pieces of <paramref name="text"/> on each line, in the page.</summary>

@@ -45,8 +45,8 @@ def parse():
                 raise SystemExit(f'{SOURCE.name}:{number}: a shorthand is "NAME = LONGHANDS | EXPANSION"')
             shorthands.append((name, members.split(), EXPANSIONS[fields[1]]))
             continue
-        if len(fields) != 5 or fields[1] not in ('inherited', 'not'):
-            raise SystemExit(f'{SOURCE.name}:{number}: a longhand is "NAMES | inherited|not | GROUP | GRAMMAR | INITIAL"')
+        if len(fields) not in (5, 6) or fields[1] not in ('inherited', 'not') or fields[5:] not in ([], ['paint']):
+            raise SystemExit(f'{SOURCE.name}:{number}: a longhand is "NAMES | inherited|not | GROUP | GRAMMAR | INITIAL [| paint]"')
         grammar, values = fields[3], None
         if grammar.startswith('keyword:'):
             values = grammar[len('keyword:'):].split()
@@ -54,7 +54,7 @@ def parse():
             grammar = 'keyword'
         for name in fields[0].split():
             longhands.append({'name': name, 'inherited': fields[1] == 'inherited', 'group': fields[2], 'grammar': grammar,
-                              'keywords': values, 'initial': fields[4]})
+                              'keywords': values, 'initial': fields[4], 'paint': fields[5:] == ['paint']})
     names = [p['name'] for p in longhands]
     for name, members, _ in shorthands:
         unknown = [m for m in members if m not in names]
@@ -120,6 +120,15 @@ def generate():
     out += [f'            {slot},' for slot in slots]
     out += ['        ];', '', '        /// <summary>How many properties each group holds.</summary>', '        private static readonly byte[] GroupSizes =', '        [']
     out += [f'            {counts[g]},' for g in groups]
+    out += ['        ];', '',
+            '        /// <summary>Per group, a bit per slot whose property needs only a repaint when it changes (properties.txt\'s "paint").</summary>',
+            '        private static readonly ulong[] PaintOnlySlots =', '        [']
+    for g in groups:
+        members = [p for p in longhands if p['group'] == g]
+        if len(members) > 64:
+            raise SystemExit(f'{SOURCE.name}: group {g} has more than 64 properties')
+        mask = sum(1 << i for i, p in enumerate(members) if p['paint'])
+        out.append(f'            0x{mask:X}UL,')
     out += ['        ];', '', '        private static readonly CssGrammar[] Grammars =', '        [']
     out += [f'            CssGrammar.{pascal(p["grammar"])},' for p in longhands]
     out += ['        ];', '', '        private static readonly string[] InitialTexts =', '        [']

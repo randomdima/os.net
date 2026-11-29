@@ -654,6 +654,24 @@ namespace OsNet.Ui.Css
             12,
         ];
 
+        /// <summary>Per group, a bit per slot whose property needs only a repaint when it changes (properties.txt's "paint").</summary>
+        private static readonly ulong[] PaintOnlySlots =
+        [
+            0x20UL,
+            0x0UL,
+            0x0UL,
+            0x0UL,
+            0x0UL,
+            0xF00UL,
+            0xFUL,
+            0x3UL,
+            0x3UL,
+            0x1UL,
+            0x3UL,
+            0x0UL,
+            0x0UL,
+        ];
+
         private static readonly CssGrammar[] Grammars =
         [
             CssGrammar.Keyword,

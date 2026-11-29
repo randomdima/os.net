@@ -1,0 +1,80 @@
+using System.Diagnostics;
+using OsNet.Ui.Dom;
+using OsNet.Ui.Layout;
+using OsNet.Ui.Paint;
+using OsNet.Ui.Style;
+
+namespace OsNet.Ui
+{
+    /// <summary>What <see cref="DocumentView.Update"/> redid.</summary>
+    public enum ViewChange : byte
+    {
+        /// <summary>Nothing was dirty: the display list is as it was.</summary>
+        None,
+
+        /// <summary>Restyled and painted again, layout kept: only paint-only properties changed.</summary>
+        Repainted,
+
+        LaidOut,
+    }
+
+    /// <summary>
+    /// A document's stages for one viewport (Interaction-Plan.md §3.1, U3.0): style what is dirty, lay out only when a
+    /// layout-affecting change or a new size asks for it, and paint when anything changed. A frame with nothing dirty
+    /// costs a look at the document's flags.
+    /// </summary>
+    /// <remarks>Painting is whole: measurements decide whether partitions are repainted and spliced instead (§8).</remarks>
+    public sealed class DocumentView(Document document, StyleEngine style, LayoutEngine layout)
+    {
+        private readonly Painter _painter = new Painter(layout);
+        private float _width = -1, _height = -1;
+
+        public Document Document => document;
+        public LayoutEngine Layout => layout;
+        public DisplayList List { get; } = new DisplayList();
+
+        /// <summary>The last <see cref="Update"/>'s stage times, in milliseconds (0 for a stage that did not run).</summary>
+        public double StyleMilliseconds { get; private set; }
+        public double LayoutMilliseconds { get; private set; }
+        public double PaintMilliseconds { get; private set; }
+
+        /// <summary>Brings <see cref="List"/> up to date with the document at this viewport size.</summary>
+        public ViewChange Update(float width, float height)
+        {
+            StyleMilliseconds = LayoutMilliseconds = PaintMilliseconds = 0;
+            bool resized = width != _width || height != _height;
+            if (resized)
+            {
+                style.SetViewport(width, height, document);
+                (_width, _height) = (width, height);
+            }
+            if ((document.Flags & NodeFlags.AnyDirty) == 0)
+                return ViewChange.None;
+            long start = Stopwatch.GetTimestamp();
+            style.Style(document);
+            long styled = Stopwatch.GetTimestamp();
+            StyleMilliseconds = Milliseconds(start, styled);
+            ViewChange change;
+            if (resized || (document.Flags & (NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty)) != 0)
+            {
+                layout.Layout(document, width, height);
+                change = ViewChange.LaidOut;
+            }
+            else if ((document.Flags & (NodeFlags.PaintDirty | NodeFlags.ChildPaintDirty)) != 0)
+            {
+                layout.RefreshStyles();
+                change = ViewChange.Repainted;
+            }
+            else
+                return ViewChange.None;                 // restyled to the same values
+            long laidOut = Stopwatch.GetTimestamp();
+            LayoutMilliseconds = change == ViewChange.LaidOut ? Milliseconds(styled, laidOut) : 0;
+            _painter.Paint(List);
+            document.ClearFlags(NodeFlags.PaintDirty | NodeFlags.ChildPaintDirty);
+            PaintMilliseconds = Milliseconds(laidOut, Stopwatch.GetTimestamp());
+            return change;
+        }
+
+        private static double Milliseconds(long from, long to) => (to - from) * 1000.0 / Stopwatch.Frequency;
+    }
+}

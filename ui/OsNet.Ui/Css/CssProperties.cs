@@ -16,6 +16,12 @@ namespace OsNet.Ui.Css
 
         public static int GroupCount => GroupSizes.Length;
 
+        /// <summary>A change of the property needs only a repaint, never layout (Interaction-Plan.md §3.1).</summary>
+        public static bool IsPaintOnly(CssProperty property) => (PaintOnlySlots[(int)Group(property)] >> Slot(property) & 1) != 0;
+
+        /// <summary>A bit per slot of <paramref name="group"/>: set where <see cref="IsPaintOnly"/> is.</summary>
+        internal static ulong PaintOnlyMask(CssGroup group) => PaintOnlySlots[(int)group];
+
         /// <summary>The properties of <paramref name="group"/>, in slot order.</summary>
         public static ReadOnlySpan<CssProperty> PropertiesOf(CssGroup group) => GroupMembers.Table[(int)group];
 

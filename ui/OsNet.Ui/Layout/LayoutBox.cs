@@ -59,7 +59,7 @@ namespace OsNet.Ui.Layout
 
         /// <summary>The element that generated the box; null for an anonymous box or a text run.</summary>
         public Element Element { get; }
-        public ComputedStyle Style { get; }
+        public ComputedStyle Style { get; internal set; }
         public TextNode Text { get; }
         public LayoutBox Parent { get; internal set; }
         public List<LayoutBox> Children { get; } = new List<LayoutBox>();

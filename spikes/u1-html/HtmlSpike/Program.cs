@@ -17,6 +17,14 @@ var corpus = new Corpus(scale);
 Console.WriteLine($"{P}: {corpus.ElementCount} elements, {corpus.RuleCount} rules, html {corpus.Html.Length / 1024} KiB, " +
                   $"css {corpus.Css.Length / 1024} KiB, {Environment.ProcessorCount} CPUs");
 
+if (args.Length > 3 && args[2] == "page")
+{
+    // The page as a file with its stylesheet, for htmlview (Interaction-Plan.md U3.0's change measurements).
+    File.WriteAllText(args[3], "<!DOCTYPE html>" + corpus.Html);
+    Console.WriteLine($"{P}: page written to {args[3]}");
+    return 0;
+}
+
 if (args.Length > 2 && args[2] == "parse")
 {
     Bench.Run(P, "mini.parse_html", iterations, () => Mini.HtmlParser.Parse(corpus.Html, new Mini.Atoms()).ElementCount);

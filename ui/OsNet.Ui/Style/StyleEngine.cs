@@ -114,9 +114,17 @@ namespace OsNet.Ui.Style
                 document.DocumentElement.MarkDirty(NodeFlags.StyleDirty);
         }
 
-        /// <summary>Styles what is dirty: every subtree whose root is style-dirty, found through the child flags.</summary>
+        /// <summary>The most a <see cref="Style"/> call changed: what the next stages must redo (Interaction-Plan.md §3.1).</summary>
+        public StyleChange LastChange { get; private set; }
+
+        /// <summary>
+        /// Styles what is dirty: every subtree whose root is style-dirty, found through the child flags. Each restyled
+        /// element whose computed style changed is marked for layout, or only for paint when nothing but paint-only
+        /// properties changed (<see cref="ComputedStyle.Compare"/>).
+        /// </summary>
         public void Style(Document document)
         {
+            LastChange = StyleChange.None;
             Element root = document.DocumentElement;
             if (root == null)
                 return;
@@ -131,13 +139,20 @@ namespace OsNet.Ui.Style
             bool restyle = force || (element.Flags & NodeFlags.StyleDirty) != 0 || element.Style == null;
             if (restyle)
             {
+                ComputedStyle before = element.Style;
                 element.Style = Compute(element, parent);
                 if (element.Parent is Document && element.Style.FontSize != _rootFontSize)
                 {
                     _rootFontSize = element.Style.FontSize;
                     _cache.Clear();                     // rem lengths of every cached style were resolved against the old size
                 }
-                element.MarkDirty(NodeFlags.LayoutDirty | NodeFlags.PaintDirty);
+                StyleChange change = ComputedStyle.Compare(before, element.Style);
+                if (change == StyleChange.Layout)
+                    element.MarkDirty(NodeFlags.LayoutDirty | NodeFlags.PaintDirty);
+                else if (change == StyleChange.Paint)
+                    element.MarkDirty(NodeFlags.PaintDirty);
+                if (change > LastChange)
+                    LastChange = change;
             }
             bool descend = restyle || (element.Flags & NodeFlags.ChildStyleDirty) != 0;
             element.Flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty);

@@ -2,8 +2,9 @@
 # turns it into Properties.g.cs (ids, names, inheritance, groups, grammars, initial values, keyword atoms, shorthands),
 # so nothing can drift apart; `make ui-test` checks the generated file is current. U1's subset is UI-Plan.md §4.5's.
 #
-# Longhands:   NAMES | inherited or not | GROUP | GRAMMAR | INITIAL
-#   NAMES may be several properties that share everything else. GROUP is the computed-style group (§4.5): small
+# Longhands:   NAMES | inherited or not | GROUP | GRAMMAR | INITIAL [| paint]
+#   NAMES may be several properties that share everything else. "paint" marks a property whose change needs only a
+#   repaint, never layout (Interaction-Plan.md §3.1): colours, backgrounds, radii, opacity, visibility, z-index. GROUP is the computed-style group (§4.5): small
 #   groups, so a style computes only the groups its rules touch and shares the rest.
 #   GRAMMAR is a name CssValueParser knows, or "keyword: K..." for a property that takes only those keywords.
 #   INITIAL is CSS text, parsed with the property's own grammar.
@@ -24,27 +25,27 @@ margin-top margin-right margin-bottom margin-left | not | margin | length-percen
 padding-top padding-right padding-bottom padding-left | not | padding | non-negative-length-percentage | 0
 box-sizing | not | box | keyword: content-box border-box | content-box
 overflow-x overflow-y | not | box | keyword: visible hidden clip scroll auto | visible
-z-index | not | box | integer-or-auto | auto
+z-index | not | box | integer-or-auto | auto | paint
 vertical-align | not | box | vertical-align | baseline
 
 # ---- border
 border-top-width border-right-width border-bottom-width border-left-width | not | border | border-width | medium
 border-top-style border-right-style border-bottom-style border-left-style | not | border | keyword: none hidden solid dashed dotted double groove ridge inset outset | none
-border-top-color border-right-color border-bottom-color border-left-color | not | border | color | currentcolor
-border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | not | radius | non-negative-length-percentage | 0
+border-top-color border-right-color border-bottom-color border-left-color | not | border | color | currentcolor | paint
+border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | not | radius | non-negative-length-percentage | 0 | paint
 
 # ---- background and visual effects
-background-color | not | background | color | transparent
-background-image | not | background | image | none
-opacity | not | visual | alpha | 1
-visibility | inherited | visual | keyword: visible hidden | visible
+background-color | not | background | color | transparent | paint
+background-image | not | background | image | none | paint
+opacity | not | visual | alpha | 1 | paint
+visibility | inherited | visual | keyword: visible hidden | visible | paint
 
 # ---- text and fonts
-color | inherited | text | color | black
+color | inherited | text | color | black | paint
 text-align | inherited | text | keyword: start end left right center justify | start
 white-space | inherited | text | keyword: normal pre nowrap pre-wrap pre-line break-spaces | normal
-text-decoration-line | not | decoration | decoration-line | none
-text-decoration-color | not | decoration | color | currentcolor
+text-decoration-line | not | decoration | decoration-line | none | paint
+text-decoration-color | not | decoration | color | currentcolor | paint
 font-family | inherited | font | font-family | Liberation Sans
 font-size | inherited | font | font-size | medium
 font-weight | inherited | font | font-weight | normal

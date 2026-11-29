@@ -29,14 +29,31 @@ namespace OsNet.Ui.Style
             object[] own = Objects;
             for (int i = 0; i < objects.Length; i++)
             {
-                object mine = own?[i], theirs = objects[i];
-                if (ReferenceEquals(mine, theirs))
-                    continue;
-                if (mine is FontFamily[] a && theirs is FontFamily[] b ? !a.AsSpan().SequenceEqual(b) : !Equals(mine, theirs))
+                if (!SameObject(own?[i], objects[i]))
                     return false;
             }
             return true;
         }
+
+        /// <summary>Whether this group and <paramref name="other"/> hold equal values at <paramref name="slot"/>.</summary>
+        internal bool SameSlot(StyleGroup other, int slot)
+            => System.Runtime.InteropServices.MemoryMarshal.Cast<CompactValue, ulong>(Values)[slot]
+               == System.Runtime.InteropServices.MemoryMarshal.Cast<CompactValue, ulong>(other.Values)[slot]
+               && SameObject(Objects?[slot], other.Objects?[slot]);
+
+        private static bool SameObject(object mine, object theirs)
+            => ReferenceEquals(mine, theirs) || (mine is FontFamily[] a && theirs is FontFamily[] b ? a.AsSpan().SequenceEqual(b) : Equals(mine, theirs));
+    }
+
+    /// <summary>What a restyle changed, and so which stages must run again (Interaction-Plan.md §3.1, §4.2).</summary>
+    public enum StyleChange : byte
+    {
+        None,
+
+        /// <summary>Only properties marked "paint" in properties.txt: layout's results stand.</summary>
+        Paint,
+
+        Layout,
     }
 
     /// <summary>The custom properties in effect on an element, inherited down the tree: immutable, sorted by name atom.</summary>
@@ -120,5 +137,31 @@ namespace OsNet.Ui.Style
         public CssValue this[CssProperty property] => Groups[(int)CssProperties.Group(property)].Get(CssProperties.Slot(property));
 
         public StyleGroup Group(CssGroup group) => Groups[(int)group];
+
+        /// <summary>What going from <paramref name="before"/> (null: no style yet) to <paramref name="after"/> needs: groups shared by reference are equal.</summary>
+        public static StyleChange Compare(ComputedStyle before, ComputedStyle after)
+        {
+            if (before == null)
+                return StyleChange.Layout;
+            if (ReferenceEquals(before, after))
+                return StyleChange.None;
+            StyleChange change = StyleChange.None;
+            for (int group = 0; group < after.Groups.Length; group++)
+            {
+                StyleGroup old = before.Groups[group], current = after.Groups[group];
+                if (ReferenceEquals(old, current))
+                    continue;
+                ulong paintOnly = CssProperties.PaintOnlyMask((CssGroup)group);
+                for (int slot = 0; slot < current.Values.Length; slot++)
+                {
+                    if (old.SameSlot(current, slot))
+                        continue;
+                    if ((paintOnly >> slot & 1) == 0)
+                        return StyleChange.Layout;
+                    change = StyleChange.Paint;
+                }
+            }
+            return change;
+        }
     }
 }

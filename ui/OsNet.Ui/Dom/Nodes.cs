@@ -15,6 +15,10 @@ namespace OsNet.Ui.Dom
         LayoutDirty = 4,
         ChildLayoutDirty = 8,
         PaintDirty = 16,
+        ChildPaintDirty = 32,
+
+        /// <summary>Every flag that asks a stage to run.</summary>
+        AnyDirty = StyleDirty | ChildStyleDirty | LayoutDirty | ChildLayoutDirty | PaintDirty | ChildPaintDirty,
     }
 
     /// <summary>A node of a document: element, text, comment, or the document itself (UI-Engine-Plan.md §4.2).</summary>
@@ -58,7 +62,8 @@ namespace OsNet.Ui.Dom
         {
             Flags |= flags;
             NodeFlags up = ((flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty)) != 0 ? NodeFlags.ChildStyleDirty : 0)
-                           | ((flags & (NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty)) != 0 ? NodeFlags.ChildLayoutDirty : 0);
+                           | ((flags & (NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty)) != 0 ? NodeFlags.ChildLayoutDirty : 0)
+                           | ((flags & (NodeFlags.PaintDirty | NodeFlags.ChildPaintDirty)) != 0 ? NodeFlags.ChildPaintDirty : 0);
             for (ParentNode parent = Parent; parent != null && (parent.Flags & up) != up; parent = parent.Parent)
                 parent.Flags |= up;
         }
@@ -69,6 +74,19 @@ namespace OsNet.Ui.Dom
     {
         private protected ParentNode(Document document) : base(document)
         {
+        }
+
+        /// <summary>Clears <paramref name="flags"/> on this node and every descendant: a stage that ran over the whole tree.</summary>
+        internal void ClearFlags(NodeFlags flags)
+        {
+            Flags &= ~flags;
+            for (Node child = FirstChild; child != null; child = child.NextSibling)
+            {
+                if (child is ParentNode parent)
+                    parent.ClearFlags(flags);
+                else
+                    child.Flags &= ~flags;
+            }
         }
 
         public Node FirstChild { get; private set; }

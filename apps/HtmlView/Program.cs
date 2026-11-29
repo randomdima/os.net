@@ -11,19 +11,21 @@ using OsNet.Ui.Style;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
 
-// htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N]:
+// htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N] [--changes N [--target ID]]:
 // shows a markup file full screen (UI-Engine-Plan.md §4.11), drawing a frame only when something changed: the page, or
 // the screen's size. SECONDS (before or after PATH) 0, the default, runs until the app is stopped; --hold ignores the
 // stop request. Off screen (--offscreen, or no screen) it renders one frame at --size, or at the page's osnet-viewport.
 // --dump writes the first frame as a binary PPM. --check fails when the page has errors. --fonts defaults to the app's
 // fonts directory, else /disk/fonts. --device prefers a Vulkan device by name (llvmpipe: lavapipe). --frames N measures
 // steady frames: the page painted and presented N more times, with what each costs the app thread and allocates.
+// --changes N measures a paint-only and a layout change N times each, with each stage's cost, on the element with id
+// --target ID (default: the one under the viewport's middle).
 // On the screen it reports each click with the element under it (Input-Plan.md I5).
 const string App = "htmlview";
 ViewerOptions options = ViewerOptions.Parse(args, out string error);
 if (options == null)
 {
-    Console.WriteLine($"{App}: {error}; usage: {App} PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME]");
+    Console.WriteLine($"{App}: {error}; usage: {App} PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME] [--frames N] [--changes N [--target ID]]");
     return 2;
 }
 if (!File.Exists(options.Path))
@@ -91,6 +93,8 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
             Console.WriteLine($"{App}: off screen over {options.Frames} frames: {Stopwatch.GetElapsedTime(start).TotalMilliseconds / options.Frames:F3} ms each (instances, record, submit, wait), " +
                 $"{(GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / options.Frames} B allocated per frame");
         }
+        if (options.Changes > 0)
+            page.MeasureChanges(renderer, width, height, () => { long t = Stopwatch.GetTimestamp(); target.Render(renderer); return Stopwatch.GetElapsedTime(t).TotalMilliseconds; }, options.Changes, options.Target, App);
         if (options.Dump != null)
         {
             Ppm.Write(options.Dump, frame, width, height);
@@ -106,6 +110,8 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     Console.WriteLine($"{App}: first frame presented, {cost:F2} ms on the app thread");
     if (options.Frames > 0)
         page.MeasureFrames(renderer, screen, options.Frames, App);
+    if (options.Changes > 0)
+        page.MeasureChanges(renderer, screen.Width, screen.Height, () => screen.Present(), options.Changes, options.Target, App);
     if (options.Dump != null && screen.FrameRead)
     {
         Ppm.Write(options.Dump, screen.Frame, screen.Width, screen.Height);
@@ -113,15 +119,16 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     }
     var clock = Stopwatch.StartNew();
     int frames = 1;
-    // Nothing changes by itself: the screen's size is polled, and a frame is drawn only when it changed.
+    // A frame is drawn only when the page changed (Interaction-Plan.md §4.1): input, or the screen's size, which is polled.
     while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
     {
         if (!pointer.Process(250))
             stopping.WaitHandle.WaitOne(250);
-        if (!screen.CheckResized())
+        bool resized = screen.CheckResized();
+        if (resized)
+            Console.WriteLine($"{App}: the screen is now {screen.Width}x{screen.Height}: laid out again");
+        if (!page.Render(renderer, screen.Width, screen.Height, resized ? App : null))
             continue;
-        Console.WriteLine($"{App}: the screen is now {screen.Width}x{screen.Height}: laid out again");
-        page.Render(renderer, screen.Width, screen.Height, App);
         screen.Present();
         frames++;
     }
@@ -133,9 +140,8 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
 internal sealed class Page
 {
     private readonly Document _document;
-    private readonly StyleEngine _style;
     private readonly LayoutEngine _layout;
-    private readonly DisplayList _list = new DisplayList();
+    private readonly DocumentView _view;
     private readonly AtomTable _atoms;
 
     public Page(string path, string fonts)
@@ -155,13 +161,15 @@ internal sealed class Page
         }
         var textPort = TextPort.Load(fonts);
         Glyphs = new GlyphCache(textPort);
-        _style = new StyleEngine(atoms, sheets, 1280, 800, Diagnostics);
+        var style = new StyleEngine(atoms, sheets, 1280, 800, Diagnostics);
         // U1's pages are static: every image is decoded (off this thread) before the first layout.
         Images.LoadAsync(_document, path, new FileResources(), Diagnostics).GetAwaiter().GetResult();
         _layout = new LayoutEngine(textPort, Diagnostics) { Images = Images };
+        _view = new DocumentView(_document, style, _layout);
     }
 
-    public DisplayList List => _list;
+    public Document Document => _document;
+    public DisplayList List => _view.List;
     public Diagnostics Diagnostics { get; }
     public IGlyphCache Glyphs { get; }
     public ImageStore Images { get; } = new ImageStore();
@@ -169,22 +177,23 @@ internal sealed class Page
     /// <summary>The size the page asks to be seen at (its osnet-viewport), if any.</summary>
     public (int Width, int Height)? Viewport { get; }
 
-    public void Render(UiRenderer renderer, int width, int height, string app)
+    /// <summary>Brings the renderer up to date with the page at this size; false when nothing changed. <paramref name="app"/>: print what each stage cost.</summary>
+    public bool Render(UiRenderer renderer, int width, int height, string app = null)
     {
+        ViewChange change = _view.Update(width, height);
+        if (change == ViewChange.None)
+            return false;
         long start = Stopwatch.GetTimestamp();
-        _style.SetViewport(width, height, _document);
-        _style.Style(_document);
-        long styled = Stopwatch.GetTimestamp();
-        _layout.Layout(_document, width, height);
-        long laidOut = Stopwatch.GetTimestamp();
-        new Painter(_layout).Paint(_list);
-        long painted = Stopwatch.GetTimestamp();
-        renderer.SetDisplayList(_list);
-        long consumed = Stopwatch.GetTimestamp();
-        static double Ms(long from, long to) => (to - from) * 1000.0 / Stopwatch.Frequency;
-        Console.WriteLine($"{app}: style {Ms(start, styled):F2} ms, layout {Ms(styled, laidOut):F2} ms, paint {Ms(laidOut, painted):F2} ms " +
-            $"({_list.Commands.Count} commands), instances {Ms(painted, consumed):F2} ms ({renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.ImageCount} images, {renderer.BatchCount} draws)");
+        renderer.SetDisplayList(_view.List);
+        LastInstancesMilliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (app != null)
+            Console.WriteLine($"{app}: style {_view.StyleMilliseconds:F2} ms, layout {_view.LayoutMilliseconds:F2} ms, paint {_view.PaintMilliseconds:F2} ms " +
+                $"({_view.List.Commands.Count} commands), instances {LastInstancesMilliseconds:F2} ms ({renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.ImageCount} images, {renderer.BatchCount} draws)");
+        return true;
     }
+
+    public DocumentView View => _view;
+    public double LastInstancesMilliseconds { get; private set; }
 
     /// <summary>
     /// Steady frames: the page painted again into its display list, the renderer's instances rebuilt and a frame
@@ -193,15 +202,16 @@ internal sealed class Page
     public void MeasureFrames(UiRenderer renderer, UiScreen screen, int frames, string app)
     {
         var painter = new Painter(_layout);
+        DisplayList list = _view.List;
         double paint = 0, instances = 0, present = 0, acquire = 0;
         long allocated = 0;
         for (int i = 0; i < 2 * frames; i++)
         {
             bool measured = i >= frames;
             long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
-            painter.Paint(_list);
+            painter.Paint(list);
             long painted = Stopwatch.GetTimestamp();
-            renderer.SetDisplayList(_list);
+            renderer.SetDisplayList(list);
             long built = Stopwatch.GetTimestamp();
             double presented = screen.Present();
             if (!measured)
@@ -220,14 +230,75 @@ internal sealed class Page
     public string ElementAt(int x, int y)
     {
         Element element = _layout.ElementAt(_document, LayoutUnits.FromPixels(x + 0.5f), LayoutUnits.FromPixels(y + 0.5f));
-        if (element == null)
-            return "nothing";
+        return element == null ? "nothing" : ElementName(element);
+    }
+
+    private static Element FindById(Element element, int id)
+    {
+        if (element.Id == id)
+            return element;
+        for (Element child = element.FirstElementChild; child != null; child = child.NextElementSibling)
+        {
+            if (FindById(child, id) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    private string ElementName(Element element)
+    {
         var name = new StringBuilder(_atoms.Name(element.Tag));
         if (element.Id != AtomTable.None)
             name.Append('#').Append(_atoms.Name(element.Id));
         foreach (int atom in element.Classes)
             name.Append('.').Append(_atoms.Name(atom));
         return name.ToString();
+    }
+
+    /// <summary>
+    /// The change paths (Interaction-Plan.md U3.0): the element under the viewport's middle gets a paint-only change (its
+    /// background) and a layout change (its left padding), <paramref name="changes"/> times each after as many to warm up;
+    /// what each stage and the frame cost per change, and what a change allocates on this thread.
+    /// </summary>
+    public void MeasureChanges(UiRenderer renderer, int width, int height, Func<double> frame, int changes, string targetId, string app)
+    {
+        Element target = targetId != null ? FindById(_document.DocumentElement, _atoms.Intern(targetId))
+            : _layout.ElementAt(_document, LayoutUnits.FromPixels(width / 2f), LayoutUnits.FromPixels(height / 2f));
+        target ??= _document.DocumentElement;
+        int styleAttribute = _atoms.Intern("style");
+        string original = target.GetAttribute(styleAttribute);
+        string[][] variants = [["background-color: #fedcba", "background-color: #abcdef"], ["padding-left: 1px", "padding-left: 2px"]];
+        string[] names = ["paint-only", "layout"];
+        for (int kind = 0; kind < variants.Length; kind++)
+        {
+            double style = 0, layout = 0, paint = 0, instances = 0, present = 0;
+            long allocated = 0;
+            ViewChange seen = ViewChange.None;
+            for (int i = 0; i < 2 * changes; i++)
+            {
+                bool measured = i >= changes;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                target.SetAttribute(styleAttribute, (original != null ? original + "; " : "") + variants[kind][i % 2]);
+                Render(renderer, width, height);
+                double shown = frame();
+                if (!measured)
+                    continue;
+                allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                style += _view.StyleMilliseconds;
+                layout += _view.LayoutMilliseconds;
+                paint += _view.PaintMilliseconds;
+                instances += LastInstancesMilliseconds;
+                present += shown;
+                seen = _view.LayoutMilliseconds > 0 ? ViewChange.LaidOut : ViewChange.Repainted;
+            }
+            Console.WriteLine($"{app}: {names[kind]} change on {ElementName(target)} over {changes} ({seen}): style {style / changes:F3} ms, layout {layout / changes:F3} ms, " +
+                $"paint {paint / changes:F3} ms, instances {instances / changes:F3} ms, frame {present / changes:F3} ms, {allocated / changes} B allocated per change");
+        }
+        if (original != null)
+            target.SetAttribute(styleAttribute, original);
+        else
+            target.RemoveAttribute(styleAttribute);
+        Render(renderer, width, height);
     }
 
     public static (int Width, int Height)? ParseSize(string text)
@@ -241,10 +312,10 @@ internal sealed class Page
 internal sealed class ViewerOptions
 {
     public string Path;
-    public int Seconds, Frames;
+    public int Seconds, Frames, Changes;
     public (int Width, int Height)? Size;
     public bool Offscreen, Check, Hold;
-    public string Dump, Device;
+    public string Dump, Device, Target;
     public string Fonts = Directory.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "fonts")) ? System.IO.Path.Combine(AppContext.BaseDirectory, "fonts") : "/disk/fonts";
 
     public static ViewerOptions Parse(string[] args, out string error)
@@ -280,6 +351,14 @@ internal sealed class ViewerOptions
                     break;
                 case "--frames" when int.TryParse(value, out int frames) && frames > 0:
                     options.Frames = frames;
+                    i++;
+                    break;
+                case "--changes" when int.TryParse(value, out int changes) && changes > 0:
+                    options.Changes = changes;
+                    i++;
+                    break;
+                case "--target" when value != null:
+                    options.Target = value;
                     i++;
                     break;
                 case "--device" when value != null:
