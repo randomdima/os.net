@@ -19,7 +19,12 @@ namespace OsNet.Ui.Paint
     /// descendants within themselves rather than handing them to the enclosing stacking context; a positioned inline box
     /// paints in flow.
     /// </remarks>
-    public sealed class Painter(LayoutEngine layout)
+    /// <remarks>
+    /// Scrolling (Interaction-Plan.md §4.6): a scroller's content is painted moved by its offset in <paramref name="scroll"/>,
+    /// inside its clip; the viewport's offset moves the whole document but not fixed boxes. Absolute boxes whose containing
+    /// block is outside a scroller still move with it here.
+    /// </remarks>
+    public sealed class Painter(LayoutEngine layout, ScrollState scroll = null)
     {
         private readonly record struct Layer(LayoutBox Box, int X, int Y, int Z);
 
@@ -58,7 +63,9 @@ namespace OsNet.Ui.Paint
             Classify(root);
             int partition = list.BeginPartition(root.Element, -1);
             list.FillRect(new PixelRect(0, 0, list.Width, list.Height), default, Alpha(canvas) == 0 ? 0xFFFFFFFF : canvas);
-            PaintContext(root, root.X + root.RelativeX, root.Y + root.RelativeY, partition, stackingContext: false);
+            (int viewportX, int viewportY) = scroll?.Offset(root.Element) ?? default;
+            PaintContext(root, root.X + root.RelativeX - viewportX * LayoutUnits.PerPixel, root.Y + root.RelativeY - viewportY * LayoutUnits.PerPixel,
+                partition, stackingContext: false);
             list.EndPartition(partition);
             _list = null;
         }
@@ -115,6 +122,15 @@ namespace OsNet.Ui.Paint
                 Classify(child);
         }
 
+        /// <summary>Where <paramref name="box"/>'s content goes, the box being at (<paramref name="x"/>, <paramref name="y"/>): moved back by its scroll offset.</summary>
+        private (int X, int Y) Content(LayoutBox box, int x, int y)
+        {
+            if (scroll == null || box.Element == null || box == layout.Root || (box.PaintFlags & Clipping) == 0)
+                return (x, y);
+            (int sx, int sy) = scroll.Offset(box.Element);
+            return (x - sx * LayoutUnits.PerPixel, y - sy * LayoutUnits.PerPixel);
+        }
+
         private static int? ZIndex(LayoutBox box)
         {
             CompactValue z = box.Style.ZIndex;
@@ -143,7 +159,8 @@ namespace OsNet.Ui.Paint
 
             int outlines = _outlines.Count;
             int first = _layers.Count;
-            CollectLayers(box, x, y, x, y, first);
+            (int contentX, int contentY) = Content(box, x, y);
+            CollectLayers(box, contentX, contentY, contentX, contentY, first);
             int count = _layers.Count - first;
             SortByZ(first, count);
 
@@ -154,8 +171,8 @@ namespace OsNet.Ui.Paint
                     PaintLayer(_layers[i], box, partition);
             }
             bool clipped = PushOverflowClip(box, x, y);
-            PaintBlockBackgrounds(box, x, y);
-            PaintForeground(box, x, y);
+            PaintBlockBackgrounds(box, contentX, contentY);
+            PaintForeground(box, contentX, contentY);
             if (clipped)
                 _list.PopClip();
             for (int i = first; i < first + count; i++)
@@ -191,12 +208,21 @@ namespace OsNet.Ui.Paint
                 int cy = (box.Kind == BoxKind.Inline ? containerY : y) + child.Y + child.RelativeY;
                 if (IsLayer(child))
                 {
+                    if (scroll != null && child.Style.Position.Keyword == CssKeywords.Fixed)
+                    {
+                        // Fixed boxes stay where layout put them in the viewport, whatever scrolls around them.
+                        LayoutRect placed = layout.BoxOf(child.Element);
+                        (cx, cy) = (placed.X, placed.Y);
+                    }
                     int z = Math.Clamp(ZIndex(child) ?? 0, -(1 << 15), (1 << 15) - 1);
                     _layers.Add(new Layer(child, cx, cy, z * (1 << 16) + _layers.Count - first));
                     continue;
                 }
                 if (!IsAtomic(child))
-                    CollectLayers(child, cx, cy, cx, cy, first);
+                {
+                    (int contentX, int contentY) = Content(child, cx, cy);
+                    CollectLayers(child, contentX, contentY, contentX, contentY, first);
+                }
             }
         }
 
@@ -209,18 +235,21 @@ namespace OsNet.Ui.Paint
             {
                 // An absolute box escapes the clips of the boxes outside its containing block (the nearest positioned ancestor).
                 bool contained = position != CssKeywords.Absolute;
+                // (x, y): where the parent's content goes; each ancestor's own position is that moved by its scroll offset.
                 int x = layer.X - layer.Box.X - layer.Box.RelativeX, y = layer.Y - layer.Box.Y - layer.Box.RelativeY;
                 for (LayoutBox a = layer.Box.Parent; a != null; a = a.Parent)
                 {
                     if (a.Kind == BoxKind.Inline)
                         continue;
+                    (int contentX, int contentY) = Content(a, 0, 0);
+                    int ax = x - contentX, ay = y - contentY;
                     contained |= IsPositioned(a);
                     if (contained && Clips(a))
-                        _clips.Add((a, x, y));
+                        _clips.Add((a, ax, ay));
                     if (a == context)
                         break;
-                    x -= a.X + a.RelativeX;
-                    y -= a.Y + a.RelativeY;
+                    x = ax - a.X - a.RelativeX;
+                    y = ay - a.Y - a.RelativeY;
                 }
             }
             int count = _clips.Count - first;
@@ -246,7 +275,8 @@ namespace OsNet.Ui.Paint
                 int cx = x + child.X + child.RelativeX, cy = y + child.Y + child.RelativeY;
                 Decorate(child, cx, cy);
                 bool clipped = PushOverflowClip(child, cx, cy);
-                PaintBlockBackgrounds(child, cx, cy);
+                (int contentX, int contentY) = Content(child, cx, cy);
+                PaintBlockBackgrounds(child, contentX, contentY);
                 if (clipped)
                     _list.PopClip();
             }
@@ -278,7 +308,8 @@ namespace OsNet.Ui.Paint
                     continue;
                 }
                 bool clipped = PushOverflowClip(child, cx, cy);
-                PaintForeground(child, cx, cy);
+                (int contentX, int contentY) = Content(child, cx, cy);
+                PaintForeground(child, contentX, contentY);
                 if (clipped)
                     _list.PopClip();
             }

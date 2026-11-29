@@ -337,3 +337,30 @@ Each stage is a commit with its own tests, and results go into §9.
     - Tab and Enter follow the link;
     - Alt+Left comes back;
     - a click follows it again.
+
+**U3.3 part 1 result (2026-11-29).** Scrolling in the engine: offsets, painting, the wheel, keys and scrolling into view.
+
+- **Offsets** (`ScrollState`, held by `DocumentView`) are whole pixels per scroller, kept apart from layout. A scroller is the root, for the viewport, or a box with `overflow` auto or scroll. Changing an offset marks the document for paint only, and every layout clamps the offsets to the new ranges.
+- **Ranges** (`LayoutEngine.ScrollRange`) come from the scrollable overflow:
+  - descendants' boxes, inline pieces and text fragments;
+  - a clipping descendant as its border box;
+  - fixed boxes not at all;
+  - the end padding after them.
+
+  The viewport's range covers the root's margin box and its overflow.
+- **Painting moves a scroller's content by its offset** inside its clip. The viewport's offset moves the document, but not fixed boxes: they take their place from layout. Layer clips are found through scrolled ancestors, and hit regions follow automatically.
+  - **Measured decision:** a scroll repaints the list (about 0.5 ms on the big page, U3.0) rather than moving partitions through a transform table (§3.2 B). That table waits for U3.7, if its measurements ask for it.
+  - Absolute boxes whose containing block is outside a scroller still move with it, a simplification.
+- **`Interaction`:**
+  - The wheel (60 px a notch) scrolls the innermost scroller under the pointer that can still move that way, then those further out.
+  - Arrows (40 px), Page Up/Down (the client height less 40 px), Space and Shift+Space, Home and End scroll the focused element's scroller, else the hovered one's, else the viewport. A focused button keeps Space, and a text field its keys.
+  - `ScrollIntoView` aligns a fragment target's top (`SetTarget`) and brings keyboard focus into view by the least scroll, innermost scroller first.
+- **htmlview** passes the wheel on and applies a loaded page's fragment once the page is laid out.
+- **Tests:** `ScrollTests` covers six cases:
+  - ranges;
+  - the wheel chaining from a box to the viewport, with only a repaint;
+  - hit tests following the offsets;
+  - fixed boxes staying put;
+  - Page Down, End, Home and arrows on the hovered box;
+  - fragments to the top, focus into view, and clamping after content shrinks.
+- **Left for part 2:** overlay scrollbars (drawn while the pointer is over a scroller, draggable). **Part 3:** Chromium references for scrolled states and the guest check.

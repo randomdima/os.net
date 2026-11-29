@@ -70,6 +70,9 @@ namespace OsNet.Ui
     {
         public const int PrimaryButton = 0;
 
+        /// <summary>Pixels a wheel notch scrolls, and an arrow key (Interaction-Plan.md §4.6).</summary>
+        public const int WheelStep = 60, ArrowStep = 40;
+
         private Element _hovered, _active, _pressed, _focused, _focusWithin, _target;
         private bool _overText;
         private readonly int _tabIndex = view.Document.Atoms.Intern("tabindex");
@@ -149,6 +152,8 @@ namespace OsNet.Ui
                 Focus(NextInOrder(_focused, backwards: (modifiers & UiModifiers.Shift) != 0), visible: true);
             else if (key == UiKey.Enter && _focused != null && (IsLink(_focused) || _focused.Tag == KnownAtoms.Button))
                 Click(_focused, 0, 0);
+            else if (!(key == UiKey.Space && _focused?.Tag == KnownAtoms.Button) && _focused?.Tag is not (KnownAtoms.Input or KnownAtoms.Textarea))
+                ScrollByKey(key, modifiers);        // a button keeps Space for itself, a text field its editing keys
         }
 
         public void KeyUp(UiKey key, UiModifiers modifiers)
@@ -186,6 +191,8 @@ namespace OsNet.Ui
             element.SetState(ElementState.FocusVisible, visible);
             style.StateChanged(element, ElementState.Focus | ElementState.FocusVisible);
             Dispatch(UiEventType.Focus, element, 0, 0, -1);
+            if (visible)
+                ScrollIntoView(element, start: false);
         }
 
         /// <summary>Makes the element whose id is <paramref name="fragment"/> the <c>:target</c> (none when there is no such element).</summary>
@@ -199,6 +206,8 @@ namespace OsNet.Ui
             _target = next;
             if (next != null && next.SetState(ElementState.Target, true))
                 style.StateChanged(next, ElementState.Target);
+            if (next != null)
+                ScrollIntoView(next, start: true);
         }
 
         /// <summary>A click and its default action: following the link it is in, if any.</summary>
@@ -284,6 +293,101 @@ namespace OsNet.Ui
                     return found;
             }
             return null;
+        }
+
+        /// <summary>
+        /// The wheel turned by (<paramref name="notchesX"/>, <paramref name="notchesY"/>), positive right and down, with the
+        /// pointer at (<paramref name="x"/>, <paramref name="y"/>): the innermost scroller under it that can still move that
+        /// way scrolls, else the next one out.
+        /// </summary>
+        public void Wheel(int notchesX, int notchesY, int x, int y)
+        {
+            Element target = Hover(x, y);
+            ScrollChain(target, notchesX * WheelStep, notchesY * WheelStep);
+        }
+
+        /// <summary>Scrolls the first scroller from <paramref name="from"/> outwards that can move by (dx, dy); false when none can.</summary>
+        private bool ScrollChain(Element from, int dx, int dy)
+        {
+            ScrollState scroll = view.Scroll;
+            for (Element e = from ?? view.Document.DocumentElement; e != null; e = e.Parent as Element)
+            {
+                if (!scroll.IsScroller(e))
+                    continue;
+                (int ox, int oy) = scroll.Offset(e);
+                if (scroll.ScrollTo(e, ox + dx, oy + dy))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>The scroller the keyboard scrolls: the focused element's, else the hovered one's, else the viewport's.</summary>
+        private bool ScrollByKey(UiKey key, UiModifiers modifiers)
+        {
+            Element from = _focused ?? _hovered ?? view.Document.DocumentElement;
+            Element scroller = from;
+            while (scroller != null && !view.Scroll.IsScroller(scroller))
+                scroller = scroller.Parent as Element;
+            if (scroller == null)
+                return false;
+            int page = Math.Max(ArrowStep, ClientHeight(scroller) - ArrowStep);
+            (int maxX, int maxY) = view.Scroll.Range(scroller);
+            (int dx, int dy) = key switch
+            {
+                UiKey.ArrowDown => (0, ArrowStep),
+                UiKey.ArrowUp => (0, -ArrowStep),
+                UiKey.ArrowRight => (ArrowStep, 0),
+                UiKey.ArrowLeft => (-ArrowStep, 0),
+                UiKey.PageDown => (0, page),
+                UiKey.PageUp => (0, -page),
+                UiKey.Space => (0, (modifiers & UiModifiers.Shift) != 0 ? -page : page),
+                UiKey.Home => (0, -maxY),
+                UiKey.End => (0, maxY),
+                _ => (0, 0),
+            };
+            return (dx != 0 || dy != 0) && ScrollChain(scroller, dx, dy);
+        }
+
+        /// <summary>The height of what a scroller shows, in pixels: the viewport's for the root, else its padding box's.</summary>
+        private int ClientHeight(Element scroller)
+        {
+            Layout.LayoutBox box = view.Layout.BoxFor(scroller);
+            if (box == null)
+                return 0;
+            int units = box == view.Layout.Root ? view.Layout.ViewportHeight : box.Height - box.BorderTop - box.BorderBottom;
+            return units / Layout.LayoutUnits.PerPixel;
+        }
+
+        /// <summary>
+        /// Scrolls every scroller around <paramref name="element"/>, innermost first, so it shows: its top at the top of
+        /// each (<paramref name="start"/>, as a fragment does), or by the least that brings it into view (focus).
+        /// </summary>
+        public void ScrollIntoView(Element element, bool start)
+        {
+            Layout.LayoutRect box = view.Layout.BoxOf(element);
+            int x = box.X / Layout.LayoutUnits.PerPixel, y = box.Y / Layout.LayoutUnits.PerPixel;
+            int width = box.Width / Layout.LayoutUnits.PerPixel, height = box.Height / Layout.LayoutUnits.PerPixel;
+            for (Element a = element.Parent as Element; a != null; a = a.Parent as Element)
+            {
+                if (!view.Scroll.IsScroller(a))
+                    continue;
+                Layout.LayoutBox scrollerBox = view.Layout.BoxFor(a);
+                bool viewport = scrollerBox == view.Layout.Root;
+                Layout.LayoutRect outer = view.Layout.BoxOf(a);
+                int left = viewport ? 0 : (outer.X + scrollerBox.BorderLeft) / Layout.LayoutUnits.PerPixel;
+                int top = viewport ? 0 : (outer.Y + scrollerBox.BorderTop) / Layout.LayoutUnits.PerPixel;
+                int clientWidth = (viewport ? view.Layout.ViewportWidth : scrollerBox.Width - scrollerBox.BorderLeft - scrollerBox.BorderRight) / Layout.LayoutUnits.PerPixel;
+                int clientHeight = ClientHeight(a);
+                (int ox, int oy) = view.Scroll.Offset(a);
+                int nx = Align(x - left, width, ox, clientWidth), ny = Align(y - top, height, oy, clientHeight);
+                view.Scroll.ScrollTo(a, nx, ny);
+                (int fx, int fy) = view.Scroll.Offset(a);
+                x -= fx;                                            // where it now shows, for the scrollers further out
+                y -= fy;
+            }
+
+            int Align(int position, int size, int offset, int client)
+                => start ? position : position < offset ? position : position + size > offset + client ? position + size - client : offset;
         }
 
         /// <summary>The pointer left the screen (or the document lost it): nothing is hovered or pressed any more.</summary>

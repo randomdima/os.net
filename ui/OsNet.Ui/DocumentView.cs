@@ -24,10 +24,23 @@ namespace OsNet.Ui
     /// costs a look at the document's flags.
     /// </summary>
     /// <remarks>Painting is whole: measurements decide whether partitions are repainted and spliced instead (§8).</remarks>
-    public sealed class DocumentView(Document document, StyleEngine style, LayoutEngine layout)
+    public sealed class DocumentView
     {
-        private readonly Painter _painter = new Painter(layout);
+        private readonly Document document;
+        private readonly StyleEngine style;
+        private readonly LayoutEngine layout;
+        private readonly Painter _painter;
         private float _width = -1, _height = -1;
+
+        public DocumentView(Document document, StyleEngine style, LayoutEngine layout)
+        {
+            (this.document, this.style, this.layout) = (document, style, layout);
+            Scroll = new ScrollState(document, layout);
+            _painter = new Painter(layout, Scroll);
+        }
+
+        /// <summary>The scroll offsets this view paints with (Interaction-Plan.md §4.6).</summary>
+        public ScrollState Scroll { get; }
 
         public Document Document => document;
         public StyleEngine Style => style;
@@ -59,6 +72,7 @@ namespace OsNet.Ui
             if (resized || (document.Flags & (NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty)) != 0)
             {
                 layout.Layout(document, width, height);
+                Scroll.Clamp();
                 change = ViewChange.LaidOut;
             }
             else if ((document.Flags & (NodeFlags.PaintDirty | NodeFlags.ChildPaintDirty)) != 0)

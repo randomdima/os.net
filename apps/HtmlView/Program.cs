@@ -107,6 +107,7 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     using PagePointer pointer = PagePointer.Open(page, App);         // before "on the screen": a test clicks once it reads that
     Console.WriteLine($"{App}: {screen.Width}x{screen.Height} on {device.Name}, on the screen");
     page.Render(renderer, screen.Width, screen.Height, App);
+    pointer.Settle();
     double cost = screen.Present(readBack: options.Dump != null);
     Console.WriteLine($"{App}: first frame presented, {cost:F2} ms on the app thread");
     if (options.Frames > 0)
@@ -139,6 +140,7 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
             continue;
         screen.Present();
         frames++;
+        pointer.Settle();
     }
     Console.WriteLine($"{App}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s");
     return 0;
@@ -463,8 +465,19 @@ internal sealed class PagePointer : IDisposable
         _interaction = new Interaction(page.View, page.View.Style);
         _interaction.Dispatched += Report;
         _interaction.NavigationRequested += href => _navigation = (href, 0);
-        _interaction.SetTarget(page.Fragment);
+        _pendingFragment = page.Fragment;
         _cursor = -1;
+    }
+
+    private string _pendingFragment;
+
+    /// <summary>After a frame: a newly loaded page's fragment becomes its target, scrolled into view, now that it is laid out.</summary>
+    public void Settle()
+    {
+        if (_pendingFragment == null || _interaction == null)
+            return;
+        _interaction.SetTarget(_pendingFragment);
+        _pendingFragment = null;
     }
 
     /// <summary>A link followed (an href) or a step through the history (Alt+Left: -1, Alt+Right: +1) since the last call.</summary>
@@ -518,6 +531,8 @@ internal sealed class PagePointer : IDisposable
             move = null;
             if (e.IsKey)
                 Key(e);
+            else if (e.Kind == OsNet.Devices.InputEventKind.Wheel)
+                _interaction.Wheel(e.DeltaX, e.DeltaY, e.X, e.Y);
             else if (e.Kind is OsNet.Devices.InputEventKind.ButtonDown or OsNet.Devices.InputEventKind.ButtonUp)
             {
                 int button = e.Button switch

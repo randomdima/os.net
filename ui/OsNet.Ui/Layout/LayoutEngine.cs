@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using OsNet.Ui.Dom;
 
@@ -14,6 +15,7 @@ namespace OsNet.Ui.Layout
     {
         private readonly Dictionary<Element, LayoutRect> _boxes = new Dictionary<Element, LayoutRect>();
         private readonly Dictionary<TextNode, List<TextFragment>> _fragments = new Dictionary<TextNode, List<TextFragment>>();
+        private readonly Dictionary<Element, LayoutBox> _principal = new Dictionary<Element, LayoutBox>();
 
         public LayoutEngine(ITextPort text, Diagnostics diagnostics)
         {
@@ -45,6 +47,7 @@ namespace OsNet.Ui.Layout
             ViewportHeight = LayoutUnits.FromPixels(viewportHeight);
             _boxes.Clear();
             _fragments.Clear();
+            _principal.Clear();
             Root = new BoxTreeBuilder(Diagnostics, Images).Build(document.DocumentElement);
             Positioned.Begin();
             Block.Layout(Root, ViewportWidth, ViewportHeight);
@@ -76,6 +79,72 @@ namespace OsNet.Ui.Layout
 
         /// <summary>The border box of <paramref name="element"/> in the page (an inline element's spans its pieces on every line); empty when it generated no box.</summary>
         public LayoutRect BoxOf(Element element) => _boxes.TryGetValue(element, out LayoutRect rect) ? rect : default;
+
+        /// <summary>The element's block-level or atomic box; null for an inline element or one without a box.</summary>
+        public LayoutBox BoxFor(Element element) => _principal.TryGetValue(element, out LayoutBox box) ? box : null;
+
+        /// <summary>
+        /// How far <paramref name="box"/>'s content can scroll, in layout units (Interaction-Plan.md §4.6): its scrollable
+        /// overflow (CSS Overflow 3 §2.2: the descendants' boxes and text, a clipping descendant counting as its border box,
+        /// fixed boxes not at all, with the box's end padding after them) past its padding box. Zero where it fits.
+        /// </summary>
+        public (int X, int Y) ScrollRange(LayoutBox box)
+        {
+            if (box == Root)
+            {
+                // The viewport scrolls the root's margin box and whatever overflows it (CSS Overflow 3 §3.3).
+                (int x, int y) = OverflowRange(box, 0, 0);
+                int marginRight = box.X + box.Width + box.MarginRight + x, marginBottom = box.Y + box.Height + box.MarginBottom + y;
+                return (Math.Max(0, marginRight - ViewportWidth), Math.Max(0, marginBottom - ViewportHeight));
+            }
+            return OverflowRange(box, box.PaddingRight, box.PaddingBottom);
+        }
+
+        /// <summary>How far past its padding box the box's content (with the end padding after it) reaches.</summary>
+        private static (int X, int Y) OverflowRange(LayoutBox box, int endPaddingRight, int endPaddingBottom)
+        {
+            int right = 0, bottom = 0;
+            foreach (LayoutBox child in box.Children)
+                Extend(child, child.Kind is BoxKind.Inline or BoxKind.Text ? 0 : child.X + child.RelativeX,
+                    child.Kind is BoxKind.Inline or BoxKind.Text ? 0 : child.Y + child.RelativeY, 0, 0, ref right, ref bottom);
+            int paddingRight = box.Width - box.BorderRight, paddingBottom = box.Height - box.BorderBottom;
+            return (Math.Max(0, right + endPaddingRight - paddingRight), Math.Max(0, bottom + endPaddingBottom - paddingBottom));
+
+            static void Extend(LayoutBox b, int x, int y, int containerX, int containerY, ref int right, ref int bottom)
+            {
+                if (b.Element != null && b.Style.Position.Keyword == Css.CssKeywords.Fixed)
+                    return;
+                if (b.Kind == BoxKind.Text)
+                {
+                    foreach (TextFragment fragment in b.Fragments)
+                    {
+                        right = Math.Max(right, containerX + fragment.Rect.X + fragment.Rect.Width);
+                        bottom = Math.Max(bottom, containerY + fragment.Rect.Y + fragment.Rect.Height);
+                    }
+                    return;
+                }
+                if (b.Kind == BoxKind.Inline)
+                {
+                    foreach (LayoutRect piece in b.Pieces)
+                    {
+                        right = Math.Max(right, containerX + piece.X + piece.Width);
+                        bottom = Math.Max(bottom, containerY + piece.Y + piece.Height);
+                    }
+                    foreach (LayoutBox child in b.Children)
+                        Extend(child, containerX + child.X + child.RelativeX, containerY + child.Y + child.RelativeY, containerX, containerY, ref right, ref bottom);
+                    return;
+                }
+                right = Math.Max(right, x + b.Width);
+                bottom = Math.Max(bottom, y + b.Height);
+                if (b.Style.OverflowX.Keyword != Css.CssKeywords.Visible)
+                    return;                                         // it clips its own content
+                foreach (LayoutBox child in b.Children)
+                {
+                    bool inFlow = child.Kind is BoxKind.Inline or BoxKind.Text;
+                    Extend(child, inFlow ? x : x + child.X + child.RelativeX, inFlow ? y : y + child.Y + child.RelativeY, x, y, ref right, ref bottom);
+                }
+            }
+        }
 
         /// <summary>Inline content has no position of its own: text fragments, inline box pieces and atomic inlines are placed relative to the container.</summary>
         private void PlaceInlineContent(LayoutBox box, int containerX, int containerY)
@@ -116,7 +185,10 @@ namespace OsNet.Ui.Layout
         {
             int x = parentX + box.X + box.RelativeX, y = parentY + box.Y + box.RelativeY;
             if (box.Element != null && box.Kind != BoxKind.Inline)
+            {
                 _boxes[box.Element] = new LayoutRect(x, y, box.Width, box.Height);
+                _principal[box.Element] = box;
+            }
             foreach (LayoutBox child in box.Children)
             {
                 if (child.Kind is not (BoxKind.Inline or BoxKind.Text))
