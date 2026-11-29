@@ -58,6 +58,23 @@ namespace OsNet.Ui.Layout
         /// <summary>The border box of <paramref name="element"/> in the page (an inline element's spans its pieces on every line); empty when it generated no box.</summary>
         public LayoutRect BoxOf(Element element) => _boxes.TryGetValue(element, out LayoutRect rect) ? rect : default;
 
+        /// <summary>
+        /// The element under a point in the page (layout units): the deepest whose border box holds it, a later sibling
+        /// before an earlier one, a descendant outside its ancestor's box included; null when none does.
+        /// </summary>
+        /// <remarks>Document order stands in for paint order: z-index, positioned elements painted later and clipping are U3's (UI-Plan.md).</remarks>
+        public Element ElementAt(Document document, int x, int y) => document.DocumentElement is { } root ? ElementAt(root, x, y) : null;
+
+        private Element ElementAt(Element element, int x, int y)
+        {
+            for (Node child = element.LastChild; child != null; child = child.PreviousSibling)
+            {
+                if (child is Element childElement && ElementAt(childElement, x, y) is { } hit)
+                    return hit;
+            }
+            return _boxes.TryGetValue(element, out LayoutRect r) && x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height ? element : null;
+        }
+
         /// <summary>Inline content has no position of its own: text fragments, inline box pieces and atomic inlines are placed relative to the container.</summary>
         private void PlaceInlineContent(LayoutBox box, int containerX, int containerY)
         {

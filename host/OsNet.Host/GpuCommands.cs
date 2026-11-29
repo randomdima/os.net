@@ -223,7 +223,7 @@ namespace OsNet.Host
             if (_cursor == null)
             {
                 _cursor = gpu.CreateResource(VirtioGpu.CursorSize, VirtioGpu.CursorSize, VirtioGpuFormat.B8G8R8A8);
-                DrawArrow(_cursor);
+                PointerCursorService.Draw(PointerCursorService.Arrow, _cursor);
                 gpu.Transfer(_cursor.Id, 0, 0, _cursor.Width, _cursor.Height, _cursor.Stride);
             }
             DisplayMode mode = gpu.Mode(0);
@@ -245,21 +245,6 @@ namespace OsNet.Host
             for (int i = 0; i < 200 && gpu.CursorPending > 0; i++)
                 Thread.Sleep(10);
             return gpu.CursorPending == 0;
-        }
-
-        /// <summary>A white arrow with a black outline, transparent around it (B8G8R8A8: 0xAARRGGBB).</summary>
-        private static void DrawArrow(VirtioGpuResource cursor)
-        {
-            for (int y = 0; y < cursor.Height; y++)
-            {
-                Span<uint> row = cursor.Row(y);
-                row.Clear();
-                if (y >= 24)
-                    continue;
-                int width = y < 16 ? y + 1 : 24 - y;
-                for (int x = 0; x < width; x++)
-                    row[x] = x == 0 || x == width - 1 || y == 23 ? 0xFF000000 : 0xFFFFFFFF;
-            }
         }
 
         private static void WaitMode(VirtioGpu gpu, int seconds)

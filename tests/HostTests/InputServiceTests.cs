@@ -211,3 +211,56 @@ public sealed class LayoutAndRepeatTests
         Assert.Equal(0, after);
     }
 }
+
+/// <summary>The pointer's image and position for the cursor (Input-Plan.md I5).</summary>
+public sealed class CursorTests
+{
+    private static PointerCursor Square(int size) => new PointerCursor(size, size, 0, 0, new uint[size * size]);
+
+    [Fact]
+    public void TheCursorIsTheHoldersWhileTheScreenIsLentAndTheArrowOtherwise()
+    {
+        bool lent = true;
+        var service = new InputService(() => lent, () => (640, 400));
+        int changes = 0;
+        service.CursorChanged += () => changes++;
+        Assert.Null(service.Cursor);
+        IInputQueue older = service.Open();
+        PointerCursor image = Square(8);
+        older.SetCursor(image);
+        Assert.Same(image, service.Cursor);
+        using IInputQueue newer = service.Open();
+        Assert.Null(service.Cursor);                               // the newer holder has not set one: the arrow
+        older.SetCursor(PointerCursor.Hidden);                     // not the holder: no change shows
+        Assert.Null(service.Cursor);
+        newer.SetCursor(PointerCursor.Hidden);
+        Assert.Same(PointerCursor.Hidden, service.Cursor);
+        lent = false;
+        Assert.Null(service.Cursor);
+        lent = true;
+        newer.Dispose();
+        Assert.Same(PointerCursor.Hidden, service.Cursor);         // the older queue's, set while it did not hold the input
+        Assert.Equal(5, changes);                                  // two opens, two sets by the holder, a close
+        older.Dispose();
+    }
+
+    [Fact]
+    public void PointerMovesAreReportedInScreenPixelsWithinTheScreen()
+    {
+        var service = new InputService(() => false, () => (640, 400));
+        var moves = new List<(int, int)>();
+        service.PointerMoved += (x, y) => moves.Add((x, y));
+        service.PointerAbsolute(0.5f, 0.25f);
+        service.PointerRelative(1000, -1000);
+        Assert.Equal([(320, 100), (639, 0)], moves);
+    }
+
+    [Fact]
+    public void ACursorImageIsAtMostSixtyFourPixelsWithItsHotSpotInside()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Square(65));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PointerCursor(4, 4, 4, 0, new uint[16]));
+        Assert.Throws<ArgumentException>(() => new PointerCursor(4, 4, 0, 0, new uint[15]));
+        Assert.Equal(64, Square(64).Width);
+    }
+}

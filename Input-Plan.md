@@ -228,3 +228,26 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 - **Tests:**
   - Host tests (`LayoutAndRepeatTests`) cover the German layout, AltGr, dead keys, Caps Lock on umlauts, and repeat timing.
   - The GPU suite types `echo yz` and Shift+2 through the virtio keyboard with the German layout, and gets `zy"`. It turns Caps Lock on (one LED report) and off (a second).
+
+**I5 result (done, 2026-11-29).** The cursor follows the pointer, and `htmlview` reports clicks with the element under them.
+
+- **The port:** `IInputQueue.SetCursor(PointerCursor)` sets the pointer's image while that queue is where events go. A `PointerCursor` is at most 64×64, 0xAARRGGBB with straight alpha, and has a hot spot; `PointerCursor.Hidden` hides the pointer, and null gives the system's arrow. `InputService.Cursor` is the holder's image while the screen is lent and the arrow otherwise. The service raises `PointerMoved` and `CursorChanged`.
+- **The host** (`PointerCursorService`): virtio-gpu's cursor shows the image at the pointer, from the first pointer event on.
+  - A thread of its own sends the commands. It coalesces moves, and when the cursor queue is full it waits and retries, so the last position is never the one lost.
+  - It keeps up to 8 images on the device and destroys the oldest.
+  - The screen's lending is not watched: a lease taken or returned without a queue change shows on the next move.
+- **htmlview** opens an input queue while it is on the screen and prints each click with the element under it, named as a selector (`div.row.fixed`). `LayoutEngine.ElementAt` hit-tests in document order: the deepest border box holding the point, later siblings first, relative offsets included. z-index, the paint order of positioned elements and clipping are U3's. On stock .NET there is no port, and only non-inlined methods name its types.
+- **The test, changed from §5:** QEMU's VNC server never sends the cursor's position (`vnc_mouse_set` is empty), screendump leaves the cursor out, and this QEMU's trace backend is dtrace only. VNC readback of the position is therefore not possible.
+  - Instead, the VNC client asks for the alpha-cursor pseudo-encoding and checks the image QEMU got: 64×64, hot spot at the tip, opaque outline and inside, transparent around.
+  - The position is the host's word: `input` shows `cursor: arrow at X,Y` with the commands sent.
+  - GPU suite: after the tablet and mouse moves, the cursor is at 645,197; full suite pass.
+  - Venus suite: a tablet click at 100,30 on `01-boxes.html` gives `htmlview: click Left at 100,30 on div.row.fixed`, and the cursor is there.
+- **Unit tests:** `CursorTests` (the holder's image, moves in screen pixels, image limits) and `HitTestTests` (the deepest box, padding, a relatively positioned box).
+
+**U2 closed.** Keyboards (PS/2 and virtio), the virtio mouse and tablet, the input port with routing to the screen's holder, layouts as data, the console over the port, and the cursor.
+
+- **Deferred:**
+  - The PS/2 mouse (§8's default).
+  - PS/2 LEDs (Tech-Debt S46).
+  - `Console.ReadKey` key mode (S27).
+- **Next:** U3 builds on `ElementAt`, the queue's events and `SetCursor`.

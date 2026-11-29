@@ -126,5 +126,45 @@ namespace OsNet.Devices
 
         /// <summary>Events lost to a full queue.</summary>
         long Dropped { get; }
+
+        /// <summary>The pointer's image while this queue is where events go (Input-Plan.md §4); null: the system's arrow.</summary>
+        void SetCursor(PointerCursor cursor);
+    }
+
+    /// <summary>
+    /// A pointer image: up to <see cref="MaxSize"/> pixels square, 0xAARRGGBB with straight alpha, rows top down; the hot
+    /// spot is the pixel that points. Immutable, so one instance can be shown again without copying.
+    /// </summary>
+    public sealed class PointerCursor
+    {
+        /// <summary>virtio-gpu's cursor size (virtio 1.2 §5.7.6.10).</summary>
+        public const int MaxSize = 64;
+
+        private readonly uint[] _pixels;
+
+        public PointerCursor(int width, int height, int hotX, int hotY, ReadOnlySpan<uint> pixels)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(width, MaxSize);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(height, MaxSize);
+            if ((uint)hotX >= (uint)width || (uint)hotY >= (uint)height)
+                throw new ArgumentOutOfRangeException(nameof(hotX), "the hot spot is outside the image");
+            if (pixels.Length != width * height)
+                throw new ArgumentException($"{width}x{height} needs {width * height} pixels, not {pixels.Length}", nameof(pixels));
+            (Width, Height, HotX, HotY) = (width, height, hotX, hotY);
+            _pixels = pixels.ToArray();
+        }
+
+        private PointerCursor() => _pixels = [];
+
+        /// <summary>No pointer drawn.</summary>
+        public static PointerCursor Hidden { get; } = new PointerCursor();
+
+        public int Width { get; }
+        public int Height { get; }
+        public int HotX { get; }
+        public int HotY { get; }
+        public ReadOnlySpan<uint> Pixels => _pixels;
     }
 }

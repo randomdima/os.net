@@ -39,6 +39,25 @@ namespace OsNet.Host
         /// <summary>Caps Lock or Num Lock changed (keyboards show them on their LEDs); raised under the service's lock.</summary>
         public event Action<KeyModifiers> LocksChanged;
 
+        /// <summary>The pointer moved to this position in screen pixels (the cursor follows it); raised under the service's lock.</summary>
+        public event Action<int, int> PointerMoved;
+
+        /// <summary>The image <see cref="Cursor"/> gives may have changed: where events go, or its holder's image; raised under the service's lock.</summary>
+        public event Action CursorChanged;
+
+        /// <summary>
+        /// The pointer's image: that of the queue events go to while the screen is lent, null (the system's arrow) otherwise.
+        /// The screen's lending is not watched: a lease taken or returned shows on the next move, or when a queue opens or closes.
+        /// </summary>
+        public PointerCursor Cursor
+        {
+            get
+            {
+                lock (_lock)
+                    return isLent() && _queues.Count > 0 ? _queues[^1].Cursor : null;
+            }
+        }
+
         /// <summary>The layout to start with (configuration Input:Layout, e.g. input.layout=de on the kernel command line); US when unset or unknown.</summary>
         public string InitialLayout
         {
@@ -131,6 +150,7 @@ namespace OsNet.Host
         {
             {
                 (_x, _y) = (Math.Clamp(x, 0, Math.Max(width - 1, 0)), Math.Clamp(y, 0, Math.Max(height - 1, 0)));
+                PointerMoved?.Invoke(_x, _y);
                 Post(new InputEvent(InputEventKind.PointerMove, System.Diagnostics.Stopwatch.GetTimestamp()) { X = _x, Y = _y, Modifiers = _modifiers });
             }
         }
@@ -311,6 +331,7 @@ namespace OsNet.Host
                 if (_queues.Count > 0)
                     Release(_queues[^1]);
                 _queues.Add(queue);
+                CursorChanged?.Invoke();
             }
             return queue;
         }
@@ -325,6 +346,17 @@ namespace OsNet.Host
                     if (_pressedBy[code] == queue)
                         _pressedBy[code] = null;
                 }
+                CursorChanged?.Invoke();
+            }
+        }
+
+        internal void SetCursor(InputQueue queue, PointerCursor cursor)
+        {
+            lock (_lock)
+            {
+                queue.Cursor = cursor;
+                if (_queues.Count > 0 && _queues[^1] == queue)
+                    CursorChanged?.Invoke();
             }
         }
 
@@ -354,6 +386,11 @@ namespace OsNet.Host
         private bool _closed;
 
         public long Dropped => Interlocked.Read(ref _dropped);
+
+        /// <summary>Set under the service's lock.</summary>
+        internal PointerCursor Cursor;
+
+        public void SetCursor(PointerCursor cursor) => service.SetCursor(this, cursor);
 
         internal void Enqueue(in InputEvent inputEvent)
         {

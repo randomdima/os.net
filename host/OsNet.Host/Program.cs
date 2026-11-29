@@ -53,6 +53,8 @@ namespace OsNet.Host
             builder.Services.AddSingleton<OsNet.Drivers.Input.IInputSink>(services => services.GetRequiredService<InputService>());
             builder.Services.AddSingleton<InputDevices>();
             builder.Services.AddHostedService(services => services.GetRequiredService<InputDevices>());
+            builder.Services.AddSingleton<PointerCursorService>();
+            builder.Services.AddHostedService(services => services.GetRequiredService<PointerCursorService>());
             builder.Services.AddHostedService<Ps2KeyboardService>();
             builder.Services.AddSingleton<VulkanService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<VulkanService>());

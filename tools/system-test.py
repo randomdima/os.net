@@ -358,11 +358,18 @@ def check_pattern(machine):
     return failures
 
 
-def vnc_framebuffer(machine):
+VNC_ALPHA_CURSOR = -314
+
+
+def vnc_framebuffer(machine, cursor=None):
     """
     The screen as QEMU's VNC server has it: (width, height, RGB bytes). With egl-headless, QEMU reads a GL scanout (a
     texture, or a dma-buf it imported: a blob scanned out in place) back into the console's surface on every flush, so
     this sees what a display would, where screendump cannot ("no surface").
+
+    The guest's cursor is not in it: QEMU sends the cursor's image apart, to clients that ask for it, and never its
+    position. With `cursor` (a dict) the client asks (the alpha-cursor pseudo-encoding), and the dict gets the image
+    QEMU last sent: hot_x, hot_y, width, height, and its pixels as 0xAARRGGBB ints.
     """
     with socket.socket(socket.AF_UNIX) as vnc:
         vnc.settimeout(10)
@@ -391,7 +398,10 @@ def vnc_framebuffer(machine):
         receive(struct.unpack(">I", receive(4))[0])             # name
         # 32-bit little-endian pixels, red in bits 16-23, green 8-15, blue 0-7; raw encoding only.
         vnc.sendall(struct.pack(">BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
-        vnc.sendall(struct.pack(">BxHi", 2, 1, 0))
+        if cursor is None:
+            vnc.sendall(struct.pack(">BxHi", 2, 1, 0))
+        else:
+            vnc.sendall(struct.pack(">BxHii", 2, 2, 0, VNC_ALPHA_CURSOR))
         vnc.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, width, height))
         pixels = bytearray(width * height * 3)
         covered = 0
@@ -402,6 +412,11 @@ def vnc_framebuffer(machine):
             receive(1)
             for _ in range(struct.unpack(">H", receive(2))[0]):
                 x, y, w, h, encoding = struct.unpack(">HHHHi", receive(12))
+                if encoding == VNC_ALPHA_CURSOR and cursor is not None:
+                    if struct.unpack(">i", receive(4))[0] != 0:
+                        raise OSError("VNC: the cursor's pixels are not raw")
+                    cursor.update(hot_x=x, hot_y=y, width=w, height=h, pixels=struct.unpack(f"<{w * h}I", receive(w * h * 4)))
+                    continue
                 if encoding != 0:
                     raise OSError(f"VNC: unexpected encoding {encoding}")
                 data = receive(w * h * 4)
@@ -412,6 +427,36 @@ def vnc_framebuffer(machine):
                         pixels[at:at + 3] = bytes((r, g, b))
                 covered += w * h
         return width, height, bytes(pixels)
+
+
+def check_cursor_vnc(machine):
+    """The arrow the host shows at the pointer, as QEMU's VNC server got it: 64x64, its hot spot at the tip."""
+    cursor = {}
+    try:
+        vnc_framebuffer(machine, cursor)
+    except OSError as e:
+        return [f"VNC: {e}"]
+    if not cursor:
+        return ["VNC: no cursor image"]
+    pixel = lambda x, y: cursor["pixels"][y * cursor["width"] + x]
+    found = (cursor["hot_x"], cursor["hot_y"], cursor["width"], cursor["height"], pixel(0, 0), pixel(1, 2), pixel(40, 40))
+    expected = (0, 0, 64, 64, 0xFF000000, 0xFFFFFFFF, 0)
+    print(f"system-test: cursor on VNC: hot spot {found[0]},{found[1]}, {found[2]}x{found[3]}: {'ok' if found == expected else 'wrong'}")
+    return [] if found == expected else [f"VNC cursor (hot x, hot y, width, height, tip, inside, outside) {found}, expected {expected}"]
+
+
+def click_at(x, y, width=1280, height=800):
+    """An action: the tablet to screen pixel (x, y) (QEMU's absolute axes span 0-32767) and a left click there."""
+    def click(machine):
+        try:
+            machine.input_events([{"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / (width - 1))}},
+                                  {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / (height - 1))}}])
+            machine.input_events([{"type": "btn", "data": {"down": True, "button": "left"}}])
+            machine.input_events([{"type": "btn", "data": {"down": False, "button": "left"}}])
+        except (OSError, RuntimeError, ValueError) as e:
+            return [f"QMP input: {e}"]
+        return []
+    return click
 
 
 def check_console_vnc(width, height):
@@ -664,7 +709,7 @@ GPU_STEPS = [
     ("start inputecho 30 --count 16", ["started inputecho"]),
     Step("input send key 0x04 a", ["input: key 04 sent"], before=wait_for(b"inputecho: listening with the screen", since=b"started inputecho")),
     ("input send click 10 20", ["input: click at 10,20 sent"]),
-    Step("input", ["events delivered"], before=inject_virtio_input,
+    Step("input", ["events delivered", "cursor: arrow at 645,197, 1 images and 1 moves sent"], before=inject_virtio_input,
          after=expect_lines(since=b"started inputecho", until=b"inputecho: 16 events, 0 dropped", lines=[
              "inputecho: KeyDown code 04 key Character text a", "inputecho: KeyUp code 04", "inputecho: PointerMove 10,20",
              "inputecho: ButtonDown Left at 10,20", "inputecho: ButtonUp Left at 10,20",
@@ -672,6 +717,9 @@ GPU_STEPS = [
              "inputecho: ButtonUp Left at 645,197", "inputecho: Wheel 0,1 at 645,197", "inputecho: KeyDown code 04 key Character text a modifiers None",
              "inputecho: KeyUp code 04 key Character modifiers None", "inputecho: KeyDown code e1 key Shift modifiers Shift",
              "inputecho: KeyDown code 04 key Character text A modifiers Shift", "inputecho: KeyUp code e1 key Shift modifiers None"])),
+    # Input-Plan.md I5: the cursor follows the pointer (its position is the host's word: VNC never sends it), its image as
+    # the display got it.
+    ("echo cursor", ["cursor"], PROMPT, (b"\ncursor", check_cursor_vnc)),
     # Input-Plan.md I4: the German layout through the virtio keyboard into the console (Y and Z swapped, Shift+2 a quote);
     # Caps Lock on the keyboard's LED (a status report the device takes), and off again.
     ("input layout de", ["input: layout de"]),
@@ -748,6 +796,11 @@ VENUS_STEPS = [
     ("run textures 3 --check", ["on the screen", "the palette filtered, tiled and the pattern sampled where they belong", " 0 B allocated over the ",
                                 "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "textures exited with 0"]),
     ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console_vnc(1280, 800))),
+    # Input-Plan.md I5: a click on the page, through the tablet, reported with the element under it (the first box: body's
+    # margin 16 px, the box 200x40).
+    Step("run htmlview /disk/pages/01-boxes.html 3", ["on the screen", "htmlview: click Left at 100,30 on div.row.fixed", "htmlview exited with 0"],
+         PROMPT, (b"on the screen", click_at(100, 30))),
+    ("input", ["cursor: arrow at 100,30"]),
     ("run triangle 1 --check --offscreen", ["off screen", "the first frame shows the triangle where it belongs", "triangle exited with 0"]),
     # The V3 way, for comparison: the swapchain copies each frame into the screen's 2D resource and presents it.
     ("gpu present copy", ["copy their images"]),

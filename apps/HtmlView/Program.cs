@@ -18,6 +18,7 @@ using OsNet.Ui.Vulkan;
 // --dump writes the first frame as a binary PPM. --check fails when the page has errors. --fonts defaults to the app's
 // fonts directory, else /disk/fonts. --device prefers a Vulkan device by name (llvmpipe: lavapipe). --frames N measures
 // steady frames: the page painted and presented N more times, with what each costs the app thread and allocates.
+// On the screen it reports each click with the element under it (Input-Plan.md I5).
 const string App = "htmlview";
 ViewerOptions options = ViewerOptions.Parse(args, out string error);
 if (options == null)
@@ -98,6 +99,7 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
         return 0;
     }
 
+    using PagePointer pointer = PagePointer.Open(page, App);         // before "on the screen": a test clicks once it reads that
     Console.WriteLine($"{App}: {screen.Width}x{screen.Height} on {device.Name}, on the screen");
     page.Render(renderer, screen.Width, screen.Height, App);
     double cost = screen.Present(readBack: options.Dump != null);
@@ -114,7 +116,8 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     // Nothing changes by itself: the screen's size is polled, and a frame is drawn only when it changed.
     while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
     {
-        stopping.WaitHandle.WaitOne(250);
+        if (!pointer.Process(250))
+            stopping.WaitHandle.WaitOne(250);
         if (!screen.CheckResized())
             continue;
         Console.WriteLine($"{App}: the screen is now {screen.Width}x{screen.Height}: laid out again");
@@ -133,10 +136,11 @@ internal sealed class Page
     private readonly StyleEngine _style;
     private readonly LayoutEngine _layout;
     private readonly DisplayList _list = new DisplayList();
+    private readonly AtomTable _atoms;
 
     public Page(string path, string fonts)
     {
-        var atoms = new AtomTable();
+        var atoms = _atoms = new AtomTable();
         Diagnostics = new Diagnostics();
         string name = System.IO.Path.GetFileName(path);
         _document = MarkupParser.Parse(File.ReadAllText(path), name, atoms, Diagnostics);
@@ -210,6 +214,20 @@ internal sealed class Page
         }
         Console.WriteLine($"{app}: steady over {frames} frames: paint {paint / frames:F3} ms, instances {instances / frames:F3} ms, " +
             $"record, submit and present {present / frames:F3} ms (waiting for an image {acquire / frames:F2} ms), {allocated / frames} B allocated per frame");
+    }
+
+    /// <summary>The element under a screen pixel, as a selector would name it (<c>div#id.class</c>); "nothing" when none is.</summary>
+    public string ElementAt(int x, int y)
+    {
+        Element element = _layout.ElementAt(_document, LayoutUnits.FromPixels(x + 0.5f), LayoutUnits.FromPixels(y + 0.5f));
+        if (element == null)
+            return "nothing";
+        var name = new StringBuilder(_atoms.Name(element.Tag));
+        if (element.Id != AtomTable.None)
+            name.Append('#').Append(_atoms.Name(element.Id));
+        foreach (int atom in element.Classes)
+            name.Append('.').Append(_atoms.Name(atom));
+        return name.ToString();
     }
 
     public static (int Width, int Height)? ParseSize(string text)
@@ -307,6 +325,53 @@ internal static class StopToken
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static CancellationToken FromRuntime() => OsNet.Runtime.App.Current?.Stopping ?? CancellationToken.None;
+}
+
+/// <summary>
+/// The input port on os.net (Input-Plan.md I5): clicks are reported with the element under them, which U3 builds on.
+/// Stock .NET has no port (nor OsNet.Abstractions): only methods that are not inlined name its types.
+/// </summary>
+internal sealed class PagePointer : IDisposable
+{
+    private readonly Page _page;
+    private readonly string _app;
+    private readonly IDisposable _queue;
+
+    private PagePointer(Page page, string app, IDisposable queue) => (_page, _app, _queue) = (page, app, queue);
+
+    public static PagePointer Open(Page page, string app)
+    {
+        try
+        {
+            return new PagePointer(page, app, OpenQueue());
+        }
+        catch (FileNotFoundException)
+        {
+            return new PagePointer(page, app, null);
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static IDisposable OpenQueue() => (OsNet.Runtime.App.Services?.GetService(typeof(OsNet.Devices.IInput)) as OsNet.Devices.IInput)?.Open();
+
+    /// <summary>Waits up to <paramref name="milliseconds"/> for input and handles what came; false without a port (nothing waited).</summary>
+    public bool Process(int milliseconds) => _queue != null && ProcessQueue(milliseconds);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool ProcessQueue(int milliseconds)
+    {
+        var queue = (OsNet.Devices.IInputQueue)_queue;
+        if (!queue.Wait(milliseconds))
+            return true;
+        while (queue.TryRead(out OsNet.Devices.InputEvent e))
+        {
+            if (e.Kind == OsNet.Devices.InputEventKind.ButtonDown)
+                Console.WriteLine($"{_app}: click {e.Button} at {e.X},{e.Y} on {_page.ElementAt(e.X, e.Y)}");
+        }
+        return true;
+    }
+
+    public void Dispose() => _queue?.Dispose();
 }
 
 /// <summary>A frame (B8G8R8A8 words) as a binary PPM, as the samples dump theirs for the GPU harness.</summary>

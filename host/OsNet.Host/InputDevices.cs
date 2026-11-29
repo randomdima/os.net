@@ -12,9 +12,9 @@ namespace OsNet.Host
 {
     /// <summary>
     /// Starts every input device the PCI scan found (they are services started on first use), so input works from boot,
-    /// and shows the lock state on the keyboards' LEDs.
+    /// and shows the lock state on the keyboards' LEDs. Its description for the shell includes the cursor's.
     /// </summary>
-    internal sealed class InputDevices(IEnumerable<VirtioInput> devices, InputService input, ILogger<InputDevices> logger) : IHostedService
+    internal sealed class InputDevices(IEnumerable<VirtioInput> devices, InputService input, PointerCursorService cursor, ILogger<InputDevices> logger) : IHostedService
     {
         private VirtioInput[] _devices = [];
 
@@ -33,7 +33,7 @@ namespace OsNet.Host
                 device.SetLeds((modifiers & KeyModifiers.CapsLock) != 0, (modifiers & KeyModifiers.NumLock) != 0);
         }
 
-        /// <summary>One line per device, for the shell's <c>input</c>.</summary>
+        /// <summary>One line per device and one for the cursor, for the shell's <c>input</c>.</summary>
         public string Describe()
         {
             var text = new StringBuilder();
@@ -42,7 +42,7 @@ namespace OsNet.Host
                 device.ReclaimStatus();
                 text.Append($"  {device.Kind}: {device.Name}, {device.Events} events, {device.LedReports} LED reports\n");
             }
-            return text.ToString();
+            return text.Append(cursor.Describe()).ToString();
         }
 
         public Task StopAsync(CancellationToken cancellationToken)
