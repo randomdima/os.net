@@ -289,5 +289,5 @@ U1's engine layers up to the display list do not need the front-end items, so th
 - **The authoring model (U4):** Razor components with a custom renderer, a direct C# API, or both (§3.6 recommends both, layered).
 - **Threads:** whether shaping and display-list building run off the UI thread from the start, or only when measurements ask for it.
 - **Input:** whether the PS/2 mouse is in U2 or waits; when USB HID through xHCI starts.
-- **Contributions to the OS interface (U5):** how an app adds UI to the one document, who owns it, and what happens to it when the app stops. That comes after the OS interface works as one app. P9's isolated apps stay out of scope unless U6 asks for them.
+- **Contributions to the OS interface (U5):** decided (user, 2026-11-29): panels through exports, trusted apps first, planned in Panels-Plan.md (System-UI-Plan U5.7). P9's isolated apps stay out of scope unless U6 asks for them.
 - **The browser (U6):** the JavaScript engine (Jint, or our own compiling to IL), the HTML5 parser (adapted from AngleSharp, or our own), the TLS provider, and whether web content runs isolated.

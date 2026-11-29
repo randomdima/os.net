@@ -102,6 +102,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
 | U5.5 | Status and settings: live status at ~1 Hz; a settings page (keyboard layout, theme) applied through the host | paint-only status frames measured; a setting changed and shown to take effect |
 | U5.6 | Measurements and result: boot to first UI frame, start-to-screen latency, idle cost, allocation, terminal bursts | budgets met or revised with the user; U5's result section |
 | U5.7 | Decision with the user: apps contributing UI to the system document (§8), planned separately if taken | the decision recorded |
+| U5.8–U5.12 | App panels, as Panels-Plan.md plans them: a DOM mutation feed and scoped sheets, the mirror and applier, the desktop's panel area and a sample, failure and load, measurements; U5 closes after U5.12 | Panels-Plan.md §5 |
 
 ## 6. Risks and failure modes
 
@@ -144,7 +145,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
 - **Output sinks:** stdin for apps started from the UI or output only; ring size; how long an ended app's output is kept.
 - **Settings persistence:** where settings changed in the UI are stored (a file on `/disk`, read as configuration at boot).
 - **The terminal control** (DOM lines or grid), decided from U5.4's numbers (§3.4).
-- **Apps contributing UI to the system document** (UI-Plan §8): how, who owns the elements, what happens when the app stops. To decide with the user after U5.6, and plan on its own.
+- **Apps contributing UI to the system document** (UI-Plan §8). **Decided** (user, 2026-11-29): panels through exports, trusted apps first, planned on their own in Panels-Plan.md. The desktop exports a panel host; an app registers a source; the desktop owns the elements and the app the logic; what crosses is DOM edits and events as data; a stopped app's panel is removed.
 
 ## 9. Results
 
@@ -285,3 +286,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
   - **Boot to first frame:** stated: 0.8 s warm, 1.4 s cold.
   - **Relaunches:** do not grow memory, Razor apps included (they unload since U5.0).
 - **On §3.4's choice:** the terminal's DOM lines meet the budget on this page. Neither S51's kept box tree nor a grid control is needed now. The 13.7 ms p90 seen in U5.4's keyboard-driven run came from input frames during first use. The measured run's input frame was 15 ms cold and 2 ms warm.
+
+**U5.7 result (done, 2026-11-29).** The user chose how apps contribute UI to the system document: panels through exports, from trusted apps first. The other two options were to close U5 without contributions, or to give each app a document of its own composited by the desktop, closer to a window system.
+
+Panels-Plan.md plans them as stages U5.8–U5.12, and U5 closes after them. The recommended mechanism: the app renders its panel into a private document, and a mirror streams that document's changes as plain data to the desktop, which owns and shows the elements. Events go back as data and are dispatched on the app's own elements, so Razor handlers and `@bind` work unchanged. Nothing of the app's types reaches the desktop, so panel apps unload, and the same data could later cross P9's copying proxies to isolated apps.
