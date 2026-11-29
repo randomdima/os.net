@@ -1,5 +1,6 @@
 .tmp/
-build/
+/build/
 bin/
 obj/
 *.iso
+__pycache__/
