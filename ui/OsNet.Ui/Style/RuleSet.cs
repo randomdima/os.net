@@ -17,6 +17,22 @@ namespace OsNet.Ui.Style
         /// <summary>Origin, then specificity, then source order across every sheet: the cascade's order for normal declarations.</summary>
         public long Priority { get; } = (long)origin << 52 | (long)selector.Specificity << 22 | (uint)order;
 
+        /// <summary>Whether any declaration is !important: the cascade's important passes skip the rule otherwise.</summary>
+        public bool HasImportant { get; } = Array.Exists(rule.Declarations, d => d.Important);
+
+        /// <summary>A bit per ancestor atom, hashed into 64 (<see cref="AncestorBit"/>): one AND rejects most selectors before their atoms are counted.</summary>
+        public ulong AncestorSignature { get; } = Signature(selector.AncestorAtoms);
+
+        public static ulong AncestorBit(int atom) => 1UL << (int)((uint)(atom * -1640531535) >> 26);
+
+        private static ulong Signature(int[] atoms)
+        {
+            ulong signature = 0;
+            foreach (int atom in atoms)
+                signature |= AncestorBit(atom);
+            return signature;
+        }
+
         /// <summary>A declaration of the rule needs its parent's non-inherited values (inherit on a non-inherited property), which the cache does not key on.</summary>
         public bool InheritsNonInherited { get; } = Array.Exists(rule.Declarations, d => !d.IsCustom && d.Value.Kind is CssValueKind.Inherit or CssValueKind.Unset
                                                                                        && !CssProperties.IsInherited(d.Property));

@@ -39,7 +39,12 @@ namespace OsNet.Ui.Style
         private readonly object[][] _objectScratch = ObjectScratch();
         private int[] _ancestorCounts = new int[256];
 
+        // The ancestor atoms' signature: how many ancestor atoms hash to each of 64 bits, and the bits with any.
+        private readonly int[] _signatureCounts = new int[64];
+        private ulong _ancestorSignature;
+
         private readonly Dictionary<CacheKey, ComputedStyle> _cache = new Dictionary<CacheKey, ComputedStyle>();
+        private int[] _keyScratch = new int[16];
         private float _rootFontSize = DefaultFontSize;
 
         private const float DefaultFontSize = 16;
@@ -164,10 +169,19 @@ namespace OsNet.Ui.Style
             if (atom >= _ancestorCounts.Length)
                 Array.Resize(ref _ancestorCounts, Math.Max(atom + 1, _ancestorCounts.Length * 2));
             _ancestorCounts[atom] += delta;
+            ulong bit = RuleEntry.AncestorBit(atom);
+            int index = System.Numerics.BitOperations.TrailingZeroCount(bit);
+            _signatureCounts[index] += delta;
+            if (_signatureCounts[index] == 0)
+                _ancestorSignature &= ~bit;
+            else
+                _ancestorSignature |= bit;
         }
 
         private bool AncestorsMayMatch(RuleEntry entry)
         {
+            if ((entry.AncestorSignature & ~_ancestorSignature) != 0)
+                return false;
             foreach (int atom in entry.Selector.AncestorAtoms)
             {
                 if (atom >= _ancestorCounts.Length || _ancestorCounts[atom] == 0)
@@ -228,7 +242,9 @@ namespace OsNet.Ui.Style
             bool cacheable = UseMatchedPropertiesCache && !isRoot && parent != null && inline.Length == 0 && !_matched.Exists(e => e.InheritsNonInherited);
             if (cacheable)
             {
-                key = new CacheKey(_matched, parent);
+                if (_keyScratch.Length < _matched.Count)
+                    _keyScratch = new int[_matched.Count * 2];
+                key = new CacheKey(_matched, parent, _keyScratch);
                 if (_cache.TryGetValue(key, out ComputedStyle cached))
                 {
                     CacheHits++;
@@ -242,7 +258,7 @@ namespace OsNet.Ui.Style
             {
                 if (_cache.Count >= CacheCapacity)
                     _cache.Clear();
-                _cache[key] = style;
+                _cache[key.Owned()] = style;
             }
             return style;
         }
@@ -274,13 +290,13 @@ namespace OsNet.Ui.Style
             Apply(inline, important: false);
             foreach (RuleEntry entry in _matched)
             {
-                if (entry.Origin == CssOrigin.Author)
+                if (entry.Origin == CssOrigin.Author && entry.HasImportant)
                     Apply(entry.Rule.Declarations, important: true);
             }
             Apply(inline, important: true);
             foreach (RuleEntry entry in _matched)
             {
-                if (entry.Origin == CssOrigin.UserAgent)
+                if (entry.Origin == CssOrigin.UserAgent && entry.HasImportant)
                     Apply(entry.Rule.Declarations, important: true);
             }
         }
@@ -592,14 +608,17 @@ namespace OsNet.Ui.Style
         private readonly struct CacheKey : IEquatable<CacheKey>
         {
             private readonly int[] _entries;
+            private readonly int _count;
             private readonly StyleGroup _text, _font, _visual;
             private readonly CustomProperties _custom;
             private readonly bool _flexParent;
             private readonly int _hash;
 
-            public CacheKey(List<RuleEntry> matched, ComputedStyle parent)
+            /// <summary>A key over <paramref name="scratch"/> (grown as needed), to look up with; <see cref="Owned"/> copies it to insert.</summary>
+            public CacheKey(List<RuleEntry> matched, ComputedStyle parent, int[] scratch)
             {
-                _entries = new int[matched.Count];
+                _entries = scratch;
+                _count = matched.Count;
                 var hash = new HashCode();
                 for (int i = 0; i < matched.Count; i++)
                 {
@@ -619,9 +638,17 @@ namespace OsNet.Ui.Style
                 _hash = hash.ToHashCode();
             }
 
+            private CacheKey(CacheKey key, int[] entries)
+            {
+                this = key;
+                _entries = entries;
+            }
+
+            public CacheKey Owned() => new CacheKey(this, _entries.AsSpan(0, _count).ToArray());
+
             public bool Equals(CacheKey other) => _hash == other._hash && ReferenceEquals(_text, other._text) && ReferenceEquals(_font, other._font)
                                                   && ReferenceEquals(_visual, other._visual) && ReferenceEquals(_custom, other._custom)
-                                                  && _flexParent == other._flexParent && _entries.AsSpan().SequenceEqual(other._entries);
+                                                  && _flexParent == other._flexParent && _entries.AsSpan(0, _count).SequenceEqual(other._entries.AsSpan(0, other._count));
 
             public override bool Equals(object obj) => obj is CacheKey other && Equals(other);
 
