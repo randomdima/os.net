@@ -689,6 +689,44 @@ def drive_tasks(machine):
     return []
 
 
+def drive_uidemo(machine):
+    """
+    A walk through apps/UiDemo by keyboard: Tab to the tab strip, the arrows through all six tabs and Home back, 4 to the
+    widgets; there the first switch toggled with Space, a toast shown with Enter (and read through VNC in the bottom right
+    corner), the dialog opened with Enter and closed with Escape.
+    """
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    def press(*names):
+        for name in names:
+            machine.input_events([key(name, True)])
+            machine.input_events([key(name, False)])
+            time.sleep(0.15)
+
+    try:
+        time.sleep(0.5)
+        press("tab", "right", "right", "right", "right", "right", "home", "4")
+        time.sleep(0.3)
+        press("tab", "tab", "tab", "tab", "spc")                    # past the three accordion headers to the first switch
+        press("tab", "tab", "tab", "tab", "tab", "tab", "ret")      # the other switches, the two sliders, then Show a toast
+        time.sleep(0.6)
+        width, _, pixels = vnc_framebuffer(machine)
+        press("tab", "ret")
+        time.sleep(0.4)
+        press("esc")
+        time.sleep(0.4)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"uidemo: {e}"]
+    failures = []
+    for name, (x, y), expected in (("header", (5, 5), (0x11, 0x18, 0x27)), ("toast", (1280 - 30, 800 - 24), (0x11, 0x18, 0x27))):
+        got = tuple(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3])
+        print(f"system-test: uidemo {name} at ({x}, {y}): {got}")
+        if got != expected:
+            failures.append(f"uidemo: the {name} at ({x}, {y}) is {got}, not {expected}")
+    return failures
+
+
 def drive_desktop(machine):
     """
     An action on the system UI (System-UI-Plan.md U5.2), by keyboard: Tab into the filter, "hello" and Enter start hello
@@ -1119,6 +1157,10 @@ VENUS_STEPS = [
     Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                  "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],
          PROMPT, (b"first frame presented", lambda machine: drive_settings(machine, "razorsettings"))),
+    # apps/UiDemo: a tab panel of examples, walked by keys: every tab, a switch, a toast seen on the screen, a dialog.
+    Step("run uidemo 10", ["uidemo: first render ", "on the screen", "uidemo: tab Form", "uidemo: tab Data", "uidemo: tab Widgets",
+                           "uidemo: tab Events", "uidemo: tab Scrolling", "uidemo: tab Dashboard", "uidemo: Wi-Fi off", "uidemo: toast 1", "uidemo: dialog cancelled",
+                           "uidemo: last event ", "uidemo exited with 0"], PROMPT, (b"first frame presented", drive_uidemo)),
     # Components-Plan.md U4.3: the same list as a Razor component in the engine's DOM, by the same keys.
     Step("run razortasks 8", ["razortasks: first render ", "on the screen", "razortasks: added buy milk; shown 5 of 5",
                               "razortasks: filter 'bu'; shown 2 of 5: Buy bread, buy milk", "razortasks: removed Buy bread; shown 1 of 4: buy milk",

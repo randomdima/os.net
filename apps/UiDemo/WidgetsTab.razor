@@ -1,0 +1,170 @@
+@implements IDisposable
+@* Controls the engine has no element for, built from boxes: an accordion, switches, a slider dragged or keyed along its
+   steps, a colour picker, toasts that animate in and leave on their own, and a modal dialog that Escape closes. *@
+<div class="split" @onkeydown="Escape">
+    <div class="column grow">
+        <div class="card">
+            <h3>Accordion</h3>
+            @foreach ((string title, string body) in sections)
+            {
+                bool shown = open == title;
+                <div class="@(shown ? "fold open" : "fold")">
+                    <div class="foldhead" tabindex="0" @onclick="() => open = shown ? null : title" @onkeydown="e => { if (Activates(e)) open = shown ? null : title; }">
+                        <span class="chevron">&#9658;</span>@title
+                    </div>
+                    @if (shown) { <div class="foldbody">@body</div> }
+                </div>
+            }
+        </div>
+        <div class="card">
+            <h3>Switches</h3>
+            @foreach (string name in switches.Keys.ToList())
+            {
+                <div class="switchrow">
+                    <span class="grow">@name</span>
+                    <div class="@(switches[name] ? "switch on" : "switch")" id="@("switch-" + name.ToLowerInvariant().Replace(' ', '-'))" tabindex="0"
+                         @onclick="() => Flip(name)" @onkeydown="e => { if (Activates(e)) Flip(name); }"><div class="knob"></div></div>
+                </div>
+            }
+        </div>
+    </div>
+    <div class="column grow">
+        <div class="card">
+            <h3>Slider and colour</h3>
+            <div class="sliderrow">
+                <span class="meterlabel">Hue</span>
+                <div class="slider" id="hue" tabindex="0" @onkeydown="e => Step(e, ref hue, 35)" @onpointerup="() => dragging = null" @onpointerleave="() => dragging = null">
+                    @for (int i = 0; i <= 35; i++)
+                    {
+                        int step = i;
+                        <div class="@(step <= hue ? "notch lit" : "notch")" style="@(step <= hue ? $"background: {Colour(step * 10, 70, 50)}" : "")"
+                             @onpointerdown="() => { dragging = nameof(hue); hue = step; }" @onpointerenter="() => { if (dragging == nameof(hue)) hue = step; }"></div>
+                    }
+                </div>
+                <span class="meterpct">@(hue * 10)&#176;</span>
+            </div>
+            <div class="sliderrow">
+                <span class="meterlabel">Lightness</span>
+                <div class="slider" id="light" tabindex="0" @onkeydown="e => Step(e, ref lightness, 20)" @onpointerup="() => dragging = null" @onpointerleave="() => dragging = null">
+                    @for (int i = 0; i <= 20; i++)
+                    {
+                        int step = i;
+                        <div class="@(step <= lightness ? "notch lit" : "notch")" @onpointerdown="() => { dragging = nameof(lightness); lightness = step; }"
+                             @onpointerenter="() => { if (dragging == nameof(lightness)) lightness = step; }"></div>
+                    }
+                </div>
+                <span class="meterpct">@(lightness * 5)%</span>
+            </div>
+            <div class="swatches">
+                @foreach (int h in new[] { 0, 30, 60, 120, 180, 210, 260, 300 })
+                {
+                    <div class="swatch" style="background: @Colour(h, 70, 50)" @onclick="() => { hue = h / 10; lightness = 10; }"></div>
+                }
+            </div>
+            <div class="colourbox" id="colour" style="background: @Current; color: @(lightness > 12 ? "#111827" : "#ffffff")">@Current</div>
+        </div>
+        <div class="card">
+            <h3>Notifications</h3>
+            <div class="actions">
+                <button class="primary" id="toast" @onclick="Toast">Show a toast</button>
+                <button id="dialog" @onclick="() => dialog = true">Open dialog</button>
+            </div>
+            <div class="muted">@confirmed</div>
+        </div>
+    </div>
+    <div class="toasts">
+        @foreach ((int id, string text) in toasts)
+        {
+            <div @key="id" class="toastitem">@text<button class="close" @onclick="() => Dismiss(id)">&#215;</button></div>
+        }
+    </div>
+    @if (dialog)
+    {
+        <div class="overlay" @onclick="() => dialog = false">
+            <div class="modal" id="modal" @onclick:stopPropagation="true">
+                <h3>Delete the workspace?</h3>
+                <p>This removes its 12 projects. Escape or Cancel keeps it.</p>
+                <div class="actions end">
+                    <button id="cancel" @onclick="() => Close(false)">Cancel</button>
+                    <button class="danger" id="confirm" @onclick="() => Close(true)">Delete</button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly (string, string)[] sections =
+    [
+        ("What is this?", "Each control here is made of plain boxes styled by CSS: there is no native widget behind it."),
+        ("How is it drawn?", "The engine lays the boxes out with block and flex layout and paints them with Vulkan."),
+        ("Can I use a keyboard?", "Tab reaches every control; Space or Enter toggles, arrows move the sliders."),
+    ];
+
+    private readonly Dictionary<string, bool> switches = new() { ["Wi-Fi"] = true, ["Bluetooth"] = false, ["Do not disturb"] = false, ["Night light"] = true };
+    private readonly List<(int, string)> toasts = new();
+    private string open = "What is this?", dragging, confirmed = "";
+    private int hue = 21, lightness = 10, toastCount;
+    private bool dialog, disposed;
+
+    private string Current => Colour(hue * 10, 70, lightness * 5);
+
+    private static bool Activates(KeyboardEventArgs e) => e.Key is " " or "Enter";
+
+    private void Flip(string name)
+    {
+        switches[name] = !switches[name];
+        Console.WriteLine($"uidemo: {name} {(switches[name] ? "on" : "off")}");
+    }
+
+    private static void Step(KeyboardEventArgs e, ref int value, int max)
+    {
+        value = e.Key switch
+        {
+            "ArrowRight" or "ArrowUp" => Math.Min(max, value + 1),
+            "ArrowLeft" or "ArrowDown" => Math.Max(0, value - 1),
+            "Home" => 0,
+            "End" => max,
+            _ => value,
+        };
+    }
+
+    private async Task Toast()
+    {
+        int id = ++toastCount;
+        toasts.Add((id, $"Notification {id}: saved at {DateTime.Now:HH:mm:ss}"));
+        Console.WriteLine($"uidemo: toast {id}");
+        await Task.Delay(3000);
+        if (!disposed)
+            Dismiss(id);
+    }
+
+    private void Dismiss(int id)
+    {
+        if (toasts.RemoveAll(t => t.Item1 == id) > 0)
+            StateHasChanged();
+    }
+
+    private void Close(bool delete)
+    {
+        dialog = false;
+        confirmed = delete ? "The workspace was deleted (not really)" : "Kept the workspace";
+        Console.WriteLine($"uidemo: dialog {(delete ? "confirmed" : "cancelled")}");
+    }
+
+    private void Escape(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && dialog)
+            Close(false);
+    }
+
+    /// <summary>CSS rgb() of an HSL colour: <paramref name="hue"/> in degrees, saturation and lightness in percent.</summary>
+    private static string Colour(int hue, int saturation, int lightness)
+    {
+        double s = saturation / 100.0, l = lightness / 100.0, c = (1 - Math.Abs(2 * l - 1)) * s, h = hue % 360 / 60.0, x = c * (1 - Math.Abs(h % 2 - 1)), m = l - c / 2;
+        (double r, double g, double b) = h switch { < 1 => (c, x, 0d), < 2 => (x, c, 0d), < 3 => (0d, c, x), < 4 => (0d, x, c), < 5 => (x, 0d, c), _ => (c, 0d, x) };
+        return $"rgb({(int)Math.Round((r + m) * 255)}, {(int)Math.Round((g + m) * 255)}, {(int)Math.Round((b + m) * 255)})";
+    }
+
+    public void Dispose() => disposed = true;
+}

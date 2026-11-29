@@ -54,6 +54,21 @@ public class AnimationTests
     }
 
     [Fact]
+    public void ATransitionItemNamingAShorthandBecomesOneItemPerLonghand()
+    {
+        var atoms = new AtomTable();
+        var diagnostics = new Diagnostics();
+        CssStyleSheet sheet = CssStyleSheet.Parse("a { transition: border-color 150ms ease-in, opacity 1s; }", "test.css", CssOrigin.Author, atoms, diagnostics);
+        Assert.Equal(0, diagnostics.Count);
+        CssDeclaration[] declarations = sheet.Rules[0].Declarations;
+        ValueList properties = (ValueList)declarations.Single(d => d.Property == CssProperty.TransitionProperty).Value.Data!;
+        Assert.Equal([CssProperty.BorderTopColor, CssProperty.BorderRightColor, CssProperty.BorderBottomColor, CssProperty.BorderLeftColor, CssProperty.Opacity],
+            properties.Items.Select(i => (CssProperty)(int)i.Number));
+        ValueList durations = (ValueList)declarations.Single(d => d.Property == CssProperty.TransitionDuration).Value.Data!;
+        Assert.Equal([0.15f, 0.15f, 0.15f, 0.15f, 1f], durations.Items.Select(i => i.Number));
+    }
+
+    [Fact]
     public void EasingFunctionsGiveTheirCurves()
     {
         Assert.Equal(0.8024f, Animation.Easing.Apply(CssValue.FromKeyword(CssKeywords.Ease), 0.5f), 3);

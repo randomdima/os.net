@@ -521,6 +521,7 @@ namespace OsNet.Ui.Css
                     continue;
                 // An item: the components since the last comma.
                 Array.Clear(item);
+                List<CssValue> named = null;                                // a shorthand names several longhands: one item each
                 int times = 0;
                 for (int c = index; c < at; c++)
                 {
@@ -541,10 +542,8 @@ namespace OsNet.Ui.Css
                     }
                     if (!animation)
                     {
-                        var properties = new List<CssValue>();
-                        if (item[0].Kind != CssValueKind.None || !TransitionProperty(start, properties) || properties.Count != 1)
-                            return Fail(start, "an item names one property");
-                        item[0] = properties[0];
+                        if (named != null || !TransitionProperty(start, named = new List<CssValue>()))
+                            return Fail(start, "an item names at most one property");
                         continue;
                     }
                     int keyword = Keyword(start);
@@ -562,8 +561,13 @@ namespace OsNet.Ui.Css
                 }
                 if (at == index && components.Count > 0)
                     return Fail(at < components.Count ? components[at].Start : components[^1].Start, "an item is empty");
-                for (int i = 0; i < count; i++)
-                    lists[i].Add(item[i].Kind != CssValueKind.None ? item[i] : MotionInitial(animation, i));
+                for (int p = 0; p < (named?.Count ?? 1); p++)
+                {
+                    if (named != null)
+                        item[0] = named[p];
+                    for (int i = 0; i < count; i++)
+                        lists[i].Add(item[i].Kind != CssValueKind.None ? item[i] : MotionInitial(animation, i));
+                }
                 index = at + 1;
             }
             for (int i = 0; i < count; i++)

@@ -1,0 +1,112 @@
+@* The events the engine raises, as Razor receives them: a pad that reports the pointer, draws while a button is held,
+   counts wheel notches and, once focused, shows keys with their modifiers. The newest events are logged beside it. *@
+<div class="split">
+    <div class="card grow">
+        <div class="cardhead"><h3>Pad</h3><button id="clear" @onclick="Clear">Clear</button></div>
+        <div class="@(inside ? "pad inside" : "pad")" id="pad" tabindex="0"
+             @onpointerdown="Down" @onpointerup="Up" @onpointermove="Move" @onpointerenter="Enter"
+             @onpointerleave="Leave" @onwheel="Wheel" @onkeydown="Key" @onfocus="Focused" @onblur="Blurred">
+            <div class="padtext">Point, press and drag here; scroll; click, then type</div>
+            <div class="padstats">
+                <span>x <b id="px">@x</b></span><span>y <b id="py">@y</b></span><span>wheel <b id="wheel">@wheel</b></span><span>strokes <b>@strokes</b></span>
+            </div>
+            @if (lastKey != null) { <div class="keycap" id="key">@lastKey</div> }
+        </div>
+        @foreach ((int dx, int dy) in dots)
+        {
+            <div class="dotmark" style="left: @(dx - 3)px; top: @(dy - 3)px"></div>
+        }
+    </div>
+    <div class="card side">
+        <h3>Event log</h3>
+        <div class="log" id="log">
+            @foreach (string line in log)
+            {
+                <div class="logline">@line</div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private const int MaxDots = 600, MaxLog = 22;
+    private readonly List<(int, int)> dots = new();
+    private readonly LinkedList<string> log = new();
+    private double x, y;
+    private int wheel, strokes, events;
+    private bool drawing, inside;
+    private string lastKey;
+
+    private void Log(string what)
+    {
+        log.AddFirst($"{++events,4}  {what}");
+        if (log.Count > MaxLog)
+            log.RemoveLast();
+    }
+
+    private void Enter()
+    {
+        inside = true;
+        Log("enter");
+    }
+
+    private void Leave()
+    {
+        inside = drawing = false;
+        Log("leave");
+    }
+
+    private void Focused() => Log("focus");
+
+    private void Blurred() => Log("blur");
+
+    private void Down(MouseEventArgs e)
+    {
+        drawing = true;
+        strokes++;
+        Dot(e);
+        Log($"down {Modifiers(e.ShiftKey, e.CtrlKey, e.AltKey)}button {e.Button} at {e.ClientX:0},{e.ClientY:0}");
+    }
+
+    private void Up(MouseEventArgs e)
+    {
+        drawing = false;
+        Log($"up at {e.ClientX:0},{e.ClientY:0}");
+    }
+
+    private void Move(MouseEventArgs e)
+    {
+        (x, y) = (e.ClientX, e.ClientY);
+        if (drawing)
+            Dot(e);
+    }
+
+    private void Dot(MouseEventArgs e)
+    {
+        if (dots.Count < MaxDots)
+            dots.Add(((int)e.ClientX, (int)e.ClientY));
+    }
+
+    private void Wheel(WheelEventArgs e)
+    {
+        wheel += Math.Sign(e.DeltaY);
+        Log($"wheel {e.DeltaY:+0;-0} lines");
+    }
+
+    private void Key(KeyboardEventArgs e)
+    {
+        lastKey = Modifiers(e.ShiftKey, e.CtrlKey, e.AltKey) + (e.Key == " " ? "Space" : e.Key);
+        Log($"key {lastKey}");
+    }
+
+    private static string Modifiers(bool shift, bool ctrl, bool alt) => (ctrl ? "Ctrl+" : "") + (alt ? "Alt+" : "") + (shift ? "Shift+" : "");
+
+    private void Clear()
+    {
+        dots.Clear();
+        log.Clear();
+        strokes = wheel = 0;
+        lastKey = null;
+        Console.WriteLine("uidemo: pad cleared");
+    }
+}

@@ -1,0 +1,90 @@
+@* Nested flex layout: stat cards that wrap, bar charts from data, meters whose fill moves by a transitioned transform,
+   and an activity feed. Refresh draws new figures from a seeded generator, so a run is repeatable. *@
+<div class="split">
+    <div class="grow">
+        <div class="cards">
+            @foreach (Stat stat in stats)
+            {
+                <div class="card stat">
+                    <div class="label">@stat.Label</div>
+                    <div class="figure">@stat.Value.ToString("N0")<span class="unit">@stat.Unit</span></div>
+                    <span class="@(stat.Delta >= 0 ? "badge up" : "badge down")">@(stat.Delta >= 0 ? "+" : "−")@Math.Abs(stat.Delta)%</span>
+                    <div class="bars">
+                        @foreach (int bar in stat.History)
+                        {
+                            <div class="bar" style="height: @(bar)%"></div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+        <div class="card">
+            <div class="cardhead"><h3>Resources</h3><button class="primary" id="refresh" @onclick="Refresh">Refresh</button></div>
+            @foreach (Meter meter in meters)
+            {
+                <div class="meter">
+                    <span class="meterlabel">@meter.Label</span>
+                    <div class="track"><div class="@MeterClass(meter.Percent)" style="transform: scaleX(@(meter.Percent / 100.0))"></div></div>
+                    <span class="meterpct">@meter.Percent%</span>
+                </div>
+            }
+            <div class="muted">Refreshed @refreshes times</div>
+        </div>
+    </div>
+    <div class="card side">
+        <h3>Activity</h3>
+        @foreach (Activity item in activity)
+        {
+            <div class="feed">
+                <div class="avatar" style="background: @item.Colour">@item.Initials</div>
+                <div class="grow"><b>@item.Who</b> @item.What<div class="muted">@item.When</div></div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record Stat(string Label, string Unit, int Value, int Delta, int[] History);
+
+    private sealed record Meter(string Label, int Percent);
+
+    private sealed record Activity(string Who, string Initials, string Colour, string What, string When);
+
+    private readonly Random random = new(7);
+    private Stat[] stats;
+    private Meter[] meters;
+    private int refreshes;
+
+    private readonly Activity[] activity =
+    [
+        new("Jane Doe", "JD", "#6366f1", "deployed build 412", "2 min ago"),
+        new("John Smith", "JS", "#0ea5e9", "opened a review", "14 min ago"),
+        new("Jane Doe", "JD", "#6366f1", "closed 3 issues", "1 h ago"),
+        new("Alex Roe", "AR", "#f59e0b", "joined the team", "3 h ago"),
+        new("John Smith", "JS", "#0ea5e9", "updated the docs", "yesterday"),
+    ];
+
+    protected override void OnInitialized() => Draw();
+
+    private void Draw()
+    {
+        int[] History() => Enumerable.Range(0, 12).Select(_ => random.Next(15, 100)).ToArray();
+        stats =
+        [
+            new("Requests", "", random.Next(10_000, 90_000), random.Next(-20, 40), History()),
+            new("Latency", " ms", random.Next(4, 60), random.Next(-30, 15), History()),
+            new("Users", "", random.Next(200, 4_000), random.Next(-5, 25), History()),
+            new("Errors", "", random.Next(0, 80), random.Next(-50, 50), History()),
+        ];
+        meters = [new("CPU", random.Next(5, 100)), new("Memory", random.Next(5, 100)), new("Disk", random.Next(5, 100)), new("Network", random.Next(5, 100))];
+    }
+
+    private static string MeterClass(int percent) => percent >= 85 ? "fill hot" : percent >= 60 ? "fill warm" : "fill";
+
+    private void Refresh()
+    {
+        Draw();
+        refreshes++;
+        Console.WriteLine($"uidemo: refreshed {refreshes}: {string.Join(", ", meters.Select(m => $"{m.Label} {m.Percent}%"))}");
+    }
+}

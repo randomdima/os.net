@@ -15,7 +15,7 @@ namespace OsNet.Ui.Tests;
 [Collection(TextPorts.Collection)]
 public class RenderTests(ITestOutputHelper output)
 {
-    private static readonly Lazy<(UiDevice Device, string Problem)> Device = new(() =>
+    internal static readonly Lazy<(UiDevice Device, string Problem)> Device = new(() =>
     {
         try
         {
@@ -144,7 +144,7 @@ public class RenderTests(ITestOutputHelper output)
         Compare($"{page}.{state}", Frame(device, view), view.List.Width, view.List.Height);
     }
 
-    private static uint[] Frame(UiDevice device, DocumentView view)
+    internal static uint[] Frame(UiDevice device, DocumentView view)
     {
         using var renderer = new UiRenderer(device, Glyphs.Value, view.Layout.Images);
         renderer.SetDisplayList(view.List);

@@ -445,8 +445,11 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
             case UiEventType.Wheel:
                 // DOM_DELTA_LINE, three lines a notch, as Firefox reports a wheel.
                 return (new WheelEventArgs { Type = "wheel", ClientX = e.X, ClientY = e.Y, DeltaX = 3 * e.DeltaX, DeltaY = 3 * e.DeltaY, DeltaMode = 1, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
+            case UiEventType.Click:
+                return (new MouseEventArgs { ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), Detail = 1, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
             default:
-                return (new MouseEventArgs { ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), Detail = e.Type == UiEventType.Click ? 1 : 0, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
+                // PointerEventArgs for both: @onpointer* handlers take it, @onmouse* ones its base, MouseEventArgs.
+                return (new PointerEventArgs { PointerType = "mouse", PointerId = 1, IsPrimary = true, ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
         }
     }
 

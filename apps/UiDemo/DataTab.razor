@@ -1,0 +1,177 @@
+@* A data grid from flex rows: a text filter and a kind filter, headers that sort (again to reverse), row check boxes with
+   select-all over the filtered rows, bulk actions, pages of eight, and a detail pane for the row clicked. *@
+<div class="split">
+    <div class="card grow">
+        <div class="toolbar">
+            <input id="search" class="input" placeholder="Filter by name" @bind="search" @bind:event="oninput" @bind:after="() => page = 0">
+            <div class="segmented">
+                @foreach (string option in kinds)
+                {
+                    <button class="@(kind == option ? "seg on" : "seg")" @onclick="() => { kind = option; page = 0; }">@option</button>
+                }
+            </div>
+            <span class="grow"></span>
+            <button id="restart" disabled="@(selected.Count == 0)" @onclick="Restart">Restart</button>
+            <button id="remove" class="danger" disabled="@(selected.Count == 0)" @onclick="Remove">Remove @(selected.Count > 0 ? selected.Count : "")</button>
+        </div>
+        <div class="grid">
+            <div class="gridrow head">
+                <span class="c-check"><input type="checkbox" id="all" checked="@AllSelected" @onchange="SelectAll"></span>
+                @foreach ((string column, string title) in columns)
+                {
+                    <span class="@("c-" + column + " sortable")" @onclick="() => Sort(column)">@title@SortMark(column)</span>
+                }
+            </div>
+            @foreach (Service service in Page)
+            {
+                <div @key="service.Name" class="@RowClass(service)" @onclick="() => detail = service">
+                    <span class="c-check" @onclick:stopPropagation="true"><input type="checkbox" checked="@selected.Contains(service.Name)" @onchange="() => Toggle(service)"></span>
+                    <span class="c-name">@service.Name</span>
+                    <span class="c-kind">@service.Kind</span>
+                    <span class="c-cpu"><span class="minibar" style="width: @(service.Cpu / 2)px"></span>@service.Cpu%</span>
+                    <span class="c-memory">@service.MemoryMiB MiB</span>
+                    <span class="c-status"><span class="@("dot " + service.Status)"></span>@service.Status</span>
+                </div>
+            }
+            @if (!Filtered.Any()) { <div class="empty">Nothing matches</div> }
+        </div>
+        <div class="pager">
+            <button id="prev" disabled="@(page == 0)" @onclick="() => page--">&#9668;</button>
+            @for (int i = 0; i < Pages; i++)
+            {
+                int index = i;
+                <button class="@(index == page ? "pagebtn on" : "pagebtn")" @onclick="() => page = index">@(index + 1)</button>
+            }
+            <button id="next" disabled="@(page >= Pages - 1)" @onclick="() => page++">&#9658;</button>
+            <span class="muted" id="shown">@Filtered.Count() of @services.Count services</span>
+        </div>
+    </div>
+    <div class="card side">
+        <h3>Details</h3>
+        @if (detail is { } d)
+        {
+            <div class="details" id="details">
+                <div class="pname">@d.Name</div>
+                <div class="kv"><span>Kind</span><b>@d.Kind</b></div>
+                <div class="kv"><span>Status</span><b>@d.Status</b></div>
+                <div class="kv"><span>CPU</span><b>@d.Cpu%</b></div>
+                <div class="kv"><span>Memory</span><b>@d.MemoryMiB MiB</b></div>
+                <div class="kv"><span>Restarts</span><b>@d.Restarts</b></div>
+            </div>
+        }
+        else
+        {
+            <div class="muted">Click a row</div>
+        }
+        <div class="muted lastaction">@last</div>
+    </div>
+</div>
+
+@code {
+    private sealed class Service
+    {
+        public string Name, Kind, Status;
+        public int Cpu, MemoryMiB, Restarts;
+    }
+
+    private const int PageSize = 8;
+    private static readonly string[] kinds = ["All", "web", "db", "cache", "queue"];
+    private static readonly (string, string)[] columns = [("name", "Name"), ("kind", "Kind"), ("cpu", "CPU"), ("memory", "Memory"), ("status", "Status")];
+
+    private readonly List<Service> services;
+    private readonly HashSet<string> selected = new();
+    private string search = "", kind = "All", sortBy = "name", last = "";
+    private bool descending;
+    private int page;
+    private Service detail;
+
+    public DataTab()
+    {
+        var random = new Random(11);
+        string[] statuses = ["healthy", "healthy", "healthy", "degraded", "down"];
+        services = Enumerable.Range(1, 30).Select(i => new Service
+        {
+            Name = $"{kinds[1 + i % 4]}-{i:00}", Kind = kinds[1 + i % 4], Status = statuses[random.Next(statuses.Length)],
+            Cpu = random.Next(1, 100), MemoryMiB = random.Next(32, 4096), Restarts = random.Next(0, 5),
+        }).ToList();
+    }
+
+    private IEnumerable<Service> Filtered => Sorted(services.Where(s => (kind == "All" || s.Kind == kind) && s.Name.Contains(search, StringComparison.OrdinalIgnoreCase)));
+
+    private IEnumerable<Service> Sorted(IEnumerable<Service> rows)
+    {
+        IOrderedEnumerable<Service> ordered = sortBy switch
+        {
+            "kind" => rows.OrderBy(s => s.Kind),
+            "cpu" => rows.OrderBy(s => s.Cpu),
+            "memory" => rows.OrderBy(s => s.MemoryMiB),
+            "status" => rows.OrderBy(s => s.Status),
+            _ => rows.OrderBy(s => s.Name),
+        };
+        return descending ? ordered.Reverse() : ordered;
+    }
+
+    private IEnumerable<Service> Page => Filtered.Skip(page * PageSize).Take(PageSize);
+
+    private int Pages => Math.Max(1, (Filtered.Count() + PageSize - 1) / PageSize);
+
+    private bool AllSelected => Filtered.Any() && Filtered.All(s => selected.Contains(s.Name));
+
+    private string SortMark(string column) => column != sortBy ? "" : descending ? " ▼" : " ▲";
+
+    private string RowClass(Service service) => (detail == service, selected.Contains(service.Name)) switch
+    {
+        (true, _) => "gridrow current",
+        (_, true) => "gridrow picked",
+        _ => "gridrow",
+    };
+
+    private void Sort(string column)
+    {
+        descending = column == sortBy && !descending;
+        sortBy = column;
+    }
+
+    private void Toggle(Service service)
+    {
+        if (!selected.Remove(service.Name))
+            selected.Add(service.Name);
+    }
+
+    private void SelectAll()
+    {
+        bool all = AllSelected;
+        foreach (Service service in Filtered)
+            if (all)
+                selected.Remove(service.Name);
+            else
+                selected.Add(service.Name);
+    }
+
+    private void Restart()
+    {
+        foreach (Service service in services.Where(s => selected.Contains(s.Name)))
+        {
+            service.Restarts++;
+            service.Status = "healthy";
+        }
+        Report($"restarted {selected.Count}");
+        selected.Clear();
+    }
+
+    private void Remove()
+    {
+        int removed = services.RemoveAll(s => selected.Contains(s.Name));
+        if (detail != null && selected.Contains(detail.Name))
+            detail = null;
+        selected.Clear();
+        page = Math.Min(page, Pages - 1);
+        Report($"removed {removed}");
+    }
+
+    private void Report(string what)
+    {
+        last = $"{what}; {services.Count} left";
+        Console.WriteLine($"uidemo: {last}");
+    }
+}

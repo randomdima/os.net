@@ -1,0 +1,124 @@
+@* Scroll containers, all scrolled by the engine (wheel, keys, the thumbs, fragment links): an article whose contents
+   links scroll it to a section and mark it :target, a message list that grows, a horizontal strip keyed with the
+   arrows, and a scroller inside a scroller, where the wheel moves the outer one once the inner one is at its end. *@
+<div class="split">
+    <div class="card grow">
+        <h3>Article</h3>
+        <div class="articlebox">
+            <nav class="toc">
+                @for (int i = 0; i < sections.Length; i++)
+                {
+                    <a class="toclink" href="@("#section-" + i)">@sections[i].Title</a>
+                }
+            </nav>
+            <div class="article" id="article" tabindex="0">
+                @for (int i = 0; i < sections.Length; i++)
+                {
+                    <section class="section" id="@("section-" + i)">
+                        <h4>@(i + 1). @sections[i].Title</h4>
+                        @foreach (string paragraph in sections[i].Paragraphs)
+                        {
+                            <p>@paragraph</p>
+                        }
+                        <a class="totop" href="#section-0">Back to the top</a>
+                    </section>
+                }
+            </div>
+        </div>
+    </div>
+    <div class="column side wide">
+        <div class="card">
+            <div class="cardhead"><h3>Messages</h3><a class="toclink inline" href="@("#message-" + (messages.Count - 1))">Newest &#9660;</a></div>
+            <div class="messages" id="messages" tabindex="0">
+                @for (int i = 0; i < messages.Count; i++)
+                {
+                    <div class="@(i % 3 == 1 ? "message mine" : "message")" id="@("message-" + i)">@messages[i]</div>
+                }
+            </div>
+            <div class="actions top">
+                <input class="input" id="message" placeholder="Write a message" @bind="draft" @bind:event="oninput" @onkeydown="SendOnEnter">
+                <button id="more" @onclick="LoadMore">Load 20 more</button>
+            </div>
+            <div class="muted" id="messagecount">@messages.Count messages</div>
+        </div>
+        <div class="card">
+            <h3>Strip</h3>
+            <div class="strip" id="strip" tabindex="0">
+                @for (int i = 0; i < 24; i++)
+                {
+                    <div class="tile" style="background: @($"hsl({i * 15}, 65%, 55%)")">@(i + 1)</div>
+                }
+            </div>
+        </div>
+        <div class="card">
+            <h3>Nested</h3>
+            <div class="outer" id="outer">
+                <div class="muted">The outer box scrolls once the inner one is at its end.</div>
+                <div class="inner" id="inner">
+                    @for (int i = 1; i <= 30; i++)
+                    {
+                        <div class="innerline">Inner line @i</div>
+                    }
+                </div>
+                @for (int i = 1; i <= 20; i++)
+                {
+                    <div class="innerline">Outer line @i</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record Section(string Title, string[] Paragraphs);
+
+    private static readonly Section[] sections = MakeSections();
+    private readonly List<string> messages = Enumerable.Range(1, 40).Select(Message).ToList();
+    private string draft = "";
+
+    private static Section[] MakeSections()
+    {
+        (string, string)[] topics =
+        [
+            ("Boot", "the loader hands over a mapped kernel, and the nucleus starts the processors"),
+            ("Memory", "one heap spans all of RAM, collected by the standard GC with conservative roots"),
+            ("Code", "the JIT compiles apps as they run, and a code cache keeps their methods between boots"),
+            ("Apps", "each app runs in a load context of its own and unloads when it stops"),
+            ("Devices", "drivers are services in the host, found through dependency injection"),
+            ("Network", "the stack runs in the host, and sockets are descriptors like files"),
+            ("Graphics", "Vulkan reaches the host GPU through Venus, and the UI engine draws with it"),
+            ("Interface", "HTML and CSS describe the screen, and Razor components drive it from C#"),
+        ];
+        return topics.Select(t => new Section(t.Item1, Enumerable.Range(1, 4).Select(n => n switch
+        {
+            1 => $"{t.Item1}: {t.Item2}. This paragraph is here to make the article long enough to scroll.",
+            2 => "Scroll with the wheel over the text, or click the text and use the arrow keys, Page Up, Page Down, Home and End.",
+            3 => "Each contents link on the left is a fragment link: following it scrolls this box so the section starts at its top, and the section is :target.",
+            _ => $"Section {t.Item1} ends here; the next one follows below.",
+        }).ToArray())).ToArray();
+    }
+
+    private static string Message(int n) => (n % 4) switch
+    {
+        0 => $"Message {n}: the build passed.",
+        1 => $"Message {n}: deploying to the test machine.",
+        2 => $"Message {n}: thanks, looks good.",
+        _ => $"Message {n}: a longer note that wraps onto a second line, so the rows are not all the same height.",
+    };
+
+    private void LoadMore()
+    {
+        int from = messages.Count + 1;
+        messages.AddRange(Enumerable.Range(from, 20).Select(Message));
+        Console.WriteLine($"uidemo: {messages.Count} messages");
+    }
+
+    private void SendOnEnter(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter" || draft.Trim().Length == 0)
+            return;
+        messages.Add(draft.Trim());
+        draft = "";
+        Console.WriteLine($"uidemo: sent; {messages.Count} messages");
+    }
+}

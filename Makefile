@@ -131,6 +131,7 @@ RAZORTASKS_DLL := $(RAZORTASKS_DIR)/razortasks.dll
 RAZORSETTINGS_DLL := $(BUILD)/bin/RazorSettings/$(CONFIG)/net11.0/razorsettings.dll
 # The system UI (System-UI-Plan.md U5).
 DESKTOP_DLL := $(BUILD)/bin/Desktop/$(CONFIG)/net11.0/desktop.dll
+UIDEMO_DLL := $(BUILD)/bin/UiDemo/$(CONFIG)/net11.0/uidemo.dll
 UI_SOURCES := $(wildcard ui/*/*.cs ui/*/*/*.cs ui/*/*.csproj ui/OsNet.Ui.Vulkan/shaders/* ui/OsNet.Ui/Css/properties.txt)
 UI_FONTS := $(wildcard third_party/fonts/liberation/*.ttf)
 UI_PAGES := $(wildcard tests/ui-reference/pages/*.html) $(wildcard tests/ui-motion/*.html)
@@ -165,7 +166,7 @@ HOST_FRAMEWORK := $(addprefix $(ASPNET_DIR),$(addsuffix .dll,$(HOST_ASPNET_LIBS)
 DEPENDENCY_MODEL := $(dir $(realpath $(shell command -v dotnet)))sdk/$(SDK_VERSION)/Microsoft.Extensions.DependencyModel.dll
 WEB_DLL     := $(BUILD)/bin/Web/$(CONFIG)/net11.0/web.dll
 GENERICHOST_DLL := $(BUILD)/bin/GenericHost/$(CONFIG)/net11.0/generichost.dll
-DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(RAZORTASKS_DLL) $(RAZORSETTINGS_DLL) $(DESKTOP_DLL)
+DISK_ASPNET_DLLS := $(WEB_DLL) $(GENERICHOST_DLL) $(RAZORTASKS_DLL) $(RAZORSETTINGS_DLL) $(DESKTOP_DLL) $(UIDEMO_DLL)
 DISK_COMPILER_DLLS := $(CSC_DLL) $(CSI_DLL) $(ROSLYN_DIR)Microsoft.CodeAnalysis.dll $(ROSLYN_DIR)Microsoft.CodeAnalysis.CSharp.dll
 APP_DLLS    := $(SMOKE_DLL) $(OBJECTS_DLL) $(HELLO_DLL) $(THREADS_DLL) $(TASKS_DLL) $(FAULT_DLL) $(BCL_DLL) $(PRIMES_DLL) $(NET_DLL) $(HTTPD_DLL) $(MISSING_DLL) $(DISKBENCH_DLL) $(SCHEDBENCH_DLL) $(RUNTIMEBENCH_DLL) $(LEAKY_DLL) $(CHURN_DLL) $(DERIVED_DLL)
 
@@ -371,6 +372,9 @@ $(RAZORSETTINGS_DLL): $(wildcard apps/RazorSettings/*.cs apps/RazorSettings/*.ra
 
 $(DESKTOP_DLL): $(wildcard apps/Desktop/*.cs apps/Desktop/*.razor apps/Desktop/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Desktop -c $(CONFIG) --nologo -v q
+
+$(UIDEMO_DLL): $(wildcard apps/UiDemo/*.cs apps/UiDemo/*.razor apps/UiDemo/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/UiDemo -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)

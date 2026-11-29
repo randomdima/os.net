@@ -1,0 +1,26 @@
+@* The demo's page: a header and the tab panel, one tab per example. *@
+<div class="demo">
+    <header>
+        <span class="brand">UI demo</span>
+        <span class="hint">Tab to the strip, then arrows or 1&#8211;6 switch tabs</span>
+        <span class="current" id="current">@current</span>
+    </header>
+    <TabPanel Changed="Changed">
+        <Tab Title="Dashboard" Id="dashboard"><DashboardTab /></Tab>
+        <Tab Title="Form" Id="form"><FormTab /></Tab>
+        <Tab Title="Data" Id="data"><DataTab /></Tab>
+        <Tab Title="Widgets" Id="widgets"><WidgetsTab /></Tab>
+        <Tab Title="Events" Id="events"><EventsTab /></Tab>
+        <Tab Title="Scrolling" Id="scroll"><ScrollTab /></Tab>
+    </TabPanel>
+</div>
+
+@code {
+    private string current = "Dashboard";
+
+    private void Changed(string title)
+    {
+        current = title;
+        Console.WriteLine($"uidemo: tab {title}");
+    }
+}

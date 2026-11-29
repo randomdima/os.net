@@ -1,0 +1,19 @@
+@implements IDisposable
+@if (Panel.Active == this)
+{
+    <div class="page" id="@("page-" + Id)">@ChildContent</div>
+}
+
+@code {
+    [CascadingParameter] public TabPanel Panel { get; set; }
+
+    [Parameter] public string Title { get; set; }
+
+    [Parameter] public string Id { get; set; }
+
+    [Parameter] public RenderFragment ChildContent { get; set; }
+
+    protected override void OnInitialized() => Panel.Add(this);
+
+    public void Dispose() => Panel.Remove(this);
+}
