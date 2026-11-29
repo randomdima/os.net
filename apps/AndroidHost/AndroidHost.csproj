@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- One UI app as an Android APK (`make android APP=UiDemo`): the app's project, the Android platform, the Razor packages
-       Android has no shared framework for, and the fonts as assets. The class library is trimmed to what the app uses; our
-       assemblies and the app's are kept whole (TrimMode partial: only trimmable assemblies are trimmed), since the engine
-       finds its platform by name. -->
+       Android has no shared framework for, and the fonts as assets. NativeAOT compiles what the app uses, trimmed, into one
+       library: no runtime, JIT or IL in the APK, and nothing compiled while the app runs. The host makes the Android
+       platform itself, so the engine's search by name and os.net's platform are trimmed away (UiHost.FindsPlatformSwitch);
+       the app is kept whole, since the host loads it by name. -->
   <PropertyGroup>
     <OsNetApp Condition="'$(OsNetApp)' == ''">UiDemo</OsNetApp>
     <OsNetAppProject>../$(OsNetApp)/$(OsNetApp).csproj</OsNetAppProject>
@@ -17,7 +18,12 @@
     <!-- Phones; the emulator and x86 Chromebooks would need android-x64 too, at twice the size. -->
     <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
-    <TrimMode>partial</TrimMode>
+    <PublishAot>true</PublishAot>
+    <!-- Trim warnings show one by one and fail the build, but for Microsoft's Components assembly: it reads component types
+         back through GetType(), safe since every component is made through an annotated generic (OpenComponent<T>,
+         DomRenderer.AddComponentAsync<T>), so its warnings fold into one summary (IL2104), which is silenced. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <NoWarn>$(NoWarn);IL2104</NoWarn>
     <DebugType>none</DebugType>
     <!-- The app is a desktop Exe that uses Microsoft.AspNetCore.App; here it is a library, on the Razor packages below. -->
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
@@ -33,12 +39,19 @@
     <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="OsNet.Ui.App.FindsPlatform" Value="false" Trim="true" />
+    <IlcArg Include="--singlewarnassembly:Microsoft.AspNetCore.Components" />
+  </ItemGroup>
+  <ItemGroup>
     <AndroidAsset Include="../../third_party/fonts/liberation/*.ttf;../../third_party/fonts/liberation/LICENSE" Link="Assets/fonts/%(Filename)%(Extension)" />
   </ItemGroup>
-  <!-- The runtime option the host loads the app by: its assembly's name, which need not be its project's (uidemo, UiDemo). -->
-  <Target Name="NameOsNetApp" DependsOnTargets="ResolveProjectReferences" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache">
+  <!-- The runtime option the host loads the app by, and the assembly kept whole: its assembly's name, which need not be its
+       project's (uidemo, UiDemo). -->
+  <Target Name="NameOsNetApp" DependsOnTargets="ResolveProjectReferences" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache;WriteIlcRspFileForCompilation">
     <ItemGroup>
       <RuntimeHostConfigurationOption Include="OsNet.Android.App" Value="%(_ResolvedProjectReferencePaths.Filename)"
+          Condition="'%(_ResolvedProjectReferencePaths.OriginalItemSpec)' == '$(OsNetAppProject)'" />
+      <TrimmerRootAssembly Include="%(_ResolvedProjectReferencePaths.Filename)"
           Condition="'%(_ResolvedProjectReferencePaths.OriginalItemSpec)' == '$(OsNetAppProject)'" />
     </ItemGroup>
     <Error Condition="'@(RuntimeHostConfigurationOption->WithMetadataValue('Identity', 'OsNet.Android.App'))' == ''" Text="The app $(OsNetApp) ($(OsNetAppProject)) built no assembly." />

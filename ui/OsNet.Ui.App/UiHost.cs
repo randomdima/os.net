@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using OsNet.Ui.Platform;
 using OsNet.Ui.Text;
 using OsNet.Ui.Vulkan;
@@ -56,10 +57,29 @@ public static class UiHost
         return null;
     }
 
+    /// <summary>
+    /// The switch a host packed for one platform turns off (an APK, <c>RuntimeHostConfigurationOption Trim="true"</c>), with
+    /// <see cref="PlatformFactory"/> set: trimming then drops os.net's platform and the search by name.
+    /// </summary>
+    public const string FindsPlatformSwitch = "OsNet.Ui.App.FindsPlatform";
+
+    [FeatureSwitchDefinition(FindsPlatformSwitch)]
+    private static bool FindsPlatform => !AppContext.TryGetSwitch(FindsPlatformSwitch, out bool on) || on;
+
+    /// <summary>Makes the platform, for a host packed for one platform; null: it is found (os.net's, or a desktop's by name).</summary>
+    public static Func<UiPlatform> PlatformFactory { get; set; }
+
     /// <summary>The platform this process runs on, not yet open; null with the reason when there is none.</summary>
     internal static UiPlatform CreatePlatform(out string reason)
     {
         reason = null;
+        if (PlatformFactory != null)
+            return PlatformFactory();
+        if (!FindsPlatform)
+        {
+            reason = "no display: the host makes its platform, and set none";
+            return null;
+        }
         if (AppContext.GetData(UiPlatform.OsNetSystemData) != null)
             return new OsNet.Ui.Platform.OsNet.OsNetPlatform();
         string name = DesktopPlatform;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using OsNet.Ui.App;
@@ -15,7 +16,7 @@ public static class RazorHost
     /// <paramref name="configureServices"/> adds what the components inject (the host's services they use);
     /// <paramref name="started"/> sees the page once the components rendered into it (to watch its frames).
     /// </summary>
-    public static int Run<T>(string app, string shell, int seconds, string containerId = "app", Action<IServiceCollection> configureServices = null,
+    public static int Run<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] T>(string app, string shell, int seconds, string containerId = "app", Action<IServiceCollection> configureServices = null,
         Action<UiPage> started = null) where T : IComponent
     {
         (var text, var glyphs) = UiHost.LoadText();

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.AspNetCore.Components.Web;
@@ -65,7 +66,7 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
     public Element ElementOf(ElementReference reference) => reference.Id != null && _references.TryGetValue(reference.Id, out Element element) ? element : null;
 
     /// <summary>Renders a new <typeparamref name="T"/> as the content of <paramref name="container"/>.</summary>
-    public Task AddComponentAsync<T>(Element container, ParameterView? parameters = null) where T : IComponent
+    public Task AddComponentAsync<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] T>(Element container, ParameterView? parameters = null) where T : IComponent
     {
         IComponent component = InstantiateComponent(typeof(T));
         int id = AssignRootComponentId(component);

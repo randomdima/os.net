@@ -4,6 +4,7 @@ using Android.OS;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
+using OsNet.Ui.App;
 using OsNet.Ui.Platform.Android;
 
 namespace OsNet.AndroidHost;
@@ -49,6 +50,7 @@ public sealed class MainActivity : Activity
         var view = new UiSurfaceView(this);
         view.ThreeFingers += ShareLog;
         AndroidPlatform.View = view;
+        UiHost.PlatformFactory = () => new AndroidPlatform();
         _root.AddView(view);
         SetContentView(_root);
     }
