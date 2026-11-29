@@ -20,13 +20,21 @@ internal sealed unsafe class Gpu : IDisposable
     public readonly VkQueue Queue;
     public readonly uint QueueFamily;
     public readonly string Name;
+
+    /// <summary>
+    /// Vulkan 1.3's dynamic rendering and synchronization2 are there (enabled on a graphics device); else 1.1's render passes
+    /// and barriers stand in (<see cref="Barriers"/>, <see cref="GraphicsPipelines"/>).
+    /// </summary>
+    public readonly bool Vulkan13;
     private readonly VkPhysicalDeviceMemoryProperties _memory;
 
-    /// <param name="graphics">A queue that draws too, and a device with dynamic rendering and synchronization2 enabled.</param>
+    /// <param name="graphics">A queue that draws too, and on Vulkan 1.3, a device with dynamic rendering and synchronization2 enabled.</param>
     /// <param name="instanceExtensions">Instance extensions to enable (a surface's).</param>
     /// <param name="deviceExtensions">Device extensions to enable (VK_KHR_swapchain).</param>
     /// <param name="preferredDevice">Part of the name of the device to use when there is one (llvmpipe: lavapipe, for reproducible frames).</param>
-    public Gpu(string application, bool graphics = false, string[] instanceExtensions = null, string[] deviceExtensions = null, string preferredDevice = null)
+    /// <param name="vulkan13">False keeps to Vulkan 1.1 on a newer device: tests of that path.</param>
+    public Gpu(string application, bool graphics = false, string[] instanceExtensions = null, string[] deviceExtensions = null, string preferredDevice = null,
+        bool vulkan13 = true)
     {
         Check(vkInitialize(), "vkInitialize");
         using (var extensions = new VkStringArray(instanceExtensions ?? []))
@@ -49,6 +57,7 @@ internal sealed unsafe class Gpu : IDisposable
         VkPhysicalDeviceProperties properties;
         InstanceApi.vkGetPhysicalDeviceProperties(PhysicalDevice, &properties);
         Name = Marshal.PtrToStringUTF8((nint)properties.deviceName) ?? "?";
+        Vulkan13 = vulkan13 && properties.apiVersion >= VkVersion.Version_1_3;     // both features are required in 1.3
         VkPhysicalDeviceMemoryProperties memory;
         InstanceApi.vkGetPhysicalDeviceMemoryProperties(PhysicalDevice, &memory);
         _memory = memory;
@@ -59,7 +68,7 @@ internal sealed unsafe class Gpu : IDisposable
         using var enabled = new VkStringArray(deviceExtensions ?? []);
         var deviceInfo = new VkDeviceCreateInfo
         {
-            pNext = graphics ? &features13 : null,
+            pNext = graphics && Vulkan13 ? &features13 : null,
             queueCreateInfoCount = 1,
             pQueueCreateInfos = &queue,
             enabledExtensionCount = enabled.Length,

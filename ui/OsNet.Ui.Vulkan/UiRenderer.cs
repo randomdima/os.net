@@ -111,6 +111,7 @@ namespace OsNet.Ui.Vulkan
         private readonly VkDescriptorSetLayout _setLayout, _imageSetLayout;
         private readonly VkPipelineLayout _layout;
         private readonly VkPipeline _quadPipeline, _glyphPipeline, _imagePipeline;
+        private readonly VkRenderPass _renderPass;     // Vulkan 1.1's in place of dynamic rendering; null on 1.3
         private readonly VkDescriptorPool _pool;
         private readonly VkSampler _sampler, _linear;
         private readonly Dictionary<int, (GpuImage Image, VkDescriptorSet Set)> _textures = new Dictionary<int, (GpuImage, VkDescriptorSet)>();
@@ -148,6 +149,7 @@ namespace OsNet.Ui.Vulkan
         {
             public VkDescriptorSet Set;
             public GpuBuffer Quads, Stops, Glyphs, Pictures, Transforms, Staging;
+            public VkFramebuffer Framebuffer;          // the render pass's, on the image the slot's frame drew into
         }
 
         /// <param name="images">The document's images, which image commands refer to by id; none when null.</param>
@@ -195,11 +197,13 @@ namespace OsNet.Ui.Vulkan
                 alphaBlendOp = VkBlendOp.Add,
                 colorWriteMask = VkColorComponentFlags.All,
             };
-            _quadPipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.QuadVert, Shaders.QuadFrag, &vertexInput, blend, Format);
-            _glyphPipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.GlyphVert, Shaders.GlyphFrag, &vertexInput, blend, Format);
+            if (!_gpu.Vulkan13)
+                _renderPass = CreateRenderPass(Format);
+            _quadPipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.QuadVert, Shaders.QuadFrag, &vertexInput, blend, Format, renderPass: _renderPass);
+            _glyphPipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.GlyphVert, Shaders.GlyphFrag, &vertexInput, blend, Format, renderPass: _renderPass);
             // Images are premultiplied, as they are filtered: a transparent texel's colour must not bleed into its neighbours.
             var premultiplied = blend with { srcColorBlendFactor = VkBlendFactor.One };
-            _imagePipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.ImageVert, Shaders.ImageFrag, &vertexInput, premultiplied, Format);
+            _imagePipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.ImageVert, Shaders.ImageFrag, &vertexInput, premultiplied, Format, renderPass: _renderPass);
 
             var samplerInfo = new VkSamplerCreateInfo
             {
@@ -236,6 +240,31 @@ namespace OsNet.Ui.Vulkan
         }
 
         public VkFormat Format { get; }
+
+        /// <summary>
+        /// One colour attachment, cleared and stored, already a colour attachment when the pass begins and left one: what
+        /// <see cref="Record"/>'s dynamic rendering does, as Vulkan 1.1 says it.
+        /// </summary>
+        private VkRenderPass CreateRenderPass(VkFormat format)
+        {
+            var attachment = new VkAttachmentDescription
+            {
+                format = format,
+                samples = VkSampleCountFlags.Count1,
+                loadOp = VkAttachmentLoadOp.Clear,
+                storeOp = VkAttachmentStoreOp.Store,
+                stencilLoadOp = VkAttachmentLoadOp.DontCare,
+                stencilStoreOp = VkAttachmentStoreOp.DontCare,
+                initialLayout = VkImageLayout.ColorAttachmentOptimal,
+                finalLayout = VkImageLayout.ColorAttachmentOptimal,
+            };
+            var reference = new VkAttachmentReference { attachment = 0, layout = VkImageLayout.ColorAttachmentOptimal };
+            var subpass = new VkSubpassDescription { pipelineBindPoint = VkPipelineBindPoint.Graphics, colorAttachmentCount = 1, pColorAttachments = &reference };
+            var info = new VkRenderPassCreateInfo { attachmentCount = 1, pAttachments = &attachment, subpassCount = 1, pSubpasses = &subpass };
+            VkRenderPass pass;
+            Gpu.Check(_gpu.Api.vkCreateRenderPass(&info, null, &pass), "vkCreateRenderPass");
+            return pass;
+        }
 
         /// <summary>Instances and batches of the list last given; what <see cref="Record"/> draws.</summary>
         public int QuadCount => _quads.Count;
@@ -554,22 +583,44 @@ namespace OsNet.Ui.Vulkan
 
             Barriers.Image(_gpu, commands, image, VkImageLayout.Undefined, VkImageLayout.ColorAttachmentOptimal,
                 VkPipelineStageFlags2.ColorAttachmentOutput, VkAccessFlags2.None, VkPipelineStageFlags2.ColorAttachmentOutput, VkAccessFlags2.ColorAttachmentWrite);
-            var colour = new VkRenderingAttachmentInfo
+            VkClearValue clear = _windowFrame != null ? new VkClearValue(0f, 0f, 0f, 0f) : new VkClearValue(1f, 1f, 1f, 1f);
+            if (_renderPass == VkRenderPass.Null)
             {
-                imageView = view,
-                imageLayout = VkImageLayout.ColorAttachmentOptimal,
-                loadOp = VkAttachmentLoadOp.Clear,
-                storeOp = VkAttachmentStoreOp.Store,
-                clearValue = _windowFrame != null ? new VkClearValue(0f, 0f, 0f, 0f) : new VkClearValue(1f, 1f, 1f, 1f),
-            };
-            var rendering = new VkRenderingInfo
+                var colour = new VkRenderingAttachmentInfo
+                {
+                    imageView = view,
+                    imageLayout = VkImageLayout.ColorAttachmentOptimal,
+                    loadOp = VkAttachmentLoadOp.Clear,
+                    storeOp = VkAttachmentStoreOp.Store,
+                    clearValue = clear,
+                };
+                var rendering = new VkRenderingInfo
+                {
+                    renderArea = new VkRect2D(0, 0, extent.width, extent.height),
+                    layerCount = 1,
+                    colorAttachmentCount = 1,
+                    pColorAttachments = &colour,
+                };
+                _gpu.Api.vkCmdBeginRendering(commands, &rendering);
+            }
+            else
             {
-                renderArea = new VkRect2D(0, 0, extent.width, extent.height),
-                layerCount = 1,
-                colorAttachmentCount = 1,
-                pColorAttachments = &colour,
-            };
-            _gpu.Api.vkCmdBeginRendering(commands, &rendering);
+                // The slot's last frame is done (Slots), and with it the framebuffer on that frame's image.
+                _gpu.Api.vkDestroyFramebuffer(slot.Framebuffer, null);
+                var framebufferInfo = new VkFramebufferCreateInfo { renderPass = _renderPass, attachmentCount = 1, pAttachments = &view, width = extent.width, height = extent.height, layers = 1 };
+                VkFramebuffer framebuffer;
+                Gpu.Check(_gpu.Api.vkCreateFramebuffer(&framebufferInfo, null, &framebuffer), "vkCreateFramebuffer");
+                slot.Framebuffer = framebuffer;
+                var begin = new VkRenderPassBeginInfo
+                {
+                    renderPass = _renderPass,
+                    framebuffer = framebuffer,
+                    renderArea = new VkRect2D(0, 0, extent.width, extent.height),
+                    clearValueCount = 1,
+                    pClearValues = &clear,
+                };
+                _gpu.Api.vkCmdBeginRenderPass(commands, &begin, VkSubpassContents.Inline);
+            }
             GraphicsPipelines.SetViewport(_gpu, commands, extent);
             VkDescriptorSet set = slot.Set;
             _gpu.Api.vkCmdBindDescriptorSets(commands, VkPipelineBindPoint.Graphics, _layout, 0, 1, &set, 0, null);
@@ -598,7 +649,10 @@ namespace OsNet.Ui.Vulkan
                 }
                 _gpu.Api.vkCmdDraw(commands, 6, (uint)batch.Count, 0, (uint)batch.First);
             }
-            _gpu.Api.vkCmdEndRendering(commands);
+            if (_renderPass == VkRenderPass.Null)
+                _gpu.Api.vkCmdEndRendering(commands);
+            else
+                _gpu.Api.vkCmdEndRenderPass(commands);
         }
 
         /// <summary>Gives the slot buffers for at least these many instances, replacing outgrown ones (the slot is idle), and points its set at them.</summary>
@@ -772,6 +826,16 @@ namespace OsNet.Ui.Vulkan
                 image.Dispose();
             foreach (Slot slot in _slots)
                 slot?.Transforms?.Dispose();
+            // Only on the render pass's path: os.net's front end has no such functions (a null entry point), even for null handles.
+            if (_renderPass != VkRenderPass.Null)
+            {
+                foreach (Slot slot in _slots)
+                {
+                    if (slot != null)
+                        _gpu.Api.vkDestroyFramebuffer(slot.Framebuffer, null);
+                }
+                _gpu.Api.vkDestroyRenderPass(_renderPass, null);
+            }
             foreach (VkDescriptorPool pool in _texturePools)
                 _gpu.Api.vkDestroyDescriptorPool(pool, null);
             _gpu.Api.vkDestroyDescriptorPool(_pool, null);

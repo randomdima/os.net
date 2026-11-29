@@ -8,17 +8,18 @@ namespace OsNet.Ui.Tests;
 /// <summary>The startup check (Cross-Platform-Plan.md §9): what it makes of a machine's Vulkan, and the fixes it names.</summary>
 public class SystemCheckTests
 {
-    private static readonly VulkanGpu Radeon = new("Radeon", new VkVersion(1, 4, 0), Software: false, Graphics: true, Swapchain: true, DynamicRendering: true, Synchronization2: true);
+    private static readonly VulkanGpu Radeon = new("Radeon", new VkVersion(1, 4, 0), Software: false, Graphics: true, Swapchain: true);
     private static readonly VulkanGpu Llvmpipe = Radeon with { Name = "llvmpipe", Software = true };
 
     private static VulkanSupport Support(params VulkanGpu[] gpus) => new("libvulkan.so.1", new VkVersion(1, 4, 0), [], gpus, null);
 
     [Fact]
-    public void AGpuWithVulkan13IsUsed()
+    public void AGpuWithVulkan11OrLaterIsUsed()
     {
         List<UiRequirement> needs = UiSystemCheck.Evaluate(Support(Llvmpipe, Radeon), present: true, windows: false, LinuxPackages.Family.Fedora);
         Assert.All(needs, n => Assert.Equal(UiRequirementState.Met, n.State));
         Assert.Contains(needs, n => n.Found == "Radeon (Vulkan 1.4.0)");
+        Assert.Equal(UiRequirementState.Met, UiSystemCheck.Evaluate(Support(Radeon with { Api = new VkVersion(1, 1, 128) }), true, false, LinuxPackages.Family.Fedora)[^1].State);
     }
 
     [Fact]
@@ -38,9 +39,9 @@ public class SystemCheckTests
         UiRequirement noGpu = UiSystemCheck.Evaluate(Support(), true, false, LinuxPackages.Family.Arch)[^1];
         Assert.Equal(UiRequirementState.Missing, noGpu.State);
         Assert.Contains("sudo pacman -S vulkan-radeon vulkan-intel", noGpu.Fix);
-        UiRequirement old = UiSystemCheck.Evaluate(Support(Radeon with { Api = new VkVersion(1, 2, 0) }), true, false, LinuxPackages.Family.Fedora)[^1];
+        UiRequirement old = UiSystemCheck.Evaluate(Support(Radeon with { Api = new VkVersion(1, 0, 61) }), true, false, LinuxPackages.Family.Fedora)[^1];
         Assert.Equal(UiRequirementState.Missing, old.State);
-        Assert.Contains("Vulkan 1.2.0, 1.3 is needed", old.Found);
+        Assert.Contains("Vulkan 1.0.61, 1.1 is needed", old.Found);
         Assert.Equal(UiRequirementState.Warning, UiSystemCheck.Evaluate(Support(Llvmpipe), true, false, LinuxPackages.Family.Fedora)[^1].State);
     }
 

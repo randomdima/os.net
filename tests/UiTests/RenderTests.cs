@@ -27,6 +27,9 @@ public class RenderTests(ITestOutputHelper output)
         }
     });
 
+    /// <summary>The same device kept to Vulkan 1.1: a render pass and 1.1's barriers.</summary>
+    private static readonly Lazy<UiDevice> Vulkan11 = new(() => UiDevice.Create("ui-tests", surface: null, preferredDevice: "llvmpipe", vulkan13: false));
+
     private static readonly Lazy<GlyphCache> Glyphs = new(() => new GlyphCache((TextPort)TextPorts.Vendored));
 
     /// <summary>The frame of <paramref name="page"/>, or null when there is no Vulkan.</summary>
@@ -64,6 +67,22 @@ public class RenderTests(ITestOutputHelper output)
     {
         if (Render(page) is var (pixels, width, height))
             Compare(page, pixels, width, height);
+    }
+
+    [Theory]
+    [MemberData(nameof(PaintTests.Pages), MemberType = typeof(PaintTests))]
+    public void Vulkan11DrawsTheSameFrames(string page)
+    {
+        (UiDevice device, string problem) = Device.Value;
+        if (device == null)
+        {
+            output.WriteLine($"no Vulkan: {problem}");
+            return;
+        }
+        Assert.True(device.Vulkan13, $"{device.Name}: the 1.3 path is the reference");
+        Assert.False(Vulkan11.Value.Vulkan13);
+        (DocumentView view, float _, float _) = IncrementalTests.View(page);
+        Assert.Equal(Frame(device, view), Frame(Vulkan11.Value, view));
     }
 
     /// <summary>The page's interaction states (its osnet-state metas, Interaction-Plan.md U3.1) by page and variant name.</summary>

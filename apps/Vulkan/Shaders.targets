@@ -4,9 +4,11 @@
   <PropertyGroup>
     <ShadersSource>$(BaseIntermediateOutputPath)shaders/Shaders.g.cs</ShadersSource>
     <ShadersClass Condition="'$(ShadersClass)' == ''">OsNet.Samples.Vulkan.Shaders</ShadersClass>
+    <!-- The oldest Vulkan the shaders load on. -->
+    <ShadersTargetEnv Condition="'$(ShadersTargetEnv)' == ''">vulkan1.2</ShadersTargetEnv>
   </PropertyGroup>
-  <Target Name="CompileShaders" BeforeTargets="CoreCompile" Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileDirectory)../../tools/spirv-cs.py" Outputs="$(ShadersSource)">
-    <Exec Command="python3 -I &quot;$(MSBuildThisFileDirectory)../../tools/spirv-cs.py&quot; &quot;$(ShadersSource)&quot; $(ShadersClass) @(Shader->'&quot;%(FullPath)&quot;', ' ')" />
+  <Target Name="CompileShaders" BeforeTargets="CoreCompile" Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileDirectory)../../tools/spirv-cs.py;$(MSBuildProjectFullPath)" Outputs="$(ShadersSource)">
+    <Exec Command="python3 -I &quot;$(MSBuildThisFileDirectory)../../tools/spirv-cs.py&quot; --target-env=$(ShadersTargetEnv) &quot;$(ShadersSource)&quot; $(ShadersClass) @(Shader->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>
   <Target Name="AddShaders" BeforeTargets="CoreCompile" DependsOnTargets="CompileShaders">
     <ItemGroup>

@@ -2,17 +2,24 @@ using Vortice.Vulkan;
 
 namespace OsNet.Samples.Vulkan;
 
-/// <summary>The graphics pipelines the samples draw with: triangle lists, no culling, dynamic viewport and scissor, dynamic rendering.</summary>
+/// <summary>
+/// The graphics pipelines the samples draw with: triangle lists, no culling, dynamic viewport and scissor, dynamic rendering
+/// (or on Vulkan 1.1, a render pass).
+/// </summary>
 internal static unsafe class GraphicsPipelines
 {
     /// <summary>
     /// A pipeline from vertex and fragment SPIR-V that renders into one colour attachment of <paramref name="colourFormat"/>,
     /// and with <paramref name="depthFormat"/> other than UNDEFINED, a depth attachment of that format, against which it
-    /// is depth-tested (less, written) when <paramref name="depthTest"/>.
+    /// is depth-tested (less, written) when <paramref name="depthTest"/>. With <paramref name="renderPass"/>, it draws in
+    /// that pass's one subpass instead: what a device without dynamic rendering needs (<see cref="Gpu.Vulkan13"/>).
     /// </summary>
     public static VkPipeline Create(Gpu gpu, VkPipelineLayout layout, uint[] vertexShader, uint[] fragmentShader, VkPipelineVertexInputStateCreateInfo* vertexInput,
-        VkPipelineColorBlendAttachmentState blendAttachment, VkFormat colourFormat, VkFormat depthFormat = VkFormat.Undefined, bool depthTest = true)
+        VkPipelineColorBlendAttachmentState blendAttachment, VkFormat colourFormat, VkFormat depthFormat = VkFormat.Undefined, bool depthTest = true,
+        VkRenderPass renderPass = default)
     {
+        if (renderPass == VkRenderPass.Null && !gpu.Vulkan13)
+            throw new VulkanFailure($"{gpu.Name} has no Vulkan 1.3: dynamic rendering is not there", VkResult.ErrorFeatureNotPresent);
         VkShaderModule vertex = Module(gpu, vertexShader), fragment = Module(gpu, fragmentShader);
         try
         {
@@ -39,7 +46,8 @@ internal static unsafe class GraphicsPipelines
                 var rendering = new VkPipelineRenderingCreateInfo { colorAttachmentCount = 1, pColorAttachmentFormats = &colourFormat, depthAttachmentFormat = depthFormat };
                 var info = new VkGraphicsPipelineCreateInfo
                 {
-                    pNext = &rendering,
+                    pNext = renderPass == VkRenderPass.Null ? &rendering : null,
+                    renderPass = renderPass,
                     stageCount = 2,
                     pStages = stages,
                     pVertexInputState = vertexInput,

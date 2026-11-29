@@ -77,8 +77,8 @@ public static class UiSystemCheck
             return [new UiRequirement("Vulkan", UiRequirementState.Missing, support.Problem, driver)];
         var needs = new List<UiRequirement>();
         string update = windows ? driver : LinuxPackages.Install("vulkan-loader", family).Replace("install it", "update it");
-        if (!support.LoaderVulkan13)
-            needs.Add(new UiRequirement("Vulkan 1.3", UiRequirementState.Missing, $"the Vulkan loader is {support.LoaderVersionText}", update));
+        if (!support.LoaderVulkan11)
+            needs.Add(new UiRequirement("Vulkan 1.1", UiRequirementState.Missing, $"the Vulkan loader is {support.LoaderVersionText}", update));
         else
             needs.Add(UiRequirement.Met("Vulkan", support.LoaderVersionText));
         if (support.MissingExtensions.Count > 0)
@@ -101,10 +101,8 @@ public static class UiSystemCheck
     private static string Lacks(VulkanGpu gpu, bool present)
     {
         var lacks = new List<string>();
-        if (!gpu.Vulkan13)
-            lacks.Add($"Vulkan {gpu.Version}, 1.3 is needed");
-        else if (!gpu.DynamicRendering || !gpu.Synchronization2)
-            lacks.Add("no dynamic rendering or synchronization2");
+        if (!gpu.Vulkan11)
+            lacks.Add($"Vulkan {gpu.Version}, 1.1 is needed");
         if (!gpu.Graphics)
             lacks.Add("no graphics queue");
         if (present && !gpu.Swapchain)

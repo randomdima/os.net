@@ -24,19 +24,22 @@ namespace OsNet.Ui.Vulkan
         public bool CanPresent => Surface != null;
         public string Name => Gpu.Name;
 
+        /// <summary>Draws with Vulkan 1.3's dynamic rendering and synchronization2; else with 1.1's render pass and barriers.</summary>
+        public bool Vulkan13 => Gpu.Vulkan13;
+
         /// <summary>A device for <paramref name="application"/>; with <paramref name="screen"/>, one that can present to the display.</summary>
         public static UiDevice Create(string application, bool screen, string preferredDevice = null)
             => Create(application, screen ? UiSurface.Screen : null, preferredDevice);
 
         /// <summary>A device for <paramref name="application"/> that can present to <paramref name="surface"/>'s kind; with none, off the screen only.</summary>
         /// <param name="preferredDevice">Part of a device's name to prefer: llvmpipe (lavapipe) renders the same frames on any host.</param>
+        /// <param name="vulkan13">False draws as on a Vulkan 1.1 device: tests of that path.</param>
         /// <exception cref="VulkanException">No Vulkan, or no device that draws.</exception>
-        public static UiDevice Create(string application, UiSurface surface, string preferredDevice = null)
+        public static UiDevice Create(string application, UiSurface surface, string preferredDevice = null, bool vulkan13 = true)
         {
             try
             {
-                return new UiDevice(surface != null ? new Gpu(application, graphics: true, surface.InstanceExtensions, ScreenPresenter.DeviceExtensions, preferredDevice)
-                    : new Gpu(application, graphics: true, preferredDevice: preferredDevice), surface);
+                return new UiDevice(new Gpu(application, graphics: true, surface?.InstanceExtensions, surface != null ? ScreenPresenter.DeviceExtensions : null, preferredDevice, vulkan13), surface);
             }
             catch (VulkanFailure e)
             {

@@ -39,9 +39,10 @@ public sealed class MainActivity : Activity
         {
             s_log = ConsoleLog.Install();                       // before anything prints: a field initialiser would run only at its first use
             System.Environment.SetEnvironmentVariable("OSNET_UI_METRICS", MetricsSeconds.ToString());
+            Display display = OperatingSystem.IsAndroidVersionAtLeast(30) ? Display : WindowManager?.DefaultDisplay;
             Console.WriteLine($"{PackedApp.Name}: device: {Build.Manufacturer} {Build.Model}, Android {Build.VERSION.Release} (API {(int)Build.VERSION.SdkInt}), " +
                 $"{Resources!.DisplayMetrics!.WidthPixels}x{Resources.DisplayMetrics.HeightPixels} px at density {Resources.DisplayMetrics.Density}, " +
-                $"{Display?.RefreshRate:F0} Hz (up to {Display?.GetSupportedModes()?.Max(m => m.RefreshRate):F0})");
+                $"{display?.RefreshRate:F0} Hz (up to {display?.GetSupportedModes()?.Max(m => m.RefreshRate):F0})");
         }
         PackedApp.Prepare(this);
         _root = new FrameLayout(this);
@@ -133,6 +134,14 @@ public sealed class MainActivity : Activity
     {
         public WindowInsets OnApplyWindowInsets(View view, WindowInsets insets)
         {
+            if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                // Android 10: the bars and the keyboard are the system window's insets, the cutout apart.
+                DisplayCutout cutout = insets.DisplayCutout;
+                view.SetPadding(Math.Max(insets.SystemWindowInsetLeft, cutout?.SafeInsetLeft ?? 0), Math.Max(insets.SystemWindowInsetTop, cutout?.SafeInsetTop ?? 0),
+                    Math.Max(insets.SystemWindowInsetRight, cutout?.SafeInsetRight ?? 0), Math.Max(insets.SystemWindowInsetBottom, cutout?.SafeInsetBottom ?? 0));
+                return insets.ConsumeSystemWindowInsets()!;
+            }
             Insets bars = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout() | WindowInsets.Type.Ime());
             view.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
             return WindowInsets.Consumed!;

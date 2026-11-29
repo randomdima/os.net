@@ -37,7 +37,7 @@ To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
 
 ## Android (preview)
 
-uidemo also comes as an APK (`uidemo-….apk`) for Android 11 or later on a phone with Vulkan 1.3. Install it, allowing installs from unknown sources when asked.
+uidemo also comes as an APK (`uidemo-….apk`) for Android 10 or later on a 64-bit phone with Vulkan 1.1. Install it, allowing installs from unknown sources when asked.
 
 Tap to click, drag or fling to scroll, swipe sideways over a tab's content to switch tabs. The keyboard opens in a text field, without suggestions or autocorrect. Leaving the app restarts it. Tap with three fingers to share the app's log, with its performance figures, for a report.
 

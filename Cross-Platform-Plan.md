@@ -318,7 +318,7 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
 - **The startup check:** `UiSystemCheck` runs before a desktop app opens its window, and os.net skips it. It checks:
   - the platform's own needs (`UiPlatform.Check`): on Wayland, the session's socket, `libwayland-client` and `libxkbcommon`;
   - the fonts;
-  - Vulkan (`VulkanSupport.Probe`): the loader and its version, the surface's instance extensions, and a GPU with 1.3's dynamic rendering and synchronization2, a graphics queue, and a swapchain.
+  - Vulkan (`VulkanSupport.Probe`): the loader and its version, the surface's instance extensions, and a GPU with Vulkan 1.1 (1.3 before Android 10 support, below), a graphics queue, and a swapchain.
 
   What is missing is printed with how to get it: the install command for the Linux distribution, read from /etc/os-release (Fedora, Debian and Ubuntu, Arch, openSUSE), or the GPU maker's driver on Windows. A software-only GPU is a warning. `OSNET_UI_CHECK=1` prints everything found as well.
 - **macOS, a future possibility.** It is not started; these findings are kept for when it is:
@@ -361,5 +361,18 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
   - the swapchain falls back to `INHERIT` composite alpha;
   - `UiHost.AppDirectory`: the fonts are assets, copied to the app's files directory, not beside the app.
 - **Tools:** the `android` workload (user-local, in `~/.dotnet`) and the Android SDK, in dev-toolbox.
+
+**2026-11-29: Android 10, and Vulkan 1.1 as the floor.**
+
+- **Why:** the APK asked for Android 11 (API 30), so Android 10 refused to install it ("There was a problem parsing the package"). Below that sat the renderer's Vulkan 1.3, which Android 10 phones' drivers rarely have (1.1 is what they ship).
+- **The rule:** Vulkan 1.1 is the floor the renderer must draw on; anything newer is used where the device has it and it is worth having. Older devices are a lower priority than os.net and current systems: a fallback goes in only when it costs little code and changes nothing for them.
+- **What changed:** the renderer used only two 1.3 features, both for convenience rather than speed. `Gpu.Vulkan13` says whether the device has them, and the renderer chooses at startup:
+  - **Dynamic rendering**, else one `VkRenderPass` (one colour attachment, cleared and stored) with a framebuffer per frame. A tiling GPU gets the same load and store either way. os.net's front end has no render passes (S38), so its path had to stay.
+  - **synchronization2**, else `vkCmdPipelineBarrier` with the stages and accesses widened to 1.1's (`Barriers`).
+  - The UI's shaders are compiled for Vulkan 1.1 (SPIR-V 1.3; `ShadersTargetEnv`); the samples' stay at 1.2 and need 1.3.
+  - The startup check asks for 1.1.
+- **On 1.3 nothing changed** but the shaders' SPIR-V version. A test draws every reference page through both paths on lavapipe and requires the same pixels, and the validation layer reports nothing on either.
+- **The APK** asks for Android 10 (API 29). Its three Android 11 calls are guarded: the display (the window manager's instead), the insets (the system window's and the cutout's), and the refresh-rate request (none: the system's rate stays).
+- **Not proven:** a phone with Android 10 or Vulkan 1.1 (W22).
 - **Proven:** the APK builds; unit tests cover the touch rules; the desktop runs as before.
 - **Not proven:** a run. There is no emulator or phone here (W22).

@@ -4,7 +4,7 @@
        Needs the .NET android workload, so only `make android` builds it. -->
   <PropertyGroup>
     <TargetFramework>net11.0-android</TargetFramework>
-    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>

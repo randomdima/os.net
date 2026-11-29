@@ -7,14 +7,14 @@ using static Vortice.Vulkan.Vulkan;
 namespace OsNet.Ui.Vulkan
 {
     /// <summary>A GPU as Vulkan describes it, and whether the renderer can use it.</summary>
-    public sealed record VulkanGpu(string Name, VkVersion Api, bool Software, bool Graphics, bool Swapchain, bool DynamicRendering, bool Synchronization2)
+    public sealed record VulkanGpu(string Name, VkVersion Api, bool Software, bool Graphics, bool Swapchain)
     {
-        /// <summary>What the renderer needs: Vulkan 1.3's dynamic rendering and synchronization2, a graphics queue, and (to present) a swapchain.</summary>
-        public bool Usable(bool present) => Api >= VkVersion.Version_1_3 && Graphics && DynamicRendering && Synchronization2 && (Swapchain || !present);
+        /// <summary>What the renderer needs: Vulkan 1.1 (1.3's features are used where there), a graphics queue, and (to present) a swapchain.</summary>
+        public bool Usable(bool present) => Vulkan11 && Graphics && (Swapchain || !present);
 
         public string Version => $"{Api.Major}.{Api.Minor}.{Api.Patch}";
 
-        public bool Vulkan13 => Api >= VkVersion.Version_1_3;
+        public bool Vulkan11 => Api >= VkVersion.Version_1_1;
     }
 
     /// <summary>
@@ -27,7 +27,7 @@ namespace OsNet.Ui.Vulkan
 
         public string LoaderVersionText => $"{LoaderVersion.Major}.{LoaderVersion.Minor}.{LoaderVersion.Patch}";
 
-        public bool LoaderVulkan13 => LoaderVersion >= VkVersion.Version_1_3;
+        public bool LoaderVulkan11 => LoaderVersion >= VkVersion.Version_1_1;
 
         /// <summary>The loader's file name on this OS: the one Vortice loads.</summary>
         public static string LoaderName => OperatingSystem.IsWindows() ? "vulkan-1.dll" : OperatingSystem.IsAndroid() ? "libvulkan.so" : "libvulkan.so.1";
@@ -108,13 +108,7 @@ namespace OsNet.Ui.Vulkan
                 api.vkEnumerateDeviceExtensionProperties(device, null, &count, list);
             foreach (VkExtensionProperties extension in extensions)
                 swapchain |= Text(extension.extensionName) == "VK_KHR_swapchain";
-            var features13 = new VkPhysicalDeviceVulkan13Features();
-            var features = new VkPhysicalDeviceFeatures2 { pNext = &features13 };
-            bool v13 = properties.apiVersion >= VkVersion.Version_1_3;
-            if (v13)
-                api.vkGetPhysicalDeviceFeatures2(device, &features);
-            return new VulkanGpu(Text(properties.deviceName), properties.apiVersion, properties.deviceType == VkPhysicalDeviceType.Cpu, graphics, swapchain,
-                v13 && features13.dynamicRendering, v13 && features13.synchronization2);
+            return new VulkanGpu(Text(properties.deviceName), properties.apiVersion, properties.deviceType == VkPhysicalDeviceType.Cpu, graphics, swapchain);
         }
 
         private static unsafe string Text(byte* chars) => Marshal.PtrToStringUTF8((nint)chars) ?? "";

@@ -6,6 +6,7 @@
     <RootNamespace>OsNet.Ui.Vulkan</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ShadersClass>OsNet.Ui.Vulkan.Shaders</ShadersClass>
+    <ShadersTargetEnv>vulkan1.1</ShadersTargetEnv>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />

@@ -32,13 +32,33 @@ internal interface IScene : IDisposable
     string Checked { get; }
 }
 
-/// <summary>Barriers with synchronization2, as Vortice's own samples write them.</summary>
+/// <summary>
+/// Barriers with synchronization2, as Vortice's own samples write them; on a device without it (<see cref="Gpu.Vulkan13"/>),
+/// as Vulkan 1.1's, the stages and accesses widened to the ones 1.1 has.
+/// </summary>
 internal static unsafe class Barriers
 {
     public static void Image(Gpu gpu, VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
         VkPipelineStageFlags2 sourceStage, VkAccessFlags2 sourceAccess, VkPipelineStageFlags2 destinationStage, VkAccessFlags2 destinationAccess,
         VkImageAspectFlags aspect = VkImageAspectFlags.Color, int layers = 1)
     {
+        if (!gpu.Vulkan13)
+        {
+            var old = new VkImageMemoryBarrier
+            {
+                srcAccessMask = Access(sourceAccess),
+                dstAccessMask = Access(destinationAccess),
+                oldLayout = from,
+                newLayout = to,
+                srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                image = image,
+                subresourceRange = new VkImageSubresourceRange(aspect, 0, 1, 0, (uint)layers),
+            };
+            gpu.Api.vkCmdPipelineBarrier(commands, Stage(sourceStage, VkPipelineStageFlags.TopOfPipe), Stage(destinationStage, VkPipelineStageFlags.BottomOfPipe),
+                0, 0, null, 0, null, 1, &old);
+            return;
+        }
         var barrier = new VkImageMemoryBarrier2
         {
             srcStageMask = sourceStage,
@@ -60,6 +80,13 @@ internal static unsafe class Barriers
     public static void Memory(Gpu gpu, VkCommandBuffer commands, VkPipelineStageFlags2 sourceStage, VkAccessFlags2 sourceAccess,
         VkPipelineStageFlags2 destinationStage, VkAccessFlags2 destinationAccess)
     {
+        if (!gpu.Vulkan13)
+        {
+            var old = new VkMemoryBarrier { srcAccessMask = Access(sourceAccess), dstAccessMask = Access(destinationAccess) };
+            gpu.Api.vkCmdPipelineBarrier(commands, Stage(sourceStage, VkPipelineStageFlags.TopOfPipe), Stage(destinationStage, VkPipelineStageFlags.BottomOfPipe),
+                0, 1, &old, 0, null, 0, null);
+            return;
+        }
         var barrier = new VkMemoryBarrier2
         {
             srcStageMask = sourceStage,
@@ -69,6 +96,31 @@ internal static unsafe class Barriers
         };
         var dependency = new VkDependencyInfo { memoryBarrierCount = 1, pMemoryBarriers = &barrier };
         gpu.Api.vkCmdPipelineBarrier2(commands, &dependency);
+    }
+
+    /// <summary>The 1.1 stages: the lower 32 bits are 1.1's own; the copy stages are its transfer; none is <paramref name="none"/>, as 1.1 has no empty mask.</summary>
+    private static VkPipelineStageFlags Stage(VkPipelineStageFlags2 stage, VkPipelineStageFlags none)
+    {
+        const VkPipelineStageFlags2 Transfers = VkPipelineStageFlags2.Copy | VkPipelineStageFlags2.Resolve | VkPipelineStageFlags2.Blit | VkPipelineStageFlags2.Clear;
+        var old = (VkPipelineStageFlags)(uint)(ulong)stage;
+        if ((stage & Transfers) != 0)
+            old |= VkPipelineStageFlags.Transfer;
+        if (((ulong)stage >> 32 & ~((ulong)Transfers >> 32)) != 0)
+            old |= VkPipelineStageFlags.AllCommands;
+        return old == 0 ? none : old;
+    }
+
+    private static VkAccessFlags Access(VkAccessFlags2 access)
+    {
+        var old = (VkAccessFlags)(uint)(ulong)access;
+        if ((access & (VkAccessFlags2.ShaderSampledRead | VkAccessFlags2.ShaderStorageRead)) != 0)
+            old |= VkAccessFlags.ShaderRead;
+        if ((access & VkAccessFlags2.ShaderStorageWrite) != 0)
+            old |= VkAccessFlags.ShaderWrite;
+        const VkAccessFlags2 Shader = VkAccessFlags2.ShaderSampledRead | VkAccessFlags2.ShaderStorageRead | VkAccessFlags2.ShaderStorageWrite;
+        if (((ulong)access >> 32 & ~((ulong)Shader >> 32)) != 0)
+            old |= VkAccessFlags.MemoryRead | VkAccessFlags.MemoryWrite;
+        return old;
     }
 
     /// <summary>
