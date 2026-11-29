@@ -1,0 +1,44 @@
+size 640x400
+rect 0,0 640x400 #f4f5f7ff
+glyphs 12,31 43x17 font Liberation Sans 400 16px #101010ff baseline 44: 44@12 81@16.50 79@25.25 76@29 81@32.50 72@41.25 3@50.25
+clip 55,12 64x32
+  image 55,12 64x32 #0
+end clip
+glyphs 119,31 122x17 font Liberation Sans 400 16px #101010ff baseline 44: 3@118.75 82@123.25 81@132 3@141 87@145.50 75@149.75 72@158.75 3@167.75 69@172 68@181 86@190 72@198 79@206.75 76@210.25 81@214 72@222.75 15@231.75 3@236.25
+clip 241,12 32x32
+  image 241,12 32x32 #1
+end clip
+glyphs 273,31 85x17 font Liberation Sans 400 16px #101010ff baseline 44: 3@272.50 90@277 76@288.50 87@292.25 75@296.50 3@305.50 68@310 79@318.75 83@322.50 75@331.25 68@340.25 15@349 3@353.50
+clip 358,28 16x16
+  image 358,28 16x16 #2
+end clip
+glyphs 374,31 70x17 font Liberation Sans 400 16px #101010ff baseline 44: 3@374 68@378.50 3@387.25 83@391.75 68@400.75 79@409.50 72@413 87@422 87@426.50 72@431 17@439.75
+clip 12,73 24x24
+  image 12,73 24x24 #3
+end clip
+clip 46,77 32x16
+  image 46,77 32x16 #0
+end clip
+clip 88,77 16x16
+  image 88,77 16x16 #1
+end clip
+rect 114,59 46x51 #ffffffff radii 6
+border 114,59 46x51 1 #d1d5dbff solid radii 6
+layer 0.5
+  clip 121,66 32x32
+    image 121,66 32x32 #1
+  end clip
+end layer
+clip 170,75 40x20
+  clip 170,75 64x32
+    image 170,75 64x32 #0
+  end clip
+end clip
+clip 12,120 128x64
+  image 12,120 128x64 #0
+end clip
+clip 12,194 48x48
+  image 12,194 48x48 #2
+end clip
+partition 0 html [0,41)
+partition 1 img [25,30)

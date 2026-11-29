@@ -23,7 +23,15 @@ struct Glyph
 
 layout(std430, set = 0, binding = 0) readonly buffer Quads { Quad quads[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Stops { uvec2 stops[]; };     // offset (float bits), colour
+struct Picture
+{
+    vec4 dest;      // x, y, width, height
+    ivec4 clip;
+    vec4 paint;     // opacity
+};
+
 layout(std430, set = 0, binding = 2) readonly buffer Glyphs { Glyph glyphs[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Pictures { Picture pictures[]; };
 
 layout(push_constant) uniform Frame { vec2 size; } frame;
 

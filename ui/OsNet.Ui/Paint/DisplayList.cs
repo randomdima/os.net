@@ -59,6 +59,9 @@ namespace OsNet.Ui.Paint
         /// <summary><see cref="DisplayList.Runs"/>[Index]; the rect bounds the text fragment.</summary>
         Glyphs,
 
+        /// <summary>Image <see cref="DisplayCommand.Index"/> (an <see cref="Images.ImageStore"/> id) scaled into the rect, sampled smoothly.</summary>
+        Image,
+
         /// <summary>Clips what follows, up to the matching pop, to the rect (rounded).</summary>
         PushClip,
         PopClip,
@@ -134,6 +137,8 @@ namespace OsNet.Ui.Paint
             Runs.Add(run);
             Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Glyphs, Rect = bounds, Color = run.Color, Index = Runs.Count - 1 });
         }
+
+        public void DrawImage(PixelRect rect, int image) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.Image, Rect = rect, Index = image });
 
         public void PushClip(PixelRect rect, CornerRadii radii) => Commands.Add(new DisplayCommand { Kind = DisplayCommandKind.PushClip, Rect = rect, Radii = radii });
 

@@ -41,13 +41,13 @@ public class RenderTests(ITestOutputHelper output)
         (Document _, LayoutEngine engine) = LayoutTests.Layout(page);
         var list = new DisplayList();
         new Painter(engine).Paint(list);
-        using var renderer = new UiRenderer(device, Glyphs.Value);
+        using var renderer = new UiRenderer(device, Glyphs.Value, engine.Images);
         renderer.SetDisplayList(list);
         using var target = new UiOffscreen(device, list.Width, list.Height);
         uint[] pixels = target.Render(renderer).ToArray();
         for (int i = 0; i < pixels.Length; i++)
             pixels[i] &= 0xFFFFFF;
-        output.WriteLine($"{page}: {list.Width}x{list.Height} on {device.Name}: {renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.BatchCount} batches");
+        output.WriteLine($"{page}: {list.Width}x{list.Height} on {device.Name}: {renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.ImageCount} images, {renderer.BatchCount} batches");
         return (pixels, list.Width, list.Height);
     }
 

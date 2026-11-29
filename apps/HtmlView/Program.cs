@@ -3,6 +3,7 @@ using System.Text;
 using OsNet.Ui;
 using OsNet.Ui.Css;
 using OsNet.Ui.Dom;
+using OsNet.Ui.Images;
 using OsNet.Ui.Layout;
 using OsNet.Ui.Paint;
 using OsNet.Ui.Parsing;
@@ -64,7 +65,7 @@ for (int attempt = 0; ; attempt++)
 static int Show(Page page, ViewerOptions options, CancellationToken stopping)
 {
     using UiDevice device = UiDevice.Create(App, screen: !options.Offscreen, options.Device);
-    using var renderer = new UiRenderer(device, page.Glyphs);
+    using var renderer = new UiRenderer(device, page.Glyphs, page.Images);
     string reason = "asked for";
     using UiScreen screen = options.Offscreen ? null : UiScreen.TryCreate(device, renderer, mailbox: false, out reason);
     if (screen == null)
@@ -136,11 +137,14 @@ internal sealed class Page
         var textPort = TextPort.Load(fonts);
         Glyphs = new GlyphCache(textPort);
         _style = new StyleEngine(atoms, sheets, 1280, 800, Diagnostics);
-        _layout = new LayoutEngine(textPort, Diagnostics);
+        // U1's pages are static: every image is decoded (off this thread) before the first layout.
+        Images.LoadAsync(_document, path, new FileResources(), Diagnostics).GetAwaiter().GetResult();
+        _layout = new LayoutEngine(textPort, Diagnostics) { Images = Images };
     }
 
     public Diagnostics Diagnostics { get; }
     public IGlyphCache Glyphs { get; }
+    public ImageStore Images { get; } = new ImageStore();
 
     /// <summary>The size the page asks to be seen at (its osnet-viewport), if any.</summary>
     public (int Width, int Height)? Viewport { get; }
@@ -159,7 +163,7 @@ internal sealed class Page
         long consumed = Stopwatch.GetTimestamp();
         static double Ms(long from, long to) => (to - from) * 1000.0 / Stopwatch.Frequency;
         Console.WriteLine($"{app}: style {Ms(start, styled):F2} ms, layout {Ms(styled, laidOut):F2} ms, paint {Ms(laidOut, painted):F2} ms " +
-            $"({_list.Commands.Count} commands), instances {Ms(painted, consumed):F2} ms ({renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.BatchCount} draws)");
+            $"({_list.Commands.Count} commands), instances {Ms(painted, consumed):F2} ms ({renderer.QuadCount} quads, {renderer.GlyphCount} glyphs, {renderer.ImageCount} images, {renderer.BatchCount} draws)");
     }
 
     public static (int Width, int Height)? ParseSize(string text)

@@ -102,6 +102,15 @@ namespace OsNet.Ui.Layout
         internal readonly List<TextFragment> Fragments = new List<TextFragment>();
         internal readonly List<LayoutRect> Pieces = new List<LayoutRect>();
 
+        /// <summary>
+        /// A replaced element (<c>img</c>): no children; sized by its image's intrinsic size (0 when it has none), its
+        /// <c>width</c> and <c>height</c> attributes as hints under CSS, and the image's ratio (CSS 2.1 §10.3.2, §10.6.2).
+        /// </summary>
+        internal bool Replaced;
+        internal int ImageId = -1;
+        internal int IntrinsicWidth, IntrinsicHeight;
+        internal int HintWidth = -1, HintHeight = -1;
+
         /// <summary>The painter's classification of the box, set at the start of each paint (Paint.Painter's flags).</summary>
         internal byte PaintFlags;
 

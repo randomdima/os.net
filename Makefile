@@ -122,6 +122,7 @@ DISK_UI_DLLS := $(HTMLVIEW_DIR)/OsNet.Ui.dll $(HTMLVIEW_DIR)/OsNet.Ui.Text.dll $
 UI_SOURCES := $(wildcard ui/*/*.cs ui/*/*/*.cs ui/*/*.csproj ui/OsNet.Ui.Vulkan/shaders/* ui/OsNet.Ui/Css/properties.txt)
 UI_FONTS := $(wildcard third_party/fonts/liberation/*.ttf)
 UI_PAGES := $(wildcard tests/ui-reference/pages/*.html)
+UI_PAGE_IMAGES := $(wildcard tests/ui-reference/pages/images/*.png)
 VULKAN_SAMPLE_SOURCES := $(wildcard apps/Vulkan/*.cs apps/Vulkan/*.targets apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
 DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
@@ -219,15 +220,16 @@ DISK_FILES := $(wildcard disk/*)
 # What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
 DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAGES) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) Makefile
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAGES) $(UI_PAGE_IMAGES) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) Makefile
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
-	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages
+	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages ::/pages/images
 	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
 	mcopy -i $@ $(UI_FONTS) ::/fonts/
 	mcopy -i $@ $(UI_PAGES) ::/pages/
+	mcopy -i $@ $(UI_PAGE_IMAGES) ::/pages/images/
 	mcopy -i $@ $$(cat $(DISK_ASPNET_LIST)) ::/shared/Microsoft.AspNetCore.App/
 	$(if $(DISK_SHARED_DLLS),mcopy -i $@ $(DISK_SHARED_DLLS) ::/shared/)
 	mcopy -i $@ $(DISK_FILES) ::/

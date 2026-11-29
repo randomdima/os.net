@@ -1,5 +1,6 @@
 using System.Text.Json;
 using OsNet.Ui.Dom;
+using OsNet.Ui.Images;
 using OsNet.Ui.Layout;
 
 namespace OsNet.Ui.Tests;
@@ -13,7 +14,9 @@ public class LayoutTests
         (Document document, _, _, Diagnostics diagnostics) = StyleTests.Style(page);
         using JsonDocument geometry = JsonDocument.Parse(File.ReadAllText(Repository.Path("tests", "ui-reference", page + ".json")));
         JsonElement viewport = geometry.RootElement.GetProperty("viewport");
-        var engine = new LayoutEngine(TextPorts.Vendored, diagnostics);
+        var images = new ImageStore();
+        images.LoadAsync(document, Repository.Path("tests", "ui-reference", "pages", page + ".html"), new FileResources(), diagnostics).GetAwaiter().GetResult();
+        var engine = new LayoutEngine(TextPorts.Vendored, diagnostics) { Images = images };
         engine.Layout(document, viewport[0].GetSingle(), viewport[1].GetSingle());
         return (document, engine);
     }
@@ -61,6 +64,7 @@ public class LayoutTests
     [InlineData("04-panel")]
     [InlineData("05-flex-cases")]
     [InlineData("06-baselines")]
+    [InlineData("07-images")]
     public void BoxesMatchChromiumExactly(string page)
     {
         List<string> differences = Differences(page);

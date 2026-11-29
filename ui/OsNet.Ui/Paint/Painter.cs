@@ -242,6 +242,13 @@ namespace OsNet.Ui.Paint
         /// <summary>Step 7: inline content, with atomic boxes painted whole where they occur.</summary>
         private void PaintForeground(LayoutBox box, int x, int y)
         {
+            if (box.Replaced)
+            {
+                // The image fills the content box (object-fit: fill).
+                if (box.ImageId >= 0 && Visible(box.Style))
+                    _list.DrawImage(Snap(x + box.ContentLeft, y + box.ContentTop, box.ContentWidth, box.ContentHeight), box.ImageId);
+                return;
+            }
             if (box.Kind == BoxKind.InlineContainer || box.InlineContent)
             {
                 PaintInlineContent(box, x, y);

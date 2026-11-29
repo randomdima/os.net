@@ -39,6 +39,19 @@
         400
       ]
     },
+    "page-images": {
+      "command": "htmlview 1 --offscreen /disk/pages/07-images.html --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "f08969ae03077994f47449ce40142ec16d2d5dd28279b7621fb185d877b9651b",
+      "size": [
+        640,
+        400
+      ]
+    },
     "page-panel": {
       "command": "htmlview 1 --offscreen /disk/pages/04-panel.html --size 640x400 --dump FILE",
       "renderer": {

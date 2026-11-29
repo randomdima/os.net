@@ -67,6 +67,8 @@ SCENES = {
     "page-text": Scene("htmlview", None, RASTER, "02-text"),
     "page-flex": Scene("htmlview", None, RASTER, "03-flex"),
     "page-panel": Scene("htmlview", None, RASTER, "04-panel"),
+    # PNGs decoded through the guest's own inflate (the System.IO.Compression shim), sampled at and off their sizes.
+    "page-images": Scene("htmlview", None, RASTER, "07-images"),
 }
 
 # Each app's project directory under build/bin.

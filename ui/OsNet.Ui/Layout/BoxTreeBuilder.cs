@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using OsNet.Ui.Css;
 using OsNet.Ui.Dom;
+using OsNet.Ui.Images;
 using OsNet.Ui.Style;
 
 namespace OsNet.Ui.Layout
@@ -10,7 +11,7 @@ namespace OsNet.Ui.Layout
     /// box, none makes nothing; a block container holds blocks or inline content, never both, so mixed children have
     /// their inline runs wrapped in anonymous blocks, and an anonymous block of collapsible white space alone is dropped.
     /// </summary>
-    internal sealed class BoxTreeBuilder(Diagnostics diagnostics)
+    internal sealed class BoxTreeBuilder(Diagnostics diagnostics, ImageStore images)
     {
         public LayoutBox Build(Element root)
         {
@@ -44,7 +45,10 @@ namespace OsNet.Ui.Layout
                     _ => BoxKind.Block,
                 };
                 var childBox = new LayoutBox(kind, child, child.Style);
-                AddChildren(childBox, child);
+                if (child.Tag == KnownAtoms.Img)
+                    Replace(childBox, child);
+                else
+                    AddChildren(childBox, child);
                 if (kind == BoxKind.Inline && childBox.Children.Exists(IsBlockLevel))
                     diagnostics.Warn(new SourceLocation(element.Document.Source ?? "(document)", 0, 0), "a block inside an inline element is not supported in U1; laid out as if inline");
                 children.Add(childBox);
@@ -81,6 +85,31 @@ namespace OsNet.Ui.Layout
                     run.Add(child);
             }
             Flush(box, run);
+        }
+
+        /// <summary>An <c>img</c>: inline ones are atomic, like inline-blocks; its image's size and its size attributes, in layout units.</summary>
+        private void Replace(LayoutBox box, Element element)
+        {
+            if (box.Kind == BoxKind.Inline)
+                box.Kind = BoxKind.InlineBlock;
+            box.Replaced = true;
+            if (images != null && images.TryGet(element, out int id, out DecodedImage image))
+            {
+                box.ImageId = id;
+                box.IntrinsicWidth = LayoutUnits.FromPixels(image.Width);
+                box.IntrinsicHeight = LayoutUnits.FromPixels(image.Height);
+            }
+            box.HintWidth = Dimension(element, "width");
+            box.HintHeight = Dimension(element, "height");
+        }
+
+        /// <summary>A size attribute's non-negative integer pixels, in layout units; -1 when absent or not one.</summary>
+        private static int Dimension(Element element, string name)
+        {
+            int atom = element.Document.Atoms.Find(name);
+            string value = atom != AtomTable.None ? element.GetAttribute(atom) : null;
+            return int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pixels)
+                ? LayoutUnits.FromPixels(pixels) : -1;
         }
 
         /// <summary>A block box, whatever its content: blocks, or lines of inline content.</summary>

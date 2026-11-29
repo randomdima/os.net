@@ -1,11 +1,11 @@
 <Project>
-  <!-- Compiles the project's Shader items (GLSL) to SPIR-V with glslc and compiles them in as uint arrays
+  <!-- Compiles the project's Shader items (GLSL; ShaderInclude items are files they include) to SPIR-V with glslc and compiles them in as uint arrays
        (tools/spirv-cs.py): the app's IL carries its shaders, the image no GLSL. -->
   <PropertyGroup>
     <ShadersSource>$(BaseIntermediateOutputPath)shaders/Shaders.g.cs</ShadersSource>
     <ShadersClass Condition="'$(ShadersClass)' == ''">OsNet.Samples.Vulkan.Shaders</ShadersClass>
   </PropertyGroup>
-  <Target Name="CompileShaders" BeforeTargets="CoreCompile" Inputs="@(Shader);$(MSBuildThisFileDirectory)../../tools/spirv-cs.py" Outputs="$(ShadersSource)">
+  <Target Name="CompileShaders" BeforeTargets="CoreCompile" Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileDirectory)../../tools/spirv-cs.py" Outputs="$(ShadersSource)">
     <Exec Command="python3 -I &quot;$(MSBuildThisFileDirectory)../../tools/spirv-cs.py&quot; &quot;$(ShadersSource)&quot; $(ShadersClass) @(Shader->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>
   <Target Name="AddShaders" BeforeTargets="CoreCompile" DependsOnTargets="CompileShaders">

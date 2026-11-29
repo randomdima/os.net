@@ -79,6 +79,9 @@ namespace OsNet.Ui.Paint
                         }
                         break;
                     }
+                    case DisplayCommandKind.Image:
+                        dump.Append("image ").Append(Rect(command.Rect)).Append(" #").Append(command.Index);
+                        break;
                     case DisplayCommandKind.PushClip:
                         dump.Append("clip ").Append(Rect(command.Rect)).Append(Radii(command.Radii));
                         depth++;

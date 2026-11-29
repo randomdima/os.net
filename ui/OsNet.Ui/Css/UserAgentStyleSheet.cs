@@ -38,6 +38,7 @@ namespace OsNet.Ui.Css
             mark { background-color: yellow; color: black; }
             a[href] { color: #0000ee; text-decoration: underline; }
             hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; }
+            img { overflow: clip; }
             """;
 
         public static CssStyleSheet Parse(AtomTable atoms, Diagnostics diagnostics) => CssStyleSheet.Parse(Text, Source, CssOrigin.UserAgent, atoms, diagnostics);

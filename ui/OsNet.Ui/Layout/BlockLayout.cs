@@ -65,6 +65,8 @@ namespace OsNet.Ui.Layout
             int? width = box.Element != null ? Resolve(style[CssProperty.Width], containingWidth) : null;
             if (width != null && BorderBox(style))
                 width = Math.Max(0, width.Value - horizontal);
+            if (box.Replaced && width == null)
+                width = ReplacedWidth(box, containingHeight);
             bool autoLeft = box.Element != null && style[CssProperty.MarginLeft].IsKeyword(CssKeywords.Auto);
             bool autoRight = box.Element != null && style[CssProperty.MarginRight].IsKeyword(CssKeywords.Auto);
             int content = width ?? Math.Max(0, containingWidth - box.MarginLeft - box.MarginRight - horizontal);
@@ -110,7 +112,8 @@ namespace OsNet.Ui.Layout
             int vertical = box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom;
             int definite = forcedHeight >= 0 ? forcedHeight - vertical : DefiniteHeight(box, containingHeight);
             bool flex = box.Element != null && style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
-            int contentHeight = flex ? engine.Flex.Layout(box, content, definite)
+            int contentHeight = box.Replaced ? ReplacedHeight(box, content)
+                : flex ? engine.Flex.Layout(box, content, definite)
                 : box.Kind == BoxKind.InlineContainer || box.InlineContent ? engine.Inline.Layout(box, content)
                 : LayoutChildren(box, content, definite);
             if (forcedHeight >= 0)
@@ -138,6 +141,33 @@ namespace OsNet.Ui.Layout
             int content = Math.Max(0, width - box.BorderLeft - box.PaddingLeft - box.PaddingRight - box.BorderRight);
             LayoutContentAndHeight(box, content, containingHeight, height);
             Relative(box, containingWidth, containingHeight);
+        }
+
+        /// <summary>
+        /// A replaced box's content width when CSS leaves it auto (CSS 2.1 §10.3.2): its width attribute, else its height
+        /// (CSS's, else the attribute) times the image's ratio, else the image's width.
+        /// </summary>
+        private static int ReplacedWidth(LayoutBox box, int containingHeight)
+        {
+            if (box.HintWidth >= 0)
+                return box.HintWidth;
+            int? height = Resolve(box.Style[CssProperty.Height], containingHeight);
+            if (height != null && BorderBox(box.Style))
+                height = Math.Max(0, height.Value - box.BorderTop - box.PaddingTop - box.PaddingBottom - box.BorderBottom);
+            height ??= box.HintHeight >= 0 ? box.HintHeight : null;
+            if (height != null && box.IntrinsicWidth > 0 && box.IntrinsicHeight > 0)
+                return (int)((long)height.Value * box.IntrinsicWidth / box.IntrinsicHeight);
+            return box.IntrinsicWidth;
+        }
+
+        /// <summary>Its content height when CSS leaves it auto (§10.6.2): the height attribute, else its width over the image's ratio, else the image's height.</summary>
+        private static int ReplacedHeight(LayoutBox box, int contentWidth)
+        {
+            if (box.HintHeight >= 0)
+                return box.HintHeight;
+            if (box.IntrinsicWidth > 0 && box.IntrinsicHeight > 0)
+                return (int)((long)contentWidth * box.IntrinsicHeight / box.IntrinsicWidth);
+            return box.IntrinsicHeight;
         }
 
         private int DefiniteHeight(LayoutBox box, int containingHeight)
@@ -249,6 +279,11 @@ namespace OsNet.Ui.Layout
         /// </summary>
         public (int Min, int Max) IntrinsicContentWidths(LayoutBox box)
         {
+            if (box.Replaced)
+            {
+                int width = ReplacedWidth(box, -1);
+                return (width, width);
+            }
             if (box.Element != null && box.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex)
                 return engine.Flex.IntrinsicWidths(box);
             if (box.Kind == BoxKind.InlineContainer || box.InlineContent)

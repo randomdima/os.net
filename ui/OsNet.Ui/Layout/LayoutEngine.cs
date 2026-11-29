@@ -26,6 +26,9 @@ namespace OsNet.Ui.Layout
         }
 
         public ITextPort Text { get; }
+
+        /// <summary>The document's decoded images, for <c>img</c> boxes' intrinsic sizes; none when null.</summary>
+        public Images.ImageStore Images { get; set; }
         public Diagnostics Diagnostics { get; }
         internal BlockLayout Block { get; }
         internal InlineLayout Inline { get; }
@@ -42,7 +45,7 @@ namespace OsNet.Ui.Layout
             ViewportHeight = LayoutUnits.FromPixels(viewportHeight);
             _boxes.Clear();
             _fragments.Clear();
-            Root = new BoxTreeBuilder(Diagnostics).Build(document.DocumentElement);
+            Root = new BoxTreeBuilder(Diagnostics, Images).Build(document.DocumentElement);
             Positioned.Begin();
             Block.Layout(Root, ViewportWidth, ViewportHeight);
             Positioned.LayoutDeferred();

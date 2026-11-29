@@ -11,8 +11,8 @@
     <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
     <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
     <Compile Include="../../apps/Vulkan/Gpu.cs;../../apps/Vulkan/Presentation.cs;../../apps/Vulkan/GraphicsPipelines.cs" LinkBase="Glue" />
-    <Shader Include="shaders/quad.vert;shaders/quad.frag;shaders/glyph.vert;shaders/glyph.frag" />
-    <None Include="shaders/ui.glsl" />
+    <Shader Include="shaders/quad.vert;shaders/quad.frag;shaders/glyph.vert;shaders/glyph.frag;shaders/image.vert;shaders/image.frag" />
+    <ShaderInclude Include="shaders/ui.glsl" />
   </ItemGroup>
   <Import Project="../../apps/Vulkan/Shaders.targets" />
 </Project>

@@ -52,9 +52,9 @@ def longhands():
 # Walks the document in tree order. Elements: a path of tag:index among element siblings, the border box, and the
 # computed value of every registry longhand. Text nodes with more than white space (not a style's, script's or title's):
 # their text and one rectangle per line fragment. Written into a <script> element whose text the DOM dump carries back;
-# it is added after measuring, so it moves nothing.
+# it is added after measuring, so it moves nothing. It runs on load: images have their sizes by then.
 GEOMETRY_SCRIPT = """<script>
-(function () {
+window.addEventListener("load", function () {
   const properties = %(properties)s;
   const out = [];
   const styles = [];
@@ -86,7 +86,7 @@ GEOMETRY_SCRIPT = """<script>
   result.id = "%(id)s";
   result.textContent = JSON.stringify({ viewport: [innerWidth, innerHeight], nodes: out, styles: styles });
   document.body.appendChild(result);
-})();
+});
 </script>
 """ % {"id": GEOMETRY_ID, "properties": json.dumps(longhands())}
 

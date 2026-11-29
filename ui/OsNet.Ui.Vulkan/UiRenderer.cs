@@ -40,6 +40,15 @@ namespace OsNet.Ui.Vulkan
         public int ClipX0, ClipY0, ClipX1, ClipY1;
     }
 
+    /// <summary>image.frag's instance (ui.glsl's Picture): three vec4s.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ImageInstance
+    {
+        public float X, Y, Width, Height;
+        public int ClipX0, ClipY0, ClipX1, ClipY1;
+        public float Opacity, Unused0, Unused1, Unused2;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct StopInstance
     {
@@ -64,21 +73,28 @@ namespace OsNet.Ui.Vulkan
         private const int InitialLayers = 4;
         private const VkFormat AtlasFormat = VkFormat.R8Unorm;
 
-        private enum Kind : byte { Quad, Glyph }
+        private enum Kind : byte { Quad, Glyph, Image }
 
-        private readonly record struct Batch(Kind Kind, int First, int Count);
+        /// <summary>Consecutive instances of one kind (and for images, one texture: an image id).</summary>
+        private readonly record struct Batch(Kind Kind, int First, int Count, int Texture = -1);
 
         private readonly Gpu _gpu;
         private readonly IGlyphCache _glyphs;
-        private readonly VkDescriptorSetLayout _setLayout;
+        private readonly Images.ImageStore _images;
+        private readonly VkDescriptorSetLayout _setLayout, _imageSetLayout;
         private readonly VkPipelineLayout _layout;
-        private readonly VkPipeline _quadPipeline, _glyphPipeline;
+        private readonly VkPipeline _quadPipeline, _glyphPipeline, _imagePipeline;
         private readonly VkDescriptorPool _pool;
-        private readonly VkSampler _sampler;
+        private readonly VkSampler _sampler, _linear;
+        private readonly Dictionary<int, (GpuImage Image, VkDescriptorSet Set)> _textures = new Dictionary<int, (GpuImage, VkDescriptorSet)>();
+        private readonly List<VkDescriptorPool> _texturePools = new List<VkDescriptorPool>();
+        private int _texturePoolFree;
+        private const int TexturesPerPool = 64;
         private readonly Slot[] _slots = new Slot[Slots];
 
         private readonly List<QuadInstance> _quads = new List<QuadInstance>();
         private readonly List<GlyphInstance> _glyphInstances = new List<GlyphInstance>();
+        private readonly List<ImageInstance> _imageInstances = new List<ImageInstance>();
         private readonly List<StopInstance> _stops = new List<StopInstance>();
         private readonly List<Batch> _batches = new List<Batch>();
         private readonly List<(int X0, int Y0, int X1, int Y1)> _clips = new List<(int, int, int, int)>();
@@ -94,27 +110,36 @@ namespace OsNet.Ui.Vulkan
         private sealed class Slot
         {
             public VkDescriptorSet Set;
-            public GpuBuffer Quads, Stops, Glyphs, Staging;
+            public GpuBuffer Quads, Stops, Glyphs, Pictures, Staging;
         }
 
-        public UiRenderer(UiDevice device, IGlyphCache glyphs)
+        /// <param name="images">The document's images, which image commands refer to by id; none when null.</param>
+        public UiRenderer(UiDevice device, IGlyphCache glyphs, Images.ImageStore images = null)
         {
             _gpu = device.Gpu;
             _glyphs = glyphs;
+            _images = images;
             Format = UiDevice.Format;
 
-            VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[4];
+            VkDescriptorSetLayoutBinding* bindings = stackalloc VkDescriptorSetLayoutBinding[5];
             VkShaderStageFlags both = VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
             for (int i = 0; i < 3; i++)
                 bindings[i] = new VkDescriptorSetLayoutBinding { binding = (uint)i, descriptorType = VkDescriptorType.StorageBuffer, descriptorCount = 1, stageFlags = both };
             bindings[3] = new VkDescriptorSetLayoutBinding { binding = 3, descriptorType = VkDescriptorType.CombinedImageSampler, descriptorCount = 1, stageFlags = VkShaderStageFlags.Fragment };
-            var setInfo = new VkDescriptorSetLayoutCreateInfo { bindingCount = 4, pBindings = bindings };
+            bindings[4] = new VkDescriptorSetLayoutBinding { binding = 4, descriptorType = VkDescriptorType.StorageBuffer, descriptorCount = 1, stageFlags = both };
+            var setInfo = new VkDescriptorSetLayoutCreateInfo { bindingCount = 5, pBindings = bindings };
             VkDescriptorSetLayout setLayout;
             Gpu.Check(_gpu.Api.vkCreateDescriptorSetLayout(&setInfo, null, &setLayout), "vkCreateDescriptorSetLayout");
             _setLayout = setLayout;
+            var imageBinding = new VkDescriptorSetLayoutBinding { binding = 0, descriptorType = VkDescriptorType.CombinedImageSampler, descriptorCount = 1, stageFlags = VkShaderStageFlags.Fragment };
+            var imageSetInfo = new VkDescriptorSetLayoutCreateInfo { bindingCount = 1, pBindings = &imageBinding };
+            VkDescriptorSetLayout imageSetLayout;
+            Gpu.Check(_gpu.Api.vkCreateDescriptorSetLayout(&imageSetInfo, null, &imageSetLayout), "vkCreateDescriptorSetLayout");
+            _imageSetLayout = imageSetLayout;
 
             var range = new VkPushConstantRange { stageFlags = both, size = 8 };
-            var layoutInfo = new VkPipelineLayoutCreateInfo { setLayoutCount = 1, pSetLayouts = &setLayout, pushConstantRangeCount = 1, pPushConstantRanges = &range };
+            VkDescriptorSetLayout* setLayouts = stackalloc VkDescriptorSetLayout[2] { setLayout, imageSetLayout };
+            var layoutInfo = new VkPipelineLayoutCreateInfo { setLayoutCount = 2, pSetLayouts = setLayouts, pushConstantRangeCount = 1, pPushConstantRanges = &range };
             VkPipelineLayout layout;
             Gpu.Check(_gpu.Api.vkCreatePipelineLayout(&layoutInfo, null, &layout), "vkCreatePipelineLayout");
             _layout = layout;
@@ -134,6 +159,9 @@ namespace OsNet.Ui.Vulkan
             };
             _quadPipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.QuadVert, Shaders.QuadFrag, &vertexInput, blend, Format);
             _glyphPipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.GlyphVert, Shaders.GlyphFrag, &vertexInput, blend, Format);
+            // Images are premultiplied, as they are filtered: a transparent texel's colour must not bleed into its neighbours.
+            var premultiplied = blend with { srcColorBlendFactor = VkBlendFactor.One };
+            _imagePipeline = GraphicsPipelines.Create(_gpu, layout, Shaders.ImageVert, Shaders.ImageFrag, &vertexInput, premultiplied, Format);
 
             var samplerInfo = new VkSamplerCreateInfo
             {
@@ -147,9 +175,12 @@ namespace OsNet.Ui.Vulkan
             VkSampler sampler;
             Gpu.Check(_gpu.Api.vkCreateSampler(&samplerInfo, null, &sampler), "vkCreateSampler");
             _sampler = sampler;
+            samplerInfo.magFilter = samplerInfo.minFilter = VkFilter.Linear;
+            Gpu.Check(_gpu.Api.vkCreateSampler(&samplerInfo, null, &sampler), "vkCreateSampler");
+            _linear = sampler;
 
             VkDescriptorPoolSize* sizes = stackalloc VkDescriptorPoolSize[2];
-            sizes[0] = new VkDescriptorPoolSize { type = VkDescriptorType.StorageBuffer, descriptorCount = 3 * Slots };
+            sizes[0] = new VkDescriptorPoolSize { type = VkDescriptorType.StorageBuffer, descriptorCount = 4 * Slots };
             sizes[1] = new VkDescriptorPoolSize { type = VkDescriptorType.CombinedImageSampler, descriptorCount = Slots };
             var poolInfo = new VkDescriptorPoolCreateInfo { maxSets = Slots, poolSizeCount = 2, pPoolSizes = sizes };
             VkDescriptorPool pool;
@@ -162,7 +193,7 @@ namespace OsNet.Ui.Vulkan
                 VkDescriptorSet set;
                 Gpu.Check(_gpu.Api.vkAllocateDescriptorSets(&allocate, &set), "vkAllocateDescriptorSets");
                 _slots[i] = new Slot { Set = set };
-                Ensure(_slots[i], 256, 64, 1024);
+                Ensure(_slots[i], 256, 64, 1024, 16);
             }
         }
 
@@ -171,6 +202,7 @@ namespace OsNet.Ui.Vulkan
         /// <summary>Instances and batches of the list last given; what <see cref="Record"/> draws.</summary>
         public int QuadCount => _quads.Count;
         public int GlyphCount => _glyphInstances.Count;
+        public int ImageCount => _imageInstances.Count;
         public int BatchCount => _batches.Count;
 
         /// <summary>Changes with every list given: a screen shows a new frame only when it did.</summary>
@@ -188,6 +220,7 @@ namespace OsNet.Ui.Vulkan
                 Build(list);
             }
             while (generation != _glyphs.Generation);     // the atlas started again while glyphs were placed: place them all anew
+            UploadImages();
             Version++;
         }
 
@@ -195,6 +228,7 @@ namespace OsNet.Ui.Vulkan
         {
             _quads.Clear();
             _glyphInstances.Clear();
+            _imageInstances.Clear();
             _stops.Clear();
             _batches.Clear();
             _clips.Clear();
@@ -267,6 +301,20 @@ namespace OsNet.Ui.Vulkan
                         }
                         break;
                     }
+                    case DisplayCommandKind.Image:
+                    {
+                        if (_images == null || command.Index < 0 || command.Index >= _images.Count
+                            || r.Right <= clip.X0 || r.X >= clip.X1 || r.Bottom <= clip.Y0 || r.Y >= clip.Y1 || r.Width <= 0 || r.Height <= 0)
+                            break;
+                        _imageInstances.Add(new ImageInstance
+                        {
+                            X = r.X, Y = r.Y, Width = r.Width, Height = r.Height,
+                            ClipX0 = clip.X0, ClipY0 = clip.Y0, ClipX1 = clip.X1, ClipY1 = clip.Y1,
+                            Opacity = opacity,
+                        });
+                        Extend(Kind.Image, _imageInstances.Count - 1, command.Index);
+                        break;
+                    }
                     case DisplayCommandKind.PushClip:
                         _clips.Add((Math.Max(clip.X0, r.X), Math.Max(clip.Y0, r.Y), Math.Min(clip.X1, r.Right), Math.Min(clip.Y1, r.Bottom)));
                         break;
@@ -283,13 +331,93 @@ namespace OsNet.Ui.Vulkan
             }
         }
 
-        /// <summary>Adds instance <paramref name="index"/> of <paramref name="kind"/> to the last batch, or starts one where the kind changes.</summary>
-        private void Extend(Kind kind, int index)
+        /// <summary>Adds instance <paramref name="index"/> of <paramref name="kind"/> to the last batch, or starts one where the kind or the texture changes.</summary>
+        private void Extend(Kind kind, int index, int texture = -1)
         {
-            if (_batches.Count > 0 && _batches[^1].Kind == kind)
+            if (_batches.Count > 0 && _batches[^1].Kind == kind && _batches[^1].Texture == texture)
                 _batches[^1] = _batches[^1] with { Count = _batches[^1].Count + 1 };
             else
-                _batches.Add(new Batch(kind, index, 1));
+                _batches.Add(new Batch(kind, index, 1, texture));
+        }
+
+        /// <summary>
+        /// Uploads the images the list draws that are not on the GPU yet, and waits: once per image, as it is first
+        /// shown (U1's pages are static; images stay until the renderer goes).
+        /// </summary>
+        private void UploadImages()
+        {
+            List<int> missing = null;
+            foreach (Batch batch in _batches)
+            {
+                if (batch.Kind == Kind.Image && !_textures.ContainsKey(batch.Texture) && !(missing?.Contains(batch.Texture) ?? false))
+                    (missing ??= new List<int>()).Add(batch.Texture);
+            }
+            if (missing == null)
+                return;
+            ulong bytes = 0;
+            foreach (int id in missing)
+                bytes += (ulong)_images[id].Rgba.Length;
+            using GpuBuffer staging = _gpu.CreateBuffer(bytes, hostVisible: true, VkBufferUsageFlags.TransferSrc);
+            using CommandRecorder recorder = _gpu.CreateRecorder();
+            recorder.Begin();
+            ulong offset = 0;
+            foreach (int id in missing)
+            {
+                Images.DecodedImage decoded = _images[id];
+                var image = new GpuImage(_gpu, new VkExtent2D(decoded.Width, decoded.Height), VkFormat.R8G8B8A8Unorm,
+                    VkImageUsageFlags.Sampled | VkImageUsageFlags.TransferDst, VkImageAspectFlags.Color);
+                Premultiply(decoded.Rgba, new Span<byte>(staging.Mapped + offset, decoded.Rgba.Length));
+                Barriers.Image(_gpu, recorder.Buffer, image.Image, VkImageLayout.Undefined, VkImageLayout.TransferDstOptimal,
+                    VkPipelineStageFlags2.None, VkAccessFlags2.None, VkPipelineStageFlags2.Copy, VkAccessFlags2.TransferWrite);
+                var region = new VkBufferImageCopy
+                {
+                    bufferOffset = offset,
+                    imageSubresource = new VkImageSubresourceLayers(VkImageAspectFlags.Color, 0, 0, 1),
+                    imageExtent = new VkExtent3D(decoded.Width, decoded.Height, 1),
+                };
+                _gpu.Api.vkCmdCopyBufferToImage(recorder.Buffer, staging.Buffer, image.Image, VkImageLayout.TransferDstOptimal, 1, &region);
+                Barriers.Image(_gpu, recorder.Buffer, image.Image, VkImageLayout.TransferDstOptimal, VkImageLayout.ShaderReadOnlyOptimal,
+                    VkPipelineStageFlags2.Copy, VkAccessFlags2.TransferWrite, VkPipelineStageFlags2.FragmentShader, VkAccessFlags2.ShaderSampledRead);
+                offset += (ulong)decoded.Rgba.Length;
+                _textures[id] = (image, TextureSet(image));
+            }
+            recorder.End();
+            recorder.SubmitAndWait();
+        }
+
+        /// <summary>Straight RGBA to premultiplied, rounded as Skia rounds it.</summary>
+        private static void Premultiply(ReadOnlySpan<byte> straight, Span<byte> premultiplied)
+        {
+            for (int i = 0; i < straight.Length; i += 4)
+            {
+                int alpha = straight[i + 3];
+                for (int c = 0; c < 3; c++)
+                    premultiplied[i + c] = (byte)((straight[i + c] * alpha + 127) / 255);
+                premultiplied[i + 3] = (byte)alpha;
+            }
+        }
+
+        /// <summary>A descriptor set for one image through the linear sampler, from pools of <see cref="TexturesPerPool"/> made as needed.</summary>
+        private VkDescriptorSet TextureSet(GpuImage image)
+        {
+            if (_texturePoolFree == 0)
+            {
+                var size = new VkDescriptorPoolSize { type = VkDescriptorType.CombinedImageSampler, descriptorCount = TexturesPerPool };
+                var info = new VkDescriptorPoolCreateInfo { maxSets = TexturesPerPool, poolSizeCount = 1, pPoolSizes = &size };
+                VkDescriptorPool pool;
+                Gpu.Check(_gpu.Api.vkCreateDescriptorPool(&info, null, &pool), "vkCreateDescriptorPool");
+                _texturePools.Add(pool);
+                _texturePoolFree = TexturesPerPool;
+            }
+            VkDescriptorSetLayout layout = _imageSetLayout;
+            var allocate = new VkDescriptorSetAllocateInfo { descriptorPool = _texturePools[^1], descriptorSetCount = 1, pSetLayouts = &layout };
+            VkDescriptorSet set;
+            Gpu.Check(_gpu.Api.vkAllocateDescriptorSets(&allocate, &set), "vkAllocateDescriptorSets");
+            _texturePoolFree--;
+            var imageInfo = new VkDescriptorImageInfo { sampler = _linear, imageView = image.View, imageLayout = VkImageLayout.ShaderReadOnlyOptimal };
+            var write = new VkWriteDescriptorSet { dstSet = set, dstBinding = 0, descriptorCount = 1, descriptorType = VkDescriptorType.CombinedImageSampler, pImageInfo = &imageInfo };
+            _gpu.Api.vkUpdateDescriptorSets(1, &write, 0, null);
+            return set;
         }
 
         // ---- recording a frame ----
@@ -298,8 +426,9 @@ namespace OsNet.Ui.Vulkan
         internal void Record(VkCommandBuffer commands, VkImage image, VkImageView view, VkExtent2D extent)
         {
             Slot slot = _slots[_frame++ % Slots];
-            Ensure(slot, _quads.Count, _stops.Count, _glyphInstances.Count);
+            Ensure(slot, _quads.Count, _stops.Count, _glyphInstances.Count, _imageInstances.Count);
             CollectionsMarshal.AsSpan(_quads).CopyTo(slot.Quads.As<QuadInstance>());
+            CollectionsMarshal.AsSpan(_imageInstances).CopyTo(slot.Pictures.As<ImageInstance>());
             CollectionsMarshal.AsSpan(_stops).CopyTo(slot.Stops.As<StopInstance>());
             CollectionsMarshal.AsSpan(_glyphInstances).CopyTo(slot.Glyphs.As<GlyphInstance>());
             UploadAtlas(commands, slot);
@@ -328,12 +457,19 @@ namespace OsNet.Ui.Vulkan
             float* size = stackalloc float[2] { extent.width, extent.height };
             _gpu.Api.vkCmdPushConstants(commands, _layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, 8, size);
             Kind bound = (Kind)255;
+            int texture = -1;
             foreach (Batch batch in _batches)
             {
                 if (batch.Kind != bound)
                 {
-                    _gpu.Api.vkCmdBindPipeline(commands, VkPipelineBindPoint.Graphics, batch.Kind == Kind.Quad ? _quadPipeline : _glyphPipeline);
+                    _gpu.Api.vkCmdBindPipeline(commands, VkPipelineBindPoint.Graphics, batch.Kind switch { Kind.Quad => _quadPipeline, Kind.Glyph => _glyphPipeline, _ => _imagePipeline });
                     bound = batch.Kind;
+                }
+                if (batch.Kind == Kind.Image && batch.Texture != texture)
+                {
+                    VkDescriptorSet imageSet = _textures[batch.Texture].Set;
+                    _gpu.Api.vkCmdBindDescriptorSets(commands, VkPipelineBindPoint.Graphics, _layout, 1, 1, &imageSet, 0, null);
+                    texture = batch.Texture;
                 }
                 _gpu.Api.vkCmdDraw(commands, 6, (uint)batch.Count, 0, (uint)batch.First);
             }
@@ -341,12 +477,13 @@ namespace OsNet.Ui.Vulkan
         }
 
         /// <summary>Gives the slot buffers for at least these many instances, replacing outgrown ones (the slot is idle), and points its set at them.</summary>
-        private void Ensure(Slot slot, int quads, int stops, int glyphs)
+        private void Ensure(Slot slot, int quads, int stops, int glyphs, int images)
         {
             bool changed = false;
             slot.Quads = Grown(slot.Quads, quads, sizeof(QuadInstance), ref changed);
             slot.Stops = Grown(slot.Stops, stops, sizeof(StopInstance), ref changed);
             slot.Glyphs = Grown(slot.Glyphs, glyphs, sizeof(GlyphInstance), ref changed);
+            slot.Pictures = Grown(slot.Pictures, images, sizeof(ImageInstance), ref changed);
             if (changed)
                 WriteSet(slot);
         }
@@ -364,16 +501,18 @@ namespace OsNet.Ui.Vulkan
 
         private void WriteSet(Slot slot)
         {
-            VkDescriptorBufferInfo* buffers = stackalloc VkDescriptorBufferInfo[3];
+            VkDescriptorBufferInfo* buffers = stackalloc VkDescriptorBufferInfo[4];
             buffers[0] = new VkDescriptorBufferInfo { buffer = slot.Quads.Buffer, range = VK_WHOLE_SIZE };
             buffers[1] = new VkDescriptorBufferInfo { buffer = slot.Stops.Buffer, range = VK_WHOLE_SIZE };
             buffers[2] = new VkDescriptorBufferInfo { buffer = slot.Glyphs.Buffer, range = VK_WHOLE_SIZE };
+            buffers[3] = new VkDescriptorBufferInfo { buffer = slot.Pictures.Buffer, range = VK_WHOLE_SIZE };
             var image = new VkDescriptorImageInfo { sampler = _sampler, imageView = _atlas.View, imageLayout = VkImageLayout.ShaderReadOnlyOptimal };
-            VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[4];
+            VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[5];
             for (int i = 0; i < 3; i++)
                 writes[i] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = (uint)i, descriptorCount = 1, descriptorType = VkDescriptorType.StorageBuffer, pBufferInfo = &buffers[i] };
             writes[3] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = 3, descriptorCount = 1, descriptorType = VkDescriptorType.CombinedImageSampler, pImageInfo = &image };
-            _gpu.Api.vkUpdateDescriptorSets(4, writes, 0, null);
+            writes[4] = new VkWriteDescriptorSet { dstSet = slot.Set, dstBinding = 4, descriptorCount = 1, descriptorType = VkDescriptorType.StorageBuffer, pBufferInfo = &buffers[3] };
+            _gpu.Api.vkUpdateDescriptorSets(5, writes, 0, null);
         }
 
         // ---- the atlas ----
@@ -478,15 +617,23 @@ namespace OsNet.Ui.Vulkan
                 slot?.Quads?.Dispose();
                 slot?.Stops?.Dispose();
                 slot?.Glyphs?.Dispose();
+                slot?.Pictures?.Dispose();
                 slot?.Staging?.Dispose();
             }
             _atlas?.Dispose();
+            foreach ((GpuImage image, VkDescriptorSet _) in _textures.Values)
+                image.Dispose();
+            foreach (VkDescriptorPool pool in _texturePools)
+                _gpu.Api.vkDestroyDescriptorPool(pool, null);
             _gpu.Api.vkDestroyDescriptorPool(_pool, null);
             _gpu.Api.vkDestroySampler(_sampler, null);
+            _gpu.Api.vkDestroySampler(_linear, null);
+            _gpu.Api.vkDestroyPipeline(_imagePipeline, null);
             _gpu.Api.vkDestroyPipeline(_glyphPipeline, null);
             _gpu.Api.vkDestroyPipeline(_quadPipeline, null);
             _gpu.Api.vkDestroyPipelineLayout(_layout, null);
             _gpu.Api.vkDestroyDescriptorSetLayout(_setLayout, null);
+            _gpu.Api.vkDestroyDescriptorSetLayout(_imageSetLayout, null);
         }
     }
 }
