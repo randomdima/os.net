@@ -31,4 +31,4 @@ Found in a survey of project references and os.net-specific code on 2026-11-29, 
 
 ## 9. Cross-platform UI
 
-Moved with the UI engine to Native Blazor (2026-11-29), IDs kept: S42, S43, S50, S51 and W1–W22 are in its `docs/Tech-Debt.md` ([ui/README.md](ui/README.md)).
+Moved with the UI engine to Blazor Native (2026-11-29), IDs kept: S42, S43, S50, S51 and W1–W22 are in its `docs/Tech-Debt.md` ([ui/README.md](ui/README.md)).

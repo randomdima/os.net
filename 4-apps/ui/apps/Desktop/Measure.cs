@@ -1,4 +1,4 @@
-using NativeBlazor.App;
+using BlazorNative.App;
 
 namespace Desktop;
 

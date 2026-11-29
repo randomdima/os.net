@@ -23,7 +23,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
 | [1-boot](1-boot/README.md) | Boot, CPU, memory and GC heap, the runtime contract the nucleus itself needs, threads and scheduler, early devices and console | AOT (the nucleus) |
 | [2-runtime](2-runtime/README.md) | Type system, JIT, code cache, load contexts, isolation, app threads, the BCL ABI the nucleus serves | AOT, in the same image |
 | [3-system](3-system/README.md) | The system host, its services and drivers, the platform ABI adapters, the contracts | JIT |
-| [4-apps](4-apps/README.md) | The app API, the system UI on Native Blazor, apps | JIT, or stock .NET elsewhere |
+| [4-apps](4-apps/README.md) | The app API, the system UI on Blazor Native, apps | JIT, or stock .NET elsewhere |
 | [common](common/README.md) | Build, cross-layer tools and docs, shared third-party data | |
 
 ## Prerequisites
@@ -36,7 +36,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
   ```
 
   Optional: `gdb`.
-- Native Blazor's packages (the UI engine): a checkout of native-blazor beside this one, packed once with `make -C ../native-blazor pack` (version pinned in `Directory.Build.props`; source in `NuGet.config`; [4-apps/ui/README.md](4-apps/ui/README.md)).
+- Blazor Native's packages (the UI engine): a checkout of blazor-native beside this one, packed once with `make -C ../blazor-native pack` (version pinned in `Directory.Build.props`; source in `NuGet.config`; [4-apps/ui/README.md](4-apps/ui/README.md)).
 - Fetched automatically on first build:
   - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;
   - dotnet/runtime sources `v11.0.0`, pinned by commit in `common/build/fetch-runtime-sources.sh`. RyuJIT, the type system and the metadata generator are built from them;

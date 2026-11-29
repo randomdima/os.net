@@ -1,4 +1,4 @@
-# 4-apps' build: the apps, the system UI on Native Blazor's packages, and the samples; the GPU references.
+# 4-apps' build: the apps, the system UI on Blazor Native's packages, and the samples; the GPU references.
 # Included by the root Makefile.
 
 HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
@@ -19,28 +19,28 @@ TRIANGLE_DLL := $(BUILD)/bin/Triangle/$(CONFIG)/net11.0/triangle.dll
 CUBES_DLL := $(BUILD)/bin/Cubes/$(CONFIG)/net11.0/cubes.dll
 TEXTURES_DLL := $(BUILD)/bin/Textures/$(CONFIG)/net11.0/textures.dll
 VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
-# Native Blazor (the UI engine, a project of its own) as packages, from NuGet.config's source: the version
-# Directory.Build.props pins, rebuilt here when a pack there replaces it (NATIVE_BLAZOR_PACKAGES).
-NATIVE_BLAZOR_VERSION := $(shell sed -n 's:.*<NativeBlazorVersion>\(.*\)</NativeBlazorVersion>.*:\1:p' Directory.Build.props)
-NATIVE_BLAZOR_PACKAGES ?= ../native-blazor/build/packages
-NATIVE_BLAZOR_PACKED = $(wildcard $(NATIVE_BLAZOR_PACKAGES)/$(1).$(NATIVE_BLAZOR_VERSION).nupkg)
+# Blazor Native (the UI engine, a project of its own) as packages, from NuGet.config's source: the version
+# Directory.Build.props pins, rebuilt here when a pack there replaces it (BLAZOR_NATIVE_PACKAGES).
+BLAZOR_NATIVE_VERSION := $(shell sed -n 's:.*<BlazorNativeVersion>\(.*\)</BlazorNativeVersion>.*:\1:p' Directory.Build.props)
+BLAZOR_NATIVE_PACKAGES ?= ../blazor-native/build/packages
+BLAZOR_NATIVE_PACKED = $(wildcard $(BLAZOR_NATIVE_PACKAGES)/$(1).$(BLAZOR_NATIVE_VERSION).nupkg)
 # Its sample apps, published, and its reference pages (4-apps/ui/samples): the viewer (htmlview) with the engine's
 # assemblies beside it, the apps on the UI host (Components-Plan.md U4), the Razor ones (ASP.NET apps: Components comes
 # with the shared framework's closure). The disk has the fonts beside the apps (/disk/apps/fonts) and the pages in /disk/pages.
-NB_SAMPLES := $(BUILD)/bin/Samples/$(CONFIG)/net11.0
-HTMLVIEW_DIR := $(NB_SAMPLES)/apps/HtmlView
+BN_SAMPLES := $(BUILD)/bin/Samples/$(CONFIG)/net11.0
+HTMLVIEW_DIR := $(BN_SAMPLES)/apps/HtmlView
 HTMLVIEW_DLL := $(HTMLVIEW_DIR)/htmlview.dll
-SETTINGS_DLL := $(NB_SAMPLES)/apps/Settings/settings.dll
-TASKLIST_DLL := $(NB_SAMPLES)/apps/TaskList/tasklist.dll
-RAZORTASKS_DLL := $(NB_SAMPLES)/apps/RazorTasks/razortasks.dll
-RAZORSETTINGS_DLL := $(NB_SAMPLES)/apps/RazorSettings/razorsettings.dll
-UIDEMO_DLL := $(NB_SAMPLES)/apps/UiDemo/uidemo.dll
+SETTINGS_DLL := $(BN_SAMPLES)/apps/Settings/settings.dll
+TASKLIST_DLL := $(BN_SAMPLES)/apps/TaskList/tasklist.dll
+RAZORTASKS_DLL := $(BN_SAMPLES)/apps/RazorTasks/razortasks.dll
+RAZORSETTINGS_DLL := $(BN_SAMPLES)/apps/RazorSettings/razorsettings.dll
+UIDEMO_DLL := $(BN_SAMPLES)/apps/UiDemo/uidemo.dll
 UI_FONTS := $(addprefix $(HTMLVIEW_DIR)/fonts/,LiberationSans-Regular.ttf LiberationSans-Bold.ttf LiberationSans-Italic.ttf LiberationSans-BoldItalic.ttf LiberationMono-Regular.ttf LICENSE)
-UI_PAGES_DIR := $(NB_SAMPLES)/pages
-# Native Blazor's platform for os.net, found by name beside the apps.
-OSNET_PLATFORM_DLL := $(BUILD)/bin/NativeBlazor.Platform.OsNet/$(CONFIG)/net11.0/NativeBlazor.Platform.OsNet.dll
-DISK_UI_DLLS := $(addprefix $(HTMLVIEW_DIR)/,NativeBlazor.dll NativeBlazor.Text.dll NativeBlazor.Vulkan.dll NativeBlazor.App.dll NativeBlazor.Platform.dll) \
-    $(NB_SAMPLES)/apps/RazorTasks/NativeBlazor.Components.dll $(OSNET_PLATFORM_DLL)
+UI_PAGES_DIR := $(BN_SAMPLES)/pages
+# Blazor Native's platform for os.net, found by name beside the apps.
+OSNET_PLATFORM_DLL := $(BUILD)/bin/BlazorNative.Platform.OsNet/$(CONFIG)/net11.0/BlazorNative.Platform.OsNet.dll
+DISK_UI_DLLS := $(addprefix $(HTMLVIEW_DIR)/,BlazorNative.dll BlazorNative.Text.dll BlazorNative.Vulkan.dll BlazorNative.App.dll BlazorNative.Platform.dll) \
+    $(BN_SAMPLES)/apps/RazorTasks/BlazorNative.Components.dll $(OSNET_PLATFORM_DLL)
 # The system UI (System-UI-Plan.md U5).
 DESKTOP_DLL := $(BUILD)/bin/Desktop/$(CONFIG)/net11.0/desktop.dll
 VULKAN_SAMPLE_SOURCES := $(wildcard 4-apps/common/Vulkan/*.cs 4-apps/common/Vulkan/*.targets 4-apps/graphics/compute/VulkanCompute/*.cs 4-apps/graphics/compute/VulkanCompute/*.csproj 4-apps/graphics/compute/VulkanCompute/*.comp) 4-apps/common/Vulkan/spirv-cs.py
@@ -99,13 +99,13 @@ $(TEXTURES_DLL): $(wildcard 4-apps/graphics/raster/Textures/*.cs 4-apps/graphics
 	dotnet build 4-apps/graphics/raster/Textures -c $(CONFIG) --nologo -v q
 
 $(HTMLVIEW_DLL) $(SETTINGS_DLL) $(TASKLIST_DLL) $(RAZORTASKS_DLL) $(RAZORSETTINGS_DLL) $(UIDEMO_DLL) $(UI_FONTS) $(filter-out $(OSNET_PLATFORM_DLL),$(DISK_UI_DLLS)) &: \
-        4-apps/ui/samples/Samples.csproj Directory.Build.props NuGet.config $(call NATIVE_BLAZOR_PACKED,NativeBlazor.Samples)
+        4-apps/ui/samples/Samples.csproj Directory.Build.props NuGet.config $(call BLAZOR_NATIVE_PACKED,BlazorNative.Samples)
 	dotnet build 4-apps/ui/samples -c $(CONFIG) --nologo -v q
 
-$(OSNET_PLATFORM_DLL): $(wildcard 4-apps/ui/platforms/NativeBlazor.Platform.OsNet/*.cs 4-apps/ui/platforms/NativeBlazor.Platform.OsNet/*.csproj) Directory.Build.props $(call NATIVE_BLAZOR_PACKED,NativeBlazor.Platform) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/platforms/NativeBlazor.Platform.OsNet -c $(CONFIG) --nologo -v q
+$(OSNET_PLATFORM_DLL): $(wildcard 4-apps/ui/platforms/BlazorNative.Platform.OsNet/*.cs 4-apps/ui/platforms/BlazorNative.Platform.OsNet/*.csproj) Directory.Build.props $(call BLAZOR_NATIVE_PACKED,BlazorNative.Platform) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/platforms/BlazorNative.Platform.OsNet -c $(CONFIG) --nologo -v q
 
-$(DESKTOP_DLL): $(wildcard 4-apps/ui/apps/Desktop/*.cs 4-apps/ui/apps/Desktop/*.razor 4-apps/ui/apps/Desktop/*.csproj) Directory.Build.props $(call NATIVE_BLAZOR_PACKED,NativeBlazor.Components) $(OSNET_FRAMEWORK_SOURCES)
+$(DESKTOP_DLL): $(wildcard 4-apps/ui/apps/Desktop/*.cs 4-apps/ui/apps/Desktop/*.razor 4-apps/ui/apps/Desktop/*.csproj) Directory.Build.props $(call BLAZOR_NATIVE_PACKED,BlazorNative.Components) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 4-apps/ui/apps/Desktop -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard 4-apps/dev/Csc/*.cs 4-apps/dev/Csc/*.csproj)

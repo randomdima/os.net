@@ -52,7 +52,7 @@ class Tolerance(namedtuple("Tolerance", "threshold radius budget")):
 EXACT = Tolerance(threshold=0, radius=0, budget=0.0)
 RASTER = Tolerance(threshold=2, radius=1, budget=0.0005)
 
-# An app's still frame (--frame), or Native Blazor's viewer (htmlview) with one of its reference pages (from its samples package).
+# An app's still frame (--frame), or Blazor Native's viewer (htmlview) with one of its reference pages (from its samples package).
 Scene = namedtuple("Scene", "app frame tolerance page", defaults=[None])
 
 # Each scene's still frame (--frame) and how closely the guest must match its reference.
@@ -77,9 +77,9 @@ APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot"
 
 # Where the guest's data disk keeps the reference pages (the Makefile's disk image; the fonts are beside the apps).
 GUEST_PAGES = "/disk/pages/"
-# Native Blazor's samples, as 4-apps/ui/samples unpacks them: htmlview with its fonts beside it, and the pages.
-NATIVE_BLAZOR_SAMPLES = os.path.join(ROOT, "build/bin/Samples/Release/net11.0")
-HOST_PAGES = os.path.join(NATIVE_BLAZOR_SAMPLES, "pages") + os.sep
+# Blazor Native's samples, as 4-apps/ui/samples unpacks them: htmlview with its fonts beside it, and the pages.
+BLAZOR_NATIVE_SAMPLES = os.path.join(ROOT, "build/bin/Samples/Release/net11.0")
+HOST_PAGES = os.path.join(BLAZOR_NATIVE_SAMPLES, "pages") + os.sep
 
 
 def scene_arguments(name):
@@ -298,7 +298,7 @@ def render_references(names):
     failures = 0
     for name in names:
         scene = SCENES[name]
-        build = (os.path.join(NATIVE_BLAZOR_SAMPLES, "apps", APP_DIRS[scene.app]) if scene.page
+        build = (os.path.join(BLAZOR_NATIVE_SAMPLES, "apps", APP_DIRS[scene.app]) if scene.page
                  else os.path.join(ROOT, "build/bin", APP_DIRS[scene.app], "Release", "net11.0"))
         if not os.path.exists(os.path.join(build, scene.app + ".dll")):
             print(f"gpu-harness: {name}: {scene.app}.dll is not built; run `make` first")

@@ -14,7 +14,7 @@
   <ItemGroup>
     <Compile Include="../../**/tests/unit/*.cs" />
     <ProjectReference Include="../../ipc/Greeting/Greeting.csproj" />
-    <!-- The system UI on Native Blazor's packages, which put the fonts beside the tests. -->
+    <!-- The system UI on Blazor Native's packages, which put the fonts beside the tests. -->
     <ProjectReference Include="../../ui/apps/Desktop/Desktop.csproj" />
   </ItemGroup>
 

@@ -8,7 +8,7 @@ os.net's own user interface, written in .NET from the parser to the GPU:
 - the OS's own interface on top of them;
 - last, a web browser that reuses the engine.
 
-**The engine is Native Blazor** (2026-11-29): U1–U4's engine, its Razor renderer, the desktop and Android platforms, the samples and their plans (UI-Engine-Plan, Interaction-Plan, Components-Plan, Cross-Platform-Plan) moved to a project of their own, which os.net consumes as packages ([4-apps/ui/README.md](README.md)). os.net keeps this plan, its platform, the system UI (U5) and the browser (U6).
+**The engine is Blazor Native** (2026-11-29): U1–U4's engine, its Razor renderer, the desktop and Android platforms, the samples and their plans (UI-Engine-Plan, Interaction-Plan, Components-Plan, Cross-Platform-Plan) moved to a project of their own, which os.net consumes as packages ([4-apps/ui/README.md](README.md)). os.net keeps this plan, its platform, the system UI (U5) and the browser (U6).
 
 This is the goal for os.net's UI as a whole. GPU-Plan.md's "no UI toolkit" applied only to the GPU driver work. OS-Plan §1 still lists "a GUI" among the non-goals; this plan replaces that line (§8).
 
@@ -23,7 +23,7 @@ This is the goal for os.net's UI as a whole. GPU-Plan.md's "no UI toolkit" appli
 | U5 | Basic OS interface | the system UI: launcher, running apps, a terminal, status, settings; later, apps contributing their own UI | a window system, isolated apps |
 | U6 | Web browser | spec HTML parsing, JavaScript, HTTP and TLS, web content | — |
 
-Each phase is demonstrable on its own and ends with a result section, as GPU-Plan's milestones do. U1 is detailed in Native Blazor's UI-Engine-Plan.md, which also fixes the engine's structure for the later phases.
+Each phase is demonstrable on its own and ends with a result section, as GPU-Plan's milestones do. U1 is detailed in Blazor Native's UI-Engine-Plan.md, which also fixes the engine's structure for the later phases.
 
 ## 1. Starting point
 
@@ -99,7 +99,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 
 **Rough size of our own parts:** a strict markup parser and the DOM are small. CSS parsing, selector matching and the cascade are medium. Layout (block, inline, flex, then grid, incremental) is large. The display list and the Vulkan renderer are medium.
 
-**Measured by the spike** (Native Blazor's `tests/spikes/u1-html`, in the guest under KVM):
+**Measured by the spike** (Blazor Native's `tests/spikes/u1-html`, in the guest under KVM):
 
 - A prototype written to §4.2's rules styles a page of 2,852 elements in 1.08 ms, within 1.1–1.3 times stock .NET.
 - AngleSharp.Css takes 52.7 ms through its best API and 1.05 s through `GetComputedStyle`, at 2.6 times stock.
@@ -234,10 +234,10 @@ The display list stays free of Vulkan types, so the paint layer is testable alon
 
 | | Phase | Shows | Gate |
 |---|---|---|---|
-| U1 | Static HTML | (Native Blazor's UI-Engine-Plan.md; spike done; the front-end stages S38, S39 and S41 first) Liberation fonts in `4-apps/ui/engine/fonts`; the document, style, layout (block, inline, text, flex) and paint layers; the Vulkan renderer with render on change and a glyph atlas; a viewer app showing a document from disk full screen; relayout on mode change; host references | S38 (samplers, sampled images), S39 (suballocation), S41 (show when ready) |
+| U1 | Static HTML | (Blazor Native's UI-Engine-Plan.md; spike done; the front-end stages S38, S39 and S41 first) Liberation fonts in `4-apps/ui/engine/fonts`; the document, style, layout (block, inline, text, flex) and paint layers; the Vulkan renderer with render on change and a glyph atlas; a viewer app showing a document from disk full screen; relayout on mode change; host references | S38 (samplers, sampled images), S39 (suballocation), S41 (show when ready) |
 | U2 | Mouse and keyboard ([Input-Plan.md](../../3-system/input/Input-Plan.md)) | virtio-input keyboard, mouse and tablet; the PS/2 keyboard with extended keys; the input port; keyboard layouts; the console over the port; a PS/2 mouse | — (independent of U1) |
-| U3 | Interactive HTML (Native Blazor's Interaction-Plan.md) | hit testing, hover and focus, focus traversal, links between documents on disk, scrolling, form controls with default behaviour, text selection and editing in inputs, CSS transitions and animations; damage-limited redraw, cached layers, mailbox presentation for motion | U1, U2 |
-| U4 | .NET control logic (Native Blazor's Components-Plan.md) | the engine's C# DOM API; the chosen authoring model (§3.6) over it; event handlers in C#; sample apps | U3 |
+| U3 | Interactive HTML (Blazor Native's Interaction-Plan.md) | hit testing, hover and focus, focus traversal, links between documents on disk, scrolling, form controls with default behaviour, text selection and editing in inputs, CSS transitions and animations; damage-limited redraw, cached layers, mailbox presentation for motion | U1, U2 |
+| U4 | .NET control logic (Blazor Native's Components-Plan.md) | the engine's C# DOM API; the chosen authoring model (§3.6) over it; event handlers in C#; sample apps | U3 |
 | U5 | OS interface | the system UI as an app started at boot: launcher, running apps (`IAppManager`), a terminal control, status, settings; the text console for recovery and wherever Vulkan does not work; then apps contributing their own UI to the document | U4 |
 | U6 | Web browser | spec HTML parser, JavaScript engine, WebIDL bindings, HTTP and TLS, web-compatible CSS; a browser app on the engine | U3 (engine), U5 (to live in the OS interface); TLS |
 

@@ -1,12 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
-using NativeBlazor;
-using NativeBlazor.Components;
-using NativeBlazor.Css;
-using NativeBlazor.Dom;
-using NativeBlazor.Layout;
-using NativeBlazor.Parsing;
-using NativeBlazor.Style;
-using NativeBlazor.Text;
+using BlazorNative;
+using BlazorNative.Components;
+using BlazorNative.Css;
+using BlazorNative.Dom;
+using BlazorNative.Layout;
+using BlazorNative.Parsing;
+using BlazorNative.Style;
+using BlazorNative.Text;
 using OsNet.Apps;
 using OsNet.Devices;
 
@@ -15,7 +15,7 @@ namespace OsNet.Apps.Tests;
 /// <summary>The system UI's page (System-UI-Plan.md U5.2) over a fake app manager: launching by the filter, the list following changes, Stop.</summary>
 public class DesktopTests
 {
-    /// <summary>The fonts Native Blazor's package puts beside the tests; loaded once, used by one test at a time (the class's tests run in sequence).</summary>
+    /// <summary>The fonts Blazor Native's package puts beside the tests; loaded once, used by one test at a time (the class's tests run in sequence).</summary>
     private static readonly ITextPort Fonts = TextPort.Load(Path.Combine(AppContext.BaseDirectory, "fonts"));
 
     /// <summary>A document from markup, styled with its &lt;style&gt; elements, laid out at 400×300 and painted.</summary>

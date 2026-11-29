@@ -1,7 +1,7 @@
 using OsNet.Devices;
-using NativeBlazor.Vulkan;
+using BlazorNative.Vulkan;
 
-namespace NativeBlazor.Platform.OsNet;
+namespace BlazorNative.Platform.OsNet;
 
 /// <summary>
 /// os.net: the GPU's display, full screen; input from the input service's queue (Input-Plan.md I5), whose events carry
