@@ -139,8 +139,8 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
 ## 8. Open decisions
 
-- **The system UI's name and assembly**, and whether the boot default is on for every Vulkan image or opt-in at first.
-- **The return-to-console chord** (for example Ctrl+Alt+Backspace, or a function key), and whether it also restarts the system UI.
+- **The system UI's name and assembly:** `desktop` (`apps/Desktop`). **Boot default** (user, 2026-11-29): opt-in for now, with `Apps.Start=desktop`; revisit after U5.6's boot-to-first-frame numbers.
+- **The return-to-console chord:** Ctrl+Alt+Backspace (U5.3). Taken from the system UI itself, the console stays (user, 2026-11-29), and `start desktop` brings the UI back.
 - **Output sinks:** stdin for apps started from the UI or output only; ring size; how long an ended app's output is kept.
 - **Settings persistence:** where settings changed in the UI are stored (a file on `/disk`, read as configuration at boot).
 - **The terminal control** (DOM lines or grid), decided from U5.4's numbers (§3.4).
