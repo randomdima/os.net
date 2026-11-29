@@ -1,0 +1,272 @@
+# os.net — UI apps across platforms (Cross-Platform Plan)
+
+Run the UI engine's apps (Razor components or the direct DOM API, drawn by our Vulkan renderer) on os.net, Linux and Windows from one codebase. .NET talks to the UI directly, with no JavaScript, WebView or browser between them.
+
+## 1. Problem: what exists, and what is missing
+
+### 1.1 The direct path already exists
+
+In Blazor every render batch and every event crosses a boundary into JavaScript:
+
+| Blazor model | Where the boundary is |
+|---|---|
+| Server | the network (SignalR) |
+| WebAssembly | JS marshalling |
+| Hybrid | IPC to a WebView |
+
+Here a click is one synchronous chain of C# calls on the UI thread:
+
+`Interaction` → the listener `DomRenderer` attached → `Renderer.DispatchEventAsync` → the handler → Razor's diff → `DomRenderer.Apply` → `OsNet.Ui.Dom` (`ui/OsNet.Ui.Components/DomRenderer.cs`).
+
+There is no serialization and no second process or runtime. Measured in the guest (System-UI-Plan U5.6, uidemo): input to presented has a median of about 6 ms, and the first render takes 27 ms.
+
+### 1.2 The engine is already portable
+
+- `OsNet.Ui` (DOM, CSS, style, layout, paint), `OsNet.Ui.Text` (own fonts, shaping and line breaking) and `OsNet.Ui.Components` have no os.net dependency.
+- UiTests run them on stock .NET, rendering through `UiOffscreen` on host Vulkan (`tests/UiTests/RenderTests.cs`).
+- The renderer is Vortice.Vulkan over the system loader, and its shaders are SPIR-V. Both are the same on every OS.
+
+### 1.3 The edges are os.net's
+
+Three things tie a running app to the guest:
+
+- **Presentation:** `UiScreen` → `ScreenPresenter.TryCreate` (`apps/Vulkan/Presentation.cs`) makes a `VK_KHR_display` plane surface. On a desktop the compositor or window manager owns the display.
+  - Only surface creation, and who chooses the swapchain's extent, are display-specific.
+  - The swapchain, frames in flight and the present logic are generic.
+- **Input:** `UiInput` (`ui/OsNet.Ui.App/Hosting.cs`) reads `OsNet.Devices.IInput`. Off os.net it opens nothing (the `FileNotFoundException` path), so a window would ignore input.
+- **Stop:** `UiStop` reads `OsNet.Runtime.App.Current.Stopping`, and gets none off os.net.
+
+### 1.4 What Blazor apps use JS interop for has no reachable replacement
+
+The engine can already do most of it:
+
+- `Interaction.Focus(element, visible)`;
+- `Interaction.ScrollIntoView(element, start)`;
+- `LayoutEngine.BoxOf(element)` (in layout units of 1/64 px, unscrolled; `ScrollState.Offset` gives the scrolls);
+- `FormControl`'s value and selection.
+
+None of it is reachable from a component. `Interaction` belongs to the host's `UiInput`, and a component only has `ElementReference`s. Only `DomRenderer.ElementOf` maps one to an element, and components cannot reach the renderer. The stock `ElementReference.FocusAsync()` goes through `IJSRuntime`, which does not exist here.
+
+### 1.5 Smaller gaps
+
+- **Fonts:** `UiHost.DefaultFonts` is `fonts/` beside the app, else `/disk/fonts`. The repo vendors Liberation in `third_party/fonts/liberation`.
+- **Clipboard:** `Interaction.Clipboard` is a process-wide string (Interaction-Plan §4.7).
+- **HiDPI:** the engine has no device pixel ratio. One CSS px is one device pixel.
+
+### 1.6 The machines
+
+- **This Linux host:**
+  - a Wayland session (`WAYLAND_DISPLAY` set, no `DISPLAY`);
+  - RADV with `VK_KHR_wayland_surface`;
+  - `libwayland-client` and `libxkbcommon` installed;
+  - no SDL or GLFW, and no Wayland protocol XML;
+  - the .NET 11 SDK with `Microsoft.NETCore.App` and `Microsoft.AspNetCore.App` 11.0.0.
+- **Windows:** there is no Windows machine in reach yet (§7).
+
+## 2. Goal and success criteria
+
+- **One app, three platforms.** `apps/UiDemo`, unchanged, runs on:
+  - os.net, full screen as today;
+  - Linux, in a Wayland window;
+  - Windows, in a Win32 window.
+
+  Every tab behaves the same: pointer, wheel, keys with repeat, Tab focus, typing, scrolling, animations, dialogs and toasts.
+- **No JS-shaped layer.** Components reach the engine through a typed C# API (focus, scroll, measure, selection, clipboard, frame callbacks, the window), called synchronously on the UI thread. A component that uses it runs unchanged on all three platforms.
+- **Desktop behaviour on Linux and Windows:**
+  - resize re-lays out;
+  - close stops the app cleanly;
+  - the cursor follows CSS `cursor`;
+  - the window has a title and an app identity;
+  - an idle window draws nothing and uses no CPU.
+
+  Later stages add HiDPI, the system clipboard and decorations where the platform does not draw them.
+- **os.net is unchanged.** It runs the same `UiHost` loop, and the Venus suite passes as before.
+- **Performance:**
+  - on Linux and Windows, input to presented and the frame cost stay within the guest's U3 budgets for the kind of change (paint-only ≤ 2 ms, layout ≤ 8 ms on the UI thread);
+  - first frame and memory are measured on each platform, and reported against a WebView-based app where one can be measured (§7).
+- **Any engine app benefits.** `htmlview`, `razortasks`, `razorsettings` and later the desktop run on each platform without platform code of their own.
+
+## 3. Options considered
+
+### 3.1 Platform layers
+
+- **A. A thin platform layer of our own per OS (recommended).**
+  - **os.net:** today's code, moved behind the seam.
+  - **Linux:** a Wayland client over `libwayland-client` and `libxkbcommon` by P/Invoke (both MIT, both installed), with `VK_KHR_wayland_surface`.
+  - **Windows:** user32 by P/Invoke, with `VK_KHR_win32_surface`. `vulkan-1.dll` ships with GPU drivers.
+  - For:
+    - no new dependency anywhere;
+    - the loop, threading and input timing are ours on every OS;
+    - the stack stays .NET down to the OS's own interfaces, which fits the project's own-stack rule (UI-Plan: Vulkan only, own text stack).
+  - Against:
+    - two new platform layers to write and keep up;
+    - on Wayland, client-side key repeat and decorations where the compositor draws none (GNOME).
+- **B. SDL3 for Linux and Windows.**
+  - For:
+    - one layer for both, including key repeat, HiDPI, clipboard, cursors, IME and decorations;
+    - zlib-licensed.
+  - Against:
+    - a native library to ship and keep current;
+    - not installed here, so it needs a third-party download, which needs the user's approval;
+    - its event loop and threading to fit into `UiHost`;
+    - os.net still needs its own layer, so the seam is needed anyway.
+- **C. GLFW.** Smaller than SDL3, with weaker text input and IME and the same installation question. No advantage over B.
+- **D. X11 on Linux.** Legacy here (no `DISPLAY`), with no modern HiDPI or input. Ruled out.
+
+**Recommendation: A.** The renderer and engine are already ours, and the platform layers are the thin part: window, surface, input and loop. B stays available behind the same seam if a further OS (macOS) arrives before there is time to write a layer for it.
+
+### 3.2 Replacing JS interop for components
+
+- **A. A typed engine API for components (recommended).** An injectable service, per renderer and page, works on the element behind an `ElementReference`:
+  - focus, scroll into view, measure;
+  - a control's value and selection;
+  - the clipboard;
+  - a callback before the next frame (the `requestAnimationFrame` equivalent);
+  - the window (title, size, close).
+
+  It is synchronous, typed and allocation-aware, with no names or JSON. This is the "no JS-shaped layer" goal.
+- **B. An `IJSRuntime` that maps Blazor's own interop calls to the engine.** Stock calls such as `ElementReference.FocusAsync()` would then work unchanged.
+  - For: existing component code runs as it is.
+  - Against:
+    - it keeps the string-named, JSON-shaped interface the goal is to drop;
+    - it is coupled to Blazor's internal identifiers, which change between releases.
+- **Recommendation: A**, with B as a later, small compatibility shim limited to Blazor's built-in calls (focus first) if real component code needs it. Arbitrary JS interop calls are a non-goal: there is no script.
+
+### 3.3 Where the platform layers live
+
+- **Recommended:** the seam in `OsNet.Ui.App`, and each desktop platform in an assembly of its own, loaded only on its OS. That way os.net's disk image (Makefile `DISK_UI_DLLS`) carries neither, and each OS's P/Invokes stay out of the others' load.
+- **Alternative:** all platforms in `OsNet.Ui.App`, guarded by runtime checks. Fewer projects, but every image carries every platform.
+
+## 4. Key design decisions and constraints
+
+- **One loop, three platforms.** `UiHost`'s loop (wait → input → `BeforeFrame` → `Render` → present) stays as it is. The platform supplies:
+  - the Vulkan instance and device extensions, and the surface;
+  - the swapchain extent (the display's mode, or the window's size);
+  - a wait for input with a timeout, delivering input to `Interaction`;
+  - the cursor image;
+  - the stop token;
+  - the clipboard;
+  - the window's title and size.
+
+  `RazorHost.Run` and `UiHost.Run` keep their signatures, and apps do not change.
+- **The platform is chosen at startup:** os.net when `OsNet.Runtime` is present, else Windows, else Wayland when `WAYLAND_DISPLAY` is set. Anything else gets a clear "no display" exit.
+- **`ScreenPresenter` splits** into surface creation (per platform) and the swapchain logic (shared).
+- **One UI thread.** Window creation, platform events, Razor's dispatcher, the engine and presentation all stay on it, as today. No platform callback runs app code on another thread.
+- **Input goes straight to `Interaction`,** whose API is already platform-neutral (`PointerMove`/`Down`/`Up`/`Leave`, `Wheel`, `KeyDown(key, modifiers, text)`, `KeyUp`). Each platform translates its keys to `UiKey`, modifiers and UTF-32 text. Coalescing of moves stays as `UiInput` does it today.
+- **The engine API for components (§3.2):**
+  - **Synchronous on the UI thread.** Measuring first brings layout up to date (`DocumentView.EnsureLayout` exists for this). Results are in CSS px and viewport-relative, as `getBoundingClientRect` is, so scroll offsets are applied once, in one place.
+  - **Disconnected or removed elements** give a defined empty result, not an exception.
+  - **It reaches `Interaction` through the page, not a static,** so several documents in a process (the desktop's panels later, Panels-Plan) stay separate.
+- **Resize coalesces:** the newest size is laid out once, at the next frame. Every layout is whole today (S51).
+- **Frame pacing:**
+  - frames are still drawn only on change;
+  - presenting must never block the UI thread while a window is hidden, minimised or zero-sized;
+  - the mechanism per platform (FIFO, MAILBOX, frame callbacks) is chosen by measurement.
+- **Fonts** come from beside the app first (copied from `third_party/fonts/liberation` at build), so every platform renders the same. System fonts are an open decision.
+- **Platform gotchas to handle:**
+  - **Wayland:**
+    - requests through `wl_proxy_marshal_array_flags` (the per-request helpers are `static inline`, not exported);
+    - `wl_interface` tables for xdg-shell and other non-core protocols built in native memory;
+    - listeners as `UnmanagedCallersOnly` tables;
+    - answering `xdg_wm_base.ping`;
+    - client-side key repeat from `repeat_info`;
+    - keymaps through xkbcommon (dead keys through its compose tables).
+  - **Windows:**
+    - per-monitor DPI awareness declared, or Windows stretches the window;
+    - `WM_CHAR` gives UTF-16, so surrogate pairs are joined;
+    - AltGr arrives as Ctrl+Alt;
+    - `WM_MOUSEWHEEL` positions are in screen coordinates;
+    - pointer capture while a button is down;
+    - `TrackMouseEvent` for leave;
+    - the modal size-move loop stops the message loop while the window is dragged, so frames must still come during it;
+    - a minimised window has a zero extent and takes no swapchain.
+- **Licences:**
+  - libwayland and xkbcommon are MIT;
+  - user32 and the Vulkan loader are the OS's and drivers';
+  - SDL3, if ever used, is zlib.
+
+  All are unconditional (licence rule). Protocol definitions are written from the published protocols, or vendored only with approval.
+- **Shipping:** apps are framework-dependent on `Microsoft.NETCore.App` and `Microsoft.AspNetCore.App`, as today. Self-contained or trimmed builds are a later decision (§7).
+
+## 5. Stages
+
+| Stage | Content | Proof |
+|---|---|---|
+| X0 | The platform seam in `OsNet.Ui.App`; os.net's platform as today's code behind it; surface creation split from the swapchain; platform choice at startup | Venus suite and UiTests pass unchanged; on the Linux host uidemo exits with "no display" instead of failing inside Vulkan |
+| X1 | Linux: the Wayland window and surface (registry, compositor, xdg-shell toplevel, title and app id, configure and resize, close and SIGINT/SIGTERM as the stop, pacing) and its input (pointer with high-resolution wheel, keyboard through xkbcommon with client repeat, cursor shapes) | uidemo runs in a window on this host, all tabs usable; its first frame read back equals the offscreen render at that size; UiTests for key translation from a fixed keymap; idle window presents nothing |
+| X2 | Windows: the Win32 window and surface, its message loop as the timed wait, input (mouse, wheel, keys and text), cursor, DPI awareness, resizing including during a drag | uidemo runs in a window on Windows, all tabs usable, resize live; UiTests for the key and text translation (surrogates, AltGr); close stops it cleanly |
+| X3 | The engine API for components (§3.2 A): focus, scroll into view, measure, control value and selection, clipboard, next-frame callback, window; uidemo uses it where it now has workarounds | UiTests on stock .NET: each call against known layouts, including scrolled containers and removed elements; one component runs unchanged on all three platforms |
+| X4 | Desktop integration: the system clipboard on Linux and Windows; HiDPI (a device pixel ratio in the engine: layout in CSS px, paint and glyphs at device px; Wayland fractional scale, Windows per-monitor DPI); Wayland decorations, server-side where offered, else drawn by the engine with move and resize | Copy and paste with other apps on both OSes; sharp text at 150 % and 200 %; on GNOME and on a compositor with server decorations, a window that moves, resizes and closes |
+| X5 | Results: a one-command run per platform; the other engine apps on Linux and Windows; measurements | First frame, input to presented, frame cost, idle CPU and memory on each platform, against the guest's numbers and, where possible, a WebView app with the same components; this plan's results; follow-ups decided with the user |
+
+- **X1 alone** makes uidemo run natively here. X1 and X2 can proceed in either order after X0.
+- **X3** depends only on X0, and can run beside them.
+
+**Performance follow-up, out of this plan but decided at X5:**
+- S51 (incremental layout);
+- partial repaint, splicing display-list partitions (DocumentView's remark);
+- partial instance rebuilds.
+
+The bridge is gone. On large pages, the engine's whole-page stages are what a browser still does better.
+
+## 6. Risks and failure modes
+
+- **The seam regresses os.net.** Mitigation: X0 is a pure move, proven by the unchanged Venus suite before any platform code lands.
+- **A blocked present freezes the UI thread,** and with it Razor's dispatcher (hidden Wayland windows under FIFO, minimised Windows windows). Mitigation: pacing chosen and tested per platform in X1 and X2, by hiding, covering and minimising.
+- **Windows' modal size-move loop.** Without handling, the page freezes while the window is dragged. Mitigation: frames driven from inside it, tested in X2.
+- **No Windows machine.** X2 cannot be proven here. Mitigation:
+  - the key and text translation is unit-tested on Linux;
+  - the run itself needs a Windows machine or VM, or Wine, whose Vulkan forwards to the host's (§7).
+- **HiDPI is engine work** (a device pixel ratio through layout, paint and glyph rasterization), the largest item here. Until X4, scaled displays show soft text.
+- **GNOME has no server-side decorations,** so its window is bare until X4.
+- **Interactive resize cost.** Whole layout per frame (S51) may stutter on large pages. Measured in X1 and X2.
+- **Keyboard edge cases:**
+  - dead keys and compose;
+  - layouts with several groups;
+  - IME (`text-input-v3` on Wayland, `WM_IME_*` on Windows), which is out of scope until asked.
+- **Testing without a person.** Wayland has no standard input injection, and Windows' `SendInput` needs a desktop session. Automated input proof needs a headless compositor with virtual-input protocols, or a Windows runner, which is third-party software or infrastructure. Until approved, input proof is manual, plus unit tests of the translation.
+- **Expectations of Blazor compatibility.** This runs Razor components on our engine. Component libraries built on JS interop, or on CSS the engine lacks (grid, tables, `<select>`, `:not`, `nth-child`), do not run. That gap is engine and CSS work, tracked apart from this plan.
+- **API drift between the engine API and Blazor's.** Mitigation: names and shapes follow the DOM's own (focus, `scrollIntoView`, `getBoundingClientRect`) where they fit, so web developers recognise them.
+
+## 7. Open decisions
+
+- **Assemblies:** one per platform (§3.3, recommended) or all in `OsNet.Ui.App`, and their names.
+- **Wayland protocol tables:** hand-written from the protocol texts for the few interfaces needed (xdg-shell, decoration, cursor-shape, viewporter, fractional-scale), or generated from vendored XML (needs approval).
+- **Windows testing:** a Windows machine, a VM, or Wine on this host (needs installation, so approval), and whether a Windows CI runner is wanted.
+- **The engine API's shape:** service names, which calls are methods on an injected service and which are extension methods on `ElementReference`; whether a measure takes a snapshot or reads live.
+- **The `IJSRuntime` shim** (§3.2 B): whether, and when.
+- **Frame pacing per platform,** by measurement.
+- **Fonts:** vendored only, or system fonts as a fallback for missing glyphs (fontconfig on Linux, the system font directory on Windows).
+- **How a run is started:** a `make` target per app, a generic launcher, or `dotnet run`.
+- **Shipping beyond the repo:** framework-dependent, self-contained, single-file, or trimmed/NativeAOT (Razor's reflection needs care). After X5.
+- **The WebView comparison in X5:** which app and host (Blazor Hybrid or a browser), and whether it needs software the user approves.
+- **macOS:** Vulkan only through a portability layer (MoltenVK or KosmicKrisp), which tests the "Vulkan only" rule; decided after X5.
+
+## 8. Test intentions
+
+- **Unchanged guest:** the Venus suite and UiTests pass after every stage.
+- **Rendering parity:** a page's first frame in a window equals its offscreen render at the same size, on each platform.
+- **Lifecycle:**
+  - closing the window, SIGINT/SIGTERM on Linux and `WM_CLOSE`/Ctrl+C on Windows stop the loop;
+  - the report lines print, and the process exits 0;
+  - no display gives a clear exit code and message.
+- **Input translation (UiTests, stock .NET):**
+  - from fixed keymaps and message sequences, keys give the expected `UiKey`, modifiers and text, including shifted, AltGr, dead-key and surrogate-pair cases;
+  - Wayland repeat follows `repeat_info`;
+  - wheel deltas give notches.
+- **Engine API (UiTests):**
+  - focus moves and fires focus and blur;
+  - scroll into view works through nested scrollers;
+  - measures are viewport-relative after scrolling and correct after a pending change;
+  - removed elements give empty results;
+  - selection reads and sets;
+  - the next-frame callback runs once per frame.
+- **Resize:** a burst of size changes gives one layout per frame at the newest size.
+- **Idle:** an unchanged page presents no frames, and the process waits in the platform's wait.
+- **Measured, per platform:**
+  - first frame;
+  - input to presented;
+  - frame cost by kind of change;
+  - allocation per frame;
+  - idle CPU;
+  - memory after a minute of use.
