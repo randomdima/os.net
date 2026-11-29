@@ -1284,6 +1284,8 @@ STEPS = [
     ("cat /disk/missing.txt", ["cat: "]),
     ("run primes", ["on {smp} CPUs", "parallel:", "primes exited with 0"]),
     ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello: a greeter says found by name, diskhello", "diskhello exited with 7"]),
+    # Again, once the first run's context is gone: by name it gets this run's type, not the first's (freed) one.
+    ("run diskhello", ["Hello from diskhello, loaded from the disk!", "diskhello: a greeter says found by name, diskhello", "diskhello exited with 7"]),
     ("run diskbench", ["diskbench: 4096 KiB in 4 KiB reads", "diskbench: 4096 KiB in 1024 KiB reads", "diskbench exited with 0"]),
     ("nonsense", ["unknown command: nonsense"]),
     ("exit", ["os.net shell. Type 'help' for commands."]),

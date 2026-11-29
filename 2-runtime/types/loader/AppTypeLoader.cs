@@ -44,6 +44,9 @@ namespace OsNet.Kernel.Execution
                 && owner.ContainingType is MetadataType { Name: var keyOwner, Namespace: var keyNamespace }
                 && keyOwner.StringEquals("NativeFormatRuntimeNamedTypeInfo") && keyNamespace.StringEquals("System.Reflection.Runtime.TypeInfos.NativeFormat"))
                 return NamedTypeKeyEqualsIL(method, owner);
+            if (owner.Name.StringEquals("RuntimeAssemblyInfo") && owner.Namespace.StringEquals("System.Reflection.Runtime.Assemblies")
+                && method.Name.StringEquals("GetTypeCoreCaseSensitive") && method.Signature.Length == 1)
+                return UncachedTypeByNameIL(method, owner);
             if (!owner.Namespace.StringEquals("Internal.Runtime.TypeLoader"))
                 return null;
             if (owner.Name.StringEquals("CanonicallyEquivalentEntryLocator") && method.Name.StringEquals("IsCanonicallyEquivalent"))
@@ -139,6 +142,26 @@ namespace OsNet.Kernel.Execution
             code.Emit(ILOpcode.ret);
             code.EmitLabel(different);
             code.EmitLdc(0);
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
+        }
+
+        /// <summary>
+        /// <c>RuntimeAssemblyInfo.GetTypeCoreCaseSensitive(string)</c> as <c>UncachedGetTypeCoreCaseSensitive(string)</c>
+        /// (Type.GetType, Assembly.GetType). Upstream caches each assembly's types by name for the process; on os.net an app
+        /// run again would be served the old run's type by name, whose MethodTable and code are freed once its context is
+        /// reclaimed. The named-type unifier still caches each run's types (<see cref="NamedTypeKeyEqualsIL"/>).
+        /// </summary>
+        private static MethodIL UncachedTypeByNameIL(MethodDesc method, MetadataType assembly)
+        {
+            MethodDesc uncached = assembly.GetMethod("UncachedGetTypeCoreCaseSensitive"u8, method.Signature);
+            if (uncached == null)
+                return null;
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            code.EmitLdArg(0);
+            code.EmitLdArg(1);
+            code.Emit(ILOpcode.callvirt, emitter.NewToken(uncached));
             code.Emit(ILOpcode.ret);
             return emitter.Link(method);
         }
