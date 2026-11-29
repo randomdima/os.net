@@ -758,3 +758,24 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
   - **Blob scanout:** in the Venus guest, the second show of a blob scanout never completes, for the samples too (`run triangle`), so continuous presents hang in acquire. The copy present path (`gpu present copy`) works: 120 frames at 16.6 ms. It was seen while the host GPU was fully busy with other work. It needs a run on a quiet host before it is called a bug of the front end or of QEMU's blob path. Single-frame scenes, which is all the harness shows, are unaffected.
   - **Paint:** layer sorting no longer uses `List.Sort` with a comparer, which allocated a delegate each paint.
 - **Tests:** 212 in `tests/UiTests`; the render tests now also check that a renderer draws the same frame again through its other slots. 11 in `tests/HostTests` for the shim.
+
+**U1.10 interim result (2026-11-29).** Typed groups are done and matching is tuned. The 1.5 ms style budget is not reachable by tuning, so the budget goes back to the user.
+
+- **Part 1, compact typed groups** (`801cb25`):
+  - **Storage:** groups store an 8-byte `CompactValue` per property, with objects (font lists, gradients) beside them, and compare as memory.
+  - **Accessors:** generated typed accessors (`ComputedStyle.g.cs`) give constant-slot reads, and layout and paint read only those.
+  - **Guest results:** layout 5.2 → 4.3 ms, paint 0.57 → 0.46 ms with nothing allocated. Style-all 5.05 → 4.9 ms, with allocation 2.7 → 1.9 MB.
+- **Part 2** (`0a87455`):
+  - a 64-bit ancestor signature, so most filter rejections take one AND;
+  - important passes that skip rules with no `!important`;
+  - cache keys that allocate only to insert. Restyling a subtree now allocates nothing.
+
+  Style-all is within the host's noise, 4.8–5.5 ms.
+- **Part 3, tried and reverted: a cache of computed groups.** Each group was keyed by the rules that declare into it and its inputs: the parent's group, the font size, the custom properties and the flex parent.
+  - It hit about 7,500 groups a pass, about 2.6 per element.
+  - Measured A/B in one guest process, which the host's load cannot skew, it was slower: 5.1 ms without it, 5.4–5.6 ms with it. Building and looking up the keys cost more than the values it saved.
+  - The whole-style cache, by contrast, hits only about 2% of the spike page's elements.
+- **Where style's time goes:** the guest profile is flat, with no function above 12% of the pass. Value computation is about 12%. Selector matching is about 25% across `MatchesFrom`, the filter, `MatchesSimple` and class lookups. The cascade's `Apply` is about 6%, and allocation (styles, group arrays, cards) about 8%. That is about 1.8 µs an element.
+- **Conclusion:** halving any one part moves the total by less than the host's noise. Reaching 1.5 ms would take a different design, such as the U1 spike prototype's typed declarations applied straight into typed groups, with no generic values in the cascade. That is not tuning.
+  - Restyling a subtree, the interactive path (U3), takes 0.12–0.13 ms against its 0.1 ms target, with nothing allocated.
+  - The budget is for the user to revise, or the design to change.
