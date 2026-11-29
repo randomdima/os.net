@@ -2,6 +2,8 @@
 
 Run the UI engine's apps (Razor components or the direct DOM API, drawn by our Vulkan renderer) on os.net, Linux and Windows from one codebase. .NET talks to the UI directly, with no JavaScript, WebView or browser between them.
 
+This plan applies OS-Plan.md's principle 9 and §3.14 (D64) to the UI: everything above the platform layer is portable .NET. X0 also closes Tech-Debt.md L1–L4.
+
 ## 1. Problem: what exists, and what is missing
 
 ### 1.1 The direct path already exists

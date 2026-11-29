@@ -34,6 +34,17 @@ These are the goals the design answers to. Each is followed by the refinement th
    - How objects cross between apps without breaking unload or stop was settled in P6: shared types only, services and callbacks through revocable proxies (§3.11).
    - Apps are trusted, native apps of this one runtime by default, for performance. An opt-in isolated mode exists for later use with untrusted code (P9): a type universe of its own, reaching the same contracts through proxies that copy instead of forwarding (§3.11).
 8. **Hexagonal structure.** Ports are interfaces in a contracts assembly that depends on nothing os.net-specific. Adapters are drivers, platform code and the BCL ABI. OS service logic (FAT, TCP/IP) depends only on ports, so it is testable on stock .NET.
+9. **Above the platform layer, everything is just .NET.** The layers are:
+
+   AOT kernel (nucleus) → JIT kernel (system host) → JIT drivers and OS services → managed apps.
+
+   - Only the layers below the apps are os.net-specific.
+   - Apps, and the libraries they use, run unchanged on any .NET runtime: os.net, Linux, Windows.
+   - They reach the system only through three things:
+     - .NET's standard APIs, which os.net implements through the BCL ABI;
+     - Vulkan's API;
+     - the contracts assembly, whose services may be absent.
+   - Dependencies point down the layers only. The rules are in §3.14 (D64).
 
 **Non-goals for now:**
 - POSIX or Linux compatibility, and native (non-IL) user code;
@@ -392,6 +403,45 @@ Not reused, by design:
 - **The debugger stack (DAC, ICorDebug):** too heavy for now.
 - **ReadyToRun code:** it is built for CoreCLR's ABI.
 
+### 3.14 Layers and dependencies
+
+os.net is layered so that everything above the platform layer is portable .NET (principle 9, D64).
+
+| Layer | Assemblies | May depend on | os.net-specific |
+|---|---|---|---|
+| L0 AOT kernel (nucleus) | `src/Kernel`, `src/TypeSystem`, `src/Compiler`, `src/MetadataTransform`, `native/`, `boot/` | itself, upstream sources | yes |
+| L1 JIT kernel (system host) | `host/OsNet.Host` (composition root, app manager, shell), `host/OsNet.Platform` (BCL ABI adapters, `SystemNative_*`), the engine bindings in `framework/OsNet.Runtime` | L0's exports, L2, L3 contracts | yes |
+| L2 JIT drivers and OS services | `host/OsNet.Drivers`, `host/OsNet.Storage`, `host/OsNet.Network`, `host/OsNet.Vulkan` (the Venus front end behind the Vulkan API) | L3 contracts, nucleus capabilities | yes; their logic is testable on stock .NET (principle 8) |
+| L3 contracts | `framework/OsNet.Abstractions` | nothing | no: interfaces and plain types, loadable anywhere |
+| L4 portable libraries | `ui/OsNet.Ui`, `ui/OsNet.Ui.Text`, `ui/OsNet.Ui.Vulkan`, `ui/OsNet.Ui.Components`, the portable core of `ui/OsNet.Ui.App` | .NET, L3, other L4 libraries, portable packages (Vortice.Vulkan) | no |
+| L4 platform layers | the per-OS parts of a portable library (Cross-Platform-Plan's os.net, Wayland and Win32 platforms), each in its own assembly | the OS's interfaces; for os.net, L3 and the portable app API | yes, each to its OS; chosen at run time |
+| L5 apps | `apps/*` | .NET, L3, L4 | no, unless marked as an os.net system app |
+
+**Rules:**
+
+- **Dependencies point down only.** A layer never references a layer above it. The composition root (`OsNet.Host`) is the one assembly that references every lower layer, to compose them.
+- **Portable code (L3–L5) names nothing os.net-only:**
+  - no `osnet` P/Invoke;
+  - no host assembly;
+  - no driver type;
+  - no hard-coded os.net path (`/disk`, `/system`, `/apps`).
+
+  Locations come from the app's base directory, configuration or the environment, with os.net's paths as defaults supplied by its platform.
+- **os.net services are optional for portable code.** A portable app or library that uses an L3 contract gets it at run time, and its absence has defined behaviour:
+  - no input service means no input;
+  - no app scope means stop by Ctrl+C or the window closing;
+  - no exported service means the feature is off.
+
+  Absence must not be detected by catching a `FileNotFoundException`: the assembly that offers the lookup ships with the app and works on any runtime.
+- **The system boundary for portable code is a published API:**
+  - .NET's own (files, sockets, threads, the console), which os.net serves through the BCL ABI;
+  - Vulkan's C API, which os.net serves through the Venus front end and other systems through their loaders;
+  - L3's contracts.
+
+  New capabilities that apps need are added at one of these three, never as a private path into L1 or L2.
+- **os.net system apps are marked as such.** Some apps exist to test or drive os.net itself: storage and isolation tests (`Bcl`, `Hostile`, `Leaky`, `DiskBench`), the system UI (`Desktop`). They may use L1 services and os.net paths, and their project says so. Everything else is portable by default.
+- **Proof:** portable projects build without referencing L0–L2. Their tests run on stock .NET (UiTests, HostTests' logic tests). A portable app's smoke run on the Linux host belongs to its own test once a platform layer exists (Cross-Platform-Plan).
+
 ## 4. Decisions record
 
 The decisions taken so far, kept so they are not reopened by accident:
@@ -461,6 +511,7 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D60 | **A pool worker with nothing to do parks without spinning (`UnfairSemaphoreSpinLimit` 0, against upstream's 1,024), and under a hypervisor an idle CPU polls its run queue for 50 µs, interrupts on, before it halts; a CPU that polls needs no wake IPI (`sched.idlepoll`, 0 off; bare metal does not poll)** | Done (Tech-Debt R35) | Runtime-Perf-Plan.md §13. Upstream spins because waking a parked thread is dear; under KVM the dear part is the wake IPI and the halted CPU's exit, both hypervisor exits, which polling removes whenever the next wake comes within the poll (wake IPIs per request 1.3 → 0.1 in a closed loop). HTTP against apps/Web: 25% more requests per second, p50 and p99 lower at every load, 18% less host CPU per request in the closed loop and 7% at 5,000 requests/s; a wake-up round trip 37 → 21 µs. Spinning less alone saved CPU and cost latency; polling longer bought latency with CPU at a fixed load, and 50 µs was the measured point that improved both against upstream. Polling counts as guest busy time; KVM's own halt polling (200 µs on the measuring host) costs the host as much while a vCPU halts. Compensation (D24) is unchanged. |
 | D61 | **Methods of the async calling convention (runtime-async) are compiled optimized at their first call and never tier: each has one code version** | Done (Tech-Debt R35) | A continuation points at resume data in the code version that suspended it, and the resumption stub resumes through the method's precode. Tiering would resume tier-1 code with a tier-0 continuation (another layout and state numbering), and D42 freed the tier-0 code a pending continuation still read: apps/Web crashed under a client that was not the bottleneck. It costs the first HTTP request to apps/Web 382 → 417 ms (medians), as its async methods compile optimized cold. Letting them tier needs a resumption stub bound to the code version that suspended (Tech-Debt E38). |
 | D62 | **A write barrier keeps its slot in rdi and its reference in rsi throughout, and the four barriers lie in one range: the interrupt entry marks the card of the saved rdi when it interrupts code in that range. Bulk reference copies and clears run in 16 KiB chunks with interrupts off** | Done (Tech-Debt C36) | Runtime-Perf-Plan.md §14. Threads stop at any instruction (D38), so a collection could see a store without its card, and once the barrier had shifted the slot out of rdi a compaction could move the parent and the card went to its old address. Marking the card on entry needs no fix-up of the interrupted code (a card set early is harmless), and the slot left in rdi is an interior pointer the conservative scan pins the parent by. memmove's and memset's byte loops could leave a collection half a reference; a chunk with interrupts off is atomic to a collection and bounds interrupt latency to microseconds. A region-aware barrier (CoreCLR's) was measured alongside and not adopted: it did not change the cards' share of a collection. |
+| D64 | **Everything above the platform layer is portable .NET: apps and their libraries run unchanged on os.net, Linux and Windows; dependencies point down the layers only (§3.14)** | Rule since 2026-11-29; existing code under review (Tech-Debt §8) | Most of the OS is JIT-compiled .NET already, and only drivers and the nucleus need to be os.net's. Keeping apps portable lets them be developed, tested and run on any .NET, and makes the UI stack a cross-platform desktop stack (Cross-Platform-Plan.md). |
 | D63 | **The GC's gen0 budget is an eighth of the heap, capped at the last-level cache, 8 to 32 MiB (32 MiB at 512 MiB of RAM), against P7's sixteenth** | Done (Runtime-Perf-Plan S4) | Runtime-Perf-Plan.md §14. P7 tuned it under TCG. Under KVM each collection has a fixed cost (stopping every CPU, scanning the old generation's cards) that small collections pay in full: the allocation benchmark spent 26–29% of its time in 173 collections at a sixteenth and 17–21% in 95 at an eighth; apps/Web ran 17 instead of 29, Roslyn's compile time, pauses and peak heap and HTTP latency did not move beyond noise. 64 MiB cut the benchmark to 14% but turned apps/Web's young collections into 28 ms gen1 ones and slowed Roslyn by 3%. The price is cache locality: allocation sweeps as much memory as the host's L3 between collections, so allocation microbenchmarks run 4–11% slower, the benchmark's sequential runs take as long as before and its parallel runs 12% less (Tech-Debt R40). |
 
 Rejected for now, kept for reference:
