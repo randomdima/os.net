@@ -477,3 +477,11 @@ Each stage is a commit with its own tests, and results go into §9.
   - a narrow field scrolling to the caret and back;
   - a surrogate pair as one character.
 - **Left for part 2:** the caret and selection by pointer (press, drag, double click), and the check in the guest.
+
+**U3.5 result (done, 2026-11-29).** Part 2 adds the caret and selection by pointer, and the check in the guest.
+
+- **A press** in a text control puts the caret at the character boundary nearest the point. The line is the one under the point, or the nearest above or below the text. The point is mapped through the control's painted region and its scrolled text: a field's `ScrollX`, or a text area's scroll offset.
+- **A drag** with the primary button extends the selection, captured until the release.
+- **A double click** (two presses within 500 ms and 4 px) selects the word there, or the run of other characters.
+- **Tests:** `EditingTests` covers a press at a boundary, a drag past the start, a double click on a word, and a press on a text area's second line.
+- **Venus suite:** a tablet click at the end of `10-forms.html`'s Name field, then " Jr" typed on the virtio keyboard (Shift for the capital) and Tab, which commits it: htmlview prints `change on input#name.field: value 'Jane Doe Jr'`.

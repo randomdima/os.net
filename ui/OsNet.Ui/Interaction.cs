@@ -129,6 +129,11 @@ namespace OsNet.Ui
                 view.Scroll.ScrollTo(drag.Scroller, drag.Vertical ? ox : offset, drag.Vertical ? offset : oy);
                 return;
             }
+            if (_selecting != null)
+            {
+                PlaceCaret(_selecting, x, y, extend: true);              // captured by the text it is selecting
+                return;
+            }
             Element target = Hover(x, y);
             Dispatch(UiEventType.PointerMove, target, x, y, -1);
         }
@@ -157,8 +162,24 @@ namespace OsNet.Ui
                 Element focus = FocusableAncestor(target);
                 bool text = focus != null && FormControl.Of(focus)?.IsText == true;
                 Focus(focus, visible: text);
+                long now = Clock();
+                bool second = now - _lastPress.Time <= DoubleClickMilliseconds
+                              && Math.Abs(x - _lastPress.X) <= DoubleClickSlop && Math.Abs(y - _lastPress.Y) <= DoubleClickSlop;
+                _lastPress = second ? (long.MinValue / 2, 0, 0) : (now, x, y);
                 if (text)
-                    PlaceCaret(FormControl.Of(focus), x, y, extend: false);
+                {
+                    FormControl control = FormControl.Of(focus);
+                    if (second)
+                    {
+                        (int start, int end) = control.WordAt(PositionAt(control, x, y));
+                        control.SelectRange(start, end);
+                    }
+                    else
+                    {
+                        PlaceCaret(control, x, y, extend: false);
+                        _selecting = control;
+                    }
+                }
             }
         }
 
@@ -170,6 +191,8 @@ namespace OsNet.Ui
                 Hover(x, y);
                 return;
             }
+            if (button == PrimaryButton)
+                _selecting = null;
             Element target = Hover(x, y);
             Dispatch(UiEventType.PointerUp, target, x, y, button);
             if (button != PrimaryButton)
@@ -203,11 +226,63 @@ namespace OsNet.Ui
                 ScrollByKey(key, modifiers);        // a button keeps Space for itself, a text field its editing keys
         }
 
-        /// <summary>Puts a text control's caret where a press at (x, y) is (U3.5 part 2 finds the character; for now its end).</summary>
+        // A text control whose selection the primary button is dragging, and the last press, for double clicks.
+        private FormControl _selecting;
+        private (long Time, int X, int Y) _lastPress = (long.MinValue / 2, 0, 0);
+
+        /// <summary>The longest time between the presses of a double click, and how far apart they may be, in pixels.</summary>
+        public const int DoubleClickMilliseconds = 500, DoubleClickSlop = 4;
+
+        /// <summary>
+        /// Puts a text control's caret (or the selection's focus, with <paramref name="extend"/>) at the character boundary
+        /// nearest the point: on the line the point is on (the nearest line above or below the text), past the half of
+        /// the character it is over. The point is mapped through where the control is painted and its scrolled text.
+        /// </summary>
         private void PlaceCaret(FormControl control, int x, int y, bool extend)
         {
-            control.Select(control.Value.Length, extend);
+            control.Select(PositionAt(control, x, y), extend);
             _caretSince = Clock();
+        }
+
+        private int PositionAt(FormControl control, int x, int y)
+        {
+            Layout.LayoutBox box = view.Layout.BoxFor(control.Element);
+            PixelRect? painted = null;
+            foreach (HitRegion region in view.List.HitRegions)
+            {
+                if (region.Element == control.Element && region.Part == HitPart.Box)
+                    painted = region.Rect;
+            }
+            if (box == null || painted == null || box.Children.Count == 0 || box.Children[0].Placeholder)
+                return control.Value.Length;
+            (int scrollX, int scrollY) = control.Kind == ControlKind.TextArea ? view.Scroll.Offset(control.Element) : (control.ScrollX, 0);
+            int lx = (x - painted.Value.X + scrollX) * Layout.LayoutUnits.PerPixel, ly = (y - painted.Value.Y + scrollY) * Layout.LayoutUnits.PerPixel;
+            var fragments = box.Children[0].Fragments;
+            if (fragments.Count == 0)
+                return 0;
+            int line = fragments.FindIndex(f => ly < f.Rect.Y + f.Rect.Height);
+            int lineY = fragments[line < 0 ? ^1 : line].Rect.Y;
+            int best = control.Value.Length, bestDistance = int.MaxValue;
+            foreach (Layout.TextFragment fragment in fragments)
+            {
+                if (fragment.Rect.Y != lineY)
+                    continue;
+                // Each boundary of the fragment, measured as the caret would be drawn there.
+                float pen = 0;
+                int first = fragment.Glyphs.Count > 0 ? fragment.Glyphs[0].Cluster : 0;
+                for (int i = 0; ; i++)
+                {
+                    int boundaryX = fragment.Rect.X + Layout.LayoutUnits.FromPixels(pen);
+                    int position = fragment.Start + (i < fragment.Glyphs.Count ? fragment.Glyphs[i].Cluster - first : fragment.End - fragment.Start);
+                    int distance = Math.Abs(lx - boundaryX);
+                    if (distance < bestDistance && position <= fragment.End)
+                        (best, bestDistance) = (position, distance);
+                    if (i >= fragment.Glyphs.Count)
+                        break;
+                    pen += fragment.Glyphs[i].Advance;
+                }
+            }
+            return best;
         }
 
         /// <summary>The text cut or copied last, shared by every document in the process (a system clipboard is OS work, §4.7).</summary>

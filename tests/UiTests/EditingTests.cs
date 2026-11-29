@@ -172,4 +172,56 @@ public class EditingTests
         interaction.KeyDown(UiKey.Delete, UiModifiers.None);
         Assert.Equal("", narrow.Value);
     }
+
+    /// <summary>Where, on the screen, the boundary before character <paramref name="index"/> of a control's first line is (its vertical middle).</summary>
+    private static (int X, int Y) Boundary(DocumentView view, FormControl control, int index)
+    {
+        HitRegion painted = view.List.HitRegions.Last(r => r.Element == control.Element && r.Part == HitPart.Box);
+        Layout.TextFragment fragment = view.Layout.BoxFor(control.Element)!.Children[0].Fragments[0];
+        float pen = 0;
+        for (int i = 0; i < index - fragment.Start; i++)
+            pen += fragment.Glyphs[i].Advance;
+        return (painted.Rect.X + (int)Math.Round(fragment.Rect.X / 64f + pen), painted.Rect.Y + (fragment.Rect.Y + fragment.Rect.Height / 2) / 64);
+    }
+
+    [Fact]
+    public void APressPlacesTheCaretADragSelectsAndADoubleClickTakesAWord()
+    {
+        (Document document, DocumentView view, Interaction interaction, _) = Setup();
+        long now = 0;
+        interaction.Clock = () => now;
+        FormControl field = Control(document, "field");
+        (int x0, int y) = Boundary(view, field, 0);
+        (int x5, _) = Boundary(view, field, 5);
+        (int x8, _) = Boundary(view, field, 8);
+        interaction.PointerDown(Interaction.PrimaryButton, x5 + 1, y);
+        Assert.Same(field.Element, interaction.Focused);
+        Assert.Equal((5, 5), (field.Anchor, field.Focus));
+        interaction.PointerMove(x0 - 1, y);                              // dragging left past the start
+        interaction.PointerUp(Interaction.PrimaryButton, x0 - 1, y);
+        Assert.Equal("hello", field.SelectedText);
+        interaction.PointerMove(x8, y);                                  // released: moves no longer select
+        Assert.Equal("hello", field.SelectedText);
+
+        now += 1000;
+        interaction.PointerDown(Interaction.PrimaryButton, x8, y);
+        interaction.PointerUp(Interaction.PrimaryButton, x8, y);
+        now += 200;
+        interaction.PointerDown(Interaction.PrimaryButton, x8 + 1, y);
+        interaction.PointerUp(Interaction.PrimaryButton, x8 + 1, y);
+        Assert.Equal("world", field.SelectedText);
+    }
+
+    [Fact]
+    public void APressInATextAreaFindsItsLine()
+    {
+        (Document document, DocumentView view, Interaction interaction, _) = Setup();
+        FormControl area = Control(document, "area");
+        (int x, int y) = Boundary(view, area, 0);
+        Layout.TextFragment first = view.Layout.BoxFor(area.Element)!.Children[0].Fragments[0];
+        int lineHeight = first.Rect.Height / 64;
+        interaction.PointerDown(Interaction.PrimaryButton, x + 1, y + lineHeight);    // the second line's start: "two"
+        Assert.Equal(4, area.Focus);
+        interaction.PointerUp(Interaction.PrimaryButton, x + 1, y + lineHeight);
+    }
 }

@@ -614,6 +614,29 @@ def check_forms_vnc(machine):
     return failures
 
 
+def type_into_field(machine):
+    """
+    An action on htmlview showing 10-forms.html (Interaction-Plan.md U3.5): a click at the end of the Name field, " Jr"
+    typed on the virtio keyboard, and Tab, which commits the edit (htmlview prints the change).
+    """
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    try:
+        time.sleep(0.5)
+        machine.input_events([{"type": "abs", "data": {"axis": "x", "value": round(285 * 32767 / 1279)}},
+                              {"type": "abs", "data": {"axis": "y", "value": round(29 * 32767 / 799)}}])
+        machine.input_events([{"type": "btn", "data": {"down": True, "button": "left"}}])
+        machine.input_events([{"type": "btn", "data": {"down": False, "button": "left"}}])
+        for names in (["spc"], ["shift", "j"], ["r"], ["tab"]):
+            machine.input_events([key(n, True) for n in names])
+            machine.input_events([key(n, False) for n in reversed(names)])
+        time.sleep(0.5)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"typing: {e}"]
+    return []
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -965,6 +988,9 @@ VENUS_STEPS = [
     Step("run htmlview /disk/pages/10-forms.html 5", ["on the screen", "htmlview: change on input#terms.tick: checked",
                                                      "htmlview: change on input#large.dot: checked", "htmlview exited with 0"],
          PROMPT, (b"first frame presented", check_forms_vnc)),
+    # Interaction-Plan.md U3.5: typing into a field with the keyboard, committed by Tab.
+    Step("run htmlview /disk/pages/10-forms.html 4", ["on the screen", "htmlview: change on input#name.field: value 'Jane Doe Jr'", "htmlview exited with 0"],
+         PROMPT, (b"first frame presented", type_into_field)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",
