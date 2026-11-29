@@ -150,4 +150,9 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
 ## 9. Results
 
-(Each stage's result is recorded here.)
+**I0 result (done, 2026-11-29).** Every QEMU the tools start has a virtio keyboard, mouse and tablet beside the PS/2 keyboard. They enumerate as `1af4:1052` with classes 09.00.00, 09.02.00 and 09.80.00.
+
+- **Injection:** `system-test.py` talks QMP (`-qmp`) and injects key, relative, absolute, button and wheel events with `input-send-event`. The step `echo input` sends one of each.
+- **QMP's `device` argument names a display console, not an input device.** Without a display, QEMU aborts on it (`qemu-fixed-text-console.device` not found). So injection gives no device, and QEMU routes each event kind to its most recently activated handler.
+  - That handler is a virtio-input device once the guest enables it, else the PS/2 keyboard.
+  - The PS/2 `keys:` step still reaches PS/2 today. Once I2's driver enables the virtio keyboard, keys go there; I3 decides how PS/2 is tested then.

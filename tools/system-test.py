@@ -504,6 +504,20 @@ def vnc_resize(width, height):
     return resize
 
 
+def inject_input_probe(machine):
+    """Before a step: a key, relative and absolute motion, a button and the wheel, through QMP."""
+    try:
+        machine.input_events([{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "a"}}},
+                              {"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "a"}}}])
+        machine.input_events([{"type": "rel", "data": {"axis": "x", "value": 5}}, {"type": "rel", "data": {"axis": "y", "value": -3}}])
+        machine.input_events([{"type": "abs", "data": {"axis": "x", "value": 16384}}, {"type": "abs", "data": {"axis": "y", "value": 8192}},
+                              {"type": "btn", "data": {"down": True, "button": "left"}}, {"type": "btn", "data": {"down": False, "button": "left"}},
+                              {"type": "btn", "data": {"down": True, "button": "wheel-down"}}, {"type": "btn", "data": {"down": False, "button": "wheel-down"}}])
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"QMP input: {e}"]
+    return []
+
+
 def ensure_mode(width, height):
     """Before a step: the screen at `width`x`height`, asked for through VNC (as a resized window would) if it is not."""
     def ensure(machine):
@@ -587,6 +601,10 @@ def harness_steps():
                           ["off screen", "frame written to", f"{scene.app} exited with 0"], after=compare_scene(name, ["offscreen"])))
     return steps
 
+
+# Input-Plan.md I0: the virtio keyboard, mouse and tablet every system test's machine has (tools/qemu.sh attaches the same).
+INPUT_DEVICES = ["-device", "virtio-keyboard-pci,disable-legacy=on", "-device", "virtio-mouse-pci,disable-legacy=on",
+                 "-device", "virtio-tablet-pci,disable-legacy=on"]
 
 # virtio-gpu's default mode is 1280x800 (QEMU's xres/yres); SeaBIOS gives Limine's framebuffer (VGA) 1024x768.
 GPU_STEPS = [
@@ -736,7 +754,9 @@ STEPS = [
     ("echo system test 123", ["system test 123"]),
     ("config Shell", ["Shell:MaxFailures = 2"]),
     ("uptime", ["up ", " s"]),
-    ("devices", ["1af4:1042 class 01.00.00  virtio-blk disk0", "1af4:1041 class 02.00.00  virtio-net net0"]),
+    ("devices", ["1af4:1042 class 01.00.00  virtio-blk disk0", "1af4:1041 class 02.00.00  virtio-net net0", "1af4:1052 class 09"]),
+    # Input-Plan.md I0: QMP reaches each virtio-input device; nothing in the guest reads them yet.
+    Step("echo input", ["input"], before=inject_input_probe),
     ("keys:echo typed on ps2 42", ["typed on ps2 42"]),
     ("apps", ["hello", "fault", "diskhello", "web", "csc", "!Microsoft.", "!OsNet.", "!missinglib"]),
     ("run smoke", ["smoke exited with 0"]),
@@ -857,6 +877,9 @@ def main():
                "-display", "egl-headless" if hostmem else "none", "-monitor", f"unix:{monitor_path},server=on,wait=off", "-serial", "stdio", "-no-reboot",
                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{host_port}-:{HTTPD_GUEST_PORT}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on"]
+    qmp_path = os.path.join(work, "qmp.sock")
+    command += ["-qmp", f"unix:{qmp_path},server=on,wait=off"]
+    command += INPUT_DEVICES
     command += ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
     if "pcap" in options:
         command += ["-object", f"filter-dump,id=dump0,netdev=net0,file={options['pcap']}"]
@@ -929,6 +952,36 @@ def main():
         monitor.sendall(line.encode() + b"\n")
         return read_prompt(monitor).decode("ascii", "replace")
 
+    qmp_state = {}
+
+    def qmp(command, **arguments):
+        """A QMP command's answer (the "return" object); the connection is made, and capabilities negotiated, on first use."""
+        connection = qmp_state.get("socket")
+        if connection is None:
+            connection = socket.socket(socket.AF_UNIX)
+            connection.connect(qmp_path)
+            connection.settimeout(10)
+            reader = connection.makefile("rb")
+            json.loads(reader.readline())                   # the greeting
+            qmp_state.update(socket=connection, reader=reader)
+            qmp("qmp_capabilities")
+        connection.sendall(json.dumps({"execute": command, "arguments": arguments} if arguments else {"execute": command}).encode() + b"\n")
+        while True:
+            reply = json.loads(qmp_state["reader"].readline())
+            if "return" in reply:
+                return reply["return"]
+            if "error" in reply:
+                raise RuntimeError(f"QMP {command}: {reply['error']}")
+            # events ({"event": ...}) arrive in between and are skipped
+
+    def input_events(events):
+        """
+        QMP input-send-event: key, btn, rel and abs events (Input-Plan.md I0). QEMU routes each kind to its most recently
+        activated handler: a virtio-input device once the guest enables it, else the PS/2 keyboard. (Its `device`
+        argument names a display console, not an input device, and aborts QEMU without a display.)
+        """
+        return qmp("input-send-event", events=events)
+
     def type_keys(text):
         """Types `text` and Enter on the PS/2 keyboard through QEMU's monitor (sendkey), not the serial port."""
         names = {" ": "spc", ".": "dot", "-": "minus", "/": "slash"}
@@ -954,7 +1007,7 @@ def main():
         return read_until(PROMPT, start=started), action_failures
 
     captures = options.get("capture", gpu_harness.OUTPUT_DIR)
-    machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command, shell=shell,
+    machine = types.SimpleNamespace(host_port=host_port, work=work, vnc_path=vnc_path, monitor=monitor_command, input_events=input_events, shell=shell,
                                     read_until=read_until, transcript=transcript, qemu_pid=qemu.pid,
                                     disk=options.get("disk"), captures=captures, host_load=gpu_harness.HostLoad(), load=None)
     bench_steps = BENCH_STEPS if "python-client" in options or not os.path.exists(HTTP_LOAD) else HTTP_LOAD_BENCH_STEPS

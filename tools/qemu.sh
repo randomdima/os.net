@@ -55,6 +55,10 @@ args=(
     -no-reboot
     -device isa-debug-exit,iobase=0xf4,iosize=0x04
     -device virtio-net-pci,netdev=net0,disable-legacy=on
+    # Input (Input-Plan.md I0): a virtio keyboard, mouse and tablet beside q35's PS/2 keyboard.
+    -device virtio-keyboard-pci,disable-legacy=on
+    -device virtio-mouse-pci,disable-legacy=on
+    -device virtio-tablet-pci,disable-legacy=on
 )
 # QEMU's user-mode network: DHCP, gateway 10.0.2.2. Interactive runs forward host port $OSNET_HTTP_PORT
 # (default 8080) to the guest's 8080, where `run httpd` listens.
