@@ -440,7 +440,7 @@ os.net is layered so that everything above the platform layer is portable .NET (
 
   New capabilities that apps need are added at one of these three, never as a private path into L1 or L2.
 - **os.net system apps are marked as such.** Some apps exist to test or drive os.net itself: storage and isolation tests (`Bcl`, `Hostile`, `Leaky`, `DiskBench`), the system UI (`Desktop`). They may use L1 services and os.net paths, and their project says so. Everything else is portable by default.
-- **Proof:** portable projects build without referencing L0–L2. Their tests run on stock .NET (UiTests, HostTests' logic tests). A portable app's smoke run on the Linux host belongs to its own test once a platform layer exists (Cross-Platform-Plan).
+- **Proof:** portable projects build without referencing L0–L2. Their tests run on stock .NET (HostTests' logic tests; the UI engine's in Blazor Native). A portable app's smoke run on the Linux host belongs to its own test once a platform layer exists (Blazor Native's Cross-Platform-Plan).
 
 ## 4. Decisions record
 

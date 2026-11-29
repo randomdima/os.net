@@ -693,7 +693,7 @@ def drive_tasks(machine):
 
 def drive_uidemo(machine):
     """
-    A walk through 4-apps/ui/apps/UiDemo by keyboard: Tab to the tab strip, the arrows through all six tabs and Home back, 4 to the
+    A walk through Blazor Native's apps/UiDemo by keyboard: Tab to the tab strip, the arrows through all six tabs and Home back, 4 to the
     widgets; there the first switch toggled with Space, a toast shown with Enter (and read through VNC in the bottom right
     corner), the dialog opened with Enter and closed with Escape.
     """
@@ -1159,7 +1159,7 @@ VENUS_STEPS = [
     Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                  "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],
          PROMPT, (b"first frame presented", lambda machine: drive_settings(machine, "razorsettings"))),
-    # 4-apps/ui/apps/UiDemo: a tab panel of examples, walked by keys: every tab, a switch, a toast seen on the screen, a dialog.
+    # Blazor Native's apps/UiDemo: a tab panel of examples, walked by keys: every tab, a switch, a toast seen on the screen, a dialog.
     Step("run uidemo 10", ["uidemo: first render ", "on the screen", "uidemo: tab Form", "uidemo: tab Data", "uidemo: tab Widgets",
                            "uidemo: tab Events", "uidemo: tab Scrolling", "uidemo: tab Dashboard", "uidemo: Wi-Fi off", "uidemo: toast 1", "uidemo: dialog cancelled",
                            "uidemo: last event ", "uidemo exited with 0"], PROMPT, (b"first frame presented", drive_uidemo)),

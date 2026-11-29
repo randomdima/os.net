@@ -21,4 +21,4 @@ Packing a version again replaces it: blazor-native's `make pack` drops that vers
 
 ## Where the engine's work is tracked
 
-Blazor Native's plans (UI-Engine-Plan, Interaction-Plan, Components-Plan, Cross-Platform-Plan) and its Tech-Debt (S42, S43, S50, S51, W1–W22, IDs kept) are in its `docs/`. What os.net's runtime and drivers owe the UI stays here: Tech-Debt S44, S48, S49.
+Blazor Native's design (Design.md: the engine's options, rules and licences, formerly UI-Plan §3–§4), its plans (UI-Engine-Plan, Interaction-Plan, Components-Plan, Cross-Platform-Plan, and Mirror-Plan for the panels' engine half, U5.8–U5.9) and its Tech-Debt (S42, S43, S50, S51, W1–W22, IDs kept; L10 in both registers) are in its `docs/`. What os.net's runtime and drivers owe the UI stays here: Tech-Debt S44, S48, S49.
