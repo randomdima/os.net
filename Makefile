@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release sdk android
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release sdk android tree-check
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -655,8 +655,14 @@ gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TE
 gpu-baseline:
 	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py baseline record
 
+# The repository's own rules (Restructure-Plan.md §4.1): folders, layer references, Markdown links.
+tree-check:
+	python3 -I common/build/check-structure.py
+	python3 -I common/build/check-layers.py
+	python3 -I common/build/check-links.py
+
 # Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
-unit: host-test ui-test
+unit: tree-check host-test ui-test
 kernel: test
 e2e: system-test gpu-test
 matrix: test-uefi system-test-uefi test-smp test-gcstress
