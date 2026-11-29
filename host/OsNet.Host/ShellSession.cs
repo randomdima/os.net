@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using OsNet.Apps;
+using OsNet.Devices;
 using OsNet.Drivers.Pci;
 using OsNet.Network;
 using OsNet.Power;
@@ -13,7 +14,7 @@ namespace OsNet.Host
 {
     /// <summary>One interactive session of the shell: reads commands from the console until <c>exit</c>, end of input or a stop.</summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu)
+        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input)
     {
         public const string Prompt = "os.net> ";
 
@@ -60,6 +61,8 @@ namespace OsNet.Host
                     Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     Console.WriteLine("  devices     PCI functions and the drivers bound to them");
                     GpuCommands.Help();
+                    Console.WriteLine("  input       the input port: open queues, events delivered and unrouted");
+                    Console.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
                     Console.WriteLine("  net         the network's configuration");
                     Console.WriteLine("  ping ADDR   send ICMP echo requests");
                     Console.WriteLine("  host NAME   resolve a name (DNS)");
@@ -129,6 +132,9 @@ namespace OsNet.Host
                     return true;
                 case "gpu":
                     gpu.Run(argument);
+                    return true;
+                case "input":
+                    Input(argument);
                     return true;
                 case "net":
                     ShowNetwork();
@@ -221,6 +227,41 @@ namespace OsNet.Host
             var watch = Stopwatch.StartNew();
             int exitCode = app.StopAsync().GetAwaiter().GetResult();
             Console.WriteLine($"  {app.Name} ({app.Id}) stopped with {exitCode} after {watch.ElapsedMilliseconds} ms");
+        }
+
+        /// <summary>The input port's counters, or a synthetic event posted as a driver would (Input-Plan.md I1).</summary>
+        private void Input(string argument)
+        {
+            string[] words = (argument ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (words.Length >= 3 && words[0] == "send" && words[1] == "key" && TryNumber(words[2], out int usage))
+            {
+                int text = words.Length > 3 ? words[3][0] : 0;
+                NamedKey key = text != 0 ? NamedKey.Character : NamedKey.Unidentified;
+                input.Post(new InputEvent(InputEventKind.KeyDown, now) { Code = (ushort)usage, Key = key, Text = text });
+                input.Post(new InputEvent(InputEventKind.KeyUp, now) { Code = (ushort)usage, Key = key });
+                Console.WriteLine($"input: key {usage:x2} sent");
+                return;
+            }
+            if (words.Length == 4 && words[0] == "send" && words[1] == "click" && int.TryParse(words[2], out int x) && int.TryParse(words[3], out int y))
+            {
+                input.Post(new InputEvent(InputEventKind.PointerMove, now) { X = x, Y = y });
+                input.Post(new InputEvent(InputEventKind.ButtonDown, now) { X = x, Y = y, Button = PointerButton.Left });
+                input.Post(new InputEvent(InputEventKind.ButtonUp, now) { X = x, Y = y, Button = PointerButton.Left });
+                Console.WriteLine($"input: click at {x},{y} sent");
+                return;
+            }
+            if (words.Length > 0)
+            {
+                Console.WriteLine("input: usage: input [send key USAGE [CHAR] | send click X Y]");
+                return;
+            }
+            Console.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted");
+
+            static bool TryNumber(string text, out int value)
+                => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    ? int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out value)
+                    : int.TryParse(text, out value);
         }
 
         private void ShowNetwork()

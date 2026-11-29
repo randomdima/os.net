@@ -17,6 +17,7 @@
     <Compile Include="../../src/Kernel/Security/Digests.cs" Link="Kernel/Security/Digests.cs" />
     <Compile Include="../../host/OsNet.Host/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
     <Compile Include="../../host/OsNet.Host/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
+    <Compile Include="../../host/OsNet.Host/InputService.cs" Link="Host/InputService.cs" />
   </ItemGroup>
 
   <ItemGroup>

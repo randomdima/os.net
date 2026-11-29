@@ -39,10 +39,13 @@ namespace OsNet.Host.Apps
         private readonly ILogger _logger;
         private readonly IAppResources[] _resources;
         private readonly ScreenService _screen;
+        private readonly InputService _input;
 
-        public AppManager(ServiceExports exports, ILoggerFactory loggers, IConfiguration configuration, IEnumerable<IAppResources> resources, ScreenService screen)
+        public AppManager(ServiceExports exports, ILoggerFactory loggers, IConfiguration configuration, IEnumerable<IAppResources> resources, ScreenService screen,
+            InputService input)
         {
             _screen = screen;
+            _input = input;
             Exports = exports;
             _resources = resources.ToArray();
             _loggers = loggers;
@@ -183,6 +186,7 @@ namespace OsNet.Host.Apps
             services.AddSingleton(_loggers);
             services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
             services.AddSingleton<IScreen>(_ => new AppScreen(_screen));
+            services.AddSingleton<IInput>(_ => new AppInput(_input));
             return services;
         }
 

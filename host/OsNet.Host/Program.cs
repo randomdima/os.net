@@ -48,6 +48,7 @@ namespace OsNet.Host
             builder.Services.AddHostedService<NucleusLifetime>();
             builder.Services.AddHostedService<TerminalService>();
             builder.Services.AddSingleton<ScreenService>();
+            builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent));
             builder.Services.AddSingleton<VulkanService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<VulkanService>());
             builder.Services.AddSingleton<IAppResources>(services => services.GetRequiredService<VulkanService>());

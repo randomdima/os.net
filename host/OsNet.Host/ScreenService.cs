@@ -22,6 +22,9 @@ namespace OsNet.Host
 
         private VirtioGpu Gpu => services.GetService(typeof(VirtioGpu)) as VirtioGpu;
 
+        /// <summary>Whether an app has the screen (a lease or a swapchain's): input goes to apps then (InputService).</summary>
+        public bool IsLent => Volatile.Read(ref _lease) != null;
+
         public (int Width, int Height) Mode => Gpu?.Scanout is { } scanout ? Requested(Gpu, scanout) : (0, 0);
 
         private static (int Width, int Height) Requested(VirtioGpu gpu, VirtioGpuScanout scanout)

@@ -98,6 +98,8 @@ CHURN_DLL   := $(BUILD)/bin/Churn/$(CONFIG)/net11.0/churn.dll
 DERIVED_DLL := $(BUILD)/bin/Derived/$(CONFIG)/net11.0/derived.dll
 # Apps on the data disk (/disk/apps), not in the ramdisk.
 DISKHELLO_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhello.dll
+# Prints what the input port delivers (Input-Plan.md I1).
+INPUTECHO_DLL := $(BUILD)/bin/InputEcho/$(CONFIG)/net11.0/inputecho.dll
 # Two apps sharing a service by reference through a contract assembly (OS-Plan.md §3.11).
 GREETSERVER_DLL := $(BUILD)/bin/GreetServer/$(CONFIG)/net11.0/greetserver.dll
 GREETCLIENT_DLL := $(BUILD)/bin/GreetClient/$(CONFIG)/net11.0/greetclient.dll
@@ -124,7 +126,7 @@ UI_FONTS := $(wildcard third_party/fonts/liberation/*.ttf)
 UI_PAGES := $(wildcard tests/ui-reference/pages/*.html)
 UI_PAGE_IMAGES := $(wildcard tests/ui-reference/pages/images/*.png)
 VULKAN_SAMPLE_SOURCES := $(wildcard apps/Vulkan/*.cs apps/Vulkan/*.targets apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
-DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL)
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(INPUTECHO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
 DISK_SHARED_DLLS := $(GREETING_DLL) $(VORTICE_DLL)
@@ -357,6 +359,9 @@ $(CSI_DLL): $(wildcard apps/Csi/*.cs apps/Csi/*.csproj apps/Csc/CSharpCompiler.c
 
 $(DISKHELLO_DLL): $(wildcard apps/DiskHello/*.cs apps/DiskHello/*.csproj)
 	dotnet build apps/DiskHello -c $(CONFIG) --nologo -v q
+
+$(INPUTECHO_DLL): $(wildcard apps/InputEcho/*.cs apps/InputEcho/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/InputEcho -c $(CONFIG) --nologo -v q
 
 $(OSNET_ABSTRACTIONS_DLL): $(wildcard framework/OsNet.Abstractions/*.cs framework/OsNet.Abstractions/*.csproj)
 	dotnet build framework/OsNet.Abstractions -c $(CONFIG) --nologo -v q

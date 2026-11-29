@@ -504,6 +504,25 @@ def vnc_resize(width, height):
     return resize
 
 
+def wait_for(marker, since):
+    """Before a step: `marker` in the console after `since` (a background app's readiness)."""
+    def wait(machine):
+        start = machine.transcript.rfind(since)
+        return [] if machine.read_until(marker, start=max(start, 0)) is not None else [f"no {marker.decode()!r}"]
+    return wait
+
+
+def expect_lines(since, until, lines):
+    """After a step: a background app's output from `since` to `until` holds each of `lines`."""
+    def check(machine):
+        start = max(machine.transcript.rfind(since), 0)
+        if machine.read_until(until, start=start) is None:
+            return [f"no {until.decode()!r}"]
+        output = machine.transcript[start:].decode("utf-8", "replace")
+        return [f"no {line!r}" for line in lines if line not in output]
+    return check
+
+
 def inject_input_probe(machine):
     """Before a step: a key, relative and absolute motion, a button and the wheel, through QMP."""
     try:
@@ -615,6 +634,13 @@ GPU_STEPS = [
     ("echo screen", ["screen"], PROMPT, (b"\nscreen", check_console(1280, 800))),
     ("gpu cursor", ["gpu: cursor defined and moved 20 times; all consumed, 0 dropped"]),
     ("gpu cursor hide", ["gpu: cursor hidden"]),
+    # Input-Plan.md I1: the input port delivers to the app that holds the screen; a key's press and release, then a click.
+    ("start inputecho 30 --count 5", ["started inputecho"]),
+    Step("input send key 0x04 a", ["input: key 04 sent"], before=wait_for(b"inputecho: listening with the screen", since=b"started inputecho")),
+    ("input send click 10 20", ["input: click at 10,20 sent"]),
+    Step("input", ["events delivered"], after=expect_lines(since=b"started inputecho", until=b"inputecho: 5 events, 0 dropped", lines=[
+        "inputecho: KeyDown code 04 key Character text a", "inputecho: KeyUp code 04", "inputecho: PointerMove 10,20",
+        "inputecho: ButtonDown Left at 10,20", "inputecho: ButtonUp Left at 10,20"])),
     # The present path allocates nothing (GPU-Plan.md section 4.5a).
     ("gpu bench", ["gpu: bench: full-screen present", "over 100; 0 B allocated", "gpu: bench: one text row present", "over 200; 0 B allocated",
                    "gpu: bench: draw and present", "over 50; 0 B allocated"]),
