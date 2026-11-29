@@ -248,7 +248,7 @@ namespace OsNet.Ui.Layout
         /// <summary>CSS Text 3 §4.1: in normal, nowrap and pre-line, runs of spaces (and line breaks, except in pre-line) become one space, dropped after another.</summary>
         private void AddText(LayoutBox run, ref bool afterSpace)
         {
-            int whiteSpace = run.Style[CssProperty.WhiteSpace].Keyword;
+            int whiteSpace = run.Style.WhiteSpace.Keyword;
             bool preserveSpaces = whiteSpace is CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces;
             bool preserveBreaks = preserveSpaces || whiteSpace == CssKeywords.PreLine;
             Item item = NewItem(ItemKind.Text, run, _text.Length, _text.Length);
@@ -294,8 +294,8 @@ namespace OsNet.Ui.Layout
         // ---- shaping ----
 
         private int FontOf(ComputedStyle style)
-            => engine.Text.MatchFont((FontFamily[])style[CssProperty.FontFamily].Data, (int)style[CssProperty.FontWeight].Number,
-                style[CssProperty.FontStyle].Keyword != CssKeywords.Normal);
+            => engine.Text.MatchFont(style.FontFamilies, (int)style.FontWeight.Number,
+                style.FontStyle.Keyword != CssKeywords.Normal);
 
         private void Shape(string text)
         {
@@ -347,7 +347,7 @@ namespace OsNet.Ui.Layout
         /// </summary>
         private int BreakLines(LayoutBox box, string text, int available)
         {
-            int whiteSpace = box.Style[CssProperty.WhiteSpace].Keyword;
+            int whiteSpace = box.Style.WhiteSpace.Keyword;
             bool wrap = whiteSpace is not (CssKeywords.Nowrap or CssKeywords.Pre);
             foreach (Item item in _items)
             {
@@ -496,7 +496,7 @@ namespace OsNet.Ui.Layout
             return end == to ? 0 : TextWidth(item, from, to) - TextWidth(item, from, end);
         }
 
-        private static bool Collapsible(Item item) => item.Style[CssProperty.WhiteSpace].Keyword is not (CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces);
+        private static bool Collapsible(Item item) => item.Style.WhiteSpace.Keyword is not (CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces);
 
         /// <summary>
         /// Removes the collapsible spaces at the line's end (CSS Text 3 §4.1.2): the text fragments that end it lose them,
@@ -532,7 +532,7 @@ namespace OsNet.Ui.Layout
         private static int Offset(LayoutBox box, int available, int lineWidth)
         {
             int free = available - lineWidth;
-            return box.Style[CssProperty.TextAlign].Keyword switch
+            return box.Style.TextAlign.Keyword switch
             {
                 CssKeywords.Center => free / 2,
                 CssKeywords.Right or CssKeywords.End => free,
@@ -644,7 +644,7 @@ namespace OsNet.Ui.Layout
         private static (int Ascent, int Descent) Extents(ComputedStyle style, FontMetrics metrics)
         {
             float content = metrics.Ascent + metrics.Descent;
-            CssValue lineHeight = style[CssProperty.LineHeight];
+            CompactValue lineHeight = style.LineHeight;
             float height = lineHeight.Kind switch
             {
                 CssValueKind.Length => lineHeight.Number,

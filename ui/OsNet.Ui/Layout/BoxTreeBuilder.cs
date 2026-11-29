@@ -20,7 +20,7 @@ namespace OsNet.Ui.Layout
             return box;
         }
 
-        private static int Display(Element element) => element.Style[CssProperty.Display].Keyword;
+        private static int Display(Element element) => element.Style.Display.Keyword;
 
         private void AddChildren(LayoutBox box, Element element)
         {
@@ -145,7 +145,7 @@ namespace OsNet.Ui.Layout
             {
                 if (box.Kind != BoxKind.Text)
                     return false;
-                int whiteSpace = box.Style[CssProperty.WhiteSpace].Keyword;
+                int whiteSpace = box.Style.WhiteSpace.Keyword;
                 if (whiteSpace is CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces)
                     return false;
                 foreach (char c in box.Text.Data)

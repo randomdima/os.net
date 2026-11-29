@@ -34,14 +34,14 @@ namespace OsNet.Ui.Layout
         public int Layout(LayoutBox container, int contentWidth, int definiteHeight)
         {
             ComputedStyle style = container.Style;
-            int direction = style[CssProperty.FlexDirection].Keyword;
+            int direction = style.FlexDirection.Keyword;
             bool row = direction is CssKeywords.Row or CssKeywords.RowReverse;
             bool reverse = direction is CssKeywords.RowReverse or CssKeywords.ColumnReverse;
-            bool wrap = style[CssProperty.FlexWrap].Keyword != CssKeywords.Nowrap;
+            bool wrap = style.FlexWrap.Keyword != CssKeywords.Nowrap;
             int mainSize = row ? contentWidth : definiteHeight;
             int crossSize = row ? definiteHeight : contentWidth;
-            int mainGap = Gap(style[row ? CssProperty.ColumnGap : CssProperty.RowGap], row ? contentWidth : definiteHeight);
-            int crossGap = Gap(style[row ? CssProperty.RowGap : CssProperty.ColumnGap], row ? definiteHeight : contentWidth);
+            int mainGap = Gap((row ? style.ColumnGap : style.RowGap), row ? contentWidth : definiteHeight);
+            int crossGap = Gap((row ? style.RowGap : style.ColumnGap), row ? definiteHeight : contentWidth);
 
             var items = new List<FlexItem>();
             foreach (LayoutBox child in container.Children)
@@ -107,7 +107,7 @@ namespace OsNet.Ui.Layout
             for (int l = 0; l < lines.Count; l++)
                 totalCross += lineCross[l] + (l > 0 ? crossGap : 0);
             int containerCross = crossSize >= 0 ? crossSize : totalCross;
-            int alignContent = style[CssProperty.AlignContent].Keyword;
+            int alignContent = style.AlignContent.Keyword;
             int crossFree = containerCross - totalCross;
             if (wrap && crossFree > 0 && alignContent is CssKeywords.Normal or CssKeywords.Stretch && crossSize >= 0)
             {
@@ -120,7 +120,7 @@ namespace OsNet.Ui.Layout
             double crossExtra = 0;
 
             // Stretch, then place: main axis by justify-content and auto margins, cross axis by align-self.
-            int justify = style[CssProperty.JustifyContent].Keyword;
+            int justify = style.JustifyContent.Keyword;
             int crossOffset = 0;
             for (int l = 0; l < lines.Count; l++)
             {
@@ -164,9 +164,9 @@ namespace OsNet.Ui.Layout
         public (int Min, int Max) IntrinsicWidths(LayoutBox container)
         {
             ComputedStyle style = container.Style;
-            bool row = style[CssProperty.FlexDirection].Keyword is CssKeywords.Row or CssKeywords.RowReverse;
-            bool wrap = style[CssProperty.FlexWrap].Keyword != CssKeywords.Nowrap;
-            int gap = row ? Gap(style[CssProperty.ColumnGap], -1) : 0;
+            bool row = style.FlexDirection.Keyword is CssKeywords.Row or CssKeywords.RowReverse;
+            bool wrap = style.FlexWrap.Keyword != CssKeywords.Nowrap;
+            int gap = row ? Gap(style.ColumnGap, -1) : 0;
             int min = 0, max = 0, count = 0;
             foreach (LayoutBox child in container.Children)
             {
@@ -189,7 +189,7 @@ namespace OsNet.Ui.Layout
             return (wrap ? min : min + gaps, max + gaps);
         }
 
-        private static int Gap(CssValue gap, int basis) => BlockLayout.Resolve(gap, basis) ?? 0;
+        private static int Gap(CompactValue gap, int basis) => BlockLayout.Resolve(gap, basis) ?? 0;
 
         private static int Sum(List<FlexItem> line, int gap)
         {
@@ -225,8 +225,8 @@ namespace OsNet.Ui.Layout
         private static int CrossOffset(FlexItem item, int room, bool row)
         {
             ComputedStyle style = item.Box.Style;
-            bool autoStart = style[row ? CssProperty.MarginTop : CssProperty.MarginLeft].IsKeyword(CssKeywords.Auto);
-            bool autoEnd = style[row ? CssProperty.MarginBottom : CssProperty.MarginRight].IsKeyword(CssKeywords.Auto);
+            bool autoStart = (row ? style.MarginTop : style.MarginLeft).IsKeyword(CssKeywords.Auto);
+            bool autoEnd = (row ? style.MarginBottom : style.MarginRight).IsKeyword(CssKeywords.Auto);
             if ((autoStart || autoEnd) && room > 0)
                 return autoStart && autoEnd ? room / 2 : autoStart ? room : 0;
             return item.AlignSelf switch
@@ -247,41 +247,41 @@ namespace OsNet.Ui.Layout
             var item = new FlexItem
             {
                 Box = box,
-                Grow = style[CssProperty.FlexGrow].Number,
-                Shrink = style[CssProperty.FlexShrink].Number,
+                Grow = style.FlexGrow.Number,
+                Shrink = style.FlexShrink.Number,
                 MainBorderPadding = row ? box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight : box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom,
                 CrossBorderPadding = row ? box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom : box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight,
-                AutoMainStart = style[row ? CssProperty.MarginLeft : CssProperty.MarginTop].IsKeyword(CssKeywords.Auto),
-                AutoMainEnd = style[row ? CssProperty.MarginRight : CssProperty.MarginBottom].IsKeyword(CssKeywords.Auto),
+                AutoMainStart = (row ? style.MarginLeft : style.MarginTop).IsKeyword(CssKeywords.Auto),
+                AutoMainEnd = (row ? style.MarginRight : style.MarginBottom).IsKeyword(CssKeywords.Auto),
             };
             item.MainEdges = item.MainBorderPadding + (row ? box.MarginLeft + box.MarginRight : box.MarginTop + box.MarginBottom);
             item.CrossEdges = item.CrossBorderPadding + (row ? box.MarginTop + box.MarginBottom : box.MarginLeft + box.MarginRight);
-            int alignSelf = style[CssProperty.AlignSelf].Keyword;
-            item.AlignSelf = alignSelf == CssKeywords.Auto ? container.Style[CssProperty.AlignItems].Keyword : alignSelf;
+            int alignSelf = style.AlignSelf.Keyword;
+            item.AlignSelf = alignSelf == CssKeywords.Auto ? container.Style.AlignItems.Keyword : alignSelf;
 
             int mainBasis = row ? contentWidth : definiteHeight;
             bool borderBox = BlockLayout.BorderBox(style);
-            int? Inner(CssValue value)
+            int? Inner(CompactValue value)
             {
                 int? size = BlockLayout.Resolve(value, mainBasis);
                 return size == null ? null : borderBox ? Math.Max(0, size.Value - item.MainBorderPadding) : size;
             }
-            CssValue basis = style[CssProperty.FlexBasis];
+            CompactValue basis = style.FlexBasis;
             int? baseSize = basis.Kind is CssValueKind.Length or CssValueKind.Percentage ? Inner(basis) : null;
-            baseSize ??= basis.IsKeyword(CssKeywords.Auto) ? Inner(style[row ? CssProperty.Width : CssProperty.Height]) : null;
+            baseSize ??= basis.IsKeyword(CssKeywords.Auto) ? Inner((row ? style.Width : style.Height)) : null;
             item.Base = baseSize ?? ContentMainSize(box, row, contentWidth);
 
-            int? specified = Inner(style[row ? CssProperty.Width : CssProperty.Height]);
-            int? min = Inner(style[row ? CssProperty.MinWidth : CssProperty.MinHeight]);
+            int? specified = Inner((row ? style.Width : style.Height));
+            int? min = Inner((row ? style.MinWidth : style.MinHeight));
             if (min == null)
             {
                 // The automatic minimum size (§4.5): the content's min-content size, capped by a specified size, when overflow is visible.
-                bool visible = style[row ? CssProperty.OverflowX : CssProperty.OverflowY].Keyword == CssKeywords.Visible;
+                bool visible = (row ? style.OverflowX : style.OverflowY).Keyword == CssKeywords.Visible;
                 int contentMin = visible ? (row ? engine.Block.IntrinsicContentWidths(box).Min : ContentMainSize(box, row, contentWidth)) : 0;
                 min = specified != null ? Math.Min(contentMin, specified.Value) : contentMin;
             }
             item.Min = min.Value;
-            item.Max = Inner(style[row ? CssProperty.MaxWidth : CssProperty.MaxHeight]) ?? int.MaxValue;
+            item.Max = Inner((row ? style.MaxWidth : style.MaxHeight)) ?? int.MaxValue;
             item.Hypothetical = Math.Clamp(item.Base, item.Min, Math.Max(item.Min, item.Max));
             return item;
         }
@@ -366,11 +366,11 @@ namespace OsNet.Ui.Layout
             return mainSize - used;
         }
 
-        private static bool CrossSizeAuto(LayoutBox box, bool row) => box.Style[row ? CssProperty.Height : CssProperty.Width].IsKeyword(CssKeywords.Auto);
+        private static bool CrossSizeAuto(LayoutBox box, bool row) => (row ? box.Style.Height : box.Style.Width).IsKeyword(CssKeywords.Auto);
 
         private static bool AutoCrossMargins(LayoutBox box, bool row)
-            => box.Style[row ? CssProperty.MarginTop : CssProperty.MarginLeft].IsKeyword(CssKeywords.Auto)
-               || box.Style[row ? CssProperty.MarginBottom : CssProperty.MarginRight].IsKeyword(CssKeywords.Auto);
+            => (row ? box.Style.MarginTop : box.Style.MarginLeft).IsKeyword(CssKeywords.Auto)
+               || (row ? box.Style.MarginBottom : box.Style.MarginRight).IsKeyword(CssKeywords.Auto);
 
         /// <summary>Lays the item out at its main size; its cross size from its own height (width), or, stretched, from the line's.</summary>
         private void LayoutItem(FlexItem item, bool row, int contentWidth, int definiteHeight, int crossFromLine)
@@ -397,7 +397,7 @@ namespace OsNet.Ui.Layout
         private int FitContentWidth(LayoutBox box, int contentWidth)
         {
             int edges = box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight;
-            int? width = BlockLayout.Resolve(box.Style[CssProperty.Width], contentWidth);
+            int? width = BlockLayout.Resolve(box.Style.Width, contentWidth);
             if (width != null)
                 return BlockLayout.BorderBox(box.Style) ? width.Value : width.Value + edges;
             (int min, int max) = engine.Block.IntrinsicContentWidths(box);

@@ -35,7 +35,8 @@ namespace OsNet.Ui.Style
         private readonly CssValue[] _declared = new CssValue[CssProperties.Count];
         private readonly byte[] _declaredState = new byte[CssProperties.Count];      // 0 none, 1 normal, 2 important
         private readonly CssValue[] _computed = new CssValue[CssProperties.Count];
-        private readonly CssValue[][] _groupScratch = Scratch();
+        private readonly CompactValue[][] _groupScratch = Scratch();
+        private readonly object[][] _objectScratch = ObjectScratch();
         private int[] _ancestorCounts = new int[256];
 
         private readonly Dictionary<CacheKey, ComputedStyle> _cache = new Dictionary<CacheKey, ComputedStyle>();
@@ -67,7 +68,7 @@ namespace OsNet.Ui.Style
             Array.Copy(_initialComputed, _computed, _computed.Length);
             ValueComputer.Adjust(_computed, null, isRoot: false, AllGroups);
             for (int g = 0; g < _initialGroups.Length; g++)
-                _initialGroups[g] = new StyleGroup(GroupValues(g).ToArray());
+                _initialGroups[g] = NewGroup(g, GroupValues(g));
         }
 
         private static int GroupsWhere(bool inherited)
@@ -327,7 +328,7 @@ namespace OsNet.Ui.Style
             // Groups the cascade left alone are taken whole: an inherited group from the parent, a non-inherited one as
             // initial. Values are worked out only for the rest: groups with declarations, every group at the root, the
             // box group where blockification may change display, and a mixed group whose parent's inherited part differs.
-            bool parentFlex = parent != null && parent[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
+            bool parentFlex = parent != null && parent.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
             int compute = parent == null ? AllGroups : _declaredGroups;
             if (parentFlex)
                 compute |= 1 << (int)CssGroup.Box;
@@ -420,7 +421,7 @@ namespace OsNet.Ui.Style
         private uint ComputeColor(ComputedStyle parent)
         {
             CssValue value = _computed[(int)CssProperty.Color];
-            uint parentColor = parent != null ? parent[CssProperty.Color].Rgba : _initial[(int)CssProperty.Color].Rgba;
+            uint parentColor = parent != null ? parent.Color.Rgba : _initial[(int)CssProperty.Color].Rgba;
             if (value.Kind == CssValueKind.Inherit || value.IsKeyword(CssKeywords.Currentcolor))
                 return parentColor;
             if (value.Kind == CssValueKind.Initial)
@@ -428,33 +429,54 @@ namespace OsNet.Ui.Style
             return value.Rgba;
         }
 
-        private static CssValue[][] Scratch()
+        private static CompactValue[][] Scratch()
         {
-            var scratch = new CssValue[CssProperties.GroupCount][];
+            var scratch = new CompactValue[CssProperties.GroupCount][];
             for (int g = 0; g < scratch.Length; g++)
-                scratch[g] = new CssValue[CssProperties.GroupSize((CssGroup)g)];
+                scratch[g] = new CompactValue[CssProperties.GroupSize((CssGroup)g)];
             return scratch;
         }
 
-        private ReadOnlySpan<CssValue> GroupValues(int group)
+        private static object[][] ObjectScratch()
         {
-            CssValue[] values = _groupScratch[group];
-            ReadOnlySpan<CssProperty> members = CssProperties.PropertiesOf((CssGroup)group);
-            for (int slot = 0; slot < members.Length; slot++)
-                values[slot] = _computed[(int)members[slot]];
-            return values;
+            var scratch = new object[CssProperties.GroupCount][];
+            for (int g = 0; g < scratch.Length; g++)
+                scratch[g] = new object[CssProperties.GroupSize((CssGroup)g)];
+            return scratch;
         }
+
+        /// <summary>The group's computed values, compact, into the scratch; returns whether any has an object.</summary>
+        private bool GroupValues(int group)
+        {
+            CompactValue[] values = _groupScratch[group];
+            object[] objects = _objectScratch[group];
+            ReadOnlySpan<CssProperty> members = CssProperties.PropertiesOf((CssGroup)group);
+            bool anyObject = false;
+            for (int slot = 0; slot < members.Length; slot++)
+            {
+                CssValue value = _computed[(int)members[slot]];
+                values[slot] = new CompactValue(value);
+                objects[slot] = value.Data;
+                anyObject |= value.Data != null;
+            }
+            return anyObject;
+        }
+
+        private StyleGroup NewGroup(int group, bool anyObject)
+            => new StyleGroup((CompactValue[])_groupScratch[group].Clone(), anyObject ? (object[])_objectScratch[group].Clone() : null);
 
         /// <summary>The group's computed values as the parent's or the initial group when equal; only a new combination is allocated.</summary>
         private StyleGroup Share(int group, ComputedStyle parent)
         {
-            ReadOnlySpan<CssValue> values = GroupValues(group);
+            bool anyObject = GroupValues(group);
+            ReadOnlySpan<CompactValue> values = _groupScratch[group];
+            ReadOnlySpan<object> objects = _objectScratch[group];
             StyleGroup parentGroup = parent?.Groups[group];
-            if (parentGroup != null && parentGroup.SameValues(values))
+            if (parentGroup != null && parentGroup.SameValues(values, objects))
                 return parentGroup;
-            if (_initialGroups[group].SameValues(values))
+            if (_initialGroups[group].SameValues(values, objects))
                 return _initialGroups[group];
-            return new StyleGroup(values.ToArray());
+            return NewGroup(group, anyObject);
         }
 
         // ---- var() ----
@@ -588,7 +610,7 @@ namespace OsNet.Ui.Style
                 _font = parent.Group(CssGroup.Font);
                 _visual = parent.Group(CssGroup.Visual);
                 _custom = parent.Custom;
-                _flexParent = parent[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
+                _flexParent = parent.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
                 hash.Add(_text);
                 hash.Add(_font);
                 hash.Add(_visual);

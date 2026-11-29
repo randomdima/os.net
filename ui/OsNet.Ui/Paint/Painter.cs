@@ -50,7 +50,7 @@ namespace OsNet.Ui.Paint
             list.Height = Snap(layout.ViewportHeight);
             LayoutBox root = layout.Root;
             _canvasSource = CanvasSource(root);
-            uint canvas = _canvasSource != null ? ColorOf(_canvasSource.Style, _canvasSource.Style[CssProperty.BackgroundColor]) : 0xFFFFFFFF;
+            uint canvas = _canvasSource != null ? ColorOf(_canvasSource.Style, _canvasSource.Style.BackgroundColor) : 0xFFFFFFFF;
             Classify(root);
             int partition = list.BeginPartition(root.Element, -1);
             list.FillRect(new PixelRect(0, 0, list.Width, list.Height), default, Alpha(canvas) == 0 ? 0xFFFFFFFF : canvas);
@@ -62,12 +62,12 @@ namespace OsNet.Ui.Paint
         /// <summary>The box whose background paints the canvas (CSS Backgrounds 3 §2.11.2): the root's, else the body's.</summary>
         private static LayoutBox CanvasSource(LayoutBox root)
         {
-            if (Alpha(ColorOf(root.Style, root.Style[CssProperty.BackgroundColor])) != 0)
+            if (Alpha(ColorOf(root.Style, root.Style.BackgroundColor)) != 0)
                 return root;
             foreach (LayoutBox child in root.Children)
             {
                 if (child.Element?.Tag == KnownAtoms.Body)
-                    return Alpha(ColorOf(child.Style, child.Style[CssProperty.BackgroundColor])) != 0 ? child : null;
+                    return Alpha(ColorOf(child.Style, child.Style.BackgroundColor)) != 0 ? child : null;
             }
             return null;
         }
@@ -83,28 +83,28 @@ namespace OsNet.Ui.Paint
             if (box.Element != null)
             {
                 ComputedStyle style = box.Style;
-                bool flexItem = box.Parent?.Element != null && box.Parent.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
-                if (style[CssProperty.Opacity].Number < 1)
+                bool flexItem = box.Parent?.Element != null && box.Parent.Style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
+                if (style.Opacity.Number < 1)
                     flags |= Translucent;
                 if (box.Kind != BoxKind.Inline)
                 {
-                    bool positioned = style[CssProperty.Position].Keyword != CssKeywords.Static;
+                    bool positioned = style.Position.Keyword != CssKeywords.Static;
                     if (positioned)
                         flags |= Positioned;
-                    if (((positioned || flexItem) && style[CssProperty.ZIndex].Kind == CssValueKind.Number) || (flags & Translucent) != 0)
+                    if (((positioned || flexItem) && style.ZIndex.Kind == CssValueKind.Number) || (flags & Translucent) != 0)
                         flags |= StackingContext;
-                    if (style[CssProperty.OverflowX].Keyword != CssKeywords.Visible)
+                    if (style.OverflowX.Keyword != CssKeywords.Visible)
                         flags |= Clipping;
                 }
                 if (box.Kind == BoxKind.InlineBlock || flexItem)
                     flags |= Atomic;
-                if (style[CssProperty.Visibility].Keyword != CssKeywords.Hidden
-                    && ((ColorOf(style, style[CssProperty.BackgroundColor]) & 0xFF) != 0 || style[CssProperty.BackgroundImage].Kind == CssValueKind.LinearGradient
-                        || style[CssProperty.BorderTopWidth].Number + style[CssProperty.BorderRightWidth].Number
-                           + style[CssProperty.BorderBottomWidth].Number + style[CssProperty.BorderLeftWidth].Number > 0))
+                if (style.Visibility.Keyword != CssKeywords.Hidden
+                    && ((ColorOf(style, style.BackgroundColor) & 0xFF) != 0 || style.BackgroundImage.Kind == CssValueKind.LinearGradient
+                        || style.BorderTopWidth.Number + style.BorderRightWidth.Number
+                           + style.BorderBottomWidth.Number + style.BorderLeftWidth.Number > 0))
                     flags |= Decorated;
             }
-            else if (box.Kind == BoxKind.InlineBlock || (box.Parent?.Element != null && box.Parent.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex))
+            else if (box.Kind == BoxKind.InlineBlock || (box.Parent?.Element != null && box.Parent.Style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex))
                 flags |= Atomic;
             box.PaintFlags = flags;
             foreach (LayoutBox child in box.Children)
@@ -113,11 +113,11 @@ namespace OsNet.Ui.Paint
 
         private static int? ZIndex(LayoutBox box)
         {
-            CssValue z = box.Style[CssProperty.ZIndex];
+            CompactValue z = box.Style.ZIndex;
             return z.Kind == CssValueKind.Number ? (int)z.Number : null;
         }
 
-        private static float Opacity(LayoutBox box) => (box.PaintFlags & Translucent) != 0 ? box.Style[CssProperty.Opacity].Number : 1;
+        private static float Opacity(LayoutBox box) => (box.PaintFlags & Translucent) != 0 ? box.Style.Opacity.Number : 1;
 
         private static bool IsPositioned(LayoutBox box) => (box.PaintFlags & Positioned) != 0;
 
@@ -197,7 +197,7 @@ namespace OsNet.Ui.Paint
         private void PaintLayer(Layer layer, LayoutBox context, int partition)
         {
             int first = _clips.Count;
-            int position = layer.Box.Style[CssProperty.Position].Keyword;
+            int position = layer.Box.Style.Position.Keyword;
             if (position != CssKeywords.Fixed)
             {
                 // An absolute box escapes the clips of the boxes outside its containing block (the nearest positioned ancestor).
@@ -335,14 +335,14 @@ namespace OsNet.Ui.Paint
                 target[i] = new PlacedGlyph(glyphs[i].Glyph, quarters >> 2, baseline, quarters & 3);
                 pen += glyphs[i].Advance;
             }
-            uint color = ColorOf(style, style[CssProperty.Color]);
+            uint color = ColorOf(style, style.Color);
             _list.DrawGlyphs(Snap(left, containerY + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height),
                 new GlyphRun(fragment.Font, fragment.Size, color, first, fragment.Glyphs.Count));
         }
 
         // ---- backgrounds, borders and clips ----
 
-        private static bool Visible(ComputedStyle style) => style[CssProperty.Visibility].Keyword != CssKeywords.Hidden;
+        private static bool Visible(ComputedStyle style) => style.Visibility.Keyword != CssKeywords.Hidden;
 
         private void Decorate(LayoutBox box, int x, int y)
         {
@@ -361,20 +361,20 @@ namespace OsNet.Ui.Paint
             CornerRadii radii = Radii(style, rect.Width, rect.Height);
             if (background)
             {
-                uint color = ColorOf(style, style[CssProperty.BackgroundColor]);
+                uint color = ColorOf(style, style.BackgroundColor);
                 if (Alpha(color) != 0)
                     _list.FillRect(rect, radii, color);
-                CssValue image = style[CssProperty.BackgroundImage];
+                CssValue image = style.BackgroundImage;
                 if (image.Kind == CssValueKind.LinearGradient)
                     _list.FillGradient(rect, radii, Gradient(style, (LinearGradient)image.Data, rect));
             }
             var sides = new BorderSides(
-                (int)style[CssProperty.BorderTopWidth].Number, (int)style[CssProperty.BorderRightWidth].Number,
-                (int)style[CssProperty.BorderBottomWidth].Number, (int)style[CssProperty.BorderLeftWidth].Number,
-                ColorOf(style, style[CssProperty.BorderTopColor]), ColorOf(style, style[CssProperty.BorderRightColor]),
-                ColorOf(style, style[CssProperty.BorderBottomColor]), ColorOf(style, style[CssProperty.BorderLeftColor]),
-                style[CssProperty.BorderTopStyle].Keyword, style[CssProperty.BorderRightStyle].Keyword,
-                style[CssProperty.BorderBottomStyle].Keyword, style[CssProperty.BorderLeftStyle].Keyword);
+                (int)style.BorderTopWidth.Number, (int)style.BorderRightWidth.Number,
+                (int)style.BorderBottomWidth.Number, (int)style.BorderLeftWidth.Number,
+                ColorOf(style, style.BorderTopColor), ColorOf(style, style.BorderRightColor),
+                ColorOf(style, style.BorderBottomColor), ColorOf(style, style.BorderLeftColor),
+                style.BorderTopStyle.Keyword, style.BorderRightStyle.Keyword,
+                style.BorderBottomStyle.Keyword, style.BorderLeftStyle.Keyword);
             if (sides.Top + sides.Right + sides.Bottom + sides.Left > 0)
                 _list.Border(rect, radii, sides);
         }
@@ -403,15 +403,14 @@ namespace OsNet.Ui.Paint
         /// <summary>The border radii for a box <paramref name="width"/> × <paramref name="height"/> px, scaled down together where adjacent ones would overlap (§5.5).</summary>
         private static CornerRadii Radii(ComputedStyle style, int width, int height)
         {
-            CornerRadius Corner(CssProperty property)
+            CornerRadius Corner(CompactValue value)
             {
-                CssValue value = style[property];
                 return value.Kind == CssValueKind.Percentage
                     ? new CornerRadius(width * value.Number / 100, height * value.Number / 100)
                     : new CornerRadius(value.Number, value.Number);
             }
-            CornerRadius tl = Corner(CssProperty.BorderTopLeftRadius), tr = Corner(CssProperty.BorderTopRightRadius);
-            CornerRadius br = Corner(CssProperty.BorderBottomRightRadius), bl = Corner(CssProperty.BorderBottomLeftRadius);
+            CornerRadius tl = Corner(style.BorderTopLeftRadius), tr = Corner(style.BorderTopRightRadius);
+            CornerRadius br = Corner(style.BorderBottomRightRadius), bl = Corner(style.BorderBottomLeftRadius);
             float f = 1;
             f = Fit(f, width, tl.X + tr.X);
             f = Fit(f, width, bl.X + br.X);
@@ -487,8 +486,11 @@ namespace OsNet.Ui.Paint
 
         // ---- values and snapping ----
 
+        private static uint ColorOf(ComputedStyle style, CompactValue value)
+            => value.Kind == CssValueKind.Color ? value.Rgba : value.IsKeyword(CssKeywords.Currentcolor) ? style.Color.Rgba : 0;
+
         private static uint ColorOf(ComputedStyle style, CssValue value)
-            => value.Kind == CssValueKind.Color ? value.Rgba : value.IsKeyword(CssKeywords.Currentcolor) ? style[CssProperty.Color].Rgba : 0;
+            => value.Kind == CssValueKind.Color ? value.Rgba : value.IsKeyword(CssKeywords.Currentcolor) ? style.Color.Rgba : 0;
 
         private static uint Alpha(uint rgba) => rgba & 0xFF;
 

@@ -4,23 +4,35 @@ using OsNet.Ui.Css;
 namespace OsNet.Ui.Style
 {
     /// <summary>
-    /// One group's computed values (UI-Engine-Plan.md §4.5): immutable, so elements whose values agree share one group,
-    /// and an element that changes none of an inherited group shares its parent's.
+    /// One group's computed values (UI-Engine-Plan.md §4.5, U1.10): immutable, so elements whose values agree share one
+    /// group, and an element that changes none of an inherited group shares its parent's. Values are compact (8 bytes);
+    /// the objects of those that have one (font lists, gradients) sit beside them, null when none does.
     /// </summary>
     public sealed class StyleGroup
     {
-        internal StyleGroup(CssValue[] values) => Values = values;
-
-        internal CssValue[] Values { get; }
-
-        internal bool SameValues(ReadOnlySpan<CssValue> values)
+        internal StyleGroup(CompactValue[] values, object[] objects)
         {
-            CssValue[] own = Values;
-            if (own.Length != values.Length)
+            Values = values;
+            Objects = objects;
+        }
+
+        internal CompactValue[] Values { get; }
+        internal object[] Objects { get; }
+
+        internal CssValue Get(int slot) => Values[slot].ToCssValue(Objects?[slot]);
+
+        /// <summary>Equal values: a memory compare, then the objects (font lists by their families, others by equality).</summary>
+        internal bool SameValues(ReadOnlySpan<CompactValue> values, ReadOnlySpan<object> objects)
+        {
+            if (!System.Runtime.InteropServices.MemoryMarshal.AsBytes(Values.AsSpan()).SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(values)))
                 return false;
-            for (int i = 0; i < own.Length; i++)
+            object[] own = Objects;
+            for (int i = 0; i < objects.Length; i++)
             {
-                if (!own[i].Equals(values[i]))
+                object mine = own?[i], theirs = objects[i];
+                if (ReferenceEquals(mine, theirs))
+                    continue;
+                if (mine is FontFamily[] a && theirs is FontFamily[] b ? !a.AsSpan().SequenceEqual(b) : !Equals(mine, theirs))
                     return false;
             }
             return true;
@@ -92,7 +104,7 @@ namespace OsNet.Ui.Style
     /// An element's computed style: one <see cref="StyleGroup"/> per <see cref="CssGroup"/>, and its custom properties.
     /// Lengths are in px, colours resolved, keywords kept; percentages stay for layout to resolve (§4.5).
     /// </summary>
-    public sealed class ComputedStyle
+    public sealed partial class ComputedStyle
     {
         internal ComputedStyle(StyleGroup[] groups, CustomProperties custom)
         {
@@ -104,11 +116,9 @@ namespace OsNet.Ui.Style
 
         public CustomProperties Custom { get; }
 
-        public CssValue this[CssProperty property] => Groups[(int)CssProperties.Group(property)].Values[CssProperties.Slot(property)];
+        /// <summary>A computed value as a <see cref="CssValue"/>: for tests and cold paths; hot ones read the typed accessors (ComputedStyle.g.cs).</summary>
+        public CssValue this[CssProperty property] => Groups[(int)CssProperties.Group(property)].Get(CssProperties.Slot(property));
 
         public StyleGroup Group(CssGroup group) => Groups[(int)group];
-
-        /// <summary>The computed font size in px, which em lengths of this element resolve against.</summary>
-        public float FontSize => this[CssProperty.FontSize].Number;
     }
 }

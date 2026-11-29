@@ -16,7 +16,7 @@ namespace OsNet.Ui.Layout
         public void Begin() => _deferred.Clear();
 
         public bool IsOutOfFlow(LayoutBox box)
-            => box.Element != null && box.Style[CssProperty.Position].Keyword is CssKeywords.Absolute or CssKeywords.Fixed;
+            => box.Element != null && box.Style.Position.Keyword is CssKeywords.Absolute or CssKeywords.Fixed;
 
         public void Defer(LayoutBox box) => _deferred.Enqueue(box);
 
@@ -29,14 +29,14 @@ namespace OsNet.Ui.Layout
 
         private void Layout(LayoutBox box)
         {
-            bool fixedToViewport = box.Style[CssProperty.Position].Keyword == CssKeywords.Fixed;
+            bool fixedToViewport = box.Style.Position.Keyword == CssKeywords.Fixed;
             (int cbX, int cbY, int cbWidth, int cbHeight) = fixedToViewport ? (0, 0, engine.ViewportWidth, engine.ViewportHeight) : ContainingBlock(box);
             var style = box.Style;
-            int? left = BlockLayout.Resolve(style[CssProperty.Left], cbWidth), right = BlockLayout.Resolve(style[CssProperty.Right], cbWidth);
-            int? top = BlockLayout.Resolve(style[CssProperty.Top], cbHeight), bottom = BlockLayout.Resolve(style[CssProperty.Bottom], cbHeight);
+            int? left = BlockLayout.Resolve(style.Left, cbWidth), right = BlockLayout.Resolve(style.Right, cbWidth);
+            int? top = BlockLayout.Resolve(style.Top, cbHeight), bottom = BlockLayout.Resolve(style.Bottom, cbHeight);
             BlockLayout.BoxModel(box, cbWidth);
             // With both insets and an auto width, the width fills between them; else it shrinks to fit what is available.
-            bool stretch = left != null && right != null && style[CssProperty.Width].IsKeyword(CssKeywords.Auto);
+            bool stretch = left != null && right != null && style.Width.IsKeyword(CssKeywords.Auto);
             int available = cbWidth - (left ?? 0) - (right ?? 0);
             engine.Block.Layout(box, stretch ? available : Math.Max(0, available), cbHeight, shrinkToFit: !stretch);
 
@@ -57,7 +57,7 @@ namespace OsNet.Ui.Layout
         {
             for (LayoutBox ancestor = box.Parent; ancestor != null; ancestor = ancestor.Parent)
             {
-                if (ancestor.Element == null || ancestor.Style[CssProperty.Position].Keyword == CssKeywords.Static)
+                if (ancestor.Element == null || ancestor.Style.Position.Keyword == CssKeywords.Static)
                     continue;
                 (int x, int y) = PageOrigin(ancestor);
                 return (x + ancestor.BorderLeft, y + ancestor.BorderTop, ancestor.Width - ancestor.BorderLeft - ancestor.BorderRight,

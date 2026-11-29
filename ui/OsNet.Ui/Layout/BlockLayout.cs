@@ -11,6 +11,15 @@ namespace OsNet.Ui.Layout
     internal sealed class BlockLayout(LayoutEngine engine)
     {
         /// <summary>A value of the style in layout units: a length, or a percentage of <paramref name="basis"/> (-1 when the basis is indefinite: the value is then null).</summary>
+        public static int? Resolve(CompactValue value, int basis)
+        {
+            if (value.Kind == CssValueKind.Length)
+                return LayoutUnits.FromPixels(value.Number);
+            if (value.Kind == CssValueKind.Percentage && basis >= 0)
+                return LayoutUnits.FromPixels(LayoutUnits.ToPixels(basis) * value.Number / 100);
+            return null;
+        }
+
         public static int? Resolve(CssValue value, int basis)
         {
             if (value.Kind == CssValueKind.Length)
@@ -24,31 +33,31 @@ namespace OsNet.Ui.Layout
         public static void BoxModel(LayoutBox box, int containingWidth)
         {
             ComputedStyle style = box.Style;
-            box.MarginTop = Resolve(style[CssProperty.MarginTop], containingWidth) ?? 0;
-            box.MarginRight = Resolve(style[CssProperty.MarginRight], containingWidth) ?? 0;
-            box.MarginBottom = Resolve(style[CssProperty.MarginBottom], containingWidth) ?? 0;
-            box.MarginLeft = Resolve(style[CssProperty.MarginLeft], containingWidth) ?? 0;
-            box.PaddingTop = Resolve(style[CssProperty.PaddingTop], containingWidth) ?? 0;
-            box.PaddingRight = Resolve(style[CssProperty.PaddingRight], containingWidth) ?? 0;
-            box.PaddingBottom = Resolve(style[CssProperty.PaddingBottom], containingWidth) ?? 0;
-            box.PaddingLeft = Resolve(style[CssProperty.PaddingLeft], containingWidth) ?? 0;
-            box.BorderTop = LayoutUnits.FromPixels(style[CssProperty.BorderTopWidth].Number);
-            box.BorderRight = LayoutUnits.FromPixels(style[CssProperty.BorderRightWidth].Number);
-            box.BorderBottom = LayoutUnits.FromPixels(style[CssProperty.BorderBottomWidth].Number);
-            box.BorderLeft = LayoutUnits.FromPixels(style[CssProperty.BorderLeftWidth].Number);
+            box.MarginTop = Resolve(style.MarginTop, containingWidth) ?? 0;
+            box.MarginRight = Resolve(style.MarginRight, containingWidth) ?? 0;
+            box.MarginBottom = Resolve(style.MarginBottom, containingWidth) ?? 0;
+            box.MarginLeft = Resolve(style.MarginLeft, containingWidth) ?? 0;
+            box.PaddingTop = Resolve(style.PaddingTop, containingWidth) ?? 0;
+            box.PaddingRight = Resolve(style.PaddingRight, containingWidth) ?? 0;
+            box.PaddingBottom = Resolve(style.PaddingBottom, containingWidth) ?? 0;
+            box.PaddingLeft = Resolve(style.PaddingLeft, containingWidth) ?? 0;
+            box.BorderTop = LayoutUnits.FromPixels(style.BorderTopWidth.Number);
+            box.BorderRight = LayoutUnits.FromPixels(style.BorderRightWidth.Number);
+            box.BorderBottom = LayoutUnits.FromPixels(style.BorderBottomWidth.Number);
+            box.BorderLeft = LayoutUnits.FromPixels(style.BorderLeftWidth.Number);
         }
 
-        public static bool BorderBox(ComputedStyle style) => style[CssProperty.BoxSizing].Keyword == CssKeywords.BorderBox;
+        public static bool BorderBox(ComputedStyle style) => style.BoxSizing.Keyword == CssKeywords.BorderBox;
 
         /// <summary>A block establishes a new formatting context: its margins never collapse with its children's.</summary>
         public static bool EstablishesContext(LayoutBox box)
         {
             ComputedStyle style = box.Style;
             return box.Parent == null || box.Kind == BoxKind.InlineBlock
-                   || style[CssProperty.OverflowX].Keyword != CssKeywords.Visible
-                   || style[CssProperty.Position].Keyword is CssKeywords.Absolute or CssKeywords.Fixed
-                   || style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex
-                   || (box.Parent?.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex);
+                   || style.OverflowX.Keyword != CssKeywords.Visible
+                   || style.Position.Keyword is CssKeywords.Absolute or CssKeywords.Fixed
+                   || style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex
+                   || (box.Parent?.Style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex);
         }
 
         /// <summary>
@@ -62,13 +71,13 @@ namespace OsNet.Ui.Layout
             if (box.Element != null)
                 BoxModel(box, containingWidth);
             int horizontal = box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight;
-            int? width = box.Element != null ? Resolve(style[CssProperty.Width], containingWidth) : null;
+            int? width = box.Element != null ? Resolve(style.Width, containingWidth) : null;
             if (width != null && BorderBox(style))
                 width = Math.Max(0, width.Value - horizontal);
             if (box.Replaced && width == null)
                 width = ReplacedWidth(box, containingHeight);
-            bool autoLeft = box.Element != null && style[CssProperty.MarginLeft].IsKeyword(CssKeywords.Auto);
-            bool autoRight = box.Element != null && style[CssProperty.MarginRight].IsKeyword(CssKeywords.Auto);
+            bool autoLeft = box.Element != null && style.MarginLeft.IsKeyword(CssKeywords.Auto);
+            bool autoRight = box.Element != null && style.MarginRight.IsKeyword(CssKeywords.Auto);
             int content = width ?? Math.Max(0, containingWidth - box.MarginLeft - box.MarginRight - horizontal);
             if (width == null && shrinkToFit)
             {
@@ -95,7 +104,7 @@ namespace OsNet.Ui.Layout
             box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
 
             LayoutContentAndHeight(box, content, containingHeight, forcedHeight: -1);
-            if (box.Kind == BoxKind.Block && box.Children.Count == 0 && Resolve(style[CssProperty.Height], containingHeight) == null)
+            if (box.Kind == BoxKind.Block && box.Children.Count == 0 && Resolve(style.Height, containingHeight) == null)
                 box.CollapsesThrough = box.Height == 0 && !EstablishesContext(box);
             if (box.CollapsesThrough)
                 box.CollapsedTop = box.CollapsedBottom = box.CollapsedTop.With(box.CollapsedBottom);
@@ -111,7 +120,7 @@ namespace OsNet.Ui.Layout
             ComputedStyle style = box.Style;
             int vertical = box.BorderTop + box.PaddingTop + box.PaddingBottom + box.BorderBottom;
             int definite = forcedHeight >= 0 ? forcedHeight - vertical : DefiniteHeight(box, containingHeight);
-            bool flex = box.Element != null && style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
+            bool flex = box.Element != null && style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex;
             int contentHeight = box.Replaced ? ReplacedHeight(box, content)
                 : flex ? engine.Flex.Layout(box, content, definite)
                 : box.Kind == BoxKind.InlineContainer || box.InlineContent ? engine.Inline.Layout(box, content)
@@ -121,7 +130,7 @@ namespace OsNet.Ui.Layout
                 box.Height = forcedHeight;
                 return;
             }
-            int? height = box.Element != null ? Resolve(style[CssProperty.Height], containingHeight) : null;
+            int? height = box.Element != null ? Resolve(style.Height, containingHeight) : null;
             if (height != null && BorderBox(style))
                 height = Math.Max(0, height.Value - vertical);
             box.Height = ClampHeight(box, height ?? contentHeight, containingHeight, vertical) + vertical;
@@ -151,7 +160,7 @@ namespace OsNet.Ui.Layout
         {
             if (box.HintWidth >= 0)
                 return box.HintWidth;
-            int? height = Resolve(box.Style[CssProperty.Height], containingHeight);
+            int? height = Resolve(box.Style.Height, containingHeight);
             if (height != null && BorderBox(box.Style))
                 height = Math.Max(0, height.Value - box.BorderTop - box.PaddingTop - box.PaddingBottom - box.BorderBottom);
             height ??= box.HintHeight >= 0 ? box.HintHeight : null;
@@ -174,7 +183,7 @@ namespace OsNet.Ui.Layout
         {
             if (box.Element == null)
                 return -1;
-            int? height = Resolve(box.Style[CssProperty.Height], containingHeight);
+            int? height = Resolve(box.Style.Height, containingHeight);
             if (height == null)
                 return box.Parent == null ? containingHeight : -1;          // the root fills the viewport's height as its percentages' basis
             return BorderBox(box.Style) ? height.Value - box.BorderTop - box.PaddingTop - box.PaddingBottom - box.BorderBottom : height.Value;
@@ -184,8 +193,8 @@ namespace OsNet.Ui.Layout
         {
             if (box.Element == null)
                 return content;
-            int? max = Resolve(box.Style[CssProperty.MaxWidth], containingWidth);
-            int? min = Resolve(box.Style[CssProperty.MinWidth], containingWidth);
+            int? max = Resolve(box.Style.MaxWidth, containingWidth);
+            int? min = Resolve(box.Style.MinWidth, containingWidth);
             bool borderBox = BorderBox(box.Style);
             if (max != null)
                 content = Math.Min(content, borderBox ? max.Value - horizontal : max.Value);
@@ -198,8 +207,8 @@ namespace OsNet.Ui.Layout
         {
             if (box.Element == null)
                 return content;
-            int? max = Resolve(box.Style[CssProperty.MaxHeight], containingHeight);
-            int? min = Resolve(box.Style[CssProperty.MinHeight], containingHeight);
+            int? max = Resolve(box.Style.MaxHeight, containingHeight);
+            int? min = Resolve(box.Style.MinHeight, containingHeight);
             bool borderBox = BorderBox(box.Style);
             if (max != null)
                 content = Math.Min(content, borderBox ? max.Value - vertical : max.Value);
@@ -216,7 +225,7 @@ namespace OsNet.Ui.Layout
         {
             bool context = EstablishesContext(box);
             bool topAdjoins = !context && box.BorderTop == 0 && box.PaddingTop == 0;
-            bool heightAuto = box.Element == null || box.Style[CssProperty.Height].IsKeyword(CssKeywords.Auto);
+            bool heightAuto = box.Element == null || box.Style.Height.IsKeyword(CssKeywords.Auto);
             bool bottomAdjoins = !context && box.BorderBottom == 0 && box.PaddingBottom == 0 && heightAuto;
             box.CollapsedTop = default(CollapsedMargin).With(box.MarginTop);
             box.CollapsedBottom = default(CollapsedMargin).With(box.MarginBottom);
@@ -262,7 +271,7 @@ namespace OsNet.Ui.Layout
                 if (topAdjoins)
                     box.CollapsedTop = box.CollapsedTop.With(pending);
                 box.CollapsesThrough = topAdjoins && bottomAdjoins && box.Element != null
-                                       && Resolve(box.Style[CssProperty.MinHeight], contentHeight).GetValueOrDefault() == 0;
+                                       && Resolve(box.Style.MinHeight, contentHeight).GetValueOrDefault() == 0;
                 return 0;
             }
             if (bottomAdjoins)
@@ -284,7 +293,7 @@ namespace OsNet.Ui.Layout
                 int width = ReplacedWidth(box, -1);
                 return (width, width);
             }
-            if (box.Element != null && box.Style[CssProperty.Display].Keyword is CssKeywords.Flex or CssKeywords.InlineFlex)
+            if (box.Element != null && box.Style.Display.Keyword is CssKeywords.Flex or CssKeywords.InlineFlex)
                 return engine.Flex.IntrinsicWidths(box);
             if (box.Kind == BoxKind.InlineContainer || box.InlineContent)
                 return engine.Inline.IntrinsicWidths(box);
@@ -310,7 +319,7 @@ namespace OsNet.Ui.Layout
                 BoxModel(box, 0);
             int horizontal = box.BorderLeft + box.PaddingLeft + box.PaddingRight + box.BorderRight;
             int edges = box.MarginLeft + horizontal + box.MarginRight;
-            int? fixedWidth = box.Element != null ? Resolve(box.Style[CssProperty.Width], -1) : null;
+            int? fixedWidth = box.Element != null ? Resolve(box.Style.Width, -1) : null;
             int min, max;
             if (fixedWidth != null)
                 min = max = BorderBox(box.Style) ? fixedWidth.Value - horizontal : fixedWidth.Value;
@@ -322,11 +331,11 @@ namespace OsNet.Ui.Layout
         /// <summary>Relative positioning (CSS 2.1 §9.4.3): an offset from where flow placed the box; left wins over right, top over bottom.</summary>
         public static void Relative(LayoutBox box, int containingWidth, int containingHeight)
         {
-            if (box.Element == null || box.Style[CssProperty.Position].Keyword != CssKeywords.Relative)
+            if (box.Element == null || box.Style.Position.Keyword != CssKeywords.Relative)
                 return;
             ComputedStyle style = box.Style;
-            int? left = Resolve(style[CssProperty.Left], containingWidth), right = Resolve(style[CssProperty.Right], containingWidth);
-            int? top = Resolve(style[CssProperty.Top], containingHeight), bottom = Resolve(style[CssProperty.Bottom], containingHeight);
+            int? left = Resolve(style.Left, containingWidth), right = Resolve(style.Right, containingWidth);
+            int? top = Resolve(style.Top, containingHeight), bottom = Resolve(style.Bottom, containingHeight);
             box.RelativeX = left ?? (right != null ? -right.Value : 0);
             box.RelativeY = top ?? (bottom != null ? -bottom.Value : 0);
         }
