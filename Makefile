@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -579,6 +579,16 @@ APP ?= UiDemo
 ARGS ?=
 window:
 	dotnet run --project apps/$(APP) -c $(CONFIG) -- $(ARGS)
+
+# A UI app as customers get it (Cross-Platform-Plan.md §9): one framework-dependent build for Linux and Windows, without
+# debug symbols, with its README (apps/$(APP)/README.md) and the fonts' licence, zipped as build/release/<app>-<date>-<commit>.zip.
+RELEASE_NAME = $(shell echo $(APP) | tr A-Z a-z)-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD)
+release:
+	rm -rf $(BUILD)/release/$(RELEASE_NAME) $(BUILD)/release/$(RELEASE_NAME).zip
+	dotnet publish apps/$(APP) -c Release -o $(BUILD)/release/$(RELEASE_NAME) -p:DebugType=none -p:DebugSymbols=false -p:StaticWebAssetsEnabled=false
+	cp apps/$(APP)/README.md $(BUILD)/release/$(RELEASE_NAME)/
+	cd $(BUILD)/release && zip -qr $(RELEASE_NAME).zip $(RELEASE_NAME)
+	@echo "release: $(BUILD)/release/$(RELEASE_NAME).zip"
 
 # The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
 ui-test:

@@ -17,6 +17,6 @@
     <ProjectReference Include="../OsNet.Ui.Platform.Win32/OsNet.Ui.Platform.Win32.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../third_party/fonts/liberation/*.ttf" Link="fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../../third_party/fonts/liberation/*.ttf;../../third_party/fonts/liberation/LICENSE" Link="fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>
