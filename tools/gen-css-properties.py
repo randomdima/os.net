@@ -16,7 +16,8 @@ KNOWN = ROOT / 'ui' / 'OsNet.Ui' / 'KnownAtoms.cs'
 OUT = ROOT / 'ui' / 'OsNet.Ui' / 'Css' / 'Properties.g.cs'
 ACCESSORS = ROOT / 'ui' / 'OsNet.Ui' / 'Style' / 'ComputedStyle.g.cs'
 
-EXPANSIONS = {'box4': 'Box4', 'pair': 'Pair', 'any-order': 'AnyOrder', 'border': 'Border', 'flex': 'Flex', 'font': 'Font'}
+EXPANSIONS = {'box4': 'Box4', 'pair': 'Pair', 'any-order': 'AnyOrder', 'border': 'Border', 'flex': 'Flex', 'font': 'Font',
+              'transition': 'Transition', 'animation': 'Animation'}
 
 
 def pascal(name):

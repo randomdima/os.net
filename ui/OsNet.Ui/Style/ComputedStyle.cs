@@ -138,6 +138,35 @@ namespace OsNet.Ui.Style
 
         public StyleGroup Group(CssGroup group) => Groups[(int)group];
 
+        /// <summary>
+        /// A copy whose groups in <paramref name="groups"/> (a bit per <see cref="CssGroup"/>) are its own, for an animation
+        /// to write its values into each frame without touching the shared ones (Interaction-Plan.md U3.6).
+        /// </summary>
+        internal ComputedStyle PrivateCopy(ulong groups)
+        {
+            var copied = (StyleGroup[])Groups.Clone();
+            for (int g = 0; g < copied.Length; g++)
+            {
+                if ((groups >> g & 1) != 0)
+                    copied[g] = new StyleGroup((CompactValue[])copied[g].Values.Clone(), (object[])copied[g].Objects?.Clone());
+            }
+            return new ComputedStyle(copied, Custom);
+        }
+
+        /// <summary>Writes a value into a group made private by <see cref="PrivateCopy"/>; true when that changed it.</summary>
+        internal bool Write(CssProperty property, CssValue value)
+        {
+            StyleGroup group = Groups[(int)CssProperties.Group(property)];
+            int slot = CssProperties.Slot(property);
+            var compact = new CompactValue(value);
+            if (group.Values[slot].Equals(compact) && Equals(group.Objects?[slot], value.Data))
+                return false;
+            group.Values[slot] = compact;
+            if (group.Objects != null)
+                group.Objects[slot] = value.Data;
+            return true;
+        }
+
         /// <summary>What going from <paramref name="before"/> (null: no style yet) to <paramref name="after"/> needs: groups shared by reference are equal.</summary>
         public static StyleChange Compare(ComputedStyle before, ComputedStyle after)
         {

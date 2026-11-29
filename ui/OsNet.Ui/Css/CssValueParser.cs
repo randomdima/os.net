@@ -83,6 +83,7 @@ namespace OsNet.Ui.Css
                 CssExpansion.AnyOrder => AnyOrder(longhands, components, values, longhands.Length),
                 CssExpansion.Border => Border(longhands, components, values),
                 CssExpansion.Flex => Flex(components, values),
+                CssExpansion.Transition or CssExpansion.Animation => Motion(CssProperties.Expansion(shorthand) == CssExpansion.Animation, components, values),
                 _ => Font(components, values),
             };
             if (!ok)
@@ -164,6 +165,9 @@ namespace OsNet.Ui.Css
                 return FontFamilies(components, 0, components.Count, out value);
             if (grammar == CssGrammar.DecorationLine)
                 return DecorationLine(components, out value);
+            if (grammar is CssGrammar.PropertyList or CssGrammar.TimeList or CssGrammar.TimingList or CssGrammar.NameList
+                or CssGrammar.CountList or CssGrammar.DirectionList or CssGrammar.FillList)
+                return ListOf(grammar, components, out value);
             if (components.Count != 1)
                 return Fail(components.Count > 1 ? components[1].Start : components[0].Start, $"'{name}' takes one value here");
             (int start, int end) = components[0];
@@ -191,6 +195,247 @@ namespace OsNet.Ui.Css
                 _ => Fail(start, $"no grammar for '{name}'"),
             };
         }
+
+        // ---- motion: lists of times, timing functions, names and keywords (Interaction-Plan.md U3.6) ----
+
+        private static readonly int[] TimingKeywords =
+            [CssKeywords.Ease, CssKeywords.Linear, CssKeywords.EaseIn, CssKeywords.EaseOut, CssKeywords.EaseInOut, CssKeywords.StepStart, CssKeywords.StepEnd];
+
+        private static readonly int[] DirectionKeywords = [CssKeywords.Normal, CssKeywords.Reverse, CssKeywords.Alternate, CssKeywords.AlternateReverse];
+
+        private static readonly int[] FillKeywords = [CssKeywords.None, CssKeywords.Forwards, CssKeywords.Backwards, CssKeywords.Both];
+
+        private static readonly int[] StepPositions = [CssKeywords.JumpStart, CssKeywords.JumpEnd, CssKeywords.JumpNone, CssKeywords.JumpBoth, CssKeywords.Start, CssKeywords.End];
+
+        /// <summary>A comma-separated list of one-component items of a list grammar.</summary>
+        private bool ListOf(CssGrammar grammar, List<(int Start, int End)> components, out CssValue value)
+        {
+            value = default;
+            var items = new List<CssValue>();
+            bool expectItem = true;
+            foreach ((int start, int end) in components)
+            {
+                if (_tokens[start].Kind == CssTokenKind.Comma)
+                {
+                    if (expectItem)
+                        return Fail(start, "an item is missing before ','");
+                    expectItem = true;
+                    continue;
+                }
+                if (!expectItem)
+                    return Fail(start, "items are separated by commas");
+                if (!ListItem(grammar, start, end, items))
+                    return false;
+                expectItem = false;
+            }
+            if (expectItem)
+                return Fail(components.Count > 0 ? components[^1].Start : 0, "the list ends with ','");
+            if (grammar is CssGrammar.PropertyList or CssGrammar.NameList && items.Count > 1 && items.Exists(i => i.IsKeyword(CssKeywords.None)))
+                return Fail(components[0].Start, "'none' cannot be one of several items");
+            value = CssValue.List(new ValueList(items.ToArray()));
+            return true;
+        }
+
+        private bool ListItem(CssGrammar grammar, int start, int end, List<CssValue> items)
+        {
+            CssValue item = default;
+            bool ok = grammar switch
+            {
+                CssGrammar.TimeList => Time(start, out item),
+                CssGrammar.TimingList => Timing(start, end, out item),
+                CssGrammar.CountList => KeywordOr(start, CssKeywords.Infinite, out item) || NonNegativeNumber(start, out item),
+                CssGrammar.DirectionList => KeywordOf(start, DirectionKeywords, out item),
+                CssGrammar.FillList => KeywordOf(start, FillKeywords, out item),
+                CssGrammar.NameList => KeywordOr(start, CssKeywords.None, out item) || Name(start, out item),
+                _ => TransitionProperty(start, items),
+            };
+            if (ok && grammar != CssGrammar.PropertyList)
+                items.Add(item);
+            return ok;
+        }
+
+        /// <summary>A time: seconds or milliseconds, never negative (CSS Values 4 §7.2), as seconds.</summary>
+        private bool Time(int token, out CssValue value)
+        {
+            value = default;
+            CssToken t = _tokens[token];
+            if (t.Kind != CssTokenKind.Dimension)
+                return Fail(token, "a time (s or ms) was expected");
+            ReadOnlySpan<char> unit = t.Value(_syntax.Text);
+            double seconds = unit.Equals("s", StringComparison.OrdinalIgnoreCase) ? t.Number
+                : unit.Equals("ms", StringComparison.OrdinalIgnoreCase) ? t.Number / 1000 : double.NaN;
+            if (double.IsNaN(seconds))
+                return Fail(token, $"the unit '{unit}' is not a time (s, ms)");
+            if (seconds < 0)
+                return Fail(token, "a negative time is not allowed here");
+            value = CssValue.Seconds((float)seconds);
+            return true;
+        }
+
+        /// <summary>A timing function: a keyword, cubic-bezier(x1, y1, x2, y2) with x in 0..1, or steps(n[, position]).</summary>
+        private bool Timing(int start, int end, out CssValue value)
+        {
+            value = default;
+            if (_tokens[start].Kind == CssTokenKind.Ident)
+                return KeywordOf(start, TimingKeywords, out value);
+            bool bezier = _tokens[start].Is(CssTokenKind.Function, _syntax.Text, "cubic-bezier");
+            if (!bezier && !_tokens[start].Is(CssTokenKind.Function, _syntax.Text, "steps"))
+                return Fail(start, "a timing function was expected (ease, linear, cubic-bezier(), steps(), ...)");
+            Split(start + 1, end - 1);
+            var arguments = new List<int>();
+            for (int i = 0; i < _components.Count; i++)
+            {
+                bool comma = _tokens[_components[i].Start].Kind == CssTokenKind.Comma;
+                if (comma != (i % 2 == 1))
+                    return Fail(_components[i].Start, "the arguments are separated by commas");
+                if (!comma)
+                    arguments.Add(_components[i].Start);
+            }
+            if (bezier)
+            {
+                if (arguments.Count != 4 || arguments.Exists(a => _tokens[a].Kind != CssTokenKind.Number))
+                    return Fail(start, "cubic-bezier() takes four numbers");
+                float x1 = (float)_tokens[arguments[0]].Number, x2 = (float)_tokens[arguments[2]].Number;
+                if (x1 is < 0 or > 1 || x2 is < 0 or > 1)
+                    return Fail(start, "cubic-bezier()'s x values are between 0 and 1");
+                value = CssValue.Timing(new TimingFunction(false, x1, (float)_tokens[arguments[1]].Number, x2, (float)_tokens[arguments[3]].Number, 0, AtomTable.None));
+                return true;
+            }
+            if (arguments.Count is < 1 or > 2 || _tokens[arguments[0]].Kind != CssTokenKind.Number || !_tokens[arguments[0]].IsInteger || _tokens[arguments[0]].Number < 1)
+                return Fail(start, "steps() takes a positive integer and an optional position");
+            int position = CssKeywords.End;
+            if (arguments.Count == 2)
+            {
+                if (!KeywordOf(arguments[1], StepPositions, out CssValue keyword))
+                    return false;
+                position = keyword.Keyword;
+            }
+            value = CssValue.Timing(new TimingFunction(true, 0, 0, 0, 0, (int)_tokens[arguments[0]].Number, position));
+            return true;
+        }
+
+        /// <summary>An animation's name: an identifier, case-sensitive, as written.</summary>
+        private bool Name(int token, out CssValue value)
+        {
+            value = default;
+            if (_tokens[token].Kind != CssTokenKind.Ident)
+                return Fail(token, "a name was expected");
+            value = CssValue.FromKeyword(_atoms.Intern(_syntax.Value(token)));
+            return true;
+        }
+
+        /// <summary>A transition-property item: all, none, or a property (a shorthand its longhands, each a number: its id; an unknown one -1, kept as CSS keeps it).</summary>
+        private bool TransitionProperty(int token, List<CssValue> items)
+        {
+            if (_tokens[token].Kind != CssTokenKind.Ident)
+                return Fail(token, "a property name was expected");
+            int keyword = Keyword(token);
+            if (keyword is CssKeywords.All or CssKeywords.None)
+            {
+                items.Add(CssValue.FromKeyword(keyword));
+                return true;
+            }
+            Span<char> name = stackalloc char[64];
+            ReadOnlySpan<char> written = _syntax.Value(token);
+            if (written.Length > name.Length)
+            {
+                items.Add(CssValue.FromNumber(-1));
+                return true;
+            }
+            name = name[..written.Length];
+            written.ToLowerInvariant(name);
+            int longhand = CssProperties.FindLonghand(name), shorthand = CssProperties.FindShorthand(name);
+            if (longhand >= 0)
+                items.Add(CssValue.FromNumber(longhand));
+            else if (shorthand >= 0)
+            {
+                foreach (CssProperty member in CssProperties.Longhands(shorthand))
+                    items.Add(CssValue.FromNumber((int)member));
+            }
+            else
+                items.Add(CssValue.FromNumber(-1));
+            return true;
+        }
+
+        /// <summary>
+        /// The transition and animation shorthands: comma-separated items, each its components in any order, into the
+        /// longhands' lists; what an item leaves out is its longhand's initial value. A first time is the duration, a second
+        /// the delay; an animation's name is whatever identifier no other part takes.
+        /// </summary>
+        private bool Motion(bool animation, List<(int Start, int End)> components, CssValue[] values)
+        {
+            int count = animation ? 7 : 4;
+            var lists = new List<CssValue>[count];
+            for (int i = 0; i < count; i++)
+                lists[i] = new List<CssValue>();
+            var item = new CssValue[count];
+            int index = 0;
+            for (int at = 0; at <= components.Count; at++)
+            {
+                if (at < components.Count && _tokens[components[at].Start].Kind != CssTokenKind.Comma)
+                    continue;
+                // An item: the components since the last comma.
+                Array.Clear(item);
+                int times = 0;
+                for (int c = index; c < at; c++)
+                {
+                    (int start, int end) = components[c];
+                    const int duration = 1, timing = 2, delay = 3;          // the same places in both shorthands' longhand lists
+                    if (_tokens[start].Kind == CssTokenKind.Dimension && Time(start, out CssValue time))
+                    {
+                        if (times == 2)
+                            return Fail(start, "an item has at most two times");
+                        item[times++ == 0 ? duration : delay] = time;
+                        continue;
+                    }
+                    if (item[timing].Kind == CssValueKind.None && (_tokens[start].Kind == CssTokenKind.Function || Keyword(start) is int k && Array.IndexOf(TimingKeywords, k) >= 0)
+                        && Timing(start, end, out CssValue function))
+                    {
+                        item[timing] = function;
+                        continue;
+                    }
+                    if (!animation)
+                    {
+                        var properties = new List<CssValue>();
+                        if (item[0].Kind != CssValueKind.None || !TransitionProperty(start, properties) || properties.Count != 1)
+                            return Fail(start, "an item names one property");
+                        item[0] = properties[0];
+                        continue;
+                    }
+                    int keyword = Keyword(start);
+                    if (item[4].Kind == CssValueKind.None && (keyword == CssKeywords.Infinite || _tokens[start].Kind == CssTokenKind.Number)
+                        && (KeywordOr(start, CssKeywords.Infinite, out CssValue iterations) || NonNegativeNumber(start, out iterations)))
+                        item[4] = iterations;
+                    else if (item[5].Kind == CssValueKind.None && Array.IndexOf(DirectionKeywords, keyword) >= 0)
+                        item[5] = CssValue.FromKeyword(keyword);
+                    else if (item[6].Kind == CssValueKind.None && Array.IndexOf(FillKeywords, keyword) >= 0 && keyword != CssKeywords.None)
+                        item[6] = CssValue.FromKeyword(keyword);
+                    else if (item[0].Kind == CssValueKind.None && (keyword == CssKeywords.None || Name(start, out _)))
+                        item[0] = keyword == CssKeywords.None ? CssValue.FromKeyword(CssKeywords.None) : CssValue.FromKeyword(_atoms.Intern(_syntax.Value(start)));
+                    else
+                        return Fail(start, "this part of an animation item is given twice or not understood");
+                }
+                if (at == index && components.Count > 0)
+                    return Fail(at < components.Count ? components[at].Start : components[^1].Start, "an item is empty");
+                for (int i = 0; i < count; i++)
+                    lists[i].Add(item[i].Kind != CssValueKind.None ? item[i] : MotionInitial(animation, i));
+                index = at + 1;
+            }
+            for (int i = 0; i < count; i++)
+                values[i] = CssValue.List(new ValueList(lists[i].ToArray()));
+            return true;
+        }
+
+        private static CssValue MotionInitial(bool animation, int index) => (animation, index) switch
+        {
+            (false, 0) => CssValue.FromKeyword(CssKeywords.All),
+            (_, 1) or (_, 3) => CssValue.Seconds(0),
+            (_, 2) => CssValue.FromKeyword(CssKeywords.Ease),
+            (true, 0) => CssValue.FromKeyword(CssKeywords.None),
+            (true, 4) => CssValue.FromNumber(1),
+            (true, 5) => CssValue.FromKeyword(CssKeywords.Normal),
+            _ => CssValue.FromKeyword(CssKeywords.None),
+        };
 
         private static readonly int[] VerticalAlignKeywords =
             [CssKeywords.Baseline, CssKeywords.Sub, CssKeywords.Super, CssKeywords.TextTop, CssKeywords.TextBottom, CssKeywords.Middle, CssKeywords.Top, CssKeywords.Bottom];

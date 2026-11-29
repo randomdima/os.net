@@ -126,7 +126,8 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
     {
         int blink = pointer.Tick();
-        int wait = blink >= 0 ? Math.Min(250, blink) : 250;
+        // While something animates, frames follow one another, paced by presentation; otherwise wait for input or the caret.
+        int wait = page.View.NeedsFrames ? 0 : blink >= 0 ? Math.Min(250, blink) : 250;
         if (!pointer.Process(wait))
             stopping.WaitHandle.WaitOne(wait);
         pointer.Tick();

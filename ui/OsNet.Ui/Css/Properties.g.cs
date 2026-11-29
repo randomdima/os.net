@@ -82,6 +82,17 @@ namespace OsNet.Ui.Css
         Order,
         RowGap,
         ColumnGap,
+        TransitionProperty,
+        TransitionDuration,
+        TransitionDelay,
+        TransitionTimingFunction,
+        AnimationName,
+        AnimationDuration,
+        AnimationDelay,
+        AnimationTimingFunction,
+        AnimationIterationCount,
+        AnimationDirection,
+        AnimationFillMode,
     }
 
     public enum CssShorthand : byte
@@ -105,6 +116,8 @@ namespace OsNet.Ui.Css
         Background,
         TextDecoration,
         Outline,
+        Transition,
+        Animation,
         Font,
     }
 
@@ -125,6 +138,7 @@ namespace OsNet.Ui.Css
         Decoration,
         Font,
         Flex,
+        Motion,
     }
 
     /// <summary>The value grammars CssValueParser implements.</summary>
@@ -152,6 +166,13 @@ namespace OsNet.Ui.Css
         FlexBasis,
         Integer,
         Gap,
+        PropertyList,
+        TimeList,
+        TimingList,
+        NameList,
+        CountList,
+        DirectionList,
+        FillList,
     }
 
     public enum CssExpansion : byte
@@ -162,6 +183,8 @@ namespace OsNet.Ui.Css
         Border,
         Flex,
         Font,
+        Transition,
+        Animation,
     }
 
     /// <summary>Keyword atoms: CSS keywords are matched without regard to ASCII case, so they are interned lower-cased.</summary>
@@ -235,42 +258,61 @@ namespace OsNet.Ui.Css
         public const int Baseline = KnownAtoms.Count + 65;
         public const int SelfStart = KnownAtoms.Count + 66;
         public const int SelfEnd = KnownAtoms.Count + 67;
-        public const int Medium = KnownAtoms.Count + 68;
-        public const int Thin = KnownAtoms.Count + 69;
-        public const int Thick = KnownAtoms.Count + 70;
-        public const int Bold = KnownAtoms.Count + 71;
-        public const int Bolder = KnownAtoms.Count + 72;
-        public const int Lighter = KnownAtoms.Count + 73;
-        public const int Smaller = KnownAtoms.Count + 74;
-        public const int Larger = KnownAtoms.Count + 75;
-        public const int Currentcolor = KnownAtoms.Count + 76;
-        public const int Transparent = KnownAtoms.Count + 77;
-        public const int XxSmall = KnownAtoms.Count + 78;
-        public const int XSmall = KnownAtoms.Count + 79;
-        public const int Large = KnownAtoms.Count + 80;
-        public const int XLarge = KnownAtoms.Count + 81;
-        public const int XxLarge = KnownAtoms.Count + 82;
-        public const int XxxLarge = KnownAtoms.Count + 83;
-        public const int Super = KnownAtoms.Count + 84;
-        public const int TextTop = KnownAtoms.Count + 85;
-        public const int TextBottom = KnownAtoms.Count + 86;
-        public const int Middle = KnownAtoms.Count + 87;
-        public const int Top = KnownAtoms.Count + 88;
-        public const int Bottom = KnownAtoms.Count + 89;
-        public const int Underline = KnownAtoms.Count + 90;
-        public const int Overline = KnownAtoms.Count + 91;
-        public const int LineThrough = KnownAtoms.Count + 92;
-        public const int Serif = KnownAtoms.Count + 93;
-        public const int SansSerif = KnownAtoms.Count + 94;
-        public const int Monospace = KnownAtoms.Count + 95;
-        public const int Cursive = KnownAtoms.Count + 96;
-        public const int Fantasy = KnownAtoms.Count + 97;
-        public const int SystemUi = KnownAtoms.Count + 98;
-        public const int Initial = KnownAtoms.Count + 99;
-        public const int Inherit = KnownAtoms.Count + 100;
-        public const int Unset = KnownAtoms.Count + 101;
-        public const int Revert = KnownAtoms.Count + 102;
-        public const int To = KnownAtoms.Count + 103;
+        public const int All = KnownAtoms.Count + 68;
+        public const int Ease = KnownAtoms.Count + 69;
+        public const int Linear = KnownAtoms.Count + 70;
+        public const int EaseIn = KnownAtoms.Count + 71;
+        public const int EaseOut = KnownAtoms.Count + 72;
+        public const int EaseInOut = KnownAtoms.Count + 73;
+        public const int StepStart = KnownAtoms.Count + 74;
+        public const int StepEnd = KnownAtoms.Count + 75;
+        public const int JumpStart = KnownAtoms.Count + 76;
+        public const int JumpEnd = KnownAtoms.Count + 77;
+        public const int JumpNone = KnownAtoms.Count + 78;
+        public const int JumpBoth = KnownAtoms.Count + 79;
+        public const int Infinite = KnownAtoms.Count + 80;
+        public const int Reverse = KnownAtoms.Count + 81;
+        public const int Alternate = KnownAtoms.Count + 82;
+        public const int AlternateReverse = KnownAtoms.Count + 83;
+        public const int Forwards = KnownAtoms.Count + 84;
+        public const int Backwards = KnownAtoms.Count + 85;
+        public const int Both = KnownAtoms.Count + 86;
+        public const int Medium = KnownAtoms.Count + 87;
+        public const int Thin = KnownAtoms.Count + 88;
+        public const int Thick = KnownAtoms.Count + 89;
+        public const int Bold = KnownAtoms.Count + 90;
+        public const int Bolder = KnownAtoms.Count + 91;
+        public const int Lighter = KnownAtoms.Count + 92;
+        public const int Smaller = KnownAtoms.Count + 93;
+        public const int Larger = KnownAtoms.Count + 94;
+        public const int Currentcolor = KnownAtoms.Count + 95;
+        public const int Transparent = KnownAtoms.Count + 96;
+        public const int XxSmall = KnownAtoms.Count + 97;
+        public const int XSmall = KnownAtoms.Count + 98;
+        public const int Large = KnownAtoms.Count + 99;
+        public const int XLarge = KnownAtoms.Count + 100;
+        public const int XxLarge = KnownAtoms.Count + 101;
+        public const int XxxLarge = KnownAtoms.Count + 102;
+        public const int Super = KnownAtoms.Count + 103;
+        public const int TextTop = KnownAtoms.Count + 104;
+        public const int TextBottom = KnownAtoms.Count + 105;
+        public const int Middle = KnownAtoms.Count + 106;
+        public const int Top = KnownAtoms.Count + 107;
+        public const int Bottom = KnownAtoms.Count + 108;
+        public const int Underline = KnownAtoms.Count + 109;
+        public const int Overline = KnownAtoms.Count + 110;
+        public const int LineThrough = KnownAtoms.Count + 111;
+        public const int Serif = KnownAtoms.Count + 112;
+        public const int SansSerif = KnownAtoms.Count + 113;
+        public const int Monospace = KnownAtoms.Count + 114;
+        public const int Cursive = KnownAtoms.Count + 115;
+        public const int Fantasy = KnownAtoms.Count + 116;
+        public const int SystemUi = KnownAtoms.Count + 117;
+        public const int Initial = KnownAtoms.Count + 118;
+        public const int Inherit = KnownAtoms.Count + 119;
+        public const int Unset = KnownAtoms.Count + 120;
+        public const int Revert = KnownAtoms.Count + 121;
+        public const int To = KnownAtoms.Count + 122;
         public const int Pre = KnownAtoms.Pre;       // also an element or attribute name
         public const int Content = KnownAtoms.Content;       // also an element or attribute name
         public const int Small = KnownAtoms.Small;       // also an element or attribute name
@@ -347,6 +389,25 @@ namespace OsNet.Ui.Css
             "baseline",
             "self-start",
             "self-end",
+            "all",
+            "ease",
+            "linear",
+            "ease-in",
+            "ease-out",
+            "ease-in-out",
+            "step-start",
+            "step-end",
+            "jump-start",
+            "jump-end",
+            "jump-none",
+            "jump-both",
+            "infinite",
+            "reverse",
+            "alternate",
+            "alternate-reverse",
+            "forwards",
+            "backwards",
+            "both",
             "medium",
             "thin",
             "thick",
@@ -388,8 +449,8 @@ namespace OsNet.Ui.Css
 
     public static partial class CssProperties
     {
-        public const int Count = 74;
-        public const int ShorthandCount = 20;
+        public const int Count = 85;
+        public const int ShorthandCount = 22;
 
         private static readonly string[] LonghandNames =
         [
@@ -467,6 +528,17 @@ namespace OsNet.Ui.Css
             "order",
             "row-gap",
             "column-gap",
+            "transition-property",
+            "transition-duration",
+            "transition-delay",
+            "transition-timing-function",
+            "animation-name",
+            "animation-duration",
+            "animation-delay",
+            "animation-timing-function",
+            "animation-iteration-count",
+            "animation-direction",
+            "animation-fill-mode",
         ];
 
         private static readonly bool[] InheritedFlags =
@@ -533,6 +605,17 @@ namespace OsNet.Ui.Css
             true,
             true,
             true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
             false,
             false,
             false,
@@ -623,6 +706,17 @@ namespace OsNet.Ui.Css
             CssGroup.Flex,
             CssGroup.Flex,
             CssGroup.Flex,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
+            CssGroup.Motion,
         ];
 
         /// <summary>Each property's place in its group's values.</summary>
@@ -702,6 +796,17 @@ namespace OsNet.Ui.Css
             9,
             10,
             11,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
         ];
 
         /// <summary>How many properties each group holds.</summary>
@@ -721,6 +826,7 @@ namespace OsNet.Ui.Css
             2,
             5,
             12,
+            11,
         ];
 
         /// <summary>Per group, a bit per slot whose property needs only a repaint when it changes (properties.txt's "paint").</summary>
@@ -740,6 +846,7 @@ namespace OsNet.Ui.Css
             0x3UL,
             0x0UL,
             0x0UL,
+            0x7FFUL,
         ];
 
         private static readonly CssGrammar[] Grammars =
@@ -818,6 +925,17 @@ namespace OsNet.Ui.Css
             CssGrammar.Integer,
             CssGrammar.Gap,
             CssGrammar.Gap,
+            CssGrammar.PropertyList,
+            CssGrammar.TimeList,
+            CssGrammar.TimeList,
+            CssGrammar.TimingList,
+            CssGrammar.NameList,
+            CssGrammar.TimeList,
+            CssGrammar.TimeList,
+            CssGrammar.TimingList,
+            CssGrammar.CountList,
+            CssGrammar.DirectionList,
+            CssGrammar.FillList,
         ];
 
         private static readonly string[] InitialTexts =
@@ -896,6 +1014,17 @@ namespace OsNet.Ui.Css
             "0",
             "normal",
             "normal",
+            "all",
+            "0s",
+            "0s",
+            "ease",
+            "none",
+            "0s",
+            "0s",
+            "ease",
+            "1",
+            "normal",
+            "none",
         ];
 
         /// <summary>For a keyword property, the keywords it takes; else null.</summary>
@@ -975,6 +1104,17 @@ namespace OsNet.Ui.Css
             null,
             null,
             null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
         ];
 
         private static readonly string[] ShorthandNames =
@@ -998,6 +1138,8 @@ namespace OsNet.Ui.Css
             "background",
             "text-decoration",
             "outline",
+            "transition",
+            "animation",
             "font",
         ];
 
@@ -1022,6 +1164,8 @@ namespace OsNet.Ui.Css
             [CssProperty.BackgroundColor, CssProperty.BackgroundImage],
             [CssProperty.TextDecorationLine, CssProperty.TextDecorationColor],
             [CssProperty.OutlineWidth, CssProperty.OutlineStyle, CssProperty.OutlineColor],
+            [CssProperty.TransitionProperty, CssProperty.TransitionDuration, CssProperty.TransitionTimingFunction, CssProperty.TransitionDelay],
+            [CssProperty.AnimationName, CssProperty.AnimationDuration, CssProperty.AnimationTimingFunction, CssProperty.AnimationDelay, CssProperty.AnimationIterationCount, CssProperty.AnimationDirection, CssProperty.AnimationFillMode],
             [CssProperty.FontStyle, CssProperty.FontWeight, CssProperty.FontSize, CssProperty.LineHeight, CssProperty.FontFamily],
         ];
 
@@ -1046,6 +1190,8 @@ namespace OsNet.Ui.Css
             CssExpansion.AnyOrder,
             CssExpansion.AnyOrder,
             CssExpansion.AnyOrder,
+            CssExpansion.Transition,
+            CssExpansion.Animation,
             CssExpansion.Font,
         ];
 
@@ -1126,6 +1272,17 @@ namespace OsNet.Ui.Css
             "order" => 71,
             "row-gap" => 72,
             "column-gap" => 73,
+            "transition-property" => 74,
+            "transition-duration" => 75,
+            "transition-delay" => 76,
+            "transition-timing-function" => 77,
+            "animation-name" => 78,
+            "animation-duration" => 79,
+            "animation-delay" => 80,
+            "animation-timing-function" => 81,
+            "animation-iteration-count" => 82,
+            "animation-direction" => 83,
+            "animation-fill-mode" => 84,
             _ => -1,
         };
 
@@ -1151,7 +1308,9 @@ namespace OsNet.Ui.Css
             "background" => 16,
             "text-decoration" => 17,
             "outline" => 18,
-            "font" => 19,
+            "transition" => 19,
+            "animation" => 20,
+            "font" => 21,
             _ => -1,
         };
     }

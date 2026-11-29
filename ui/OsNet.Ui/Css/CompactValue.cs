@@ -48,6 +48,9 @@ namespace OsNet.Ui.Css
             CssValueKind.Inherit => CssValue.Inherit,
             CssValueKind.Unset => CssValue.Unset,
             CssValueKind.Unresolved => CssValue.Pending((UnresolvedValue)data),
+            CssValueKind.Time => CssValue.Seconds(_number),
+            CssValueKind.Timing => CssValue.Timing((TimingFunction)data),
+            CssValueKind.List => CssValue.List((ValueList)data),
             _ => default,
         };
 

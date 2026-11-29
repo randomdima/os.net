@@ -19,6 +19,7 @@ namespace OsNet.Ui.Style
 
         private readonly AtomTable _atoms;
         private readonly RuleSet _rules;
+        private readonly IReadOnlyList<CssStyleSheet> _sheets;
         private readonly Diagnostics _diagnostics;
         private readonly CssValue[] _initial = new CssValue[CssProperties.Count];
         private readonly CssValue[] _initialComputed = new CssValue[CssProperties.Count];
@@ -53,6 +54,7 @@ namespace OsNet.Ui.Style
         {
             _atoms = atoms;
             _rules = new RuleSet(sheets);
+            _sheets = sheets;
             _diagnostics = diagnostics;
             ViewportWidth = viewportWidth;
             ViewportHeight = viewportHeight;
@@ -146,6 +148,41 @@ namespace OsNet.Ui.Style
         private bool _controlsReady;
 
         /// <summary>
+        /// An element got a new computed style (Interaction-Plan.md U3.6): before and after, the cascade's both. The animator
+        /// starts transitions and animations here; it may replace the element's style with an animated one afterwards.
+        /// </summary>
+        public Action<Element, ComputedStyle, ComputedStyle> Restyled { get; set; }
+
+        /// <summary>The <c>@keyframes</c> named <paramref name="name"/> (an atom) in the sheets; the last one wins; null when none.</summary>
+        public Keyframes FindKeyframes(int name)
+        {
+            Keyframes found = null;
+            foreach (CssStyleSheet sheet in _sheets)
+            {
+                foreach (Keyframes keyframes in sheet.Keyframes)
+                {
+                    if (keyframes.Name == name)
+                        found = keyframes;
+                }
+            }
+            return found;
+        }
+
+        /// <summary>A declared value (a keyframe's) computed for <paramref name="element"/>, as the cascade would compute it there.</summary>
+        public CssValue ComputeValue(Element element, CssProperty property, CssValue value)
+        {
+            ComputedStyle style = element.Style;
+            ComputedStyle parent = (element.Parent as Element)?.Style;
+            float fontSize = style?.FontSize ?? DefaultFontSize;
+            var context = new ValueContext(fontSize, element.Parent is Document ? DefaultFontSize : _rootFontSize, ViewportWidth, ViewportHeight);
+            if (value.Kind is CssValueKind.Initial or CssValueKind.Unset && !CssProperties.IsInherited(property))
+                return _initialComputed[(int)property];
+            if (value.Kind is CssValueKind.Inherit or CssValueKind.Unset)
+                return parent?[property] ?? _initialComputed[(int)property];
+            return ValueComputer.Compute(property, value, context, parent);
+        }
+
+        /// <summary>
         /// Styles what is dirty: every subtree whose root is style-dirty, found through the child flags. Each restyled
         /// element whose computed style changed is marked for layout, or only for paint when nothing but paint-only
         /// properties changed (<see cref="ComputedStyle.Compare"/>).
@@ -180,6 +217,8 @@ namespace OsNet.Ui.Style
                     _cache.Clear();                     // rem lengths of every cached style were resolved against the old size
                 }
                 StyleChange change = ComputedStyle.Compare(before, element.Style);
+                if (change != StyleChange.None)
+                    Restyled?.Invoke(element, before, element.Style);
                 if (change == StyleChange.Layout)
                     element.MarkDirty(NodeFlags.LayoutDirty | NodeFlags.PaintDirty);
                 else if (change == StyleChange.Paint)

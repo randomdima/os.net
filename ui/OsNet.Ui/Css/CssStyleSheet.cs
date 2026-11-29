@@ -27,6 +27,16 @@ namespace OsNet.Ui.Css
         public SourceLocation Location { get; } = location;
     }
 
+    /// <summary>One keyframe of an <c>@keyframes</c> rule: its offset in 0..1 and its declarations.</summary>
+    public readonly record struct Keyframe(float Offset, CssDeclaration[] Declarations);
+
+    /// <summary>An <c>@keyframes</c> rule (CSS Animations 1 §4): its name's atom and its keyframes by offset.</summary>
+    public sealed class Keyframes(int name, Keyframe[] frames)
+    {
+        public int Name { get; } = name;
+        public Keyframe[] Frames { get; } = frames;
+    }
+
     /// <summary>
     /// A stylesheet of U1's subset (UI-Engine-Plan.md §4.4): its style rules with selectors compiled and values typed.
     /// What is outside the subset is reported with its location and otherwise ignored, as CSS ignores what it does not
@@ -34,27 +44,40 @@ namespace OsNet.Ui.Css
     /// </summary>
     public sealed class CssStyleSheet
     {
-        private CssStyleSheet(string source, CssOrigin origin, CssStyleRule[] rules)
+        private CssStyleSheet(string source, CssOrigin origin, CssStyleRule[] rules, Keyframes[] keyframes)
         {
             Source = source;
             Origin = origin;
             Rules = rules;
+            Keyframes = keyframes;
         }
 
         public string Source { get; }
         public CssOrigin Origin { get; }
         public CssStyleRule[] Rules { get; }
 
+        /// <summary>The sheet's <c>@keyframes</c> rules, in order (a later one of a name replaces an earlier one).</summary>
+        public Keyframes[] Keyframes { get; }
+
         public static CssStyleSheet Parse(string text, string source, CssOrigin origin, AtomTable atoms, Diagnostics diagnostics)
+            => Parse(text, source, origin, atoms, diagnostics, keyframesBlock: false);
+
+        private static CssStyleSheet Parse(string text, string source, CssOrigin origin, AtomTable atoms, Diagnostics diagnostics, bool keyframesBlock)
         {
             CssSyntax syntax = CssSyntax.ParseStyleSheet(text, source, diagnostics);
+            if (keyframesBlock)
+                return new CssStyleSheet(source, origin, [], []) { _syntax = syntax, _frameRules = new List<CssRuleSyntax>(syntax.Rules) };
             var values = new CssValueParser(syntax, atoms);
             var rules = new List<CssStyleRule>();
+            var keyframes = new List<Keyframes>();
             foreach (CssRuleSyntax rule in syntax.Rules)
             {
                 if (rule.IsAtRule)
                 {
-                    diagnostics.Warn(syntax.Locate(rule.AtKeyword), $"@{syntax.Value(rule.AtKeyword)} is not supported in U1; ignored");
+                    if (syntax.Value(rule.AtKeyword).Equals("keyframes", StringComparison.OrdinalIgnoreCase) && ParseKeyframes(syntax, rule, source, atoms, diagnostics) is { } parsed)
+                        keyframes.Add(parsed);
+                    else if (!syntax.Value(rule.AtKeyword).Equals("keyframes", StringComparison.OrdinalIgnoreCase))
+                        diagnostics.Warn(syntax.Locate(rule.AtKeyword), $"@{syntax.Value(rule.AtKeyword)} is not supported; ignored");
                     continue;
                 }
                 Selector[] selectors = SelectorParser.Parse(syntax, rule.PreludeStart, rule.PreludeEnd, atoms, diagnostics);
@@ -63,8 +86,64 @@ namespace OsNet.Ui.Css
                 CssDeclaration[] declarations = Declarations(syntax, values, rule.Declarations, atoms, diagnostics);
                 rules.Add(new CssStyleRule(selectors, declarations, rules.Count, syntax.Locate(rule.PreludeStart)));
             }
-            return new CssStyleSheet(source, origin, rules.ToArray());
+            return new CssStyleSheet(source, origin, rules.ToArray(), keyframes.ToArray());
         }
+
+        /// <summary>
+        /// <c>@keyframes NAME { from {...} 50% {...} to {...} }</c>: its block parsed as rules whose preludes are offsets.
+        /// An invalid offset drops its keyframe; animation properties inside are ignored, as CSS says.
+        /// </summary>
+        private static Keyframes ParseKeyframes(CssSyntax syntax, CssRuleSyntax rule, string source, AtomTable atoms, Diagnostics diagnostics)
+        {
+            int nameToken = rule.PreludeStart;
+            while (nameToken < rule.PreludeEnd && syntax.Tokens[nameToken].Kind == CssTokenKind.Whitespace)
+                nameToken++;
+            if (nameToken >= rule.PreludeEnd || syntax.Tokens[nameToken].Kind is not (CssTokenKind.Ident or CssTokenKind.String) || rule.BlockStart < 0)
+            {
+                diagnostics.Warn(syntax.Locate(rule.AtKeyword), "@keyframes needs a name and a block; ignored");
+                return null;
+            }
+            int name = atoms.Intern(syntax.Value(nameToken));
+            var frames = new List<Keyframe>();
+            if (rule.BlockEnd > rule.BlockStart)
+            {
+                CssStyleSheet inner = Parse(Text(syntax, rule.BlockStart, rule.BlockEnd), source, CssOrigin.Author, atoms, new Diagnostics(), keyframesBlock: true);
+                foreach (CssRuleSyntax frame in inner._frameRules)
+                {
+                    CssDeclaration[] declarations = Declarations(inner._syntax, new CssValueParser(inner._syntax, atoms), frame.Declarations, atoms, diagnostics);
+                    declarations = Array.FindAll(declarations, d => d.IsCustom || !CssProperties.Name(d.Property).StartsWith("animation", StringComparison.Ordinal));
+                    foreach (float offset in Offsets(inner._syntax, frame))
+                        frames.Add(new Keyframe(offset, declarations));
+                }
+            }
+            frames.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+            return new Keyframes(name, frames.ToArray());
+        }
+
+        /// <summary>A keyframe's selectors: from, to and percentages, comma-separated; none when one is invalid.</summary>
+        private static List<float> Offsets(CssSyntax syntax, CssRuleSyntax frame)
+        {
+            var offsets = new List<float>();
+            for (int i = frame.PreludeStart; i < frame.PreludeEnd; i++)
+            {
+                CssToken t = syntax.Tokens[i];
+                if (t.Kind is CssTokenKind.Whitespace or CssTokenKind.Comma)
+                    continue;
+                if (t.Kind == CssTokenKind.Percentage && t.Number is >= 0 and <= 100)
+                    offsets.Add((float)(t.Number / 100));
+                else if (t.Kind == CssTokenKind.Ident && syntax.Value(i).Equals("from", StringComparison.OrdinalIgnoreCase))
+                    offsets.Add(0);
+                else if (t.Kind == CssTokenKind.Ident && syntax.Value(i).Equals("to", StringComparison.OrdinalIgnoreCase))
+                    offsets.Add(1);
+                else
+                    return [];
+            }
+            return offsets;
+        }
+
+        // A keyframes block parsed as a sheet keeps its syntax and its rules for ParseKeyframes.
+        private CssSyntax _syntax;
+        private List<CssRuleSyntax> _frameRules;
 
         /// <summary>A style attribute's declarations (its location is the element's, given as <paramref name="source"/>).</summary>
         public static CssDeclaration[] ParseStyleAttribute(string text, string source, AtomTable atoms, Diagnostics diagnostics)

@@ -82,5 +82,16 @@ namespace OsNet.Ui.Style
         public CompactValue Order => Groups[13].Values[9];
         public CompactValue RowGap => Groups[13].Values[10];
         public CompactValue ColumnGap => Groups[13].Values[11];
+        public CompactValue TransitionProperty => Groups[14].Values[0];
+        public CompactValue TransitionDuration => Groups[14].Values[1];
+        public CompactValue TransitionDelay => Groups[14].Values[2];
+        public CompactValue TransitionTimingFunction => Groups[14].Values[3];
+        public CompactValue AnimationName => Groups[14].Values[4];
+        public CompactValue AnimationDuration => Groups[14].Values[5];
+        public CompactValue AnimationDelay => Groups[14].Values[6];
+        public CompactValue AnimationTimingFunction => Groups[14].Values[7];
+        public CompactValue AnimationIterationCount => Groups[14].Values[8];
+        public CompactValue AnimationDirection => Groups[14].Values[9];
+        public CompactValue AnimationFillMode => Groups[14].Values[10];
     }
 }

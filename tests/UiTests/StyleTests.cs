@@ -104,6 +104,9 @@ internal static class ChromiumFormat
                 return Px(value.Number * style.FontSize);
             case CssProperty.FontWeight:
                 return Number(value.Number);
+            case CssProperty.TransitionProperty:
+                // Property ids as their names.
+                return string.Join(", ", ((ValueList)value.Data!).Items.Select(i => i.Kind == CssValueKind.Number ? CssProperties.Name((CssProperty)(int)i.Number) : atoms.Name(i.Keyword)));
             case CssProperty.TextDecorationLine:
                 if (value.Kind == CssValueKind.Keyword)
                     return "none";
@@ -125,6 +128,11 @@ internal static class ChromiumFormat
         CssValueKind.Color => Color(value.Rgba),
         CssValueKind.FontFamilies => string.Join(", ", ((FontFamily[])value.Data!).Select(f => f.IsGeneric || !f.Name.Contains(' ') ? f.Name : "\"" + f.Name + "\"")),
         CssValueKind.LinearGradient => Gradient((LinearGradient)value.Data!, style, atoms),
+        CssValueKind.Time => Number(value.Number) + "s",
+        CssValueKind.Timing => value.Data is TimingFunction { Steps: true } steps
+            ? $"steps({steps.Count}{(steps.Position == CssKeywords.End ? "" : ", " + atoms.Name(steps.Position))})"
+            : value.Data is TimingFunction bezier ? $"cubic-bezier({Number(bezier.X1)}, {Number(bezier.Y1)}, {Number(bezier.X2)}, {Number(bezier.Y2)})" : null,
+        CssValueKind.List => string.Join(", ", ((ValueList)value.Data!).Items.Select(i => Value(i, style, atoms))),
         _ => null,
     };
 

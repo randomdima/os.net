@@ -11,7 +11,8 @@
 # Shorthands:  NAME = LONGHANDS | EXPANSION
 #   box4: one to four values, top right bottom left (corners: top-left top-right bottom-right bottom-left);
 #   pair: one or two values; any-order: each value to the first longhand whose grammar takes it, the rest initial;
-#   border: any-order over width, style and colour, set on every side; flex, font: their own grammars.
+#   border: any-order over width, style and colour, set on every side; flex, font: their own grammars;
+#   transition, animation: comma-separated items, each any-order, into the longhands' lists (CSS Transitions §2.5, Animations §3.10).
 # Keywords:    keywords: K...   (atoms that grammars use besides the keyword lists)
 
 # ---- box
@@ -77,6 +78,18 @@ flex-basis | not | flex | flex-basis | auto
 order | not | flex | integer | 0
 row-gap column-gap | not | flex | gap | normal
 
+# ---- motion (Interaction-Plan.md §4.8, U3.6): comma-separated lists, one item per transition or animation
+transition-property | not | motion | property-list | all | paint
+transition-duration transition-delay | not | motion | time-list | 0s | paint
+transition-timing-function | not | motion | timing-list | ease | paint
+animation-name | not | motion | name-list | none | paint
+animation-duration animation-delay | not | motion | time-list | 0s | paint
+animation-timing-function | not | motion | timing-list | ease | paint
+animation-iteration-count | not | motion | count-list | 1 | paint
+animation-direction | not | motion | direction-list | normal | paint
+animation-fill-mode | not | motion | fill-list | none | paint
+keywords: all ease linear ease-in ease-out ease-in-out step-start step-end jump-start jump-end jump-none jump-both infinite reverse alternate alternate-reverse forwards backwards both
+
 # ---- shorthands
 margin = margin-top margin-right margin-bottom margin-left | box4
 padding = padding-top padding-right padding-bottom padding-left | box4
@@ -97,6 +110,8 @@ flex = flex-grow flex-shrink flex-basis | flex
 background = background-color background-image | any-order
 text-decoration = text-decoration-line text-decoration-color | any-order
 outline = outline-width outline-style outline-color | any-order
+transition = transition-property transition-duration transition-timing-function transition-delay | transition
+animation = animation-name animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode | animation
 font = font-style font-weight font-size line-height font-family | font
 
 keywords: auto none normal medium thin thick bold bolder lighter smaller larger content currentcolor transparent

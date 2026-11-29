@@ -144,7 +144,7 @@ public class CssValueTests
         Assert.True(sheet.Rules[0].Declarations[^1].Important);
         Assert.Equal("page.css:3:1", sheet.Rules[0].Location.ToString());
         Assert.Equal(
-            ["page.css:1:1: warning: @media is not supported in U1; ignored",
+            ["page.css:1:1: warning: @media is not supported; ignored",
              "page.css:2:3: warning: ':indeterminate' is not a pseudo-class the engine knows; the rule is dropped"],
             Enumerable.Range(0, diagnostics.Count).Select(i => diagnostics[i].ToString()));
     }

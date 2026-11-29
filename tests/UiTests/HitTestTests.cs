@@ -12,7 +12,7 @@ namespace OsNet.Ui.Tests;
 public class HitTestTests
 {
     /// <summary>A document from markup, styled, laid out at 400×300 and painted.</summary>
-    internal static (Document Document, DocumentView View) Page(string markup)
+    internal static (Document Document, DocumentView View) Page(string markup, Action<DocumentView> before = null)
     {
         var atoms = new AtomTable();
         var diagnostics = new Diagnostics();
@@ -25,6 +25,7 @@ public class HitTestTests
         }
         Assert.True(diagnostics.Errors == 0, string.Join("\n", diagnostics));
         var view = new DocumentView(document, new StyleEngine(atoms, sheets, 400, 300, diagnostics), new LayoutEngine(TextPorts.Vendored, diagnostics));
+        before?.Invoke(view);
         view.Update(400, 300);
         return (document, view);
     }

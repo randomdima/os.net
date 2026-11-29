@@ -20,6 +20,30 @@ namespace OsNet.Ui.Css
         Initial,
         Inherit,
         Unset,
+
+        /// <summary>A time (Interaction-Plan.md U3.6): <see cref="CssValue.Number"/> in seconds.</summary>
+        Time,
+
+        /// <summary>A timing function written as a function: a <see cref="TimingFunction"/> in <see cref="CssValue.Data"/>.</summary>
+        Timing,
+
+        /// <summary>A comma-separated list (the transition and animation longhands): a <see cref="ValueList"/> in <see cref="CssValue.Data"/>.</summary>
+        List,
+    }
+
+    /// <summary><c>cubic-bezier(x1, y1, x2, y2)</c>, or <c>steps(count, position)</c> with the position a keyword atom (CSS Easing 1).</summary>
+    public sealed record TimingFunction(bool Steps, float X1, float Y1, float X2, float Y2, int Count, int Position);
+
+    /// <summary>A list value's items, compared item by item so that equal lists share computed groups.</summary>
+    public sealed class ValueList(CssValue[] items) : IEquatable<ValueList>
+    {
+        public CssValue[] Items { get; } = items;
+
+        public bool Equals(ValueList other) => other != null && Items.AsSpan().SequenceEqual(other.Items);
+
+        public override bool Equals(object obj) => obj is ValueList other && Equals(other);
+
+        public override int GetHashCode() => Items.Length;
     }
 
     /// <summary>The length units of U1's subset (UI-Plan.md §4.5); percentages are their own kind.</summary>
@@ -73,6 +97,9 @@ namespace OsNet.Ui.Css
         public static CssValue Gradient(LinearGradient gradient) => new CssValue(CssValueKind.LinearGradient, data: gradient);
         public static CssValue Families(FontFamily[] families) => new CssValue(CssValueKind.FontFamilies, data: families);
         public static CssValue Pending(UnresolvedValue value) => new CssValue(CssValueKind.Unresolved, data: value);
+        public static CssValue Seconds(float seconds) => new CssValue(CssValueKind.Time, seconds);
+        public static CssValue Timing(TimingFunction function) => new CssValue(CssValueKind.Timing, data: function);
+        public static CssValue List(ValueList list) => new CssValue(CssValueKind.List, data: list);
 
         public bool IsKeyword(int atom) => Kind == CssValueKind.Keyword && Keyword == atom;
 

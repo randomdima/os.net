@@ -36,8 +36,15 @@ namespace OsNet.Ui
         {
             (this.document, this.style, this.layout) = (document, style, layout);
             Scroll = new ScrollState(document, layout);
+            Animations = new Animation.Animations(style);
             _painter = new Painter(layout, Scroll);
         }
+
+        /// <summary>The view's transitions and animations (Interaction-Plan.md §4.8): while <see cref="Animation.Animations.NeedsFrames"/>, call <see cref="Update"/> every frame.</summary>
+        public Animation.Animations Animations { get; }
+
+        /// <summary>Something moves: the viewer should draw again at the display's rate rather than wait for input.</summary>
+        public bool NeedsFrames => Animations.NeedsFrames;
 
         /// <summary>The scroll offsets this view paints with (Interaction-Plan.md §4.6).</summary>
         public ScrollState Scroll { get; }
@@ -62,10 +69,14 @@ namespace OsNet.Ui
                 style.SetViewport(width, height, document);
                 (_width, _height) = (width, height);
             }
+            if (Animations.Count > 0)
+                Animations.Apply();                     // this frame's values, marking what they change
             if ((document.Flags & NodeFlags.AnyDirty) == 0)
                 return ViewChange.None;
             long start = Stopwatch.GetTimestamp();
             style.Style(document);
+            if ((document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty)) != 0)
+                style.Style(document);                  // descendants of an element whose inherited values animate
             long styled = Stopwatch.GetTimestamp();
             StyleMilliseconds = Milliseconds(start, styled);
             ViewChange change;

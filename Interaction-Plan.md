@@ -485,3 +485,24 @@ Each stage is a commit with its own tests, and results go into §9.
 - **A double click** (two presses within 500 ms and 4 px) selects the word there, or the run of other characters.
 - **Tests:** `EditingTests` covers a press at a boundary, a drag past the start, a double click on a word, and a press on a text area's second line.
 - **Venus suite:** a tablet click at the end of `10-forms.html`'s Name field, then " Jr" typed on the virtio keyboard (Shift for the capital) and Tab, which commits it: htmlview prints `change on input#name.field: value 'Jane Doe Jr'`.
+
+**U3.6 part 1 result (2026-11-29).** CSS transitions and animations in the engine, for colours, opacity, lengths and numbers.
+
+- **Values:**
+  - New kinds: times (`s`, `ms`, as seconds); timing functions (the keywords, `cubic-bezier()`, `steps()` with every position); comma-separated lists (`ValueList`, compared item by item, so equal lists share groups).
+  - The `transition-*` and `animation-*` longhands are lists, in a `motion` group of their own.
+  - `transition` and `animation` expand comma-separated items in any order: a first time is the duration, a second the delay, and an animation's name is whatever identifier nothing else takes.
+  - `transition-property` names longhands or shorthands (expanded); unknown names are kept and match nothing.
+- **`@keyframes`:** `from`, `to` and percentage offsets, several per keyframe. Animation properties inside are ignored, and a later rule of a name wins. Other at-rules are still reported and ignored.
+- **`Animations`:** the animation layer, one per `DocumentView`.
+  - A restyle (`StyleEngine.Restyled`) starts a transition for each property that changed, is listed in `transition-property`, has a duration or delay, and interpolates. It starts and stops animations by `animation-name`.
+  - Each frame, `Apply` writes the values at the frame's time into the element's shown style: a private copy of its cascaded style in which only the animated groups are its own. Frames therefore allocate nothing.
+  - Paint-only properties then repaint, others lay out again. An inherited property restyles the descendants in a second style pass, so they inherit the animated value.
+  - Transitions apply over animations, as the cascade orders them. Delays and fill modes are kept, along with iteration counts (fractional and infinite) and the four directions. A keyframe interval is eased by the animation's timing function.
+  - Colours mix in premultiplied sRGB. Lengths, percentages and numbers interpolate linearly. Other values flip halfway in animations and do not transition.
+  - An interrupted transition restarts from where it is (no reversing shortening).
+- **`DocumentView.NeedsFrames`** says something moves. htmlview then draws frame after frame, paced by presentation, and waits for input again once everything has ended or holds.
+- **Tests:**
+  - `AnimationTests` covers shorthands into lists, keyframes, invalid times, easing curves, a colour and a delayed width transition (repaint, then layout), an alternating animation with fill modes, an inherited colour reaching a child, and zero bytes allocated per animated frame once warm.
+  - The Chromium style dumps gained the motion longhands, and they match.
+- **Left:** `transform` and `transform-origin`, which need the renderer to draw transformed primitives (part 2); presentation for motion with MAILBOX and S44 or the copy path, and the check in the guest (part 3).
