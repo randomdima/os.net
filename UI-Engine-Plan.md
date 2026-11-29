@@ -297,16 +297,16 @@ flowchart LR
 
 ## 7. Budgets
 
-Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spike's "OS UI" page of about 3,000 elements and its stylesheet. U1.9 records the measured numbers, and these targets are revised against them.
+Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spike's "OS UI" page of about 3,000 elements and its stylesheet. U1.9 recorded the measured numbers (§11). The user revised the style, restyle and layout targets with them after U1.10 (2026-11-29); the cascade's redesign is Tech-Debt S43.
 
 | Stage | Target | Spike |
 |---|---|---|
 | Parse markup | ≤ 0.5 ms | 0.69 ms, with `Dictionary` atoms |
 | Parse CSS and build the index | ≤ 0.5 ms | 0.34 ms |
-| Style every element | ≤ 1.5 ms | 1.08 ms |
-| Restyle a subtree of about 200 elements | ≤ 0.1 ms | 0.067 ms |
+| Style every element | ≤ 5 ms (revised from 1.5 ms, U1.10) | 1.08 ms |
+| Restyle a subtree of about 200 elements | ≤ 0.15 ms (revised from 0.1 ms, U1.10) | 0.067 ms |
 | Shape the page's text, cold cache | ≤ 2 ms | SixLabors.Fonts: 1.76 ms per 10,000 characters |
-| Lay out the page | ≤ 3 ms | — |
+| Lay out the page | ≤ 5 ms (revised from 3 ms, U1.10) | — |
 | Build the display list | ≤ 1 ms | — |
 | Record, submit and present a frame | ≤ 0.2 ms CPU | about 0.1 ms (GPU-Plan V4) |
 | File to first frame shown | ≤ 50 ms, after the first-use costs below | — |
@@ -779,3 +779,8 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **Conclusion:** halving any one part moves the total by less than the host's noise. Reaching 1.5 ms would take a different design, such as the U1 spike prototype's typed declarations applied straight into typed groups, with no generic values in the cascade. That is not tuning.
   - Restyling a subtree, the interactive path (U3), takes 0.12–0.13 ms against its 0.1 ms target, with nothing allocated.
   - The budget is for the user to revise, or the design to change.
+
+**U1.10 result (closed, 2026-11-29).** The user revised the budgets on U1.10's numbers: style-all ≤ 5 ms, restyle ≤ 0.15 ms, layout ≤ 5 ms (§7).
+- The cascade redesign that 1.5 ms would need is Tech-Debt S43.
+- Continuous presents through blob scanout hanging in the Venus guest is S44.
+- With that, U1 is done: static HTML and CSS from a file shown full screen by the managed engine on Vulkan, matching Chromium's references.
