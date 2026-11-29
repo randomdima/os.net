@@ -689,6 +689,33 @@ def drive_tasks(machine):
     return []
 
 
+def drive_desktop(machine):
+    """
+    An action on the system UI (System-UI-Plan.md U5.2), by keyboard: Tab into the filter, "hello" and Enter start hello
+    (which ends by itself); the filter emptied, "greets" and Enter start greetserver; Tab past its launch button to its
+    Stop, and Enter stops it.
+    """
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    def press(*names):
+        for name in names:
+            machine.input_events([key(name, True)])
+            machine.input_events([key(name, False)])
+
+    try:
+        time.sleep(0.5)
+        press("tab", "h", "e", "l", "l", "o", "ret")
+        time.sleep(2)
+        press(*["backspace"] * 5, "g", "r", "e", "e", "t", "s", "ret")
+        time.sleep(2)
+        press("tab", "tab", "ret")
+        time.sleep(2)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"desktop: {e}"]
+    return []
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -1057,6 +1084,10 @@ VENUS_STEPS = [
     # Components-Plan.md U4.2: a list made in code: added to, filtered as typed, an item removed.
     Step("run tasklist 8", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
                             "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
+    # System-UI-Plan.md U5.2: the system UI starts an app that ends, and one that it stops, all by keys.
+    Step("run desktop 9", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
+                           "desktop: started greetserver as ", "desktop: stopped greetserver (", "desktop exited with 0"],
+         PROMPT, (b"first frame presented", drive_desktop)),
     # Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
     Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                  "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],

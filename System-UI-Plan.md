@@ -172,3 +172,32 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
   For example: "up 5397 ms, 4 CPUs, busy 1552 ms, 141 of 511 MiB free, heap 21 MiB, 11 collections, network 10.0.2.15".
 - **Not yet:** an app's stdin from the UI (output only, as §8 left open); a command registry (the shell's commands stay one switch).
+
+**U5.2 result (done, 2026-11-29).** The system UI app, `desktop` (`apps/Desktop`), in Razor:
+
+- **One page:**
+  - a launcher of the installed apps (`IAppManager.List()`) with a filter field (Enter starts the first match);
+  - the running apps, newest first, with id, name, state or exit code, and Stop; the last eight ended ones stay listed;
+  - the selected app's captured output, which follows it as it is written.
+- **Live, without polling:**
+  - the list follows `WaitForChangeAsync`;
+  - the output view follows `WaitForOutputAsync`;
+  - their continuations run on the UI thread through the dispatcher's synchronization context.
+
+  The UI loop wakes at least every 250 ms, so a change is shown within that. A wake on queued work is left for when latency asks for it.
+- **Apps the desktop starts have their output captured;** it does not reach the console.
+- **`RazorHost.Run`** takes the services the components inject (`configureServices`).
+- **Venus suite:** `run desktop 9` driven by keys:
+  - Tab, "hello", Enter: hello starts, and ends with 0;
+  - the filter emptied, "greets", Enter: greetserver starts;
+  - Tab twice and Enter: its Stop stops it.
+
+  On stock .NET, `DesktopTests` drives the same page over a fake app manager.
+- **Numbers from that run** (cold, no code-cache unit for `desktop` yet):
+  - first render 145 ms and 9.9 MB;
+  - first frame 20.5 ms;
+  - frame on the app thread median 0.78 ms, p90 14.1 ms (a list change is a full layout, Tech-Debt S51);
+  - input to presented median 14.5 ms.
+
+  U5.6 measures properly.
+- **Not yet:** booting into it. Until the screen hand-off (U5.3), a UI holding the lease would keep every other screen app out, so it starts on request.

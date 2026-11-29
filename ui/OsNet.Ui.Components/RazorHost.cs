@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using OsNet.Ui.App;
 
 namespace OsNet.Ui.Components;
@@ -11,8 +12,9 @@ public static class RazorHost
     /// Renders <typeparamref name="T"/> into the element <paramref name="containerId"/> of the <paramref name="shell"/>
     /// markup and runs it full screen for <paramref name="seconds"/> (0: until stopped). It prints, as <paramref name="app"/>, what
     /// the first render cost, and at the end what the last event cost; returns the host's exit code.
+    /// <paramref name="configureServices"/> adds what the components inject (the host's services they use).
     /// </summary>
-    public static int Run<T>(string app, string shell, int seconds, string containerId = "app") where T : IComponent
+    public static int Run<T>(string app, string shell, int seconds, string containerId = "app", Action<IServiceCollection> configureServices = null) where T : IComponent
     {
         (var text, var glyphs) = UiHost.LoadText();
         var page = new UiPage(Path.Combine(AppContext.BaseDirectory, app + ".html"), shell, text, glyphs);
@@ -20,7 +22,10 @@ public static class RazorHost
             Console.WriteLine($"{app}: {diagnostic}");
         long start = Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
         // Disposed at the end: the renderer is referenced from Components' statics until then, which would keep the app loaded.
-        using var renderer = new DomRenderer(page.Document);
+        var services = new ServiceCollection().AddUiComponents();
+        configureServices?.Invoke(services);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        using var renderer = new DomRenderer(page.Document, provider);
         Task rendered = renderer.AddComponentAsync<T>(page.Document.GetElementById(containerId));
         // Not waited for: a component that awaits as it initialises finishes through the pump, between frames.
         Console.WriteLine($"{app}: first render {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {(GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024} KiB allocated");

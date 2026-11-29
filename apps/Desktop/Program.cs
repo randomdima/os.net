@@ -1,0 +1,39 @@
+using Microsoft.Extensions.DependencyInjection;
+using OsNet.Apps;
+using OsNet.Ui.Components;
+
+// desktop [SECONDS]: os.net's system UI (System-UI-Plan.md U5.2): the installed apps to start, the running ones with
+// their state and a Stop, and the captured output of the one selected. Razor components (DesktopRoot) on the engine.
+const string App = "desktop";
+int seconds = args.Length > 0 && int.TryParse(args[0], out int s) ? s : 0;
+
+const string Shell = """
+    <!DOCTYPE html>
+    <html><head><style>
+    body { margin: 0; font-family: sans-serif; font-size: 15px; background: #0f172a; color: #e2e8f0; }
+    .desktop { display: flex; flex-direction: column; min-height: 100vh; }
+    header { display: flex; justify-content: space-between; padding: 10px 18px; background: #1e293b; border-bottom: 1px solid #334155; }
+    .brand { font-weight: bold; }
+    .summary { color: #94a3b8; }
+    main { display: flex; gap: 16px; padding: 16px; }
+    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+    #launcher { width: 260px; }
+    #running { width: 420px; }
+    #output { flex-grow: 1; }
+    h2 { margin: 0 0 10px 0; font-size: 16px; color: #cbd5e1; }
+    input { width: 220px; margin-bottom: 8px; }
+    .apps { height: 560px; overflow: auto; }
+    .launch { display: block; width: 220px; margin-bottom: 4px; text-align: left; padding: 3px 8px; }
+    .row { display: flex; gap: 10px; padding: 4px 6px; border-bottom: 1px solid #334155; }
+    .row.selected { background: #334155; }
+    .id { width: 32px; color: #94a3b8; }
+    .name { width: 120px; }
+    .state { width: 150px; color: #94a3b8; }
+    pre { margin: 0; font-family: monospace; font-size: 13px; white-space: pre-wrap; height: 560px; overflow: auto; }
+    </style></head>
+    <body><div id="app"></div></body></html>
+    """;
+
+IServiceProvider host = OsNet.Runtime.App.Services;
+return RazorHost.Run<Desktop.DesktopRoot>(App, Shell, seconds,
+    configureServices: services => services.AddSingleton((IAppManager)host.GetService(typeof(IAppManager))));
