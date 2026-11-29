@@ -68,7 +68,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
   - The saved state is sized from CPUID on every path that saves it (context switch, interrupt entry, any nested save).
   - Cached code stays keyed to the ISA fingerprint, which P8 already does.
   - The kernel image keeps its v2 floor.
-- **S4: the fixed cost of each collection (R32), then precise roots (R29).** R32's part is done (results in §14); precise roots have a sub-plan of their own ([GC-Roots-Plan.md](GC-Roots-Plan.md)).
+- **S4: the fixed cost of each collection (R32), then precise roots (R29).** R32's part is done (results in §14); precise roots have a sub-plan of their own ([GC-Roots-Plan.md](../code/GC-Roots-Plan.md)).
   - **R32:** avoid the full collections the host triggers when an app stops where a younger generation suffices, and shrink stack scanning to what is live.
   - **R29:** keep the GC info P8 already stores, decode it with upstream's decoder, add transition frames for P/Invoke and helper calls, and add safe points or return-address hijacking. This also lets stop become preemptive (C30) and tightens unload timing (C31).
   - **Gen0 budget:** retune it on KVM.
@@ -116,7 +116,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - ~~**D40 resolution**~~: settled in S0 as (c), accept the tax: it is not measurable (§8). (a) returns only if S1's run-time-dependent answers measure a gain they cannot get otherwise; call binding (E30, §10) did not need it.
 - ~~**The pool's spin before parking**~~: settled in §13 (OS-Plan D60). An idle worker parks without spinning, and an idle CPU under a hypervisor polls its queue for 50 µs before it halts, which makes a wake cheap.
 - ~~**AVX default**~~: settled in S3 (§12, OS-Plan D59). On by default, AVX-512 included, under TCG as under KVM (TCG offers AVX2 and no AVX-512, and its AVX2 code measured faster than its SSE code); `isa=v2` forces x86-64-v2, `isa=v3` caps at AVX2.
-- **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size. Recommended after S4's measurements (§14, [GC-Roots-Plan.md](GC-Roots-Plan.md) §4): a phase of its own, with R30's parallel collection as its second half. Their gains are unloading, memory and stopping, not steady-state speed (up to 30 µs of a collection's pause), and their first speed gain needs R30.
+- **R29 placement:** whether precise roots stay in this plan as S4 or become their own OS-Plan phase, given their size. Recommended after S4's measurements (§14, [GC-Roots-Plan.md](../code/GC-Roots-Plan.md) §4): a phase of its own, with R30's parallel collection as its second half. Their gains are unloading, memory and stopping, not steady-state speed (up to 30 µs of a collection's pause), and their first speed gain needs R30.
 - **Where PGO data lives:** whether it persists in the code cache, if S5 goes ahead.
 - **OS-Plan numbering:** whether this becomes P10, and how its stages map onto commits.
 
@@ -875,7 +875,7 @@ Two changes shipped:
 - **The gen0 budget is retuned for KVM** (OS-Plan D63). The allocation benchmark's share of time in collections fell from 26–29% to 17–21%, and apps/Web's run took 17 collections instead of 29, with Roslyn and HTTP unchanged. It costs cache locality: allocation microbenchmarks are 4–11% slower, so the benchmark's sequential wall time is unchanged and only its parallel runs gain (12%).
 - **Tech-Debt C36 is fixed** (D62): a barrier a collection interrupts has its card marked, and reference copies and clears can no longer be seen half-done.
 
-A region-aware write barrier was measured and not shipped. The host's induced collections at an app's end were found to be the minimum already. Precise roots have a sub-plan of their own ([GC-Roots-Plan.md](GC-Roots-Plan.md)), which recommends a phase of its own (§7).
+A region-aware write barrier was measured and not shipped. The host's induced collections at an app's end were found to be the minimum already. Precise roots have a sub-plan of their own ([GC-Roots-Plan.md](../code/GC-Roots-Plan.md)), which recommends a phase of its own (§7).
 
 ### Instrumentation
 
@@ -1052,5 +1052,5 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
   - R32 reduced to what is left: single-threaded full collections and compaction, the cards' share of young collections, the large and pinned objects' 3 MiB budgets, gen1's budget;
   - C36 closed;
   - T20 reopened with the stop-vector signature.
-- **Precise roots:** [GC-Roots-Plan.md](GC-Roots-Plan.md). From these numbers they would cut at most 30 µs of a collection's pause. Their gains are memory and unloading: a third to a half of a full collection's survivors pinned, and csc's context kept in half the suites. They also enable R30, whose parallel marking is the lever on full collections' 7–30 ms.
+- **Precise roots:** [GC-Roots-Plan.md](../code/GC-Roots-Plan.md). From these numbers they would cut at most 30 µs of a collection's pause. Their gains are memory and unloading: a third to a half of a full collection's survivors pinned, and csc's context kept in half the suites. They also enable R30, whose parallel marking is the lever on full collections' 7–30 ms.
 - By §8's order: S5.

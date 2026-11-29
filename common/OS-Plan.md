@@ -2,9 +2,9 @@
 
 os.net is an x86-64 operating system built the way a clean ASP.NET Core application is built. A small ahead-of-time compiled **nucleus** brings up the machine and hosts the .NET runtime and JIT. Everything else runs as ordinary JIT-compiled .NET code wired together by dependency injection, including drivers, file systems, networking, the shell and apps. IL is the executable format. There are no processes, no POSIX ABI and no native user code.
 
-- What is built and working: [README.md](README.md).
+- What is built and working: [README.md](../README.md).
 - Known defects and cleanups, with the phase each belongs to: [Tech-Debt.md](Tech-Debt.md).
-- Threads, the thread pool and async, analysis and design: [Scheduling-Plan.md](Scheduling-Plan.md).
+- Threads, the thread pool and async, analysis and design: [Scheduling-Plan.md](../1-boot/threading/Scheduling-Plan.md).
 - Background research and measurements (a dated snapshot): [OS-Research.md](OS-Research.md).
 
 Paths cited below are in this repository unless they name dotnet/runtime.
@@ -54,7 +54,7 @@ These are the goals the design answers to. Each is followed by the refinement th
 
 ## 2. Where we are
 
-Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
+Milestones M0–M7 are done: boot on BIOS and UEFI, CPU and memory, console, the C# runtime and GC, the execution engine (JIT, tiering, reflection, runtime-async), SMP, storage and networking. They are described in [README.md](../README.md). The system runs Roslyn (`csc`, `csi`), `HttpClient`, `System.Text.Json`, ASP.NET Core (Kestrel with a minimal API) and the Generic Host as apps (P1). Boot hands over to the system host, a JIT-compiled Generic Host whose shell is a hosted service; the kernel shell remains as the recovery shell (P2). Storage runs in the host: a PCI enumerator matches drivers to devices it reaches through nucleus capabilities, virtio-blk, FAT and the VFS are host services, the file part of the BCL ABI is host code over one descriptor table, and the terminal draws on the framebuffer from the host (P3).
 
 Since P4 the scheduler has a run queue per CPU, one-shot timers and the pool's blocking compensation in the kernel; blocked threads cost under 10 KiB, and compilations run in parallel. Since P5 virtio-net and the IPv4 stack are host services too, and sockets are descriptors of the host's table: the nucleus has no device drivers left beyond the console's. Since P6 apps are scoped components: each runs in a load context of its own, is stopped by cancellation, releases what it opened, is unloaded once nothing references it, and shares services with other apps through revocable proxies. Since P7 the collector is upstream's: generational and compacting over a whole-RAM heap, with conservative stack roots. Since P8 JIT-compiled code is cached: the boot set ships compiled in the ramdisk, the host keeps the rest on the disk, and tier-0 code is freed once replaced. Since P9 an opt-in isolated mode exists, reserved for later use with untrusted code: an app can run in a type universe of its own, with its own copies of CoreLib and the framework, reaching shared services through the same contracts by copy, and be torn down whole when it ends. Apps are not heading there: the primary model stays trusted apps sharing objects in one runtime (D34).
 
@@ -222,7 +222,7 @@ Since P3 they are nucleus handles (`src/Kernel/Platform/Capabilities.cs`, the `O
 - **Dedicated threads** run loops that wait on one thing: driver completion threads, the tier-up compiler, the finalizer.
 - **Apps choose freely.** A blocking `Main` is as valid as an async one.
 
-**Two layers, unified by information, not merged** ([Scheduling-Plan.md](Scheduling-Plan.md)).
+**Two layers, unified by information, not merged** ([Scheduling-Plan.md](../1-boot/threading/Scheduling-Plan.md)).
 - **What stays:** kernel threads, scheduled 1:1 and preemptively. They already cost what green threads cost (a stack swap, no mode or address-space change), so M:N would add a second mechanism for nothing.
 - **Async stays stackless**, as upstream built it. Running async on stack-switching threads either breaks `Task` semantics or costs about 40× the memory per pending operation.
 - **The pool keeps its own queues; the kernel feeds it exact signals.** The kernel learns each thread's role and wait kind, tells the pool the moment a worker blocks or unblocks in *any* wait (today only `Task.Wait` does, and everything else waits up to 500 ms for starvation detection), and owns the pool's idle parking, so it picks which worker runs where.
@@ -459,7 +459,7 @@ The decisions taken so far, kept so they are not reopened by accident:
 | D9 | Own freestanding C runtime pieces (`native/jit/*`) and musl libm; no libunwind or libc++abi | Done | The JIT throws only on fatal errors. Those are caught by the C# side and fail one method. |
 | D10 | x86-64-v2 ISA floor for the boot image; JIT-compiled code gets the ISA whose state the kernel saves (D59) | Done (Runtime-Perf-Plan S3) | The image boots on any x86-64-v2 CPU; interrupt entry saves XSAVE state sized from CPUID for what XCR0 enables, and since S3 that includes AVX and AVX-512 where the CPU has them. |
 | D11 | **Nucleus plus a JIT-compiled host built as a Generic Host** | **New** | Principles 1, 6 and 8. |
-| D12 | **Async where it pays, blocking where simpler: the BCL thread pool plus dedicated threads, over a small preemptive 1:1 scheduler; the two layers are unified by information (kernel-aware blocking compensation, kernel-owned pool parking), not merged** | **New** | Principle 4 (§3.8, [Scheduling-Plan.md](Scheduling-Plan.md)). Rejected: a scheduler-free thread-per-core design (BCL code blocks; stop-the-world needs preemption); green threads / M:N (our threads already cost the same); async on green threads (breaks `Task` semantics or costs about 40× the memory); async everywhere (needs a rewritten BCL). A merged queue is deferred behind measurement. |
+| D12 | **Async where it pays, blocking where simpler: the BCL thread pool plus dedicated threads, over a small preemptive 1:1 scheduler; the two layers are unified by information (kernel-aware blocking compensation, kernel-owned pool parking), not merged** | **New** | Principle 4 (§3.8, [Scheduling-Plan.md](../1-boot/threading/Scheduling-Plan.md)). Rejected: a scheduler-free thread-per-core design (BCL code blocks; stop-the-world needs preemption); green threads / M:N (our threads already cost the same); async on green threads (breaks `Task` semantics or costs about 40× the memory); async everywhere (needs a rewritten BCL). A merged queue is deferred behind measurement. |
 | D13 | **Device interrupts are ordinary .NET waits (blocking or awaitable) behind an interrupt-line capability; CPU exceptions stay hardware traps** | **New** | Principle 5 (§3.5). Pure polling wastes a core per device, and badly so under QEMU. NAPI-style draining under load. |
 | D14 | **App = scope + load context + scheduler context + cancellation, in one shared runtime; apps share managed objects** | Done (P6); the sharing rules are D34, and the scheduler context became execution-context tagging (D36) | Principle 7. Messages only would give up the shared runtime's benefit. An AsyncContext alone was rejected as the isolation unit. |
 | D15 | **Upstream's standalone GC replaces our mark-sweep** (conservative mode first, then precise roots) | Done (P7), conservative (D38) | Principle 2 (§3.9, §3.13). Growing our own GC to production quality was rejected. Cost: more upstream C++ in the nucleus. |
@@ -657,7 +657,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - The JIT's per-compilation state is thread-static (D27). E5 (inlinee failures through RyuJIT's own trap) needs C++ exceptions through RyuJIT's frames and moves to Later; E13 (optimisation callbacks) was not reached and moves to Any. S26 can now ask the host mid-compilation but stays with P6's load contexts.
   - New: blocked-thread, Parallel.For utilisation, allocation (with GC pauses), memory and blocked-work benchmarks (`bench.*`); `make test-smp`; `SMP=n` for every QEMU target.
 - **Scope:**
-  - the scheduling stages S2–S6 of [Scheduling-Plan.md](Scheduling-Plan.md): thread roles and wait kinds, kernel-aware blocking compensation, kernel-owned pool parking, the scheduler core (per-CPU queues, stealing, targeted wake IPIs, wake bias, one-shot timer), and cheap demand-committed stacks. S1 is P0;
+  - the scheduling stages S2–S6 of [Scheduling-Plan.md](../1-boot/threading/Scheduling-Plan.md): thread roles and wait kinds, kernel-aware blocking compensation, kernel-owned pool parking, the scheduler core (per-CPU queues, stealing, targeted wake IPIs, wake bias, one-shot timer), and cheap demand-committed stacks. S1 is P0;
   - per-CPU allocation contexts;
   - a per-compilation JIT context instead of the global compile lock;
   - TLB shootdown;
@@ -748,7 +748,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
   - **Roslyn** (`ee.csc_compiles_and_runs` alone): cold 38.0–38.7 s [37.9–38.4], warm 20.2–20.8 s; Roslyn's own code is cached per app (`csc.jitcache`, 5.6 MiB).
   - **`ee.run_net`** (alone, starting the host): cold 9.5–9.8 s [9.3–9.8], warm 3.1–3.2 s; its first `HttpClient` exchange 1.41–1.53 s [1.44–1.71] → 0.41–0.43 s.
   - **Image:** ISO 53.6 → 55.0 MB, `/system` 37.3 → 38.2 MB (the boot image's cache), kernel 11.5 → 11.9 MB.
-  - **Cold costs:** recording every compilation, relocatable code and the class-initialisation checks no longer skipped cost about 0.3 s of boot and of the first HTTP request when nothing is cached. Exporting the shared context's 12,000 methods takes about 0.1 s, writing its 3 MiB image 15–80 ms. The KVM figures were measured in [Runtime-Perf-Plan.md](Runtime-Perf-Plan.md) S0 (§8): boot to the host's shell 1.3–1.6 s (BIOS), first HTTP request 404 ms with the boot image's cache, 171 ms warm.
+  - **Cold costs:** recording every compilation, relocatable code and the class-initialisation checks no longer skipped cost about 0.3 s of boot and of the first HTTP request when nothing is cached. Exporting the shared context's 12,000 methods takes about 0.1 s, writing its 3 MiB image 15–80 ms. The KVM figures were measured in [Runtime-Perf-Plan.md](../2-runtime/common/Runtime-Perf-Plan.md) S0 (§8): boot to the host's shell 1.3–1.6 s (BIOS), first HTTP request 404 ms with the boot image's cache, 171 ms warm.
 - **Calls made:**
   - Own flat image format rather than ILC's object writer (D39); every compilation relocatable and recorded, run-time state never consulted by the JIT (D40, closing E17); the boot set's cache made by a training boot and kept in the ramdisk, the rest on the disk by the host, app code per app and freed with it (D41); tier-0 code freed by the conservative stack scan, shared context only (D42, closing E14 with code-heap segments).
   - The training boot compiles without tiering, so the boot set is optimised from the start; `notiering` makes optimised code bind more P/Invokes than tier 0 (inlining), which prints harmless "no export" lines for globalization entry points never called.
@@ -795,7 +795,7 @@ Each phase ends with `make check` green on BIOS and UEFI. A phase also closes th
 - **Self-hosting:** ILC running on os.net and rebuilding its own boot image.
 - **Diagnostics:** EventPipe and the diagnostics server, so `dotnet-trace`/`dotnet-counters` attach from the host (§3.13).
 - **JIT:** on-stack replacement and dynamic PGO (§3.12).
-- **GC:** precise roots and safe points, which also make stop non-cooperative (D38, Tech-Debt R29, C30, C31; sub-plan in [GC-Roots-Plan.md](GC-Roots-Plan.md), recommended as a phase of its own); parallel (server) collection over thread-level suspension (R30).
+- **GC:** precise roots and safe points, which also make stop non-cooperative (D38, Tech-Debt R29, C30, C31; sub-plan in [GC-Roots-Plan.md](../2-runtime/code/GC-Roots-Plan.md), recommended as a phase of its own); parallel (server) collection over thread-level suspension (R30).
 
 ## 7. Test strategy
 

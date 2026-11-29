@@ -309,7 +309,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
   The present path allocates nothing; the check is part of `make gpu-test`.
 - **Write-combining is not needed for V1.** A 2D resource's backing is guest RAM, cacheable on both sides, and the host copies it on each transfer; the CPU never writes device memory. Write-combining matters once the CPU writes through a BAR: V2's host-visible region and G1's VRAM. It moved to V2's gate.
 - **In `make check`.** virtio-gpu 2D is software in QEMU and needs no host GPU and no display, and `make gpu-test` adds about 20 s under KVM. So the V1 tests are permanent; the Venus tests (V3 onwards) stay an open decision (§8).
-- **Left open** ([Tech-Debt.md](Tech-Debt.md)):
+- **Left open** ([Tech-Debt.md](../../common/Tech-Debt.md)):
   - a nucleus panic while the driver holds the scanout is on serial only (S35);
   - presents are synchronous, which is enough for the console; V4's swapchain needs awaitable completions.
   - one `make test` in seven panicked in the GC after an isolated app's teardown (C34): seen while V1 was tested, not obviously related to the GPU.
@@ -374,7 +374,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
   | 3D text frame 1280×800, 2×2 samples: compute (submit to fence), copy, present | 2.0 ms, 0.3 ms, 2.5 ms | | 60 fps cap, 0 B |
 
   A submission costs about one virtio-gpu round trip (V2: 0.08–0.09 ms) plus the front end and the host's queue. Copying the frame out of host-visible memory takes 0.25 ms from a cached memory type and 24 ms from an uncached one: the sample asks for HOST_CACHED.
-- **Left open** ([Tech-Debt.md](Tech-Debt.md)): the subset above (S38); synchronous creation, one round trip each, and one blob per host-visible allocation (S39); `[DllImport("vulkan-1")]` bindings (S40); a never-answered fence still holds its command slot until a device reset, and loss is detected by the 5 s timeout when the renderer stops answering (S36); reply decoding has no reference vectors (T16); QEMU's exit crash (T14). A heap-exhaustion panic hit `make check` twice in four runs during V3, once before the image grew (T15).
+- **Left open** ([Tech-Debt.md](../../common/Tech-Debt.md)): the subset above (S38); synchronous creation, one round trip each, and one blob per host-visible allocation (S39); `[DllImport("vulkan-1")]` bindings (S40); a never-answered fence still holds its command slot until a device reset, and loss is detected by the 5 s timeout when the renderer stops answering (S36); reply decoding has no reference vectors (T16); QEMU's exit crash (T14). A heap-exhaustion panic hit `make check` twice in four runs during V3, once before the image grew (T15).
 - **In `make check`?** Still opt-in, for V2's reasons (KVM, a host GPU, T14); the stock tests of the encoder and the front end are in `make host-test`.
 
 **V4 result (done, 2026-11-28).** Unmodified .NET Vulkan code draws with graphics pipelines and presents through a swapchain whose images QEMU's display shows in place: `run triangle` turns an RGB triangle at 60 fps in QEMU's window under `make run GPU=venus`. Decision records: OS-Plan D51 (graphics), D52 (window system, presentation port, blob scanout).
@@ -404,7 +404,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 
   V3's demos spend 0.22–0.30 ms copying and 2.5 ms presenting on the app's thread per frame (same run); a swapchain's app thread spends about 0.1 ms in all, and with blob scanout the guest copies nothing and QEMU transfers nothing. In the GTK window (a 640×480 window): interval 16.68 ms (sd 2.1), show 0.8 ms. Mandelbrot and the 3D text stay on `IScreen`: moving them would only repeat this comparison. While another workload kept the host GPU 57–73% busy, every Vulkan number moved with it (an empty submission 11–17 ms, 7 ms natively on the host) but the swapchain still held 60 fps (interval sd up to 2.4 ms).
 - **Corrections to the plan.** The swapchain needs no CPU copy on the virtual track, so §3.3's interim copy is now G8's alone. Reading a 1280×800 frame back into host-cached memory costs the GPU about 12 ms (also natively), so only checked frames are read back.
-- **Left open** ([Tech-Debt.md](Tech-Debt.md)): what the front end still lacks (S38, narrowed); presentation's limits: FIFO at a timer's 60 Hz, two frames of latency, QEMU's GTK display stalling the whole control queue while its window does not draw (S41); QEMU's exit crash (T14).
+- **Left open** ([Tech-Debt.md](../../common/Tech-Debt.md)): what the front end still lacks (S38, narrowed); presentation's limits: FIFO at a timer's 60 Hz, two frames of latency, QEMU's GTK display stalling the whole control queue while its window does not draw (S41); QEMU's exit crash (T14).
 - **In `make check`?** Still opt-in, for V2's reasons.
 
 **V5 result (done, 2026-11-28). The virtual track is closed.** An opt-in harness runs every sample under KVM through Venus, compares each scene with a reference image rendered by the host's own driver, and judges the GPU baselines (§4.5a) against a file in the repository. Decision records: OS-Plan D53 (harness, references, comparison), D54 (baselines).
@@ -448,7 +448,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
   - sandbox grants by dev-toolbox's rules (a reason in the quadlet, a check in `tests/verify-sandbox.sh`): `/dev/vfio/vfio` and the group's node (`/dev/vfio/14` today), and a locked-memory limit as large as the guest's RAM (it is 8 MiB now);
   - acceptance that resets may need host reboots during G0–G3 (§6);
   - nothing for firmware: `amd-gpu-firmware` 20261019 is in the sandbox.
-- **Left open** ([Tech-Debt.md](Tech-Debt.md)): latencies go unjudged on a host that is never quiet (T17); a test host restarted by `ee.host_shell_scripted` logs failures of self-tests stopped under it, not counted (T18, since V4); QEMU's exit crash (T14), still in every full run; the scanout is checked through egl-headless only, not GTK (S41).
+- **Left open** ([Tech-Debt.md](../../common/Tech-Debt.md)): latencies go unjudged on a host that is never quiet (T17); a test host restarted by `ee.host_shell_scripted` logs failures of self-tests stopped under it, not counted (T18, since V4); QEMU's exit crash (T14), still in every full run; the scanout is checked through egl-headless only, not GTK (S41).
 - **In `make check`?** Not recommended (§8).
 
 ### 5.2 Hardware track (second)

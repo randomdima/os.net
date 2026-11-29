@@ -1,6 +1,6 @@
 # Input plan: U2, mouse and keyboard in the OS
 
-This plan details U2 of [UI-Plan.md](UI-Plan.md). Keyboards and mice in QEMU deliver key events and pointer events to the app holding the screen, and the console keeps working.
+This plan details U2 of [UI-Plan.md](../../4-apps/ui/UI-Plan.md). Keyboards and mice in QEMU deliver key events and pointer events to the app holding the screen, and the console keeps working.
 
 - **Key events** carry modifiers, extended keys and a keyboard layout.
 - **Pointer events** carry motion, buttons and the wheel.

@@ -5,7 +5,7 @@ This plan details U3 of [UI-Plan.md](UI-Plan.md): everything static HTML and CSS
 - **What works without app code:** hover and focus styles, keyboard focus traversal, links between documents on disk, scrolling of overflowing boxes, form controls with their native behaviour, text selection and editing in inputs, and CSS transitions and animations.
 - **How it runs:** at the display's rate on Venus, with nothing allocated per frame, and with input shown without the FIFO's queued frames (UI-Plan §2).
 
-It builds on U1's engine ([UI-Engine-Plan.md](UI-Engine-Plan.md)) and U2's input port ([Input-Plan.md](Input-Plan.md)). U4's C# control logic and U6's script will sit on the event model and the element behaviours chosen here, so these are shaped for them, while U3's feature set is its own.
+It builds on U1's engine ([UI-Engine-Plan.md](UI-Engine-Plan.md)) and U2's input port ([Input-Plan.md](../../3-system/input/Input-Plan.md)). U4's C# control logic and U6's script will sit on the event model and the element behaviours chosen here, so these are shaped for them, while U3's feature set is its own.
 
 Each section fixes a direction and its constraints. Details better decided with the code at hand are listed as open details.
 

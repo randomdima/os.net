@@ -97,7 +97,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
 
 **Rough size of our own parts:** a strict markup parser and the DOM are small. CSS parsing, selector matching and the cascade are medium. Layout (block, inline, flex, then grid, incremental) is large. The display list and the Vulkan renderer are medium.
 
-**Measured by the spike** ([spikes/u1-html](spikes/u1-html/README.md), in the guest under KVM):
+**Measured by the spike** ([spikes/u1-html](../../spikes/u1-html/README.md), in the guest under KVM):
 
 - A prototype written to §4.2's rules styles a page of 2,852 elements in 1.08 ms, within 1.1–1.3 times stock .NET.
 - AngleSharp.Css takes 52.7 ms through its best API and 1.05 s through `GetComputedStyle`, at 2.6 times stock.
@@ -233,7 +233,7 @@ The display list stays free of Vulkan types, so the paint layer is testable alon
 | | Phase | Shows | Gate |
 |---|---|---|---|
 | U1 | Static HTML | ([UI-Engine-Plan.md](UI-Engine-Plan.md); spike done; the front-end stages S38, S39 and S41 first) Liberation fonts in `third_party/fonts`; the document, style, layout (block, inline, text, flex) and paint layers; the Vulkan renderer with render on change and a glyph atlas; a viewer app showing a document from disk full screen; relayout on mode change; host references | S38 (samplers, sampled images), S39 (suballocation), S41 (show when ready) |
-| U2 | Mouse and keyboard ([Input-Plan.md](Input-Plan.md)) | virtio-input keyboard, mouse and tablet; the PS/2 keyboard with extended keys; the input port; keyboard layouts; the console over the port; a PS/2 mouse | — (independent of U1) |
+| U2 | Mouse and keyboard ([Input-Plan.md](../../3-system/input/Input-Plan.md)) | virtio-input keyboard, mouse and tablet; the PS/2 keyboard with extended keys; the input port; keyboard layouts; the console over the port; a PS/2 mouse | — (independent of U1) |
 | U3 | Interactive HTML ([Interaction-Plan.md](Interaction-Plan.md)) | hit testing, hover and focus, focus traversal, links between documents on disk, scrolling, form controls with default behaviour, text selection and editing in inputs, CSS transitions and animations; damage-limited redraw, cached layers, mailbox presentation for motion | U1, U2 |
 | U4 | .NET control logic ([Components-Plan.md](Components-Plan.md)) | the engine's C# DOM API; the chosen authoring model (§3.6) over it; event handlers in C#; sample apps | U3 |
 | U5 | OS interface | the system UI as an app started at boot: launcher, running apps (`IAppManager`), a terminal control, status, settings; the text console for recovery and wherever Vulkan does not work; then apps contributing their own UI to the document | U4 |

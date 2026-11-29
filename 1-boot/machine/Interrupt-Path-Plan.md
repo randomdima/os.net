@@ -7,8 +7,8 @@ This plan records what a review of the interrupt path found (who handles what, a
 ## 1. Current state
 
 - **Entry is fixed AOT and asm.**
-  - The IDT is built once at boot ([Interrupts.cs](src/Kernel/Arch/X64/Interrupts.cs) `Initialize`) and points every vector at one of 256 asm stubs.
-  - The stubs join `isr_common` ([boot/entry.S](boot/entry.S)). It saves the registers, applies the allocation-restart and write-barrier card fix-ups, saves the extended state (`xsave`/`xsavec`, or `fxsave`), and calls `Interrupts.Dispatch`.
+  - The IDT is built once at boot ([Interrupts.cs](../../src/Kernel/Arch/X64/Interrupts.cs) `Initialize`) and points every vector at one of 256 asm stubs.
+  - The stubs join `isr_common` ([boot/entry.S](../../boot/entry.S)). It saves the registers, applies the allocation-restart and write-barrier card fix-ups, saves the extended state (`xsave`/`xsavec`, or `fxsave`), and calls `Interrupts.Dispatch`.
   - `Dispatch` runs the vector's handler from `s_handlers`, then reschedules at nesting 0.
 - **All handlers are nucleus code.** They cover the timer, the wake/stop/dump IPIs, serial and PS/2, and one shared handler for all MSI/MSI-X lines (`DeviceInterrupts.Dispatch`, vectors 0x40–0xEF).
 - **JIT host code never runs in interrupt context**, by design (OS-Plan D13, §5.1).
@@ -16,7 +16,7 @@ This plan records what a review of the interrupt path found (who handles what, a
   - The handler only counts and signals. A driver thread wakes, either blocking or through the host's `InterruptDispatcher` for awaitable waits, and reads the device's rings and registers directly from its `DmaBuffer` and mapped BAR.
 - **Only console drivers remain in the nucleus.** Every other device driver is already a JIT host driver. `Serial16550` and `Ps2Keyboard` stay in the nucleus on purpose: they serve the boot log and the recovery shell (OS-Plan §3.5).
 - **Placement and wake.**
-  - MSI-X vectors are spread over the CPUs in turn, with no regard to where the line's driver thread runs ([Scheduling-Plan.md](Scheduling-Plan.md) S5 "Built").
+  - MSI-X vectors are spread over the CPUs in turn, with no regard to where the line's driver thread runs ([Scheduling-Plan.md](../threading/Scheduling-Plan.md) S5 "Built").
   - virtio-net's receive thread drains NAPI-style and then blocks again. Nothing suppresses device interrupts while it runs, beyond the drain itself.
 
 ### What it costs today (KVM, 4 CPUs)

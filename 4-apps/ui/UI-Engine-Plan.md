@@ -4,7 +4,7 @@ This plan details U1 of [UI-Plan.md](UI-Plan.md): an engine that reads HTML and 
 
 U1 also builds the engine that U3–U6 extend. So its structure is decided here for those later phases too, while its feature set is U1's alone.
 
-- **Grounding:** the spike [spikes/u1-html](spikes/u1-html/README.md), which measured packages and a prototype on os.net and on stock .NET.
+- **Grounding:** the spike [spikes/u1-html](../../spikes/u1-html/README.md), which measured packages and a prototype on os.net and on stock .NET.
 - **The aim:** the engine is native to os.net (.NET from end to end, shaped by this runtime's costs), fast, efficient in memory and allocation, and open to extension without reshaping it.
 
 Each section below fixes the direction and its constraints. Details that are better decided with the code at hand are listed as that section's open details.

@@ -1,6 +1,6 @@
 # os.net — Scheduling plan
 
-How threads, the .NET thread pool and async fit together on os.net: the options considered, the evidence, and what we build. This expands [OS-Plan.md](OS-Plan.md) §3.8 and phase P4. Upstream paths are dotnet/runtime at tag `v11.0.0`.
+How threads, the .NET thread pool and async fit together on os.net: the options considered, the evidence, and what we build. This expands [OS-Plan.md](../../common/OS-Plan.md) §3.8 and phase P4. Upstream paths are dotnet/runtime at tag `v11.0.0`.
 
 ## 1. Problem
 
@@ -121,7 +121,7 @@ Keep two layers with two jobs: the pool distributes work, the kernel multiplexes
 
 ## 5. Design
 
-These are stages, each independently useful and measured. S1 was done in P0, S2–S6 in P4; what was built is noted under each, and the numbers are in [OS-Plan.md](OS-Plan.md) §6 (P4).
+These are stages, each independently useful and measured. S1 was done in P0, S2–S6 in P4; what was built is noted under each, and the numbers are in [OS-Plan.md](../../common/OS-Plan.md) §6 (P4).
 
 ### S1 — Correct the contract (P0, done)
 - **`GetCpuUtilization` returns `double`,** the busy share of all CPUs, from the time each CPU's idle thread spends halted.

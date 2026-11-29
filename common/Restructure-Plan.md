@@ -59,7 +59,7 @@ Code, tests, build and docs are grouped by history and language, not by layer. S
 - **Vertical slices inside each layer.** The same slice name is reused in every layer that touches a feature, so a feature's path can be followed through the layers.
 - **The structure rules in Section 4.1 hold at every level.** They are checked by a script.
 - **Behaviour does not change.** At every stage, `make check` (BIOS and UEFI), host tests, `ui-test` and `gpu-test`/`venus-test` pass the same set as the baseline. The ramdisk and disk images hold the same files.
-- **Old doc names are gone.** None of them remain in the tree, and a link check finds no dangling links.
+- **Docs live with their layer and slice.** Doc names stay unique and stable, so the ~1,100 references by name stay valid; a link check finds no dangling links.
 - **The layer check works.** A build or test fails when a project references a layer above it.
 
 ## 3. Layers
@@ -160,9 +160,8 @@ The tree is abridged and shows where each piece comes from; `[n]` is the folder'
 ```text
 /  [5]                     README.md (index), LICENSE, THIRD_PARTY_NOTICES.md, global.json, Directory.Build.props/.targets,
                            Makefile (thin: includes common/build/*.mk and each layer's layer.mk)
-common/  [5]               principles.md, architecture.md (§3, §3.14), decisions.md (§4), constraints.md (§5),
-                           roadmap.md (§6), test-strategy.md (§7), research.md, tech-debt.md (ID index)
-                           ← OS-Plan.md, OS-Research.md, Tech-Debt.md index
+common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's status log), OS-Research.md,
+                           Tech-Debt.md (ID index once split), Restructure-Plan.md
   build/                   make fragments for qemu, iso, disk images, layer and structure checks
                            ← Makefile parts, qemu.sh, fetch-runtime-sources.sh
   tools/                   symbolize.sh, profile-report.py
@@ -170,7 +169,7 @@ common/  [5]               principles.md, architecture.md (§3, §3.14), decisio
   paths/                   feature-path walkthroughs across layers (input, storage, network, graphics, app lifecycle)
   third_party/             fonts/terminus (used by the 1-boot console and the 3-system display)
 
-1-boot/  [6]               README.md, tech-debt.md, layer.mk, Directory.Build.props, OsNet.Nucleus.csproj (stage 5)
+1-boot/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.mk, Directory.Build.props, OsNet.Nucleus.csproj (stage 5)
   common/  [3]             diagnostics/ (Log, Panic, CrashDiagnostics, Profiler, ThreadDump), security/ (Digests),
                            testing/ (in-image harness: KernelTest, KernelTests, TestWatchdog)
   machine/  [5]            boot/ (entry.S, linker.ld, limine.conf, Boot/*.cs, fetch-limine.sh), x64/ (Arch/X64),
@@ -187,7 +186,7 @@ common/  [5]               principles.md, architecture.md (§3, §3.14), decisio
                            QemuDebugExit), legacy/ (Ps2Keyboard, Serial16550), console/ (framebuffer console, PSF,
                            line editor, KernelShell), tests/ (DeviceTests)   Keyboard-Input-Path.md, Keyboard-Code-Flow.md
 
-2-runtime/  [6]            README.md, tech-debt.md, layer.mk, OsNet.Kernel.csproj (the image)
+2-runtime/  [6]            README.md, Tech-Debt.md (its layer's rows), layer.mk, OsNet.Kernel.csproj (the image)
   common/  [4]             engine/ (ExecutionEngine, SystemHost, Statics, NativeList, CoreLib), image/ (KernelMain),
                            bindings/ (engine half of OsNet.Runtime: ThreadRoles, TypeServices; Tech-Debt L1),
                            tests/ (RuntimeTests, ExecutionTests, BenchTests; apps Smoke, Hello, Primes, RuntimeBench)
@@ -209,7 +208,7 @@ common/  [5]               principles.md, architecture.md (§3, §3.14), decisio
   abi/  [3]                system-native/ (SystemNative*, CryptoNative, Errno), exports/ (KernelExports,
                            LoadContextExports, NativeBinding, gen-export-table.sh), tests/ (SystemHostTests)
 
-3-system/  [6]             README.md, tech-debt.md, layer.mk, OsNet.Host.csproj (composition root)
+3-system/  [6]             README.md, Tech-Debt.md (its layer's rows), layer.mk, OsNet.Host.csproj (composition root)
   common/  [4]             contracts/ (OsNet.Abstractions; split ports from app contracts in stage 5, Tech-Debt L6),
                            hardware/ (InterruptLine, PciFunction, Nucleus, PCI enumerator and drivers),
                            virtio/ (transport, Virtqueue, RangeAllocator), tests/ (the layer's unit-test runner)
@@ -230,7 +229,7 @@ common/  [5]               principles.md, architecture.md (§3, §3.14), decisio
                            venus-guest*, spirv-cs.py, venus-protocol), tests/ (DisplayTests, VirtioGpuTests,
                            VenusEncoderTests, VenusReferenceStreams, VulkanFrontEndTests)   GPU-Plan.md (V0–V4)
 
-4-apps/  [6]               README.md, tech-debt.md, layer.mk
+4-apps/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.mk
   common/  [3]             app/ (portable OsNet.Runtime: App, AppHost, Cross, Revocable, Isolated), generators/
                            (OsNet.Generators), vulkan/ (apps/Vulkan: fixes the upward reference)
   ui/  [5]                 UI-Plan, UI-Engine-Plan, Interaction-Plan, Components-Plan, System-UI-Plan, Panels-Plan,
@@ -250,7 +249,7 @@ common/  [5]               principles.md, architecture.md (§3, §3.14), decisio
   dev/  [3]                Csc, Csi, disk/ (data-disk sample sources demo.cs, greet.cs)
 ```
 
-Tech-Debt.md splits into one `tech-debt.md` per layer, at the layer root. IDs (C28, R29, L1, …) stay stable, and `common/tech-debt.md` indexes them.
+Tech-Debt.md splits by layer once the code has moved, when the paths its rows cite place them. IDs (C28, R29, L1, …) stay stable, and `common/Tech-Debt.md` indexes them.
 
 ## 6. Build
 
@@ -292,8 +291,8 @@ Each stage moves code, its tests, its docs and its build rules together, then ru
      - the structure check.
 1. **Skeleton and docs.**
    - Create the layer folders and their `README.md` indexes.
-   - Split `OS-Plan.md` and `Tech-Debt.md`, and move every plan.
-   - Rewrite doc references with a script (old path and section mapped to the new path), then run the link check.
+   - Move every plan to its layer or slice under its own name (decided: names are unique and stable, so references by name need no rewrite); fix relative links; run the link check.
+   - `OS-Plan.md` stays whole in `common/` (cross-layer). The README's status log moves to `common/Status.md`, its nucleus rules to `1-boot/README.md`.
 2. **Layer 4.** Move `apps/`, `ui/`, `ui/sdk` and `AndroidHost`. Move `apps/Vulkan` to `4-apps/common/vulkan`. Move test fixtures to their slices. Regroup inside `OsNet.Ui`.
 3. **Layer 3.**
    - Move `host/*` and `framework/OsNet.Abstractions` into slices. Folders only: the assemblies stay as they are.
@@ -338,17 +337,17 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
 - Both checks are proven to work:
   - the layer check fails on an injected upward reference;
   - the structure check fails on a seventh subfolder, and on a code file next to subfolders.
-- The link check finds zero dangling links, and no old doc name remains in the tree.
+- The link check finds zero dangling links.
 
 ## 11. Open decisions
 
-1. **Folder names.** `1-boot/` (sorts in order, the order is explicit) or plain `boot/`, `runtime/`, `system/`, `apps/`.
+1. **Folder names.** Decided: numbered (`1-boot/`), so they sort in layer order.
 2. **Driver and service assembly granularity.**
    - Option one: one assembly per slice (for example, virtio-net beside `OsNet.Network`).
    - Option two: keep the grouped `OsNet.Drivers` and `OsNet.Host`, which glob from the slices.
    - Decide by measuring boot time and code-cache size.
 3. **Placing the GC.** Where exactly the line falls between `1-boot/memory/gc` and `2-runtime/contexts/unloading`, for `ContextCollector` and the unload keepers.
-4. **Citation format in comments.** Keep "file + ID", or cite IDs only and resolve them through the index.
+4. **Citation format in comments.** Decided: doc name + ID, unchanged; doc names are unique and stable.
 5. **Splitting UiTests.** Keep one UI project, or one per UI sub-slice.
 6. **System-test case registration.** A Python module per slice, or a data manifest.
 7. **Fixtures that reference upper layers.** For example `Hostile`, which needs `Greeting`: keep rule 5, or move `Greeting` to `4-apps/common`.

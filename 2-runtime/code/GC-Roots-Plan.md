@@ -1,6 +1,6 @@
 # Precise GC roots and safe points (Tech-Debt R29)
 
-Sub-plan of [Runtime-Perf-Plan.md](Runtime-Perf-Plan.md) S4, written from S4's measurements (§14 there). It replaces conservative stack roots with precise ones and lets the collector stop threads at safe points. It guides the work; the mechanisms named here are directions, and the specifics are left to implementation.
+Sub-plan of [Runtime-Perf-Plan.md](../common/Runtime-Perf-Plan.md) S4, written from S4's measurements (§14 there). It replaces conservative stack roots with precise ones and lets the collector stop threads at safe points. It guides the work; the mechanisms named here are directions, and the specifics are left to implementation.
 
 ## 1. Problem
 

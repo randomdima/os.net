@@ -1,0 +1,15 @@
+# common: what spans the layers
+
+| Doc | What |
+|---|---|
+| [OS-Plan.md](OS-Plan.md) | Principles, target architecture, layers (§3.14), decisions record, phases, test strategy |
+| [Status.md](Status.md) | What each milestone and phase delivered |
+| [Tech-Debt.md](Tech-Debt.md) | Known defects and cleanups by ID |
+| [OS-Research.md](OS-Research.md) | Background research and measurements |
+| [Restructure-Plan.md](Restructure-Plan.md) | The layer and slice layout, its rules and the move |
+
+| Folder | What |
+|---|---|
+| `build/` | Repository checks: folder structure, layer references, Markdown links |
+
+Doc names are unique in the repository and stay stable when a doc moves, so code cites them by name and ID (`OS-Plan.md D64`, `Tech-Debt C28`).
