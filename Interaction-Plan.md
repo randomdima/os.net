@@ -1,0 +1,243 @@
+# Interaction plan: U3, interactive HTML without script
+
+This plan details U3 of [UI-Plan.md](UI-Plan.md): everything static HTML and CSS do on their own once a person can point and type.
+
+- **What works without app code:** hover and focus styles, keyboard focus traversal, links between documents on disk, scrolling of overflowing boxes, form controls with their native behaviour, text selection and editing in inputs, and CSS transitions and animations.
+- **How it runs:** at the display's rate on Venus, with nothing allocated per frame, and with input shown without the FIFO's queued frames (UI-Plan §2).
+
+It builds on U1's engine ([UI-Engine-Plan.md](UI-Engine-Plan.md)) and U2's input port ([Input-Plan.md](Input-Plan.md)). U4's C# control logic and U6's script will sit on the event model and the element behaviours chosen here, so these are shaped for them, while U3's feature set is its own.
+
+Each section fixes a direction and its constraints. Details better decided with the code at hand are listed as open details.
+
+## 1. Starting point
+
+What exists, as of U2's close (2026-11-29):
+
+- **Dirty state exists but only style reads it.**
+  - Nodes carry `StyleDirty`, `ChildStyleDirty`, `LayoutDirty`, `ChildLayoutDirty` and `PaintDirty` (`ui/OsNet.Ui/Dom/Nodes.cs`). Mutations set them: insert, remove, text data, attributes.
+  - `StyleEngine.Style` restyles only flagged subtrees. Layout and paint never read the flags.
+- **Layout is from scratch:** `LayoutEngine.Layout` builds a new box tree and drops every used value on each call. No measurements are cached.
+- **The display list is partitioned by stacking context** (`DisplayPartition`), ready for splicing. The painter still clears it and repaints everything.
+- **The renderer rebuilds all instances** on `SetDisplayList`, and clears and redraws the full target each frame.
+  - Clips are rectangles carried per instance; layers only multiply alpha.
+  - Positions are baked into instances, so a scroll offset or transform cannot be applied without a rebuild.
+- **Presentation:** `UiScreen` can ask for MAILBOX. `htmlview` asks for FIFO and draws only when the screen's size changes.
+  - Continuous presents through blob scanout hang after the first show in the Venus guest (Tech-Debt S44). The copy path works.
+- **Selectors:** `:hover`, `:focus`, `:active`, `:focus-within`, `:focus-visible`, `:link`, `:any-link`, `:visited`, `:checked`, `:disabled`, `:enabled` and `:target` parse to a diagnostic ("comes with U3") that drops the rule. There is no element state.
+- **No events, no element behaviours** beyond `img`, no form controls (`input`, `button`, `textarea` and `label` are atoms only), no navigation (`a[href]` is only coloured).
+- **No time:** no transition or animation properties, no time units, no `transform`.
+- **Input (U2):** `IInputQueue` delivers keys with text and pointer events in screen pixels. `SetCursor` sets the pointer's image. `LayoutEngine.ElementAt` hit-tests in document order, without paint order, clipping or z-index.
+- **Budgets (UI-Engine-Plan §7, revised):** style every element ≤ 5 ms, restyle a 200-element subtree ≤ 0.15 ms, lay out the 3,000-element page ≤ 5 ms. The cascade's redesign is Tech-Debt S43.
+
+## 2. Goal and success criteria
+
+- **States:** a page with `:hover`, `:active` and `:focus-visible` rules shows them under the injected pointer and keyboard, matching Chromium's rendering of the same state within U1's tolerance.
+- **Focus:** Tab and Shift+Tab walk the focusable elements in document and `tabindex` order. Enter and Space activate them as HTML says.
+- **Links:** clicking a link, or pressing Enter on it, loads another document from disk. Fragment links scroll their target into view. Back returns to the previous document at its scroll position.
+- **Scrolling:** boxes with `overflow: auto` or `scroll`, and the page itself, scroll with the wheel, the keyboard and their scrollbars. A scrolled frame is drawn without restyle or relayout.
+- **Forms:** text inputs and text areas edit with a caret, selection by pointer and keyboard, and the usual editing keys. Buttons, checkboxes, radio buttons (grouped by name) and labels behave natively. `:checked`, `:disabled` and `:enabled` style them.
+- **Motion:** `transition` and `@keyframes` animations of colours, opacity, lengths and 2D transforms run at the display's rate on Venus, and stop asking for frames when they end.
+- **Cost:**
+  - Once warm, a frame of motion allocates nothing.
+  - A hover change on the 3,000-element page is restyled, laid out as needed, painted and submitted within a budget proposed after U3.0's measurements (§8).
+  - Input is shown in the next frame the display takes, not after two queued ones.
+  - An idle page still submits and presents nothing.
+
+**Not goals:** script, network, `select` drop-downs (open decision, §8), IME, a system clipboard shared with other apps, accessibility trees, right-to-left editing, smooth-scroll physics beyond a simple curve.
+
+## 3. Options and recommendations
+
+### 3.1 How much of the pipeline becomes incremental
+
+- **A. Keep full passes and make them faster.** Simple, and the pass results stay trivially consistent. But layout alone is budgeted at 5 ms for the big page: a frame of hover or animation would spend it every time, and scrolling would relayout for nothing.
+- **B. Dirty-driven incremental stages throughout,** as UI-Engine-Plan §3.3 and §4.7 planned: box tree kept and rebuilt per dirty subtree, measurements cached by constraints, partitions repainted and spliced, instances rewritten per partition. Fast in every case, and the largest change, with the most room for stale results.
+- **C. Classify each change by what it affects, and skip whole stages.** Motion and scrolling never reach style or layout: they change a partition's offset, transform or opacity in the renderer. A restyle compares the old and new computed groups. A change only to paint groups (colours, backgrounds, borders' colours, opacity) skips layout and repaints only the affected partitions. A change to layout groups runs layout.
+- **Recommendation: C first, then B's layout caching only where measurements ask for it.** C is what browsers' "repaint only" and "composite only" paths are, and covers hover styles, scrolling and most animations. Layout incrementality is then a measured decision: if a hover that changes a size (a common case for focus rings or bold text) on the big page misses the budget, the box tree and measurement caches come next.
+
+### 3.2 Scrolling and transforms in the renderer
+
+- **A. Bake offsets into instances,** as today, and rebuild a partition's instances on every scroll step. Simple, and costs work in proportion to the scrolled content per frame.
+- **B. A transform per partition:** instances refer to a small table of 2D affine transforms and clips, written per frame. Scrolling, transforms and their animations change one entry. Instance data stays as built.
+- **C. Cached layers:** a scrolled or animated subtree is drawn once into an image, and motion recomposites the image. The cheapest per frame for heavy content, and it costs memory, a second pass, and quality issues under scaling.
+- **Recommendation: B, with C for the cases measurements show need it** (UI-Plan §4.3 already says "where it pays"). B is also what correct hit testing needs: the same transforms map a point back into a subtree.
+
+### 3.3 The event model
+
+- **A. Engine-internal callbacks,** with each behaviour reacting to raw input. Least code, but U4 and U6 would need a second model.
+- **B. DOM-shaped events:** pointer, mouse-compatible click, key, focus, input and change events, dispatched along the target's path with capture and bubble phases and cancellable default actions. Events are structs from a pool; listeners are U4's concern, so U3 has only the engine's own default actions as listeners.
+- **Recommendation: B, minimal.** It is the model U4's handlers and U6's bindings need, and default actions (activation, focus, editing, scrolling, navigation) are expressed in it once. U3 keeps the set to what its behaviours use.
+
+### 3.4 Form controls
+
+- **A. Controls painted by code** as special replaced elements. Quick to draw, and impossible to style with CSS.
+- **B. Controls built from boxes the user-agent stylesheet styles,** with internal anonymous content: a text input is a box holding an editable line, a checkbox a box with a check mark. This is how Ladybird and Blink's shadow trees work, here without exposing the shadow tree.
+- **Recommendation: B.** Pages, and later U5's interface, style controls with ordinary CSS; the internal content is the engine's and never part of the document's API.
+
+### 3.5 Presentation for motion
+
+- **The blob scanout path hangs on continuous presents in the Venus guest (S44),** and motion is continuous presentation.
+- **Options:** fix S44 before motion; run motion on the copy path (one more copy per frame, which V4 measured as acceptable at 1280×800); or both.
+- **Recommendation: investigate S44 at the start of the motion stage, with the copy path as the fallback** so U3 does not wait on it. MAILBOX is used for motion, as UI-Plan §4.3 says.
+
+## 4. Key design decisions and constraints
+
+### 4.1 The UI thread's loop
+
+- **One loop on the UI thread** waits for the earliest of: input, a frame wanted (a change, a running transition or animation), a timer (the caret's blink), a resource finishing, or a stop request.
+- **A frame runs the stages in order over what is dirty:** events, style, layout if needed, paint of dirty partitions, the renderer's update, submission.
+- **Input events are coalesced per frame** where HTML allows it: pointer moves collapse into one, keys and buttons never do.
+- **Time is the frame's time,** one monotonic timestamp per frame that every animation reads, so animations stay in step and tests can drive a fake clock.
+
+### 4.2 Element state and invalidation
+
+- **Element state** (hovered, active, focused, focus-visible, checked, disabled, link) lives in flags on the element, set by input routing and behaviours, never by the document's API.
+- **Interactive pseudo-classes become simple selector tests** that read those flags (UI-Engine-Plan §4.4).
+- **Invalidation sets:** the stylesheet's feature index records which states, ids, classes and attributes any selector tests, and whether in the subject or an ancestor or sibling position. A state change then marks only the elements whose style can change.
+  - A change tested only in subject position dirties that element.
+  - A change tested in an ancestor position dirties the subtree.
+  - A sibling position dirties the following siblings.
+  - The current attribute path, which does not dirty siblings, gets the same treatment.
+- **Style changes are classified** by comparing computed groups: paint-only, layout, or box-tree (`display`, content). That classification decides which stages run (§3.1).
+- **Hover follows the pointer through hit testing,** and the hover chain is every ancestor of the hit element, as CSS says.
+
+### 4.3 Hit testing
+
+- **Hit testing walks paint order backwards:** stacking contexts by `z-index`, positioned descendants, then normal flow. It respects clips and scroll offsets, and maps the point through each partition's transform.
+- **`pointer-events: none`** is in the subset, so overlays can pass clicks through.
+- **The result is an element and a point in its coordinates,** which editing (caret placement) and scrollbars need. `LayoutEngine.ElementAt` (I5) is replaced, not extended.
+
+### 4.4 Focus and activation
+
+- **Focusable:** links with `href`, form controls not disabled, and elements with `tabindex`. Order: positive `tabindex` first, then document order, as HTML says.
+- **`:focus-visible`** follows the keyboard heuristic: focus moved by the keyboard shows it, focus by pointer does not, except in text inputs.
+- **Activation:** a click, or Enter (links, buttons) and Space (buttons, checkboxes), runs the element's default action. A label forwards activation to its control.
+- **Focus rings** come from the user-agent stylesheet through `outline`, which joins the property subset.
+
+### 4.5 Documents and navigation
+
+- **The viewer hosts a document session:** the current document, a history list with each entry's scroll positions, and loading of another document by URL relative to the current one (`file:` under `/disk`, UI-Engine-Plan §4.10).
+- **Loading a document** replaces the style engine, layout state and display list, and keeps the renderer, its pipelines and the glyph atlas.
+- **Fragment links** (`#id`) scroll the target into view and set `:target`.
+- **Back and forward** are keyboard shortcuts in the viewer (Alt+Left and Alt+Right), not page content.
+- **Linked stylesheets** (`<link rel="stylesheet">`) load through the resource port, since multi-document sets share them.
+
+### 4.6 Scrolling
+
+- **Scroll containers** are boxes with `overflow: auto` or `scroll` (and the root's viewport). Each has a scroll offset kept outside layout, clamped to its scrollable overflow.
+- **Scrolling changes the container's partition transform only** (§3.2). Content stays laid out and painted.
+- **Input:** the wheel scrolls the innermost container under the pointer that can move in that direction, else its ancestors. The arrows, Page Up/Down, Home/End and Space scroll the focused or hovered container when focus is not in a text control. Scrolling a focused element into view uses the same path.
+- **Scrollbars are the engine's,** drawn as classic bars inside the container's border box, hit-tested and draggable. Their look is a user-agent default, styled later.
+- **Smooth scrolling** is a short animation on the frame clock; wheel steps are not animated by default (open detail).
+
+### 4.7 Text editing
+
+- **Editable text** lives in `input` (text types) and `textarea`. It is a value string with a caret and a selection, laid out as an inline box, a single line for `input`.
+- **Editing keys:** characters from the input port's text, Backspace and Delete, the arrows with and without Shift, Home and End, Ctrl with the arrows for words, Ctrl+A. Dead keys already arrive composed (I4).
+- **Pointer selection:** a press places the caret, dragging extends the selection, and a double click selects a word, with word boundaries from UAX 29's word rules or the line breaker's (open detail).
+- **The caret blinks** on a timer that asks for frames only while the control is focused, and stops after a while, as platforms do, so an idle focused input goes idle.
+- **Clipboard:** cut, copy and paste within the engine's process (Ctrl+X/C/V). A system clipboard is OS work, not U3's.
+- **The selection in normal content** (outside inputs) is not in U3 (UI-Plan §5 lists "text selection and editing in inputs").
+
+### 4.8 Transitions and animations
+
+- **CSS Transitions Level 1 and the parts of CSS Animations Level 1 that need no script:** `transition-*` and their shorthand; `@keyframes`; `animation-*` and their shorthand. Timing functions are the keywords, `cubic-bezier()` and `steps()`.
+- **Animatable in U3:** colours, opacity, lengths and percentages of the box model and offsets, and `transform`.
+- **`transform` joins the subset as 2D only:** translate, scale, rotate and matrix, with `transform-origin`. It creates a stacking context and a partition transform, so transform and opacity animations never relayout.
+- **Animated values are applied after the cascade** as an animation layer over the computed style, as CSS orders it. Which stages a frame runs follows from what is animated: opacity and transform composite only, colours repaint, lengths relayout.
+- **The time units `s` and `ms`, and `deg`, `rad` and `turn`,** join the value parser.
+
+### 4.9 Rendering for interaction
+
+- **Partition updates:** the renderer rewrites the instances of changed partitions only, in place where they fit, and keeps a transform and clip table per partition (§3.2).
+- **Damage:** a frame redraws only the union of damaged rectangles over a persistent target, scissored, and passes them on where the front end can. A hover that changes one button redraws that button.
+- **Cached layers** for scrolled content and animated transforms come when measurements show B alone is not enough (§3.2).
+- **Presentation for motion is MAILBOX** while anything moves, and the latest frame is shown when the display is ready (S41).
+- **Rounded clips** (for `overflow` with `border-radius`) and real layer groups for opacity over overlapping content come with the first page that needs them, not before.
+
+### 4.10 The cursor
+
+- **CSS `cursor`** joins the subset (`default`, `pointer`, `text`, `move`, `not-allowed`, the resize arrows, `none`). The engine maps the hovered element's cursor to images it ships and sets them through `IInputQueue.SetCursor`.
+- **A display without a hardware cursor** gets the pointer drawn by the engine as the topmost partition (UI-Plan §4.7). That is a fallback, not the path on virtio-gpu.
+
+### 4.11 The supported subset grows explicitly
+
+- **Every addition is listed:**
+  - selectors: the interactive pseudo-classes of §1, `:not()` with a simple argument;
+  - properties: `outline`, `cursor`, `pointer-events`, `transform`, `transform-origin`, `transition-*`, `animation-*`, `caret-color`, `accent-color` (if controls use it), `user-select` (inputs only);
+  - at-rules: `@keyframes`;
+  - units: `s`, `ms`, `deg`, `rad`, `turn`.
+- **Anything else stays a diagnostic,** as in U1.
+
+## 5. Stages
+
+Each stage is a commit with its own tests, and results go into §9.
+
+| Stage | Content | Proof |
+|---|---|---|
+| U3.0 | The UI loop and change classification: the loop of §4.1 in `htmlview`, style changes classified by computed groups, paint-only changes skipping layout, partitions repainted and spliced, the renderer rewriting changed partitions only; measurements of each path on the big page | incremental result equals a full pass (display lists and frames) after scripted changes; an idle page does nothing; budgets measured in the guest |
+| U3.1 | Events, state and hit testing: hit testing in paint order with clips; the event model and dispatch; hover and active state; interactive pseudo-classes with invalidation sets; CSS `cursor` | synthetic event sequences on stock .NET give the expected targets, paths and states; a hover page in the guest matches Chromium's forced-state references |
+| U3.2 | Focus and navigation: focusable elements, Tab order, `:focus` and `:focus-visible`, activation, `outline`; the document session, links, fragments, history, linked stylesheets | Tab order and activation unit tests; in the guest, a click and Enter on links load the next document, Back restores it |
+| U3.3 | Scrolling: scroll containers and offsets, partition transforms in the renderer, wheel and keyboard scrolling, scrollbars, scroll into view; fragment links scroll | scrolled frames match Chromium's scrolled references; a scroll frame runs no style or layout and allocates nothing |
+| U3.4 | Form controls: user-agent styles and internal content for button, checkbox, radio, text input, text area and label; their state and default actions; `:checked`, `:disabled`, `:enabled` | controls render like Chromium's within tolerance; clicks and keys change state as HTML says; radio groups |
+| U3.5 | Text editing: caret, selection by keyboard and pointer, editing keys, the in-process clipboard, the caret timer | editing sequences on stock .NET give the expected value, caret and selection; typing in the guest through QMP shows the text |
+| U3.6 | Transitions and animations: properties and `@keyframes`, the animation layer over computed style, the frame clock, `transform` and `transform-origin`; MAILBOX while moving; S44 investigated, the copy path as fallback | animations sampled at fixed times on a fake clock match expected values; in the guest an animation runs at the display's rate with nothing allocated per frame |
+| U3.7 | Damage and measurement: damage-limited redraw over a persistent target; cached layers if U3.3 or U3.6 measured a need; input-to-shown latency and frame times recorded as baselines; the result section | latency, frame-time and allocation numbers recorded on a quiet host; budgets met or revised with the user |
+
+- U3.0 comes first: every later stage relies on its loop and its partial updates.
+- U3.2 and U3.3 can overlap after U3.1.
+- U3.4 needs U3.2's activation; U3.5 needs U3.4's text input.
+- U3.6 needs only U3.0 and can start in parallel with U3.1.
+
+## 6. Risks and failure modes
+
+- **Stale results from partial updates.** Every skip (layout skipped, partitions kept, instances kept) can leave something old on screen. Mitigation: the "incremental equals full" check after every scripted change, on stock .NET, from U3.0 on.
+- **Invalidation misses:** sibling combinators and `:focus-within` reach beyond the subject. Mitigation: the feature index records positions, and tests cover each combinator with each state.
+- **The cascade's speed (S43).** A hover that restyles a large subtree on the big page may miss the frame. Mitigation: invalidation sets keep subtrees small; S43 becomes a gate if U3.0's measurements say so.
+- **Layout cost for layout-affecting hovers.** Change classification does not help when the change is a size. Mitigation: measured in U3.0, with box-tree and measurement caching (§3.1 B) as the next step.
+- **Continuous presentation (S44).** Motion may hang on blob scanout. Mitigation: the copy path (§3.5).
+- **Venus frame times move with the host's GPU load.** Mitigation: frame rates and latencies are judged on a quiet host only, as the GPU baselines are.
+- **Text editing's long tail** (word boundaries, grapheme clusters, selection across wrapped lines). Mitigation: Latin text and single-line inputs first, text areas after; the set of keys is listed, not "everything platforms do".
+- **References for states.** Chromium can force `:hover`, `:focus` and `:active` through its DevTools protocol, and scroll and focus through page script in the reference tool only. Mitigation: `tools/ui_reference.py` gains state scripts per reference page. Where Chromium's native control look differs from ours by design, controls are compared by geometry, not pixels.
+- **Scope creep:** `select`, IME, drag and drop, context menus. Mitigation: §2's not-goals; each needs a decision.
+
+## 7. Test intentions
+
+- **On stock .NET, in `make check`:**
+  - incremental equals full: display lists and lavapipe frames after scripted mutations, state changes, scrolls and animation steps;
+  - hit testing against expected targets on pages with stacking, clipping, scrolling and transforms;
+  - event paths, default actions and their cancellation, on synthetic sequences;
+  - focus order and activation;
+  - editing sequences: value, caret and selection after each key or pointer action;
+  - animation values at fixed times on a fake clock, and transitions started and reversed mid-way.
+- **References:** Chromium renders each interactive reference page in its states (forced pseudo-classes, scroll positions, focus, filled inputs), and our frames compare with them as U1's do.
+- **In the guest, with QMP injection and VNC readback:**
+  - hover and click on a page change its look;
+  - Tab and Enter navigate;
+  - the wheel scrolls;
+  - typing edits an input;
+  - an animation runs.
+
+  Each step checks the frame and the counters: frames, submissions, allocations.
+- **Measured and recorded:**
+  - restyle, relayout, paint and update times after a hover change on the big page;
+  - frame times while scrolling and animating;
+  - input-to-shown latency (an injected event's timestamp to the present that shows it);
+  - allocation per frame.
+
+  All judged on a quiet host.
+
+## 8. Open decisions
+
+- **`select`:** in U3 (a list box, then a drop-down drawn as a top-layer partition) or deferred to U5, where the OS interface needs it.
+- **Layout incrementality:** whether the box tree and measurement caches (§3.1 B) are needed in U3, decided by U3.0's and U3.1's measurements.
+- **Cached layers:** whether scrolling or animation needs them (§3.2 C), decided by U3.3's and U3.6's measurements.
+- **Word boundaries for editing and double click:** UAX 29 tables generated like the line breaker's, or the line breaker's opportunities as an approximation.
+- **Smooth scrolling:** whether wheel steps animate, and the curve.
+- **Scrollbars:** classic or overlay, and whether `scrollbar-width` and `scrollbar-color` join the subset.
+- **History UI:** shortcuts only, or a minimal viewer bar (it is the viewer's, not the engine's).
+- **The event model's surface for U4:** which events and properties U3 already exposes publicly, and which stay internal until U4 designs its handlers.
+- **The budget for a hover frame** on the big page (restyle, layout when needed, paint, update, submit), proposed after U3.0's measurements and set with the user.
+
+## 9. Results
+
+None yet.
