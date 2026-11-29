@@ -582,7 +582,7 @@ Each part matches Chromium where Chromium can render the state (reference pages 
   - **S48:** MAILBOX hangs with continuous frames, so §2's "input shown without the FIFO's queued frames" holds when idle (3–9 ms present to shown) but not during motion (33 ms).
   - **S49:** an app's calls into the host allocate, 192 B a frame in htmlview's loop.
   - **S50:** damage-limited redraw.
-  - **The hover-frame budget** proposed in U3.0 (paint-only change ≤ 2 ms, layout change ≤ 8 ms on the 2,852-element page) awaits the user's word.
+  - **The hover-frame budget** proposed in U3.0 (paint-only change ≤ 2 ms, layout change ≤ 8 ms on the 2,852-element page) was adopted by the user on 2026-11-29. Both are met: paint-only 1.27 ms, layout 5.9 ms, and a click handler's paint-only change 1.56 ms (Components-Plan.md U4.5).
 - **Simplifications to revisit when a page needs them:**
   - transitions restart rather than reverse-shorten;
   - nested transforms keep the outermost clip;

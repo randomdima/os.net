@@ -313,7 +313,7 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
   Each filter key makes the list anew: 1 task shown, then 4. Razor's handler, re-render and edits cost 1–4 ms per event (4.3 ms, 8,152 B for the last). That is the 1.8 ms median difference.
 - **First render:** see U4.3. The first run after install costs 81.5 ms. With the app's code-cache unit it costs 38–40 ms (within 50 ms). It costs 11 ms when another Razor app ran earlier in the boot, and 2.1–2.5 ms on a relaunch.
 - **Against §2 and §4.6:**
-  - the click handler's frame: met, within the proposed hover budget, which still awaits the user;
+  - the click handler's frame: met, within the hover budget (adopted by the user after U4 closed);
   - a Razor re-render within a 60 Hz frame: met;
   - first render: met with the code cache, not on the first run after install (§8);
   - "a handler's update allocates in proportion to what it changes": met for paint-only changes. Not met for layout changes, which allocate in proportion to the page (S51). Within budget, so recorded rather than fixed.
@@ -327,5 +327,5 @@ Open:
   - C34: the GC's unload panic, seen twice in this stage's runs;
   - S48, S49, S50: as at U3's close.
 - **First runs after install** pay the JIT of Components (81.5 ms); building app units ahead of time is not planned.
-- **The hover-frame budget** awaits the user.
+- **The hover-frame budget** was adopted by the user (paint-only ≤ 2 ms, layout ≤ 8 ms).
 
