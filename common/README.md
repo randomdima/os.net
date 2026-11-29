@@ -4,13 +4,13 @@
 |---|---|
 | [OS-Plan.md](OS-Plan.md) | Principles, target architecture, layers (§3.14), decisions record, phases, test strategy |
 | [Status.md](Status.md) | What each milestone and phase delivered |
-| [Tech-Debt.md](Tech-Debt.md) | Known defects and cleanups by ID |
+| [Tech-Debt.md](Tech-Debt.md) | The tech-debt register: its rules, where each ID is (each layer keeps its own), and the cross-layer items |
 | [OS-Research.md](OS-Research.md) | Background research and measurements |
 | [Restructure-Plan.md](Restructure-Plan.md) | The layer and slice layout, its rules and the move |
 
 | Folder | What |
 |---|---|
-| `build/` | Repository checks (folder structure, layer references, Markdown links); fetching the pinned runtime sources |
+| `build/` | The images and test targets (`image.mk`, `tests.mk`, included by the root Makefile after each layer's `layer.mk`); repository checks (folder structure, layer references, Markdown links); fetching the pinned runtime sources |
 | `tools/` | QEMU launcher, panic symbolizer, profile report |
 | `tests/` | The system test (`system-test.py`): boots an image and drives its shells over serial |
 | `third_party/` | The Terminus console font (the nucleus's console and the host's text screen) |
