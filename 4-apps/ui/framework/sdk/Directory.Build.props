@@ -1,3 +1,0 @@
-<Project>
-  <!-- Stops MSBuild's search upwards, so that no Directory.Build.props of a folder this project is placed in applies. -->
-</Project>

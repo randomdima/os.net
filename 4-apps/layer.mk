@@ -1,4 +1,4 @@
-# 4-apps' build: the apps, the UI and the samples; window, release, sdk and android; the UI and GPU references.
+# 4-apps' build: the apps, the system UI on Native Blazor's packages, and the samples; the GPU references.
 # Included by the root Makefile.
 
 HTTPD_DLL   := $(BUILD)/bin/Httpd/$(CONFIG)/net11.0/httpd.dll
@@ -19,28 +19,30 @@ TRIANGLE_DLL := $(BUILD)/bin/Triangle/$(CONFIG)/net11.0/triangle.dll
 CUBES_DLL := $(BUILD)/bin/Cubes/$(CONFIG)/net11.0/cubes.dll
 TEXTURES_DLL := $(BUILD)/bin/Textures/$(CONFIG)/net11.0/textures.dll
 VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
-# The UI engine's viewer (UI-Engine-Plan.md U1.9) with the engine's assemblies beside it, the vendored fonts (/disk/fonts)
-# and the reference pages (/disk/pages).
-HTMLVIEW_DIR := $(BUILD)/bin/HtmlView/$(CONFIG)/net11.0
+# Native Blazor (the UI engine, a project of its own) as packages, from NuGet.config's source: the version
+# Directory.Build.props pins, rebuilt here when a pack there replaces it (NATIVE_BLAZOR_PACKAGES).
+NATIVE_BLAZOR_VERSION := $(shell sed -n 's:.*<NativeBlazorVersion>\(.*\)</NativeBlazorVersion>.*:\1:p' Directory.Build.props)
+NATIVE_BLAZOR_PACKAGES ?= ../native-blazor/build/packages
+NATIVE_BLAZOR_PACKED = $(wildcard $(NATIVE_BLAZOR_PACKAGES)/$(1).$(NATIVE_BLAZOR_VERSION).nupkg)
+# Its sample apps, published, and its reference pages (4-apps/ui/samples): the viewer (htmlview) with the engine's
+# assemblies beside it, the apps on the UI host (Components-Plan.md U4), the Razor ones (ASP.NET apps: Components comes
+# with the shared framework's closure). The disk has the fonts beside the apps (/disk/apps/fonts) and the pages in /disk/pages.
+NB_SAMPLES := $(BUILD)/bin/Samples/$(CONFIG)/net11.0
+HTMLVIEW_DIR := $(NB_SAMPLES)/apps/HtmlView
 HTMLVIEW_DLL := $(HTMLVIEW_DIR)/htmlview.dll
-DISK_UI_DLLS := $(HTMLVIEW_DIR)/OsNet.Ui.dll $(HTMLVIEW_DIR)/OsNet.Ui.Text.dll $(HTMLVIEW_DIR)/OsNet.Ui.Vulkan.dll $(HTMLVIEW_DIR)/OsNet.Ui.App.dll \
-    $(HTMLVIEW_DIR)/OsNet.Ui.Platform.dll $(HTMLVIEW_DIR)/OsNet.Ui.Platform.OsNet.dll \
-    $(BUILD)/bin/RazorTasks/$(CONFIG)/net11.0/OsNet.Ui.Components.dll
-# Apps on the UI host (Components-Plan.md U4): the engine's assemblies come with htmlview's.
-SETTINGS_DLL := $(BUILD)/bin/Settings/$(CONFIG)/net11.0/settings.dll
-TASKLIST_DLL := $(BUILD)/bin/TaskList/$(CONFIG)/net11.0/tasklist.dll
-# The Razor spike (Components-Plan.md U4.3): an ASP.NET app (Components comes with the shared framework's closure) and the renderer.
-RAZORTASKS_DIR := $(BUILD)/bin/RazorTasks/$(CONFIG)/net11.0
-RAZORTASKS_DLL := $(RAZORTASKS_DIR)/razortasks.dll
-RAZORSETTINGS_DLL := $(BUILD)/bin/RazorSettings/$(CONFIG)/net11.0/razorsettings.dll
+SETTINGS_DLL := $(NB_SAMPLES)/apps/Settings/settings.dll
+TASKLIST_DLL := $(NB_SAMPLES)/apps/TaskList/tasklist.dll
+RAZORTASKS_DLL := $(NB_SAMPLES)/apps/RazorTasks/razortasks.dll
+RAZORSETTINGS_DLL := $(NB_SAMPLES)/apps/RazorSettings/razorsettings.dll
+UIDEMO_DLL := $(NB_SAMPLES)/apps/UiDemo/uidemo.dll
+UI_FONTS := $(addprefix $(HTMLVIEW_DIR)/fonts/,LiberationSans-Regular.ttf LiberationSans-Bold.ttf LiberationSans-Italic.ttf LiberationSans-BoldItalic.ttf LiberationMono-Regular.ttf LICENSE)
+UI_PAGES_DIR := $(NB_SAMPLES)/pages
+# Native Blazor's platform for os.net, found by name beside the apps.
+OSNET_PLATFORM_DLL := $(BUILD)/bin/NativeBlazor.Platform.OsNet/$(CONFIG)/net11.0/NativeBlazor.Platform.OsNet.dll
+DISK_UI_DLLS := $(addprefix $(HTMLVIEW_DIR)/,NativeBlazor.dll NativeBlazor.Text.dll NativeBlazor.Vulkan.dll NativeBlazor.App.dll NativeBlazor.Platform.dll) \
+    $(NB_SAMPLES)/apps/RazorTasks/NativeBlazor.Components.dll $(OSNET_PLATFORM_DLL)
 # The system UI (System-UI-Plan.md U5).
 DESKTOP_DLL := $(BUILD)/bin/Desktop/$(CONFIG)/net11.0/desktop.dll
-UIDEMO_DLL := $(BUILD)/bin/UiDemo/$(CONFIG)/net11.0/uidemo.dll
-UI_SOURCES := $(shell find 4-apps/ui/engine 4-apps/ui/framework 4-apps/ui/platforms -name '*.cs' -o -name '*.csproj' -o -name '*.vert' -o -name '*.frag' \
-    -o -name '*.glsl' -o -name properties.txt)
-UI_FONTS := $(wildcard 4-apps/ui/engine/fonts/*.ttf)
-UI_PAGES := $(wildcard 4-apps/ui/tests/reference/pages/*.html) $(wildcard 4-apps/ui/tests/motion/*.html)
-UI_PAGE_IMAGES := $(wildcard 4-apps/ui/tests/reference/pages/*.png)
 VULKAN_SAMPLE_SOURCES := $(wildcard 4-apps/common/Vulkan/*.cs 4-apps/common/Vulkan/*.targets 4-apps/graphics/compute/VulkanCompute/*.cs 4-apps/graphics/compute/VulkanCompute/*.csproj 4-apps/graphics/compute/VulkanCompute/*.comp) 4-apps/common/Vulkan/spirv-cs.py
 
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
@@ -96,28 +98,15 @@ $(CUBES_DLL): $(wildcard 4-apps/graphics/raster/Cubes/*.cs 4-apps/graphics/raste
 $(TEXTURES_DLL): $(wildcard 4-apps/graphics/raster/Textures/*.cs 4-apps/graphics/raster/Textures/*.csproj 4-apps/graphics/raster/Textures/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 4-apps/graphics/raster/Textures -c $(CONFIG) --nologo -v q
 
-$(HTMLVIEW_DLL): $(wildcard 4-apps/ui/apps/HtmlView/*.cs 4-apps/ui/apps/HtmlView/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/apps/HtmlView -c $(CONFIG) --nologo -v q
+$(HTMLVIEW_DLL) $(SETTINGS_DLL) $(TASKLIST_DLL) $(RAZORTASKS_DLL) $(RAZORSETTINGS_DLL) $(UIDEMO_DLL) $(UI_FONTS) $(filter-out $(OSNET_PLATFORM_DLL),$(DISK_UI_DLLS)) &: \
+        4-apps/ui/samples/Samples.csproj Directory.Build.props NuGet.config $(call NATIVE_BLAZOR_PACKED,NativeBlazor.Samples)
+	dotnet build 4-apps/ui/samples -c $(CONFIG) --nologo -v q
 
-$(DISK_UI_DLLS): $(HTMLVIEW_DLL) $(RAZORTASKS_DLL) ;
+$(OSNET_PLATFORM_DLL): $(wildcard 4-apps/ui/platforms/NativeBlazor.Platform.OsNet/*.cs 4-apps/ui/platforms/NativeBlazor.Platform.OsNet/*.csproj) Directory.Build.props $(call NATIVE_BLAZOR_PACKED,NativeBlazor.Platform) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build 4-apps/ui/platforms/NativeBlazor.Platform.OsNet -c $(CONFIG) --nologo -v q
 
-$(SETTINGS_DLL): $(wildcard 4-apps/ui/apps/settings/Settings/*.cs 4-apps/ui/apps/settings/Settings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/apps/settings/Settings -c $(CONFIG) --nologo -v q
-
-$(TASKLIST_DLL): $(wildcard 4-apps/ui/apps/tasks/TaskList/*.cs 4-apps/ui/apps/tasks/TaskList/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/apps/tasks/TaskList -c $(CONFIG) --nologo -v q
-
-$(RAZORTASKS_DLL): $(wildcard 4-apps/ui/apps/tasks/RazorTasks/*.cs 4-apps/ui/apps/tasks/RazorTasks/*.razor 4-apps/ui/apps/tasks/RazorTasks/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/apps/tasks/RazorTasks -c $(CONFIG) --nologo -v q
-
-$(RAZORSETTINGS_DLL): $(wildcard 4-apps/ui/apps/settings/RazorSettings/*.cs 4-apps/ui/apps/settings/RazorSettings/*.razor 4-apps/ui/apps/settings/RazorSettings/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/apps/settings/RazorSettings -c $(CONFIG) --nologo -v q
-
-$(DESKTOP_DLL): $(wildcard 4-apps/ui/apps/Desktop/*.cs 4-apps/ui/apps/Desktop/*.razor 4-apps/ui/apps/Desktop/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+$(DESKTOP_DLL): $(wildcard 4-apps/ui/apps/Desktop/*.cs 4-apps/ui/apps/Desktop/*.razor 4-apps/ui/apps/Desktop/*.csproj) Directory.Build.props $(call NATIVE_BLAZOR_PACKED,NativeBlazor.Components) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 4-apps/ui/apps/Desktop -c $(CONFIG) --nologo -v q
-
-$(UIDEMO_DLL): $(wildcard 4-apps/ui/apps/UiDemo/*.cs 4-apps/ui/apps/UiDemo/*.razor 4-apps/ui/apps/UiDemo/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 4-apps/ui/apps/UiDemo -c $(CONFIG) --nologo -v q
 
 $(CSC_DLL): $(wildcard 4-apps/dev/Csc/*.cs 4-apps/dev/Csc/*.csproj)
 	dotnet build 4-apps/dev/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
@@ -130,73 +119,6 @@ $(GENERICHOST_DLL): $(wildcard 4-apps/web/GenericHost/*.cs 4-apps/web/GenericHos
 
 $(CSI_DLL): $(wildcard 4-apps/dev/Csi/*.cs 4-apps/dev/Csi/*.csproj 4-apps/dev/Csc/CSharpCompiler.cs) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build 4-apps/dev/Csi -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
-
-# A UI app in a window on this machine's desktop, on stock .NET (Cross-Platform-Plan.md X1, X2): Wayland on Linux,
-# Win32 on Windows. APP is its project's name (UiDemo, RazorSettings, RazorTasks, Settings, TaskList, HtmlView), ARGS
-# its arguments: `make window APP=HtmlView ARGS="4-apps/ui/tests/reference/pages/08-states.html"`.
-APP ?= UiDemo
-ARGS ?=
-# The folder of APP's project, wherever its slice keeps it.
-APP_DIR = $(patsubst %/,%,$(dir $(firstword $(shell git ls-files '*/$(APP)/$(APP).csproj'))))
-window:
-	dotnet run --project $(APP_DIR) -c $(CONFIG) -- $(ARGS)
-
-# A UI app as customers get it (Cross-Platform-Plan.md §9): one framework-dependent build for Linux and Windows, without
-# debug symbols, with its README ($(APP_DIR)/README.md) and the fonts' licence, zipped as build/release/<app>-<date>-<commit>.zip.
-RELEASE_NAME = $(shell echo $(APP) | tr A-Z a-z)-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD)
-release:
-	rm -rf $(BUILD)/release/$(RELEASE_NAME) $(BUILD)/release/$(RELEASE_NAME).zip
-	dotnet publish $(APP_DIR) -c Release -o $(BUILD)/release/$(RELEASE_NAME) -p:DebugType=none -p:DebugSymbols=false -p:StaticWebAssetsEnabled=false
-	cp $(APP_DIR)/README.md $(BUILD)/release/$(RELEASE_NAME)/
-	cd $(BUILD)/release && zip -qr $(RELEASE_NAME).zip $(RELEASE_NAME)
-	@echo "release: $(BUILD)/release/$(RELEASE_NAME).zip"
-
-# The UI SDK for app developers outside this repository (4-apps/ui/framework/sdk/README.md): 4-apps/ui/apps/UiDemo as a standalone project, with the
-# UI assemblies and their XML docs, Vortice.Vulkan and the fonts in its lib/ beside an MSBuild import that references them;
-# zipped as build/release/osnet-ui-sdk-<date>-<commit>.zip. Doc-comment warnings stay warnings here: the repository's
-# builds do not generate docs, so nothing else checks them.
-SDK_NAME = osnet-ui-sdk-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD)
-SDK_DIR = $(BUILD)/release/$(SDK_NAME)
-SDK_NOWARN = BL0006%3BCS1591%3BCS1573%3BCS1734%3BCS0419%3BCS1574%3BCS1572%3BCS1570%3BCS1571%3BCS1580%3BCS1584%3BCS1587%3BCS1658
-sdk:
-	rm -rf $(SDK_DIR) $(SDK_DIR).zip $(BUILD)/sdk-publish
-	dotnet publish 4-apps/ui/apps/UiDemo -c Release -o $(BUILD)/sdk-publish --nologo -v q -p:DebugType=none -p:DebugSymbols=false \
-		-p:StaticWebAssetsEnabled=false -p:GenerateDocumentationFile=true -p:TreatWarningsAsErrors=false "-p:NoWarn=$(SDK_NOWARN)"
-	mkdir -p $(SDK_DIR)
-	cp -r 4-apps/ui/framework/sdk/. $(SDK_DIR)/
-	mv $(SDK_DIR)/template/UiDemo.csproj.template $(SDK_DIR)/UiDemo.csproj
-	rmdir $(SDK_DIR)/template
-	cp $(BUILD)/sdk-publish/OsNet.Ui*.dll $(BUILD)/sdk-publish/OsNet.Ui*.xml $(BUILD)/sdk-publish/Vortice.Vulkan.dll $(SDK_DIR)/lib/
-	cp -r $(BUILD)/sdk-publish/fonts $(SDK_DIR)/lib/
-	cp 4-apps/ui/apps/UiDemo/*.cs 4-apps/ui/apps/UiDemo/*.razor $(SDK_DIR)/
-	cd $(BUILD)/release && zip -qr $(SDK_NAME).zip $(SDK_NAME)
-	@echo "sdk: $(SDK_DIR).zip"
-
-# A UI app as an Android APK (4-apps/ui/platforms/android/AndroidHost): APP's project with the Android platform, the class library trimmed to
-# what it uses, arm64, signed with this machine's debug key, as build/release/<app>-<date>-<commit>.apk. Needs the android
-# workload and SDK (dev-toolbox README "Android").
-ANDROID_HOME ?= $(HOME)/.local/share/android-sdk
-android:
-	dotnet build 4-apps/ui/platforms/android/AndroidHost -c Release --nologo -v q -p:OsNetApp=$(APP) -p:OsNetAppProject=$(abspath $(APP_DIR))/$(APP).csproj -p:AndroidSdkDirectory=$(ANDROID_HOME)
-	mkdir -p $(BUILD)/release
-	cp $(BUILD)/bin/AndroidHost-$(APP)/Release/net11.0-android/android-arm64/net.osnet.$(shell echo $(APP) | tr A-Z a-z)-Signed.apk $(BUILD)/release/$(RELEASE_NAME).apk
-	@echo "android: $(BUILD)/release/$(RELEASE_NAME).apk"
-
-# The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
-ui-test:
-	python3 -I 4-apps/ui/engine/tools/gen-entities.py --check
-	python3 -I 4-apps/ui/engine/tools/gen-css-properties.py --check
-	dotnet test 4-apps/ui/tests/UiTests --nologo -v q
-
-# The UI engine's Chromium references (4-apps/ui/tests/reference/expected): screenshots and geometry of 4-apps/ui/tests/reference/pages, rendered
-# with the vendored fonts only. Run on purpose (PAGES="02-text" for some) and look at them before committing; the check
-# renders again and reports drift, as after a Chromium update.
-PAGES ?=
-ui-reference:
-	python3 -I 4-apps/ui/tests/tools/ui_reference.py references $(PAGES)
-
-ui-reference-check:
-	python3 -I 4-apps/ui/tests/tools/ui_reference.py check $(PAGES)
 
 # The harness's reference images (4-apps/graphics/tests/reference), rendered by the same app assemblies on stock .NET and the host's
 # own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before

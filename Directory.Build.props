@@ -11,5 +11,7 @@
     <OsNetOutputName Condition="'$(OsNetApp)' != ''">$(MSBuildProjectName)-$(OsNetApp)</OsNetOutputName>
     <BaseOutputPath>$(MSBuildThisFileDirectory)build/bin/$(OsNetOutputName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(OsNetOutputName)/</BaseIntermediateOutputPath>
+    <!-- The Native Blazor packages the UI builds on (NuGet.config's native-blazor source; `make pack` there). -->
+    <NativeBlazorVersion>0.1.0-dev</NativeBlazorVersion>
   </PropertyGroup>
 </Project>

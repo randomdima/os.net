@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
-  <!-- The system UI (System-UI-Plan.md U5): launcher, running apps, their output; Razor on the engine's DOM. -->
+  <!-- The system UI (System-UI-Plan.md U5): launcher, running apps, their output; Razor on Native Blazor (its packages). -->
   <PropertyGroup>
     <AssemblyName>desktop</AssemblyName>
     <OutputType>Exe</OutputType>
@@ -12,6 +12,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
     <ProjectReference Include="../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <ProjectReference Include="../../framework/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
+    <PackageReference Include="NativeBlazor.Components" Version="$(NativeBlazorVersion)" />
   </ItemGroup>
 </Project>

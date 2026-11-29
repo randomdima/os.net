@@ -21,16 +21,15 @@ DISK_FILES := $(wildcard 4-apps/dev/disk/*)
 # What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
 DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAGES) $(UI_PAGE_IMAGES) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) $(BUILD_FILES)
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) $(BUILD_FILES)
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
-	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages
+	mmd -i $@ ::/docs ::/apps ::/apps/fonts ::/shared ::/shared/Microsoft.AspNetCore.App ::/pages
 	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
-	mcopy -i $@ $(UI_FONTS) ::/fonts/
-	mcopy -i $@ $(UI_PAGES) ::/pages/
-	mcopy -i $@ $(UI_PAGE_IMAGES) ::/pages/
+	mcopy -i $@ $(UI_FONTS) ::/apps/fonts/
+	mcopy -i $@ $(UI_PAGES_DIR)/* ::/pages/
 	mcopy -i $@ $$(cat $(DISK_ASPNET_LIST)) ::/shared/Microsoft.AspNetCore.App/
 	$(if $(DISK_SHARED_DLLS),mcopy -i $@ $(DISK_SHARED_DLLS) ::/shared/)
 	mcopy -i $@ $(DISK_FILES) ::/

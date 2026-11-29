@@ -85,7 +85,7 @@ tree-check:
 	python3 -I common/build/check-links.py
 
 # Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
-unit: tree-check host-test ui-test
+unit: tree-check host-test
 kernel: test
 e2e: system-test gpu-test
 matrix: test-uefi system-test-uefi test-smp test-gcstress

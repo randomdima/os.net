@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     App-level logic on stock .NET: a contract assembly with its generated proxies, whose copying calls are encoded and
-    dispatched without the kernel.
+    dispatched without the kernel; the system UI's page over fake system services.
   -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -14,6 +14,8 @@
   <ItemGroup>
     <Compile Include="../../**/tests/unit/*.cs" />
     <ProjectReference Include="../../ipc/Greeting/Greeting.csproj" />
+    <!-- The system UI on Native Blazor's packages, which put the fonts beside the tests. -->
+    <ProjectReference Include="../../ui/apps/Desktop/Desktop.csproj" />
   </ItemGroup>
 
   <ItemGroup>

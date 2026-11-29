@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Native Blazor's os.net platform (its Cross-Platform-Plan.md X0): the GPU's display full screen, the input service's
+       queue (Input-Plan.md I5) and the app's stop request. The UI host finds it by name where os.net's AppContext data
+       OsNet.System is set; it lies beside the apps on the data disk. The only UI assembly that knows os.net
+       (OS-Plan.md §3.14); the system provides the contracts and the runtime, so they are not copied. -->
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" PrivateAssets="all" />
+    <ProjectReference Include="../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" PrivateAssets="all" />
+    <PackageReference Include="NativeBlazor.Platform" Version="$(NativeBlazorVersion)" />
+  </ItemGroup>
+</Project>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Checks the folder rules of Restructure-Plan.md §4.1 over the files git tracks or would track:
 #   1. at most 6 subfolders per folder (dot-folders do not count);
-#   2. a folder with subfolders holds only index files (README.md, build manifests) and docs (*.md) of its own level;
+#   2. a folder with subfolders holds only index files (README.md, build manifests, NuGet.config) and docs (*.md) of its own level;
 #      LICENSE files and dotfiles (tool configuration) are allowed anywhere; the repository root also holds global.json.
 #
 #   common/build/check-structure.py            fail on any violation (make check)
@@ -13,7 +13,7 @@ from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
 MAX_SUBFOLDERS = 6
-INDEX_NAMES = {'Makefile', 'Directory.Build.props', 'Directory.Build.targets'}
+INDEX_NAMES = {'Makefile', 'Directory.Build.props', 'Directory.Build.targets', 'NuGet.config'}
 INDEX_SUFFIXES = {'.md', '.csproj', '.mk', '.slnf'}
 ROOT_ONLY = {'global.json'}
 

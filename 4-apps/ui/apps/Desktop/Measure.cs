@@ -1,4 +1,4 @@
-using OsNet.Ui.App;
+using NativeBlazor.App;
 
 namespace Desktop;
 

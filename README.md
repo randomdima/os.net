@@ -23,7 +23,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
 | [1-boot](1-boot/README.md) | Boot, CPU, memory and GC heap, the runtime contract the nucleus itself needs, threads and scheduler, early devices and console | AOT (the nucleus) |
 | [2-runtime](2-runtime/README.md) | Type system, JIT, code cache, load contexts, isolation, app threads, the BCL ABI the nucleus serves | AOT, in the same image |
 | [3-system](3-system/README.md) | The system host, its services and drivers, the platform ABI adapters, the contracts | JIT |
-| [4-apps](4-apps/README.md) | The app API, the UI, apps, the SDK | JIT, or stock .NET elsewhere |
+| [4-apps](4-apps/README.md) | The app API, the system UI on Native Blazor, apps | JIT, or stock .NET elsewhere |
 | [common](common/README.md) | Build, cross-layer tools and docs, shared third-party data | |
 
 ## Prerequisites
@@ -36,6 +36,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
   ```
 
   Optional: `gdb`.
+- Native Blazor's packages (the UI engine): a checkout of native-blazor beside this one, packed once with `make -C ../native-blazor pack` (version pinned in `Directory.Build.props`; source in `NuGet.config`; [4-apps/ui/README.md](4-apps/ui/README.md)).
 - Fetched automatically on first build:
   - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;
   - dotnet/runtime sources `v11.0.0`, pinned by commit in `common/build/fetch-runtime-sources.sh`. RyuJIT, the type system and the metadata generator are built from them;
@@ -56,7 +57,6 @@ The repository is four layers, each depending only on the ones below it, plus `c
 | `make run GPU=2d` | Boot with virtio-vga instead of the standard VGA: the host's virtio-gpu driver shows the console in QEMU's window, and resizing the window changes the mode (`common/tools/qemu.sh --gpu=2d`) |
 | `make run GPU=venus` | Boot with virtio-gpu-gl, Venus and a 1 GiB host-visible region in a GTK window with GL (`common/tools/qemu.sh --gpu=venus [--hostmem=SIZE]`); no VGA, so boot is on serial until the host shows the console. Needs KVM and a host GPU |
 | `make venus-test` | Opt-in, the GPU harness: the shell's `gpu` 3D commands, the Vulkan samples, the presented triangle (read back through QEMU's VNC server), a window resize under a swapchain, every scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches and difference maps in `build/gpu-harness`), and the submission, copy, pacing and present timings judged against `4-apps/graphics/tests/harness/gpu-baseline.json` (`common/tests/system-test.py --venus`, `4-apps/graphics/tests/harness/gpu_harness.py`); then the kernel and host self-tests (`host.virtio_gpu_*`: capsets, contexts, a Venus round trip, blobs, fence order, errors; `host.vulkan_*`: the compute samples, an app stopped with GPU work in flight or with a live swapchain, device loss), on virtio-gpu-gl with egl-headless. Needs KVM, a host GPU's render node and QEMU with Venus; skips without |
-| `make ui-reference` | Renders the UI engine's Chromium references (`4-apps/ui/tests/reference/expected`): a screenshot and the geometry of every element and text line of each page in `4-apps/ui/tests/reference/pages`, with the vendored fonts only; `PAGES="02-text"` for some. Look at them before committing; `make ui-reference-check` renders again and reports drift |
 | `make gpu-reference` | Renders the harness's reference images (`4-apps/graphics/tests/reference`) with the sample apps on stock .NET and the host's own Vulkan driver; `SCENES="cubes"` for some. Run on purpose, and look at the images before committing them |
 | `make gpu-baseline` | Makes the last Venus run's measurements (`build/gpu-harness/measured.json`) the baseline (`4-apps/graphics/tests/harness/gpu-baseline.json`); refuses an incomplete run or one measured on a busy host unless `FORCE=1` |
 | `make venus-protocol` | Regenerates the Vulkan types and Venus encoder (`3-system/graphics/OsNet.Vulkan/Generated`) from `3-system/graphics/tools/venus-protocol` and `3-system/graphics/tools/gen-venus/venus-subset.txt` (`3-system/graphics/tools/gen-venus/gen-venus.py`); `make host-test` fails when they are stale |

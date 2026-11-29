@@ -34,7 +34,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release sdk android tree-check
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline tree-check
 
 all: iso
 iso: $(ISO) $(TEST_ISO)

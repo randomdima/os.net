@@ -52,7 +52,7 @@ class Tolerance(namedtuple("Tolerance", "threshold radius budget")):
 EXACT = Tolerance(threshold=0, radius=0, budget=0.0)
 RASTER = Tolerance(threshold=2, radius=1, budget=0.0005)
 
-# An app's still frame (--frame), or the UI engine's viewer (htmlview) with a reference page (4-apps/ui/tests/reference/pages).
+# An app's still frame (--frame), or Native Blazor's viewer (htmlview) with one of its reference pages (from its samples package).
 Scene = namedtuple("Scene", "app frame tolerance page", defaults=[None])
 
 # Each scene's still frame (--frame) and how closely the guest must match its reference.
@@ -75,10 +75,11 @@ SCENES = {
 # Each app's project directory under build/bin.
 APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot", "text3d": "Text3D", "textures": "Textures", "htmlview": "HtmlView"}
 
-# Where the guest's data disk keeps the reference pages and the fonts (the Makefile's disk image).
+# Where the guest's data disk keeps the reference pages (the Makefile's disk image; the fonts are beside the apps).
 GUEST_PAGES = "/disk/pages/"
-HOST_PAGES = os.path.join(ROOT, "4-apps/ui/tests/reference/pages") + os.sep
-FONTS = os.path.join(ROOT, "4-apps/ui/engine/fonts")
+# Native Blazor's samples, as 4-apps/ui/samples unpacks them: htmlview with its fonts beside it, and the pages.
+NATIVE_BLAZOR_SAMPLES = os.path.join(ROOT, "build/bin/Samples/Release/net11.0")
+HOST_PAGES = os.path.join(NATIVE_BLAZOR_SAMPLES, "pages") + os.sep
 
 
 def scene_arguments(name):
@@ -297,7 +298,8 @@ def render_references(names):
     failures = 0
     for name in names:
         scene = SCENES[name]
-        build = os.path.join(ROOT, "build/bin", APP_DIRS[scene.app], "Release", "net11.0")
+        build = (os.path.join(NATIVE_BLAZOR_SAMPLES, "apps", APP_DIRS[scene.app]) if scene.page
+                 else os.path.join(ROOT, "build/bin", APP_DIRS[scene.app], "Release", "net11.0"))
         if not os.path.exists(os.path.join(build, scene.app + ".dll")):
             print(f"gpu-harness: {name}: {scene.app}.dll is not built; run `make` first")
             return 1
@@ -309,8 +311,6 @@ def render_references(names):
         for framework in ("OsNet.Runtime", "OsNet.Abstractions"):
             shutil.copy(os.path.join(ROOT, "build/bin", framework, "Release", "net11.0", framework + ".dll"), app_dir)
         os.remove(os.path.join(app_dir, scene.app + ".deps.json"))
-        if scene.page:
-            shutil.copytree(FONTS, os.path.join(app_dir, "fonts"))     # the viewer's default fonts directory
         dump = os.path.join(work, name + ".ppm")
         arguments = f"1 --offscreen {scene_arguments(name)} --size {WIDTH}x{HEIGHT} --dump {dump}"
         run = subprocess.run(["dotnet", scene.app + ".dll"] + arguments.replace(GUEST_PAGES, HOST_PAGES).split(), cwd=app_dir,

@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using OsNet.Apps;
 using OsNet.Devices;
-using OsNet.Ui.Components;
+using NativeBlazor.Components;
 
 // desktop [SECONDS] [--measure]: os.net's system UI (System-UI-Plan.md U5.2): the installed apps to start, the running ones with
 // their state and a Stop, and the captured output of the one selected. Razor components (DesktopRoot) on the engine.

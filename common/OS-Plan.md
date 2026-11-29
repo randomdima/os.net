@@ -413,8 +413,8 @@ os.net is layered so that everything above the platform layer is portable .NET (
 | L1 JIT kernel (system host) | `3-system/host/OsNet.Host` (composition root, app manager, shell), `3-system/host/OsNet.Platform` (BCL ABI adapters, `SystemNative_*`), the engine bindings in `3-system/common/OsNet.Runtime` | L0's exports, L2, L3 contracts | yes |
 | L2 JIT drivers and OS services | `3-system/common/OsNet.Drivers`, `3-system/io/storage/OsNet.Storage`, `3-system/io/network/OsNet.Network`, `3-system/graphics/OsNet.Vulkan` (the Venus front end behind the Vulkan API) | L3 contracts, nucleus capabilities | yes; their logic is testable on stock .NET (principle 8) |
 | L3 contracts | `3-system/common/OsNet.Abstractions` | nothing | no: interfaces and plain types, loadable anywhere |
-| L4 portable libraries | `4-apps/ui/engine/OsNet.Ui`, `4-apps/ui/engine/OsNet.Ui.Text`, `4-apps/ui/engine/OsNet.Ui.Vulkan`, `4-apps/ui/framework/OsNet.Ui.Components`, the portable core of `4-apps/ui/framework/OsNet.Ui.App` | .NET, L3, other L4 libraries, portable packages (Vortice.Vulkan) | no |
-| L4 platform layers | the per-OS parts of a portable library (Cross-Platform-Plan's os.net, Wayland and Win32 platforms), each in its own assembly | the OS's interfaces; for os.net, L3 and the portable app API | yes, each to its OS; chosen at run time |
+| L4 portable libraries | Native Blazor, a project of its own consumed as packages: `NativeBlazor`, `NativeBlazor.Text`, `NativeBlazor.Vulkan`, `NativeBlazor.Components`, the portable core of `NativeBlazor.App` | .NET, L3, other L4 libraries, portable packages (Vortice.Vulkan) | no |
+| L4 platform layers | the per-OS parts of a portable library (Native Blazor's Wayland, X11, Win32 and Android platforms; os.net's `4-apps/ui/platforms/NativeBlazor.Platform.OsNet`), each in its own assembly | the OS's interfaces; for os.net, L3 and the portable app API | yes, each to its OS; chosen at run time |
 | L5 apps | `apps/*` | .NET, L3, L4 | no, unless marked as an os.net system app |
 
 **Rules:**
