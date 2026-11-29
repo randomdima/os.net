@@ -377,3 +377,17 @@ Each stage is a commit with its own tests, and results go into §9.
   - the thumb appears on hover;
   - a drag of 20 px moves the offset by 20 × range ÷ (track − thumb), and one far outside clamps;
   - leaving the box removes its thumb, while the viewport's shows.
+
+**U3.3 result (done, 2026-11-29).** Part 3 adds Chromium references for scrolled states and the check in the guest.
+
+- **References:** a state `NAME scroll #ID X Y` (or `scroll viewport X Y`) renders the page with that element, or the viewport, scrolled.
+  - An element is scrolled by a script (`scrollTo`).
+  - The viewport is not: headless `--screenshot` paints nothing after `window.scrollTo`. The tool moves the root relatively (`top: -Y`) instead, which shows the same picture: the document moves, fixed boxes and the canvas stay, and layout does not change.
+- **`09-scroll.html`:** a fixed header, a list scrolling in a 160 px box, and a page taller than the viewport, with a list state and a page state.
+  - Its layout, styles and frame match Chromium like every page.
+  - `RenderTests` sets the same offsets through `ScrollState` and matches Chromium's scrolled screenshots: 0.32% and 0.19% of pixels over 8, 0.02% and 0.01% over 32.
+- **Venus suite:** htmlview shows `09-scroll.html` at 1280×800. Read back through VNC:
+  - one wheel notch through the tablet moves the list 60 px: a pixel on the third row is then on the fourth;
+  - End, with the pointer off the list, brings the page's green end into view.
+
+  All pixels are exact.

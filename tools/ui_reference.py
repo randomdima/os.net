@@ -10,7 +10,8 @@
 # A page sets its viewport with <meta name="osnet-viewport" content="WIDTHxHEIGHT"> (640x400 otherwise). It may name
 # interaction states to render as well (Interaction-Plan.md U3.1), each <meta name="osnet-state" content="NAME STATES #ID">:
 # NAME.png is the page with the pointer on the element with that id (STATES: hover, or hover,active with a button down
-# over it), or with the focus on it (focus,focus-visible: the keyboard's). The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
+# over it), or with the focus on it (focus,focus-visible: the keyboard's). "NAME scroll #ID X Y" (or "scroll viewport X Y")
+# is the page with that element, or the viewport, scrolled to that offset. The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
 # that a script sets on the element and its ancestors, which is what those pseudo-classes match.
 
 import argparse
@@ -144,19 +145,36 @@ STATE_ATTRIBUTES = {"hover": "data-osnet-hover", "active": "data-osnet-active", 
 
 
 def states(html):
-    """The page's osnet-state variants: [(name, [state...], id)]."""
+    """The page's osnet-state variants: [(name, [state...], id, scroll)], scroll an (x, y) for "scroll TARGET X Y"."""
     found = []
     for content in re.findall(r'<meta\s+name="osnet-state"\s+content="([^"]+)"', html):
-        name, wanted, target = content.split()
+        name, wanted, target, *rest = content.split()
+        if wanted == "scroll":
+            if len(rest) != 2 or not (target.startswith("#") or target == "viewport"):
+                raise ValueError(f"osnet-state {content!r}: a scroll is 'NAME scroll #ID|viewport X Y'")
+            found.append((name, [], target.lstrip("#"), (int(rest[0]), int(rest[1]))))
+            continue
         unknown = [w for w in wanted.split(",") if w not in STATE_ATTRIBUTES]
-        if unknown or not target.startswith("#"):
+        if unknown or not target.startswith("#") or rest:
             raise ValueError(f"osnet-state {content!r}: STATES are {', '.join(STATE_ATTRIBUTES)} and the target an #id")
-        found.append((name, wanted.split(","), target[1:]))
+        found.append((name, wanted.split(","), target[1:], None))
     return found
 
 
-def state_variant(html, wanted, target):
-    """The page as it looks in a state: its state pseudo-classes as attributes, set on the target and its ancestors."""
+def state_variant(html, wanted, target, scroll=None):
+    """
+    The page as it looks in a state: its state pseudo-classes as attributes, set on the target and its ancestors; or the
+    target (the viewport) scrolled, once the page is laid out.
+    """
+    if scroll is not None:
+        if target == "viewport":
+            # Headless --screenshot paints nothing after window.scrollTo. Moving the root relatively gives the same
+            # picture: the document moves, fixed boxes and the canvas stay, and layout does not change.
+            script = (f'<script>const r = document.documentElement.style; r.position = "relative"; '
+                      f'r.left = "{-scroll[0]}px"; r.top = "{-scroll[1]}px";</script>')
+        else:
+            script = f'<script>document.getElementById("{target}").scrollTo({scroll[0]}, {scroll[1]});</script>'
+        return html.replace("</body>", script + "</body>", 1)
     def rewrite(match):
         css = match.group(2)
         for state, attribute in STATE_ATTRIBUTES.items():
@@ -241,10 +259,10 @@ def render(browser, name, out_dir, work):
     if dumped["viewport"] != list(size):
         raise RuntimeError(f"{name}: the DOM dump's viewport is {dumped['viewport']}, not {list(size)}: the screenshot and the geometry would disagree")
     variants = {}
-    for state_name, wanted, target in states(html):
+    for state_name, wanted, target, scroll in states(html):
         variant = os.path.join(pages_copy, f"{name}.{state_name}.html")
         with open(variant, "w") as f:
-            f.write(state_variant(html, wanted, target))
+            f.write(state_variant(html, wanted, target, scroll))
         variant_shot = os.path.join(out_dir, f"{name}.{state_name}.png")
         result = run(browser, work, size, [f"--screenshot={variant_shot}", "file://" + variant])
         if not os.path.exists(variant_shot):

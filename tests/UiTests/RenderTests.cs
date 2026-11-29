@@ -96,6 +96,16 @@ public class RenderTests(ITestOutputHelper output)
         string html = File.ReadAllText(Repository.Path("tests", "ui-reference", "pages", page + ".html"));
         string[] spec = System.Text.RegularExpressions.Regex.Match(html, $"<meta\\s+name=\"osnet-state\"\\s+content=\"{state} ([^\"]+)\"").Groups[1].Value.Split(' ');
         (DocumentView view, float width, float height) = IncrementalTests.View(page);
+        if (spec[0] == "scroll")
+        {
+            // "scroll #ID|viewport X Y": scrolled as the wheel or keys would leave it, through the same offsets.
+            Element scroller = spec[1] == "viewport" ? view.Document.DocumentElement : HitTestTests.ById(view.Document, spec[1].TrimStart('#'));
+            Assert.True(view.Scroll.ScrollTo(scroller, int.Parse(spec[2]), int.Parse(spec[3])));
+            Assert.Equal((int.Parse(spec[2]), int.Parse(spec[3])), view.Scroll.Offset(scroller));
+            Assert.Equal(ViewChange.Repainted, view.Update(width, height));
+            Compare($"{page}.{state}", Frame(device, view), view.List.Width, view.List.Height);
+            return;
+        }
         Element target = HitTestTests.ById(view.Document, spec[1].TrimStart('#'));
         LayoutRect box = view.Layout.BoxOf(target);
         int x = box.X / 64 + 3, y = box.Y / 64 + 3;
@@ -117,13 +127,18 @@ public class RenderTests(ITestOutputHelper output)
             }
         }
         Assert.NotEqual(ViewChange.None, view.Update(width, height));
+        Compare($"{page}.{state}", Frame(device, view), view.List.Width, view.List.Height);
+    }
+
+    private static uint[] Frame(UiDevice device, DocumentView view)
+    {
         using var renderer = new UiRenderer(device, Glyphs.Value, view.Layout.Images);
         renderer.SetDisplayList(view.List);
         using var offscreen = new UiOffscreen(device, view.List.Width, view.List.Height);
         uint[] pixels = offscreen.Render(renderer).ToArray();
         for (int i = 0; i < pixels.Length; i++)
             pixels[i] &= 0xFFFFFF;
-        Compare($"{page}.{state}", pixels, view.List.Width, view.List.Height);
+        return pixels;
     }
 
     /// <summary>A frame against the Chromium screenshot <paramref name="name"/>.png, within the budgets below.</summary>

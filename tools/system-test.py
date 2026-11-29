@@ -538,6 +538,51 @@ def navigate_by_keys_and_click(machine):
     return []
 
 
+def check_scroll_vnc(machine):
+    """
+    An action on htmlview showing 09-scroll.html at 1280x800 (Interaction-Plan.md U3.3), read back through VNC: a wheel
+    notch over the list moves it 60 px (a pixel that was on the third row is on the fourth), and End with the pointer
+    off the list scrolls the page to its green end.
+    """
+    def pixel(x, y):
+        width, _, pixels = vnc_framebuffer(machine)
+        return tuple(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3])
+
+    def events(*items):
+        machine.input_events(list(items))
+        time.sleep(0.5)
+
+    def move(x, y):
+        return [{"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / 1279)}},
+                {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / 799)}}]
+
+    def key(name, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
+
+    try:
+        time.sleep(0.5)
+        # The list's content starts at y 57; row k (33 px with its border) is odd-coloured for even k. y 125 is 2 px into
+        # the third row, and 60 px further down is the fourth.
+        checks = [("third row", (200, 125), (0xEE, 0xF4, 0xFB)), ("page middle", (600, 750), (0xF4, 0xF5, 0xF7))]
+        found = [pixel(200, 125), pixel(600, 750)]
+        events(*move(200, 125))
+        events({"type": "btn", "data": {"down": True, "button": "wheel-down"}}, {"type": "btn", "data": {"down": False, "button": "wheel-down"}})
+        checks.append(("fourth row after a notch", (200, 125), (0xFF, 0xFF, 0xFF)))
+        found.append(pixel(200, 125))
+        events(*move(900, 600))
+        events(key("end", True), key("end", False))
+        checks.append(("the end after End", (600, 750), (0x16, 0xA3, 0x4A)))
+        found.append(pixel(600, 750))
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"scroll: {e}"]
+    failures = []
+    for (what, at, expected), got in zip(checks, found):
+        print(f"system-test: {what} at {at}: {got}, expected {expected}")
+        if max(abs(a - b) for a, b in zip(got, expected)) > 2:
+            failures.append(f"{what}: pixel {at} is {got}, not {expected}")
+    return failures
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -883,6 +928,8 @@ VENUS_STEPS = [
     # Interaction-Plan.md U3.1: hover and active styles follow the tablet, read back through VNC; the click goes to the button.
     Step("run htmlview /disk/pages/08-states.html 5", ["on the screen", "htmlview: click Left at 40,62 on div#button.button", "htmlview exited with 0"],
          PROMPT, (b"first frame presented", check_states_vnc)),
+    # Interaction-Plan.md U3.3: the wheel scrolls the list under the pointer, End the page, read back through VNC.
+    Step("run htmlview /disk/pages/09-scroll.html 5", ["on the screen", "htmlview exited with 0"], PROMPT, (b"first frame presented", check_scroll_vnc)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",
