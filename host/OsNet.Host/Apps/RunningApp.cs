@@ -34,7 +34,7 @@ namespace OsNet.Host.Apps
         private int _scopeDisposed;
         private Task<int> _stop;
 
-        public RunningApp(AppManager manager, int id, AppDescriptor descriptor, string commandLine, bool isolated)
+        public RunningApp(AppManager manager, int id, AppDescriptor descriptor, string commandLine, bool isolated, AppStartOptions options = null)
         {
             _manager = manager;
             _descriptor = descriptor;
@@ -42,7 +42,13 @@ namespace OsNet.Host.Apps
             CommandLine = commandLine;
             Isolated = isolated;
             StartedAt = Environment.TickCount64;
+            if (options is { CaptureOutput: true })
+                _output = new AppOutput(options.OutputCapacity, options.ForwardOutput);
         }
+
+        private readonly AppOutput _output;
+
+        public IAppOutput Output => _output;
 
         public int Id { get; }
         public bool Isolated { get; }
@@ -71,6 +77,11 @@ namespace OsNet.Host.Apps
         {
             if (!Isolated)
                 _services = hostFacades.BuildServiceProvider();
+            if (_output != null)
+            {
+                var sink = new TextSinkDescriptor(_output);
+                SystemAbi.Descriptors.SetStandard(Id, new EmptyInputDescriptor(), sink, sink);
+            }
             var thread = new Thread(Main, StackBytes) { Name = Name, IsBackground = true };
             thread.UnsafeStart();
         }
@@ -154,6 +165,7 @@ namespace OsNet.Host.Apps
         {
             if (Interlocked.CompareExchange(ref _state, (int)AppState.Stopping, (int)AppState.Running) != (int)AppState.Running)
                 return false;
+            _manager.Changed();
             Volatile.Read(ref _stopping)?.Cancel();
             if (Isolated)
                 _ = Task.Run(AskToStop);
@@ -193,6 +205,8 @@ namespace OsNet.Host.Apps
                 return 0;
             _manager.Exports.RevokeOwnedBy(Id);
             int closed = SystemAbi.Descriptors.CloseOwnedBy(Id);
+            if (_output != null)
+                SystemAbi.Descriptors.ClearStandard(Id);
             _manager.ReleaseResources(this);
             if (Isolated)
             {
@@ -215,9 +229,14 @@ namespace OsNet.Host.Apps
         public void Complete(int exitCode)
         {
             Interlocked.CompareExchange(ref _state, (int)AppState.Stopping, (int)AppState.Running);
-            _completion.TrySetResult(exitCode);
+            if (_completion.TrySetResult(exitCode))
+                _manager.Changed();
         }
 
-        public void MarkUnloading() => Volatile.Write(ref _state, (int)AppState.Unloading);
+        public void MarkUnloading()
+        {
+            Volatile.Write(ref _state, (int)AppState.Unloading);
+            _manager.Changed();
+        }
     }
 }

@@ -95,7 +95,34 @@ namespace OsNet.Host.Apps
             => _configuration["Apps:Isolated"] is { } list
                 && list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(name, StringComparer.OrdinalIgnoreCase);
 
-        public IRunningApp Start(string commandLine)
+        private long _version;
+        private TaskCompletionSource _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public long Version => Interlocked.Read(ref _version);
+
+        public Task WaitForChangeAsync(long version, CancellationToken cancellationToken = default)
+        {
+            Task changed = Volatile.Read(ref _changed).Task;
+            return Version != version ? Task.CompletedTask : changed.WaitAsync(cancellationToken);
+        }
+
+        /// <summary>An app started, changed state or ended: <see cref="Version"/> moves on and waiters wake.</summary>
+        public void Changed()
+        {
+            var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource previous;
+            lock (_running)
+            {
+                Interlocked.Increment(ref _version);
+                previous = _changed;
+                _changed = next;
+            }
+            previous.TrySetResult();
+        }
+
+        public IRunningApp Start(string commandLine) => Start(commandLine, null);
+
+        public IRunningApp Start(string commandLine, AppStartOptions options)
         {
             commandLine = WithoutFlags(commandLine, out bool isolated);
             string name = commandLine.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries) is [string first, ..] ? first : "";
@@ -114,10 +141,11 @@ namespace OsNet.Host.Apps
             if (!descriptor.InRamdisk)
                 ProvideReferences(descriptor, id, isolated);
             CodeCacheService.BeforeApp(CacheName(name, isolated), id);
-            var app = new RunningApp(this, id, descriptor, commandLine, isolated);
+            var app = new RunningApp(this, id, descriptor, commandLine, isolated, options);
             lock (_running)
                 _running.Add(app);
             app.Start(HostFacades(app));
+            Changed();
             return app;
         }
 
@@ -321,6 +349,8 @@ namespace OsNet.Host.Apps
                 }
                 if (app.State != AppState.Unloaded)
                     _logger.LogWarning("App {Name} ({Id}) is not unloaded: something outside it still references its types or code", app.Name, app.Id);
+                else
+                    Changed();
             });
         }
 

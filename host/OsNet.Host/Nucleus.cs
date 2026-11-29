@@ -265,5 +265,11 @@ namespace OsNet.Host
             fixed (char* chars = text)
                 LogNative(chars, text.Length);
         }
+
+        public static void Log(ReadOnlySpan<char> text)
+        {
+            fixed (char* chars = text)
+                LogNative(chars, text.Length);
+        }
     }
 }

@@ -35,6 +35,8 @@ namespace OsNet.Host
             await Check("host.app_releases_descriptors", AppReleasesDescriptors);
             await Check("host.apps_share_services", AppsShareServices);
             await Check("host.app_crash_contained", AppCrashContained);
+            await Check("host.app_output_captured", AppOutputCaptured);
+            await Check("host.app_changes_announced", AppChangesAnnounced);
             await Check("host.isolated_uses_service", IsolatedUsesService);
             await Check("host.isolated_contained", IsolatedContained);
             if (Gpu != null)
@@ -102,6 +104,56 @@ namespace OsNet.Host
             logger.LogInformation("leaky held {Held} descriptors, {Left} left after stop (exit code {ExitCode}); port 7777 bound again; unloaded: {Unloaded}",
                 held, left, exitCode, unloaded);
             return held >= 6 && left == 0 && unloaded;
+        }
+
+        /// <summary>
+        /// An app started to capture its output (System-UI-Plan.md U5.1): what it prints is its own, forwarded too, and
+        /// reaches neither the console nor another app; positions past the end wait for more.
+        /// </summary>
+        private async Task<bool> AppOutputCaptured()
+        {
+            var forwarded = new System.IO.StringWriter();
+            OsNet.Apps.IRunningApp app = AppManager.Start("hello", new OsNet.Apps.AppStartOptions { CaptureOutput = true, OutputCapacity = 16, ForwardOutput = forwarded });
+            int exitCode = await app.Completion;
+            string kept = app.Output.Read(0);
+            long written = app.Output.Written;
+            bool waits = !app.Output.WaitForOutputAsync(written).IsCompleted && app.Output.WaitForOutputAsync(written - 1).IsCompleted;
+            bool unloaded = await Unloaded(app);
+            string all = forwarded.ToString();
+            logger.LogInformation("hello's captured output: {Written} characters, the last {Kept} kept; forwarded {Forwarded} ({Text}); exit code {ExitCode}",
+                written, kept.Length, all.Length, all.Replace("\n", "|"), exitCode);
+            return exitCode == 0 && all.Contains("Hello from IL on os.net!") && all.Contains("42") && written == all.Length
+                && kept.Length == Math.Min(16, written) && all.EndsWith(kept, StringComparison.Ordinal) && app.Output.Oldest == written - kept.Length
+                && waits && unloaded;
+        }
+
+        /// <summary>The app manager's version moves when an app starts, ends and unloads, and a waiter wakes for each.</summary>
+        private async Task<bool> AppChangesAnnounced()
+        {
+            OsNet.Apps.IAppManager apps = AppManager;
+            long before = apps.Version;
+            Task started = apps.WaitForChangeAsync(before);
+            bool waited = !started.IsCompleted;
+            OsNet.Apps.IRunningApp app = apps.Start("hello", new OsNet.Apps.AppStartOptions { CaptureOutput = true });
+            bool woke = await Task.WhenAny(started, Task.Delay(5000)) == started;
+            long afterStart = apps.Version;
+            await app.Completion;
+            bool unloaded = await Unloaded(app);
+            long afterUnload = apps.Version;
+            for (int i = 0; i < 50; i++)                    // the unload's own change follows the state the test polled
+            {
+                await Task.Delay(100);
+                if (apps.Version == afterUnload)
+                    break;
+                afterUnload = apps.Version;
+            }
+            using var cancel = new CancellationTokenSource();
+            Task idle = apps.WaitForChangeAsync(afterUnload, cancel.Token);
+            cancel.Cancel();
+            bool cancelled = await Task.WhenAny(idle, Task.Delay(5000)) == idle && idle.IsCanceled;
+            logger.LogInformation("app manager versions: {Before} before, {Started} after the start, {Unloaded} after the unload; waited {Waited}, woke {Woke}, cancelled {Cancelled}",
+                before, afterStart, afterUnload, waited, woke, cancelled);
+            return waited && woke && afterStart > before && afterUnload >= afterStart + 2 && unloaded && cancelled;
         }
 
         /// <summary>Whether <paramref name="app"/>'s load context is reclaimed within half a minute of its stop.</summary>

@@ -36,6 +36,9 @@ namespace OsNet.Apps
         /// <summary>Descriptors it has open (files and sockets).</summary>
         int OpenDescriptors { get; }
 
+        /// <summary>Its standard output and error, if started to capture them (<see cref="AppStartOptions.CaptureOutput"/>); null otherwise.</summary>
+        IAppOutput Output { get; }
+
         /// <summary>The exit code once it ended: from its entry point, or <see cref="IAppManager.Crashed"/>, or <see cref="IAppManager.StoppedExitCode"/>.</summary>
         Task<int> Completion { get; }
 
