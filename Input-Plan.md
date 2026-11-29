@@ -1,0 +1,153 @@
+# Input plan: U2, mouse and keyboard in the OS
+
+This plan details U2 of [UI-Plan.md](UI-Plan.md). Keyboards and mice in QEMU deliver key events and pointer events to the app holding the screen, and the console keeps working.
+
+- **Key events** carry modifiers, extended keys and a keyboard layout.
+- **Pointer events** carry motion, buttons and the wheel.
+
+U3, interactive HTML, is the first consumer. The event model is shaped for it and for U6's browser, while U2's feature set is its own.
+
+Each section fixes a direction and its constraints. Details better decided with the code at hand are listed as open details.
+
+## 1. Starting point
+
+Verified in the tree, 2026-11-29.
+
+- **One keyboard, in the nucleus.**
+  - **The driver:** `src/Kernel/Drivers/Ps2Keyboard.cs` decodes set 1, US layout only. It tracks Shift, Ctrl and Caps.
+  - **What it drops:** releases and every E0-extended key (the arrows, Home, End, Delete, right Ctrl and Alt, the keypad's Enter). It does not recognise Pause (E1).
+  - **What it hands on:** characters only, into `ConsoleInput`'s ring of 256.
+  - **Its gaps,** from Keyboard-Input-Path.md:
+    - fake shifts;
+    - no Caps Lock LED;
+    - Caps toggling on typematic repeat;
+    - no self-test;
+    - the config byte written while the port is live.
+- **The host reads lines, not keys.**
+  - `OsNetHost_ConsoleRead` feeds `Terminal.ReadLine`'s line editor, which the host shell and apps' stdin (`ConsoleDescriptor`) both use.
+  - `Console.ReadKey` has no key mode: `IsATty` is 0 (Tech-Debt S27).
+- **No other input device.**
+  - QEMU gets no virtio-input or USB device (`tools/qemu.sh`, `tools/system-test.py`); only q35's i8042 is present.
+  - Tests inject keys with HMP `sendkey` only.
+- **Virtio drivers have a pattern.**
+  - The parts: `VirtioPciTransport`, `Virtqueue`, a receive thread on an MSI-X `InterruptLine`, and an `IPciDriver` registered as a keyed singleton.
+  - `VirtioNet`'s receive side is the model for an input driver.
+  - There is no virtio-input code (device id 0x1052).
+- **Screen ownership.**
+  - `IScreen.TryAcquire` gives one `IScreenLease`, and disposing it shows the console again.
+  - Vulkan swapchains lease through `ScreenService` directly.
+  - virtio-gpu has a 64×64 hardware cursor (`UpdateCursor`, `MoveCursor`).
+- **A conflict between plans.**
+  - UI-Plan §3.5 and §4.7 move the PS/2 keyboard into the host.
+  - Interrupt-Path-Plan.md (optional; no stage starts without a request) keeps it in the nucleus for the boot log and the recovery shell. It makes a host PS/2 driver depend on its S3, a mask-and-unmask INTx/ISA line capability, with the nucleus driver kept as a fallback.
+
+## 2. Goal and success criteria
+
+- **QEMU's devices deliver events to the screen's holder,** tested with injected input:
+  - a virtio keyboard, mouse and tablet;
+  - the PS/2 keyboard.
+- **Key events** carry:
+  - the physical key (a layout-independent code);
+  - the logical key after the layout;
+  - the text it produces, if any;
+  - the modifiers, press or release, and repeat.
+
+  Every key of a 105-key keyboard is covered, extended keys and Pause included.
+- **Pointer events** carry position, buttons and the wheel. Absolute devices (the tablet) and relative ones (the mouse) both give positions in screen pixels. The pointer is drawn with virtio-gpu's cursor.
+- **The console's line editor runs over the same events** when no app holds the screen, and gains the editing keys it lacks: arrows, Home, End and Delete.
+- **The recovery shell keeps working** with the host down, as it does today.
+- **Keyboard layouts are data:** US and one more layout with dead keys, to prove the model.
+- **Costs:**
+  - An event reaches the holder within a millisecond of its interrupt, measured under KVM.
+  - Delivery allocates nothing once warm.
+
+## 3. Options and recommendations
+
+### 3.1 The PS/2 keyboard
+
+- **(a) Host driver over Interrupt-Path-Plan S3.** The nucleus driver stays as the boot and recovery fallback and hands the device over as the framebuffer is handed over.
+  - For: UI-Plan's direction; driver logic in JIT host code.
+  - Against: it starts an optional plan's stage, and it needs a new hardware capability (INTx/ISA lines, ports 0x60–0x64).
+- **(b) The nucleus stays the driver but reports raw key events.**
+  - What changes: the set-1 decoder becomes a scancode-to-event step (presses, releases, E0, E1), and the events go into a ring the host reads. The host owns layouts, modifiers and repeat policy.
+  - For: no new capability, the recovery path unchanged, and the gaps fixed in one small place.
+  - Against: a little driver logic stays in the nucleus.
+- **Recommendation: (b) for U2.** Option (a) stays Interrupt-Path-Plan's S3, done only on request. The event format is the same either way, so (a) can replace (b) later without touching consumers.
+
+### 3.2 Pointer devices
+
+- **virtio-tablet** (absolute) and **virtio-mouse** (relative) first. The tablet tracks QEMU's window without grabbing the host pointer.
+- **PS/2 mouse:** deferred by default (UI-Plan §8's open decision), since virtio covers QEMU. It is an open decision here too.
+- **USB HID through xHCI** comes with bare metal (OS-Plan "Later").
+
+### 3.3 Where events go
+
+- **A host input service** merges all devices and routes each event:
+  - to the screen's lease holder when there is one;
+  - to the console otherwise.
+
+  Routing follows the lease: when the holder disposes it or stops, the console gets input back.
+- **Apps receive events through a port.**
+  - In-process apps get it as a DI facade, as `IScreen` is given, tied to the lease, so only the holder receives.
+  - Delivery suits the engine's UI thread: a queue the app drains, with an awaitable signal, and no callbacks into app code from driver threads.
+- **Physical codes follow the USB HID usage table,** which virtio-input's Linux codes and PS/2 scancodes both map to. The logical key and the text come from the layout service.
+
+## 4. Key design decisions and constraints
+
+- **Events are small value types** in a ring, and delivery allocates nothing once warm. Text is one code point per event; a sequence, such as a dead key with its base, is consecutive events.
+- **Layouts are generated data,** not code: tables from physical code and modifier state to logical key and text, including dead keys. One file per layout.
+  - The source format is an open detail. XKB's or Windows' layouts are possible sources if their licences allow (OS-Plan §5.4); otherwise the tables are written by hand for the two layouts.
+- **Repeat is the host's.** Devices' own typematic repeat is filtered: PS/2 sends repeated makes, and virtio-input sends value 2. The host repeats at configured rates, so every device repeats alike, and Caps Lock never toggles on repeat.
+- **Modifiers and lock state** live in the input service, per seat (one seat in U2). LEDs are driven from them: a virtio-input status queue, or the PS/2 LED command through the nucleus.
+- **The cursor** is virtio-gpu's when the screen's device has one. The image and hotspot are set by the holder (default: an arrow), and the position follows the pointer. A display without a cursor leaves drawing to the engine (U3).
+- **The console's editor** keeps its behaviour and gains keys. `Console.ReadKey`'s key mode (Tech-Debt S27) comes with it: an app that asks for keys gets them, not lines.
+- **QEMU and tests:** the devices are attached in `tools/qemu.sh` and `system-test.py`. Injection moves from `sendkey` to QMP `input-send-event`, which can send keys by HID code, absolute and relative motion, buttons and the wheel. A test app records what it receives.
+
+## 5. Stages
+
+Each stage is a commit with its own tests, and results go into §9 as UI-Engine-Plan does.
+
+| Stage | Content | Proof |
+|---|---|---|
+| I0 | QEMU devices (virtio keyboard, mouse, tablet) attached; QMP injection helpers in `system-test.py` | devices enumerate (`devices`), keys and pointer injected without effect yet |
+| I1 | The event model and the input port in `framework/OsNet.Abstractions`; the host input service with lease-following routing | unit tests on routing and the ring; an app that holds the screen receives synthetic events |
+| I2 | virtio-input driver: config queries (name, supported event bits, absolute ranges), the event queue, the status queue for LEDs | injected keys, motion, buttons and wheel arrive at a recording app with the right codes and screen positions |
+| I3 | PS/2 through the nucleus as raw events (option b); its known gaps fixed; the console's editor over the port with the editing keys; `Console.ReadKey` key mode | every key of the 105-key set injected by `sendkey` arrives as press and release with the right physical code; the shell edits with arrows; the recovery shell unchanged |
+| I4 | Layouts: US and one with dead keys; host repeat; modifiers and LEDs | text produced per layout matches tables checked against a reference; repeat timing; Caps behaviour |
+| I5 | The cursor: virtio-gpu cursor image and position following the pointer; `htmlview` showing the pointer and reporting clicks, which U3 builds on | the scanout shows the cursor where the injected pointer is (VNC readback) |
+
+The PS/2 mouse is not a stage unless the open decision adds it.
+
+## 6. Risks and failure modes
+
+- **QEMU device differences.** virtio-tablet's absolute range (0–32767) must map to the current mode, which changes on resize. A mode change while the pointer moves must not misplace it.
+- **The PS/2 event ring is shared between nucleus and host.**
+  - It must not lose releases when full: drop oldest presses first, or report an overflow that resets the host's key state, so no key sticks down.
+  - The recovery shell's char path must keep working.
+- **Routing races:** a key pressed while one app holds the screen and released after it drops the lease. The service sends releases for held keys when the holder changes.
+- **The cursor plane under Venus and blob scanout.** The hardware cursor is a 2D virtio-gpu command beside a Venus swapchain; it is tested on both present paths (S44 is open for blob).
+- **Event latency** depends on the host's interrupt path (a 21 µs wake round trip). Measured, not assumed.
+
+## 7. Test intentions
+
+- **Unit tests** (host tests):
+  - the scancode-to-event decoder over recorded byte streams (E0, E1, fake shifts, Pause, repeat);
+  - layout tables;
+  - routing when leases change;
+  - the ring's overflow policy.
+- **System tests in the guest,** with QMP injection: a recording app prints events, and the test compares them with what was sent, for each device.
+- **Console:** the shell's line editing with arrows and Delete. The recovery shell's existing steps stay green.
+- **Pointer:** cursor position on the scanout through VNC.
+- **Cost:** the time from injection to receipt (timestamps), and zero allocation per event once warm.
+
+## 8. Open decisions
+
+- **PS/2 keyboard driver placement:** (b), nucleus raw events, as recommended, or (a), Interrupt-Path-Plan S3. (a) needs the user's explicit request, since that plan is optional.
+- **PS/2 mouse:** in U2 or deferred (default deferred).
+- **The second layout:** which one (German is the default proposal, for its dead keys and AltGr), and the layout source format.
+- **Repeat rates:** where they are configured (a host setting, per user later).
+- **Seats:** one in U2. Several keyboards merge into one modifier state.
+
+## 9. Results
+
+(Each stage's result is recorded here.)
