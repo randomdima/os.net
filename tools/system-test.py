@@ -577,8 +577,10 @@ def harness_steps():
     steps = []
     for name, scene in gpu_harness.SCENES.items():
         arguments = gpu_harness.scene_arguments(name)
+        # The samples draw every frame and report what steady frames allocate; the viewer draws one frame and then idles.
+        steady = [] if scene.page else [" 0 B allocated over the "]
         steps.append(Step(f"run {scene.app} 3 {arguments} --dump /disk/harness/{name}.swapchain.ppm",
-                          [f"{size} on", "on the screen", "frame written to", " 0 B allocated over the ", f"{scene.app} exited with 0"],
+                          [f"{size} on", "on the screen", "frame written to", *steady, f"{scene.app} exited with 0"],
                           action=(b"on the screen", capture_scanout(name)), before=ensure_mode(gpu_harness.WIDTH, gpu_harness.HEIGHT),
                           after=compare_scene(name, ["swapchain", "scanout"])))
         steps.append(Step(f"run {scene.app} 1 --offscreen {arguments} --size {size} --dump /disk/harness/{name}.offscreen.ppm",

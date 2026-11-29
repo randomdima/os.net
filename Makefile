@@ -114,8 +114,16 @@ TRIANGLE_DLL := $(BUILD)/bin/Triangle/$(CONFIG)/net11.0/triangle.dll
 CUBES_DLL := $(BUILD)/bin/Cubes/$(CONFIG)/net11.0/cubes.dll
 TEXTURES_DLL := $(BUILD)/bin/Textures/$(CONFIG)/net11.0/textures.dll
 VORTICE_DLL := $(BUILD)/bin/VulkanCompute/$(CONFIG)/net11.0/Vortice.Vulkan.dll
+# The UI engine's viewer (UI-Engine-Plan.md U1.9) with the engine's assemblies beside it, the vendored fonts (/disk/fonts)
+# and the reference pages (/disk/pages).
+HTMLVIEW_DIR := $(BUILD)/bin/HtmlView/$(CONFIG)/net11.0
+HTMLVIEW_DLL := $(HTMLVIEW_DIR)/htmlview.dll
+DISK_UI_DLLS := $(HTMLVIEW_DIR)/OsNet.Ui.dll $(HTMLVIEW_DIR)/OsNet.Ui.Text.dll $(HTMLVIEW_DIR)/OsNet.Ui.Vulkan.dll
+UI_SOURCES := $(wildcard ui/*/*.cs ui/*/*/*.cs ui/*/*.csproj ui/OsNet.Ui.Vulkan/shaders/* ui/OsNet.Ui/Css/properties.txt)
+UI_FONTS := $(wildcard third_party/fonts/liberation/*.ttf)
+UI_PAGES := $(wildcard tests/ui-reference/pages/*.html)
 VULKAN_SAMPLE_SOURCES := $(wildcard apps/Vulkan/*.cs apps/Vulkan/*.targets apps/VulkanCompute/*.cs apps/VulkanCompute/*.csproj apps/VulkanCompute/shaders/*.comp) tools/spirv-cs.py
-DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL)
+DISK_APP_DLLS := $(DISKHELLO_DLL) $(GREETSERVER_DLL) $(GREETCLIENT_DLL) $(HOSTILE_DLL) $(VKCOMPUTE_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TRIANGLE_DLL) $(CUBES_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL)
 # Libraries every app shares (/disk/shared): loaded once, into the shared load context.
 GREETING_DLL := $(BUILD)/bin/Greeting/$(CONFIG)/net11.0/OsNet.Samples.Greeting.dll
 DISK_SHARED_DLLS := $(GREETING_DLL) $(VORTICE_DLL)
@@ -211,13 +219,15 @@ DISK_FILES := $(wildcard disk/*)
 # What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
 DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) Makefile
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(UI_PAGES) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) Makefile
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
 	mkfs.fat -F 32 -n OSNET $@ >/dev/null
-	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App
-	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
+	mmd -i $@ ::/docs ::/apps ::/shared ::/shared/Microsoft.AspNetCore.App ::/fonts ::/pages
+	mcopy -i $@ $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_APP_MANIFESTS) ::/apps/
+	mcopy -i $@ $(UI_FONTS) ::/fonts/
+	mcopy -i $@ $(UI_PAGES) ::/pages/
 	mcopy -i $@ $$(cat $(DISK_ASPNET_LIST)) ::/shared/Microsoft.AspNetCore.App/
 	$(if $(DISK_SHARED_DLLS),mcopy -i $@ $(DISK_SHARED_DLLS) ::/shared/)
 	mcopy -i $@ $(DISK_FILES) ::/
@@ -239,8 +249,8 @@ $(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) Makefile
 	@dotnet $(METADATA_GEN) --closure-in=$(ASPNET_DIR) $(DISK_ASPNET_DLLS) | grep -vxF $(addprefix -e ,$(HOST_FRAMEWORK)) > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
-	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) Makefile
+	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
 
 $(SMOKE_DLL): $(wildcard apps/Smoke/*.cs apps/Smoke/*.csproj)
 	dotnet build apps/Smoke -c $(CONFIG) --nologo -v q
@@ -325,6 +335,11 @@ $(CUBES_DLL): $(wildcard apps/Cubes/*.cs apps/Cubes/*.csproj apps/Cubes/shaders/
 
 $(TEXTURES_DLL): $(wildcard apps/Textures/*.cs apps/Textures/*.csproj apps/Textures/shaders/*) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
 	dotnet build apps/Textures -c $(CONFIG) --nologo -v q
+
+$(HTMLVIEW_DLL): $(wildcard apps/HtmlView/*.cs apps/HtmlView/*.csproj) $(UI_SOURCES) $(VULKAN_SAMPLE_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
+	dotnet build apps/HtmlView -c $(CONFIG) --nologo -v q
+
+$(DISK_UI_DLLS): $(HTMLVIEW_DLL) ;
 
 $(CSC_DLL): $(wildcard apps/Csc/*.cs apps/Csc/*.csproj)
 	dotnet build apps/Csc -c $(CONFIG) --nologo -v q -p:RoslynDir=$(ROSLYN_DIR)
@@ -538,7 +553,7 @@ ui-reference-check:
 # own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before
 # committing them.
 SCENES ?=
-gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TEXTURES_DLL)
+gpu-reference: $(TRIANGLE_DLL) $(CUBES_DLL) $(MANDELBROT_DLL) $(TEXT3D_DLL) $(TEXTURES_DLL) $(HTMLVIEW_DLL)
 	python3 -I tools/gpu_harness.py references $(SCENES)
 
 # Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline (tests/gpu-baseline.json);

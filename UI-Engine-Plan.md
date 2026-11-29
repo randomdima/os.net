@@ -352,9 +352,9 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 ## 10. Open decisions
 
 - **The font reader** is written fresh (U1.4), checked against HarfBuzz through a host tool. The shaper covers pair kerning only: the vendored fonts have no default ligatures (their GSUB holds ccmp, dlig, locl, subs and sups).
-- **Inflate:** the zlib shim for every app, or private to the engine.
+- **Inflate** (decided by the user, 2026-11-29): the `System.IO.Compression` native shim in `OsNet.Platform`, for every app; the PNG decoder uses `ZLibStream`.
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
-- **Style speed** (U1.3's result): typed computed-style groups generated from the registry, in place of arrays of generic values, to bring style-all from about 5 ms to the 1.5 ms budget; or a revised budget (U1.9).
+- **Style speed** (U1.3's result): typed computed-style groups generated from the registry, in place of arrays of generic values, to bring style-all from about 5 ms to the 1.5 ms budget; or a revised budget. The user decided (2026-11-29) to profile in the guest at U1.9 first, then choose between typed groups and targeted fixes with the numbers.
 
 ## 11. Results
 

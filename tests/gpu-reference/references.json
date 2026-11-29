@@ -26,6 +26,45 @@
         400
       ]
     },
+    "page-flex": {
+      "command": "htmlview 1 --offscreen /disk/pages/03-flex.html --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "1ec6cf893d6a0f51527c6bea4dcf3b59010ee09dfa12c6197e04f0189f868ebf",
+      "size": [
+        640,
+        400
+      ]
+    },
+    "page-panel": {
+      "command": "htmlview 1 --offscreen /disk/pages/04-panel.html --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "1c1473f1cb3571d8103ebfb6e0aea0cf2c1fb27b11b3118096c8f5f360770858",
+      "size": [
+        640,
+        400
+      ]
+    },
+    "page-text": {
+      "command": "htmlview 1 --offscreen /disk/pages/02-text.html --size 640x400 --dump FILE",
+      "renderer": {
+        "device": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+        "driver": "radv Mesa 26.2.6",
+        "vulkan": "1.4.354"
+      },
+      "sha256": "77cf70ba96fa6bc33f14d05a6393f0f5f25e6304c1b783f40c82c568a38d50d6",
+      "size": [
+        640,
+        400
+      ]
+    },
     "text3d": {
       "command": "text3d 1 --offscreen --frame 90 --size 640x400 --dump FILE",
       "renderer": {

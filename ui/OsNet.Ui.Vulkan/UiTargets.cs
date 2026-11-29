@@ -110,11 +110,14 @@ namespace OsNet.Ui.Vulkan
     /// </summary>
     public sealed class UiScreen : IDisposable
     {
+        private readonly Gpu _gpu;
         private readonly ScreenPresenter _presenter;
         private readonly RendererScene _scene;
+        private GpuBuffer _readBack;
 
-        private UiScreen(ScreenPresenter presenter, UiRenderer renderer)
+        private UiScreen(Gpu gpu, ScreenPresenter presenter, UiRenderer renderer)
         {
+            _gpu = gpu;
             _presenter = presenter;
             _scene = new RendererScene(renderer);
         }
@@ -130,7 +133,7 @@ namespace OsNet.Ui.Vulkan
             try
             {
                 ScreenPresenter presenter = ScreenPresenter.TryCreate(device.Gpu, UiDevice.Format, mailbox, out reason);
-                return presenter == null ? null : new UiScreen(presenter, renderer);
+                return presenter == null ? null : new UiScreen(device.Gpu, presenter, renderer);
             }
             catch (VulkanFailure e)
             {
@@ -141,15 +144,31 @@ namespace OsNet.Ui.Vulkan
         public int Width => (int)_presenter.Extent.width;
         public int Height => (int)_presenter.Extent.height;
 
+        /// <summary>Whether the last present read its frame back.</summary>
+        public bool FrameRead { get; private set; }
+
+        /// <summary>The frame the last present read back, as B8G8R8A8 words, <see cref="Width"/> per row.</summary>
+        public ReadOnlySpan<uint> Frame => FrameRead ? _readBack.As<uint>()[..(Width * Height)] : default;
+
         /// <summary>The screen wants another size: the swapchain was made anew, and the page should be laid out again at it.</summary>
         public bool Resized { get; private set; }
 
-        /// <summary>Presents a frame of the renderer's display list; returns the app thread's milliseconds for it.</summary>
-        public double Present()
+        /// <summary>
+        /// Presents a frame of the renderer's display list; returns the app thread's milliseconds for it. With
+        /// <paramref name="readBack"/>, also copies the swapchain image into <see cref="Frame"/> and waits for it.
+        /// </summary>
+        public double Present(bool readBack = false)
         {
             try
             {
-                ScreenPresenter.FrameTimes times = _presenter.Present(_scene);
+                ulong bytes = _presenter.Extent.width * _presenter.Extent.height * 4;
+                if (readBack && (_readBack == null || _readBack.Size < bytes))
+                {
+                    _readBack?.Dispose();
+                    _readBack = _gpu.CreateBuffer(bytes, hostVisible: true);
+                }
+                ScreenPresenter.FrameTimes times = _presenter.Present(_scene, readBack ? _readBack : null);
+                FrameRead = readBack && times.Drawn;
                 Resized = times.Recreated || _presenter.SurfaceChanged();
                 return times.Acquire + times.Record + times.Submit + times.Present;
             }
@@ -173,6 +192,10 @@ namespace OsNet.Ui.Vulkan
             }
         }
 
-        public void Dispose() => _presenter.Dispose();
+        public void Dispose()
+        {
+            _presenter.Dispose();
+            _readBack?.Dispose();
+        }
     }
 }

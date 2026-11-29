@@ -12,9 +12,10 @@ using OsNet.Ui.Vulkan;
 
 // htmlview PATH [SECONDS] [--size WxH] [--offscreen] [--dump PATH] [--check] [--hold] [--fonts DIR] [--device NAME]:
 // shows a markup file full screen (UI-Engine-Plan.md §4.11), drawing a frame only when something changed: the page, or
-// the screen's size. SECONDS 0 (the default) runs until the app is stopped; --hold ignores the stop request. Off screen
-// (--offscreen, or no screen) it renders one frame at --size, or at the page's osnet-viewport, and --dump writes it as a
-// binary PPM. --check fails when the page has errors. --device prefers a Vulkan device by name (llvmpipe: lavapipe).
+// the screen's size. SECONDS (before or after PATH) 0, the default, runs until the app is stopped; --hold ignores the
+// stop request. Off screen (--offscreen, or no screen) it renders one frame at --size, or at the page's osnet-viewport.
+// --dump writes the first frame as a binary PPM. --check fails when the page has errors. --fonts defaults to the app's
+// fonts directory, else /disk/fonts. --device prefers a Vulkan device by name (llvmpipe: lavapipe).
 const string App = "htmlview";
 ViewerOptions options = ViewerOptions.Parse(args, out string error);
 if (options == null)
@@ -85,10 +86,13 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
 
     Console.WriteLine($"{App}: {screen.Width}x{screen.Height} on {device.Name}, on the screen");
     page.Render(renderer, screen.Width, screen.Height, App);
-    double cost = screen.Present();
+    double cost = screen.Present(readBack: options.Dump != null);
     Console.WriteLine($"{App}: first frame presented, {cost:F2} ms on the app thread");
-    if (options.Dump != null)
-        Console.WriteLine($"{App}: --dump writes off-screen frames only");
+    if (options.Dump != null && screen.FrameRead)
+    {
+        Ppm.Write(options.Dump, screen.Frame, screen.Width, screen.Height);
+        Console.WriteLine($"{App}: frame written to {options.Dump}");
+    }
     var clock = Stopwatch.StartNew();
     int frames = 1;
     // Nothing changes by itself: the screen's size is polled, and a frame is drawn only when it changed.
@@ -173,18 +177,14 @@ internal sealed class ViewerOptions
     public (int Width, int Height)? Size;
     public bool Offscreen, Check, Hold;
     public string Dump, Device;
-    public string Fonts = System.IO.Path.Combine(AppContext.BaseDirectory, "fonts");
+    public string Fonts = Directory.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "fonts")) ? System.IO.Path.Combine(AppContext.BaseDirectory, "fonts") : "/disk/fonts";
 
     public static ViewerOptions Parse(string[] args, out string error)
     {
         error = null;
-        if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
-        {
-            error = "no file";
-            return null;
-        }
-        var options = new ViewerOptions { Path = args[0] };
-        for (int i = 1; i < args.Length; i++)
+        var options = new ViewerOptions();
+        bool seconds = false;
+        for (int i = 0; i < args.Length; i++)
         {
             string value = i + 1 < args.Length ? args[i + 1] : null;
             switch (args[i])
@@ -215,16 +215,24 @@ internal sealed class ViewerOptions
                     i++;
                     break;
                 default:
-                    if (i == 1 && int.TryParse(args[i], out int seconds) && seconds >= 0)
+                    if (!seconds && int.TryParse(args[i], out int count) && count >= 0)
                     {
-                        options.Seconds = seconds;
+                        options.Seconds = count;
+                        seconds = true;
+                        break;
+                    }
+                    if (options.Path == null && !args[i].StartsWith("--", StringComparison.Ordinal))
+                    {
+                        options.Path = args[i];
                         break;
                     }
                     error = "unexpected argument '" + args[i] + "'";
                     return null;
             }
         }
-        return options;
+        if (options.Path == null)
+            error = "no file";
+        return options.Path == null ? null : options;
     }
 }
 

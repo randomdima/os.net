@@ -51,7 +51,8 @@ class Tolerance(namedtuple("Tolerance", "threshold radius budget")):
 EXACT = Tolerance(threshold=0, radius=0, budget=0.0)
 RASTER = Tolerance(threshold=2, radius=1, budget=0.0005)
 
-Scene = namedtuple("Scene", "app frame tolerance")
+# An app's still frame (--frame), or the UI engine's viewer (htmlview) with a reference page (tests/ui-reference/pages).
+Scene = namedtuple("Scene", "app frame tolerance page", defaults=[None])
 
 # Each scene's still frame (--frame) and how closely the guest must match its reference.
 SCENES = {
@@ -62,14 +63,28 @@ SCENES = {
     "text3d": Scene("text3d", 90, RASTER),
     # Linear filtering of a magnified texture: a GPU's sub-texel precision moves values, not edges.
     "textures": Scene("textures", 60, RASTER),
+    # The UI engine (UI-Engine-Plan.md U1.9): reference pages laid out at the harness's size, glyphs from the atlas.
+    "page-text": Scene("htmlview", None, RASTER, "02-text"),
+    "page-flex": Scene("htmlview", None, RASTER, "03-flex"),
+    "page-panel": Scene("htmlview", None, RASTER, "04-panel"),
 }
 
-APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot", "text3d": "Text3D", "textures": "Textures"}
+# Each app's project directory under build/bin.
+APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot", "text3d": "Text3D", "textures": "Textures", "htmlview": "HtmlView"}
+
+# Where the guest's data disk keeps the reference pages and the fonts (the Makefile's disk image).
+GUEST_PAGES = "/disk/pages/"
+HOST_PAGES = os.path.join(ROOT, "tests", "ui-reference", "pages") + os.sep
+FONTS = os.path.join(ROOT, "third_party", "fonts", "liberation")
 
 
 def scene_arguments(name):
-    """The arguments every rendering of a scene shares: its still frame (the size is the screen's, or --size off screen)."""
-    return f"--frame {SCENES[name].frame}"
+    """
+    The arguments every rendering of a scene shares: its still frame, or its page on the guest's disk (the size is the
+    screen's, or --size off screen).
+    """
+    scene = SCENES[name]
+    return f"{GUEST_PAGES}{scene.page}.html" if scene.page else f"--frame {scene.frame}"
 
 
 # ---- Images: binary PPM (what the apps write) and PNG (what the repository keeps), 8-bit RGB.
@@ -279,7 +294,7 @@ def render_references(names):
     failures = 0
     for name in names:
         scene = SCENES[name]
-        build = os.path.join(ROOT, "build", "bin", APP_DIRS[name], "Release", "net11.0")
+        build = os.path.join(ROOT, "build", "bin", APP_DIRS[scene.app], "Release", "net11.0")
         if not os.path.exists(os.path.join(build, scene.app + ".dll")):
             print(f"gpu-harness: {name}: {scene.app}.dll is not built; run `make` first")
             return 1
@@ -291,9 +306,12 @@ def render_references(names):
         for framework in ("OsNet.Runtime", "OsNet.Abstractions"):
             shutil.copy(os.path.join(ROOT, "build", "bin", framework, "Release", "net11.0", framework + ".dll"), app_dir)
         os.remove(os.path.join(app_dir, scene.app + ".deps.json"))
+        if scene.page:
+            shutil.copytree(FONTS, os.path.join(app_dir, "fonts"))     # the viewer's default fonts directory
         dump = os.path.join(work, name + ".ppm")
         arguments = f"1 --offscreen {scene_arguments(name)} --size {WIDTH}x{HEIGHT} --dump {dump}"
-        run = subprocess.run(["dotnet", scene.app + ".dll"] + arguments.split(), cwd=app_dir, capture_output=True, text=True, timeout=300)
+        run = subprocess.run(["dotnet", scene.app + ".dll"] + arguments.replace(GUEST_PAGES, HOST_PAGES).split(), cwd=app_dir,
+                             capture_output=True, text=True, timeout=300)
         output = run.stdout + run.stderr
         if run.returncode != 0 or not os.path.exists(dump):
             print(f"gpu-harness: {name}: {scene.app} exited with {run.returncode}:\n{output}")
