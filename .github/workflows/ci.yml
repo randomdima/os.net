@@ -10,17 +10,25 @@ jobs:
     # A clean build (runtime sources, RyuJIT, ILC) plus both firmware suites; TCG without KVM is several times slower.
     timeout-minutes: 45
     steps:
+      # The UI engine is Blazor Native, consumed as packages from a checkout beside this one (4-apps/ui/README.md).
       - uses: actions/checkout@v4
+        with:
+          path: os.net
+
+      - uses: actions/checkout@v4
+        with:
+          repository: randomdima/blazor-native
+          path: blazor-native
 
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          global-json-file: os.net/global.json
 
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso clang lld llvm libstdc++-14-dev \
-            mtools dosfstools
+            mtools dosfstools glslc
 
       - name: Enable KVM when the runner exposes it
         run: |
@@ -30,8 +38,11 @@ jobs:
             sudo udevadm trigger --name-match=kvm
           fi
 
+      - name: Blazor Native's packages
+        run: make -C blazor-native pack
+
       - name: Build and boot (BIOS + UEFI)
-        run: make check
+        run: make -C os.net check
 
       - name: Upload logs and image
         if: always()
@@ -39,7 +50,7 @@ jobs:
         with:
           name: boot-artifacts
           path: |
-            build/*.log
-            build/*.iso
-            build/kernel/kernel.map
+            os.net/build/*.log
+            os.net/build/*.iso
+            os.net/build/kernel/kernel.map
           if-no-files-found: ignore
