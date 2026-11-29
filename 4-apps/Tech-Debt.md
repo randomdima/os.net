@@ -26,9 +26,7 @@ Found in a survey of project references and os.net-specific code on 2026-11-29, 
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| L4 | `4-apps/common/Vulkan/SampleRun.cs`, `Presentation.cs`, the samples (`Cubes`, `Mandelbrot`, `Text3D`, `Textures`, `Triangle`) | The samples present only through `VK_KHR_display`, so off os.net they run off screen. Their stop request is os.net's, read only where `OsNet.System` is set, through a `NoInlining` method. | Present through Blazor Native's platform seam (`BlazorNative.Platform`, a package dependency of the samples), or a samples' equivalent, and stop through it; then they run in a window anywhere. Decide with L10. | S | Any |
 | L5 | `4-apps/ui/apps/Desktop/DesktopRoot.razor:73` (`/disk/config/desktop.conf`), `4-apps/dev/Csc` (`/system`, `/disk/apps`) | Hard-coded os.net paths in code that is, or should be, portable. | Locations from the app's base directory, configuration or the environment, with os.net's paths as defaults supplied by its platform. `Desktop` is an os.net system app, so for it marking is enough; `Csc` decides by whether it is meant to run elsewhere. | S | Any |
-| L10 | `4-apps/common/Vulkan/{Gpu,Presentation,GraphicsPipelines}.cs`, `Shaders.targets`, `spirv-cs.py` | Blazor Native took a copy of this glue at the split (2026-11-29; its `engine/BlazorNative.Vulkan/Glue/`, `engine/tools/`) so it depends on nothing of os.net, and the samples here keep the original. The two drift: a fix in one is not in the other (S48 names this `Presentation.cs`, but htmlview runs Blazor Native's). Blazor Native's register has the same item. | One copy: the samples take the glue from Blazor Native's packages (with L4's seam), or the copy there is cut down to what its renderer uses and each side owns its own. | S | Any |
 
 ## 9. Cross-platform UI
 
