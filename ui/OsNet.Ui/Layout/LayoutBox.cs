@@ -115,6 +115,14 @@ namespace OsNet.Ui.Layout
 
         /// <summary>A text box holding a control's placeholder, painted in the placeholder's colour.</summary>
         internal bool Placeholder;
+
+        /// <summary>
+        /// The white-space keyword layout uses: a text field's internal text is <c>pre</c> whatever the field's computed
+        /// <c>white-space</c> (Chromium's inner editor), else the style's.
+        /// </summary>
+        internal int WhiteSpace => WhiteSpaceOverride != 0 ? WhiteSpaceOverride : Style.WhiteSpace.Keyword;
+
+        internal int WhiteSpaceOverride;
         internal int ImageId = -1;
         internal int IntrinsicWidth, IntrinsicHeight;
         internal int HintWidth = -1, HintHeight = -1;

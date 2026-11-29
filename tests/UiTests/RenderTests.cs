@@ -107,6 +107,20 @@ public class RenderTests(ITestOutputHelper output)
             return;
         }
         Element target = HitTestTests.ById(view.Document, spec[1].TrimStart('#'));
+        if (spec[0] == "check")
+        {
+            // "check #ID": a click on the control, as the person would check it.
+            Layout.LayoutRect control = view.Layout.BoxOf(target);
+            var clicker = new Interaction(view, view.Style);
+            clicker.PointerDown(Interaction.PrimaryButton, (control.X + control.Width / 2) / 64, (control.Y + control.Height / 2) / 64);
+            clicker.PointerUp(Interaction.PrimaryButton, (control.X + control.Width / 2) / 64, (control.Y + control.Height / 2) / 64);
+            clicker.PointerLeave();
+            clicker.Focus(null, visible: false);                    // the reference has neither hover nor focus
+            Assert.True(target.State.HasFlag(ElementState.Checked));
+            view.Update(width, height);
+            Compare($"{page}.{state}", Frame(device, view), view.List.Width, view.List.Height);
+            return;
+        }
         LayoutRect box = view.Layout.BoxOf(target);
         int x = box.X / 64 + 3, y = box.Y / 64 + 3;
         var interaction = new Interaction(view, view.Style);

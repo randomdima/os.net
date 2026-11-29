@@ -121,6 +121,20 @@
         640,
         400
       ]
+    },
+    "10-forms": {
+      "geometry_sha256": "7cb05a70681524b3c50878732c85ac453694ff025a92bf90596bbce33a248d85",
+      "nodes": 35,
+      "png_sha256": "00fd430aa0f84e55916f2237ac342ba95496d3e59025352bde7662aab217e906",
+      "states_sha256": {
+        "check-large": "3815b6d9bb12cea7e8fdbe4727b3b42b5f235a75c5ca5b34af7cedc2dd76d243",
+        "check-terms": "0df096f2f6f5d03e80bcb677dcffedbdb741334034d84bfcae9be88ab1c44afa"
+      },
+      "style_sha256": "404d91c6471fe54b56bf7661ec3d9feb41b4c2cb2299195dea9b0aefaa19a64c",
+      "viewport": [
+        640,
+        400
+      ]
     }
   },
   "preferences": {

@@ -58,6 +58,7 @@ namespace OsNet.Ui.Text
             Kerning = Kerning.For(file);
             ReadOnlySpan<byte> os2 = file.Table(Os2);
             Weight = os2.Length >= 6 ? U16(os2, 4) : 400;
+            XHeight = os2.Length >= 88 && U16(os2, 0) >= 2 && I16(os2, 86) > 0 ? I16(os2, 86) : UnitsPerEm / 2;
             IsItalic = os2.Length >= 64 ? (U16(os2, 62) & 1) != 0 : (U16(head, 44) & 2) != 0;
             FamilyName = Name(file.Table(FontTable.TagOf("name")), 16) ?? Name(file.Table(FontTable.TagOf("name")), 1) ?? "";
         }
@@ -67,6 +68,9 @@ namespace OsNet.Ui.Text
 
         /// <summary>OS/2's usWeightClass (400 regular, 700 bold).</summary>
         public int Weight { get; }
+
+        /// <summary>OS/2's sxHeight in font units (version 2 on), else half an em: what <c>vertical-align: middle</c> centres on.</summary>
+        public int XHeight { get; }
 
         public bool IsItalic { get; }
 

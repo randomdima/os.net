@@ -11,7 +11,8 @@
 # interaction states to render as well (Interaction-Plan.md U3.1), each <meta name="osnet-state" content="NAME STATES #ID">:
 # NAME.png is the page with the pointer on the element with that id (STATES: hover, or hover,active with a button down
 # over it), or with the focus on it (focus,focus-visible: the keyboard's). "NAME scroll #ID X Y" (or "scroll viewport X Y")
-# is the page with that element, or the viewport, scrolled to that offset. The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
+# is the page with that element, or the viewport, scrolled to that offset; "NAME check #ID" with that checkbox or radio
+# button checked. The command line cannot force a pseudo-class, so the page's :hover and :active become attribute selectors
 # that a script sets on the element and its ancestors, which is what those pseudo-classes match.
 
 import argparse
@@ -149,6 +150,11 @@ def states(html):
     found = []
     for content in re.findall(r'<meta\s+name="osnet-state"\s+content="([^"]+)"', html):
         name, wanted, target, *rest = content.split()
+        if wanted == "check":
+            if rest or not target.startswith("#"):
+                raise ValueError(f"osnet-state {content!r}: a check is 'NAME check #ID'")
+            found.append((name, ["check"], target[1:], None))
+            continue
         if wanted == "scroll":
             if len(rest) != 2 or not (target.startswith("#") or target == "viewport"):
                 raise ValueError(f"osnet-state {content!r}: a scroll is 'NAME scroll #ID|viewport X Y'")
@@ -166,6 +172,8 @@ def state_variant(html, wanted, target, scroll=None):
     The page as it looks in a state: its state pseudo-classes as attributes, set on the target and its ancestors; or the
     target (the viewport) scrolled, once the page is laid out.
     """
+    if wanted == ["check"]:
+        return html.replace("</body>", f'<script>document.getElementById("{target}").checked = true;</script></body>', 1)
     if scroll is not None:
         if target == "viewport":
             # Headless --screenshot paints nothing after window.scrollTo. Moving the root relatively gives the same

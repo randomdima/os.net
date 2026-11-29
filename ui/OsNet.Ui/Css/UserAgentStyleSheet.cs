@@ -38,13 +38,16 @@ namespace OsNet.Ui.Css
             mark { background-color: yellow; color: black; }
             a[href] { color: #0000ee; text-decoration: underline; cursor: pointer; }
             :focus-visible { outline: 2px solid #101010; }
-            input, textarea, button { margin: 0; font-family: sans-serif; font-size: 13.333px; appearance: auto; }
-            input, textarea { display: inline-block; color: black; background-color: white; border: 2px inset #767676; padding: 1px 2px; }
-            input { white-space: pre; overflow: hidden; }
+            label { cursor: default; }
+            input, textarea, button { margin: 0; font-family: Arial; font-size: 13.3333px; appearance: auto; }
+            input, textarea { display: inline-block; color: black; background-color: white; border: 2px inset #767676; padding: 1px 2px; cursor: text; }
+            input { overflow: clip; }
             textarea { white-space: pre-wrap; overflow: auto; font-family: monospace; padding: 2px; border-width: 1px; border-style: solid; }
-            input[type=checkbox], input[type=radio] { box-sizing: border-box; width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border: 1px solid #767676; border-radius: 2px; }
+            input[type=checkbox], input[type=radio] { box-sizing: border-box; width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0;
+                border: 1px solid #767676; border-radius: 2px; overflow: visible; cursor: default; }
             input[type=radio] { border-radius: 50%; margin: 3px 3px 0 5px; }
-            button, input[type=button], input[type=submit], input[type=reset] { display: inline-block; padding: 1px 6px; border: 2px outset #767676; background-color: #efefef; color: black; }
+            button, input[type=button], input[type=submit], input[type=reset] { display: inline-block; padding: 1px 6px; border: 2px outset #767676;
+                background-color: #efefef; color: black; text-align: center; overflow: visible; cursor: default; box-sizing: border-box; }
             input[type=hidden] { display: none; }
             hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; }
             img { overflow: clip; }

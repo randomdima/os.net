@@ -583,6 +583,37 @@ def check_scroll_vnc(machine):
     return failures
 
 
+def check_forms_vnc(machine):
+    """
+    An action on htmlview showing 10-forms.html at 1280x800 (Interaction-Plan.md U3.4): a click on the checkbox fills it
+    (its :checked style, read back through VNC), and a click on the "Large" label checks its radio button.
+    """
+    def pixel(x, y):
+        width, _, pixels = vnc_framebuffer(machine)
+        return tuple(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3])
+
+    def click(x, y):
+        machine.input_events([{"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / 1279)}},
+                              {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / 799)}}])
+        machine.input_events([{"type": "btn", "data": {"down": True, "button": "left"}}])
+        machine.input_events([{"type": "btn", "data": {"down": False, "button": "left"}}])
+        time.sleep(0.5)
+
+    try:
+        time.sleep(0.5)
+        before = pixel(24, 174)
+        click(24, 174)
+        after = pixel(24, 174)
+        click(120, 202)
+    except (OSError, RuntimeError, ValueError) as e:
+        return [f"forms: {e}"]
+    print(f"system-test: checkbox at (24, 174): {before}, then {after}")
+    failures = []
+    if before != (0xFF, 0xFF, 0xFF) or max(abs(a - b) for a, b in zip(after, (0x2E, 0x6D, 0xA4))) > 2:
+        failures.append(f"checkbox: {before} then {after}, expected white then (46, 109, 164)")
+    return failures
+
+
 def check_console_vnc(width, height):
     """As check_console, through VNC: the console is shown again on a GL scanout."""
     def check(machine):
@@ -930,6 +961,10 @@ VENUS_STEPS = [
          PROMPT, (b"first frame presented", check_states_vnc)),
     # Interaction-Plan.md U3.3: the wheel scrolls the list under the pointer, End the page, read back through VNC.
     Step("run htmlview /disk/pages/09-scroll.html 5", ["on the screen", "htmlview exited with 0"], PROMPT, (b"first frame presented", check_scroll_vnc)),
+    # Interaction-Plan.md U3.4: a checkbox checked by a click, a radio button through its label.
+    Step("run htmlview /disk/pages/10-forms.html 5", ["on the screen", "htmlview: change on input#terms.tick: checked",
+                                                     "htmlview: change on input#large.dot: checked", "htmlview exited with 0"],
+         PROMPT, (b"first frame presented", check_forms_vnc)),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",
                                                       "htmlview: loaded /disk/pages/08-states.html in ", "htmlview: click Left at 60,188 on a#link",

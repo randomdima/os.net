@@ -248,7 +248,7 @@ namespace OsNet.Ui.Layout
         /// <summary>CSS Text 3 §4.1: in normal, nowrap and pre-line, runs of spaces (and line breaks, except in pre-line) become one space, dropped after another.</summary>
         private void AddText(LayoutBox run, ref bool afterSpace)
         {
-            int whiteSpace = run.Style.WhiteSpace.Keyword;
+            int whiteSpace = run.WhiteSpace;
             bool preserveSpaces = whiteSpace is CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces;
             bool preserveBreaks = preserveSpaces || whiteSpace == CssKeywords.PreLine;
             Item item = NewItem(ItemKind.Text, run, _text.Length, _text.Length);
@@ -362,7 +362,7 @@ namespace OsNet.Ui.Layout
         /// </summary>
         private int BreakLines(LayoutBox box, string text, int available)
         {
-            int whiteSpace = box.Style.WhiteSpace.Keyword;
+            int whiteSpace = box.WhiteSpace;
             bool wrap = whiteSpace is not (CssKeywords.Nowrap or CssKeywords.Pre);
             foreach (Item item in _items)
             {
@@ -511,7 +511,7 @@ namespace OsNet.Ui.Layout
             return end == to ? 0 : TextWidth(item, from, to) - TextWidth(item, from, end);
         }
 
-        private static bool Collapsible(Item item) => item.Style.WhiteSpace.Keyword is not (CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces);
+        private static bool Collapsible(Item item) => item.Box.WhiteSpace is not (CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces);
 
         /// <summary>
         /// Removes the collapsible spaces at the line's end (CSS Text 3 §4.1.2): the text fragments that end it lose them,
@@ -562,13 +562,14 @@ namespace OsNet.Ui.Layout
         /// </summary>
         private int PlaceLine(LayoutBox container, List<Placed> line, int top, int offset)
         {
-            (int strutAscent, int strutDescent) = Extents(container.Style, engine.Text.Metrics(FontOf(container.Style), container.Style.FontSize));
+            FontMetrics strut = engine.Text.Metrics(FontOf(container.Style), container.Style.FontSize);
+            (int strutAscent, int strutDescent) = Extents(container.Style, strut);
             int ascent = strutAscent, descent = strutDescent;
             foreach (Placed placed in line)
             {
                 if (placed.Item.Kind == ItemKind.Atomic)
                 {
-                    (int atomAscent, int atomDescent) = AtomicExtents(placed.Item.Box);
+                    (int atomAscent, int atomDescent) = AlignedExtents(placed.Item.Box, strut);
                     ascent = Math.Max(ascent, atomAscent);
                     descent = Math.Max(descent, atomDescent);
                     continue;
@@ -610,7 +611,7 @@ namespace OsNet.Ui.Layout
                         break;
                     case ItemKind.Atomic:
                     {
-                        (int atomAscent, _) = AtomicExtents(item.Box);
+                        (int atomAscent, _) = AlignedExtents(item.Box, strut);
                         item.Box.X = container.ContentLeft + offset + placed.X;
                         item.Box.Y = container.ContentTop + baseline - atomAscent + item.Box.MarginTop;
                         break;
@@ -645,13 +646,43 @@ namespace OsNet.Ui.Layout
             return new ArraySegment<TextGlyph>(glyphs, first, last - first);
         }
 
-        /// <summary>An atomic inline's ascent and descent: about its last line's baseline, or its bottom margin edge when it has no lines.</summary>
+        /// <summary>
+        /// An atomic inline's ascent and descent: about its last line's baseline, or its bottom margin edge when it has no
+        /// lines or clips its overflow (CSS 2.1 §10.8.1). A text field keeps its text's baseline, as browsers do.
+        /// </summary>
         private static (int Ascent, int Descent) AtomicExtents(LayoutBox atom)
         {
             int outer = atom.MarginTop + atom.Height + atom.MarginBottom;
-            if (atom.LastBaseline < 0)
+            bool clips = atom.Element != null && atom.Style.OverflowX.Keyword != CssKeywords.Visible && atom.Control != Dom.ControlKind.TextField;
+            if (atom.LastBaseline < 0 || clips)
                 return (outer, 0);
             int ascent = atom.MarginTop + atom.LastBaseline;
+            return (ascent, outer - ascent);
+        }
+
+        /// <summary>
+        /// An atomic inline's ascent and descent once its <c>vertical-align</c> moves it (CSS 2.1 §10.8.1), against the font of
+        /// the line's container: <c>middle</c> puts its midpoint half an x-height above the baseline; <c>text-top</c> and
+        /// <c>text-bottom</c> line its edge up with the font's content area; a length raises it. <c>top</c>, <c>bottom</c>,
+        /// <c>sub</c> and <c>super</c> stay on the baseline.
+        /// </summary>
+        private static (int Ascent, int Descent) AlignedExtents(LayoutBox atom, FontMetrics parent)
+        {
+            (int ascent, int descent) = AtomicExtents(atom);
+            int outer = ascent + descent;
+            CompactValue align = atom.Style.VerticalAlign;
+            if (align.Kind == CssValueKind.Length)
+                ascent += LayoutUnits.FromPixels(align.Number);
+            else if (align.Kind == CssValueKind.Keyword)
+            {
+                ascent = align.Keyword switch
+                {
+                    CssKeywords.Middle => outer / 2 + (int)MathF.Round(parent.XHeight / 2 * LayoutUnits.PerPixel),   // rounded, as Chromium does
+                    CssKeywords.TextTop => LayoutUnits.FromPixels(parent.Ascent),
+                    CssKeywords.TextBottom => outer - LayoutUnits.FromPixels(parent.Descent),
+                    _ => ascent,
+                };
+            }
             return (ascent, outer - ascent);
         }
 

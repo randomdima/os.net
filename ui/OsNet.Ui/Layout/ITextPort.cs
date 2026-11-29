@@ -5,7 +5,11 @@ using OsNet.Ui.Css;
 namespace OsNet.Ui.Layout
 {
     /// <summary>A font's vertical metrics at a size, in px, rounded as Chromium rounds them (ascent and descent to whole pixels).</summary>
-    public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap);
+    public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap)
+    {
+        /// <summary>The height of a lower-case x in px, unrounded.</summary>
+        public float XHeight { get; init; }
+    }
 
     /// <summary>A shaped glyph as layout sees it: the glyph, the UTF-16 index it came from, and its advance in px.</summary>
     public readonly record struct TextGlyph(int Glyph, int Cluster, float Advance);

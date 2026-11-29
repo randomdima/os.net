@@ -86,7 +86,7 @@ namespace OsNet.Ui.Text
                 ascent--;
                 roundedDescent++;
             }
-            return new FontMetrics(ascent, roundedDescent, MathF.Round(f.LineGap * scale));
+            return new FontMetrics(ascent, roundedDescent, MathF.Round(f.LineGap * scale)) { XHeight = f.XHeight * scale };
         }
 
         public string FontName(int font)

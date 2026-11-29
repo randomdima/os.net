@@ -427,3 +427,24 @@ Each stage is a commit with its own tests, and results go into §9.
 
   The Chromium style dumps gained `appearance`.
 - **Left for part 2:** Chromium references for controls the page styles (`appearance: none`) and the guest check. Typing into fields is U3.5's.
+
+**U3.4 result (done, 2026-11-29).** Part 2 adds Chromium references for controls the page styles, the layout they needed, and the check in the guest.
+
+- **`10-forms.html`:** text fields (one with a placeholder), a text area, a checkbox, radio buttons with labels, and two buttons (one disabled), all `appearance: none` and styled by the page. States `check-terms` and `check-large` come from a new state kind, `NAME check #ID`: Chromium checks by script, the test by a click.
+- **Matching Chromium took:**
+  - **User-agent rules:**
+    - labels `cursor: default`; text controls `cursor: text`;
+    - fields `overflow: clip`, checkboxes and buttons `visible`;
+    - control fonts Arial at 13.3333 px;
+    - buttons `border-box`;
+    - `appearance` initially `none`, and `auto` only on controls.
+  - **White-space:** a field's computed `white-space` stays `normal`, as in Chromium, while its internal text is laid out `pre` (`LayoutBox.WhiteSpace`).
+  - **`checked` attributes** reach the state at the style engine's first pass, so every user of the engine sees them.
+  - **`vertical-align` on atomic inlines**, which U1 lacked:
+    - `middle` puts the box's midpoint half the parent's x-height above the baseline. The x-height is OS/2's `sxHeight`, newly in `FontMetrics`; Chromium rounds the half to the nearest 1/64 px.
+    - `text-top`, `text-bottom` and lengths are supported. `top`, `bottom`, `sub` and `super` stay on the baseline.
+  - **The inline-block baseline:** an inline-block that clips its overflow (a text area) has its baseline at its bottom margin edge (CSS 2.1 §10.8.1); text fields keep their text's.
+- **Results:**
+  - Geometry matches Chromium exactly on all ten reference pages. 08 and 09 now join the exact-geometry test too.
+  - The forms frame and both checked states differ from Chromium by 0.44% of pixels over 8 and 0.02% over 32. The worst pixel is Chromium's text-area resize grip, which the engine does not draw.
+- **Venus suite:** a tablet click on the checkbox turns it from white to the page's `:checked` blue, read back through VNC, and a click on the "Large" label checks its radio button. Both changes are printed. The suite's other htmlview steps pass alongside it.

@@ -143,6 +143,8 @@ namespace OsNet.Ui.Style
         /// <summary>The most a <see cref="Style"/> call changed: what the next stages must redo (Interaction-Plan.md §3.1).</summary>
         public StyleChange LastChange { get; private set; }
 
+        private bool _controlsReady;
+
         /// <summary>
         /// Styles what is dirty: every subtree whose root is style-dirty, found through the child flags. Each restyled
         /// element whose computed style changed is marked for layout, or only for paint when nothing but paint-only
@@ -154,6 +156,11 @@ namespace OsNet.Ui.Style
             Element root = document.DocumentElement;
             if (root == null)
                 return;
+            if (!_controlsReady)
+            {
+                FormControl.Initialize(document);       // the checked attributes into the state before the first match
+                _controlsReady = true;
+            }
             if (_ancestorCounts.Length < _atoms.Count)
                 Array.Resize(ref _ancestorCounts, Math.Max(_atoms.Count, _ancestorCounts.Length * 2));
             Visit(root, null, force: false);

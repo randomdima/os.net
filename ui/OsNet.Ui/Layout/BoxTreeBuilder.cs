@@ -125,6 +125,8 @@ namespace OsNet.Ui.Layout
             if (text.Length == 0)
                 text = " ";
             var textBox = new LayoutBox(BoxKind.Text, null, box.Style, control.Element.Document.CreateText(text)) { Placeholder = placeholder };
+            if (control.Kind != ControlKind.TextArea)
+                box.WhiteSpaceOverride = textBox.WhiteSpaceOverride = CssKeywords.Pre;      // one line, spaces kept
             box.InlineContent = true;
             Adopt(box, textBox);
         }
@@ -171,7 +173,7 @@ namespace OsNet.Ui.Layout
             {
                 if (box.Kind != BoxKind.Text)
                     return false;
-                int whiteSpace = box.Style.WhiteSpace.Keyword;
+                int whiteSpace = box.WhiteSpace;
                 if (whiteSpace is CssKeywords.Pre or CssKeywords.PreWrap or CssKeywords.BreakSpaces)
                     return false;
                 foreach (char c in box.Text.Data)

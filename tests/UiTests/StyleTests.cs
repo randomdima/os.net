@@ -123,7 +123,7 @@ internal static class ChromiumFormat
         CssValueKind.Percentage => Number(value.Number) + "%",
         CssValueKind.Number => Number(value.Number),
         CssValueKind.Color => Color(value.Rgba),
-        CssValueKind.FontFamilies => string.Join(", ", ((FontFamily[])value.Data!).Select(f => f.IsGeneric ? f.Name : "\"" + f.Name + "\"")),
+        CssValueKind.FontFamilies => string.Join(", ", ((FontFamily[])value.Data!).Select(f => f.IsGeneric || !f.Name.Contains(' ') ? f.Name : "\"" + f.Name + "\"")),
         CssValueKind.LinearGradient => Gradient((LinearGradient)value.Data!, style, atoms),
         _ => null,
     };
