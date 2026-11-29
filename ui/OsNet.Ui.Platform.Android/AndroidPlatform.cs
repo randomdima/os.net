@@ -5,7 +5,7 @@ namespace OsNet.Ui.Platform.Android;
 
 /// <summary>
 /// The Android platform: the host activity's <see cref="UiSurfaceView"/>, full screen, presented through VK_KHR_android_surface;
-/// one finger as the pointer (<see cref="TouchGestures"/>). The UI host makes it by name, so the activity hands it the view
+/// one finger as the pointer (<see cref="TouchGestures"/>), the on-screen keyboard while a text control has the focus. The UI host makes it by name, so the activity hands it the view
 /// through <see cref="View"/> before the app starts. When the surface goes, the app is asked to stop and the surface waits
 /// for it (Tech-Debt W22: the activity starts it again on return).
 /// </summary>
@@ -45,28 +45,33 @@ public sealed class AndroidPlatform : UiPlatform
 
     public override bool Wait(int milliseconds, IUiInputSink input)
     {
-        foreach (UiSurfaceView.TouchPoint touch in _view.TakeTouches(Math.Min(milliseconds, _gestures.MillisecondsToNext(Stopwatch.GetTimestamp()))))
+        foreach (UiSurfaceView.InputItem item in _view.TakeInput(Math.Min(milliseconds, _gestures.MillisecondsToNext(Stopwatch.GetTimestamp()))))
         {
-            input.Taken(touch.Timestamp);
-            switch (touch.Kind)
+            input.Taken(item.Timestamp);
+            switch (item.Kind)
             {
-                case UiSurfaceView.TouchKind.Down:
-                    _gestures.Down(touch.X, touch.Y, touch.Timestamp, input);
+                case UiSurfaceView.InputKind.Down:
+                    _gestures.Down(item.X, item.Y, item.Timestamp, input);
                     break;
-                case UiSurfaceView.TouchKind.Move:
-                    _gestures.Move(touch.X, touch.Y, touch.Timestamp, input);
+                case UiSurfaceView.InputKind.Move:
+                    _gestures.Move(item.X, item.Y, item.Timestamp, input);
                     break;
-                case UiSurfaceView.TouchKind.Up:
-                    _gestures.Up(touch.X, touch.Y, touch.Timestamp, input);
+                case UiSurfaceView.InputKind.Up:
+                    _gestures.Up(item.X, item.Y, item.Timestamp, input);
+                    break;
+                case UiSurfaceView.InputKind.Cancel:
+                    _gestures.Cancel(input);
                     break;
                 default:
-                    _gestures.Cancel(input);
+                    input.Key(item.Key, item.Modifiers, item.Text, item.Kind == UiSurfaceView.InputKind.KeyDown);
                     break;
             }
         }
         _gestures.Tick(Stopwatch.GetTimestamp(), input);
         return true;
     }
+
+    public override void SetTextInput(bool active, bool reshow = false) => _view?.ShowKeyboard(active, reshow);
 
     private void SurfaceLost()
     {

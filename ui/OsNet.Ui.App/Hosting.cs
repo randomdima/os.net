@@ -299,6 +299,7 @@ public sealed class UiInput : IUiInputSink
     private (string Href, int Steps)? _navigation;
     private (int X, int Y)? _move;
     private string _pendingFragment;
+    private bool _textInput, _textTapped, _revealFocus;
 
     public UiInput(UiPage page, string app, UiPlatform platform)
     {
@@ -312,6 +313,7 @@ public sealed class UiInput : IUiInputSink
         _page = page;
         _interaction = new Interaction(page.View, page.View.Style);
         _interaction.Dispatched += Report;
+        _interaction.Dispatched += e => _textTapped |= e.Type == UiEventType.Click && FocusedText;
         _interaction.NavigationRequested += href => _navigation = (href, 0);
         _pendingFragment = page.Fragment;
         _cursor = null;
@@ -356,7 +358,29 @@ public sealed class UiInput : IUiInputSink
             _cursor = cursor;
             _platform.SetCursor(cursor);
         }
+        bool text = FocusedText;
+        if (text != _textInput || _textTapped)
+        {
+            _platform.SetTextInput(text, reshow: _textTapped);
+            _revealFocus |= text;                               // an on-screen keyboard takes room: the control must stay in view
+        }
+        (_textInput, _textTapped) = (text, false);
         return waited;
+    }
+
+    private bool FocusedText => _interaction.Focused?.Control is { IsText: true, Disabled: false };
+
+    /// <summary>
+    /// After the page was laid out at a new size: the focused text control scrolled back into view if the size came with a
+    /// keyboard (an on-screen one shrinks the window); whether anything was scrolled.
+    /// </summary>
+    public bool RevealFocus()
+    {
+        if (!_revealFocus || !FocusedText)
+            return false;
+        _revealFocus = false;
+        _interaction.ScrollIntoView(_interaction.Focused, start: false);
+        return true;
     }
 
     private void FlushMove()

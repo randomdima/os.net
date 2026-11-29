@@ -34,6 +34,10 @@ public class PlatformTests
 
         public override void SetCursor(UiCursor cursor) => Cursor = cursor;
 
+        public readonly List<string> TextInput = [];
+
+        public override void SetTextInput(bool active, bool reshow = false) => TextInput.Add($"{(active ? "show" : "hide")}{(reshow ? " again" : "")}");
+
         public override string Open(string app, int width, int height) => null;
     }
 
@@ -89,6 +93,26 @@ public class PlatformTests
         var input = new UiInput(page, "test", platform);
         input.Process(0);
         Assert.Equal("abC", page.Document.GetElementById("field").Control.Value);
+    }
+
+    [Fact]
+    public void AFocusedTextFieldAsksForTheKeyboardAndATapOnItAsksAgain()
+    {
+        UiPage page = Page();
+        Layout.LayoutRect box = page.View.Layout.BoxOf(page.Document.GetElementById("field"));
+        (int fx, int fy) = ((box.X + box.Width / 2) / 64, (box.Y + box.Height / 2) / 64);
+        var taps = new Queue<(int X, int Y)>([(fx, fy), (fx, fy), (10, 10)]);
+        using var platform = new ScriptedPlatform(input =>
+        {
+            (int x, int y) = taps.Dequeue();
+            input.PointerButton(0, down: true, x, y);
+            input.PointerButton(0, down: false, x, y);
+        });
+        var input = new UiInput(page, "test", platform);
+        input.Process(0);                                       // the field takes the focus
+        input.Process(0);                                       // tapped again: the keyboard may have been put away
+        input.Process(0);                                       // the button: the field loses the focus
+        Assert.Equal(["show again", "show again", "hide"], platform.TextInput);
     }
 
     [Fact]

@@ -140,6 +140,14 @@ public abstract class UiPlatform : IDisposable
     {
     }
 
+    /// <summary>
+    /// Whether a text control has the focus: a platform with an on-screen keyboard shows it while one has, and again on
+    /// <paramref name="reshow"/> (the control was tapped after the person put the keyboard away).
+    /// </summary>
+    public virtual void SetTextInput(bool active, bool reshow = false)
+    {
+    }
+
     /// <summary>Opens the platform's window for <paramref name="app"/> at about <paramref name="width"/> by <paramref name="height"/>; the reason it cannot, else null.</summary>
     public abstract string Open(string app, int width, int height);
 

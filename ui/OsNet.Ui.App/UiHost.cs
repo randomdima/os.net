@@ -201,7 +201,10 @@ public static class UiHost
                     continue;                                           // minimised: nothing to draw into
                 long frameStart = Stopwatch.GetTimestamp();
                 bool frameChanged = frame?.Render(renderer) ?? false;
-                if (!page.Render(renderer, width, height, resized ? app : null) && !frameChanged)
+                bool changed = page.Render(renderer, width, height, resized ? app : null);
+                if (resized && pointer.RevealFocus())
+                    changed |= page.Render(renderer, width, height);
+                if (!changed && !frameChanged)
                 {
                     pointer.OldestInput = 0;                            // input that changed nothing is shown by no frame
                     continue;

@@ -123,12 +123,15 @@ public sealed class MainActivity : Activity
         StartActivity(Intent.CreateChooser(send, $"Share the {PackedApp.Name} log"));
     }
 
-    /// <summary>Content stays clear of the status and navigation bars and the cutout: Android draws edge to edge from API 35.</summary>
+    /// <summary>
+    /// Content stays clear of the status and navigation bars, the cutout and the on-screen keyboard: Android draws edge to
+    /// edge from API 35, so the window does not shrink for them by itself.
+    /// </summary>
     private sealed class SafeArea : Java.Lang.Object, View.IOnApplyWindowInsetsListener
     {
         public WindowInsets OnApplyWindowInsets(View view, WindowInsets insets)
         {
-            Insets bars = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+            Insets bars = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout() | WindowInsets.Type.Ime());
             view.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
             return WindowInsets.Consumed!;
         }

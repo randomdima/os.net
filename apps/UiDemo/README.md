@@ -37,7 +37,7 @@ To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
 
 uidemo also comes as an APK (`uidemo-….apk`) for Android 11 or later on a phone with Vulkan 1.3. Install it, allowing installs from unknown sources when asked.
 
-Tap to click, drag to scroll. There is no keyboard yet, and leaving the app restarts it. Tap with three fingers to share the app's log, with its performance figures, for a report.
+Tap to click, drag or fling to scroll. The keyboard opens in a text field, without suggestions or autocorrect. Leaving the app restarts it. Tap with three fingers to share the app's log, with its performance figures, for a report.
 
 ## Known limitations
 
