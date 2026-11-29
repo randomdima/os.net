@@ -311,3 +311,19 @@ The bridge is gone. On large pages, the engine's whole-page stages are what a br
   - unit tests cover the layout (floating and maximised), page input in page coordinates, move, double-click maximise, the window menu, the edges and corners, and the three buttons.
 - **Not yet proven:** the frame by hand on a compositor (W3).
 - **Tech-Debt:** W3 now tracks that check. W14–W17 hold the frame's approximations and an engine flex bug the frame found.
+
+**2026-11-29: shipping and the startup check.**
+
+- **Shipping:** `make release APP=…` builds one framework-dependent zip for Linux and Windows. It has no debug symbols, includes the app's README and the fonts' licence, and is named by date and commit. This answers §7's shipping question for now; self-contained and NativeAOT builds stay open.
+- **The startup check:** `UiSystemCheck` runs before a desktop app opens its window, and os.net skips it. It checks:
+  - the platform's own needs (`UiPlatform.Check`): on Wayland, the session's socket, `libwayland-client` and `libxkbcommon`;
+  - the fonts;
+  - Vulkan (`VulkanSupport.Probe`): the loader and its version, the surface's instance extensions, and a GPU with 1.3's dynamic rendering and synchronization2, a graphics queue, and a swapchain.
+
+  What is missing is printed with how to get it: the install command for the Linux distribution, read from /etc/os-release (Fedora, Debian and Ubuntu, Arch, openSUSE), or the GPU maker's driver on Windows. A software-only GPU is a warning. `OSNET_UI_CHECK=1` prints everything found as well.
+- **macOS, a future possibility.** It is not started; these findings are kept for when it is:
+  - **The window:** a Cocoa platform through the Objective-C runtime (`objc_msgSend` by P/Invoke): an `NSWindow` whose content view is backed by a `CAMetalLayer`. The system draws the frame, so `UiWindowFrame` is not needed.
+  - **Vulkan:** through MoltenVK (Apache-2.0), either installed system-wide (LunarG's Vulkan SDK, or Homebrew's `molten-vk` and `vulkan-loader`, which are in `/opt/homebrew/lib` on Apple Silicon and must be searched explicitly) or bundled with the app. The plan is to use the system's if found, else the bundled one.
+  - **Vortice 3.4 already has what it needs:** `vkCreateMetalSurfaceEXT`, the `EnumeratePortabilityKHR` instance flag, and the macOS library names (`libvulkan.1.dylib`, `libMoltenVK.dylib`). The device must also enable `VK_KHR_portability_subset`.
+  - **A gotcha:** `vkInitialize` succeeds for a library that is not there, so the loader must be probed first, as `VulkanSupport` does.
+  - **Testing** needs a Mac, as Windows needs a Windows machine.

@@ -58,6 +58,23 @@ public sealed unsafe class WaylandPlatform : UiPlatform
 
     public override UiWindowState State => _state;
 
+    public override IReadOnlyList<UiRequirement> Check()
+    {
+        LinuxPackages.Family family = LinuxPackages.Current;
+        string display = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") ?? "";
+        string socket = Path.IsPathRooted(display) ? display : Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? "/run/user", display);
+        return
+        [
+            File.Exists(socket) ? UiRequirement.Met("a Wayland session", display)
+                : new UiRequirement("a Wayland session", UiRequirementState.Missing, $"WAYLAND_DISPLAY is {display}, but {socket} is not there",
+                    "run the app from a terminal of the desktop session"),
+            LinuxPackages.Loads("libwayland-client.so.0") ? UiRequirement.Met("libwayland-client", "libwayland-client.so.0")
+                : new UiRequirement("libwayland-client", UiRequirementState.Missing, "libwayland-client.so.0 is not installed", LinuxPackages.Install("wayland-client", family)),
+            LinuxPackages.Loads("libxkbcommon.so.0") ? UiRequirement.Met("libxkbcommon", "libxkbcommon.so.0")
+                : new UiRequirement("libxkbcommon", UiRequirementState.Missing, "libxkbcommon.so.0 is not installed (it reads the keyboard layout)", LinuxPackages.Install("xkbcommon", family)),
+        ];
+    }
+
     public override string Open(string app, int width, int height)
     {
         _display = Wl.DisplayConnect(null);

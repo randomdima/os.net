@@ -27,6 +27,12 @@ dotnet uidemo.dll
 
 To stop the app, close the window or press Ctrl+C in the terminal.
 
+If something the app needs is missing, the app says what is missing and how to install it, then stops. This covers Vulkan, the GPU driver, the Wayland libraries and a Wayland session.
+
+To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
+- on Linux: `OSNET_UI_CHECK=1 dotnet uidemo.dll`;
+- on Windows: `set OSNET_UI_CHECK=1` first, then start the app.
+
 ## Known limitations
 
 - **Linux:** an X11-only session is not supported.

@@ -33,31 +33,47 @@ public static class UiHost
     /// </remarks>
     public static UiPlatform OpenPlatform(string app, int width, int height, out string reason)
     {
-        UiPlatform platform;
-        if (AppContext.GetData(UiPlatform.OsNetSystemData) != null)
-            platform = new OsNet.Ui.Platform.OsNet.OsNetPlatform();
-        else
+        UiPlatform platform = CreatePlatform(out reason);
+        if (platform == null)
+            return null;
+        try
         {
-            string name = OperatingSystem.IsWindows() ? "Win32" : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ? "Wayland" : null;
-            if (name == null)
-            {
-                reason = "no display: neither os.net, Windows nor a Wayland session (WAYLAND_DISPLAY)";
-                return null;
-            }
-            Type type = Type.GetType($"OsNet.Ui.Platform.{name}.{name}Platform, OsNet.Ui.Platform.{name}", throwOnError: false);
-            if (type == null)
-            {
-                reason = $"no display: the {name} platform (OsNet.Ui.Platform.{name}) is not beside the app";
-                return null;
-            }
-            platform = (UiPlatform)Activator.CreateInstance(type);
+            reason = platform.Open(app, width, height);
         }
-        reason = platform.Open(app, width, height);
+        catch (DllNotFoundException e)
+        {
+            reason = "no display: " + e.Message;
+        }
         if (reason == null)
             return platform;
         platform.Dispose();
         return null;
     }
+
+    /// <summary>The platform this process runs on, not yet open; null with the reason when there is none.</summary>
+    internal static UiPlatform CreatePlatform(out string reason)
+    {
+        reason = null;
+        if (AppContext.GetData(UiPlatform.OsNetSystemData) != null)
+            return new OsNet.Ui.Platform.OsNet.OsNetPlatform();
+        string name = DesktopPlatform;
+        if (name == null)
+        {
+            reason = "no display: neither os.net, Windows nor a Wayland session (WAYLAND_DISPLAY)";
+            return null;
+        }
+        Type type = Type.GetType($"OsNet.Ui.Platform.{name}.{name}Platform, OsNet.Ui.Platform.{name}", throwOnError: false);
+        if (type == null)
+        {
+            reason = $"no display: the {name} platform (OsNet.Ui.Platform.{name}) is not beside the app";
+            return null;
+        }
+        return (UiPlatform)Activator.CreateInstance(type);
+    }
+
+    /// <summary>The desktop platform's name: Win32 on Windows, Wayland in a Wayland session, else null.</summary>
+    internal static string DesktopPlatform
+        => OperatingSystem.IsWindows() ? "Win32" : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ? "Wayland" : null;
 
     /// <summary>The size a window opens at: the page's osnet-viewport, else 1280×800.</summary>
     public static (int Width, int Height) WindowSize(UiPage page) => page.Viewport ?? (1280, 800);
@@ -69,6 +85,9 @@ public static class UiHost
     /// </summary>
     public static int Run(string app, UiPage page, int seconds = 0, string device = null, bool mailbox = false)
     {
+        UiSystemCheck.Result check = UiSystemCheck.Run(app);
+        if (!check.Display || !check.Vulkan)
+            return 3;
         (int width, int height) = WindowSize(page);
         using UiPlatform platform = OpenPlatform(app, width, height, out string noDisplay);
         if (platform == null)

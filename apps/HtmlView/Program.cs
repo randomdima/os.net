@@ -50,9 +50,12 @@ Console.WriteLine($"{App}: {options.Path}: {page.Diagnostics.Errors} errors, {pa
 if (options.Check && page.Diagnostics.Errors > 0)
     return 1;
 
-string noDisplay = "asked for";
+UiSystemCheck.Result check = UiSystemCheck.Run(App, display: !options.Offscreen);
+if (!check.Vulkan)
+    return 3;
+string noDisplay = options.Offscreen ? "asked for" : "the display's requirements are missing";
 (int windowWidth, int windowHeight) = options.Size ?? UiHost.WindowSize(page);
-using UiPlatform platform = options.Offscreen ? null : UiHost.OpenPlatform(App, windowWidth, windowHeight, out noDisplay);
+using UiPlatform platform = options.Offscreen || !check.Display ? null : UiHost.OpenPlatform(App, windowWidth, windowHeight, out noDisplay);
 CancellationToken stopping = options.Hold || platform == null ? CancellationToken.None : platform.Stopping;
 // A lost device is made anew once, from the page as it is; a second loss gives the screen back to the console.
 for (int attempt = 0; ; attempt++)

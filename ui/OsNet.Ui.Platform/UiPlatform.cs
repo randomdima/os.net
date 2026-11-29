@@ -137,6 +137,9 @@ public abstract class UiPlatform : IDisposable
     /// <summary>Opens the platform's window for <paramref name="app"/> at about <paramref name="width"/> by <paramref name="height"/>; the reason it cannot, else null.</summary>
     public abstract string Open(string app, int width, int height);
 
+    /// <summary>What the platform needs from the machine before <see cref="Open"/> (its libraries, a session), as found now.</summary>
+    public virtual IReadOnlyList<UiRequirement> Check() => [];
+
     /// <summary>The window's title.</summary>
     public string Title { get; protected set; } = "";
 
