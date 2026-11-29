@@ -121,8 +121,12 @@ public sealed class UiSurfaceView : SurfaceView, ISurfaceHolderCallback
         return true;
     }
 
+    /// <summary>Asks for the display's fastest refresh: an unmarked surface is left at the system's default (60 Hz on a 120 Hz phone).</summary>
     public void SurfaceCreated(ISurfaceHolder holder)
     {
+        float fastest = Display?.GetSupportedModes()?.Max(m => m.RefreshRate) ?? 0;
+        if (fastest > 0)
+            holder.Surface?.SetFrameRate(fastest, (int)SurfaceFrameRateCompatibility.Default);
     }
 
     public void SurfaceChanged(ISurfaceHolder holder, [GeneratedEnum] global::Android.Graphics.Format format, int width, int height)

@@ -5,8 +5,8 @@ namespace OsNet.Ui.App;
 /// <summary>
 /// A line on the app's performance every <c>OSNET_UI_METRICS</c> seconds while it draws (off when unset), for a device
 /// with no debugger: frames and their stages on the app thread, the wait for a swapchain image (the display's pace, or a
-/// busy GPU), input to presented, allocation, the GC's collections and pauses, the JIT's methods and time, and the process's
-/// CPU. The Android APK sets it.
+/// busy GPU), input to presented, allocation, the GC's collections and pauses, the JIT's methods and time (all threads', and
+/// the app thread's: background tiering does not stall frames), and the process's CPU. The Android APK sets it.
 /// </summary>
 internal sealed class UiMetrics
 {
@@ -16,9 +16,9 @@ internal sealed class UiMetrics
     private readonly TimeSpan _interval;
     private readonly List<double> _frames = [], _acquires = [], _inputs = [];
     private double _style, _layout, _paint, _instances;
-    private long _start, _allocated, _jitMethods;
+    private long _start, _allocated, _jitMethods, _jitMethodsHere;
     private int _gen0, _gen1, _gen2;
-    private TimeSpan _gcPause, _jitTime, _cpu;
+    private TimeSpan _gcPause, _jitTime, _jitTimeHere, _cpu;
 
     private UiMetrics(string app, int seconds)
     {
@@ -67,7 +67,8 @@ internal sealed class UiMetrics
                 $"image wait {Stats(_acquires)}; input to presented {(_inputs.Count > 0 ? Stats(_inputs) : "none")}; " +
                 $"{(GC.GetAllocatedBytesForCurrentThread() - _allocated) / n / 1024} KiB allocated per frame; " +
                 $"GC {GC.CollectionCount(0) - _gen0}/{GC.CollectionCount(1) - _gen1}/{GC.CollectionCount(2) - _gen2} (gen 0/1/2), paused {(GC.GetTotalPauseDuration() - _gcPause).TotalMilliseconds:F0} ms; " +
-                $"JIT {jitMethods - _jitMethods} methods in {(System.Runtime.JitInfo.GetCompilationTime() - _jitTime).TotalMilliseconds:F0} ms; " +
+                $"JIT {jitMethods - _jitMethods} methods in {(System.Runtime.JitInfo.GetCompilationTime() - _jitTime).TotalMilliseconds:F0} ms, " +
+                $"{System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true) - _jitMethodsHere} of them in {(System.Runtime.JitInfo.GetCompilationTime(currentThread: true) - _jitTimeHere).TotalMilliseconds:F0} ms on the app thread; " +
                 $"CPU {(cpu - _cpu).TotalMilliseconds / elapsed.TotalMilliseconds * 100:F0} % of a core");
         }
         Restart();
@@ -85,6 +86,8 @@ internal sealed class UiMetrics
         _gcPause = GC.GetTotalPauseDuration();
         _jitMethods = System.Runtime.JitInfo.GetCompiledMethodCount();
         _jitTime = System.Runtime.JitInfo.GetCompilationTime();
+        _jitMethodsHere = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
+        _jitTimeHere = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
         _cpu = Environment.CpuUsage.TotalTime;
     }
 

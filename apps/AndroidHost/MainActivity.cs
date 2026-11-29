@@ -39,7 +39,8 @@ public sealed class MainActivity : Activity
             s_log = ConsoleLog.Install();                       // before anything prints: a field initialiser would run only at its first use
             System.Environment.SetEnvironmentVariable("OSNET_UI_METRICS", MetricsSeconds.ToString());
             Console.WriteLine($"{PackedApp.Name}: device: {Build.Manufacturer} {Build.Model}, Android {Build.VERSION.Release} (API {(int)Build.VERSION.SdkInt}), " +
-                $"{Resources!.DisplayMetrics!.WidthPixels}x{Resources.DisplayMetrics.HeightPixels} px at density {Resources.DisplayMetrics.Density}");
+                $"{Resources!.DisplayMetrics!.WidthPixels}x{Resources.DisplayMetrics.HeightPixels} px at density {Resources.DisplayMetrics.Density}, " +
+                $"{Display?.RefreshRate:F0} Hz (up to {Display?.GetSupportedModes()?.Max(m => m.RefreshRate):F0})");
         }
         PackedApp.Prepare(this);
         _root = new FrameLayout(this);
