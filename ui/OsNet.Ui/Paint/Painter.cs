@@ -54,6 +54,12 @@ namespace OsNet.Ui.Paint
         private DisplayList _list;
         private LayoutBox _canvasSource;
 
+        /// <summary>
+        /// A canvas without a background stays transparent instead of white (a browser's default): for a document composited
+        /// over something else, as a window's frame over the desktop.
+        /// </summary>
+        public bool TransparentCanvas { get; set; }
+
         public void Paint(DisplayList list)
         {
             _list = list;
@@ -62,10 +68,11 @@ namespace OsNet.Ui.Paint
             list.Height = Snap(layout.ViewportHeight);
             LayoutBox root = layout.Root;
             _canvasSource = CanvasSource(root);
-            uint canvas = _canvasSource != null ? ColorOf(_canvasSource.Style, _canvasSource.Style.BackgroundColor) : 0xFFFFFFFF;
+            uint canvas = _canvasSource != null ? ColorOf(_canvasSource.Style, _canvasSource.Style.BackgroundColor) : 0;
             Classify(root);
             int partition = list.BeginPartition(root.Element, -1);
-            list.FillRect(new PixelRect(0, 0, list.Width, list.Height), default, Alpha(canvas) == 0 ? 0xFFFFFFFF : canvas);
+            if (Alpha(canvas) != 0 || !TransparentCanvas)
+                list.FillRect(new PixelRect(0, 0, list.Width, list.Height), default, Alpha(canvas) == 0 ? 0xFFFFFFFF : canvas);
             (int viewportX, int viewportY) = scroll?.Offset(root.Element) ?? default;
             PaintContext(root, root.X + root.RelativeX - viewportX * LayoutUnits.PerPixel, root.Y + root.RelativeY - viewportY * LayoutUnits.PerPixel,
                 partition, stackingContext: false);

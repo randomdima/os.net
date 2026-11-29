@@ -55,6 +55,13 @@ namespace OsNet.Ui
         public LayoutEngine Layout => layout;
         public DisplayList List { get; } = new DisplayList();
 
+        /// <summary>The canvas stays transparent where the document has no background (<see cref="Painter.TransparentCanvas"/>).</summary>
+        public bool TransparentCanvas
+        {
+            get => _painter.TransparentCanvas;
+            set => _painter.TransparentCanvas = value;
+        }
+
         /// <summary>The last <see cref="Update"/>'s stage times, in milliseconds (0 for a stage that did not run).</summary>
         public double StyleMilliseconds { get; private set; }
         public double LayoutMilliseconds { get; private set; }

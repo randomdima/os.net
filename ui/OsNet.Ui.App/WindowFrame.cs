@@ -51,6 +51,7 @@ public sealed class UiWindowFrame : IUiInputSink
     {
         (_platform, _page, _translucent) = (platform, page, translucent);
         _chrome = new UiPage("frame.html", Markup(platform.Title), text, glyphs);
+        _chrome.View.TransparentCanvas = translucent;
         Document document = _chrome.Document;
         _root = document.DocumentElement;
         _window = document.GetElementById("window");

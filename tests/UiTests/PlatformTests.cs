@@ -248,6 +248,38 @@ public class PlatformTests
     }
 
     [Fact]
+    public void TheFrameIsDrawnUnderThePageWithATransparentShadow()
+    {
+        (UiDevice device, _) = RenderTests.Device.Value;
+        if (device == null)
+            return;
+        using var platform = new FramelessPlatform();
+        var text = (TextPort)TextPorts.Vendored;
+        var glyphs = new GlyphCache(text);
+        var page = new UiPage("test.html", """
+            <!DOCTYPE html><html><head><style>body { margin: 0; } #box { width: 10px; height: 10px; background-color: #ff0000; }</style></head>
+            <body><div id="box"></div></body></html>
+            """, text, glyphs);
+        var frame = new UiWindowFrame(platform, new UiInput(page, "test", platform), text, glyphs, translucent: true);
+        frame.Layout();
+        using var renderer = new UiRenderer(device, glyphs);
+        Assert.True(frame.Render(renderer));
+        page.Render(renderer, frame.Content.Width, frame.Content.Height);
+        using var target = new UiOffscreen(device, frame.Surface.Width, frame.Surface.Height);
+        uint[] pixels = target.Render(renderer).ToArray();
+        uint At(int x, int y) => pixels[y * frame.Surface.Width + x];
+        (int cx, int cy) = (frame.Content.X, frame.Content.Y);
+        Assert.Equal(0u, At(0, 0));                                             // beyond the shadow: nothing
+        uint shadow = At(UiWindowFrame.Margin - 2, cy + 50);
+        Assert.InRange(shadow >> 24, 1u, 0x40u);                                // faint, and premultiplied: no channel above alpha
+        Assert.True(((shadow >> 16) & 0xFF) <= shadow >> 24);
+        Assert.Equal(0xFFu, At(cx + 100, UiWindowFrame.Margin + 10) >> 24);     // the title bar is opaque
+        Assert.Equal(0xFFFF0000u, At(cx, cy));                                  // the page starts at the content's origin
+        Assert.Equal(0xFFFF0000u, At(cx + 9, cy + 9));
+        Assert.Equal(0xFFFFFFFFu, At(cx + 10, cy + 10));
+    }
+
+    [Fact]
     public void NoPlatformWithoutADisplay()
     {
         if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is { Length: > 0 })
