@@ -644,6 +644,13 @@ namespace OsNet.Ui
                 ScrollChain(target, notchesX * WheelStep, notchesY * WheelStep);
         }
 
+        /// <summary>
+        /// A finger dragged the content by (<paramref name="dx"/>, <paramref name="dy"/>) pixels, positive scrolling right and
+        /// down, at (<paramref name="x"/>, <paramref name="y"/>): the scroller under it scrolls as the wheel's would, by exactly
+        /// that much. No wheel event: a touch pans.
+        /// </summary>
+        public void Pan(int dx, int dy, int x, int y) => ScrollChain(view.List.HitTest(x, y).Element, dx, dy);
+
         /// <summary>Scrolls the first scroller from <paramref name="from"/> outwards that can move by (dx, dy); false when none can.</summary>
         private bool ScrollChain(Element from, int dx, int dy)
         {

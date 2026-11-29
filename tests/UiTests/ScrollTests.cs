@@ -61,6 +61,18 @@ public class ScrollTests
     }
 
     [Fact]
+    public void APanScrollsTheScrollerUnderTheFingerByItsPixels()
+    {
+        (Document document, DocumentView view, Interaction interaction) = Setup();
+        Element box = Id(document, "box");
+        interaction.Pan(0, 7, 10, 50);
+        Assert.Equal((0, 7), view.Scroll.Offset(box));
+        interaction.Pan(0, -3, 10, 50);
+        Assert.Equal((0, 4), view.Scroll.Offset(box));
+        Assert.Equal(default, view.Scroll.Offset(document.DocumentElement!));
+    }
+
+    [Fact]
     public void KeysScrollTheViewportOrTheHoveredScroller()
     {
         (Document document, DocumentView view, Interaction interaction) = Setup();

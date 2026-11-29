@@ -272,10 +272,14 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         return surface;
     }
 
-    /// <summary>The surface's own extent, or for a window's (which leaves it to the swapchain) the requested one within its limits.</summary>
+    /// <summary>
+    /// The requested extent (a window's size, from its platform) within the surface's limits; with none, the surface's own.
+    /// Android reports a turned surface's new size only once a frame came at the old one, but takes any extent and scales
+    /// it; elsewhere a sized surface's limits are its size.
+    /// </summary>
     private VkExtent2D ExtentFor(in VkSurfaceCapabilitiesKHR capabilities)
     {
-        if (capabilities.currentExtent.width != uint.MaxValue)
+        if (capabilities.currentExtent.width != uint.MaxValue && (RequestedExtent.width == 0 || RequestedExtent.height == 0))
             return capabilities.currentExtent;
         return new VkExtent2D(
             Math.Clamp(RequestedExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),

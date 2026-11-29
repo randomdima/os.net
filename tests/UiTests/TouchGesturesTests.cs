@@ -20,6 +20,8 @@ public sealed class TouchGesturesTests
 
         public void Wheel(int notchesX, int notchesY, int x, int y) => Calls.Add($"wheel {notchesX},{notchesY}");
 
+        public void Pan(int pixelsX, int pixelsY, int x, int y) => Calls.Add($"pan {pixelsX},{pixelsY}");
+
         public void Key(UiKey key, UiModifiers modifiers, int text, bool down) => Calls.Add("key");
     }
 
@@ -40,12 +42,13 @@ public sealed class TouchGesturesTests
         var sink = new Recorder();
         var touch = new TouchGestures(slop: 8);
         touch.Down(100, 400, sink);
-        touch.Move(100, 390, sink);                             // past the slop: scrolling, 10 px carried
-        touch.Move(100, 300, sink);                             // 100 px up: one notch down, 40 px carried
-        touch.Move(100, 280, sink);                             // 60 px: another
-        touch.Move(100, 400, sink);                             // 120 px back down: two notches up
-        touch.Up(100, 400, sink);
-        Assert.Equal(["move 100,400", "wheel 0,1", "wheel 0,1", "wheel 0,-2", "leave"], sink.Calls);
+        touch.Move(100, 395, sink);                             // within the slop: nothing yet
+        touch.Move(100, 390, sink);                             // past it: the content follows from where the finger was
+        touch.Move(97, 300, sink);
+        touch.Move(97, 300, sink);                              // no movement, no pan
+        touch.Move(97, 400, sink);
+        touch.Up(97, 400, sink);
+        Assert.Equal(["move 100,400", "pan 0,10", "pan 3,90", "pan 0,-100", "leave"], sink.Calls);
     }
 
     [Fact]

@@ -278,6 +278,12 @@ public sealed class UiWindowFrame : IUiInputSink
             _page.Wheel(notchesX, notchesY, x - Content.X, y - Content.Y);
     }
 
+    void IUiInputSink.Pan(int pixelsX, int pixelsY, int x, int y)
+    {
+        if (InContent(x, y))
+            _page.Pan(pixelsX, pixelsY, x - Content.X, y - Content.Y);
+    }
+
     void IUiInputSink.Key(UiKey key, UiModifiers modifiers, int text, bool down) => _page.Key(key, modifiers, text, down);
 
     /// <summary>The frame's document: Adwaita's colours and sizes, the shadow as layers of translucent rounded rectangles.</summary>

@@ -395,6 +395,12 @@ public sealed class UiInput : IUiInputSink
         _interaction.Wheel(notchesX, notchesY, x, y);
     }
 
+    void IUiInputSink.Pan(int pixelsX, int pixelsY, int x, int y)
+    {
+        FlushMove();
+        _interaction.Pan(pixelsX, pixelsY, x, y);
+    }
+
     void IUiInputSink.Key(UiKey key, UiModifiers modifiers, int text, bool down)
     {
         FlushMove();

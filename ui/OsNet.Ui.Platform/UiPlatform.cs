@@ -92,6 +92,9 @@ public interface IUiInputSink
     /// <summary>Wheel notches; positive is down and right.</summary>
     void Wheel(int notchesX, int notchesY, int x, int y);
 
+    /// <summary>A finger dragged the content by pixels; positive scrolls down and right (the finger moved up and left).</summary>
+    void Pan(int pixelsX, int pixelsY, int x, int y);
+
     /// <summary>A key went down (or repeats) or up; <paramref name="text"/> is the UTF-32 character it types without Control's mapping, 0 for none.</summary>
     void Key(UiKey key, UiModifiers modifiers, int text, bool down);
 }
