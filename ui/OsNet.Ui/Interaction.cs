@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using OsNet.Ui.Css;
 using OsNet.Ui.Dom;
 using OsNet.Ui.Paint;
@@ -26,6 +27,17 @@ namespace OsNet.Ui
 
         /// <summary>A text control's value changed by an edit.</summary>
         Input,
+
+        /// <summary>The wheel turned over the target; its default action scrolls.</summary>
+        Wheel,
+
+        /// <summary>The pointer came onto the target (it is the hit element now), bubbling; <see cref="PointerOut"/> left it.</summary>
+        PointerOver,
+        PointerOut,
+
+        /// <summary>The pointer came into the element or a descendant (its hover chain gained it); not bubbling.</summary>
+        PointerEnter,
+        PointerLeave,
     }
 
     /// <summary>The keys the engine acts on; the rest arrive as <see cref="Other"/>, with their text when they have any.</summary>
@@ -155,8 +167,8 @@ namespace OsNet.Ui
                 SetChain(ref _active, target, ElementState.Active);
                 _pressed = target;
             }
-            Dispatch(UiEventType.PointerDown, target, x, y, button);
-            if (button == PrimaryButton)
+            bool proceed = Dispatch(UiEventType.PointerDown, target, x, y, button);
+            if (button == PrimaryButton && proceed)
             {
                 // HTML's focusing steps on a press: the nearest focusable, or none. A text control shows its focus however it got it.
                 Element focus = FocusableAncestor(target);
@@ -211,7 +223,8 @@ namespace OsNet.Ui
         public void KeyDown(UiKey key, UiModifiers modifiers, int text = 0)
         {
             Element target = _focused ?? view.Document.DocumentElement;
-            Dispatch(UiEventType.KeyDown, target, 0, 0, (int)key);
+            if (!Dispatch(UiEventType.KeyDown, target, button: (int)key, key: key, modifiers: modifiers, text: text))
+                return;                                                 // a listener prevented the key's default action
             if (key == UiKey.Tab && (modifiers & (UiModifiers.Control | UiModifiers.Alt | UiModifiers.Meta)) == 0)
             {
                 Focus(NextInOrder(_focused, backwards: (modifiers & UiModifiers.Shift) != 0), visible: true);
@@ -398,7 +411,8 @@ namespace OsNet.Ui
         public void KeyUp(UiKey key, UiModifiers modifiers)
         {
             Element target = _focused ?? view.Document.DocumentElement;
-            Dispatch(UiEventType.KeyUp, target, 0, 0, (int)key);
+            if (!Dispatch(UiEventType.KeyUp, target, button: (int)key, key: key, modifiers: modifiers))
+                return;
             if (key == UiKey.Space && _focused != null && IsSpaceActivated(_focused))
                 Click(_focused, 0, 0);
         }
@@ -470,7 +484,8 @@ namespace OsNet.Ui
         {
             if (FormControl.Of(target) is { Disabled: true })
                 return;
-            Dispatch(UiEventType.Click, target, x, y, PrimaryButton);
+            if (!Dispatch(UiEventType.Click, target, x, y, PrimaryButton))
+                return;                                                 // no activation: a link not followed, a box not toggled
             for (Element e = target; e != null; e = e.Parent as Element)
             {
                 if (FormControl.Of(e) is { } control && !control.Disabled && control.Kind is ControlKind.Checkbox or ControlKind.Radio)
@@ -641,7 +656,8 @@ namespace OsNet.Ui
         public void Wheel(int notchesX, int notchesY, int x, int y)
         {
             Element target = Hover(x, y);
-            ScrollChain(target, notchesX * WheelStep, notchesY * WheelStep);
+            if (Dispatch(UiEventType.Wheel, target, x, y, deltaX: notchesX, deltaY: notchesY))
+                ScrollChain(target, notchesX * WheelStep, notchesY * WheelStep);
         }
 
         /// <summary>Scrolls the first scroller from <paramref name="from"/> outwards that can move by (dx, dy); false when none can.</summary>
@@ -752,9 +768,21 @@ namespace OsNet.Ui
             HitResult hit = view.List.HitTest(x, y);
             Element target = hit.Element ?? view.Document.DocumentElement;
             _overText = hit.OverText;
+            Element previous = _hovered;
+            if (previous == target)
+                return target;
+            // pointerout, pointerleave up the old chain, pointerover, pointerenter down the new one (Pointer Events §4.1.3).
+            Dispatch(UiEventType.PointerOut, previous, x, y);
             SetChain(ref _hovered, target, ElementState.Hover);
+            Dispatch(UiEventType.PointerOver, target, x, y);
+            for (int i = _entered.Count - 1; i >= 0; i--)
+                Dispatch(UiEventType.PointerEnter, _entered[i], x, y);
+            _entered.Clear();
             return target;
         }
+
+        // The elements the hover chain just gained, innermost first, for pointerenter (outermost first).
+        private readonly List<Element> _entered = new List<Element>();
 
         /// <summary>Moves a chain's start from <paramref name="current"/> to <paramref name="next"/>: the state leaves the elements only the old chain has and reaches those only the new one has.</summary>
         private void SetChain(ref Element current, Element next, ElementState state)
@@ -766,11 +794,15 @@ namespace OsNet.Ui
             {
                 if (e.SetState(state, false))
                     Changed(e, state);
+                if (state == ElementState.Hover)
+                    Dispatch(UiEventType.PointerLeave, e);
             }
             for (Element e = next; e != null && e != common; e = e.Parent as Element)
             {
                 if (e.SetState(state, true))
                     Changed(e, state);
+                if (state == ElementState.Hover && view.Document.ListenerCount > 0)
+                    _entered.Add(e);
             }
             current = next;
         }
@@ -806,10 +838,76 @@ namespace OsNet.Ui
             return depth;
         }
 
-        private void Dispatch(UiEventType type, Element target, int x, int y, int button)
+        // One event object per dispatch depth: a listener may cause a dispatch (focusing in a click handler) before its own ends.
+        private readonly List<UiEventArgs> _events = new List<UiEventArgs>();
+        private readonly List<List<Element>> _paths = new List<List<Element>>();
+        private int _depth;
+
+        /// <summary>
+        /// Dispatches an event to the listeners along the target's path (DOM §2.9): capturing from the root down to the
+        /// target's parent, at the target, then bubbling back up, until one stops it. Reports it through
+        /// <see cref="Dispatched"/>. Returns whether the engine's default action should follow (no listener prevented it).
+        /// </summary>
+        private bool Dispatch(UiEventType type, Element target, int x = 0, int y = 0, int button = -1,
+            UiKey key = UiKey.Other, UiModifiers modifiers = UiModifiers.None, int text = 0, int deltaX = 0, int deltaY = 0)
         {
-            if (target != null)
-                Dispatched?.Invoke(new UiEvent(type, target, x, y, button));
+            if (target == null)
+                return true;
+            Dispatched?.Invoke(new UiEvent(type, target, x, y, button));
+            if (view.Document.ListenerCount == 0)
+                return true;
+            if (_depth == _events.Count)
+            {
+                _events.Add(new UiEventArgs());
+                _paths.Add(new List<Element>());
+            }
+            UiEventArgs e = _events[_depth];
+            List<Element> path = _paths[_depth];
+            _depth++;
+            try
+            {
+                e.Reset(type, target);
+                (e.X, e.Y, e.Button, e.Key, e.Modifiers, e.Text, e.DeltaX, e.DeltaY) = (x, y, button, key, modifiers, text, deltaX, deltaY);
+                path.Clear();
+                for (Element element = target; element != null; element = element.Parent as Element)
+                    path.Add(element);
+                e.Phase = EventPhase.Capturing;
+                for (int i = path.Count - 1; i >= 1 && !e.PropagationStopped; i--)
+                    Invoke(e, path[i], capture: true);
+                e.Phase = EventPhase.AtTarget;
+                if (!e.PropagationStopped)
+                    Invoke(e, target, capture: null);
+                e.Phase = EventPhase.Bubbling;
+                for (int i = 1; i < path.Count && e.Bubbles && !e.PropagationStopped; i++)
+                    Invoke(e, path[i], capture: false);
+                e.Phase = EventPhase.None;
+                e.CurrentTarget = null;
+                return !e.DefaultPrevented;
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+
+        /// <summary>The element's listeners for the event in this phase (at the target, capturing ones first, then the rest).</summary>
+        private static void Invoke(UiEventArgs e, Element element, bool? capture)
+        {
+            EventListener[] listeners = element.Listeners;
+            if (listeners.Length == 0)
+                return;
+            e.CurrentTarget = element;
+            for (int pass = capture == null ? 0 : 1; pass < 2; pass++)
+            {
+                bool capturing = capture ?? pass == 0;
+                foreach (EventListener listener in listeners)
+                {
+                    if (listener.Type == e.Type && listener.Capture == capturing)
+                        listener.Handler(e);
+                }
+                if (capture != null)
+                    break;
+            }
         }
     }
 }

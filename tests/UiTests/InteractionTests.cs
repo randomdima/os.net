@@ -90,14 +90,14 @@ public class InteractionTests
         (int lx, int ly) = Inside(view, label);
         interaction.PointerUp(Interaction.PrimaryButton, lx, ly);
         Assert.False(button.State.HasFlag(ElementState.Active));
-        Assert.Equal([UiEventType.PointerDown, UiEventType.PointerUp, UiEventType.Click], events.Select(e => e.Type));
-        Assert.Same(card, events[2].Target);
+        Assert.Equal([UiEventType.PointerDown, UiEventType.PointerUp, UiEventType.Click], events.Where(e => e.Type is UiEventType.PointerDown or UiEventType.PointerUp or UiEventType.Click).Select(e => e.Type));
+        Assert.Same(card, events.Single(e => e.Type == UiEventType.Click).Target);
 
         events.Clear();
         interaction.PointerDown(2, x, y);                              // a secondary button activates nothing and clicks nothing
         interaction.PointerUp(2, x, y);
         Assert.False(button.State.HasFlag(ElementState.Active));
-        Assert.Equal([UiEventType.PointerDown, UiEventType.PointerUp], events.Select(e => e.Type));
+        Assert.Equal([UiEventType.PointerDown, UiEventType.PointerUp], events.Where(e => e.Type is UiEventType.PointerDown or UiEventType.PointerUp or UiEventType.Click).Select(e => e.Type));
     }
 
     [Fact]

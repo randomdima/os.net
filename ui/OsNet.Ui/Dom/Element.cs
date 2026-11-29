@@ -40,7 +40,7 @@ namespace OsNet.Ui.Dom
     /// any map at that size. Behaviour beyond styling (what an image loads) lives in behaviour objects found by tag (U1.9),
     /// not in subclasses.
     /// </remarks>
-    public sealed class Element : ParentNode
+    public sealed partial class Element : ParentNode
     {
         private static readonly int[] NoClasses = [];
 

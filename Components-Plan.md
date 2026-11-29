@@ -151,4 +151,34 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
 ## 9. Results
 
-None yet.
+**U4.0 result (done, 2026-11-29).** Listeners and dispatch, with the engine's default actions behind them, and DOM conveniences for code.
+
+- **Listeners:** `Element.AddEventListener(type, handler, capture)` and `RemoveEventListener`.
+  - They are kept in arrays replaced on change, so a dispatch runs the listeners there when it began.
+  - The document counts them, so dispatch costs nothing where there are none.
+- **Dispatch (`Interaction`):** along the target's path, capturing from the root down, then at the target (capturing listeners first), then bubbling up, until one calls `StopPropagation`.
+  - The event object (`UiEventArgs`) carries the type, target, current target, phase, point, button, key, text, modifiers and wheel deltas. There is one object per dispatch depth, reused, so a dispatch inside a listener (a focus caused by a click handler) has its own.
+  - Focus, blur, `pointerenter` and `pointerleave` do not bubble.
+  - Presses, releases, clicks, keys and the wheel are cancelable.
+- **Default actions run only when no listener prevented them:**
+  - **A press:** focusing, placing the caret, starting a selection.
+  - **A click:** activation (links, checkboxes, radio buttons, labels).
+  - **A key:** Tab's focus move, editing, Enter and Space activation, scrolling keys.
+  - **The wheel:** scrolling.
+
+  U3's tests pass unchanged.
+- **Hover events:** `pointerout` on the old target, `pointerleave` up its chain from the inside out, `pointerover` on the new target, `pointerenter` down its chain from the outside in (Pointer Events §4.1.3).
+- **Conveniences for code:**
+  - attributes by name (`GetAttribute`, `SetAttribute`, `RemoveAttribute` with strings);
+  - `HasClass`, `AddClass`, `RemoveClass` and `ToggleClass`;
+  - `TextContent`, whose setter replaces the children with one text node.
+
+  `Document.CreateElement` and `AppendChild` were already there.
+- **Tests:** `EventTests` covers:
+  - phase order, with the current target;
+  - a listener added during dispatch not running in it;
+  - `StopPropagation` while capturing;
+  - each default action prevented: a link, a checkbox, a press's focusing, a typed key, the wheel, Tab;
+  - a handler's class toggle shown by the next update as a repaint, and a text change as a layout;
+  - the hover events' order;
+  - focus not bubbling but captured.

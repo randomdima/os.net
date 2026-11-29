@@ -21,6 +21,9 @@ namespace OsNet.Ui.Dom
         /// <summary>The root element: the document's one element child.</summary>
         public Element DocumentElement => FirstElementChild;
 
+        /// <summary>How many event listeners the document's elements have: dispatch skips the path when there are none.</summary>
+        internal int ListenerCount { get; set; }
+
         public Element CreateElement(int tag) => new Element(this, tag);
 
         public Element CreateElement(ReadOnlySpan<char> tag) => new Element(this, Atoms.Intern(tag));
