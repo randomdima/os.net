@@ -363,13 +363,18 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     /// </summary>
     public bool SurfaceChanged()
     {
-        VkSurfaceCapabilitiesKHR capabilities;
-        Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-        VkExtent2D extent = ExtentFor(capabilities);
-        if (extent.width == Extent.width && extent.height == Extent.height)
+        if (!ExtentChanged())
             return false;
         CreateSwapchain(_swapchain);
         return true;
+    }
+
+    private bool ExtentChanged()
+    {
+        VkSurfaceCapabilitiesKHR capabilities;
+        Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        VkExtent2D extent = ExtentFor(capabilities);
+        return extent.width != Extent.width || extent.height != Extent.height;
     }
 
     private void DestroySwapchain(VkSwapchainKHR swapchain)
@@ -461,10 +466,13 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         static double Milliseconds(long from, long to) => (to - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         if (readBack != null)
             Gpu.Check(_gpu.Api.vkWaitForFences(1, &inFlight, true, ulong.MaxValue), "vkWaitForFences");
-        bool recreate = acquired == VkResult.SuboptimalKHR || presented == VkResult.SuboptimalKHR || presented == VkResult.ErrorOutOfDateKHR;
-        if (!recreate)
+        // Suboptimal alone is also Android's word that the compositor rotates the frames (preTransform is identity): a new
+        // swapchain would be as suboptimal, so only a new extent makes one.
+        bool suboptimal = acquired == VkResult.SuboptimalKHR || presented == VkResult.SuboptimalKHR;
+        bool recreate = presented == VkResult.ErrorOutOfDateKHR || (suboptimal && ExtentChanged());
+        if (!recreate && presented != VkResult.SuboptimalKHR)
             Gpu.Check(presented, "vkQueuePresentKHR");
-        else
+        if (recreate)
             CreateSwapchain(_swapchain);
         return new FrameTimes(acquiredAt, Milliseconds(start, acquiredAt), Milliseconds(acquiredAt, recorded), Milliseconds(recorded, submitted), Milliseconds(submitted, done), recreate);
     }

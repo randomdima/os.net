@@ -163,11 +163,13 @@ public static class UiHost
         pointer.Settle();
         double cost = screen.Present(readBack);
         Console.WriteLine($"{app}: first frame presented, {cost:F2} ms on the app thread, {Environment.TickCount64} ms after boot");
+        UiMetrics.FirstFrame(app);
         afterFirstFrame?.Invoke(page);
         var clock = Stopwatch.StartNew();
         int frames = 1;
         var session = new UiSession(page, app);
         var timings = new FrameTimings();
+        UiMetrics metrics = UiMetrics.FromEnvironment(app);
         // Allocation per frame is counted after the first second, past first-use costs (JIT, caches filling).
         long loopAllocated = -1;
         int warmFrames = 0;
@@ -194,6 +196,7 @@ public static class UiHost
                 (width, height) = framed ?? (screen.Width, screen.Height);
                 if (resized)
                     Console.WriteLine($"{app}: the screen is now {screen.Width}x{screen.Height}: laid out again");
+                metrics?.Tick(width, height);
                 if (screen.Width == 0 || screen.Height == 0 || width == 0 || height == 0)
                     continue;                                           // minimised: nothing to draw into
                 long frameStart = Stopwatch.GetTimestamp();
@@ -208,6 +211,8 @@ public static class UiHost
                 page.OnPresented(Stopwatch.GetElapsedTime(frameStart, presented).TotalMilliseconds);
                 frames++;
                 timings.Frame(frameStart, presented, pointer.OldestInput);
+                metrics?.Frame(new FrameCosts(page.View.StyleMilliseconds, page.View.LayoutMilliseconds, page.View.PaintMilliseconds, page.LastInstancesMilliseconds,
+                    Stopwatch.GetElapsedTime(frameStart, presented).TotalMilliseconds), screen.LastAcquireMilliseconds, pointer.OldestInput, presented);
                 pointer.OldestInput = 0;
                 pointer.Settle();
                 if (loopAllocated < 0 && clock.ElapsedMilliseconds >= 1000)

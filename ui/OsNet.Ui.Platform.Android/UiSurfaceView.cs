@@ -92,8 +92,19 @@ public sealed class UiSurfaceView : SurfaceView, ISurfaceHolderCallback
         Holder?.SetFixedSize(width, height);
     }
 
+    /// <summary>A third finger came down: the APK's own gesture (sharing its log), so the app's touch is cancelled. Main thread.</summary>
+    public event Action ThreeFingers;
+
     public override bool OnTouchEvent(MotionEvent e)
     {
+        if (e.ActionMasked == MotionEventActions.PointerDown && e.PointerCount == 3)
+        {
+            lock (_lock)
+                _touches.Enqueue(new TouchPoint(TouchKind.Cancel, 0, 0, Stopwatch.GetTimestamp()));
+            _signal.Release();
+            ThreeFingers?.Invoke();
+            return true;
+        }
         TouchKind? kind = e.ActionMasked switch
         {
             MotionEventActions.Down => TouchKind.Down,

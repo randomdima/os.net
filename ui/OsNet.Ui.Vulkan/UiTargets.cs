@@ -178,6 +178,8 @@ namespace OsNet.Ui.Vulkan
         /// <summary>The screen wants another size: the swapchain was made anew, and the page should be laid out again at it.</summary>
         public bool Resized { get; private set; }
 
+        private bool _recreatedInPresent;
+
         /// <summary>The last present's wait for a swapchain image, in milliseconds (the screen's pace, not work).</summary>
         public double LastAcquireMilliseconds { get; private set; }
 
@@ -199,6 +201,7 @@ namespace OsNet.Ui.Vulkan
                 ScreenPresenter.FrameTimes times = _presenter.Present(_scene, readBack ? _readBack : null);
                 FrameRead = readBack && times.Drawn;
                 Resized = times.Recreated;
+                _recreatedInPresent |= times.Recreated;
                 LastAcquireMilliseconds = times.Acquire;
                 return times.Record + times.Submit + times.Present;
             }
@@ -208,12 +211,16 @@ namespace OsNet.Ui.Vulkan
             }
         }
 
-        /// <summary>Whether the display's size changed since the swapchain was made; recreates it if so. A round trip: polled, not per frame.</summary>
+        /// <summary>
+        /// Whether the display's size changed since the last check: a present made the swapchain anew (it was out of date), or
+        /// the surface's size differs from it, which makes it anew now. A round trip: polled, not per frame.
+        /// </summary>
         public bool CheckResized()
         {
             try
             {
-                Resized = _presenter.SurfaceChanged();
+                Resized = _presenter.SurfaceChanged() | _recreatedInPresent;
+                _recreatedInPresent = false;
                 return Resized;
             }
             catch (VulkanFailure e)

@@ -2,10 +2,10 @@ using System.Text;
 
 namespace OsNet.AndroidHost;
 
-/// <summary>The console, as an Android app has none: each line to logcat (tag <c>osnet</c>), the last ones kept to show when the app fails.</summary>
+/// <summary>The console, as an Android app has none: each line to logcat (tag <c>osnet</c>), the last ones kept to show when the app fails and to share.</summary>
 internal sealed class ConsoleLog : TextWriter
 {
-    private const int Kept = 60;
+    private const int Kept = 2000;
     private readonly StringBuilder _line = new StringBuilder();
     private readonly Queue<string> _last = new Queue<string>();
 
@@ -30,11 +30,11 @@ internal sealed class ConsoleLog : TextWriter
         }
     }
 
-    /// <summary>The last lines written, oldest first.</summary>
-    public string Tail()
+    /// <summary>The last <paramref name="lines"/> lines written, oldest first.</summary>
+    public string Tail(int lines = Kept)
     {
         lock (_last)
-            return string.Join('\n', _last);
+            return string.Join('\n', _last.Skip(Math.Max(0, _last.Count - lines)));
     }
 
     private void Flush(string line)

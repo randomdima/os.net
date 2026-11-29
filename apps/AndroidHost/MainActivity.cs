@@ -1,4 +1,6 @@
+using Android.Content;
 using Android.Content.PM;
+using Android.OS;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
@@ -20,6 +22,9 @@ public sealed class MainActivity : Activity
     /// <summary>The app thread's stack: a desktop main thread's, as the engine's recursive layout expects.</summary>
     private const int AppStack = 8 << 20;
 
+    /// <summary>How often the app prints its metrics (UiMetrics): testers share them with the log.</summary>
+    private const int MetricsSeconds = 10;
+
     private static ConsoleLog s_log;
 
     private FrameLayout _root;
@@ -29,12 +34,19 @@ public sealed class MainActivity : Activity
     protected override void OnCreate(Bundle savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        s_log ??= ConsoleLog.Install();                        // before anything prints: a field initialiser would run only at its first use
+        if (s_log == null)
+        {
+            s_log = ConsoleLog.Install();                       // before anything prints: a field initialiser would run only at its first use
+            System.Environment.SetEnvironmentVariable("OSNET_UI_METRICS", MetricsSeconds.ToString());
+            Console.WriteLine($"{PackedApp.Name}: device: {Build.Manufacturer} {Build.Model}, Android {Build.VERSION.Release} (API {(int)Build.VERSION.SdkInt}), " +
+                $"{Resources!.DisplayMetrics!.WidthPixels}x{Resources.DisplayMetrics.HeightPixels} px at density {Resources.DisplayMetrics.Density}");
+        }
         PackedApp.Prepare(this);
         _root = new FrameLayout(this);
         _root.SetBackgroundColor(Color.Black);
         _root.SetOnApplyWindowInsetsListener(new SafeArea());
         var view = new UiSurfaceView(this);
+        view.ThreeFingers += ShareLog;
         AndroidPlatform.View = view;
         _root.AddView(view);
         SetContentView(_root);
@@ -84,13 +96,30 @@ public sealed class MainActivity : Activity
             return;
         }
         _failed = true;
-        var text = new TextView(this) { Text = $"{PackedApp.Name} stopped (exit code {code}).\n\n{s_log.Tail()}", Typeface = Typeface.Monospace };
+        var text = new TextView(this) { Text = $"{PackedApp.Name} stopped (exit code {code}). Tap with three fingers to share the log.\n\n{s_log.Tail(60)}", Typeface = Typeface.Monospace };
         text.SetTextColor(Color.White);
         text.SetTextIsSelectable(true);
         var scroll = new ScrollView(this);
         scroll.AddView(text);
         _root.RemoveAllViews();
         _root.AddView(scroll);
+        scroll.Touch += (_, e) => e.Handled = e.Event?.ActionMasked == MotionEventActions.PointerDown && e.Event.PointerCount == 3 && ShareLogHandled();
+    }
+
+    private bool ShareLogHandled()
+    {
+        ShareLog();
+        return true;
+    }
+
+    /// <summary>The log, metrics included, through Android's share sheet: to mail, a chat or a file.</summary>
+    private void ShareLog()
+    {
+        var send = new Intent(Intent.ActionSend);
+        send.SetType("text/plain");
+        send.PutExtra(Intent.ExtraSubject, $"{PackedApp.Name} log");
+        send.PutExtra(Intent.ExtraText, s_log.Tail());
+        StartActivity(Intent.CreateChooser(send, $"Share the {PackedApp.Name} log"));
     }
 
     /// <summary>Content stays clear of the status and navigation bars and the cutout: Android draws edge to edge from API 35.</summary>
