@@ -143,7 +143,8 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
 ## 8. Open decisions
 
-- **The authoring model (UI-Plan §8):** direct API only, or Razor layered on it, decided with the user from U4.3's numbers.
+- **The authoring model (UI-Plan §8):** decided with the user from U4.3's numbers: Razor layered on the direct API (U4.3 result).
+- **A first run after install without a code-cache unit** (81.5 ms for `razortasks`): building app units ahead of time, as the boot unit is built, is not planned yet.
 - **Event names and objects:** DOM names only, or Razor's names where they differ; struct or pooled class events.
 - **The host's name and assembly**, and whether htmlview keeps its own session (history, links) or the host offers it to every app.
 - **A builder for the direct API:** only if the samples need it.
@@ -241,4 +242,13 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
   - **A re-render of a changed list:** about 1 ms of handler, diff and edits, plus a 1.1 ms frame. That is well within a 60 Hz frame. Met.
   - **First render:** cold, it is 81.5 ms against UI-Engine-Plan §7's 50 ms, which is set after first-use costs. The cost is the JIT and first use of Components and the renderer. It allocates about 6 MiB, mostly at first use; the host allocated 87 KiB. Warm first render was not measured separately.
   - **Input to presented** of 45.6 ms is a single sample, so it shows when the display presented rather than the event's cost. The event's own cost is the 1.02 ms above.
+- **Decision (user, 2026-11-29): Razor is layered on the direct API, once its cold first render is within budget.** The persistent code cache (OS-Plan P8) does that already. The first run writes the app's unit (`/disk/cache/apps/razortasks.jitcache`), and later launches are measured on that disk:
+
+  | | First render | First frame on the app thread |
+  |---|---|---|
+  | No unit yet (the run above, and the first run after install) | 81.5 ms, 6,269 KiB | 7.9 ms |
+  | The app's unit on the disk, first launch in the boot | 38.1 ms and 39.9 ms (two boots), about 5,000 KiB | 5.0–5.2 ms |
+  | The second launch in the same boot | 2.5 ms, 338 KiB | 3.5 ms |
+
+  With the unit, the first render is within UI-Engine-Plan §7's 50 ms. A profile of that launch spends it mostly in the type system and metadata (about 41% of busy samples), not in the JIT, and its allocations are mostly type loading's. The first run after install stays at 81.5 ms. Building the app's unit ahead of time (a training run like the boot unit's) would remove that, and is left open (§8).
 - **Not in the spike:** error boundaries, `NavigationManager`, JS interop (not applicable), `@ref` to elements, and the other event types. Those belong to U4.4 if Razor is adopted.
