@@ -1,0 +1,147 @@
+# os.net — System UI plan (UI-Plan U5)
+
+UI-Plan.md's U5: os.net boots into a graphical interface that starts and stops apps, shows what runs, hosts a terminal and shows system status, with the text console kept for recovery. This plan follows U4 (Components-Plan.md, closed): apps already build HTML UIs in C#, directly or as Razor components, and run full screen on `UiHost`.
+
+## 1. Problem: what exists, and what U5 lacks
+
+Verified against the code on 2026-11-29 (line numbers drift).
+
+- **Apps:**
+  - **`IAppManager`** (`framework/OsNet.Abstractions/IAppManager.cs`) lists installed apps, starts, runs and finds them, and returns `IRunningApp` (id, name, command line, state, start time, open descriptors, `Completion`, `StopAsync`).
+  - **No lifecycle events.** A UI would have to poll `Running`.
+- **App output is not the app's:** every app's fds 0–2 are one global console descriptor (`host/OsNet.Platform/Descriptors.cs`). What an app prints goes to the serial log and the text screen, mixed with everyone else's. A UI cannot show one app's output or feed it input.
+- **The shell is bound to the console:**
+  - `ShellSession` (`host/OsNet.Host/ShellSession.cs`) uses `System.Console`;
+  - `Terminal.ReadLine` reads the nucleus's console input directly;
+  - commands are one hard-coded switch.
+
+  A second shell, in a UI terminal, cannot be opened.
+- **Screen and input:**
+  - One screen lease at a time (`ScreenService`). The console is shown again when the lease ends, and `Revoke()` exists but nothing calls it.
+  - While the screen is lent, input goes to the newest open queue, not to the lease holder; Input-Plan.md left that tie to U5.
+  - A UI app that loses its device twice returns; the console shows again, and the text shell runs underneath all along.
+- **Status is host-internal.** CPU times, GC statistics, physical memory and the network stack's state exist inside the host and nucleus but are not given to apps. Apps get `IAppEnvironment`, `IAppManager`, `IServiceExports`, configuration, logging, `IScreen` and `IInput`.
+- **Boot:**
+  - The host starts what `Apps:Start` lists (from the kernel command line).
+  - A dead host leaves the nucleus's recovery shell.
+  - There are no app manifests, names or icons: the catalogue is the ramdisk's `/apps` and `/disk/apps/*.dll`.
+- **Fixed before this plan (U5.0, below):** an app run twice in one boot was served the first run's types by reflection (Tech-Debt S33, C34), so a launcher relaunching apps crashed the system. Razor apps also stayed loaded after they ended.
+
+## 2. Goal and success criteria
+
+- **Boots into the system UI** when a Vulkan device works: one full-screen document showing a launcher, running apps, a terminal and system status. Without Vulkan, or with `recovery`, the text console is the interface, as now.
+- **Starts and stops apps:**
+  - a click or Enter on an installed app starts it;
+  - the running list follows starts and ends as they happen, with each app's state and exit;
+  - Stop ends an app.
+- **Hands the screen over and back:** an app that takes the screen (a Vulkan sample, `settings`) gets it and the input, and the system UI returns when it ends, as it was.
+- **A terminal** in the UI runs a shell session of its own, with the text console's commands. One app's output can be shown on its own.
+- **Status:** uptime, CPU use, memory (physical and GC heap), and the network's address and state, updated about once a second at paint-only cost.
+- **Recovery:** a key chord returns the screen and keyboard to the text console from any app, the system UI included. A system UI that fails leaves the console, not a black screen.
+- **Costs within the U3 and U4 budgets:**
+  - no work when nothing changes, apart from status ticks;
+  - status ticks are paint-only frames within the adopted hover budget (≤ 2 ms);
+  - a terminal line, which is a layout change, within ≤ 8 ms;
+  - boot to the first frame of the system UI measured and stated.
+
+**Not goals:**
+- a window system or compositor (one document, one lease);
+- apps drawing into the system UI's document. That comes in the last stage, and only as a decision (§8);
+- isolated apps' UIs;
+- a file manager, editor or browser (U6).
+
+## 3. Options and recommendations
+
+### 3.1 Where the system UI runs
+
+- **A. As an app** started at boot (`Apps:Start`), on `UiHost` and the app-facing services. It is restartable, unloadable and measured like any app, and a crash in it is an app crash.
+- **B. Inside the host** as a hosted service. It has direct access to status and the app manager, but `UiHost`, `UiInput` and the stop token assume an app (`App.Services`, `App.Current`), Vulkan ownership is per app, and a UI fault would take the host down.
+- **Recommendation: A.** UI-Plan.md §5 says so, and what it needs from the host becomes app-facing contracts that other apps can use too. The host keeps the lease and input policy.
+
+### 3.2 Authoring
+
+- The user's U4 decision: Razor layered on the direct API. **Recommendation:** the system UI is Razor components, with direct-API code where a control needs it (the terminal's grid). It is the first real-sized Razor app, and its costs are measured against U4's.
+
+### 3.3 Host contracts for the UI
+
+- **App lifecycle:** events on `IAppManager` (started, state changed, ended with exit code), raised off the app's thread; the UI marshals them through its dispatcher.
+- **App output:** each app started with an output sink gets its own stdout and stderr descriptors (and optionally stdin). The host keeps a bounded ring of recent output per app, readable while it runs and briefly after. Apps started from the console keep the console.
+- **Shell sessions:** `ShellSession` reads and writes through a reader and writer, not `System.Console`. The host offers a service to open a session over a pair of streams, and the text console's session uses the same code. Commands stay as they are; their registry is a cleanup, not a U5 requirement.
+- **Status:** a read-only `ISystemStatus` contract giving a snapshot (uptime, CPU busy share, memory, GC heap, network). It is sampled by the caller, so the host keeps no per-subscriber state.
+- **Screen hand-off:** the lease holder can yield the screen to an app it starts and take it back when that app ends. Input follows the lease holder (Input-Plan's open point), so a background UI gets no keys. Who may yield to whom is the system UI's policy, enforced by the host: only the holder can yield.
+- **Return to console:** a host-level chord revokes any lease (`ScreenService.Revoke`) and gives the keyboard back to the console. It works even if the holder hangs.
+
+### 3.4 The terminal control
+
+- **A. DOM lines:** one element per line in an `overflow: auto` box, appended as output arrives, with a bounded scrollback. It uses the engine as it is, including selection and scrolling. But a line is a layout change, and layout is from scratch (Tech-Debt S51), so its cost grows with the page.
+- **B. A grid control** painted directly: a character grid drawn into the display list as glyph runs, with no DOM per cell. It is fast and fixed-cost, but it is a new kind of element (a custom-painted replaced box) and its own selection.
+- **Recommendation: A first, measured.** Output is coalesced to one update per frame, and the scrollback is capped (a few hundred lines). If a burst misses the 8 ms layout budget on the full page, then either S51 (the box tree kept, per dirty subtree) or B comes next, decided from the numbers.
+
+### 3.5 Boot default
+
+- **Recommendation:** the system UI starts at boot by default when the image has a Vulkan device (Venus now). The kernel command line can turn it off (`Apps:Start` empty, or an explicit flag), and `recovery` stays as it is. The suites' text-console steps keep running against the console underneath, or opt out by flag.
+
+## 4. Key design decisions and constraints
+
+- **One document, one lease, one input owner at a time.** The system UI is just the default holder.
+- **The text shell keeps running** under the UI, as now: recovery needs nothing to start.
+- **App-facing contracts are additive** in `OsNet.Abstractions`, available to any app. Trust is P9's: trusted apps get them, isolated apps get what their universe allows.
+- **No polling loops.** Lifecycle comes by events. Status is sampled on a timer only while the status view is visible. Output arrives through the sink and is coalesced per frame.
+- **The system UI holds no host state:** restarting it, or a different system UI app, loses nothing but its view.
+- **Costs:** U3's and U4's budgets as stated in §2, and allocation per frame zero when idle (S49's proxy cost is the known exception).
+
+## 5. Stages
+
+| Stage | Content | Proof |
+|---|---|---|
+| U5.0 | Done: reruns served their own types by reflection (S33, C34); Razor apps unload; `unload-check` diagnostics | `make test`; repeated runs of `bcl` and the Razor samples in one boot, all unloaded |
+| U5.1 | Host contracts: lifecycle events, per-app output sinks and rings, shell sessions over streams, `ISystemStatus` | host and kernel tests on stock .NET and in the guest; the text console unchanged |
+| U5.2 | The system UI app: launcher (installed apps), running apps with Stop, live from events; boots by default with Venus | Venus step: boot shows the UI (VNC), an app started and stopped by keys and clicks, the list following |
+| U5.3 | Screen hand-off and input to the lease holder; the return-to-console chord; console on the UI's failure | Venus step: a Vulkan sample started from the UI takes the screen and gives it back; the chord shows the console from the UI and from an app |
+| U5.4 | The terminal: a shell session in the UI, typed into and scrolled; an app's output view | Venus step: commands typed into the UI's terminal, their output read back; costs of a burst measured |
+| U5.5 | Status and settings: live status at ~1 Hz; a settings page (keyboard layout, theme) applied through the host | paint-only status frames measured; a setting changed and shown to take effect |
+| U5.6 | Measurements and result: boot to first UI frame, start-to-screen latency, idle cost, allocation, terminal bursts | budgets met or revised with the user; U5's result section |
+| U5.7 | Decision with the user: apps contributing UI to the system document (§8), planned separately if taken | the decision recorded |
+
+## 6. Risks and failure modes
+
+- **Layout from scratch (S51)** makes the terminal's and lists' changes cost the whole page. Mitigation: coalescing, capped scrollback, measuring in U5.4. S51 or a grid control if numbers ask.
+- **Hand-off races:** an app that starts and ends quickly, ends before it takes the screen, or never takes it. Mitigation: the hand-off is a host state machine (yielded, taken, returned), with timeouts back to the holder, tested with each order.
+- **Input during hand-off** reaching the wrong owner (a key pressed in the UI, released in the app). Mitigation: Input-Plan's press/release pairing, extended to the owner change.
+- **A hung system UI** holding the screen. Mitigation: the chord revokes from the host, not the app.
+- **Per-app output** changing what the suites read from the serial log. Mitigation: the console path is the default; sinks only for apps started by the UI, and their output still reaches the log.
+- **First-run costs:** the system UI is the first big Razor app and starts at every boot. The code cache's units (U4.3: 38–40 ms first render with a unit, 81.5 ms without) matter at boot. Mitigation: measure boot to first frame in U5.2, and decide on ahead-of-time units (Components-Plan §8) from it.
+- **Retained contexts:** apps whose types a shared cache holds stay loaded (Tech-Debt R41). Relaunching from the UI makes that visible as memory growth. Mitigation: measured in U5.6; R41's fix if it shows.
+
+## 7. Test intentions
+
+- **On stock .NET:**
+  - shell sessions over streams run the same commands as the console's;
+  - output rings bound their size and keep order;
+  - lifecycle events arrive once each, in order, for crashes and stops too;
+  - the UI's components render the lists from a fake app manager.
+- **In the guest (Venus suite):**
+  - boot into the UI (VNC);
+  - start and stop by QMP input;
+  - the running list following;
+  - a sample taking the screen and returning it;
+  - the chord;
+  - terminal commands;
+  - status changing;
+  - the text-console steps unchanged.
+- **Measured:**
+  - boot to first UI frame;
+  - launch to the app's first frame;
+  - status tick frame cost;
+  - terminal burst cost;
+  - idle CPU and allocation;
+  - memory after N relaunches.
+
+## 8. Open decisions
+
+- **The system UI's name and assembly**, and whether the boot default is on for every Vulkan image or opt-in at first.
+- **The return-to-console chord** (for example Ctrl+Alt+Backspace, or a function key), and whether it also restarts the system UI.
+- **Output sinks:** stdin for apps started from the UI or output only; ring size; how long an ended app's output is kept.
+- **Settings persistence:** where settings changed in the UI are stored (a file on `/disk`, read as configuration at boot).
+- **The terminal control** (DOM lines or grid), decided from U5.4's numbers (§3.4).
+- **Apps contributing UI to the system document** (UI-Plan §8): how, who owns the elements, what happens when the app stops. To decide with the user after U5.6, and plan on its own.
