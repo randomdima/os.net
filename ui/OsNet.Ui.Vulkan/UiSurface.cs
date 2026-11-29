@@ -18,6 +18,9 @@ namespace OsNet.Ui.Vulkan
 
         /// <summary>VK_KHR_xcb_surface: an X11 window on an <c>xcb_connection_t</c>.</summary>
         Xcb,
+
+        /// <summary>VK_KHR_android_surface: an <c>ANativeWindow</c>.</summary>
+        Android,
     }
 
     /// <summary>
@@ -31,10 +34,10 @@ namespace OsNet.Ui.Vulkan
 
         public UiSurfaceKind Kind { get; }
 
-        /// <summary>The <c>wl_display*</c>, <c>HINSTANCE</c> or <c>xcb_connection_t*</c>; 0 for a display.</summary>
+        /// <summary>The <c>wl_display*</c>, <c>HINSTANCE</c> or <c>xcb_connection_t*</c>; 0 for a display or Android.</summary>
         public nint Display { get; }
 
-        /// <summary>The <c>wl_surface*</c>, <c>HWND</c> or X11 window id; 0 for a display.</summary>
+        /// <summary>The <c>wl_surface*</c>, <c>HWND</c>, X11 window id or <c>ANativeWindow*</c>; 0 for a display.</summary>
         public nint Window { get; }
 
         /// <summary>The GPU's first display, as os.net has it.</summary>
@@ -46,6 +49,8 @@ namespace OsNet.Ui.Vulkan
 
         public static UiSurface Xcb(nint connection, uint window) => new UiSurface(UiSurfaceKind.Xcb, connection, (nint)window);
 
+        public static UiSurface Android(nint nativeWindow) => new UiSurface(UiSurfaceKind.Android, 0, nativeWindow);
+
         /// <summary>Whether the swapchain's extent follows the surface (a display's mode) rather than the window's size.</summary>
         public bool SizedBySurface => Kind == UiSurfaceKind.Display;
 
@@ -54,6 +59,7 @@ namespace OsNet.Ui.Vulkan
             UiSurfaceKind.Wayland => ["VK_KHR_surface", "VK_KHR_wayland_surface"],
             UiSurfaceKind.Win32 => ["VK_KHR_surface", "VK_KHR_win32_surface"],
             UiSurfaceKind.Xcb => ["VK_KHR_surface", "VK_KHR_xcb_surface"],
+            UiSurfaceKind.Android => ["VK_KHR_surface", "VK_KHR_android_surface"],
             _ => ScreenPresenter.InstanceExtensions,
         };
 
@@ -80,6 +86,12 @@ namespace OsNet.Ui.Vulkan
                 {
                     var info = new VkXcbSurfaceCreateInfoKHR { connection = Display, window = (uint)Window };
                     Gpu.Check(gpu.InstanceApi.vkCreateXcbSurfaceKHR(&info, null, &surface), "vkCreateXcbSurfaceKHR");
+                    return surface;
+                }
+                case UiSurfaceKind.Android:
+                {
+                    var info = new VkAndroidSurfaceCreateInfoKHR { window = Window };
+                    Gpu.Check(gpu.InstanceApi.vkCreateAndroidSurfaceKHR(&info, null, &surface), "vkCreateAndroidSurfaceKHR");
                     return surface;
                 }
                 default:

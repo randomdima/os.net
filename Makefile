@@ -30,7 +30,7 @@ GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
 .PHONY: all iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
-        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release
+        unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline ui-test ui-reference ui-reference-check window release android
 
 all: iso
 iso: $(ISO) $(TEST_ISO)
@@ -589,6 +589,16 @@ release:
 	cp apps/$(APP)/README.md $(BUILD)/release/$(RELEASE_NAME)/
 	cd $(BUILD)/release && zip -qr $(RELEASE_NAME).zip $(RELEASE_NAME)
 	@echo "release: $(BUILD)/release/$(RELEASE_NAME).zip"
+
+# The Android runner (apps/AndroidRunner): one APK, signed with this machine's debug key, that runs any UI app's release
+# zip (`make release`) opened with it. Needs the android workload and SDK (dev-toolbox README "Android").
+ANDROID_HOME ?= $(HOME)/.local/share/android-sdk
+RUNNER_APK = $(BUILD)/release/osnet-runner-$(shell date +%Y-%m-%d)-$(shell git rev-parse --short HEAD).apk
+android:
+	dotnet build apps/AndroidRunner -c Release --nologo -v q -p:AndroidSdkDirectory=$(ANDROID_HOME)
+	mkdir -p $(BUILD)/release
+	cp $(BUILD)/bin/AndroidRunner/Release/net11.0-android/net.osnet.runner-Signed.apk $(RUNNER_APK)
+	@echo "android: $(RUNNER_APK)"
 
 # The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): its layers, the vendored fonts, the reference set.
 ui-test:

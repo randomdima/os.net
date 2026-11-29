@@ -30,7 +30,7 @@ namespace OsNet.Ui.Vulkan
         public bool LoaderVulkan13 => LoaderVersion >= VkVersion.Version_1_3;
 
         /// <summary>The loader's file name on this OS: the one Vortice loads.</summary>
-        public static string LoaderName => OperatingSystem.IsWindows() ? "vulkan-1.dll" : "libvulkan.so.1";
+        public static string LoaderName => OperatingSystem.IsWindows() ? "vulkan-1.dll" : OperatingSystem.IsAndroid() ? "libvulkan.so" : "libvulkan.so.1";
 
         /// <summary>
         /// Probes the loader, the extensions <paramref name="surface"/> needs (none for null: off the screen only), and every

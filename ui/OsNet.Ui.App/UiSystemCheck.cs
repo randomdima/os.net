@@ -53,6 +53,7 @@ public static class UiSystemCheck
         "Wayland" => UiSurface.Wayland(0, 0),
         "Win32" => UiSurface.Win32(0, 0),
         "X11" => UiSurface.Xcb(0, 0),
+        "Android" => UiSurface.Android(0),
         _ => null,
     };
 

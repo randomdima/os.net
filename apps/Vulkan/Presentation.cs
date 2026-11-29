@@ -290,6 +290,10 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         return semaphore;
     }
 
+    /// <summary>Opaque where the surface has it; Android's often offer only INHERIT (the window's own opacity).</summary>
+    private static VkCompositeAlphaFlagsKHR OpaqueAlpha(VkCompositeAlphaFlagsKHR supported)
+        => (supported & VkCompositeAlphaFlagsKHR.Opaque) != 0 ? VkCompositeAlphaFlagsKHR.Opaque : VkCompositeAlphaFlagsKHR.Inherit;
+
     /// <summary>
     /// A swapchain at the surface's extent, replacing <paramref name="old"/>. A zero extent (a minimised window) makes none:
     /// <see cref="Present"/> draws nothing until the surface has a size again.
@@ -320,7 +324,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             imageUsage = VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.TransferSrc | VkImageUsageFlags.TransferDst,
             imageSharingMode = VkSharingMode.Exclusive,
             preTransform = VkSurfaceTransformFlagsKHR.Identity,
-            compositeAlpha = Translucent ? VkCompositeAlphaFlagsKHR.PreMultiplied : VkCompositeAlphaFlagsKHR.Opaque,
+            compositeAlpha = Translucent ? VkCompositeAlphaFlagsKHR.PreMultiplied : OpaqueAlpha(capabilities.supportedCompositeAlpha),
             presentMode = _mode,
             clipped = true,
             oldSwapchain = old,

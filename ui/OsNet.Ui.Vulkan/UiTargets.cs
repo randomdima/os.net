@@ -8,7 +8,8 @@ namespace OsNet.Ui.Vulkan
     public sealed class UiDevice : IDisposable
     {
         /// <summary>What the renderer draws into: the samples' and the screen's format, blended in its own (sRGB) space.</summary>
-        public const VkFormat Format = VkFormat.B8G8R8A8Unorm;
+        /// <remarks>Android's swapchains need not offer B8G8R8A8; its compatibility definition requires R8G8B8A8.</remarks>
+        public static VkFormat Format => OperatingSystem.IsAndroid() ? VkFormat.R8G8B8A8Unorm : VkFormat.B8G8R8A8Unorm;
 
         private UiDevice(Gpu gpu, UiSurface surface)
         {

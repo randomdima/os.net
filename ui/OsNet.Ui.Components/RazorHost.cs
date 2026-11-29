@@ -19,7 +19,7 @@ public static class RazorHost
         Action<UiPage> started = null) where T : IComponent
     {
         (var text, var glyphs) = UiHost.LoadText();
-        var page = new UiPage(Path.Combine(AppContext.BaseDirectory, app + ".html"), shell, text, glyphs);
+        var page = new UiPage(Path.Combine(UiHost.AppDirectory, app + ".html"), shell, text, glyphs);
         foreach (OsNet.Ui.Diagnostic diagnostic in page.Diagnostics)
             Console.WriteLine($"{app}: {diagnostic}");
         long start = Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();

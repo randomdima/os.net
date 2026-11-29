@@ -12,8 +12,14 @@ namespace OsNet.Ui.App;
 /// </summary>
 public static class UiHost
 {
+    /// <summary>The AppContext data a host that loads the app from elsewhere (the Android runner) sets to the app's directory.</summary>
+    public const string AppDirectoryData = "OsNet.Ui.AppDirectory";
+
+    /// <summary>The directory the app's files are in: its fonts, its documents' base.</summary>
+    public static string AppDirectory => AppContext.GetData(AppDirectoryData) as string ?? AppContext.BaseDirectory;
+
     /// <summary>The fonts directory beside the app, else the disk's.</summary>
-    public static string DefaultFonts => Directory.Exists(Path.Combine(AppContext.BaseDirectory, "fonts")) ? Path.Combine(AppContext.BaseDirectory, "fonts") : "/disk/fonts";
+    public static string DefaultFonts => Directory.Exists(Path.Combine(AppDirectory, "fonts")) ? Path.Combine(AppDirectory, "fonts") : "/disk/fonts";
 
     /// <summary>The text port and glyph cache every page of a process shares.</summary>
     public static (TextPort Text, GlyphCache Glyphs) LoadText(string fonts = null)
@@ -72,12 +78,13 @@ public static class UiHost
     }
 
     /// <summary>
-    /// The desktop platform's name: Win32 on Windows; on Linux Wayland in a Wayland session, else X11 with an X server; else
-    /// null. OSNET_UI_PLATFORM names one instead (X11 under a Wayland session's XWayland).
+    /// The desktop platform's name: Win32 on Windows; Android there; on Linux Wayland in a Wayland session, else X11 with an X
+    /// server; else null. OSNET_UI_PLATFORM names one instead (X11 under a Wayland session's XWayland).
     /// </summary>
     internal static string DesktopPlatform
         => Environment.GetEnvironmentVariable("OSNET_UI_PLATFORM") is { Length: > 0 } chosen ? chosen
             : OperatingSystem.IsWindows() ? "Win32"
+            : OperatingSystem.IsAndroid() ? "Android"
             : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ? "Wayland"
             : !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) ? "X11" : null;
 

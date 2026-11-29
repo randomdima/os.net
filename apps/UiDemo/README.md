@@ -33,6 +33,15 @@ To list everything the app found, set `OSNET_UI_CHECK=1` before starting it:
 - on Linux: `OSNET_UI_CHECK=1 dotnet uidemo.dll`;
 - on Windows: `set OSNET_UI_CHECK=1` first, then start the app.
 
+## Android (preview)
+
+The same zip runs on Android 11 or later with Vulkan 1.3, in the os.net runner (`osnet-runner-….apk`):
+
+1. Install the runner's APK (allow installs from unknown sources when asked).
+2. Open this zip with the runner, for example from the Files app's "Open with". It imports the app and starts it.
+
+Tap to click, drag to scroll. There is no keyboard yet, and leaving the app restarts it.
+
 ## Known limitations
 
 - **Windows:** the window's content does not update while you drag or resize it.
