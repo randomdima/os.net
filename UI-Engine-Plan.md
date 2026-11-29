@@ -289,6 +289,7 @@ flowchart LR
 | U1.7 | Paint | paint order, display list and its partitions, dump format; display-list snapshots | U1.5 |
 | U1.8 | Renderer | pipelines, atlas textures, instance buffers, frames on change, swapchain, mode change, device loss; frames on lavapipe match the references | U1.7; S38, S39, S41 |
 | U1.9 | Viewer and images | the viewer app; PNG and inflate; reference pages in the guest through the harness; budgets recorded; the result section | U1.8 |
+| U1.10 | Style speed | typed computed-style groups generated from the registry; selector matching tuned; guest profiles before and after; budgets met or revised with the user | U1.9 |
 
 - The front-end stages S38, S39 and S41 (Tech-Debt.md) come first, in that order. Each is a stage of its own in GPU-Plan's manner, with a harness scene, a result and its own commit. Only U1.8 depends on them, but doing them first means the renderer never waits on the front end, and the front end's risks (Venus, QEMU and lavapipe behaving differently) show up early.
 - U1.4 runs in parallel with U1.1–U1.3.
@@ -354,7 +355,10 @@ Targets in the guest under KVM (4 CPUs, warm code cache, 1280×800), for the spi
 - **The font reader** is written fresh (U1.4), checked against HarfBuzz through a host tool. The shaper covers pair kerning only: the vendored fonts have no default ligatures (their GSUB holds ccmp, dlig, locl, subs and sups).
 - **Inflate** (decided by the user, 2026-11-29): the `System.IO.Compression` native shim in `OsNet.Platform`, for every app; the PNG decoder uses `ZLibStream`.
 - **Ancestor filter:** exact array or counting Bloom filter, and the bound between them (§4.5).
-- **Style speed** (U1.3's result): typed computed-style groups generated from the registry, in place of arrays of generic values, to bring style-all from about 5 ms to the 1.5 ms budget; or a revised budget. The user decided (2026-11-29) to profile in the guest at U1.9 first, then choose between typed groups and targeted fixes with the numbers.
+- **Style speed** (U1.3's result), decided by the user on U1.9's guest profile (2026-11-29): typed groups and selector matching both, as stage U1.10.
+  - **Typed groups:** generated from the registry, with a field of the right type per property, in place of `CssValue` arrays. They make reads (style, layout, paint) field loads, and group comparisons and sharing cheap. The generic indexer stays for tests and cold paths.
+  - **Matching:** rule buckets, compound fast paths, the ancestor filter's cost, and the matched-properties cache's hit rate are each measured before they are changed.
+  - **Guest profiles** come before and after each step. The 1.5 ms budget is kept if reached; otherwise the user revises it with the numbers.
 
 ## 11. Results
 
