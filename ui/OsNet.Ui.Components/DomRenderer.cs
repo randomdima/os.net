@@ -1,46 +1,68 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using OsNet.Ui.Dom;
+using OsNet.Ui.Parsing;
 
 namespace OsNet.Ui.Components;
 
 /// <summary>
-/// Razor components rendered into the engine's DOM (Components-Plan.md §3.3, §4.4, U4.3): a <see cref="Renderer"/> whose
-/// render batches become DOM edits, as Blazor's browser renderer applies them. Components and regions have no element of
-/// their own, so a logical tree mirrors Razor's (its children by sibling index) and maps it onto the DOM. Event
-/// attributes become listeners that hand the engine's events to <see cref="Renderer.DispatchEventAsync"/>.
+/// Razor components rendered into the engine's DOM (Components-Plan.md §3.3, §4.4): a <see cref="Renderer"/> whose render
+/// batches become DOM edits, as Blazor's browser renderer applies them. Components, regions and markup have no element of
+/// their own, so a logical tree mirrors Razor's (its children by sibling index) and maps it onto the DOM. Event attributes
+/// become listeners that hand the engine's events to <see cref="Renderer.DispatchEventAsync"/>.
 /// </summary>
 /// <remarks>
-/// A spike's subset: elements, text, attributes, events (click, input, change, keydown), components, regions and keyed
-/// moves. Markup frames are inserted as text; element references and JS interop are not there.
+/// <para>
+/// As in the browser, <c>value</c> and <c>checked</c> set a control's state, not only its attribute, and
+/// <c>@on…:preventDefault</c> and <c>@on…:stopPropagation</c> act on the engine's event while it is dispatched.
+/// </para>
+/// <para>
+/// Not here: JS interop (there is no script), <c>NavigationManager</c>, and <c>HeadOutlet</c>. A handler that awaits is
+/// not waited for: the UI thread goes on, and its continuation runs when the host pumps (<see cref="Pump"/>).
+/// </para>
 /// </remarks>
 public sealed class DomRenderer(Document document, IServiceProvider services = null)
-    : Renderer(services ?? new ServiceCollection().BuildServiceProvider(), NullLoggerFactory.Instance)
+    : Renderer(services ?? new ServiceCollection().AddUiComponents().BuildServiceProvider(), NullLoggerFactory.Instance)
 {
-    private readonly Dictionary<int, Logical> _components = new Dictionary<int, Logical>();
+    private const string PreventDefaultPrefix = "__internal_preventDefault_", StopPropagationPrefix = "__internal_stopPropagation_";
+
+    private readonly List<Logical> _components = new List<Logical>();               // by component id, which the renderer counts up from 0
+    private readonly Dictionary<string, Element> _references = new Dictionary<string, Element>();
     private readonly UiDispatcher _dispatcher = new UiDispatcher();
 
-    /// <summary>A node of the logical tree: an element or text with its DOM node, or a component (no DOM node).</summary>
+    /// <summary>A node of the logical tree: an element or text with its DOM node; or a component or markup (no DOM node of its own).</summary>
     private sealed class Logical
     {
         public Node Dom;
         public Logical Parent;
         public readonly List<Logical> Children = new List<Logical>();
         public int Component;                                           // the component whose render made it
-        public Dictionary<string, ulong> Events;                        // an element's event attributes: name to handler id
+        public Dictionary<string, EventBinding> Events;                 // an element's events, by attribute name ("onclick")
+        public string Reference;                                        // an element's @ref id
+    }
+
+    /// <summary>What an element's event attribute asks: its current handler (0 for none) and the event's flags.</summary>
+    private sealed class EventBinding
+    {
+        public ulong Handler;
+        public bool PreventDefault, StopPropagation;
     }
 
     public override Dispatcher Dispatcher => _dispatcher;
 
-    /// <summary>The last event's cost to the UI thread: the handler, Razor's re-render and diff, and the DOM edits (U4.3's measurements).</summary>
+    /// <summary>The last event's cost to the UI thread: the handler, Razor's re-render and diff, and the DOM edits.</summary>
     public double LastEventMilliseconds { get; private set; }
     public long LastEventAllocated { get; private set; }
 
-    /// <summary>Runs work other threads queued for the components (async handlers' continuations); call it before each frame.</summary>
+    /// <summary>Runs work other threads queued for the components (async handlers' continuations); the host calls it before each frame.</summary>
     public void Pump() => _dispatcher.Drain();
+
+    /// <summary>The element an <c>@ref</c> captured, or null once it is gone.</summary>
+    public Element ElementOf(ElementReference reference) => reference.Id != null && _references.TryGetValue(reference.Id, out Element element) ? element : null;
 
     /// <summary>Renders a new <typeparamref name="T"/> as the content of <paramref name="container"/>.</summary>
     public Task AddComponentAsync<T>(Element container, ParameterView? parameters = null) where T : IComponent
@@ -50,7 +72,8 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
         var host = new Logical { Dom = container };
         var root = new Logical { Component = id };
         Insert(host, 0, root);
-        _components[id] = root;
+        Track(id, root);
+        using UiDispatcher.Scope scope = _dispatcher.Enter();
         return RenderRootComponentAsync(id, parameters ?? ParameterView.Empty);
     }
 
@@ -61,12 +84,21 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
         for (int i = 0; i < batch.UpdatedComponents.Count; i++)
         {
             RenderTreeDiff diff = batch.UpdatedComponents.Array[i];
-            if (_components.TryGetValue(diff.ComponentId, out Logical component))
+            if (Component(diff.ComponentId) is { } component)
                 Apply(batch, diff, component);
         }
         for (int i = 0; i < batch.DisposedComponentIDs.Count; i++)
-            _components.Remove(batch.DisposedComponentIDs.Array[i]);
+            _components[batch.DisposedComponentIDs.Array[i]] = null;
         return Task.CompletedTask;
+    }
+
+    private Logical Component(int id) => id < _components.Count ? _components[id] : null;
+
+    private void Track(int id, Logical node)
+    {
+        while (_components.Count <= id)
+            _components.Add(null);
+        _components[id] = node;
     }
 
     // ---- edits (Blazor's applyEdits) ----
@@ -75,12 +107,11 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
     {
         RenderTreeFrame[] frames = batch.ReferenceFrames.Array;
         Logical parent = component;
-        int depth = 0, offset = 0;
-        List<(int From, int To, Logical Node)> moves = null;
+        List<(int To, Logical Node)> moves = null;
         for (int e = 0; e < diff.Edits.Count; e++)
         {
             RenderTreeEdit edit = diff.Edits[e];
-            int index = offset + edit.SiblingIndex;
+            int index = edit.SiblingIndex;
             switch (edit.Type)
             {
                 case RenderTreeEditType.PrependFrame:
@@ -99,27 +130,24 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
                     ((TextNode)parent.Children[index].Dom).Data = frames[edit.ReferenceFrameIndex].TextContent;
                     break;
                 case RenderTreeEditType.UpdateMarkup:
-                    ((TextNode)parent.Children[index].Dom).Data = frames[edit.ReferenceFrameIndex].MarkupContent;
+                    Remove(parent, index);
+                    InsertFrame(parent, index, frames, edit.ReferenceFrameIndex, diff.ComponentId);
                     break;
                 case RenderTreeEditType.StepIn:
                     parent = parent.Children[index];
-                    depth++;
-                    offset = 0;
                     break;
                 case RenderTreeEditType.StepOut:
                     parent = parent.Parent;
-                    depth--;
-                    offset = 0;
                     break;
                 case RenderTreeEditType.PermutationListEntry:
-                    (moves ??= new List<(int, int, Logical)>()).Add((index, offset + edit.MoveToSiblingIndex, parent.Children[index]));
+                    (moves ??= new List<(int, Logical)>()).Add((edit.MoveToSiblingIndex, parent.Children[index]));
                     break;
                 case RenderTreeEditType.PermutationListEnd:
                     // Every moved child taken out, then put back at its new index, lowest first.
-                    foreach ((int from, _, Logical node) in moves)
+                    foreach ((_, Logical node) in moves)
                         Detach(parent, node);
-                    moves.Sort((a, b) => a.To.CompareTo(b.To));
-                    foreach ((_, int to, Logical node) in moves)
+                    moves.Sort(static (a, b) => a.To.CompareTo(b.To));
+                    foreach ((int to, Logical node) in moves)
                         Insert(parent, to, node);
                     moves.Clear();
                     break;
@@ -147,19 +175,23 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
                 Insert(parent, index, new Logical { Dom = document.CreateText(frame.TextContent), Component = component });
                 return 1;
             case RenderTreeFrameType.Markup:
-                Insert(parent, index, new Logical { Dom = document.CreateText(frame.MarkupContent), Component = component });
+                Insert(parent, index, Markup(frame.MarkupContent, component));
                 return 1;
             case RenderTreeFrameType.Component:
             {
                 var child = new Logical { Component = frame.ComponentId };
                 Insert(parent, index, child);
-                _components[frame.ComponentId] = child;
+                Track(frame.ComponentId, child);
                 return 1;
             }
             case RenderTreeFrameType.Region:
                 return InsertRange(parent, index, frames, frameIndex + 1, frameIndex + frame.RegionSubtreeLength, component);
+            case RenderTreeFrameType.ElementReferenceCapture:
+                parent.Reference = frame.ElementReferenceCaptureId;      // a child frame of the element it names
+                _references[frame.ElementReferenceCaptureId] = (Element)parent.Dom;
+                return 0;
             default:
-                return 0;                                   // element references and attributes outside an element
+                return 0;                                               // a component reference capture: the renderer's own
         }
     }
 
@@ -179,6 +211,26 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
         };
     }
 
+    /// <summary>A markup frame (Razor's static HTML) as the nodes it describes; as text if it does not parse.</summary>
+    private Logical Markup(string markup, int component)
+    {
+        var node = new Logical { Component = component };
+        var diagnostics = new Diagnostics();
+        Element parsed = MarkupParser.ParseFragment(markup, "(razor markup)", document, diagnostics);
+        if (parsed == null)
+        {
+            Console.WriteLine($"razor: markup not parsed, shown as text: {diagnostics[diagnostics.Count - 1]}");
+            node.Children.Add(new Logical { Dom = document.CreateText(markup), Parent = node, Component = component });
+            return node;
+        }
+        while (parsed.FirstChild is { } child)
+        {
+            parsed.RemoveChild(child);
+            node.Children.Add(new Logical { Dom = child, Parent = node, Component = component });
+        }
+        return node;
+    }
+
     // ---- the logical tree onto the DOM ----
 
     /// <summary>Puts <paramref name="child"/> at <paramref name="index"/> among <paramref name="parent"/>'s children, and its DOM nodes where that falls in the DOM.</summary>
@@ -193,8 +245,9 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
     {
         if (node.Dom == null)
         {
-            foreach (Logical child in node.Children)
-                Attach(child);
+            // Last first: each child goes before what follows it, which is in the DOM by then.
+            for (int i = node.Children.Count - 1; i >= 0; i--)
+                Attach(node.Children[i]);
             return;
         }
         Logical host = node.Parent;
@@ -257,8 +310,11 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
         }
     }
 
+    /// <summary>Drops what a removed subtree's elements were known by: their <c>@ref</c>s.</summary>
     private void Forget(Logical node)
     {
+        if (node.Reference != null)
+            _references.Remove(node.Reference);
         foreach (Logical child in node.Children)
             Forget(child);
     }
@@ -271,63 +327,110 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
         string name = frame.AttributeName;
         if (frame.AttributeEventHandlerId != 0)
         {
-            if ((node.Events ??= new Dictionary<string, ulong>()).TryAdd(name, frame.AttributeEventHandlerId))
-                Listen(element, node, name);
-            else
-                node.Events[name] = frame.AttributeEventHandlerId;
+            Binding(node, element, name).Handler = frame.AttributeEventHandlerId;
             return;
         }
         object value = frame.AttributeValue;
+        if (name.StartsWith(PreventDefaultPrefix, StringComparison.Ordinal))
+        {
+            Binding(node, element, name.Substring(PreventDefaultPrefix.Length)).PreventDefault = value is true;
+            return;
+        }
+        if (name.StartsWith(StopPropagationPrefix, StringComparison.Ordinal))
+        {
+            Binding(node, element, name.Substring(StopPropagationPrefix.Length)).StopPropagation = value is true;
+            return;
+        }
         if (value is null or false)
         {
             RemoveAttribute(node, name);
             return;
         }
         string text = value is true ? "" : value.ToString();
-        if (name == "value" && element.Control is { IsText: true } control && control.Value != text)
-            control.Value = text;                                       // a bound field's value shown, not only its attribute
+        if (name is "value" or "checked" && element.Control is { } control)
+        {
+            if (name == "value" && control.IsText && control.Value != text)
+                control.Value = text;                                   // a bound field's value shown, not only its attribute
+            else if (name == "checked" && control.Kind is ControlKind.Checkbox or ControlKind.Radio)
+                control.Checked = true;
+        }
         element.SetAttribute(name, text);
     }
 
     private static void RemoveAttribute(Logical node, string name)
     {
-        if (node.Events?.Remove(name) == true)
-            return;                                                     // its listener stays, finding no handler
-        ((Element)node.Dom).RemoveAttribute(name);
-    }
-
-    /// <summary>The engine's event for a Razor event attribute (onclick, oninput, onchange, onkeydown), dispatched to the handler the attribute names now.</summary>
-    private void Listen(Element element, Logical node, string name)
-    {
-        UiEventType? type = name switch
+        if (node.Events != null && node.Events.TryGetValue(name, out EventBinding binding))
         {
-            "onclick" => UiEventType.Click,
-            "oninput" => UiEventType.Input,
-            "onchange" => UiEventType.Change,
-            "onkeydown" => UiEventType.KeyDown,
-            "onfocus" => UiEventType.Focus,
-            "onblur" => UiEventType.Blur,
-            _ => null,
-        };
-        if (type == null)
-        {
-            Console.WriteLine($"razor: the event '{name}' is not one the engine raises; ignored");
+            binding.Handler = 0;                                        // its listener stays, finding no handler
             return;
         }
-        element.AddEventListener(type.Value, e =>
+        var element = (Element)node.Dom;
+        if (name is "value" or "checked" && element.Control is { } control)
         {
-            if (node.Events == null || !node.Events.TryGetValue(name, out ulong handler))
-                return;
-            (EventArgs args, EventFieldInfo field) = Arguments(e, element, node);
-            long start = System.Diagnostics.Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
-            DispatchEventAsync(handler, field, args).GetAwaiter().GetResult();
-            LastEventMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            LastEventAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        });
+            if (name == "value" && control.IsText)
+                control.Value = "";
+            else if (name == "checked" && control.Kind is ControlKind.Checkbox or ControlKind.Radio)
+                control.Checked = false;
+        }
+        element.RemoveAttribute(name);
+    }
+
+    /// <summary>The element's binding for the event attribute <paramref name="name"/> (<c>onclick</c>), listening from its first use.</summary>
+    private EventBinding Binding(Logical node, Element element, string name)
+    {
+        if ((node.Events ??= new Dictionary<string, EventBinding>()).TryGetValue(name, out EventBinding binding))
+            return binding;
+        binding = new EventBinding();
+        node.Events[name] = binding;
+        if (EventTypeOf(name) is { } type)
+            element.AddEventListener(type, e => Dispatch(e, element, node, binding));
+        else
+            Console.WriteLine($"razor: the event '{name}' is not one the engine raises; ignored");
+        return binding;
+    }
+
+    private static UiEventType? EventTypeOf(string attribute) => attribute switch
+    {
+        "onclick" => UiEventType.Click,
+        "onmousedown" or "onpointerdown" => UiEventType.PointerDown,
+        "onmouseup" or "onpointerup" => UiEventType.PointerUp,
+        "onmousemove" or "onpointermove" => UiEventType.PointerMove,
+        "onmouseover" or "onpointerover" => UiEventType.PointerOver,
+        "onmouseout" or "onpointerout" => UiEventType.PointerOut,
+        "onmouseenter" or "onpointerenter" => UiEventType.PointerEnter,
+        "onmouseleave" or "onpointerleave" => UiEventType.PointerLeave,
+        "onkeydown" => UiEventType.KeyDown,
+        "onkeyup" => UiEventType.KeyUp,
+        "onfocus" => UiEventType.Focus,
+        "onblur" => UiEventType.Blur,
+        "oninput" => UiEventType.Input,
+        "onchange" => UiEventType.Change,
+        "onwheel" => UiEventType.Wheel,
+        _ => null,
+    };
+
+    private void Dispatch(UiEventArgs e, Element element, Logical node, EventBinding binding)
+    {
+        if (binding.PreventDefault)
+            e.PreventDefault();
+        if (binding.StopPropagation)
+            e.StopPropagation();
+        if (binding.Handler == 0)
+            return;
+        (EventArgs args, EventFieldInfo field) = Arguments(e, element, node);
+        long start = Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
+        Task handled;
+        using (_dispatcher.Enter())
+            handled = DispatchEventAsync(binding.Handler, field, args);
+        LastEventMilliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        LastEventAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        if (handled.IsFaulted)
+            HandleException(handled.Exception);
     }
 
     private static (EventArgs, EventFieldInfo) Arguments(UiEventArgs e, Element element, Logical node)
     {
+        bool shift = (e.Modifiers & UiModifiers.Shift) != 0, ctrl = (e.Modifiers & UiModifiers.Control) != 0, alt = (e.Modifiers & UiModifiers.Alt) != 0;
         switch (e.Type)
         {
             case UiEventType.Input or UiEventType.Change:
@@ -335,13 +438,23 @@ public sealed class DomRenderer(Document document, IServiceProvider services = n
                 object value = element.Control is { } control ? control.IsText ? control.Value : control.Checked : null;
                 return (new ChangeEventArgs { Value = value }, new EventFieldInfo { ComponentId = node.Component, FieldValue = value });
             }
-            case UiEventType.KeyDown:
-                return (new KeyboardEventArgs { Key = e.Key == UiKey.Other ? char.ConvertFromUtf32(Math.Max(e.Text, 0)) : e.Key.ToString(), ShiftKey = (e.Modifiers & UiModifiers.Shift) != 0,
-                    CtrlKey = (e.Modifiers & UiModifiers.Control) != 0, AltKey = (e.Modifiers & UiModifiers.Alt) != 0 }, null);
+            case UiEventType.KeyDown or UiEventType.KeyUp:
+                return (new KeyboardEventArgs { Type = e.Type == UiEventType.KeyDown ? "keydown" : "keyup", Key = KeyName(e), ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
             case UiEventType.Focus or UiEventType.Blur:
-                return (new FocusEventArgs(), null);
+                return (new FocusEventArgs { Type = e.Type == UiEventType.Focus ? "focus" : "blur" }, null);
+            case UiEventType.Wheel:
+                // DOM_DELTA_LINE, three lines a notch, as Firefox reports a wheel.
+                return (new WheelEventArgs { Type = "wheel", ClientX = e.X, ClientY = e.Y, DeltaX = 3 * e.DeltaX, DeltaY = 3 * e.DeltaY, DeltaMode = 1, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
             default:
-                return (new MouseEventArgs { ClientX = e.X, ClientY = e.Y, Button = e.Button }, null);
+                return (new MouseEventArgs { ClientX = e.X, ClientY = e.Y, Button = Math.Max(e.Button, 0), Detail = e.Type == UiEventType.Click ? 1 : 0, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt }, null);
         }
     }
+
+    /// <summary>The DOM <c>key</c> value: a named key's name ("Enter", "ArrowLeft"; <see cref="UiKey"/>'s are the DOM's), else the character it types.</summary>
+    private static string KeyName(UiEventArgs e) => e.Key switch
+    {
+        UiKey.Space => " ",
+        UiKey.Other => e.Text > 0 ? char.ConvertFromUtf32(e.Text) : "Unidentified",
+        _ => e.Key.ToString(),
+    };
 }

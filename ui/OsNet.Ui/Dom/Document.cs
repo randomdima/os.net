@@ -40,6 +40,20 @@ namespace OsNet.Ui.Dom
             }
         }
 
+        /// <summary>
+        /// Tells the style engine that an element's state changed, so what selectors on that state match is restyled
+        /// (StyleEngine.StateChanged); without a view, the element alone is restyled.
+        /// </summary>
+        internal void StateChanged(Element element, ElementState changed)
+        {
+            if (StateObserver != null)
+                StateObserver(element, changed);
+            else
+                element.MarkDirty(NodeFlags.StyleDirty);
+        }
+
+        internal Action<Element, ElementState> StateObserver { get; set; }
+
         /// <summary>How many event listeners the document's elements have: dispatch skips the path when there are none.</summary>
         internal int ListenerCount { get; set; }
 

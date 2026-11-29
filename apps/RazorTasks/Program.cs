@@ -1,12 +1,11 @@
-using System.Diagnostics;
-using OsNet.Ui.App;
 using OsNet.Ui.Components;
-using OsNet.Ui.Dom;
 using RazorTasks;
 
-// razortasks [SECONDS]: apps/TaskList's task list as a Razor component, rendered into the engine's DOM by DomRenderer
-// (Components-Plan.md U4.3). Reports what the first render cost, and at the end what the last event cost.
+// razortasks [SECONDS] | --bench N [FONTDIR]: apps/TaskList's task list as a Razor component, rendered into the engine's DOM by DomRenderer
+// (Components-Plan.md U4.3, U4.4). RazorHost reports what the first render cost, and at the end what the last event cost.
 const string App = "razortasks";
+if (args.Length >= 2 && args[0] == "--bench" && int.TryParse(args[1], out int changes) && changes > 0)
+    return Bench.Run(App, changes, args.Length > 2 ? args[2] : null);
 int seconds = args.Length > 0 && int.TryParse(args[0], out int s) ? s : 0;
 
 const string Shell = """
@@ -26,13 +25,4 @@ const string Shell = """
     <body><div id="app"></div></body></html>
     """;
 
-(var text, var glyphs) = UiHost.LoadText();
-var page = new UiPage(Path.Combine(AppContext.BaseDirectory, "razortasks.html"), Shell, text, glyphs);
-long start = Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
-var renderer = new DomRenderer(page.Document);
-renderer.AddComponentAsync<TaskList>(page.Document.GetElementById("app")).GetAwaiter().GetResult();
-Console.WriteLine($"{App}: first render {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, {(GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024} KiB allocated");
-page.BeforeFrame = renderer.Pump;
-int code = UiHost.Run(App, page, seconds);
-Console.WriteLine($"{App}: last event {renderer.LastEventMilliseconds:F3} ms, {renderer.LastEventAllocated} B allocated (handler, re-render, diff, DOM edits)");
-return code;
+return RazorHost.Run<TaskList>(App, Shell, seconds);

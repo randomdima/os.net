@@ -28,6 +28,7 @@ namespace OsNet.Ui.Parsing
         private readonly string _source;
         private readonly Diagnostics _diagnostics;
         private readonly Document _document;
+        private readonly ParentNode _root;                                  // the document, or a fragment's container
         private readonly AtomTable _atoms;
         private readonly StringBuilder _builder = new StringBuilder();
         private char[] _name = new char[32];
@@ -45,7 +46,17 @@ namespace OsNet.Ui.Parsing
             _atoms = atoms;
             _diagnostics = diagnostics;
             _document = new Document(atoms) { Source = source };
-            _current = _document;
+            _current = _root = _document;
+        }
+
+        private MarkupParser(string text, string source, Document owner, Element container, Diagnostics diagnostics)
+        {
+            _text = text;
+            _source = source;
+            _atoms = owner.Atoms;
+            _diagnostics = diagnostics;
+            _document = owner;
+            _current = _root = container;
         }
 
         /// <summary>The document <paramref name="text"/> describes, or null after an error, which is in <paramref name="diagnostics"/>.</summary>
@@ -55,6 +66,21 @@ namespace OsNet.Ui.Parsing
             var parser = new MarkupParser(text, source ?? "(markup)", atoms, diagnostics);
             parser.Run();
             return parser._failed ? null : parser._document;
+        }
+
+        /// <summary>
+        /// The nodes <paramref name="text"/> describes, made by <paramref name="owner"/>, as the children of a detached
+        /// <c>div</c>; or null after an error, which is in <paramref name="diagnostics"/>.
+        /// </summary>
+        /// <remarks>A fragment is content, not a document: any number of elements and text, no doctype.</remarks>
+        public static Element ParseFragment(string text, string source, Document owner, Diagnostics diagnostics)
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            ArgumentNullException.ThrowIfNull(owner);
+            Element container = owner.CreateElement("div");
+            var parser = new MarkupParser(text, source ?? "(fragment)", owner, container, diagnostics);
+            parser.Run();
+            return parser._failed ? null : container;
         }
 
         private void Run()
@@ -85,9 +111,9 @@ namespace OsNet.Ui.Parsing
             }
             if (_failed)
                 return;
-            if (_current is Element open)
+            if (_current != _root && _current is Element open)
                 Fail(_text.Length, $"<{_atoms.Name(open.Tag)}> is not closed");
-            else if (_document.DocumentElement == null)
+            else if (_root == _document && _document.DocumentElement == null)
                 Fail(_text.Length, "no root element");
         }
 
@@ -286,7 +312,7 @@ namespace OsNet.Ui.Parsing
                 return;
             }
             _position++;
-            if (_current is not Element open)
+            if (_current == _root || _current is not Element open)
             {
                 Fail(start, $"</{_atoms.Name(tag)}> closes nothing");
                 return;

@@ -52,7 +52,35 @@ namespace OsNet.Ui.Dom
             }
         }
 
-        public bool Checked => (Element.State & ElementState.Checked) != 0;
+        /// <summary>A checkbox's or radio button's checkedness. Setting it fires no event, as in HTML; checking a radio button unchecks the others of its name.</summary>
+        public bool Checked
+        {
+            get => (Element.State & ElementState.Checked) != 0;
+            set
+            {
+                if (Checked == value)
+                    return;
+                SetChecked(Element, value);
+                if (value && Kind == ControlKind.Radio && Element.GetAttribute(KnownAtoms.Name) is { Length: > 0 } name && Element.Document.DocumentElement is { } root)
+                    UncheckGroup(root, Element, name);
+            }
+        }
+
+        private static void UncheckGroup(Element e, Element keep, string group)
+        {
+            if (e != keep && Of(e) is { Kind: ControlKind.Radio, Checked: true } other && e.GetAttribute(KnownAtoms.Name) == group)
+                SetChecked(other.Element, false);
+            for (Element child = e.FirstElementChild; child != null; child = child.NextElementSibling)
+                UncheckGroup(child, keep, group);
+        }
+
+        private static void SetChecked(Element element, bool on)
+        {
+            if (!element.SetState(ElementState.Checked, on))
+                return;
+            element.Document.StateChanged(element, ElementState.Checked);
+            element.MarkDirty(NodeFlags.PaintDirty);                 // its mark, whatever the selectors say
+        }
 
         // ---- editing (Interaction-Plan.md §4.7, U3.5): a selection from an anchor to a focus, in UTF-16 positions ----
 

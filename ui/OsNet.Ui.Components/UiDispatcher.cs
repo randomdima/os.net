@@ -6,16 +6,52 @@ namespace OsNet.Ui.Components;
 /// Razor's dispatcher on the UI thread (Components-Plan.md §4.1): work from the UI thread runs at once; work from any other
 /// thread (an async handler's continuation) waits in a queue that <see cref="Drain"/> runs on the UI thread, before a frame.
 /// </summary>
+/// <remarks>
+/// While the dispatcher runs components' work (<see cref="Enter"/>), its synchronization context is current, so an await in
+/// a handler or lifecycle method continues through the queue on the UI thread, as Blazor's own dispatcher arranges.
+/// </remarks>
 public sealed class UiDispatcher : Dispatcher
 {
     private readonly Thread _thread = Thread.CurrentThread;
     private readonly Queue<Action> _queue = new Queue<Action>();
+    private readonly SynchronizationContext _context;
+
+    public UiDispatcher() => _context = new QueueContext(this);
+
+    private sealed class QueueContext(UiDispatcher dispatcher) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object state) => dispatcher.Enqueue(() => callback(state));
+
+        public override void Send(SendOrPostCallback callback, object state)
+        {
+            if (dispatcher.CheckAccess())
+                callback(state);
+            else
+                dispatcher.InvokeAsync(() => callback(state)).Wait();
+        }
+
+        public override SynchronizationContext CreateCopy() => this;
+    }
+
+    /// <summary>Makes the dispatcher's synchronization context current until the returned scope is disposed.</summary>
+    public Scope Enter()
+    {
+        SynchronizationContext previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(_context);
+        return new Scope(previous);
+    }
+
+    public readonly struct Scope(SynchronizationContext previous) : IDisposable
+    {
+        public void Dispose() => SynchronizationContext.SetSynchronizationContext(previous);
+    }
 
     public override bool CheckAccess() => Thread.CurrentThread == _thread;
 
     /// <summary>Runs what other threads queued; on the UI thread.</summary>
     public void Drain()
     {
+        using Scope scope = Enter();
         while (true)
         {
             Action work;

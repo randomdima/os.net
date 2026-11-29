@@ -252,3 +252,41 @@ U4.3 can start once U4.0 is done, in parallel with U4.1 and U4.2.
 
   With the unit, the first render is within UI-Engine-Plan §7's 50 ms. A profile of that launch spends it mostly in the type system and metadata (about 41% of busy samples), not in the JIT, and its allocations are mostly type loading's. The first run after install stays at 81.5 ms. Building the app's unit ahead of time (a training run like the boot unit's) would remove that, and is left open (§8).
 - **Not in the spike:** error boundaries, `NavigationManager`, JS interop (not applicable), `@ref` to elements, and the other event types. Those belong to U4.4 if Razor is adopted.
+
+**U4.4 result (done, 2026-11-29).** The renderer completed, and both samples in Razor.
+
+- **`DomRenderer` now handles:**
+  - **Markup frames.** Razor compiles static HTML to markup strings, and the spike showed `<h1>Tasks</h1>` as text. They are now parsed into nodes by the strict parser's new fragment mode (`MarkupParser.ParseFragment`: any number of elements and text, no doctype). Markup that does not parse is shown as text, with the parser's diagnostic printed.
+  - **`value` and `checked` as the control's state,** as the browser renderer sets them as properties. They are set on first use, and removing them clears the state.
+  - **`@on…:preventDefault` and `@on…:stopPropagation`,** applied to the engine's event while it is dispatched, with or without a handler.
+  - **`@ref`:** `DomRenderer.ElementOf(ElementReference)` gives the element, and forgets it when the element is removed.
+  - **More events:**
+    - `onmousedown`/`up`/`move` and `onpointer…` map to the pointer events;
+    - `onmouseover`/`out`/`enter`/`leave` and their `onpointer…` names map to the hover events;
+    - `onkeyup` and `onwheel` are added (a wheel notch is three lines, `DOM_DELTA_LINE`);
+    - DOM `key` names are given, with `" "` for Space;
+    - modifiers are carried on mouse and wheel events.
+  - **Async handlers are not waited for.** The UI thread goes on. `UiDispatcher`'s synchronization context is current while components run (`Enter`), so an await continues through its queue, on the UI thread, at the next pump. Previously the spike blocked on the handler's task.
+  - **Error boundaries:** `ErrorBoundary` shows its error content, and the rest of the component lives on. The default services carry an `IErrorBoundaryLogger` that prints (`AddUiComponents`).
+  - **Components by id in a list,** not a dictionary (§4.4). `@ref` ids are the renderer's strings, so they stay keyed.
+- **`RazorHost.Run<T>(app, shell, seconds)`** runs a Razor app full screen: the shell page, the root component in it, the renderer pumped before each frame, and the first render's and last event's costs printed.
+- **`apps/RazorSettings`** (`razorsettings`) is `settings` as one component. The theme and the text size are component state, and the form is read through `@bind`, with `@bind:after` for the theme. The theme's class sits on a full-height wrapper, because a component owns only its container. `razortasks` now runs on `RazorHost`.
+- **Venus suite:** `run razorsettings 6` uses `settings`'s keys (`drive_settings`). It prints the same lines, and VNC reads the same dark background. `razortasks`, `settings` and `tasklist` pass beside it.
+- **The engine fixes it needed:**
+  - **An input whose `type` changes becomes that control.** The control state was made on first use and kept, so the renderer, which sets attributes one by one, made a text field of a checkbox by reading its control before `type` was set. The control is now made again, and laid out again, on its next use.
+  - **`FormControl.Checked` can be set from code,** without an event, as in HTML. Its radio group follows. The style engine hears of it through the document (`Document.StateChanged`), so `:checked + label` restyles as it does for a click. Interaction's toggling uses the same path.
+- **Tests on stock .NET** (a Razor test project now, with test components):
+  - static markup becomes elements;
+  - a bound checkbox follows the user and the component;
+  - `preventDefault` keeps a link from being followed;
+  - `stopPropagation` keeps the outer handler from running;
+  - `@ref` names its element;
+  - an awaiting handler renders at its await and finishes at the pump;
+  - an error boundary shows its content;
+  - the Razor settings panel behaves by keyboard as the guest step drives it;
+  - checking from code restyles sibling selectors and fires nothing;
+  - a `type` change makes the new control.
+
+  The suite has 341 tests; 340 pass and one is skipped.
+- **Found in the guest (Tech-Debt S33, which predates this):** a trusted app's second run in one boot fails to set a component parameter whose type is the app's own (`Action<RazorBench>`): "Unable to set property 'Ready'". The reflection stack's type for the new run is the first run's. Razor sets parameters by reflection, so child components with parameters of app types meet it too. The samples pass parameters to none, and run once per boot in the suite.
+

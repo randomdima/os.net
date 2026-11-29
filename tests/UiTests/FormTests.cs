@@ -45,6 +45,34 @@ public class FormTests
     }
 
     [Fact]
+    public void CheckingFromCodeRestylesWhatSelectorsOnCheckedMatchAndFiresNoEvent()
+    {
+        (Document document, DocumentView view, _, List<UiEvent> events) = Setup();
+        Element box = Id(document, "box"), label = Id(document, "boxlabel");
+        box.Control.Checked = true;
+        Assert.Equal(ViewChange.Repainted, view.Update(400, 300));
+        Assert.Equal(0x00AA00FFu, label.Style.Color.Rgba);                       // input:checked + span, a sibling's selector
+        Id(document, "large").Control.Checked = true;
+        Assert.False(Id(document, "small").Control.Checked);                // its radio group's other unchecked
+        Assert.True(Id(document, "other").Control.Checked);                 // another group's left alone
+        Assert.Empty(events);
+    }
+
+    [Fact]
+    public void AnInputWhoseTypeChangesBecomesThatControl()
+    {
+        (Document document, DocumentView view, Interaction interaction, _) = Setup();
+        Element name = Id(document, "name");
+        Assert.True(name.Control.IsText);
+        name.SetAttribute("type", "checkbox");
+        Assert.Equal(ControlKind.Checkbox, name.Control.Kind);
+        view.Update(400, 300);
+        Assert.Equal(13 * 64, view.Layout.BoxOf(name).Width);
+        ClickOn(view, interaction, name);
+        Assert.True(name.Control.Checked);
+    }
+
+    [Fact]
     public void ControlsAreSizedByTheirAttributesAndShowTheirValue()
     {
         (Document document, DocumentView view, _, _) = Setup();

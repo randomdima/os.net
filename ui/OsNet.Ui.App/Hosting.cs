@@ -163,7 +163,9 @@ public sealed class UiPage
     /// <summary>
     /// The change paths (Interaction-Plan.md U3.0): the element under the viewport's middle gets a paint-only change (its
     /// background) and a layout change (its left padding), <paramref name="changes"/> times each after as many to warm up;
-    /// what each stage and the frame cost per change, and what a change allocates on this thread.
+    /// what each stage and the frame cost per change, and what a change allocates on this thread. Then the paint-only change
+    /// made by a click handler (Components-Plan.md §4.6): a press and release over the element, dispatched to a listener on
+    /// it, which toggles the background as a class whose rule sets a colour would.
     /// </summary>
     public void MeasureChanges(UiRenderer renderer, int width, int height, Func<double> frame, int changes, string targetId, string app)
     {
@@ -199,11 +201,68 @@ public sealed class UiPage
             Console.WriteLine($"{app}: {names[kind]} change on {ElementName(target)} over {changes} ({seen}): style {style / changes:F3} ms, layout {layout / changes:F3} ms, " +
                 $"paint {paint / changes:F3} ms, instances {instances / changes:F3} ms, frame {present / changes:F3} ms, {allocated / changes} B allocated per change");
         }
+        MeasureClicks(renderer, width, height, frame, changes, target, original, variants[0], app);
         if (original != null)
             target.SetAttribute(styleAttribute, original);
         else
             target.RemoveAttribute(styleAttribute);
         Render(renderer, width, height);
+    }
+
+    private void MeasureClicks(UiRenderer renderer, int width, int height, Func<double> frame, int changes, Element target, string original, string[] variant, string app)
+    {
+        Layout.LayoutRect box = _layout.BoxOf(target);
+        (int scrollX, int scrollY) = _view.Scroll.Offset(_document.DocumentElement);
+        int x = (box.X + box.Width / 2) / 64 - scrollX, y = (box.Y + box.Height / 2) / 64 - scrollY;
+        Element hit = _view.List.HitTest(x, y).Element;
+        if (hit == null || !(hit == target || IsInside(hit, target)))
+        {
+            Console.WriteLine($"{app}: click handler change: {ElementName(target)} is not what a click at {x},{y} reaches");
+            return;
+        }
+        int styleAttribute = _atoms.Intern("style");
+        bool on = false;
+        void Toggle(UiEventArgs e)
+        {
+            on = !on;
+            target.SetAttribute(styleAttribute, (original != null ? original + "; " : "") + variant[on ? 1 : 0]);
+        }
+        Action<UiEventArgs> handler = Toggle;
+        var interaction = new Interaction(_view, _view.Style);
+        target.AddEventListener(UiEventType.Click, handler);
+        double dispatch = 0, update = 0, present = 0;
+        long allocated = 0;
+        ViewChange seen = ViewChange.None;
+        for (int i = 0; i < 2 * changes; i++)
+        {
+            bool measured = i >= changes;
+            long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+            interaction.PointerDown(Interaction.PrimaryButton, x, y);
+            interaction.PointerUp(Interaction.PrimaryButton, x, y);
+            double dispatched = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Render(renderer, width, height);
+            double shown = frame();
+            if (!measured)
+                continue;
+            allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+            dispatch += dispatched;
+            update += _view.StyleMilliseconds + _view.LayoutMilliseconds + _view.PaintMilliseconds + LastInstancesMilliseconds;
+            present += shown;
+            seen = _view.LayoutMilliseconds > 0 ? ViewChange.LaidOut : ViewChange.Repainted;
+        }
+        target.RemoveEventListener(UiEventType.Click, handler);
+        Console.WriteLine($"{app}: click handler change on {ElementName(target)} over {changes} ({seen}): dispatch {dispatch / changes:F3} ms, update {update / changes:F3} ms, " +
+            $"frame {present / changes:F3} ms, {allocated / changes} B allocated per click");
+
+        static bool IsInside(Element e, Element ancestor)
+        {
+            for (ParentNode p = e.Parent; p != null; p = p.Parent)
+            {
+                if (p == ancestor)
+                    return true;
+            }
+            return false;
+        }
     }
 
     public static (int Width, int Height)? ParseSize(string text)

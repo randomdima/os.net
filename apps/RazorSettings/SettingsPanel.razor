@@ -1,0 +1,30 @@
+@* apps/Settings's panel as a Razor component (Components-Plan.md U4.4). *@
+<div class="@(dark ? "app dark" : "app")">
+    <div class="panel">
+        <h1>Settings</h1>
+        <div class="row"><input type="checkbox" id="dark" @bind="dark" @bind:after="ThemeChanged"><label for="dark">Dark theme</label></div>
+        <div class="row"><input type="checkbox" id="notify" @bind="notify"><label for="notify">Notifications</label></div>
+        <div class="row">Text size <button id="smaller" @onclick="() => Resize(-2)">&#8722;</button> <span class="size" id="size">@size</span> <button id="larger" @onclick="() => Resize(2)">+</button></div>
+        <div id="preview" style="font-size: @(size)px">The quick brown fox</div>
+        <div class="row">Name <input id="name" @bind="name"></div>
+        <button id="save" @onclick="Save">Save</button>
+        <div id="status">@status</div>
+    </div>
+</div>
+
+@code {
+    private bool dark, notify = true;
+    private int size = 16;
+    private string name = "Jane Doe", status = "";
+
+    private void ThemeChanged() => Console.WriteLine($"razorsettings: theme {(dark ? "dark" : "light")}");
+
+    private void Resize(int by) => size = Math.Clamp(size + by, 10, 32);
+
+    private void Save()
+    {
+        string saved = $"{name}, {size} px, {(dark ? "dark" : "light")}, notifications {(notify ? "on" : "off")}";
+        status = "Saved: " + saved;
+        Console.WriteLine($"razorsettings: saved {saved}");
+    }
+}

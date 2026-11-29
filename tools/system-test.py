@@ -637,9 +637,9 @@ def type_into_field(machine):
     return []
 
 
-def drive_settings(machine):
+def drive_settings(machine, app="settings"):
     """
-    An action on the settings sample (Components-Plan.md U4.1), by keyboard only: Tab and Space switch the dark theme on,
+    An action on the settings sample (Components-Plan.md U4.1, or its Razor twin of U4.4), by keyboard only: Tab and Space switch the dark theme on,
     three Tabs and Space make the text larger, Tab into the name (its text selected) and "Ann" typed over it, Tab and
     Enter save. Then the page's background is the dark theme's, read back through VNC.
     """
@@ -657,10 +657,10 @@ def drive_settings(machine):
         time.sleep(0.5)
         width, _, pixels = vnc_framebuffer(machine)
     except (OSError, RuntimeError, ValueError) as e:
-        return [f"settings: {e}"]
+        return [f"{app}: {e}"]
     background = tuple(pixels[(5 * width + 5) * 3:(5 * width + 5) * 3 + 3])
-    print(f"system-test: settings background at (5, 5): {background}")
-    return [] if background == (0x11, 0x18, 0x27) else [f"settings: the background is {background}, not the dark theme's (17, 24, 39)"]
+    print(f"system-test: {app} background at (5, 5): {background}")
+    return [] if background == (0x11, 0x18, 0x27) else [f"{app}: the background is {background}, not the dark theme's (17, 24, 39)"]
 
 
 def drive_tasks(machine):
@@ -1050,6 +1050,10 @@ VENUS_STEPS = [
     # Components-Plan.md U4.2: a list made in code: added to, filtered as typed, an item removed.
     Step("run tasklist 5", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
                             "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], PROMPT, (b"first frame presented", drive_tasks)),
+    # Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
+    Step("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
+                                 "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],
+         PROMPT, (b"first frame presented", lambda machine: drive_settings(machine, "razorsettings"))),
     # Components-Plan.md U4.3: the same list as a Razor component in the engine's DOM, by the same keys.
     Step("run razortasks 6", ["razortasks: first render ", "on the screen", "razortasks: added buy milk; shown 5 of 5",
                               "razortasks: filter 'bu'; shown 2 of 5: Buy bread, buy milk", "razortasks: removed Buy bread; shown 1 of 4: buy milk",

@@ -150,6 +150,11 @@ namespace OsNet.Ui.Dom
                 Id = string.IsNullOrEmpty(value) ? AtomTable.None : Document.Atoms.Intern(value);
             else if (name == KnownAtoms.Class)
                 Classes = value == null ? NoClasses : SplitClasses(Document.Atoms, value);
+            else if (name == KnownAtoms.Type && ControlState != null)
+            {
+                ControlState = null;                                    // another kind of control: made anew on its next use
+                MarkDirty(NodeFlags.LayoutDirty);
+            }
         }
 
         /// <summary>The class list: names separated by ASCII white space, repeats dropped.</summary>

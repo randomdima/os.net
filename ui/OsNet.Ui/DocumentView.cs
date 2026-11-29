@@ -35,6 +35,7 @@ namespace OsNet.Ui
         public DocumentView(Document document, StyleEngine style, LayoutEngine layout)
         {
             (this.document, this.style, this.layout) = (document, style, layout);
+            document.StateObserver = style.StateChanged;
             Scroll = new ScrollState(document, layout);
             Animations = new Animation.Animations(style);
             _painter = new Painter(layout, Scroll);

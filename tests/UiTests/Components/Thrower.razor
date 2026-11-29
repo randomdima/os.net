@@ -1,0 +1,4 @@
+@* Fails as it renders: what an error boundary is for. *@
+@code {
+    protected override void OnInitialized() => throw new InvalidOperationException("the component broke");
+}

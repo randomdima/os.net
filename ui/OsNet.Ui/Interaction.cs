@@ -513,31 +513,12 @@ namespace OsNet.Ui
             }
         }
 
-        /// <summary>Sets a checkbox's or radio button's checkedness; checking a radio button unchecks the others of its name.</summary>
         private void Check(FormControl control, bool on)
         {
             if (control.Checked == on)
                 return;
-            SetChecked(control.Element, on);
-            if (on && control.Kind == ControlKind.Radio && control.Element.GetAttribute(KnownAtoms.Name) is { Length: > 0 } name)
-                UncheckGroup(view.Document.DocumentElement, control.Element, name);
+            control.Checked = on;
             Dispatch(UiEventType.Change, control.Element, 0, 0, -1);
-
-            void UncheckGroup(Element e, Element keep, string group)
-            {
-                if (e != keep && FormControl.Of(e) is { Kind: ControlKind.Radio, Checked: true } other && e.GetAttribute(KnownAtoms.Name) == group)
-                    SetChecked(other.Element, false);
-                for (Element child = e.FirstElementChild; child != null; child = child.NextElementSibling)
-                    UncheckGroup(child, keep, group);
-            }
-        }
-
-        private void SetChecked(Element element, bool on)
-        {
-            if (!element.SetState(ElementState.Checked, on))
-                return;
-            style.StateChanged(element, ElementState.Checked);
-            element.MarkDirty(NodeFlags.PaintDirty);                 // its mark, whatever the selectors say
         }
 
         /// <summary>A label's control (HTML §4.10.4): the element its <c>for</c> names, else the first control inside it.</summary>

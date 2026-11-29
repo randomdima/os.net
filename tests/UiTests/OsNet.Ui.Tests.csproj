@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk.Razor">
   <!-- The UI engine's tests on stock .NET (UI-Engine-Plan.md §9): every layer, against the vendored fonts and the
        Chromium references in tests/ui-reference; the renderer's frames on lavapipe. Part of `make unit`. -->
   <PropertyGroup>
@@ -12,6 +12,7 @@
     <ProjectReference Include="../../ui/OsNet.Ui.Vulkan/OsNet.Ui.Vulkan.csproj" />
     <ProjectReference Include="../../ui/OsNet.Ui.Components/OsNet.Ui.Components.csproj" />
     <ProjectReference Include="../../apps/RazorTasks/RazorTasks.csproj" />
+    <ProjectReference Include="../../apps/RazorSettings/RazorSettings.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

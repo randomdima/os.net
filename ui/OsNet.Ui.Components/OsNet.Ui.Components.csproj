@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Razor components rendered into the engine's DOM (Components-Plan.md U4.3): a Renderer that applies render batches as
-       DOM edits and dispatches the engine's events to the components' handlers. -->
+  <!-- Razor components rendered into the engine's DOM (Components-Plan.md §4.4): a Renderer that applies render batches as
+       DOM edits and dispatches the engine's events to the components' handlers, and the host loop for a Razor app. -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <Optimize>true</Optimize>
@@ -11,5 +11,6 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../OsNet.Ui/OsNet.Ui.csproj" />
+    <ProjectReference Include="../OsNet.Ui.App/OsNet.Ui.App.csproj" />
   </ItemGroup>
 </Project>
