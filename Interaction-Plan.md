@@ -546,3 +546,46 @@ Each stage is a commit with its own tests, and results go into §9.
   - htmlview's loop allocates 192 B a frame after its first second. These are its two input-port calls a frame, whose revocable proxies switch `App.Current`, an `AsyncLocal` (Tech-Debt S49). htmlview reports the figure after the first second, past first-use costs.
 - **MAILBOX** (`htmlview --mailbox`) hangs after the first frame when htmlview draws continuously (Tech-Debt S48), while the triangle's mailbox check passes. Motion stays on FIFO until S48 is fixed: it runs at the display's rate, with two frames queued, which costs present-to-shown latency (33 ms) rather than frame rate. §2's "input shown without the FIFO's queued frames" waits on S48.
 - **§3.5's choice:** blob scanout works for motion, so the copy path was not needed.
+
+**U3.7 result (done, 2026-11-29).** Measurements, the baselines, and why damage-limited redraw waits.
+
+- **htmlview reports:**
+  - each frame's app-thread time, from bringing the page up to date to the present call's return;
+  - for frames that show input, the time from the oldest such input's timestamp (when the input service took it) to that present.
+
+  Both go into arrays made up front, so measuring allocates nothing. The states and motion steps of the Venus suite check that the figures are printed.
+- **Venus guest under KVM** (host GPU not idle, so these are indications, not baselines to judge against):
+
+  | Scene | App thread per frame | Input to presented | Present to shown |
+  |---|---|---|---|
+  | `08-states.html`: hover, press | median 0.85 ms, p90 1.9 ms | 7–15 ms | 3–4 ms |
+  | `10-forms.html`: typing, clicks | median 0.26 ms, p90 1.6 ms | median 9.7 ms, max 18.4 ms | 9 ms (max 20) |
+  | `motion.html`: continuous | 16.9 ms, mostly FIFO's wait in present | — | 33 ms (two frames queued) |
+
+  An interaction is therefore on the screen 10–30 ms after the input service takes it.
+- **Damage-limited redraw, partition splicing and cached layers are not done (Tech-Debt S50):** no measurement asks for them. A whole frame costs the app thread under 2 ms; motion holds 60 frames a second; a full repaint of the 2,852-element page is 0.5 ms (U3.0). S50 says what would bring them back: the GPU's time per frame on a heavy page, or on the native backend.
+
+**U3 closed (2026-11-29).** Interactive HTML without script runs in the engine and on Venus:
+
+- hover and active styles with minimal restyles;
+- hit testing in paint order;
+- focus, Tab order and activation;
+- links between documents, with history;
+- scrolling with the wheel, keys and overlay scrollbars;
+- form controls, and text editing with a caret, selection and an in-process clipboard;
+- CSS transitions and animations;
+- 2D transforms.
+
+Each part matches Chromium where Chromium can render the state (reference pages `08`–`11`, within U1's budgets) and is driven through QMP in the Venus suite.
+
+- **Open:**
+  - **S48:** MAILBOX hangs with continuous frames, so §2's "input shown without the FIFO's queued frames" holds when idle (3–9 ms present to shown) but not during motion (33 ms).
+  - **S49:** an app's calls into the host allocate, 192 B a frame in htmlview's loop.
+  - **S50:** damage-limited redraw.
+  - **The hover-frame budget** proposed in U3.0 (paint-only change ≤ 2 ms, layout change ≤ 8 ms on the 2,852-element page) awaits the user's word.
+- **Simplifications to revisit when a page needs them:**
+  - transitions restart rather than reverse-shorten;
+  - nested transforms keep the outermost clip;
+  - rounded clips hit as rectangles;
+  - `vertical-align: top`, `bottom`, `sub` and `super` on atomic inlines stay on the baseline;
+  - `select`, IME, and selection outside text controls are not in U3.

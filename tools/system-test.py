@@ -980,7 +980,8 @@ VENUS_STEPS = [
          PROMPT, (b"on the screen", click_at(100, 30))),
     ("input", ["cursor: arrow at 100,30"]),
     # Interaction-Plan.md U3.1: hover and active styles follow the tablet, read back through VNC; the click goes to the button.
-    Step("run htmlview /disk/pages/08-states.html 5", ["on the screen", "htmlview: click Left at 40,62 on div#button.button", "htmlview exited with 0"],
+    Step("run htmlview /disk/pages/08-states.html 5", ["on the screen", "htmlview: click Left at 40,62 on div#button.button", "htmlview: input to presented: median ",
+                                                      "htmlview exited with 0"],
          PROMPT, (b"first frame presented", check_states_vnc)),
     # Interaction-Plan.md U3.3: the wheel scrolls the list under the pointer, End the page, read back through VNC.
     Step("run htmlview /disk/pages/09-scroll.html 5", ["on the screen", "htmlview exited with 0"], PROMPT, (b"first frame presented", check_scroll_vnc)),
@@ -995,7 +996,8 @@ VENUS_STEPS = [
     # scanout. The engine allocates nothing per frame (AnimationTests); the viewer's two input-port calls a frame allocate
     # through the app proxies' App.Current switch (Tech-Debt.md S49), so the step only shows the figure.
     Step("run htmlview /disk/pages/motion.html 4", ["on the screen", "htmlview: 2", " B allocated per frame after the first second",
-                                                   "vulkan: swapchain 1280x800 (blob scanout): 2", "frames shown, interval 16.", " 0 errors", "htmlview exited with 0"],
+                                                   "vulkan: swapchain 1280x800 (blob scanout): 2", "frames shown, interval 16.", " 0 errors",
+                                                   "htmlview: frame on the app thread (update to presented): median ", "htmlview exited with 0"],
          before=measure_host_load),
     # Interaction-Plan.md U3.2: links followed from the keyboard (Tab, Enter) and the tablet, and back through the history.
     Step("run htmlview /disk/pages/08-states.html 8", ["on the screen", "htmlview: loaded /disk/pages/01-boxes.html in ",

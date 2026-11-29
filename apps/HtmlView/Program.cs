@@ -122,6 +122,7 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     var clock = Stopwatch.StartNew();
     int frames = 1;
     var session = new Session(page, App);
+    var timings = new FrameTimings();
     // Allocation per frame is counted after the first second, past first-use costs (JIT, caches filling).
     long loopAllocated = -1;
     int warmFrames = 0;
@@ -143,10 +144,17 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
         bool resized = screen.CheckResized();
         if (resized)
             Console.WriteLine($"{App}: the screen is now {screen.Width}x{screen.Height}: laid out again");
+        long frameStart = Stopwatch.GetTimestamp();
         if (!page.Render(renderer, screen.Width, screen.Height, resized ? App : null))
+        {
+            pointer.OldestInput = 0;                            // input that changed nothing is shown by no frame
             continue;
+        }
         screen.Present();
+        long presented = Stopwatch.GetTimestamp();
         frames++;
+        timings.Frame(frameStart, presented, pointer.OldestInput);
+        pointer.OldestInput = 0;
         pointer.Settle();
         if (loopAllocated < 0 && clock.ElapsedMilliseconds >= 1000)
             (loopAllocated, warmFrames) = (GC.GetAllocatedBytesForCurrentThread(), frames);
@@ -154,6 +162,7 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     string allocation = loopAllocated >= 0 && frames > warmFrames
         ? $", {(GC.GetAllocatedBytesForCurrentThread() - loopAllocated) / (frames - warmFrames)} B allocated per frame after the first second" : "";
     Console.WriteLine($"{App}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s{allocation}");
+    timings.Report(App);
     return 0;
 }
 
@@ -537,6 +546,8 @@ internal sealed class PagePointer : IDisposable
         (int X, int Y)? move = null;
         while (queue.TryRead(out OsNet.Devices.InputEvent e))
         {
+            if (OldestInput == 0)
+                OldestInput = e.Timestamp;                      // the input the next frame shows, for its latency
             if (e.Kind == OsNet.Devices.InputEventKind.PointerMove)
             {
                 move = (e.X, e.Y);
@@ -604,10 +615,46 @@ internal sealed class PagePointer : IDisposable
         _interaction.KeyDown(key, modifiers, e.Text);
     }
 
+    /// <summary>The timestamp (Stopwatch ticks, the input service's) of the oldest input not yet shown in a frame; 0 when none.</summary>
+    public long OldestInput { get; set; }
+
     /// <summary>The caret's blink: milliseconds until the page next changes by itself, or -1 when it does not.</summary>
     public int Tick() => _interaction?.Tick() ?? -1;
 
     public void Dispose() => _queue?.Dispose();
+}
+
+/// <summary>
+/// What frames cost (Interaction-Plan.md U3.7): the app thread's time from bringing the page up to date to the present
+/// call's return, and for frames that showed input, the time from the oldest such input's timestamp (when the input service
+/// took it) to that present. Kept in arrays made up front, so measuring allocates nothing; reported at the end.
+/// </summary>
+internal sealed class FrameTimings
+{
+    private readonly double[] _frames = new double[8192], _inputs = new double[1024];
+    private int _frameCount, _inputCount;
+
+    public void Frame(long start, long presented, long input)
+    {
+        if (_frameCount < _frames.Length)
+            _frames[_frameCount++] = Stopwatch.GetElapsedTime(start, presented).TotalMilliseconds;
+        if (input != 0 && _inputCount < _inputs.Length)
+            _inputs[_inputCount++] = Stopwatch.GetElapsedTime(input, presented).TotalMilliseconds;
+    }
+
+    public void Report(string app)
+    {
+        if (_frameCount > 0)
+            Console.WriteLine($"{app}: frame on the app thread (update to presented): median {Percentile(_frames, _frameCount, 0.5):F3} ms, p90 {Percentile(_frames, _frameCount, 0.9):F3} ms over {_frameCount}");
+        if (_inputCount > 0)
+            Console.WriteLine($"{app}: input to presented: median {Percentile(_inputs, _inputCount, 0.5):F2} ms, max {Percentile(_inputs, _inputCount, 1):F2} ms over {_inputCount} (the display adds its present to shown)");
+    }
+
+    private static double Percentile(double[] values, int count, double p)
+    {
+        Array.Sort(values, 0, count);
+        return values[Math.Min(count - 1, (int)(p * count))];
+    }
 }
 
 /// <summary>
