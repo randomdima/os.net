@@ -37,6 +37,7 @@ namespace OsNet.Host
             await Check("host.app_crash_contained", AppCrashContained);
             await Check("host.app_output_captured", AppOutputCaptured);
             await Check("host.app_changes_announced", AppChangesAnnounced);
+            await Check("host.shell_session_streams", ShellSessionOverStreams);
             await Check("host.isolated_uses_service", IsolatedUsesService);
             await Check("host.isolated_contained", IsolatedContained);
             if (Gpu != null)
@@ -154,6 +155,22 @@ namespace OsNet.Host
             logger.LogInformation("app manager versions: {Before} before, {Started} after the start, {Unloaded} after the unload; waited {Waited}, woke {Woke}, cancelled {Cancelled}",
                 before, afterStart, afterUnload, waited, woke, cancelled);
             return waited && woke && afterStart > before && afterUnload >= afterStart + 2 && unloaded && cancelled;
+        }
+
+        /// <summary>
+        /// A shell session over an app's reader and writer (System-UI-Plan.md U5.1): the console's commands, the output of
+        /// the app it runs in its writer, and its end at the end of input.
+        /// </summary>
+        private async Task<bool> ShellSessionOverStreams()
+        {
+            var output = new System.IO.StringWriter();
+            var input = new System.IO.StringReader("echo from the session\nrun hello\nuptime\nnosuch\n");
+            Task session = services.GetRequiredService<OsNet.Apps.IShell>().RunSessionAsync(input, output);
+            bool ended = await Task.WhenAny(session, Task.Delay(30_000)) == session && session.IsCompletedSuccessfully;
+            string text = output.ToString();
+            logger.LogInformation("a shell session over streams wrote {Length} characters: {Text}", text.Length, text.Replace("\n", "|"));
+            return ended && text.Contains(ShellSession.Prompt) && text.Contains("from the session") && text.Contains("Hello from IL on os.net!")
+                && text.Contains("hello exited with 0") && text.Contains("up ") && text.Contains("unknown command: nosuch");
         }
 
         /// <summary>Whether <paramref name="app"/>'s load context is reclaimed within half a minute of its stop.</summary>

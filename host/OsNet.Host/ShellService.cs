@@ -1,14 +1,9 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using OsNet.Apps;
-using OsNet.Drivers.Pci;
-using OsNet.Network;
-using OsNet.Power;
 using OsNet.Runtime;
 
 namespace OsNet.Host
@@ -18,13 +13,8 @@ namespace OsNet.Host
     /// new one. A failed session is logged and restarted, until <see cref="ShellOptions.MaxFailures"/> failures within
     /// the window: then the host stops with exit code 1 and the nucleus's recovery shell takes over.
     /// </summary>
-    internal sealed class ShellService(IAppManager apps, IPowerControl power, IConfiguration configuration,
-        IHostApplicationLifetime lifetime, PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
-        IOptions<ShellOptions> options, ILogger<ShellService> logger) : IHostedService
+    internal sealed class ShellService(ShellSessions sessions, IHostApplicationLifetime lifetime, IOptions<ShellOptions> options, ILogger<ShellService> logger) : IHostedService
     {
-        /// <summary>Apps run on the shell's thread, and RyuJIT compiles on the calling thread's stack (deeply, for Roslyn).</summary>
-        private const int StackBytes = 1024 * 1024;
-
         private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
 
         private readonly TaskCompletionSource _stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -36,7 +26,7 @@ namespace OsNet.Host
                 _stopped.TrySetResult();
                 return Task.CompletedTask;
             }
-            new Thread(Supervise, StackBytes) { Name = "shell" }.Start();
+            new Thread(Supervise, ShellSessions.StackBytes) { Name = "shell" }.Start();
             return Task.CompletedTask;
         }
 
@@ -66,7 +56,7 @@ namespace OsNet.Host
                 {
                     try
                     {
-                        new ShellSession(apps, power, configuration, lifetime, devices, network, resolver, gpu, input, inputDevices).Run();
+                        sessions.Create().Run();
                     }
                     catch (Exception e)
                     {

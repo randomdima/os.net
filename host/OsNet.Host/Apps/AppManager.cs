@@ -41,9 +41,12 @@ namespace OsNet.Host.Apps
         private readonly ScreenService _screen;
         private readonly InputService _input;
 
+        private readonly IServiceProvider _hostServices;
+
         public AppManager(ServiceExports exports, ILoggerFactory loggers, IConfiguration configuration, IEnumerable<IAppResources> resources, ScreenService screen,
-            InputService input)
+            InputService input, IServiceProvider hostServices)
         {
+            _hostServices = hostServices;
             _screen = screen;
             _input = input;
             Exports = exports;
@@ -215,6 +218,7 @@ namespace OsNet.Host.Apps
             services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
             services.AddSingleton<IScreen>(_ => new AppScreen(_screen));
             services.AddSingleton<IInput>(_ => new AppInput(_input));
+            services.AddSingleton<IShell>(_ => _hostServices.GetRequiredService<ShellSessions>());     // late: the shell needs the app manager
             return services;
         }
 

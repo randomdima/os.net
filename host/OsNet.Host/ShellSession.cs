@@ -12,19 +12,30 @@ using OsNet.Power;
 
 namespace OsNet.Host
 {
-    /// <summary>One interactive session of the shell: reads commands from the console until <c>exit</c>, end of input or a stop.</summary>
+    /// <summary>
+    /// One interactive session of the shell: reads commands until <c>exit</c>, end of input or a stop. The console's
+    /// session reads and writes the console, and the apps it runs share it; a session over an app's reader and writer
+    /// (<see cref="IShell"/>, System-UI-Plan.md U5.1) captures the output of the apps it runs into its writer.
+    /// </summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices)
+        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
+        TextReader reader = null, TextWriter writer = null)
     {
         public const string Prompt = "os.net> ";
 
-        public void Run()
+        private readonly TextReader _input = reader ?? Console.In;
+        private readonly TextWriter _output = writer ?? Console.Out;
+
+        /// <summary>How the apps the session runs are started: captured into its writer, unless it is the console's.</summary>
+        private readonly AppStartOptions _appOptions = writer == null ? null : new AppStartOptions { CaptureOutput = true, ForwardOutput = writer };
+
+        public void Run(System.Threading.CancellationToken stopping = default)
         {
-            Console.WriteLine("os.net shell. Type 'help' for commands.");
-            while (!lifetime.ApplicationStopping.IsCancellationRequested)
+            _output.WriteLine("os.net shell. Type 'help' for commands.");
+            while (!lifetime.ApplicationStopping.IsCancellationRequested && !stopping.IsCancellationRequested)
             {
-                Console.Write(Prompt);
-                string line = Console.ReadLine();
+                _output.Write(Prompt);
+                string line = _input.ReadLine();
                 if (line == null)
                     return;
                 line = line.Trim();
@@ -44,38 +55,38 @@ namespace OsNet.Host
             switch (command)
             {
                 case "help":
-                    Console.WriteLine("  apps        list the apps (ramdisk and /disk/apps)");
-                    Console.WriteLine("  run APP ..  run an app with arguments and report its exit code (-i APP: isolated)");
-                    Console.WriteLine("  start APP . start an app in the background (-i APP: isolated)");
-                    Console.WriteLine("  ps          list the running apps");
-                    Console.WriteLine("  stop ID     stop a running app (by id or name)");
-                    Console.WriteLine("  echo TEXT   print TEXT");
-                    Console.WriteLine("  ls [DIR]    list a directory (default /)");
-                    Console.WriteLine("  cat FILE    print a text file");
-                    Console.WriteLine("  time        UTC wall-clock time");
-                    Console.WriteLine("  uptime      time since boot");
-                    Console.WriteLine("  cpu         busy CPU time, context switches, wake IPIs and timer interrupts since boot");
-                    Console.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
-                    Console.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
-                    Console.WriteLine("  profile S   sample every CPU from now (S=start), or report the samples to the nucleus log (S=report)");
-                    Console.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
-                    Console.WriteLine("  devices     PCI functions and the drivers bound to them");
-                    GpuCommands.Help();
-                    Console.WriteLine("  input       the input port: open queues, events delivered and unrouted");
-                    Console.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
-                    Console.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
-                    Console.WriteLine("  net         the network's configuration");
-                    Console.WriteLine("  ping ADDR   send ICMP echo requests");
-                    Console.WriteLine("  host NAME   resolve a name (DNS)");
-                    Console.WriteLine("  exit        end this session (a new one starts)");
-                    Console.WriteLine("  crash       fail the shell on purpose (it restarts)");
-                    Console.WriteLine("  recovery    stop the host and go to the nucleus's recovery shell");
-                    Console.WriteLine("  poweroff    stop the host, then the machine");
-                    Console.WriteLine("  reboot      stop the host, then restart the machine");
+                    _output.WriteLine("  apps        list the apps (ramdisk and /disk/apps)");
+                    _output.WriteLine("  run APP ..  run an app with arguments and report its exit code (-i APP: isolated)");
+                    _output.WriteLine("  start APP . start an app in the background (-i APP: isolated)");
+                    _output.WriteLine("  ps          list the running apps");
+                    _output.WriteLine("  stop ID     stop a running app (by id or name)");
+                    _output.WriteLine("  echo TEXT   print TEXT");
+                    _output.WriteLine("  ls [DIR]    list a directory (default /)");
+                    _output.WriteLine("  cat FILE    print a text file");
+                    _output.WriteLine("  time        UTC wall-clock time");
+                    _output.WriteLine("  uptime      time since boot");
+                    _output.WriteLine("  cpu         busy CPU time, context switches, wake IPIs and timer interrupts since boot");
+                    _output.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
+                    _output.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
+                    _output.WriteLine("  profile S   sample every CPU from now (S=start), or report the samples to the nucleus log (S=report)");
+                    _output.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
+                    _output.WriteLine("  devices     PCI functions and the drivers bound to them");
+                    GpuCommands.Help(_output);
+                    _output.WriteLine("  input       the input port: open queues, events delivered and unrouted");
+                    _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
+                    _output.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
+                    _output.WriteLine("  net         the network's configuration");
+                    _output.WriteLine("  ping ADDR   send ICMP echo requests");
+                    _output.WriteLine("  host NAME   resolve a name (DNS)");
+                    _output.WriteLine("  exit        end this session (a new one starts)");
+                    _output.WriteLine("  crash       fail the shell on purpose (it restarts)");
+                    _output.WriteLine("  recovery    stop the host and go to the nucleus's recovery shell");
+                    _output.WriteLine("  poweroff    stop the host, then the machine");
+                    _output.WriteLine("  reboot      stop the host, then restart the machine");
                     return true;
                 case "apps":
                     foreach (string app in apps.List())
-                        Console.WriteLine("  " + app);
+                        _output.WriteLine("  " + app);
                     return true;
                 case "run":
                     RunApp(argument);
@@ -90,7 +101,7 @@ namespace OsNet.Host
                     StopApp(argument);
                     return true;
                 case "echo":
-                    Console.WriteLine(argument);
+                    _output.WriteLine(argument);
                     return true;
                 case "ls":
                     List(argument.Length == 0 ? "/" : argument);
@@ -99,40 +110,40 @@ namespace OsNet.Host
                     Print(argument);
                     return true;
                 case "time":
-                    Console.WriteLine(DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss") + " UTC");
+                    _output.WriteLine(DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss") + " UTC");
                     return true;
                 case "cpu":
-                    Console.WriteLine("  " + Nucleus.CpuTimes());
+                    _output.WriteLine("  " + Nucleus.CpuTimes());
                     return true;
                 case "uptime":
-                    Console.WriteLine($"  up {Environment.TickCount64 / 1000.0:F3} s");
+                    _output.WriteLine($"  up {Environment.TickCount64 / 1000.0:F3} s");
                     return true;
                 case "gc":
-                    Console.WriteLine("  " + Nucleus.GcStatistics(argument == "reset").Replace("\n", "\n  "));
+                    _output.WriteLine("  " + Nucleus.GcStatistics(argument == "reset").Replace("\n", "\n  "));
                     return true;
                 case "profile":
                     if (argument is "start" or "report")
                     {
                         Nucleus.Profile(argument == "start" ? 0 : 1);
-                        Console.WriteLine(argument == "start" ? "  profiling" : "  profile written to the nucleus log");
+                        _output.WriteLine(argument == "start" ? "  profiling" : "  profile written to the nucleus log");
                     }
                     else
                     {
-                        Console.WriteLine("usage: profile start|report");
+                        _output.WriteLine("usage: profile start|report");
                     }
                     return true;
                 case "jitcache":
-                    Console.WriteLine("  " + Nucleus.CodeCacheStatistics());
+                    _output.WriteLine("  " + Nucleus.CodeCacheStatistics());
                     return true;
                 case "config":
                     ShowConfiguration(argument);
                     return true;
                 case "devices":
                     foreach (PciDevice device in devices.Devices)
-                        Console.WriteLine($"  {device.Function}{(device.Driver != null ? $"  {device.Driver} {device.Name}" : "")}");
+                        _output.WriteLine($"  {device.Function}{(device.Driver != null ? $"  {device.Driver} {device.Name}" : "")}");
                     return true;
                 case "gpu":
-                    gpu.Run(argument);
+                    gpu.Run(argument, _output);
                     return true;
                 case "input":
                     Input(argument);
@@ -160,7 +171,7 @@ namespace OsNet.Host
                     power.Request(PowerAction.Reboot);
                     return false;
                 default:
-                    Console.WriteLine($"unknown command: {command}");
+                    _output.WriteLine($"unknown command: {command}");
                     return true;
             }
         }
@@ -169,7 +180,7 @@ namespace OsNet.Host
         {
             if (commandLine.Length == 0)
             {
-                Console.WriteLine("usage: run APP [ARGUMENTS]");
+                _output.WriteLine("usage: run APP [ARGUMENTS]");
                 return;
             }
             string app = Apps.AppManager.WithoutFlags(commandLine, out _).Split(' ', 2)[0];
@@ -177,14 +188,15 @@ namespace OsNet.Host
             int exitCode;
             try
             {
-                exitCode = apps.Run(commandLine);
+                IRunningApp started = apps.Start(commandLine, _appOptions);
+                exitCode = started == null ? IAppManager.NotFound : started.Completion.GetAwaiter().GetResult();
             }
             catch (InvalidOperationException e)
             {
-                Console.WriteLine($"run: {e.Message}");
+                _output.WriteLine($"run: {e.Message}");
                 return;
             }
-            Console.WriteLine(exitCode == IAppManager.NotFound
+            _output.WriteLine(exitCode == IAppManager.NotFound
                 ? $"no app named '{app}'"
                 : $"  {app} exited with {exitCode} after {watch.ElapsedMilliseconds} ms");
         }
@@ -193,28 +205,28 @@ namespace OsNet.Host
         {
             if (commandLine.Length == 0)
             {
-                Console.WriteLine("usage: start APP [ARGUMENTS]");
+                _output.WriteLine("usage: start APP [ARGUMENTS]");
                 return;
             }
             IRunningApp app;
             try
             {
-                app = apps.Start(commandLine);
+                app = apps.Start(commandLine, _appOptions);
             }
             catch (InvalidOperationException e)
             {
-                Console.WriteLine($"start: {e.Message}");
+                _output.WriteLine($"start: {e.Message}");
                 return;
             }
-            Console.WriteLine(app == null ? $"no app named '{Apps.AppManager.WithoutFlags(commandLine, out _).Split(' ', 2)[0]}'"
+            _output.WriteLine(app == null ? $"no app named '{Apps.AppManager.WithoutFlags(commandLine, out _).Split(' ', 2)[0]}'"
                 : $"  started {app.Name} as {app.Id}{(app.Isolated ? " (isolated)" : "")}");
         }
 
         private void ListRunning()
         {
-            Console.WriteLine($"  {"ID",4}  {"NAME",-16} {"STATE",-10} {"UP",9}  FDS");
+            _output.WriteLine($"  {"ID",4}  {"NAME",-16} {"STATE",-10} {"UP",9}  FDS");
             foreach (IRunningApp app in apps.Running)
-                Console.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s  {app.OpenDescriptors}{(app.Isolated ? "  isolated" : "")}");
+                _output.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s  {app.OpenDescriptors}{(app.Isolated ? "  isolated" : "")}");
         }
 
         private void StopApp(string id)
@@ -222,12 +234,12 @@ namespace OsNet.Host
             IRunningApp app = id.Length == 0 ? null : apps.Find(id);
             if (app == null)
             {
-                Console.WriteLine(id.Length == 0 ? "usage: stop ID|NAME" : $"no running app '{id}'");
+                _output.WriteLine(id.Length == 0 ? "usage: stop ID|NAME" : $"no running app '{id}'");
                 return;
             }
             var watch = Stopwatch.StartNew();
             int exitCode = app.StopAsync().GetAwaiter().GetResult();
-            Console.WriteLine($"  {app.Name} ({app.Id}) stopped with {exitCode} after {watch.ElapsedMilliseconds} ms");
+            _output.WriteLine($"  {app.Name} ({app.Id}) stopped with {exitCode} after {watch.ElapsedMilliseconds} ms");
         }
 
         /// <summary>The input port's counters, or a synthetic event posted as a driver would (Input-Plan.md I1).</summary>
@@ -241,7 +253,7 @@ namespace OsNet.Host
                 NamedKey key = text != 0 ? NamedKey.Character : NamedKey.Unidentified;
                 input.Post(new InputEvent(InputEventKind.KeyDown, now) { Code = (ushort)usage, Key = key, Text = text });
                 input.Post(new InputEvent(InputEventKind.KeyUp, now) { Code = (ushort)usage, Key = key });
-                Console.WriteLine($"input: key {usage:x2} sent");
+                _output.WriteLine($"input: key {usage:x2} sent");
                 return;
             }
             if (words.Length == 4 && words[0] == "send" && words[1] == "click" && int.TryParse(words[2], out int x) && int.TryParse(words[3], out int y))
@@ -249,25 +261,25 @@ namespace OsNet.Host
                 input.Post(new InputEvent(InputEventKind.PointerMove, now) { X = x, Y = y });
                 input.Post(new InputEvent(InputEventKind.ButtonDown, now) { X = x, Y = y, Button = PointerButton.Left });
                 input.Post(new InputEvent(InputEventKind.ButtonUp, now) { X = x, Y = y, Button = PointerButton.Left });
-                Console.WriteLine($"input: click at {x},{y} sent");
+                _output.WriteLine($"input: click at {x},{y} sent");
                 return;
             }
             if (words.Length is 1 or 2 && words[0] == "layout")
             {
                 if (words.Length == 2 && !input.SetLayout(words[1]))
-                    Console.WriteLine($"input: no layout {words[1]} ({string.Join(", ", OsNet.Drivers.Input.KeyboardLayout.Available)})");
+                    _output.WriteLine($"input: no layout {words[1]} ({string.Join(", ", OsNet.Drivers.Input.KeyboardLayout.Available)})");
                 else
-                    Console.WriteLine($"input: layout {input.Layout}");
+                    _output.WriteLine($"input: layout {input.Layout}");
                 return;
             }
             if (words.Length > 0)
             {
-                Console.WriteLine("input: usage: input [send key USAGE [CHAR] | send click X Y | layout [NAME]]");
+                _output.WriteLine("input: usage: input [send key USAGE [CHAR] | send click X Y | layout [NAME]]");
                 return;
             }
-            Console.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted; " +
+            _output.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted; " +
                 $"layout {input.Layout}, locks {input.Modifiers & (KeyModifiers.CapsLock | KeyModifiers.NumLock)}");
-            Console.Write(inputDevices.Describe());
+            _output.Write(inputDevices.Describe());
 
             static bool TryNumber(string text, out int value)
                 => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -279,24 +291,24 @@ namespace OsNet.Host
         {
             if (!network.HasInterface)
             {
-                Console.WriteLine("  no interface: loopback only");
+                _output.WriteLine("  no interface: loopback only");
                 return;
             }
-            Console.WriteLine($"  MAC {Convert.ToHexString(network.MacAddress).ToLowerInvariant()}, {network.Dropped} frames dropped");
-            Console.WriteLine($"  address {IPv4.Format(network.Address)} mask {IPv4.Format(network.SubnetMask)} gateway {IPv4.Format(network.Gateway)} dns {IPv4.Format(network.DnsServer)}");
+            _output.WriteLine($"  MAC {Convert.ToHexString(network.MacAddress).ToLowerInvariant()}, {network.Dropped} frames dropped");
+            _output.WriteLine($"  address {IPv4.Format(network.Address)} mask {IPv4.Format(network.SubnetMask)} gateway {IPv4.Format(network.Gateway)} dns {IPv4.Format(network.DnsServer)}");
         }
 
         private void Ping(string target)
         {
             if (!IPv4.TryParse(target, out uint address))
             {
-                Console.WriteLine("usage: ping A.B.C.D");
+                _output.WriteLine("usage: ping A.B.C.D");
                 return;
             }
             for (ushort sequence = 1; sequence <= 3; sequence++)
             {
                 long milliseconds = network.Ping(address, sequence);
-                Console.WriteLine(milliseconds < 0
+                _output.WriteLine(milliseconds < 0
                     ? $"  no reply from {target}: seq {sequence}"
                     : $"  reply from {target}: seq {sequence} time {milliseconds} ms");
             }
@@ -306,52 +318,52 @@ namespace OsNet.Host
         {
             if (name.Length == 0)
             {
-                Console.WriteLine("usage: host NAME");
+                _output.WriteLine("usage: host NAME");
                 return;
             }
             DnsResolver.Status status = resolver.Resolve(name, out string canonicalName, out uint[] addresses);
             if (status != DnsResolver.Status.Success)
             {
-                Console.WriteLine($"  {name}{status switch { DnsResolver.Status.NoName => ": not found", DnsResolver.Status.TryAgain => ": no answer from the DNS server", _ => ": lookup failed" }}");
+                _output.WriteLine($"  {name}{status switch { DnsResolver.Status.NoName => ": not found", DnsResolver.Status.TryAgain => ": no answer from the DNS server", _ => ": lookup failed" }}");
                 return;
             }
             if (!canonicalName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                Console.WriteLine($"  {name} is an alias for {canonicalName}");
+                _output.WriteLine($"  {name} is an alias for {canonicalName}");
             foreach (uint address in addresses)
-                Console.WriteLine($"  {canonicalName} has address {IPv4.Format(address)}");
+                _output.WriteLine($"  {canonicalName} has address {IPv4.Format(address)}");
         }
 
         private void ShowConfiguration(string section)
         {
             IConfiguration root = section.Length == 0 ? configuration : configuration.GetSection(section);
             foreach ((string key, string value) in root.AsEnumerable(makePathsRelative: false).Where(entry => entry.Value != null).OrderBy(entry => entry.Key))
-                Console.WriteLine($"  {key} = {value}");
+                _output.WriteLine($"  {key} = {value}");
         }
 
-        private static void List(string path)
+        private void List(string path)
         {
             try
             {
                 foreach (string directory in Directory.GetDirectories(path))
-                    Console.WriteLine($"  {Path.GetFileName(directory)}/");
+                    _output.WriteLine($"  {Path.GetFileName(directory)}/");
                 foreach (string file in Directory.GetFiles(path))
-                    Console.WriteLine($"  {Path.GetFileName(file),-32} {new FileInfo(file).Length,10:N0} B");
+                    _output.WriteLine($"  {Path.GetFileName(file),-32} {new FileInfo(file).Length,10:N0} B");
             }
             catch (IOException e)
             {
-                Console.WriteLine($"ls: {e.Message}");
+                _output.WriteLine($"ls: {e.Message}");
             }
         }
 
-        private static void Print(string path)
+        private void Print(string path)
         {
             try
             {
-                Console.Write(File.ReadAllText(path));
+                _output.Write(File.ReadAllText(path));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Console.WriteLine($"cat: {e.Message}");
+                _output.WriteLine($"cat: {e.Message}");
             }
         }
     }

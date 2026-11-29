@@ -23,20 +23,41 @@ namespace OsNet.Host
         private VirtioGpuResource _cursor;
         private VirtioGpu _cursorOwner;
 
-        public static void Help()
+        /// <summary>The session the command runs for (<see cref="Run"/>): its writer, the console's otherwise.</summary>
+        [ThreadStatic]
+        private static System.IO.TextWriter t_out;
+
+        private static System.IO.TextWriter Out => t_out ?? Console.Out;
+
+        public static void Help(System.IO.TextWriter output)
         {
-            Console.WriteLine("  gpu [CMD]   the virtio-gpu: info; pattern [S]: colour bars for S s; cursor [hide];");
-            Console.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings;");
-            Console.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d;");
-            Console.WriteLine("              present [blob|copy]: how new swapchains present (scan out in place, or copy)");
+            t_out = output;
+            Out.WriteLine("  gpu [CMD]   the virtio-gpu: info; pattern [S]: colour bars for S s; cursor [hide];");
+            Out.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings;");
+            Out.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d;");
+            Out.WriteLine("              present [blob|copy]: how new swapchains present (scan out in place, or copy)");
+            t_out = null;
         }
 
-        public void Run(string argument)
+        public void Run(string argument, System.IO.TextWriter output)
+        {
+            t_out = output;
+            try
+            {
+                Run(argument);
+            }
+            finally
+            {
+                t_out = null;
+            }
+        }
+
+        private void Run(string argument)
         {
             var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
             if (gpu == null)
             {
-                Console.WriteLine("gpu: no virtio-gpu (boot with tools/qemu.sh --gpu=2d)");
+                Out.WriteLine("gpu: no virtio-gpu (boot with tools/qemu.sh --gpu=2d)");
                 return;
             }
             string[] words = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -79,40 +100,40 @@ namespace OsNet.Host
                             Present(words.Length > 1 ? words[1] : null);
                             break;
                         default:
-                            Console.WriteLine($"gpu: unknown command {command}");
+                            Out.WriteLine($"gpu: unknown command {command}");
                             break;
                     }
                 }
             }
             catch (Exception e) when (e is VirtioGpuException or NotSupportedException or OutOfMemoryException or TimeoutException)
             {
-                Console.WriteLine($"gpu: {e.Message}");
+                Out.WriteLine($"gpu: {e.Message}");
             }
         }
 
         private static void Info(VirtioGpu gpu)
         {
-            Console.WriteLine($"  gpu0 at {gpu.Address}: {gpu.Scanouts} scanout(s), EDID {(gpu.HasEdid ? "yes" : "no")}, " +
+            Out.WriteLine($"  gpu0 at {gpu.Address}: {gpu.Scanouts} scanout(s), EDID {(gpu.HasEdid ? "yes" : "no")}, " +
                               $"{(gpu.UsesInterrupts ? "interrupts" : "polling")}");
             DisplayMode mode = gpu.Mode(0);
-            Console.WriteLine($"  display 0 asks for {mode.Width}x{mode.Height}{(mode.Enabled ? "" : " (disabled)")}");
+            Out.WriteLine($"  display 0 asks for {mode.Width}x{mode.Height}{(mode.Enabled ? "" : " (disabled)")}");
             if (Edid.TryPreferredMode(gpu.GetEdid(0), out int width, out int height))
-                Console.WriteLine($"  edid: preferred {width}x{height}");
+                Out.WriteLine($"  edid: preferred {width}x{height}");
             VirtioGpuScanout scanout = gpu.Scanout;
             if (scanout != null)
-                Console.WriteLine($"  scanout 0: {scanout.Width}x{scanout.Height}, {scanout.Presents} presents ({scanout.PresentedBytes >> 10} KiB), " +
+                Out.WriteLine($"  scanout 0: {scanout.Width}x{scanout.Height}, {scanout.Presents} presents ({scanout.PresentedBytes >> 10} KiB), " +
                                   $"{scanout.ModeChanges} mode changes, {scanout.Errors} errors{(scanout.LastError != null ? " (last: " + scanout.LastError + ")" : "")}");
-            Console.WriteLine($"  commands {gpu.Commands}, errors {gpu.Errors}, fences {gpu.CompletedFence}/{gpu.LastFence}, " +
+            Out.WriteLine($"  commands {gpu.Commands}, errors {gpu.Errors}, fences {gpu.CompletedFence}/{gpu.LastFence}, " +
                               $"cursor commands {gpu.CursorCommands} ({gpu.CursorDropped} dropped), display events {gpu.DisplayEvents}");
             if (!gpu.Has3D)
                 return;
-            Console.WriteLine($"  3D: context-init {(gpu.HasContextInit ? "yes" : "no")}, blobs {(gpu.HasBlobs ? "yes" : "no")}, capsets {string.Join(", ", gpu.Capsets.Select(c => c.Name))}");
+            Out.WriteLine($"  3D: context-init {(gpu.HasContextInit ? "yes" : "no")}, blobs {(gpu.HasBlobs ? "yes" : "no")}, capsets {string.Join(", ", gpu.Capsets.Select(c => c.Name))}");
             if (gpu.HostVisibleBar is { } bar)
-                Console.WriteLine($"  host-visible: {gpu.HostVisibleBytes >> 20} MiB ({gpu.HostVisibleFree >> 20} MiB free) in BAR {bar.Index}: " +
+                Out.WriteLine($"  host-visible: {gpu.HostVisibleBytes >> 20} MiB ({gpu.HostVisibleFree >> 20} MiB free) in BAR {bar.Index}: " +
                                   $"{bar.Size >> 20} MiB at 0x{bar.Address:x}{(bar.Is64Bit ? ", 64-bit" : "")}{(bar.Prefetchable ? ", prefetchable" : "")}");
-            Console.WriteLine($"  contexts {gpu.LiveContexts}, blobs {gpu.LiveBlobs}, submissions {gpu.Submissions}");
+            Out.WriteLine($"  contexts {gpu.LiveContexts}, blobs {gpu.LiveBlobs}, submissions {gpu.Submissions}");
             if (OsNet.Vulkan.FrontEnd.VulkanDriver.Current is { Backend: { } backend } vulkan)
-                Console.WriteLine($"  vulkan on {backend.Name}: instances {vulkan.LiveInstances}, objects {vulkan.LiveObjects}, " +
+                Out.WriteLine($"  vulkan on {backend.Name}: instances {vulkan.LiveInstances}, objects {vulkan.LiveObjects}, " +
                                   $"released with their apps {vulkan.ReleasedInstances}, invalid calls {vulkan.InvalidCalls}; swapchains {(vulkan.BlobScanout ? "scan out in place" : "copy")}");
         }
 
@@ -120,23 +141,23 @@ namespace OsNet.Host
         {
             if (OsNet.Vulkan.FrontEnd.VulkanDriver.Current is not { } vulkan)
             {
-                Console.WriteLine("gpu: no Vulkan");
+                Out.WriteLine("gpu: no Vulkan");
                 return;
             }
             if (how is "blob" or "copy")
                 vulkan.BlobScanout = how == "blob";
-            Console.WriteLine($"gpu: new swapchains {(vulkan.BlobScanout ? "scan their images out in place (blob scanout)" : "copy their images into the screen's surface")}");
+            Out.WriteLine($"gpu: new swapchains {(vulkan.BlobScanout ? "scan their images out in place (blob scanout)" : "copy their images into the screen's surface")}");
         }
 
         private static void Capsets(VirtioGpu gpu)
         {
             if (gpu.Capsets.Count == 0)
-                Console.WriteLine("gpu: no capsets (a 2D device)");
+                Out.WriteLine("gpu: no capsets (a 2D device)");
             foreach (VirtioGpuCapset capset in gpu.Capsets)
             {
-                Console.WriteLine($"  capset {capset.Id} {capset.Name}: version {capset.MaxVersion}, {capset.MaxSize} bytes");
+                Out.WriteLine($"  capset {capset.Id} {capset.Name}: version {capset.MaxVersion}, {capset.MaxSize} bytes");
                 if (capset.Id == VirtioGpuCapset.Venus && VenusCapset.TryParse(gpu.GetCapset(capset.Id), out VenusCapset venus))
-                    Console.WriteLine($"    venus: wire format {venus.WireFormatVersion}, vk.xml {VenusCapset.VulkanVersion(venus.VkXmlVersion)}, " +
+                    Out.WriteLine($"    venus: wire format {venus.WireFormatVersion}, vk.xml {VenusCapset.VulkanVersion(venus.VkXmlVersion)}, " +
                                       $"command serialization {venus.CommandSerializationSpecVersion}, venus protocol {venus.VenusProtocolSpecVersion}, " +
                                       $"blob id 0 {(venus.SupportsBlobId0 ? "yes" : "no")}, wait syncs {(venus.AllowVkWaitSyncs ? "yes" : "no")}, " +
                                       $"timelines {(venus.SupportsMultipleTimelines ? "yes" : "no")}, guest vram {(venus.UseGuestVram ? "yes" : "no")}");
@@ -149,7 +170,7 @@ namespace OsNet.Host
             using var probe = new VenusProbe(gpu);
             uint direct = probe.EnumerateDirect();
             uint indirect = probe.EnumerateThroughBlob();
-            Console.WriteLine($"gpu: venus context {probe.Context.Id}: vkEnumerateInstanceVersion {VenusCapset.VulkanVersion(direct)} (submitted), " +
+            Out.WriteLine($"gpu: venus context {probe.Context.Id}: vkEnumerateInstanceVersion {VenusCapset.VulkanVersion(direct)} (submitted), " +
                               $"{VenusCapset.VulkanVersion(indirect)} (from the blob); reply blob {probe.Blob.Id} at 0x{probe.Blob.Offset:x} ({probe.Blob.Caching})");
         }
 
@@ -171,7 +192,7 @@ namespace OsNet.Host
             int wrong = 0;
             for (int i = 0; i < bytes.Length; i++)
                 wrong += bytes[i] == (byte)(i * 7 + (i >> 12)) ? 0 : 1;
-            Console.WriteLine($"gpu: blob {blob.Id} (4096 KiB, {blob.Caching}) written at 0x{first:x}, read back at 0x{blob.Offset:x}: " +
+            Out.WriteLine($"gpu: blob {blob.Id} (4096 KiB, {blob.Caching}) written at 0x{first:x}, read back at 0x{blob.Offset:x}: " +
                               $"{(wrong == 0 ? "all bytes match" : wrong + " bytes differ")}");
         }
 
@@ -184,7 +205,7 @@ namespace OsNet.Host
             {
                 DrawBars(image);
                 scanout.Show(image);
-                Console.WriteLine($"gpu: pattern on screen {image.Width}x{image.Height}");
+                Out.WriteLine($"gpu: pattern on screen {image.Width}x{image.Height}");
                 Thread.Sleep(seconds * 1000);
             }
             finally
@@ -192,7 +213,7 @@ namespace OsNet.Host
                 scanout.Show(null);
                 gpu.Destroy(image);
             }
-            Console.WriteLine("gpu: pattern done");
+            Out.WriteLine("gpu: pattern done");
         }
 
         private static void DrawBars(VirtioGpuResource image)
@@ -217,7 +238,7 @@ namespace OsNet.Host
             {
                 gpu.UpdateCursor(0, null, 0, 0, 0, 0);
                 WaitForCursor(gpu);
-                Console.WriteLine("gpu: cursor hidden");
+                Out.WriteLine("gpu: cursor hidden");
                 return;
             }
             if (_cursor == null)
@@ -236,7 +257,7 @@ namespace OsNet.Host
                 Thread.Sleep(10);
             }
             bool consumed = WaitForCursor(gpu);
-            Console.WriteLine($"gpu: cursor defined and moved {moves} times; {(consumed ? "all consumed" : "commands still pending")}, " +
+            Out.WriteLine($"gpu: cursor defined and moved {moves} times; {(consumed ? "all consumed" : "commands still pending")}, " +
                               $"{gpu.CursorDropped} dropped");
         }
 
@@ -251,11 +272,11 @@ namespace OsNet.Host
         {
             VirtioGpuScanout scanout = gpu.Scanout ?? throw new VirtioGpuException(0, "no scanout is open");
             int changes = scanout.ModeChanges;
-            Console.WriteLine("gpu: waiting for a mode change");
+            Out.WriteLine("gpu: waiting for a mode change");
             var clock = Stopwatch.StartNew();
             while (scanout.ModeChanges == changes && clock.ElapsedMilliseconds < seconds * 1000L)
                 Thread.Sleep(20);
-            Console.WriteLine(scanout.ModeChanges != changes
+            Out.WriteLine(scanout.ModeChanges != changes
                 ? $"gpu: mode {scanout.Width}x{scanout.Height} after {clock.ElapsedMilliseconds} ms"
                 : $"gpu: no mode change within {seconds} s");
         }
@@ -296,7 +317,7 @@ namespace OsNet.Host
                 gpu.Destroy(image);
             }
             foreach (string result in results)
-                Console.WriteLine(result);
+                Out.WriteLine(result);
         }
 
         /// <summary>
@@ -331,7 +352,7 @@ namespace OsNet.Host
                 }),
             ];
             foreach (string result in results)
-                Console.WriteLine(result);
+                Out.WriteLine(result);
         }
 
         /// <summary>
