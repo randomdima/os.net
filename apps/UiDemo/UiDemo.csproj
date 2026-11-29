@@ -7,6 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
+    <!-- The fonts it uses, where they are packed per app (the APK): no italics. -->
+    <OsNetFonts>LiberationSans-Regular;LiberationSans-Bold;LiberationMono-Regular</OsNetFonts>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

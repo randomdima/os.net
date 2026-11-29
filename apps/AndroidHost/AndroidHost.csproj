@@ -24,6 +24,10 @@
          DomRenderer.AddComponentAsync<T>), so its warnings fold into one summary (IL2104), which is silenced. -->
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <NoWarn>$(NoWarn);IL2104</NoWarn>
+    <!-- Release size: no culture data (formats are the invariant culture's, whatever the phone's language), and no method
+         names for stack traces (a crash in the log shows addresses). Either can be turned back on for an app that needs it. -->
+    <InvariantGlobalization Condition="'$(InvariantGlobalization)' == ''">true</InvariantGlobalization>
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == ''">false</StackTraceSupport>
     <DebugType>none</DebugType>
     <!-- The app is a desktop Exe that uses Microsoft.AspNetCore.App; here it is a library, on the Razor packages below. -->
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
@@ -42,9 +46,21 @@
     <RuntimeHostConfigurationOption Include="OsNet.Ui.App.FindsPlatform" Value="false" Trim="true" />
     <IlcArg Include="--singlewarnassembly:Microsoft.AspNetCore.Components" />
   </ItemGroup>
-  <ItemGroup>
-    <AndroidAsset Include="../../third_party/fonts/liberation/*.ttf;../../third_party/fonts/liberation/LICENSE" Link="Assets/fonts/%(Filename)%(Extension)" />
-  </ItemGroup>
+  <!-- The fonts the app's project names in OsNetFonts (file names without .ttf, as written there: no conditions or imports),
+       else all of them, as assets with their licence. -->
+  <Target Name="OsNetAppFonts" BeforeTargets="BeforeBuild">
+    <XmlPeek XmlInputPath="$(OsNetAppProject)" Query="/Project/PropertyGroup/OsNetFonts/text()">
+      <Output TaskParameter="Result" PropertyName="_OsNetFonts" />
+    </XmlPeek>
+    <ItemGroup>
+      <_OsNetFont Include="$([MSBuild]::Unescape($(_OsNetFonts)))" />
+      <_OsNetFontFile Include="@(_OsNetFont->'../../third_party/fonts/liberation/%(Identity).ttf')" />
+      <_OsNetFontFile Include="../../third_party/fonts/liberation/*.ttf" Condition="'$(_OsNetFonts)' == ''" />
+      <AndroidAsset Include="@(_OsNetFontFile)" Link="Assets/fonts/%(_OsNetFontFile.Filename)%(_OsNetFontFile.Extension)" />
+      <AndroidAsset Include="../../third_party/fonts/liberation/LICENSE" Link="Assets/fonts/LICENSE" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(_OsNetFontFile.Identity)')" Text="$(OsNetApp) names a font there is none of: %(_OsNetFontFile.Identity)" />
+  </Target>
   <!-- The runtime option the host loads the app by, and the assembly kept whole: its assembly's name, which need not be its
        project's (uidemo, UiDemo). -->
   <Target Name="NameOsNetApp" DependsOnTargets="ResolveProjectReferences" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache;WriteIlcRspFileForCompilation">
