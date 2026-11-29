@@ -352,3 +352,15 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
 6. **System-test case registration.** A Python module per slice, or a data manifest.
 7. **Fixtures that reference upper layers.** For example `Hostile`, which needs `Greeting`: keep rule 5, or move `Greeting` to `4-apps/common`.
 8. **Index files.** Whether build manifests (`*.csproj`, `*.mk`) count as index files under rule 2. This plan assumes they do. Otherwise, each composition project needs a folder of its own, which costs a slot at the layer root.
+
+## 12. Progress
+
+As of 2026-11-29, on master. Each stage was checked with `make check` (and `venus-test` where the host GPU was quiet enough).
+
+- **Stage 0, done.** Baseline recorded; in-flight work committed; `common/build/check-structure.py`, `check-layers.py` and `check-links.py`; tools find the root by `global.json`.
+- **Stage 1, done.** Plans moved under their own names (decided: names are unique and stable, so references by name need no rewrite). `OS-Plan.md` stays whole in `common/`; the README became the index, its status log `common/Status.md`, its nucleus rules `1-boot/README.md`.
+- **Stages 2–4, done.** Every layer moved; each move is a renames-only commit followed by the path fixes, so history follows the files. The tree meets §4.1 everywhere (`make tree-check`, in the unit tier, enforcing).
+  - Deviations from §5: projects keep their names as folder names; `OsNet.Drivers`, `OsNet.Runtime` and `OsNet.Abstractions` sit whole in `3-system/common`, `OsNet.Host` in `3-system/host` (grouped by slice inside); the reference pages sit beside their images (`/disk/pages/*.png`, the HTML changed accordingly); `KernelTests.cs` (the in-image runner, with the M1 suites) sits in `2-runtime/common/image`.
+  - Host-side unit tests run as one project per layer (`<layer>/common/tests`) over each slice's `tests/unit`.
+- **Stage 5, in part.** The nucleus is its own assembly, `1-boot/OsNet.Nucleus.csproj`; its three upward calls became `UnloadingHooks`, `Panic.CheckedCodeName` and the recovery shell's move to `2-runtime/common/image`. Not done: the `OsNet.Runtime` split (Tech-Debt L1), the `OsNet.Abstractions` split (L6), the driver and service assembly granularity (open decision 2). They change public API or boot, and wait for a decision.
+- **Stage 6, in part.** The Makefile is split by layer (`<layer>/layer.mk`, `common/build/image.mk`, `common/build/tests.mk`); every target's dry run matched the single Makefile's. `Tech-Debt.md` is split by layer with an ID index in `common/`. Not done: the system test's cases by slice (open decision 6).
