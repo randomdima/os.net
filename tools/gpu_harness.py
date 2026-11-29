@@ -27,11 +27,12 @@ import sys
 import time
 import zlib
 from collections import namedtuple
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFERENCE_DIR = os.path.join(ROOT, "tests", "gpu-reference")
-BASELINE_FILE = os.path.join(ROOT, "tests", "gpu-baseline.json")
-OUTPUT_DIR = os.path.join(ROOT, "build", "gpu-harness")
+ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
+REFERENCE_DIR = os.path.join(ROOT, "tests/gpu-reference")
+BASELINE_FILE = os.path.join(ROOT, "tests/gpu-baseline.json")
+OUTPUT_DIR = os.path.join(ROOT, "build/gpu-harness")
 SKIP = 77
 
 # The screen size the harness sets before showing a scene, and the size of every reference.
@@ -76,8 +77,8 @@ APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot"
 
 # Where the guest's data disk keeps the reference pages and the fonts (the Makefile's disk image).
 GUEST_PAGES = "/disk/pages/"
-HOST_PAGES = os.path.join(ROOT, "tests", "ui-reference", "pages") + os.sep
-FONTS = os.path.join(ROOT, "third_party", "fonts", "liberation")
+HOST_PAGES = os.path.join(ROOT, "tests/ui-reference/pages") + os.sep
+FONTS = os.path.join(ROOT, "third_party/fonts/liberation")
 
 
 def scene_arguments(name):
@@ -291,12 +292,12 @@ def render_references(names):
     if os.path.exists(manifest_path):
         with open(manifest_path) as f:
             manifest = json.load(f)
-    work = os.path.join(ROOT, "build", "gpu-reference")
+    work = os.path.join(ROOT, "build/gpu-reference")
     os.makedirs(REFERENCE_DIR, exist_ok=True)
     failures = 0
     for name in names:
         scene = SCENES[name]
-        build = os.path.join(ROOT, "build", "bin", APP_DIRS[scene.app], "Release", "net11.0")
+        build = os.path.join(ROOT, "build/bin", APP_DIRS[scene.app], "Release", "net11.0")
         if not os.path.exists(os.path.join(build, scene.app + ".dll")):
             print(f"gpu-harness: {name}: {scene.app}.dll is not built; run `make` first")
             return 1
@@ -306,7 +307,7 @@ def render_references(names):
         shutil.rmtree(app_dir, ignore_errors=True)
         shutil.copytree(build, app_dir)
         for framework in ("OsNet.Runtime", "OsNet.Abstractions"):
-            shutil.copy(os.path.join(ROOT, "build", "bin", framework, "Release", "net11.0", framework + ".dll"), app_dir)
+            shutil.copy(os.path.join(ROOT, "build/bin", framework, "Release", "net11.0", framework + ".dll"), app_dir)
         os.remove(os.path.join(app_dir, scene.app + ".deps.json"))
         if scene.page:
             shutil.copytree(FONTS, os.path.join(app_dir, "fonts"))     # the viewer's default fonts directory

@@ -50,10 +50,12 @@ import time
 import types
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.dont_write_bytecode = True                      # no __pycache__ in tools/
-import gpu_harness  # noqa: E402  (beside this script, which -I keeps off the path)
+ROOT = str(next(p for p in Path(__file__).resolve().parents if (p / "global.json").exists()))
+sys.path.insert(0, os.path.dirname(os.path.join(ROOT, "tools/gpu_harness.py")))
+sys.dont_write_bytecode = True                      # no __pycache__ beside the harness
+import gpu_harness  # noqa: E402  (-I keeps its folder off the path)
 
 PROMPT = b"os.net> "
 
@@ -177,7 +179,7 @@ def web_bench(machine, sequential=200, connections=8, seconds=10, quit=True):
     return []
 
 
-HTTP_LOAD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "bin", "HttpLoad", "Release", "net11.0", "http-load.dll")
+HTTP_LOAD = os.path.join(ROOT, "build/bin/HttpLoad/Release/net11.0/http-load.dll")
 
 
 def http_load(machine, connections, seconds, rate=None, warmup=1, path="/json"):
