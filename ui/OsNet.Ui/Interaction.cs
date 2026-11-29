@@ -21,8 +21,11 @@ namespace OsNet.Ui
         Focus,
         Blur,
 
-        /// <summary>A control's checkedness or value changed by the person.</summary>
+        /// <summary>A control's checkedness changed, or a text control's value as it lost the focus.</summary>
         Change,
+
+        /// <summary>A text control's value changed by an edit.</summary>
+        Input,
     }
 
     /// <summary>The keys the engine acts on; the rest arrive as <see cref="Other"/>, with their text when they have any.</summary>
@@ -152,7 +155,10 @@ namespace OsNet.Ui
             {
                 // HTML's focusing steps on a press: the nearest focusable, or none. A text control shows its focus however it got it.
                 Element focus = FocusableAncestor(target);
-                Focus(focus, visible: focus != null && FormControl.Of(focus)?.IsText == true);
+                bool text = focus != null && FormControl.Of(focus)?.IsText == true;
+                Focus(focus, visible: text);
+                if (text)
+                    PlaceCaret(FormControl.Of(focus), x, y, extend: false);
             }
         }
 
@@ -179,16 +185,139 @@ namespace OsNet.Ui
         /// A key went down. Tab and Shift+Tab move the focus along the sequential order; Enter activates a focused link or
         /// button; Space a focused button on its release (HTML §6.6, §4.10.6).
         /// </summary>
-        public void KeyDown(UiKey key, UiModifiers modifiers)
+        public void KeyDown(UiKey key, UiModifiers modifiers, int text = 0)
         {
             Element target = _focused ?? view.Document.DocumentElement;
             Dispatch(UiEventType.KeyDown, target, 0, 0, (int)key);
             if (key == UiKey.Tab && (modifiers & (UiModifiers.Control | UiModifiers.Alt | UiModifiers.Meta)) == 0)
+            {
                 Focus(NextInOrder(_focused, backwards: (modifiers & UiModifiers.Shift) != 0), visible: true);
+                if (_focused != null && FormControl.Of(_focused) is { IsText: true } tabbed)
+                    tabbed.SelectRange(0, tabbed.Value.Length);         // focus by Tab selects the text, as browsers do
+            }
+            else if (_focused != null && FormControl.Of(_focused) is { IsText: true, Disabled: false } editing)
+                Edit(editing, key, modifiers, text);
             else if (key == UiKey.Enter && _focused != null && (IsLink(_focused) || _focused.Tag == KnownAtoms.Button || FormControl.Of(_focused)?.Kind == ControlKind.InputButton))
                 Click(_focused, 0, 0);
             else if (!(key == UiKey.Space && _focused != null && IsSpaceActivated(_focused)) && FormControl.Of(_focused ?? view.Document.DocumentElement)?.IsText != true)
                 ScrollByKey(key, modifiers);        // a button keeps Space for itself, a text field its editing keys
+        }
+
+        /// <summary>Puts a text control's caret where a press at (x, y) is (U3.5 part 2 finds the character; for now its end).</summary>
+        private void PlaceCaret(FormControl control, int x, int y, bool extend)
+        {
+            control.Select(control.Value.Length, extend);
+            _caretSince = Clock();
+        }
+
+        /// <summary>The text cut or copied last, shared by every document in the process (a system clipboard is OS work, §4.7).</summary>
+        public static string Clipboard { get; set; } = "";
+
+        /// <summary>How long the caret blinks after the last key or move (then it stays on, and the page goes idle), and each phase.</summary>
+        public const int BlinkMilliseconds = 10_000, BlinkPhaseMilliseconds = 500;
+
+        /// <summary>The time in milliseconds the caret's blink follows; tests drive their own.</summary>
+        public Func<long> Clock { get; set; } = () => Environment.TickCount64;
+
+        private long _caretSince;
+        private string _valueAtFocus;
+
+        /// <summary>
+        /// A key in a focused text control (Interaction-Plan.md §4.7): text replaces the selection; Backspace and Delete
+        /// remove it or a character (a word with Ctrl); the arrows move the caret (by words with Ctrl, extending the
+        /// selection with Shift); Home and End go to the line's ends (the text's with Ctrl), Up and Down to the lines
+        /// around in a text area; Enter breaks a text area's line; Ctrl+A, C, X and V select all, copy, cut and paste.
+        /// </summary>
+        private void Edit(FormControl control, UiKey key, UiModifiers modifiers, int text)
+        {
+            bool shift = (modifiers & UiModifiers.Shift) != 0, control_ = (modifiers & UiModifiers.Control) != 0;
+            string before = control.Value;
+            int focus = control.Focus;
+            if (control_ && text is 'a' or 'A')
+                control.SelectRange(0, before.Length);
+            else if (control_ && text is 'c' or 'C' or 'x' or 'X')
+            {
+                if (control.HasSelection)
+                {
+                    Clipboard = control.SelectedText;
+                    if (text is 'x' or 'X')
+                        control.Insert("");
+                }
+            }
+            else if (control_ && text is 'v' or 'V')
+                control.Insert(Clipboard);
+            else if (text != 0 && (modifiers & (UiModifiers.Control | UiModifiers.Alt | UiModifiers.Meta)) == 0 && text >= ' ')
+                control.Insert(char.ConvertFromUtf32(text));
+            else
+            {
+                switch (key)
+                {
+                    case UiKey.Enter when control.Kind == ControlKind.TextArea:
+                        control.Insert("\n");
+                        break;
+                    case UiKey.Backspace:
+                        control.Delete(forward: false, word: control_);
+                        break;
+                    case UiKey.Delete:
+                        control.Delete(forward: true, word: control_);
+                        break;
+                    case UiKey.ArrowLeft or UiKey.ArrowRight:
+                    {
+                        bool right = key == UiKey.ArrowRight;
+                        int to = control.HasSelection && !shift && !control_ ? (right ? control.SelectionEnd : control.SelectionStart)
+                            : control_ ? (right ? control.NextWord(focus) : control.PreviousWord(focus))
+                            : right ? control.NextCharacter(focus) : control.PreviousCharacter(focus);
+                        control.Select(to, extend: shift);
+                        break;
+                    }
+                    case UiKey.Home or UiKey.End:
+                    {
+                        (int start, int end) = control_ ? (0, before.Length) : control.LineAt(focus);
+                        control.Select(key == UiKey.Home ? start : end, extend: shift);
+                        break;
+                    }
+                    case UiKey.ArrowUp or UiKey.ArrowDown:
+                    {
+                        // Up and Down keep the column in characters: line by line in a text area, to the ends in a field.
+                        (int start, int end) = control.LineAt(focus);
+                        int column = focus - start, to;
+                        if (key == UiKey.ArrowUp)
+                            to = start == 0 ? 0 : Math.Min(control.LineAt(start - 1).Start + column, start - 1);
+                        else if (end >= before.Length)
+                            to = before.Length;
+                        else
+                        {
+                            (int nextStart, int nextEnd) = control.LineAt(end + 1);
+                            to = Math.Min(nextStart + column, nextEnd);
+                        }
+                        control.Select(to, extend: shift);
+                        break;
+                    }
+                    default:
+                        return;
+                }
+            }
+            _caretSince = Clock();
+            if (control.Value != before)
+                Dispatch(UiEventType.Input, control.Element, 0, 0, -1);
+        }
+
+        /// <summary>
+        /// Advances the focused text control's caret blink (Interaction-Plan.md §4.7); returns the milliseconds until it next
+        /// changes, or -1 when it does not blink now, so the viewer waits no longer than that and an idle page stays idle.
+        /// </summary>
+        public int Tick()
+        {
+            if (_focused == null || FormControl.Of(_focused) is not { IsText: true } control)
+                return -1;
+            long elapsed = Clock() - _caretSince;
+            bool on = elapsed >= BlinkMilliseconds || elapsed / BlinkPhaseMilliseconds % 2 == 0;
+            if (on != control.CaretVisible)
+            {
+                control.CaretVisible = on;
+                control.Element.MarkDirty(NodeFlags.PaintDirty);
+            }
+            return elapsed >= BlinkMilliseconds ? -1 : (int)(BlinkPhaseMilliseconds - elapsed % BlinkPhaseMilliseconds);
         }
 
         public void KeyUp(UiKey key, UiModifiers modifiers)
@@ -216,6 +345,12 @@ namespace OsNet.Ui
                 Element old = _focused;
                 if (old.SetState(ElementState.Focus | ElementState.FocusVisible, false))
                     style.StateChanged(old, ElementState.Focus | ElementState.FocusVisible);
+                if (FormControl.Of(old) is { IsText: true } left)
+                {
+                    left.Element.MarkDirty(NodeFlags.PaintDirty);        // its caret and selection go
+                    if (left.Value != _valueAtFocus)
+                        Dispatch(UiEventType.Change, old, 0, 0, -1);     // HTML commits a text control's value as it loses the focus
+                }
                 Dispatch(UiEventType.Blur, old, 0, 0, -1);
             }
             _focused = element;
@@ -224,6 +359,12 @@ namespace OsNet.Ui
                 return;
             element.SetState(ElementState.Focus, true);
             element.SetState(ElementState.FocusVisible, visible);
+            if (FormControl.Of(element) is { IsText: true } entered)
+            {
+                _valueAtFocus = entered.Value;
+                _caretSince = Clock();
+                entered.Element.MarkDirty(NodeFlags.PaintDirty);
+            }
             style.StateChanged(element, ElementState.Focus | ElementState.FocusVisible);
             Dispatch(UiEventType.Focus, element, 0, 0, -1);
             if (visible)

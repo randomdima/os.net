@@ -125,8 +125,11 @@ static int Show(Page page, ViewerOptions options, CancellationToken stopping)
     // A frame is drawn only when the page changed (Interaction-Plan.md §4.1): input, or the screen's size, which is polled.
     while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
     {
-        if (!pointer.Process(250))
-            stopping.WaitHandle.WaitOne(250);
+        int blink = pointer.Tick();
+        int wait = blink >= 0 ? Math.Min(250, blink) : 250;
+        if (!pointer.Process(wait))
+            stopping.WaitHandle.WaitOne(wait);
+        pointer.Tick();
         if (pointer.TakeNavigation() is { } navigation && (navigation.Href != null ? session.Follow(navigation.Href) : session.Go(navigation.Steps)) is { } next)
         {
             page = next;
@@ -587,8 +590,11 @@ internal sealed class PagePointer : IDisposable
             _navigation = (null, key == UiKey.ArrowLeft ? -1 : 1);
             return;
         }
-        _interaction.KeyDown(key, modifiers);
+        _interaction.KeyDown(key, modifiers, e.Text);
     }
+
+    /// <summary>The caret's blink: milliseconds until the page next changes by itself, or -1 when it does not.</summary>
+    public int Tick() => _interaction?.Tick() ?? -1;
 
     public void Dispose() => _queue?.Dispose();
 }

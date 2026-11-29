@@ -448,3 +448,32 @@ Each stage is a commit with its own tests, and results go into §9.
   - Geometry matches Chromium exactly on all ten reference pages. 08 and 09 now join the exact-geometry test too.
   - The forms frame and both checked states differ from Chromium by 0.44% of pixels over 8 and 0.02% over 32. The worst pixel is Chromium's text-area resize grip, which the engine does not draw.
 - **Venus suite:** a tablet click on the checkbox turns it from white to the page's `:checked` blue, read back through VNC, and a click on the "Large" label checks its radio button. Both changes are printed. The suite's other htmlview steps pass alongside it.
+
+**U3.5 part 1 result (2026-11-29).** Editing text by keyboard: the model, the keys, the caret and selection, the blink.
+
+- **Model (`FormControl`):**
+  - A selection from an anchor to a focus, in UTF-16 positions that never split a surrogate pair.
+  - `Insert` replaces the selection; a field drops line breaks. `Delete` removes the selection, a character, or a word.
+  - Word steps are runs of letters, digits and underscores (§8's open decision, decided simple: not UAX 29). Lines are between line breaks in a text area and the whole value in a field.
+- **Keys (`Interaction.KeyDown`, which now takes the key's text):**
+  - Text replaces the selection. Enter breaks a text area's line.
+  - Backspace and Delete remove a character, or a word with Ctrl.
+  - Left and Right move the caret (collapsing a selection first), by words with Ctrl, extending with Shift.
+  - Home and End go to the line's ends, the text's with Ctrl. Up and Down keep the column in characters, line to line in a text area.
+  - Ctrl+A, C, X and V select all, copy, cut and paste, through `Interaction.Clipboard`: one string for the process (§4.7).
+  - Each edit raises `Input`; `Change` comes when an edited control loses the focus, as HTML commits it. Tab into a field selects its text.
+- **Painting:**
+  - The selection is a highlight (Chromium's focused colour) behind the glyphs.
+  - The caret is a 1 px line in the text's colour, in the fragment that holds its position, else the one ending there.
+  - A field's text moves by the least that keeps the caret in view (`FormControl.ScrollX`, worked out as the field is painted after a move) and never shows empty space past its end.
+- **The blink:** `Interaction.Tick` turns the caret on and off every 500 ms for 10 s after the last key or move, then leaves it on. It returns how long the viewer may wait, so an idle focused field goes idle. htmlview waits no longer than that, and passes keys' text on.
+- **Tests:** `EditingTests` covers:
+  - Tab's selection replaced by typing, with `Input` events, glyphs and the caret;
+  - character and word moves, deletes and selection;
+  - the clipboard between fields;
+  - a text area's lines, Enter, Up and Down;
+  - the blink on a fake clock;
+  - `Change` on blur only after an edit;
+  - a narrow field scrolling to the caret and back;
+  - a surrogate pair as one character.
+- **Left for part 2:** the caret and selection by pointer (press, drag, double click), and the check in the guest.

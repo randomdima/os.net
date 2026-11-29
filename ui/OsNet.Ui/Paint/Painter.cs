@@ -128,6 +128,11 @@ namespace OsNet.Ui.Paint
         /// <summary>Where <paramref name="box"/>'s content goes, the box being at (<paramref name="x"/>, <paramref name="y"/>): moved back by its scroll offset.</summary>
         private (int X, int Y) Content(LayoutBox box, int x, int y)
         {
+            if (box.Control == ControlKind.TextField && box.Element.Control is { } field)
+            {
+                Reveal(box, field);
+                return (x - field.ScrollX * LayoutUnits.PerPixel, y);
+            }
             if (scroll == null || box.Element == null || box == layout.Root || (box.PaintFlags & Clipping) == 0)
                 return (x, y);
             (int sx, int sy) = scroll.Offset(box.Element);
@@ -334,9 +339,22 @@ namespace OsNet.Ui.Paint
                         if (Visible(child.Style))
                         {
                             bool hittable = Hittable(child.Style);
-                            foreach (TextFragment fragment in child.Fragments)
+                            FormControl editing = parent.Control is ControlKind.TextField or ControlKind.TextArea
+                                && parent.Element.Control is { } control && (parent.Element.State & ElementState.Focus) != 0 ? control : null;
+                            int caret = editing != null && editing.CaretVisible ? CaretFragment(child.Fragments, editing.Focus) : -1;
+                            for (int f = 0; f < child.Fragments.Count; f++)
                             {
+                                TextFragment fragment = child.Fragments[f];
+                                if (editing is { HasSelection: true } && !child.Placeholder)
+                                    Highlight(fragment, editing.SelectionStart, editing.SelectionEnd, x, y);
                                 PaintText(child.Style, fragment, x, y, child.Placeholder);
+                                if (f == caret)
+                                {
+                                    // The caret: a pixel wide, the line's height, in the text's colour (no caret-color yet).
+                                    int at = Round(LayoutUnits.ToPixels(x + CaretX(fragment, child.Placeholder ? fragment.Start : editing.Focus)));
+                                    PixelRect line = Snap(x + fragment.Rect.X, y + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height);
+                                    _list.FillRect(new PixelRect(at, line.Y, 1, line.Height), default, ColorOf(child.Style, child.Style.Color));
+                                }
                                 if (hittable)
                                     _list.AddHitRegion(Snap(x + fragment.Rect.X, y + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height), child.Text.Parent as Element, HitPart.Text);
                             }
@@ -394,6 +412,76 @@ namespace OsNet.Ui.Paint
             uint color = placeholder ? PlaceholderColor : ColorOf(style, style.Color);
             _list.DrawGlyphs(Snap(left, containerY + fragment.Rect.Y, fragment.Rect.Width, fragment.Rect.Height),
                 new GlyphRun(fragment.Font, fragment.Size, color, first, fragment.Glyphs.Count));
+        }
+
+        // ---- editing: the caret and the selection (Interaction-Plan.md §4.7) ----
+
+        /// <summary>The colour behind selected text (Chromium's focused selection).</summary>
+        private const uint SelectionColor = 0xB4D5FEFF;
+
+        /// <summary>The fragment the caret at <paramref name="index"/> is drawn in: the one holding it, else the last one ending there; -1 when none.</summary>
+        private static int CaretFragment(List<TextFragment> fragments, int index)
+        {
+            int ending = -1;
+            for (int i = 0; i < fragments.Count; i++)
+            {
+                if (index >= fragments[i].Start && index < fragments[i].End)
+                    return i;
+                if (index == fragments[i].End)
+                    ending = i;
+            }
+            return fragments.Count == 0 ? -1 : ending >= 0 ? ending : index <= fragments[0].Start ? 0 : -1;
+        }
+
+        /// <summary>Where the caret before character <paramref name="index"/> of a fragment goes, in layout units in the fragment's container.</summary>
+        private static int CaretX(TextFragment fragment, int index)
+        {
+            ReadOnlySpan<TextGlyph> glyphs = fragment.Glyphs;
+            int first = glyphs.Length > 0 ? glyphs[0].Cluster : 0, target = index - fragment.Start;
+            float advance = 0;
+            foreach (TextGlyph glyph in glyphs)
+            {
+                if (glyph.Cluster - first < target)
+                    advance += glyph.Advance;
+            }
+            return fragment.Rect.X + LayoutUnits.FromPixels(advance);
+        }
+
+        /// <summary>The selected part of a fragment, as a rectangle behind its glyphs.</summary>
+        private void Highlight(TextFragment fragment, int start, int end, int x, int y)
+        {
+            int from = Math.Max(start, fragment.Start), to = Math.Min(end, fragment.End);
+            if (from >= to)
+                return;
+            int left = CaretX(fragment, from), right = CaretX(fragment, to);
+            _list.FillRect(Snap(x + left, y + fragment.Rect.Y, right - left, fragment.Rect.Height), default, SelectionColor);
+        }
+
+        /// <summary>
+        /// Moves a field's text (its <see cref="FormControl.ScrollX"/>) by the least that shows the caret, after an edit or a
+        /// caret move, and never further left than its end allows.
+        /// </summary>
+        private static void Reveal(LayoutBox box, FormControl field)
+        {
+            if (!field.RevealCaret)
+                return;
+            field.RevealCaret = false;
+            LayoutBox text = box.Children.Count > 0 ? box.Children[0] : null;
+            if (text == null || text.Kind != BoxKind.Text || text.Fragments.Count == 0 || text.Placeholder)
+            {
+                field.ScrollX = 0;
+                return;
+            }
+            TextFragment fragment = text.Fragments[0];
+            int caret = CaretX(fragment, field.Focus) / LayoutUnits.PerPixel, end = (fragment.Rect.X + fragment.Rect.Width) / LayoutUnits.PerPixel;
+            int left = box.ContentLeft / LayoutUnits.PerPixel, right = (box.ContentLeft + box.ContentWidth) / LayoutUnits.PerPixel - 1;
+            int scroll = field.ScrollX;
+            if (caret - scroll < left)
+                scroll = caret - left;
+            else if (caret - scroll > right)
+                scroll = caret - right;
+            scroll = Math.Min(scroll, Math.Max(0, end - right));
+            field.ScrollX = Math.Max(0, scroll);
         }
 
         // ---- backgrounds, borders and clips ----
