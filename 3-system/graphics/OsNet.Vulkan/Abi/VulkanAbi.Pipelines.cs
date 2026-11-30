@@ -824,10 +824,14 @@ namespace OsNet.Vulkan.Abi
         // ---- recording ----
 
         /// <summary>The command buffer a vkCmd* call records into, if it is recording; an invalid call fails the recording instead.</summary>
+        /// <remarks>
+        /// Device loss is not asked about per command (an interface call into the session each time): recording into a
+        /// lost device fails in the backend, which fails the recording, and vkEndCommandBuffer reports the loss.
+        /// </remarks>
         private static CommandBuffer Recording(nint handle, string function)
         {
             CommandBuffer buffer = Driver?.Get<CommandBuffer>((ulong)handle);
-            if (buffer == null || buffer.Instance.IsLost)
+            if (buffer == null)
                 return null;
             if (buffer.State == CommandBufferState.Recording)
                 return buffer;

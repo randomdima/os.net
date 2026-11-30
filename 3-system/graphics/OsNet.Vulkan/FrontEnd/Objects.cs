@@ -102,6 +102,8 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>Scratch for a submission's arrays; queues are externally synchronised (Vulkan's rule).</summary>
         public IGpuCommandBuffer[] Buffers = new IGpuCommandBuffer[16];
+        /// <summary>The front end's command buffers behind <see cref="Buffers"/>, for what a submission changes in them.</summary>
+        public CommandBuffer[] Submitted = new CommandBuffer[16];
         public GpuBatch[] Batches = new GpuBatch[4];
         public IGpuObject[] Waits = new IGpuObject[8];
         public uint[] WaitStages = new uint[8];

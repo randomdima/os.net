@@ -260,6 +260,7 @@ namespace OsNet.Vulkan.Abi
                 }
                 Grow(ref target.Batches, (int)submitCount);
                 Grow(ref target.Buffers, buffers);
+                Grow(ref target.Submitted, buffers);
                 Grow(ref target.Waits, waits);
                 Grow(ref target.WaitStages, waits);
                 Grow(ref target.Signals, signals);
@@ -281,19 +282,11 @@ namespace OsNet.Vulkan.Abi
                 try
                 {
                     target.Backend.Submit(batch.Submission, signal?.Signal);
+                    batch.Submitted();
                 }
                 finally
                 {
                     batch.Clear();
-                }
-                for (uint i = 0; i < submitCount; i++)
-                {
-                    for (uint j = 0; j < pSubmits[i].commandBufferCount; j++)
-                    {
-                        CommandBuffer buffer = Driver.Get<CommandBuffer>(pSubmits[i].pCommandBuffers[j]);
-                        if (buffer.OneTimeSubmit)
-                            buffer.State = CommandBufferState.Invalid;
-                    }
                 }
                 return VkResult.VK_SUCCESS;
             }
@@ -343,6 +336,7 @@ namespace OsNet.Vulkan.Abi
                     if (buffer == null || buffer.Device != device || buffer.State != CommandBufferState.Executable
                         || buffer.Level != VkCommandBufferLevel.VK_COMMAND_BUFFER_LEVEL_PRIMARY || buffer.Pool.Family != queue.Family)
                         return VkResult.VK_ERROR_VALIDATION_FAILED;
+                    queue.Submitted[_buffers] = buffer;
                     queue.Buffers[_buffers++] = buffer.Backend;
                 }
                 for (uint i = 0; i < signalCount; i++)
@@ -371,9 +365,20 @@ namespace OsNet.Vulkan.Abi
                 Clear();
             }
 
+            /// <summary>After the backend took the submission: one-time command buffers are spent.</summary>
+            public readonly void Submitted()
+            {
+                for (int i = 0; i < _buffers; i++)
+                {
+                    if (queue.Submitted[i].OneTimeSubmit)
+                        queue.Submitted[i].State = CommandBufferState.Invalid;
+                }
+            }
+
             public void Clear()
             {
                 Array.Clear(queue.Buffers, 0, _buffers);
+                Array.Clear(queue.Submitted, 0, _buffers);
                 Array.Clear(queue.Waits, 0, _waits);
                 Array.Clear(queue.Signals, 0, _signals);
                 Array.Clear(queue.Touched, 0, _touched);

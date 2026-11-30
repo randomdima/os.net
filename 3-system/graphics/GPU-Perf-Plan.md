@@ -4,7 +4,7 @@ How the parts of the GPU stack that every backend shares can do less work per fr
 
 The Venus encoder and the virtio-gpu driver are out of scope, except where a change to the interface reaches them. GPU-Plan.md §4.5a's rules apply throughout: no device-visible memory on the GC heap, nothing allocated per frame or per submission, and ordinary code rather than workarounds for the JIT.
 
-**Status:** F0–F4 done (2026-11-30); F5 next. Results in §9.
+**Status:** done (2026-11-30): F0–F4 built, F5 and F6 measured and not built, F7's free items built. Results in §9.
 
 ## 1. Problem
 
@@ -268,4 +268,15 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 - **Measured** (75 Hz, egl-headless): the screen read through VNC is still the triangle's, on both paths. Blob scanout: show 1.86 ms with the square against 1.86–1.88 ms whole; QEMU's display reads back or redraws the whole dma-buf whatever the flush covers. Copy path: copying rows 0.21–0.23 ms for 54% of the pixels against 0.19–0.25 ms for all of them, and the show 2.81–2.89 ms either way; columns aligned to 64-byte lines changed nothing. The copy costs per row rather than per byte (a row of either image is 5120 bytes, so each row touches new 4 KiB pages on both sides), and the square spans 92% of the rows. A change of a few rows, as a caret or a line of text, should gain as V1's text row did (16 rows transferred and flushed in 0.044 ms against 0.105 ms for the screen); no sample presents one yet.
 - **Baseline:** `show_damage_ms` and `copy_path_damage_rows_ms` were added from a quiet run.
 - **For G8.** The interim copy on hardware will go through the same rectangle; whether its cost follows rows or bytes there is for G8 to measure.
+
+**F5 result (measured, not built, 2026-11-30).** A present's own submission costs the app's thread 0.024–0.043 ms of its 0.086 ms per frame (the `present` column of the samples' reports), at 13.3 ms between frames: a quarter to a half of a cost that is itself under 1% of the frame. Folding presents into the queue's timeline would save that and one host submission per frame, at the price of the edge cases in §6 (a deferred unsignal across semaphore destruction, another queue's wait, an idle queue, the wait-idles). Not worth it on the virtual track; the native backend (G6–G8) designs its presents without an empty submission from the start, and this stage's design stays here for it.
+
+**F6 result (measured, not built, 2026-11-30).** F0's timestamps put the raster scenes' GPU time per frame at 0.03 ms (triangle), 0.035 ms (textures) and 0.07 ms (cubes) at 1280×800, rendering straight into linear host-visible swapchain images; the compute scenes (text3d 1 ms, mandelbrot 0.4–0.7 ms) spend theirs writing a storage buffer, which image tiling does not touch. Nothing measured here would gain from optimally tiled images and a copy at present. Revisit with the UI engine's GPU time (its next package) or on hardware, where the copy path renders into host-cached memory across the bus (G8).
+
+**F7 result (done, 2026-11-30).** The free items:
+
+- `vkQueueSubmit` keeps the command buffers it validated in the queue's scratch and marks one-time ones spent from there, instead of looking each up a second time.
+- `vkCmd*` calls no longer ask the session whether the device is lost (an interface call per command). Recording into a lost device fails in the backend, inside each call's existing `try`, which fails the recording; `vkEndCommandBuffer` and submission still report the loss.
+- The swapchain's lock warm-up stays, now as the shared `LockWaitEvents` (F0): the app and the presenter still take that lock at a high rate, so F1 did not remove the contention.
+- Not done, each with its reason: waiting for any of several fences still polls in 1 ms slices (no app waits for any; Tech-Debt S38); `vkAllocateDescriptorSets` still allocates its arrays (it allocates the sets' objects anyway, and no app allocates sets per frame).
 
