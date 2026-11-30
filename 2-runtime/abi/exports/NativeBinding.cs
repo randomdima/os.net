@@ -140,6 +140,7 @@ namespace OsNet.Kernel.Execution
             "OsNetHost_CodeCacheExport" => (delegate*<int, int, int, byte**, int>)&Caching.CodeCache.Export,
             "OsNetHost_CodeCacheFree" => (delegate*<byte*, void>)&Caching.CodeCache.FreeExport,
             "OsNetHost_CodeCacheStatistics" => (delegate*<char*, int, int>)&Caching.CodeCache.Statistics,
+            "OsNetHost_CodeCacheActivity" => (delegate*<long>)&Caching.CodeCache.Activity,
             "OsNetCap_PciRange" => (delegate*<int*, int*, int>)&Capabilities.PciRange,
             "OsNetCap_PciRead" => (delegate*<uint, int, int, uint*, int>)&Capabilities.PciRead,
             "OsNetCap_PciOpen" => (delegate*<uint, nint>)&Capabilities.PciOpen,

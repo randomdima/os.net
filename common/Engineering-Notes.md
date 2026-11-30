@@ -13,6 +13,8 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - QEMU segfaults at exit after a virtio-gpu-gl device was reset (Tech-Debt T14); the Venus runs judge by the guest's verdict.
 - QEMU's stderr is merged into the serial stream, so a host line (Mesa's "radv is not a conformant Vulkan implementation") can split a marker the harness waits for (T22). A rerun decides.
 - system-test output has CR stripped: expectations use `\n` only.
+- Running `common/tools/qemu.sh` on a test image directly leaves out the host's echo and DNS server, so `host.net_dns` and `ee.run_net` fail: wrap it as the make targets do (`3-system/io/network/tools/echo-server/with-echo-server.sh 5555 common/tools/qemu.sh …`). Runs that need the server take turns, since its port is fixed in the image.
+- `qemu.sh --tcg` uses QEMU's emulator even where KVM is available: the suites take about 25 minutes, and the boot image's code cache, trained under KVM, is refused for its instruction sets (Tech-Debt E37).
 - `common/tests/system-test.py ISO [--venus|--gpu] [--disk=COPY] [--keep-disk-writes] "--commands=a;b"` runs ad hoc shell commands; `--only=` filters steps (`--only=__none__` for boot time alone), `--pcap=FILE` records network traffic. `make venus-test ONLY="run triangle,stop triangle"` iterates on a few steps.
 - Kernel command-line words are added with `CMDLINE=` (`make run CMDLINE=Apps.Start=mandelbrot+0`); `Apps.Start=APP+ARG+…` starts apps at boot.
 

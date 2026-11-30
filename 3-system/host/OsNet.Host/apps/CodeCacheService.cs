@@ -13,7 +13,7 @@ namespace OsNet.Host
 {
     /// <summary>
     /// The disk side of the JIT code cache (OS-Plan.md P8): the shared context's code beyond the boot image's
-    /// (<c>/disk/cache/shared.jitcache</c>, written when the host stops) and each app's (<c>/disk/cache/apps/NAME.jitcache</c>,
+    /// (<c>/disk/cache/shared.jitcache</c>, written once the engine has been quiet a while and when the host stops) and each app's (<c>/disk/cache/apps/NAME.jitcache</c>,
     /// written when it ends). The engine checks what it is given and compiles whatever an image cannot supply; a write that
     /// fails or is cut short costs a later boot that cache, nothing else.
     /// </summary>
@@ -36,6 +36,14 @@ namespace OsNet.Host
         private const int ScopeAll = 0, ScopeBeyondBootImage = 1;
         /// <summary>How long the training boot lets background start-up work (DHCP, the first prompt) finish before exporting.</summary>
         private static readonly TimeSpan TrainingSettle = TimeSpan.FromSeconds(3);
+        /// <summary>
+        /// How long the engine links and compiles nothing before the shared context's code is written: a machine that then
+        /// loses power keeps it (Tech-Debt E26).
+        /// </summary>
+        private static readonly TimeSpan QuietPeriod = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan QuietCheck = TimeSpan.FromSeconds(5);
+        private readonly CancellationTokenSource _quietWritesEnd = new CancellationTokenSource();
+        private Task _quietWrites = Task.CompletedTask;
 
         private static CodeCacheService s_instance;
 
@@ -55,8 +63,38 @@ namespace OsNet.Host
             if (Training)
                 lifetime.ApplicationStarted.Register(() => _ = Task.Run(TrainAsync));
             else
+            {
                 Import(SharedContext, "shared", SharedFile);
+                _quietWrites = Task.Run(() => WriteWhenQuietAsync(_quietWritesEnd.Token));
+            }
             return Task.CompletedTask;
+        }
+
+        /// <summary>Writes the shared context's code each time the engine falls quiet after linking or compiling something.</summary>
+        private async Task WriteWhenQuietAsync(CancellationToken stopping)
+        {
+            long seen = Nucleus.CodeActivity(), written = -1, quietSince = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(QuietCheck, stopping);
+                    long now = Nucleus.CodeActivity();
+                    if (now != seen)
+                    {
+                        seen = now;
+                        quietSince = System.Diagnostics.Stopwatch.GetTimestamp();
+                    }
+                    else if (now != written && System.Diagnostics.Stopwatch.GetElapsedTime(quietSince) >= QuietPeriod)
+                    {
+                        written = now;
+                        Export(SharedContext, ScopeBeyondBootImage, ifChanged: true, SharedFile);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
 
         /// <summary>Creates the cache directory if need be, and makes it private to the host.</summary>
@@ -81,6 +119,8 @@ namespace OsNet.Host
         public async Task StopAsync(CancellationToken cancellationToken)
         {
             _stopping = true;
+            _quietWritesEnd.Cancel();
+            await _quietWrites;
             for (var waited = TimeSpan.Zero; Volatile.Read(ref _pending) != 0 && waited < PendingTimeout; waited += TimeSpan.FromMilliseconds(50))
                 await Task.Delay(50);
             if (!Training)
@@ -141,13 +181,14 @@ namespace OsNet.Host
         private unsafe void Import(int context, string name, string path)
         {
             byte* image = null;
-            int length;
+            int length = -1;
+            FileStream input = null;
             _writing.Wait();
             try
             {
                 if (!File.Exists(path))
                     return;
-                using FileStream input = File.OpenRead(path);
+                input = File.OpenRead(path);
                 if (input.Length is 0 or > int.MaxValue)
                     return;
                 length = (int)input.Length;
@@ -156,12 +197,15 @@ namespace OsNet.Host
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or OutOfMemoryException)
             {
-                logger.LogWarning("Cannot read {Path}: {Message}", path, e.Message);
+                // E39's trap: a short read names the length the file had when opened and how far the read got.
+                logger.LogWarning("Cannot read {Path}: {Message} ({Length} bytes at open, read to {Position}, {Now} now)", path, e.Message,
+                    length, input?.Position ?? -1, File.Exists(path) ? new FileInfo(path).Length : -1);
                 System.Runtime.InteropServices.NativeMemory.Free(image);
                 return;
             }
             finally
             {
+                input?.Dispose();
                 _writing.Release();
             }
             int methods = Nucleus.ImportCode(context, name, image, length);

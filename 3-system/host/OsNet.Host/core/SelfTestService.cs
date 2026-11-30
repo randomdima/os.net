@@ -185,7 +185,8 @@ namespace OsNet.Host
             bool cancelled = await Task.WhenAny(idle, Task.Delay(5000)) == idle && idle.IsCanceled;
             logger.LogInformation("app manager versions: {Before} before, {Started} after the start, {Unloaded} after the unload; waited {Waited}, woke {Woke}, cancelled {Cancelled}",
                 before, afterStart, afterUnload, waited, woke, cancelled);
-            return waited && woke && afterStart > before && afterUnload >= afterStart + 2 && unloaded && cancelled;
+            // Start, end and unload each move the version; a slow machine (TCG) may read afterStart after all three.
+            return waited && woke && afterStart > before && afterUnload >= before + 3 && unloaded && cancelled;
         }
 
         /// <summary>

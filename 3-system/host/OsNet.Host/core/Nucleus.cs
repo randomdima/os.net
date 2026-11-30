@@ -196,6 +196,10 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheFree")]
         private static extern void CodeCacheFree(byte* image);
 
+        /// <summary>Methods the engine linked or compiled since boot: unchanged while it is quiet.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheActivity")]
+        public static extern long CodeActivity();
+
         [DllImport("osnet", EntryPoint = "OsNetHost_CodeCacheStatistics")]
         private static extern int CodeCacheStatisticsNative(char* buffer, int capacity);
 

@@ -35,6 +35,10 @@ namespace OsNet.Kernel.Execution.Caching
             public ulong Checksum;
         }
 
+        /// <summary>Whether <paramref name="image"/>'s header names this boot's instruction sets and GC configuration (Tech-Debt E37).</summary>
+        public static bool MadeForThisMachine(byte* image, long length)
+            => length >= HeaderBytes && ((Header*)image)->Isa == CodeCache.IsaFingerprint && ((Header*)image)->Gc == CodeCache.GcConfiguration;
+
         /// <summary>The payload of a valid image for this engine and the universe keyed <paramref name="universeKey"/>.</summary>
         /// <exception cref="CacheFormatException">It is not one.</exception>
         public static byte* Open(byte* image, long length, string universeKey, out int payloadLength)

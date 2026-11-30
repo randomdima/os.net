@@ -2,11 +2,12 @@
 # Boots an os.net image in QEMU.
 #
 #   qemu.sh [--test] [--uefi] [--gdb] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--symbols=ELF] [--disk=FILE]
-#           [--keep-disk-writes] [--gpu=2d|venus] [--hostmem=SIZE] <image.iso>
+#           [--keep-disk-writes] [--gpu=2d|venus] [--hostmem=SIZE] [--tcg] <image.iso>
 #
 #   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
 #   --uefi     boot through OVMF instead of SeaBIOS
 #   --gdb      wait for a debugger on tcp::1234 before the first instruction
+#   --tcg      QEMU's emulator even where KVM is available (timing bounds that only TCG stretches, Tech-Debt T5)
 #   --smp      number of CPUs (default 4)
 #   --log      also copy serial output to FILE
 #   --symbols  kernel ELF; on a failed test, panic stack frames from the log are symbolised against it
@@ -21,7 +22,7 @@
 #              There is no VGA: boot and the nucleus's log are on serial until the host's driver shows the console
 set -euo pipefail
 
-test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 gpu="" hostmem=1G image=""
+test_mode=0 uefi=0 gdb=0 smp=4 timeout_s=60 log="" symbols="" disk="" keep_disk_writes=0 gpu="" hostmem=1G image="" tcg=0
 for arg in "$@"; do
     case "$arg" in
         --test) test_mode=1 ;;
@@ -36,6 +37,7 @@ for arg in "$@"; do
         --gpu=2d) gpu=2d ;;
         --gpu=venus) gpu=venus ;;
         --hostmem=*) hostmem=${arg#*=} ;;
+        --tcg) tcg=1 ;;
         -*) echo "unknown option: $arg" >&2; exit 2 ;;
         *) image=$arg ;;
     esac
@@ -65,7 +67,7 @@ args=(
 netdev="user,id=net0"
 (( test_mode )) || netdev+=",hostfwd=tcp:127.0.0.1:${OSNET_HTTP_PORT:-8080}-:8080"
 args+=(-netdev "$netdev")
-if [[ -e /dev/kvm && -w /dev/kvm ]]; then
+if [[ -e /dev/kvm && -w /dev/kvm ]] && (( ! tcg )); then
     args+=(-accel kvm)
 else
     args+=(-accel tcg)

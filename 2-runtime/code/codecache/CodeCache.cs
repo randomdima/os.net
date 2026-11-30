@@ -277,6 +277,9 @@ namespace OsNet.Kernel.Execution.Caching
             }
         }
 
+        /// <summary>OsNetHost_CodeCacheActivity: methods linked or compiled since boot; unchanged while the engine is quiet.</summary>
+        public static long Activity() => System.Threading.Volatile.Read(ref Linked) + System.Threading.Volatile.Read(ref Compiled);
+
         /// <summary>OsNetHost_CodeCacheStats: one line of counts, into <paramref name="buffer"/>.</summary>
         public static int Statistics(char* buffer, int capacity)
         {

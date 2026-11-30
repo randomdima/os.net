@@ -25,8 +25,15 @@ namespace OsNet.Kernel.Testing
 
         private static void BootImageLinks()
         {
-            if (BootModules.Find(CodeCache.BootImageName) == null || !CodeCache.Enabled)
+            Boot.LimineFile* file = BootModules.Find(CodeCache.BootImageName);
+            if (file == null || !CodeCache.Enabled)
                 return;                 // an image built without one, or `jitcache=off`
+            if (!CacheImage.MadeForThisMachine(file->Address, (long)file->Size))
+            {
+                // Trained where the CPU had other instruction sets (KVM's host model, here TCG's): refused whole (Tech-Debt E37).
+                Diagnostics.Log.WriteLine("    the boot image's cache was trained for another instruction set: not judged");
+                return;
+            }
             CacheUnit boot = null;
             foreach (CacheUnit unit in ExecutionEngine.Context.Shared.Cache.Units)
                 boot = unit.Name == "boot" ? unit : boot;
