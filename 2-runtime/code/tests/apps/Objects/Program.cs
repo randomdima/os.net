@@ -25,7 +25,7 @@ namespace OsNet.Apps.Objects
                 return 8;
             if (Runtime() < 1)
                 return 9;
-            if (Exceptions() != 127)
+            if (Exceptions() != 255)
                 return 10;
             if (Delegates() != 63)
                 return 11;
@@ -152,6 +152,15 @@ namespace OsNet.Apps.Objects
             catch (System.Exception)
             {
                 result += 64;
+            }
+
+            try
+            {
+                result += Area(null);                           // the dispatch stub faults on the null receiver
+            }
+            catch (System.NullReferenceException)
+            {
+                result += 128;
             }
             return result;
         }

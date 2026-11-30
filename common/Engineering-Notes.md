@@ -50,6 +50,7 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 ## Code gotchas
 
 - A lazily initialised static read inside a measured loop allocates: use a constant. An xunit `Assert` in a measured loop allocates too.
+- A lock's first contended wait makes its wait event (120 B: `AutoResetEvent`, `WaitableObject`, `SafeWaitHandle`) on the waiting thread, and a thread's first `Monitor.Wait` makes its own waiter event (`Condition.GetWaiterForCurrentThread`), so an allocation-free measurement around a lock another thread takes can count one once (Tech-Debt T21). Wake blocked waiters after leaving the lock, on events of their own (`VirtioGpuFenceTimeline`); for a lock two threads take at a high rate, make the event up front (`Swapchain.PrepareWaitEvent`: another thread tries the lock for a millisecond while it is held). `alloc-trace=AutoResetEvent` names every such allocation with its frames.
 - `async` methods cannot be in an `unsafe` class.
 - A `System.Threading.Timer` one-shot never fired in the presenter: pacing uses a thread that sleeps.
 - `Assembly.GetManifestResourceStream` returns null in the guest (S45): ship data as files (keyboard layouts are `.kbd` files in `/system`).

@@ -221,7 +221,7 @@ namespace OsNet.Kernel.Testing
         }
 
         private static void ObjectsExceptions()
-            => Assert.Equal(127, (ulong)CallObjects("Exceptions"), "typed catch, finally, #DE and #PF as exceptions, finally before an outer catch");
+            => Assert.Equal(255, (ulong)CallObjects("Exceptions"), "typed catch, finally, #DE and #PF as exceptions, finally before an outer catch, a null interface receiver");
 
         private static void ObjectsDelegates()
             => Assert.Equal(63, (ulong)CallObjects("Delegates"), "lambdas, captures, static and virtual method groups, generic and multicast delegates");

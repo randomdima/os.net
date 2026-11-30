@@ -212,6 +212,8 @@ namespace OsNet.Kernel.Runtime
                 if (type->HasComponentSize)
                     *(int*)(obj + (ulong)sizeof(nint)) = length;
                 RestoreFlags(flags);
+                if (GcEnvironment.TracingTypes)
+                    GcEnvironment.TraceTypedAllocation(type, size);
                 return (void*)obj;
             }
             RestoreFlags(flags);

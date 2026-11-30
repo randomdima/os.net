@@ -221,7 +221,10 @@ namespace OsNet.Kernel.Runtime
         private static int s_tracingThread;
 
         /// <summary><c>alloc-trace=TYPE</c>: an object of a matching type, with the frames that allocated it.</summary>
-        private static void TraceTypedAllocation(MethodTable* type, ulong size)
+        /// <summary><c>alloc-trace=TYPE</c> is on: allocations bumped by the C# path report too.</summary>
+        public static bool TracingTypes => s_allocTraceTyped;
+
+        public static void TraceTypedAllocation(MethodTable* type, ulong size)
         {
             int self = (int)Scheduler.Current->Id;
             if (DescribeType == null || Volatile.Read(ref s_tracingThread) == self)

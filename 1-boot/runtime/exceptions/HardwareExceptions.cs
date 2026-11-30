@@ -13,7 +13,8 @@ namespace OsNet.Kernel.Runtime
     /// <remarks>
     /// The interrupt frame is rewritten so that <c>iretq</c> resumes in <c>RhpThrowHwEx</c> (1-boot/machine/boot/entry.S) on
     /// the faulting thread's stack, with that thread's registers. Faults in interrupt handlers, with interrupts
-    /// disabled, in code without an ILC unwind block, or at non-null addresses stay kernel panics.
+    /// disabled, in code without an ILC unwind block, or at non-null addresses stay kernel panics. A null `this` in an
+    /// interface dispatch stub is the calling code's fault.
     /// </remarks>
     internal static unsafe class HardwareExceptions
     {
@@ -28,6 +29,12 @@ namespace OsNet.Kernel.Runtime
 
         [RuntimeImport("RhpThrowHwEx"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ThrowHardwareException();
+
+        // Dispatch stubs whose first instruction loads `this`'s MethodTable (1-boot/machine/boot/entry.S).
+        [RuntimeImport("RhpInterfaceDispatch"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void InterfaceDispatch();
+        [RuntimeImport("RhpDispatchResolve"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void DispatchResolve();
 
         /// <param name="nestingBeforeFault">Interrupt nesting of the faulting context (0 = thread code).</param>
         public static bool TryRaise(InterruptFrame* frame, int nestingBeforeFault)
@@ -45,12 +52,23 @@ namespace OsNet.Kernel.Runtime
             else
                 return false;
 
-            FrameDescription* fde = FrameIterator.Find(frame->Rip);
+            ulong faultAt = frame->Rip;
+            ulong stack = frame->Rsp;
+            // A null `this` faults on a dispatch stub's first instruction, before it touched the stack: the fault is the
+            // caller's, at its call (NativeAOT's AV locations). Before, it was a kernel panic.
+            if (code == NullReference && (faultAt == (ulong)(delegate*<void>)&InterfaceDispatch || faultAt == (ulong)(delegate*<void>)&DispatchResolve))
+            {
+                faultAt = *(ulong*)stack - 1;
+                stack += 8;
+            }
+
+            FrameDescription* fde = FrameIterator.Find(faultAt);
             if (fde == null || fde->Lsda == 0)
                 return false;
 
+            frame->Rsp = stack;
             frame->Rdi = code;
-            frame->Rsi = frame->Rip;
+            frame->Rsi = faultAt;
             frame->Rip = (ulong)(delegate*<void>)&ThrowHardwareException;
             return true;
         }

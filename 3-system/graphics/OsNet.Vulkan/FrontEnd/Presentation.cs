@@ -127,8 +127,29 @@ namespace OsNet.Vulkan.FrontEnd
 
         public void Start()
         {
+            PrepareWaitEvent(_lock);
             _pacer = new Pacer(_wake);
             _loop = Task.Run(Present);
+        }
+
+        /// <summary>
+        /// Makes <paramref name="gate"/>'s wait event now: <c>System.Threading.Lock</c> makes it on its first contended wait,
+        /// 120 B on the waiting thread, and the app and the presenter take the swapchain's lock thousands of times a second
+        /// with MAILBOX, so an allocation-free frame would count it (Tech-Debt T21's pattern). Another thread tries the gate
+        /// for a millisecond while this one holds it.
+        /// </summary>
+        private static void PrepareWaitEvent(object gate)
+        {
+            lock (gate)
+            {
+                var contender = new Thread(() =>
+                {
+                    if (Monitor.TryEnter(gate, 1))
+                        Monitor.Exit(gate);
+                }) { IsBackground = true, Name = "vulkan lock warm-up" };
+                contender.Start();
+                contender.Join();
+            }
         }
 
         /// <summary>The presenter; if it fails, the swapchain is lost rather than leaving its app waiting for images forever.</summary>
