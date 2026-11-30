@@ -58,9 +58,20 @@ namespace OsNet.Kernel.Drivers
 
         public static void Write(byte value)
         {
-            while ((Cpu.In8(LineStatus) & LineStatusTransmitEmpty) == 0)
-                Cpu.Pause();
+            WaitTransmitEmpty();
             Cpu.Out8(Data, value);
         }
+
+        /// <summary>The transmit FIFO is empty: <see cref="WriteWithoutWaiting"/> may write 16 bytes.</summary>
+        public static bool TransmitEmpty => (Cpu.In8(LineStatus) & LineStatusTransmitEmpty) != 0;
+
+        public static void WaitTransmitEmpty()
+        {
+            while (!TransmitEmpty)
+                Cpu.Pause();
+        }
+
+        /// <summary>A byte into the transmit FIFO, which the caller knows has room.</summary>
+        public static void WriteWithoutWaiting(byte value) => Cpu.Out8(Data, value);
     }
 }

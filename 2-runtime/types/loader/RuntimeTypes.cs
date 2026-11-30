@@ -45,6 +45,7 @@ namespace OsNet.Kernel.Execution
             }
             LoadContext owner = LoadContext.Of(type);
             owner.BeginUse();
+            Runtime.EngineAllocations allocations = Runtime.EngineAllocations.Enter();
             try
             {
                 lock (s_lock)
@@ -52,6 +53,7 @@ namespace OsNet.Kernel.Execution
             }
             finally
             {
+                allocations.Exit();
                 owner.EndUse();
             }
         }

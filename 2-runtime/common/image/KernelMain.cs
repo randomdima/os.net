@@ -78,6 +78,7 @@ namespace OsNet.Kernel
             InitializeCpus();
             StartBuiltInServices();
             Cpu.EnableInterrupts();
+            Log.StartBuffering();
 
             Report();
 

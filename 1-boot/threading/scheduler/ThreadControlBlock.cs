@@ -46,7 +46,7 @@ namespace OsNet.Kernel.Threading
     /// <remarks>
     /// The first two fields are read by 1-boot/machine/boot/entry.S (TCB_ExInfoHead); keep them in place.
     /// </remarks>
-    [StructLayout(LayoutKind.Explicit, Size = 0x160)]
+    [StructLayout(LayoutKind.Explicit, Size = 0x1A0)]
     internal unsafe struct ThreadControlBlock
     {
         /// <summary>Stack pointer saved by osnet_switch_context while the thread is not running.</summary>
@@ -136,6 +136,10 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x148)] public PoolDomain* Pool;
         /// <summary>The CPU's <see cref="Arch.X64.PerCpu.HandlingVector"/> while the thread is switched out: a handler may switch.</summary>
         [FieldOffset(0x150)] public int HandlingVector;
+        /// <summary>The engine's allocation context on this thread, out of use while it is swapped with <see cref="AllocContext"/> (Runtime.EngineAllocations).</summary>
+        [FieldOffset(0x158)] public Runtime.GcAllocContext EngineAllocContext;
+        /// <summary>Nested <c>EngineAllocations</c> scopes: the contexts are swapped while it is nonzero.</summary>
+        [FieldOffset(0x198)] public int EngineAllocationDepth;
     }
 
     /// <summary>FIFO of threads (a wait queue or a run queue), guarded by its owner's <see cref="SpinLock"/>.</summary>

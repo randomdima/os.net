@@ -25,7 +25,7 @@ What precise roots would and would not change, by phase of the pause (Runtime-Pe
   - In 2 of 4 BIOS suites on the unchanged tree, csc's context was still loaded after the host's eight collections: a live object of its types, kept by something the trace cannot name, most likely a stale stack word (Tech-Debt C31).
   - The suites' reserve then bottomed at 24 MiB free instead of 46–50 MiB, because csc's and csi's native memory overlapped.
   - In S4's gate runs the same overlap ended a UEFI suite with "out of physical memory" and once crashed csi in `mark_through_cards_for_uoh_objects` on a dead csc object, whose MethodTable was already unmapped (Tech-Debt C34's second candidate).
-- **Stopping is 20–40 µs** (an IPI to every other CPU). Its p99 reaches 1.2–1.5 ms in the allocation benchmark, from an interrupts-off section the stop has to wait out (Tech-Debt R39). Safe points do not shorten that; thread-level suspension can.
+- **Stopping is 20–40 µs** (an IPI to every other CPU). Its p99 reached 1.2–5.5 ms in the allocation benchmark, from the log writing to the serial port with interrupts off, which the stop had to wait out; buffered since 2026-11-30 (Tech-Debt R39), the p99 is 0.16–0.3 ms.
 
 **Expected gain.**
 - **Pauses:** up to 30 µs per collection from the scan loop (5% of an HTTP ephemeral pause, 8% of an allocation one). Decoding GC info costs some of that back. Full-collection pauses do not get shorter from precise roots alone: they are marking (40–60%) and compaction (30–50%), both single-threaded.

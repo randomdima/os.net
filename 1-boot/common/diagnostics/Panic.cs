@@ -91,6 +91,7 @@ namespace OsNet.Kernel.Diagnostics
             int owner = System.Threading.Interlocked.CompareExchange(ref s_owner, me, 0);
             if (owner == 0)
             {
+                Log.BeginDirect();
                 Console.FramebufferConsole.TakeBackForPanic();
                 return true;
             }

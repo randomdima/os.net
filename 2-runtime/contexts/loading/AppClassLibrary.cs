@@ -30,7 +30,10 @@ namespace OsNet.Kernel.Execution
             Runtime.Finalization.QueueOf = &FinalizerQueueOf;
             Runtime.Finalization.UniverseOf = &UniverseOfObject;
             Diagnostics.FrameChain.DescribeCode = &JitFrames.Describe;
+            Runtime.GcEnvironment.DescribeType = &DescribeType;
         }
+
+        private static string DescribeType(Runtime.MethodTable* type) => RuntimeTypes.TryTypeOf(type)?.ToString();
 
         private static Runtime.FinalizerQueue FinalizerQueueOf(int universe) => Universes.Find(universe)?.Finalizers;
 

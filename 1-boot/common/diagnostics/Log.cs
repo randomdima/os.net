@@ -10,12 +10,31 @@ namespace OsNet.Kernel.Diagnostics
     /// any context, including panic.
     /// </summary>
     /// <remarks>
-    /// Each call's output stays together across CPUs: a recursive spinlock owned by a CPU, held with interrupts off
-    /// for the call. The spin is bounded, so a panic still prints when the holder is wedged.
+    /// <para>Each call's output stays together across CPUs: a recursive spinlock owned by a CPU, held with interrupts off
+    /// for the call. The spin is bounded, so a panic still prints when the holder is wedged.</para>
+    /// <para>Once boot is done (<see cref="StartBuffering"/>), serial output goes through a ring: a call made with
+    /// interrupts on then writes it to the UART itself, a FIFO's worth under the lock at a time, waiting for the FIFO with
+    /// interrupts on. Writing a line straight to the port held interrupts off for it, two VM exits a character under KVM
+    /// and 87 µs a character on a real 115200-baud port, and a collection's stop waited for that (Tech-Debt R39). One
+    /// caller drains at a time; output made with interrupts off waits for the next caller that drains. A thread of its own
+    /// did the writing at first, and competing for the CPUs it made other threads' locks contended (T21). Panics, the
+    /// thread dumps and the machine's exits write straight to the port again, after what the ring holds
+    /// (<see cref="BeginDirect"/>, <see cref="Flush"/>). A full ring is drained by its producer, so nothing is lost.</para>
     /// </remarks>
     internal static unsafe class Log
     {
         private const int MaxSpins = 50_000_000;
+        private const ulong RingBytes = 64 * 1024;
+        /// <summary>A 16550's transmit FIFO: written without polling once the UART reports it empty.</summary>
+        private const int FifoBytes = 16;
+        private const ulong InterruptFlag = 0x200;
+
+        private static byte* s_ring;
+        private static ulong s_head, s_tail;        // the writer's and the producers' positions, under the lock
+        /// <summary>Above zero, output goes straight to the UART: before the writer runs, and in emergencies.</summary>
+        private static int s_direct = 1;
+        /// <summary>1 while a caller writes the ring to the UART.</summary>
+        private static int s_draining;
 
         [RuntimeImport("osnet_save_flags_and_disable_interrupts"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern ulong SaveFlagsAndDisable();
@@ -56,10 +75,93 @@ namespace OsNet.Kernel.Diagnostics
 
             public void Exit()
             {
-                if (--s_depth == 0)
+                bool outermost = --s_depth == 0;
+                if (outermost)
                     Volatile.Write(ref s_owner, 0);
                 RestoreFlags(_flags);
+                if (outermost && (_flags & InterruptFlag) != 0 && s_direct == 0 && Volatile.Read(ref s_head) != Volatile.Read(ref s_tail))
+                    Drain();
             }
+        }
+
+        /// <summary>From now on serial output is buffered, and written by callers with interrupts on.</summary>
+        public static void StartBuffering()
+        {
+            s_ring = (byte*)Memory.NativeHeap.AllocateZeroed(RingBytes);
+            Section section = Section.Enter();
+            s_direct--;
+            section.Exit();
+        }
+
+        /// <summary>Writes what the ring holds, then everything straight to the UART until <see cref="EndDirect"/>: for panics and dumps, which other threads may never let the writer finish.</summary>
+        public static void BeginDirect()
+        {
+            Section section = Section.Enter();
+            s_direct++;
+            WriteOldest(s_tail - s_head);
+            section.Exit();
+        }
+
+        public static void EndDirect()
+        {
+            Section section = Section.Enter();
+            s_direct--;
+            section.Exit();
+        }
+
+        /// <summary>Writes what the ring holds now, before the machine stops or resets.</summary>
+        public static void Flush()
+        {
+            Section section = Section.Enter();
+            WriteOldest(s_tail - s_head);
+            section.Exit();
+        }
+
+        /// <summary>
+        /// With interrupts on: writes the ring to the UART, a FIFO's worth under the lock at a time, waiting for the FIFO
+        /// with interrupts on. Returns at once if another caller drains; that one looks again before it stops.
+        /// </summary>
+        private static void Drain()
+        {
+            while (Interlocked.CompareExchange(ref s_draining, 1, 0) == 0)
+            {
+                while (Volatile.Read(ref s_head) != Volatile.Read(ref s_tail))
+                {
+                    Serial16550.WaitTransmitEmpty();
+                    Section section = Section.Enter();
+                    if (s_direct == 0 && Serial16550.TransmitEmpty)
+                    {
+                        for (int i = 0; i < FifoBytes && s_head != s_tail; i++, s_head++)
+                            Serial16550.WriteWithoutWaiting(s_ring[s_head % RingBytes]);
+                    }
+                    section.Exit();                         // its own drain finds the flag taken
+                }
+                Volatile.Write(ref s_draining, 0);
+                if (Volatile.Read(ref s_head) == Volatile.Read(ref s_tail))
+                    return;
+            }
+        }
+
+        /// <summary>Under the lock: writes the <paramref name="count"/> oldest buffered bytes to the UART, waiting for it.</summary>
+        private static void WriteOldest(ulong count)
+        {
+            for (; count != 0; count--, s_head++)
+                Serial16550.Write(s_ring[s_head % RingBytes]);
+        }
+
+        /// <summary>Under the lock: one byte for the UART, buffered unless output is direct.</summary>
+        private static void Emit(byte value)
+        {
+            if (s_direct != 0)
+            {
+                WriteOldest(s_tail - s_head);
+                Serial16550.Write(value);
+                return;
+            }
+            if (s_tail - s_head == RingBytes)
+                WriteOldest(RingBytes / 2);                    // the writer fell behind: the producer pays, nothing is lost
+            s_ring[s_tail % RingBytes] = value;
+            s_tail++;
         }
 
         public static void Write(string text)
@@ -163,8 +265,8 @@ namespace OsNet.Kernel.Diagnostics
         private static void Put(char c)
         {
             if (c == '\n')
-                Serial16550.Write((byte)'\r');
-            Serial16550.Write(c < 0x80 ? (byte)c : (byte)'?');
+                Emit((byte)'\r');
+            Emit(c < 0x80 ? (byte)c : (byte)'?');
             Console.FramebufferConsole.Write(c);
         }
     }

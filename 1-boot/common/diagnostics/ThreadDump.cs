@@ -78,6 +78,19 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>The threads of type universe <paramref name="universe"/> (-1: every thread).</summary>
         public static void Universe(int universe)
         {
+            Log.BeginDirect();                                      // whatever else runs, the dump is seen
+            try
+            {
+                UniverseCore(universe);
+            }
+            finally
+            {
+                Log.EndDirect();
+            }
+        }
+
+        private static void UniverseCore(int universe)
+        {
             Log.WriteLine("os.net: thread dump");
             s_universe = universe;
             if (s_snapshots == null)
@@ -273,6 +286,7 @@ namespace OsNet.Kernel.Diagnostics
 
         private static void Report(int reporter, int generation)
         {
+            Log.BeginDirect();                                      // never ended: the machine is about to be stopped or looked at
             ulong now = Tsc.NanosecondsSinceBoot;
             Log.Write("os.net: NMI hang dump: cpu ");
             Log.WriteDecimal((ulong)reporter);

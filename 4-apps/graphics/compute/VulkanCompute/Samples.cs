@@ -241,34 +241,39 @@ internal static unsafe class Samples
     /// <paramref name="times"/> or until <see cref="BudgetMilliseconds"/> runs out. Returns the iterations measured, sorted at the
     /// front of <paramref name="times"/>, and what they allocated.
     /// </summary>
-    private static (int Count, long Allocated) Run(double[] times, Func<double> iteration)
+    private static (int Count, long Allocated, int Collections) Run(double[] times, Func<double> iteration)
     {
         for (int i = 0; i < 20; i++)
             iteration();
         long started = Stopwatch.GetTimestamp();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
+        int collections = GC.CollectionCount(0);
         int count = 0;
         while (count < times.Length && (count < 10 || Stopwatch.GetElapsedTime(started).TotalMilliseconds < BudgetMilliseconds))
             times[count++] = iteration();
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        collections = GC.CollectionCount(0) - collections;
         Array.Sort(times, 0, count);
-        return (count, allocated);
+        return (count, allocated, collections);
     }
+
+    /// <summary>Tech-Debt T21's trap: the collections that ran meanwhile, when the pass counted bytes.</summary>
+    private static string Collections(long allocated, int collections) => allocated != 0 ? $" ({collections} collections meanwhile)" : "";
 
     private static bool Measure(string name, double[] times, Func<double> iteration)
     {
-        (int count, long allocated) = Run(times, iteration);
+        (int count, long allocated, int collections) = Run(times, iteration);
         Console.WriteLine($"vkcompute bench: {name}: median {times[count / 2]:F3} ms, p90 {times[count * 9 / 10]:F3} ms, " +
-            $"{allocated} B allocated over {count}");
+            $"{allocated} B allocated over {count}{Collections(allocated, collections)}");
         return allocated == 0;
     }
 
     private static bool Throughput(string name, ulong bytes, double[] times, Func<double> iteration)
     {
-        (int count, long allocated) = Run(times, iteration);
+        (int count, long allocated, int collections) = Run(times, iteration);
         double median = times[count / 2];
         Console.WriteLine($"vkcompute bench: {name}: {bytes / (median / 1000) / (1 << 30):F1} GiB/s (median {median:F3} ms, p90 {times[count * 9 / 10]:F3} ms), " +
-            $"{allocated} B allocated over {count}");
+            $"{allocated} B allocated over {count}{Collections(allocated, collections)}");
         return allocated == 0;
     }
 

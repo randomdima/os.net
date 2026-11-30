@@ -20,6 +20,7 @@ namespace OsNet.Kernel.Platform
         public static void Reboot()
         {
             Log.WriteLine("os.net: rebooting");
+            Log.Flush();
             Cpu.DisableInterrupts();
             Cpu.Out8(KeyboardControllerCommand, PulseResetLine);
             Cpu.HaltForever();

@@ -988,7 +988,7 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 - **A cheaper root scan:**
   - The scan already reads only the live part of each stack (from the saved RSP), and the loop costs 30–40 µs.
   - Skipping threads that did not run since the last scan is unsound with conservative roots: a demoted pinned object can stay in a condemned generation while only that stack references it.
-- **A cheaper stop:** the median is two hypervisor exits per CPU. The p99 waits for an interrupts-off section whose owner was not named (R39).
+- **A cheaper stop:** the median is two hypervisor exits per CPU. The p99 waited for an interrupts-off section, named on 2026-11-30 as the log writing a line to the serial port; the log is now buffered and written by a thread of its own (R39, closed).
 
 ### Before and after
 

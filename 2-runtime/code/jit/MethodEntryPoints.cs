@@ -241,12 +241,14 @@ namespace OsNet.Kernel.Execution
                 return entry.Code;
             Threading.ThreadControlBlock* self = Threading.Scheduler.Current;
             self->EngineDepth++;
+            Runtime.EngineAllocations allocations = Runtime.EngineAllocations.Enter();
             try
             {
                 return CompileOnce(entry);
             }
             finally
             {
+                allocations.Exit();
                 self->EngineDepth--;
             }
         }

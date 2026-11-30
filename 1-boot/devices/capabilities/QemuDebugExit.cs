@@ -18,6 +18,11 @@ namespace OsNet.Kernel.Platform
         /// <summary>QEMU process exit status 35.</summary>
         public const uint Failure = 0x11;
 
-        public static void Exit(uint code) => Cpu.Out32(Port, code);
+        /// <summary>Ends QEMU with <paramref name="code"/>, once the log's buffered output is out.</summary>
+        public static void Exit(uint code)
+        {
+            Diagnostics.Log.Flush();
+            Cpu.Out32(Port, code);
+        }
     }
 }

@@ -143,12 +143,20 @@ namespace OsNet.Kernel.Runtime
                 s_cpuCount = (int)mp->CpuCount;
             s_stressInterval = (int)Boot.CommandLine.Number("gcstress", 0);
             s_timePromotes = Boot.CommandLine.HasFlag("gc-roots-timed");
+            s_allocTrace = Boot.CommandLine.HasFlag("alloc-trace");
             s_stress = AllocStressState();
             s_stress[1] = s_stressInterval;
             s_stress[0] = s_stressInterval != 0 ? 1 : 0;
             NativeConstructors.Run();
             if (GcInitialize() == 0)
                 Panic.Halt("the GC failed to initialize");
+            // alloc-trace=TYPE sends every allocation down the C# path (the stress countdown, never collecting), which names
+            // its type; the name is kept on first use, since storing a reference needs the write barrier boot sets up later.
+            if (Boot.CommandLine.HasOption("alloc-trace"))
+            {
+                s_allocTrace = s_allocTraceTyped = true;
+                s_stress[0] = 1;
+            }
         }
 
         // ---- the kernel's entry points into the GC ----
@@ -159,6 +167,8 @@ namespace OsNet.Kernel.Runtime
             ulong saved = EnterCooperative();
             if (s_stressInterval != 0 && Volatile.Read(ref s_stress[1]) <= 0)
                 CollectForStress();
+            else if (s_allocTraceTyped)
+                Volatile.Write(ref s_stress[1], 0);
             void* obj = GcAlloc(&PerCpu.ReadCurrentThread()->AllocContext, (nuint)size, flags);
             int round = 0;
             for (; obj == null && round < UnloadRounds && MayWaitForUnloads(saved); round++)
@@ -192,7 +202,83 @@ namespace OsNet.Kernel.Runtime
             if ((flags & 96) != 0)
                 GcPublish(obj);
             LeaveCooperative(saved);
+            if (s_allocTraceTyped)
+                TraceTypedAllocation(type, size);
+            else if (s_allocTrace && ((flags & 96) != 0 || size >= LargeObjectBytes))
+                TraceLargeAllocation(type, size, flags);
             return obj;
+        }
+
+        /// <summary>The GC's large-object threshold: such an object, and a pinned one, bypasses the thread's context.</summary>
+        private const ulong LargeObjectBytes = 85_000;
+
+        /// <summary><c>alloc-trace=TYPE</c>: app types whose name contains it, their allocations logged with their frames.</summary>
+        private static bool s_allocTraceTyped;
+        private static string s_allocTraceType;
+        private const int TracedTypeSlots = 4096;
+        /// <summary>Open addressing by MethodTable: the type, then 1 if its name matches, 2 if not.</summary>
+        private static nint* s_tracedTypes;
+        private static int s_tracingThread;
+
+        /// <summary><c>alloc-trace=TYPE</c>: an object of a matching type, with the frames that allocated it.</summary>
+        private static void TraceTypedAllocation(MethodTable* type, ulong size)
+        {
+            int self = (int)Scheduler.Current->Id;
+            if (DescribeType == null || Volatile.Read(ref s_tracingThread) == self)
+                return;                                             // naming a type allocates: not traced
+            if (s_allocTraceType == null)
+            {
+                if (Interlocked.CompareExchange(ref s_tracingThread, self, 0) != 0)
+                    return;
+                s_allocTraceType = Boot.CommandLine.Option("alloc-trace");
+                Volatile.Write(ref s_tracingThread, 0);
+            }
+            if (s_tracedTypes == null)
+                s_tracedTypes = (nint*)NativeHeap.AllocateZeroed(2 * TracedTypeSlots * (ulong)sizeof(nint));
+            int slot = (int)(((ulong)type >> 3) % TracedTypeSlots);
+            while (s_tracedTypes[2 * slot] != 0 && s_tracedTypes[2 * slot] != (nint)type)
+                slot = (slot + 1) % TracedTypeSlots;
+            if (s_tracedTypes[2 * slot] == 0)
+            {
+                if (Interlocked.CompareExchange(ref s_tracingThread, self, 0) != 0)
+                    return;
+                string name = DescribeType(type);
+                s_tracedTypes[2 * slot + 1] = name != null && name.Contains(s_allocTraceType) ? 1 : 2;
+                s_tracedTypes[2 * slot] = (nint)type;
+                Volatile.Write(ref s_tracingThread, 0);
+            }
+            if (s_tracedTypes[2 * slot + 1] == 1 && Interlocked.CompareExchange(ref s_tracingThread, self, 0) == 0)
+            {
+                TraceLargeAllocation(type, size, 0);
+                Volatile.Write(ref s_tracingThread, 0);
+            }
+        }
+
+        /// <summary><c>alloc-trace</c>: a large or pinned object (or a traced type's), with the frames that allocated it (T21).</summary>
+        private static void TraceLargeAllocation(MethodTable* type, ulong size, uint flags)
+        {
+            Log.BeginDirect();
+            Log.Write("alloc-trace: thread ");
+            Log.WriteDecimal(Scheduler.Current->Id);
+            Log.Write((flags & 64) != 0 ? " allocated a pinned " : (flags & 32) != 0 || size >= LargeObjectBytes ? " allocated a large " : " allocated ");
+            Log.WriteDecimal(size);
+            Log.Write(" B ");
+            Log.WriteLine(DescribeType != null && DescribeType(type) is { } name ? name : "kernel type " + ((ulong)type).ToString("x"));
+            ulong* frames = stackalloc ulong[12];
+            ThreadControlBlock* thread = Scheduler.Current;
+            int count = FrameChain.Walk(Cpu.ReadFramePointer(), thread->StackBottom, thread->StackTop, frames, 12);
+            for (int i = 0; i < count; i++)
+            {
+                Log.Write("    at ");
+                Log.WriteHex(frames[i]);
+                if (FrameChain.DescribeCode != null && FrameChain.DescribeCode(frames[i]) is { } method)
+                {
+                    Log.Write("  ");
+                    Log.Write(method);
+                }
+                Log.WriteChar('\n');
+            }
+            Log.EndDirect();
         }
 
         /// <summary>Full collections an allocation the heap refused may wait for, each after the finalizers they queued ran.</summary>
@@ -261,7 +347,11 @@ namespace OsNet.Kernel.Runtime
         }
 
         /// <summary>An exiting thread's context: what is left of it becomes a free object. Interrupts are off.</summary>
-        public static void RetireAllocContext(ThreadControlBlock* thread) => GcFixAllocContext(&thread->AllocContext);
+        public static void RetireAllocContext(ThreadControlBlock* thread)
+        {
+            GcFixAllocContext(&thread->AllocContext);
+            GcFixAllocContext(&thread->EngineAllocContext);
+        }
 
         public static int CollectionCount(int generation) => GcCollectionCount(generation);
 
@@ -317,7 +407,59 @@ namespace OsNet.Kernel.Runtime
         private static long AllocatedBytesForCurrentThread()
         {
             GcAllocContext* context = CurrentAllocContext();
+            if (s_allocTrace)
+                TraceAllocations(context);
             return context->Bytes + context->BytesUoh - (long)(context->Limit - context->Pointer);
+        }
+
+        /// <summary>
+        /// <c>alloc-trace</c> (Tech-Debt T21): each call of <see cref="AllocatedBytesForCurrentThread"/> logs the objects the
+        /// thread allocated since its previous call, when they lie in one range of its context (at most 4 KiB, the size of
+        /// what an allocation-free measurement finds), as a measured pass's two calls bracket it.
+        /// </summary>
+        private static bool s_allocTrace;
+        private const int AllocTraceSlots = 1024;
+        private static ulong* s_allocTraceIds, s_allocTracePointers, s_allocTraceLimits;
+
+        /// <summary>Names an app MethodTable for <c>alloc-trace</c>; set by the execution engine.</summary>
+        public static delegate*<MethodTable*, string> DescribeType;
+
+        private static void TraceAllocations(GcAllocContext* context)
+        {
+            if (s_allocTraceIds == null)
+            {
+                s_allocTraceIds = (ulong*)NativeHeap.AllocateZeroed(AllocTraceSlots * sizeof(ulong));
+                s_allocTracePointers = (ulong*)NativeHeap.AllocateZeroed(AllocTraceSlots * sizeof(ulong));
+                s_allocTraceLimits = (ulong*)NativeHeap.AllocateZeroed(AllocTraceSlots * sizeof(ulong));
+            }
+            ThreadControlBlock* thread = Scheduler.Current;
+            int slot = (int)(thread->Id % AllocTraceSlots);
+            ulong from = s_allocTracePointers[slot], to = context->Pointer;
+            if (s_allocTraceIds[slot] == thread->Id && s_allocTraceLimits[slot] == context->Limit && to > from && to - from <= 4096)
+            {
+                Log.Write("alloc-trace: thread ");
+                Log.WriteDecimal(thread->Id);
+                Log.Write(" allocated ");
+                Log.WriteDecimal(to - from);
+                Log.WriteLine(" B since its previous count:");
+                for (ulong obj = from; obj < to;)
+                {
+                    var type = *(MethodTable**)obj;
+                    if (type == null)
+                        break;
+                    ulong size = type->BaseSize + (type->HasComponentSize ? (ulong)type->ComponentSize * *(uint*)(obj + 8) : 0);
+                    Log.Write("    ");
+                    Log.WriteDecimal(size);
+                    Log.Write(" B ");
+                    Log.WriteLine(DescribeType != null && DescribeType(type) is { } name ? name : "kernel type " + ((ulong)type).ToString("x"));
+                    obj += (size + 7) & ~7UL;
+                    if (size == 0)
+                        break;
+                }
+            }
+            s_allocTraceIds[slot] = thread->Id;
+            s_allocTracePointers[slot] = context->Pointer;
+            s_allocTraceLimits[slot] = context->Limit;
         }
 
         // ---- IGCToCLR (1-boot/memory/gc-native/osnet_gc_ee.cpp) ----
@@ -456,7 +598,11 @@ namespace OsNet.Kernel.Runtime
             Scheduler.ForEachThread(&EnumerateContext);
         }
 
-        private static void EnumerateContext(ThreadControlBlock* thread) => s_enumerate(&thread->AllocContext, s_enumerateParameter);
+        private static void EnumerateContext(ThreadControlBlock* thread)
+        {
+            s_enumerate(&thread->AllocContext, s_enumerateParameter);
+            s_enumerate(&thread->EngineAllocContext, s_enumerateParameter);
+        }
 
         // ---- roots ----
 

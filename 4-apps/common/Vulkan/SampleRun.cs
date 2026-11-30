@@ -150,7 +150,7 @@ internal static class SampleRun
             $"{(options.Mailbox ? ", mailbox" : "")}{(options.EveryMilliseconds > 0 ? $", a frame every {options.EveryMilliseconds} ms" : "")}");
         using GpuBuffer pixels = options.ReadsBack ? gpu.CreateBuffer(presenter.Extent.width * presenter.Extent.height * 4, hostVisible: true) : null;
         var clock = Stopwatch.StartNew();
-        long frames = 0, reportedAt = 0, steadyAllocated = 0, steadyFrames = 0, lastAcquired = 0;
+        long frames = 0, reportedAt = 0, steadyAllocated = 0, steadyFrames = 0, lastAcquired = 0, allocatingFrames = 0, allocatingWithCollection = 0;
         int failures = 0, reportFrames = 0, recreations = 0;
         bool looked = false;
         double acquireTotal = 0, recordTotal = 0, submitTotal = 0, presentTotal = 0, intervalTotal = 0, intervalSquares = 0, intervalMax = 0;
@@ -163,6 +163,7 @@ internal static class SampleRun
                     Thread.Sleep((int)left);
             }
             long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            int collectionsBefore = GC.CollectionCount(0);
             Advance(scene, options, frames, clock);
             bool look = options.ReadsBack && !looked;
             VkExtent2D extent = presenter.Extent;
@@ -180,8 +181,14 @@ internal static class SampleRun
             // Steady state starts after the first report: the first frames warm up (JIT, the swapchain's first use).
             if (reportedAt > 0 && !times.Recreated)
             {
-                steadyAllocated += GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+                steadyAllocated += allocated;
                 steadyFrames++;
+                if (allocated != 0)
+                {
+                    allocatingFrames++;
+                    allocatingWithCollection += GC.CollectionCount(0) != collectionsBefore ? 1 : 0;
+                }
             }
             if (lastAcquired != 0)
             {
@@ -211,7 +218,9 @@ internal static class SampleRun
             }
         }
         Console.WriteLine($"{app}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s, {recreations} swapchain recreations, " +
-            $"{steadyAllocated} B allocated over the {steadyFrames} after the first 2 s");
+            $"{steadyAllocated} B allocated over the {steadyFrames} after the first 2 s" +
+            // Tech-Debt T21's trap: whether a collection on another thread ran while a frame counted bytes.
+            (allocatingFrames != 0 ? $" ({allocatingFrames} frames allocated, {allocatingWithCollection} of them with a collection meanwhile)" : ""));
         return Verdict(app, scene, options, frames, failures);
     }
 

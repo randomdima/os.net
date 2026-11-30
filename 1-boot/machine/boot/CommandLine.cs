@@ -28,6 +28,19 @@ namespace OsNet.Kernel.Boot
             return false;
         }
 
+        /// <summary>Whether a <c>name=value</c> option is there; allocation-free, for boot before the GC.</summary>
+        public static bool HasOption(string name)
+        {
+            byte* cursor = s_text;
+            while (NextToken(ref cursor, out byte* token, out byte* end))
+            {
+                byte* equals = token + name.Length;
+                if (equals < end && *equals == '=' && Matches(token, equals, name))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>The value of a <c>name=value</c> option, or null if absent.</summary>
         public static string Option(string name)
         {
