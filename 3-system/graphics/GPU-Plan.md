@@ -238,6 +238,7 @@ The GPU work runs before Runtime-Perf-Plan.md. These rules let that plan land la
   - collection pauses then cost headroom, never stutter.
 - **Ordinary code, not workarounds for the current JIT.** Use interfaces, generics and the default comparers where they fit; no manual devirtualisation. The JIT work (E13, the D40 tax) speeds this code up as written. Sealing classes is fine.
 - **The GPU work has its own baselines:** submission overhead, fence round trip, frame pacing, and copy throughput, recorded from V5 on (`4-apps/graphics/tests/harness/gpu-baseline.json`, judged by every `make venus-test`; OS-Plan D54). Runtime-performance changes show up there without anyone reading the GPU code.
+- **The shared parts' own performance work** (presenter, pacing, latency, damage, GPU timestamps) is [GPU-Perf-Plan.md](GPU-Perf-Plan.md), under these rules.
 
 ### 4.6 Vulkan scope
 
