@@ -180,6 +180,16 @@
       "unit": "ms",
       "value": 2.22
     },
+    "present_to_shown_paced_ms": {
+      "host_load": {
+        "cpu_percent": 17.5,
+        "gpu_busy_percent": 11.8
+      },
+      "quiet": false,
+      "rule": "regresses above 1.5x the baseline + 1.0 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --paced`",
+      "unit": "ms",
+      "value": 13.17
+    },
     "ring0_submit_fence_ms": {
       "host_load": {
         "cpu_percent": 2.7,

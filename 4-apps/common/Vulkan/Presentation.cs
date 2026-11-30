@@ -197,6 +197,8 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     private readonly bool _translucent;
     private readonly Timestamps _timestamps;
     private int _frame;
+    /// <summary>The last present's id on this swapchain (VK_KHR_present_id), 0 before the first.</summary>
+    private ulong _lastPresentId;
 
     private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode, VkExtent2D requested, bool translucent)
     {
@@ -228,7 +230,13 @@ internal sealed unsafe class ScreenPresenter : IDisposable
 
     /// <summary>The instance and device extensions a presenter needs.</summary>
     public static readonly string[] InstanceExtensions = ["VK_KHR_surface", "VK_KHR_display"];
-    public static readonly string[] DeviceExtensions = ["VK_KHR_swapchain"];
+    public static readonly string[] DeviceExtensions = ["VK_KHR_swapchain", "VK_KHR_present_id", "VK_KHR_present_wait"];
+
+    /// <summary>
+    /// Each frame waits until the one before it is shown, then renders (VK_KHR_present_wait, where the device has it): a
+    /// continuous app sees its frames about a refresh after drawing them rather than two (GPU-Perf-Plan.md F3).
+    /// </summary>
+    public bool Paced { get; set; }
 
     public VkExtent2D Extent { get; private set; }
     public VkFormat Format { get; }
@@ -363,6 +371,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     /// </summary>
     private void CreateSwapchain(VkSwapchainKHR old)
     {
+        _lastPresentId = 0;                             // ids count per swapchain
         VkSurfaceCapabilitiesKHR capabilities;
         Gpu.Check(_gpu.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_gpu.PhysicalDevice, _surface, &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
         VkExtent2D extent = ExtentFor(capabilities);
@@ -477,6 +486,12 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         Gpu.Check(_gpu.Api.vkWaitForFences(1, &inFlight, true, ulong.MaxValue), "vkWaitForFences");
         double gpuTime = ReadGpuTime(slot);
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (Paced && _gpu.PresentWait && _lastPresentId != 0)
+        {
+            VkResult shown = _gpu.Api.vkWaitForPresentKHR(_swapchain, _lastPresentId, ulong.MaxValue);
+            if (shown is not (VkResult.Success or VkResult.SuboptimalKHR or VkResult.ErrorOutOfDateKHR))
+                Gpu.Check(shown, "vkWaitForPresentKHR");
+        }
         uint index;
         VkResult acquired = _gpu.Api.vkAcquireNextImageKHR(_swapchain, ulong.MaxValue, _acquired[slot], VkFence.Null, &index);
         long acquiredAt = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -524,8 +539,11 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         Gpu.Check(_gpu.Api.vkQueueSubmit(_gpu.Queue, 1, &submit, inFlight), "vkQueueSubmit");
         long submitted = System.Diagnostics.Stopwatch.GetTimestamp();
         VkSwapchainKHR swapchain = _swapchain;
+        ulong presentId = _lastPresentId + 1;
+        var ids = new VkPresentIdKHR { swapchainCount = 1, pPresentIds = &presentId };
         var present = new VkPresentInfoKHR
         {
+            pNext = _gpu.PresentWait ? &ids : null,
             waitSemaphoreCount = 1,
             pWaitSemaphores = &signal,
             swapchainCount = 1,
@@ -533,6 +551,8 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             pImageIndices = &index,
         };
         VkResult presented = _gpu.Api.vkQueuePresentKHR(_gpu.Queue, &present);
+        if (_gpu.PresentWait && presented is VkResult.Success or VkResult.SuboptimalKHR)
+            _lastPresentId = presentId;
         long done = System.Diagnostics.Stopwatch.GetTimestamp();
         static double Milliseconds(long from, long to) => (to - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         if (readBack != null)

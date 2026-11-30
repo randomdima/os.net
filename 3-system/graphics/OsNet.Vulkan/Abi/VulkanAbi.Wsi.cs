@@ -15,7 +15,7 @@ namespace OsNet.Vulkan.Abi
     /// </summary>
     public static unsafe partial class VulkanAbi
     {
-        private const uint SurfaceSpecVersion = 25, DisplaySpecVersion = 23, SwapchainSpecVersion = 70;
+        private const uint SurfaceSpecVersion = 25, DisplaySpecVersion = 23, SwapchainSpecVersion = 70, PresentIdSpecVersion = 1, PresentWaitSpecVersion = 1;
         private const uint MaxSwapchainImages = 4;
         /// <summary>Three images: one shown, one queued behind it, one being drawn.</summary>
         private const uint DefaultSwapchainImages = 3;
@@ -42,7 +42,20 @@ namespace OsNet.Vulkan.Abi
         internal static VkExtensionProperties[] InstanceExtensions => s_instanceExtensions ??=
             [Extension("VK_KHR_surface", SurfaceSpecVersion), Extension("VK_KHR_display", DisplaySpecVersion)];
 
-        internal static VkExtensionProperties[] DeviceExtensions => s_deviceExtensions ??= [Extension("VK_KHR_swapchain", SwapchainSpecVersion)];
+        /// <summary>The swapchain, and present ids with waits for them (GPU-Perf-Plan.md F3): an app can render each frame just in time.</summary>
+        internal static VkExtensionProperties[] DeviceExtensions => s_deviceExtensions ??=
+            [Extension("VK_KHR_swapchain", SwapchainSpecVersion), Extension("VK_KHR_present_id", PresentIdSpecVersion), Extension("VK_KHR_present_wait", PresentWaitSpecVersion)];
+
+        /// <summary>Whether <paramref name="name"/> is among the <paramref name="count"/> extension names.</summary>
+        private static bool Enabled(uint count, byte** names, ReadOnlySpan<byte> name)
+        {
+            for (uint i = 0; i < count; i++)
+            {
+                if (names != null && names[i] != null && Equal(names[i], name))
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>Whether every one of the <paramref name="count"/> names is one of <paramref name="offered"/>.</summary>
         private static bool Offered(uint count, byte** names, VkExtensionProperties[] offered)
@@ -640,10 +653,12 @@ namespace OsNet.Vulkan.Abi
                 if (info == null || info->sType != VkStructureType.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR || info->swapchainCount == 0 || info->pSwapchains == null
                     || info->pImageIndices == null || (info->waitSemaphoreCount != 0 && info->pWaitSemaphores == null))
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
+                if (!TryPresentIds(info, out ulong* presentIds) || (presentIds != null && !device.PresentIds))
+                    return VkResult.VK_ERROR_VALIDATION_FAILED;
                 for (uint i = 0; i < info->swapchainCount; i++)
                 {
                     Swapchain swapchain = ChildOf<Swapchain>(device, info->pSwapchains[i]);
-                    if (swapchain == null || !swapchain.IsAcquired(info->pImageIndices[i]))
+                    if (swapchain == null || !swapchain.IsAcquired(info->pImageIndices[i]) || (presentIds != null && !swapchain.AcceptsPresentId(presentIds[i])))
                         return VkResult.VK_ERROR_VALIDATION_FAILED;
                 }
                 Span<uint> stages = stackalloc uint[(int)Math.Min(info->waitSemaphoreCount, 64)];
@@ -664,7 +679,7 @@ namespace OsNet.Vulkan.Abi
                     }
                     if (result >= 0)
                     {
-                        swapchain.Queue(index);
+                        swapchain.Queue(index, presentIds != null ? presentIds[i] : 0);
                         result = swapchain.Status();
                     }
                     else
@@ -675,6 +690,44 @@ namespace OsNet.Vulkan.Abi
                         overall = result;
                 }
                 return overall;
+            }
+            catch (Exception e)
+            {
+                return Failed(e);
+            }
+        }
+
+        /// <summary>A VkPresentIdKHR's ids, one per swapchain (null: the present carries none, or its ids are all 0); false when its count differs from the present's.</summary>
+        private static bool TryPresentIds(VkPresentInfoKHR* info, out ulong* presentIds)
+        {
+            presentIds = null;
+            for (var next = (VkBaseStructure*)info->pNext; next != null; next = (VkBaseStructure*)next->pNext)
+            {
+                if (next->sType != VkStructureType.VK_STRUCTURE_TYPE_PRESENT_ID_KHR)
+                    continue;
+                var ids = (VkPresentIdKHR*)next;
+                if (ids->swapchainCount != info->swapchainCount)
+                    return false;
+                presentIds = ids->pPresentIds;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// VK_KHR_present_wait: waits until the swapchain showed a present labelled at least <paramref name="presentId"/>
+        /// (GPU-Perf-Plan.md F3). "Shown" is when the device took the frame: virtio-gpu has no vertical blank.
+        /// </summary>
+        public static VkResult vkWaitForPresentKHR(nint device, ulong swapchain, ulong presentId, ulong timeout)
+        {
+            try
+            {
+                Device target = DeviceOf(device);
+                if (target == null)
+                    return VkResult.VK_ERROR_DEVICE_LOST;
+                Swapchain child = ChildOf<Swapchain>(target, swapchain);
+                if (child == null || !target.PresentWait)
+                    return VkResult.VK_ERROR_VALIDATION_FAILED;
+                return child.WaitForPresent(presentId, timeout);
             }
             catch (Exception e)
             {

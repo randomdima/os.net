@@ -5037,6 +5037,31 @@ namespace OsNet.Vulkan
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkPhysicalDevicePresentIdFeaturesKHR
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public uint presentId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkPhysicalDevicePresentWaitFeaturesKHR
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public uint presentWait;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkPresentIdKHR
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public uint swapchainCount;
+        public ulong* pPresentIds;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public unsafe struct VkPresentInfoKHR
     {
         public VkStructureType sType;

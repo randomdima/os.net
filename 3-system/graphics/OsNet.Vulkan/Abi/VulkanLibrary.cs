@@ -149,6 +149,7 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkDestroySwapchainKHR), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySwapchainKHR, Level.Device);
             Add(nameof(VulkanAbi.vkGetSwapchainImagesKHR), (nint)(delegate*<nint, ulong, uint*, ulong*, VkResult>)&VulkanAbi.vkGetSwapchainImagesKHR, Level.Device);
             Add(nameof(VulkanAbi.vkAcquireNextImageKHR), (nint)(delegate*<nint, ulong, ulong, ulong, ulong, uint*, VkResult>)&VulkanAbi.vkAcquireNextImageKHR, Level.Device);
+            Add(nameof(VulkanAbi.vkWaitForPresentKHR), (nint)(delegate*<nint, ulong, ulong, ulong, VkResult>)&VulkanAbi.vkWaitForPresentKHR, Level.Device);
             Add(nameof(VulkanAbi.vkQueuePresentKHR), (nint)(delegate*<nint, VkPresentInfoKHR*, VkResult>)&VulkanAbi.vkQueuePresentKHR, Level.Device);
             Add(nameof(VulkanAbi.vkCreateSemaphore), (nint)(delegate*<nint, VkSemaphoreCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateSemaphore, Level.Device);
             Add(nameof(VulkanAbi.vkDestroySemaphore), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySemaphore, Level.Device);

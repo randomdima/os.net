@@ -263,6 +263,14 @@ namespace OsNet.Vulkan.Abi
             {
                 Ignored(nameof(vkGetPhysicalDeviceFeatures2), e);
             }
+            // The front end's own features (its window system's): present ids and waits for them.
+            for (var next = (VkBaseStructure*)pFeatures->pNext; next != null; next = (VkBaseStructure*)next->pNext)
+            {
+                if (next->sType == VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR)
+                    ((VkPhysicalDevicePresentIdFeaturesKHR*)next)->presentId = 1;
+                else if (next->sType == VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR)
+                    ((VkPhysicalDevicePresentWaitFeaturesKHR*)next)->presentWait = 1;
+            }
         }
 
         public static void vkGetPhysicalDeviceMemoryProperties(nint physicalDevice, VkPhysicalDeviceMemoryProperties* pMemoryProperties)

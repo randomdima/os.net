@@ -59,9 +59,13 @@ namespace OsNet.Vulkan.Abi
                 VulkanDriver driver = Driver;
                 var device = new Device(physical.Instance, physical)
                 {
-                    Swapchains = pCreateInfo->enabledExtensionCount != 0,
+                    Swapchains = Enabled(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, "VK_KHR_swapchain"u8),
                     SamplerAnisotropy = EnabledFeatures(pCreateInfo).samplerAnisotropy != 0,
                 };
+                device.PresentIds = device.Swapchains && Enabled(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, "VK_KHR_present_id"u8)
+                                    && FeatureEnabled(pCreateInfo, VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR);
+                device.PresentWait = device.PresentIds && Enabled(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, "VK_KHR_present_wait"u8)
+                                     && FeatureEnabled(pCreateInfo, VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR);
                 driver.Add(device);
                 try
                 {
@@ -110,6 +114,20 @@ namespace OsNet.Vulkan.Abi
                     return ((VkPhysicalDeviceFeatures2*)next)->features;
             }
             return default;
+        }
+
+        /// <summary>
+        /// Whether the chain enables the front end's own feature whose structure is <paramref name="type"/> (a
+        /// VkPhysicalDevicePresentIdFeaturesKHR or VkPhysicalDevicePresentWaitFeaturesKHR: one VkBool32 after the header).
+        /// </summary>
+        private static bool FeatureEnabled(VkDeviceCreateInfo* info, VkStructureType type)
+        {
+            for (var next = (VkBaseStructure*)info->pNext; next != null; next = (VkBaseStructure*)next->pNext)
+            {
+                if (next->sType == type)
+                    return ((VkPhysicalDevicePresentWaitFeaturesKHR*)next)->presentWait != 0;
+            }
+            return false;
         }
 
         /// <summary>Destroys the device and every object still made on it (the app should have destroyed them).</summary>

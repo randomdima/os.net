@@ -4,7 +4,7 @@ How the parts of the GPU stack that every backend shares can do less work per fr
 
 The Venus encoder and the virtio-gpu driver are out of scope, except where a change to the interface reaches them. GPU-Plan.md §4.5a's rules apply throughout: no device-visible memory on the GC heap, nothing allocated per frame or per submission, and ordinary code rather than workarounds for the JIT.
 
-**Status:** F0–F2 done (2026-11-30); F3 next. Results in §9.
+**Status:** F0–F3 done (2026-11-30); F4 next. Results in §9.
 
 ## 1. Problem
 
@@ -250,4 +250,13 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 - **Rate.** The preferred mode's rate is read from the EDID (`Edid.TryRefreshMillihertz`: the first detailed timing's pixel clock over its total pixels per frame), else 60 Hz. Under egl-headless QEMU 11.1.3's EDID says 74.99 Hz. What its GTK window's EDID says (whether it follows the monitor) is not checked yet. `gpu` prints it (`edid: preferred 1280x800 at 74.99 Hz`), and `VK_KHR_display` reports it as the mode's refresh rate.
 - **Presenter.** A show counts for the port's refresh nearest to it, and the next show may come at the refresh after that, a millisecond early at most. A show a little late for its refresh keeps the cadence rather than skipping one.
 - **Measured** under egl-headless (75 Hz): FIFO interval 13.31 ms (sd 0.59), present to shown 26.39 ms (two frames queued, 32.99 ms at 60 Hz), MAILBOX interval 13.31 ms with its newest shown 1.77 ms after its present, a frame on an idle swapchain shown 2.2 ms after its present. The motion page's step no longer names 60 Hz figures. The baseline was recorded again from this run (21 metrics; the S39 allocation costs, MAILBOX's and the idle swapchain's are judged for the first time).
+
+**F3 result (done, 2026-11-30).** An app can render each frame just in time: `VK_KHR_present_id` and `VK_KHR_present_wait`.
+
+- **Front end.** Both extensions are offered, their features reported in `vkGetPhysicalDeviceFeatures2` and remembered when a device enables them; they are the front end's own and never reach the host. A present may carry an id per swapchain (`VkPresentIdKHR`), which must be above every id presented on that swapchain before. `vkWaitForPresentKHR` waits until a present with at least that id was shown; a newer present shown covers older ids, as MAILBOX replaces. A wait ends with the swapchain's or the port's state when the swapchain can present no more. "Shown" is when the device took the frame, as everywhere on virtio-gpu.
+- **Not chosen yet:** `VK_EXT_present_mode_fifo_latest_ready` (§8). Present wait covers the apps measured here; MAILBOX covers the rest.
+- **Samples.** `--paced`: before each frame the presenter waits until the frame before it was shown, then acquires, records and presents. The samples' device enables both extensions where offered (on a device without them, `--paced` is plain FIFO).
+- **Measured** (`run triangle 3 --paced`, 75 Hz under egl-headless): present to shown 13.22 ms at the full 75 frames a second (interval 13.31 ms, sd 0.57), against 26.39 ms for plain FIFO with two frames queued and 1.78 ms for MAILBOX, which renders about 9,600 frames a second to show 75. The baseline gained `present_to_shown_paced_ms`.
+- **Left: the UI engine.** Blazor Native's loop (its glue's `Presentation.cs`) should present with ids and wait like the samples where the extension is offered; that is Blazor Native's work, under its own instructions, and comes to os.net with its next package.
+- **Next on latency.** A paced frame is drawn right after the previous one is shown and then waits most of a refresh to be shown. Drawing it later, a few milliseconds before the refresh it is meant for, would bring present to shown down to about the draw plus the show (2–3 ms here); that needs the app to know when the next refresh is (`VK_GOOGLE_display_timing`'s or present timing's job), and is not started.
 

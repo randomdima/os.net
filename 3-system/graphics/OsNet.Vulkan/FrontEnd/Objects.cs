@@ -79,6 +79,12 @@ namespace OsNet.Vulkan.FrontEnd
         /// <summary>VK_KHR_swapchain was enabled.</summary>
         public bool Swapchains { get; set; }
 
+        /// <summary>VK_KHR_present_id and its feature were enabled: presents may carry ids.</summary>
+        public bool PresentIds { get; set; }
+
+        /// <summary>VK_KHR_present_wait and its feature were enabled: vkWaitForPresentKHR may be called.</summary>
+        public bool PresentWait { get; set; }
+
         /// <summary>The samplerAnisotropy feature was enabled.</summary>
         public bool SamplerAnisotropy { get; set; }
     }

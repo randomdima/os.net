@@ -1116,6 +1116,10 @@ VENUS_STEPS = [
     Step("run triangle 3 --mailbox --check", ["on the screen, 3 images, mailbox", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
                                               "vulkan: swapchain 1280x800 (blob scanout, mailbox): ", " replaced, interval ", " 0 errors", "triangle exited with 0"],
          before=measure_host_load),
+    # Just in time (GPU-Perf-Plan.md F3): each frame waits until the one before it is shown (VK_KHR_present_wait), so it is
+    # seen about a refresh after it is drawn, not two.
+    Step("run triangle 3 --paced --check", ["on the screen, 3 images, paced", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
+                                            "vulkan: swapchain 1280x800 (blob scanout): ", " 0 errors", "triangle exited with 0"], before=measure_host_load),
     # Samplers, sampled and storage images, an upload through vkCmdCopyBufferToImage (Tech-Debt.md S38).
     ("run textures 3 --check", ["on the screen", "the palette filtered, tiled and the pattern sampled where they belong", " 0 B allocated over the ",
                                 "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "textures exited with 0"]),

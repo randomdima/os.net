@@ -33,6 +33,9 @@ internal sealed unsafe class Gpu : IDisposable
     /// <summary>The queue's timestamps: how many bits count (0: it has none) and nanoseconds per tick.</summary>
     public readonly uint TimestampValidBits;
     public readonly float TimestampPeriod;
+
+    /// <summary>VK_KHR_present_id and VK_KHR_present_wait were asked for, offered, and enabled with their features.</summary>
+    public readonly bool PresentWait;
     private readonly VkPhysicalDeviceMemoryProperties _memory;
 
     /// <param name="graphics">A queue that draws too, and on Vulkan 1.3, a device with dynamic rendering and synchronization2 enabled.</param>
@@ -77,11 +80,17 @@ internal sealed unsafe class Gpu : IDisposable
 
         float priority = 1;
         var queue = new VkDeviceQueueCreateInfo { queueFamilyIndex = QueueFamily, queueCount = 1, pQueuePriorities = &priority };
-        var features13 = new VkPhysicalDeviceVulkan13Features { dynamicRendering = true, synchronization2 = true };
-        using var enabled = new VkStringArray(deviceExtensions ?? []);
+        string[] wantedOnDevice = OfferedByDevice(deviceExtensions ?? []);
+        PresentWait = Array.IndexOf(wantedOnDevice, "VK_KHR_present_id") >= 0 && Array.IndexOf(wantedOnDevice, "VK_KHR_present_wait") >= 0;
+        if (!PresentWait)
+            wantedOnDevice = Array.FindAll(wantedOnDevice, name => name is not ("VK_KHR_present_id" or "VK_KHR_present_wait"));
+        var presentWait = new VkPhysicalDevicePresentWaitFeaturesKHR { presentWait = true };
+        var presentId = new VkPhysicalDevicePresentIdFeaturesKHR { pNext = &presentWait, presentId = true };
+        var features13 = new VkPhysicalDeviceVulkan13Features { pNext = PresentWait ? &presentId : null, dynamicRendering = true, synchronization2 = true };
+        using var enabled = new VkStringArray(wantedOnDevice);
         var deviceInfo = new VkDeviceCreateInfo
         {
-            pNext = graphics && Vulkan13 ? &features13 : null,
+            pNext = graphics && Vulkan13 ? &features13 : PresentWait ? &presentId : null,
             queueCreateInfoCount = 1,
             pQueueCreateInfos = &queue,
             enabledExtensionCount = enabled.Length,
@@ -105,6 +114,22 @@ internal sealed unsafe class Gpu : IDisposable
         var offered = new VkExtensionProperties[count];
         fixed (VkExtensionProperties* list = offered)
             Check(vkEnumerateInstanceExtensionProperties(&count, list), "vkEnumerateInstanceExtensionProperties");
+        var names = new HashSet<string>();
+        foreach (VkExtensionProperties extension in offered)
+            names.Add(Marshal.PtrToStringUTF8((nint)extension.extensionName));
+        return Array.FindAll(wanted, names.Contains);
+    }
+
+    /// <summary>The device extensions asked for that the physical device offers.</summary>
+    private string[] OfferedByDevice(string[] wanted)
+    {
+        if (wanted.Length == 0)
+            return wanted;
+        uint count = 0;
+        Check(InstanceApi.vkEnumerateDeviceExtensionProperties(PhysicalDevice, null, &count, null), "vkEnumerateDeviceExtensionProperties");
+        var offered = new VkExtensionProperties[count];
+        fixed (VkExtensionProperties* list = offered)
+            Check(InstanceApi.vkEnumerateDeviceExtensionProperties(PhysicalDevice, null, &count, list), "vkEnumerateDeviceExtensionProperties");
         var names = new HashSet<string>();
         foreach (VkExtensionProperties extension in offered)
             names.Add(Marshal.PtrToStringUTF8((nint)extension.extensionName));

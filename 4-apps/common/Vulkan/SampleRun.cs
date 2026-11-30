@@ -7,10 +7,11 @@ namespace OsNet.Samples.Vulkan;
 
 /// <summary>
 /// A sample's command line: <c>[SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH]
-/// [--mailbox] [--every MS]</c>. SECONDS 0 runs until the app is stopped; --hold ignores the stop request. --frame shows
+/// [--mailbox] [--paced] [--every MS]</c>. SECONDS 0 runs until the app is stopped; --hold ignores the stop request. --frame shows
 /// frame N (at 60 fps) every frame, a still for reference images. --size is the off-screen image's (on the screen: the
 /// screen's). --check checks the first frame read back, and --dump writes it as a binary PPM. --mailbox presents with
-/// VK_PRESENT_MODE_MAILBOX_KHR instead of FIFO; --every starts a frame every MS milliseconds rather than as soon as
+/// VK_PRESENT_MODE_MAILBOX_KHR instead of FIFO; --paced waits, before each frame, until the one before it is shown
+/// (VK_KHR_present_wait); --every starts a frame every MS milliseconds rather than as soon as
 /// the swapchain allows, as a UI that draws on change does.
 /// </summary>
 internal sealed class SampleOptions
@@ -19,6 +20,7 @@ internal sealed class SampleOptions
     public bool Check, Offscreen, Hold;
     public long Frame = -1;
     public bool Mailbox;
+    public bool Paced;
     public int EveryMilliseconds;
     public VkExtent2D Size = new(1280, 800);
     public string Dump;
@@ -46,6 +48,9 @@ internal sealed class SampleOptions
                     break;
                 case "--mailbox":
                     options.Mailbox = true;
+                    break;
+                case "--paced":
+                    options.Paced = true;
                     break;
                 case "--every" when int.TryParse(value, out int every) && every > 0:
                     options.EveryMilliseconds = every;
@@ -105,7 +110,7 @@ internal static class SampleRun
         SampleOptions options = SampleOptions.Parse(args, out string error);
         if (options == null)
         {
-            Console.WriteLine($"{app}: {error}; usage: {app} [SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH] [--mailbox] [--every MS]");
+            Console.WriteLine($"{app}: {error}; usage: {app} [SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH] [--mailbox] [--paced] [--every MS]");
             return 2;
         }
         // os.net's stop request only there (OS-Plan.md §3.14): elsewhere OsNet.Runtime need not be beside the app.
@@ -116,6 +121,8 @@ internal static class SampleRun
             using IScene scene = createScene(gpu, Format);
             string reason = "asked for";
             using ScreenPresenter presenter = options.Offscreen ? null : ScreenPresenter.TryCreate(gpu, Format, options.Mailbox, out reason);
+            if (presenter != null)
+                presenter.Paced = options.Paced;
             if (presenter == null)
             {
                 Console.WriteLine($"{app}: off screen: {reason}");
@@ -147,7 +154,7 @@ internal static class SampleRun
     private static int OnScreen(string app, Gpu gpu, ScreenPresenter presenter, IScene scene, SampleOptions options, CancellationToken stopping)
     {
         Console.WriteLine($"{app}: {presenter.Extent.width}x{presenter.Extent.height} on {gpu.Name}, on the screen, {presenter.ImageCount} images" +
-            $"{(options.Mailbox ? ", mailbox" : "")}{(options.EveryMilliseconds > 0 ? $", a frame every {options.EveryMilliseconds} ms" : "")}");
+            $"{(options.Mailbox ? ", mailbox" : "")}{(presenter.Paced && gpu.PresentWait ? ", paced" : "")}{(options.EveryMilliseconds > 0 ? $", a frame every {options.EveryMilliseconds} ms" : "")}");
         using GpuBuffer pixels = options.ReadsBack ? gpu.CreateBuffer(presenter.Extent.width * presenter.Extent.height * 4, hostVisible: true) : null;
         var clock = Stopwatch.StartNew();
         long frames = 0, reportedAt = 0, steadyAllocated = 0, steadyFrames = 0, lastAcquired = 0, allocatingFrames = 0, allocatingWithCollection = 0;

@@ -818,7 +818,8 @@ public unsafe class VulkanFrontEndTests : IDisposable
         return instance;
     }
 
-    private (nint Instance, nint Physical, nint Device, nint Queue, ulong Surface) CreatePresentingDevice()
+    /// <param name="presentWait">With VK_KHR_present_id and VK_KHR_present_wait, extensions and features.</param>
+    private (nint Instance, nint Physical, nint Device, nint Queue, ulong Surface) CreatePresentingDevice(bool presentWait = false)
     {
         nint instance = CreatePresentingInstance();
         uint count = 1;
@@ -826,14 +827,21 @@ public unsafe class VulkanFrontEndTests : IDisposable
         VulkanAbi.vkEnumeratePhysicalDevices(instance, &count, &physical);
         float priority = 1;
         var queue = new VkDeviceQueueCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, queueCount = 1, pQueuePriorities = &priority };
-        byte* swapchain = (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_swapchain");
+        byte** extensions = stackalloc byte*[]
+        {
+            (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_swapchain"), (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_present_id"),
+            (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_present_wait"),
+        };
+        var waitFeature = new VkPhysicalDevicePresentWaitFeaturesKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR, presentWait = 1 };
+        var idFeature = new VkPhysicalDevicePresentIdFeaturesKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, pNext = &waitFeature, presentId = 1 };
         var info = new VkDeviceCreateInfo
         {
             sType = VkStructureType.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            pNext = presentWait ? &idFeature : null,
             queueCreateInfoCount = 1,
             pQueueCreateInfos = &queue,
-            enabledExtensionCount = 1,
-            ppEnabledExtensionNames = &swapchain,
+            enabledExtensionCount = presentWait ? 3u : 1u,
+            ppEnabledExtensionNames = extensions,
         };
         nint device, handle;
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateDevice(physical, &info, null, &device));
@@ -882,11 +890,13 @@ public unsafe class VulkanFrontEndTests : IDisposable
         return result;
     }
 
-    private static VkResult Present(nint queue, ulong swapchain, uint index, ulong wait)
+    private static VkResult Present(nint queue, ulong swapchain, uint index, ulong wait, ulong presentId = 0)
     {
+        var ids = new VkPresentIdKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_ID_KHR, swapchainCount = 1, pPresentIds = &presentId };
         var info = new VkPresentInfoKHR
         {
             sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            pNext = presentId != 0 ? &ids : null,
             waitSemaphoreCount = wait != 0 ? 1u : 0u,
             pWaitSemaphores = &wait,
             swapchainCount = 1,
@@ -997,6 +1007,50 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Equal(1, port.Presents);                                                         // and shows the port's own surface again
         VulkanAbi.vkDestroySurfaceKHR(instance, surface, null);
         Assert.True(port.Disposed);
+    }
+
+    [Fact]
+    public void PresentWaitsEndWhenAPresentWithTheIdIsShown()
+    {
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        (_, nint physical, nint device, nint queue, ulong surface) = CreatePresentingDevice(presentWait: true);
+        var waitFeature = new VkPhysicalDevicePresentWaitFeaturesKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR };
+        var features = new VkPhysicalDeviceFeatures2 { sType = VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, pNext = &waitFeature };
+        VulkanAbi.vkGetPhysicalDeviceFeatures2(physical, &features);
+        Assert.Equal(1u, waitFeature.presentWait);
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong swapchain));
+
+        uint index;
+        for (ulong id = 1; id <= 3; id++)
+        {
+            ulong fence = Fence(device);
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, fence, &index));
+            Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0, id));
+        }
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForPresentKHR(device, swapchain, 3, 5_000_000_000));
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForPresentKHR(device, swapchain, 2, 0));               // a later one shown covers it
+        Assert.Equal(VkResult.VK_TIMEOUT, VulkanAbi.vkWaitForPresentKHR(device, swapchain, 4, 0));
+
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &index));
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, Present(queue, swapchain, index, 0, 3));                  // ids must increase
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0, 7));
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForPresentKHR(device, swapchain, 5, 5_000_000_000));
+        VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
+    }
+
+    [Fact]
+    public void PresentIdsNeedTheirFeature()
+    {
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        (_, _, nint device, nint queue, ulong surface) = CreatePresentingDevice();
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong swapchain));
+        uint index;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &index));
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, Present(queue, swapchain, index, 0, 1));
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkWaitForPresentKHR(device, swapchain, 1, 0));
+        VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
     }
 
     [Fact]

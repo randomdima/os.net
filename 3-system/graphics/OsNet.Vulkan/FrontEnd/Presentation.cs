@@ -80,6 +80,9 @@ namespace OsNet.Vulkan.FrontEnd
         private volatile string _presenterStep = "idle";
         private volatile int _taken = -1;
         private long[] _presentedAt;
+        /// <summary>VK_KHR_present_id: each queued image's id (0 for none), the last id presented, and the highest id shown.</summary>
+        private long[] _presentIds;
+        private long _lastPresentId, _shownPresentId;
         private bool _closed, _lost;
         /// <summary>The port's refresh the next show may come at (a millisecond early at most); 0 before the first show.</summary>
         private long _nextDue;
@@ -126,6 +129,7 @@ namespace OsNet.Vulkan.FrontEnd
             States = new SwapchainImageState[images.Length];
             _queue = new int[images.Length];
             _presentedAt = new long[images.Length];
+            _presentIds = new long[images.Length];
         }
 
         public void Start()
@@ -248,14 +252,25 @@ namespace OsNet.Vulkan.FrontEnd
                 return index < States.Length && States[index] == SwapchainImageState.Acquired;
         }
 
+        /// <summary>Whether <paramref name="presentId"/> may label the next present: 0 (none), or above every id presented before (VK_KHR_present_id).</summary>
+        public bool AcceptsPresentId(ulong presentId)
+        {
+            lock (_lock)
+                return presentId == 0 || (long)presentId > _lastPresentId;
+        }
+
         /// <summary>
-        /// Queues an acquired image, whose fence the presenting queue signals once its rendering is done. In MAILBOX it
+        /// Queues an acquired image, whose fence the presenting queue signals once its rendering is done, labelled
+        /// <paramref name="presentId"/> (0 for none; the caller checked <see cref="AcceptsPresentId"/>). In MAILBOX it
         /// replaces the image queued before it, if the presenter has not taken that one yet.
         /// </summary>
-        public void Queue(uint index)
+        public void Queue(uint index, ulong presentId = 0)
         {
             lock (_lock)
             {
+                _presentIds[index] = (long)presentId;
+                if (presentId != 0)
+                    _lastPresentId = (long)presentId;
                 if (Mailbox && _count > 0)
                 {
                     States[_queue[_head]] = SwapchainImageState.Replaced;
@@ -366,6 +381,7 @@ namespace OsNet.Vulkan.FrontEnd
                     States[_shown] = SwapchainImageState.Available;
                 States[index] = SwapchainImageState.Shown;
                 _shown = index;
+                _shownPresentId = Math.Max(_shownPresentId, _presentIds[index]);
                 Surface.Showing = this;
                 long latency = at - _presentedAt[index];
                 _latencyTicks += latency;
@@ -382,6 +398,33 @@ namespace OsNet.Vulkan.FrontEnd
                 _lastShownAt = at;
                 _frames++;
                 Monitor.PulseAll(_lock);
+            }
+        }
+
+        /// <summary>
+        /// vkWaitForPresentKHR: waits up to <paramref name="timeoutNanoseconds"/> until a present with an id of at least
+        /// <paramref name="presentId"/> was shown, which a newer shown present also satisfies (MAILBOX replaces). VK_TIMEOUT
+        /// when none came; the swapchain's or the port's state when it can present no more.
+        /// </summary>
+        public VkResult WaitForPresent(ulong presentId, ulong timeoutNanoseconds)
+        {
+            long start = Stopwatch.GetTimestamp();
+            long limit = timeoutNanoseconds == ulong.MaxValue ? long.MaxValue : (long)Math.Min(timeoutNanoseconds / 1_000_000, long.MaxValue);
+            lock (_lock)
+            {
+                while (true)
+                {
+                    if (_shownPresentId >= (long)presentId)
+                        return VkResult.VK_SUCCESS;
+                    VkResult status = Status();
+                    if (status < 0)
+                        return status;
+                    long waited = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    if (waited >= limit)
+                        return VkResult.VK_TIMEOUT;
+                    // Bounded, so a lost port or device is noticed even if nothing pulses.
+                    Monitor.Wait(_lock, (int)Math.Min(limit - waited, 100));
+                }
             }
         }
 
