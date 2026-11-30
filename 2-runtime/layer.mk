@@ -57,7 +57,7 @@ OSNET_STACKTRACE_DLL := $(BUILD)/bin/System.Private.StackTraceMetadata/$(CONFIG)
 # The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel build restores
 # (OS-Plan.md D4: each app domain loads its own CoreLib).
 NUGET_PACKAGES  ?= $(HOME)/.nuget/packages
-FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0/runtimes/linux-x64
+FRAMEWORK_PACK  := $(NUGET_PACKAGES)/microsoft.netcore.app.runtime.nativeaot.linux-x64/$(RUNTIME_VERSION)/runtimes/linux-x64
 # Framework assemblies for apps: every small one (facades into CoreLib, about 3 MiB in all), plus larger
 # implementation assemblies apps commonly use. os.net's own replacements (OSNET_FRAMEWORK) override by name.
 FRAMEWORK_LIBS  := System.Collections System.Collections.Concurrent System.Linq System.Runtime.InteropServices \

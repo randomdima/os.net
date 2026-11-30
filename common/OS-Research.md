@@ -241,7 +241,7 @@ Measured from `microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0`: the un
 
 ## 10. Measured: freestanding RyuJIT build (spike S1, 2026-11-26)
 
-`2-runtime/code/tools/s1-clrjit/build.sh` compiles the x64 JIT (`v11.0.0`, 107 sources) with kernel flags (`-mcmodel=kernel`, no red zone, no PIC, no stack protector). Every source compiles unchanged. The combined object imports 125 symbols:
+Spike S1's `build.sh` (since deleted) compiled the x64 JIT (`v11.0.0`, 107 sources) with kernel flags (`-mcmodel=kernel`, no red zone, no PIC, no stack protector). Every source compiles unchanged. The combined object imports 125 symbols:
 
 | Group | Count |
 |---|---|
@@ -252,7 +252,7 @@ Measured from `microsoft.netcore.app.runtime.nativeaot.linux-x64/11.0.0`: the un
 | libc strings/stdio/printf | 31 |
 | minipal | 4 |
 
-Details and the provisioning plan are in `2-runtime/code/tools/s1-clrjit/README.md`. The JIT's EE side (`CorInfoImpl` + ILC type system) needs the full BCL, which places "real CoreLib in the kernel world" on M4's critical path.
+Details and the provisioning plan are in [S1-Spike.md](../2-runtime/code/jit-native/S1-Spike.md). The JIT's EE side (`CorInfoImpl` + ILC type system) needs the full BCL, which places "real CoreLib in the kernel world" on M4's critical path.
 
 ## 11. Measured: the real System.Private.CoreLib contract (2026-11-26)
 

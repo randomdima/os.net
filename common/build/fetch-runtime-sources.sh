@@ -3,9 +3,10 @@
 # matching the pinned .NET SDK/ILCompiler (the JIT-EE interface version must match exactly).
 set -euo pipefail
 
-TAG=v11.0.0
+dest=${1:?usage: fetch-runtime-sources.sh <dest-dir> <runtime-version>}
+TAG=v${2:?usage: fetch-runtime-sources.sh <dest-dir> <runtime-version>}
+# The tag's commit: a version bump must update it too, or the fetch stops below.
 COMMIT=deae2e32bf0e018e09d64597b7c59b62b73bb3ce
-dest=${1:?usage: fetch-runtime-sources.sh <dest-dir>}
 
 paths=(
     src/coreclr/jit src/coreclr/jitshared src/coreclr/inc src/coreclr/pal/inc src/coreclr/pal/prebuilt/inc
@@ -13,7 +14,6 @@ paths=(
     src/coreclr/tools/Common src/coreclr/tools/aot/ILCompiler.TypeSystem
     src/coreclr/tools/aot/ILCompiler.Compiler src/coreclr/tools/aot/ILCompiler.MetadataTransform
     src/libraries/Common/src/Internal src/libraries/Common/src/System/Text
-    src/coreclr/nativeaot/System.Private.CoreLib/src/System/Runtime
     src/coreclr/gc
 )
 # The stamp holds the commit and the paths: bumping TAG/COMMIT refetches, adding a path widens the checkout.

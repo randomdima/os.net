@@ -13,6 +13,8 @@
     <PublishAot>true</PublishAot>
     <NativeLib>Static</NativeLib>
     <SelfContained>true</SelfContained>
+    <!-- Pinned, not the SDK's bundled release: a patch SDK must not move ILC away from the JIT sources. -->
+    <RuntimeFrameworkVersion>$(OsNetRuntimeVersion)</RuntimeFrameworkVersion>
 
     <!-- ISA floor: x86-64-v2, no AVX until context switches save AVX state (OS-Plan.md D10). -->
     <IlcInstructionSet>x86-64-v2</IlcInstructionSet>
@@ -37,6 +39,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="**/*.cs" Exclude="**/tests/unit/**;**/tests/apps/**;**/tools/**;types/upstream/**;common/System.Private.StackTraceMetadata/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="$(OsNetRuntimeVersion)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../1-boot/OsNet.Nucleus.csproj" />

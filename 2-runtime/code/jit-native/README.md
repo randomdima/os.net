@@ -1,6 +1,6 @@
 # Native support for the in-kernel JIT
 
-Thin glue that lets RyuJIT link into the kernel image. RyuJIT is built from dotnet/runtime `v11.0.0` by `2-runtime/code/jit-native/build-native-jit.sh`. Each file answers one group of the JIT's imports (`2-runtime/code/tools/s1-clrjit/README.md`):
+Thin glue that lets RyuJIT link into the kernel image. RyuJIT is built from dotnet/runtime `v11.0.0` by `2-runtime/code/jit-native/build-native-jit.sh`. Each file answers one group of the JIT's imports ([S1-Spike.md](S1-Spike.md)):
 
 | File | Provides |
 |---|---|

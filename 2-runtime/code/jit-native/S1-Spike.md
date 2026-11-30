@@ -1,5 +1,7 @@
 # Spike S1: freestanding RyuJIT
 
+**Archived (2026-11-30).** The record of the spike that started the in-kernel JIT. Its `build.sh` and the struct-layout probe (`jit-layout/probe.sh`) were deleted once `build-native-jit.sh` and upstream's `CorInfoTypes.cs` superseded them; git history keeps them. Paths below are as they were then.
+
 **Question** (OS-Plan.md D3): can clrjit be built to run inside the os.net kernel, and what must the kernel provide?
 
 **Result (2026-11-26): feasible, with a bounded and permissively licensed import surface.**

@@ -15,7 +15,7 @@ DISKHELLO_LIB_DLL := $(BUILD)/bin/DiskHello/$(CONFIG)/net11.0/diskhellolib.dll
 INPUTECHO_DLL := $(BUILD)/bin/InputEcho/$(CONFIG)/net11.0/inputecho.dll
 
 # The SDK's ASP.NET Core shared framework.
-ASPNET_DIR  := $(dir $(realpath $(shell command -v dotnet)))shared/Microsoft.AspNetCore.App/11.0.0/
+ASPNET_DIR  := $(dir $(realpath $(shell command -v dotnet)))shared/Microsoft.AspNetCore.App/$(RUNTIME_VERSION)/
 # What the system host needs from the shared framework: the closure of Microsoft.Extensions.Hosting beyond the core
 # framework, which has only the abstractions. It goes in the ramdisk.
 HOST_ASPNET_LIBS := Microsoft.Extensions.Configuration Microsoft.Extensions.Configuration.Binder \

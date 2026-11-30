@@ -18,6 +18,8 @@ TEST_ISO   := $(BUILD)/osnet-test.iso
 RUNTIME_SRC := $(BUILD)/deps/runtime
 
 SDK_VERSION := $(shell dotnet --version)
+# dotnet/runtime's release, from Directory.Build.props (OsNetRuntimeVersion).
+RUNTIME_VERSION := $(shell sed -n 's:.*<OsNetRuntimeVersion>\(.*\)</OsNetRuntimeVersion>.*:\1:p' Directory.Build.props)
 LAYER_MAKEFILES := 1-boot/layer.mk 2-runtime/layer.mk 3-system/layer.mk 4-apps/layer.mk
 BUILD_FILES := Makefile $(LAYER_MAKEFILES) common/build/image.mk common/build/tests.mk
 
@@ -40,6 +42,6 @@ all: iso
 iso: $(ISO) $(TEST_ISO)
 
 $(RUNTIME_SRC)/.complete: common/build/fetch-runtime-sources.sh
-	common/build/fetch-runtime-sources.sh $(RUNTIME_SRC)
+	common/build/fetch-runtime-sources.sh $(RUNTIME_SRC) $(RUNTIME_VERSION)
 
 include $(LAYER_MAKEFILES) common/build/image.mk common/build/tests.mk

@@ -915,10 +915,13 @@ def inject_virtio_input(machine):
 
 
 def inject_input_probe(machine):
-    """Before a step: a key, relative and absolute motion, a button and the wheel, through QMP."""
+    """
+    Before a step: a key, relative and absolute motion, a button and the wheel, through QMP. The key is Shift: without a
+    virtio keyboard it reaches the PS/2 one, and a printing key would land in the line the step types over serial.
+    """
     try:
-        machine.input_events([{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "a"}}},
-                              {"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "a"}}}])
+        machine.input_events([{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "shift"}}},
+                              {"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "shift"}}}])
         machine.input_events([{"type": "rel", "data": {"axis": "x", "value": 5}}, {"type": "rel", "data": {"axis": "y", "value": -3}}])
         machine.input_events([{"type": "abs", "data": {"axis": "x", "value": 16384}}, {"type": "abs", "data": {"axis": "y", "value": 8192}},
                               {"type": "btn", "data": {"down": True, "button": "left"}}, {"type": "btn", "data": {"down": False, "button": "left"}},
@@ -1279,7 +1282,7 @@ STEPS = [
     ("ps", ["NAME", "!Running"]),
     ("run nosuchapp", ["no app named 'nosuchapp'"]),
     ("time", [" UTC"]),
-    ("ls /disk", ["docs/", "readme.txt", "52 B"]),
+    ("ls /disk", ["docs/", "readme.txt", f"{os.path.getsize(os.path.join(ROOT, '4-apps/dev/disk/readme.txt'))} B"]),
     ("cat /disk/readme.txt", ["os.net data disk", "Read through virtio-blk and FAT32."]),
     ("cat /disk/missing.txt", ["cat: "]),
     ("run primes", ["on {smp} CPUs", "parallel:", "primes exited with 0"]),
@@ -1399,7 +1402,12 @@ def main():
                     "-device", f"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={hostmem}"]
 
     started = time.monotonic()
-    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # QEMU's own messages (and the host's Mesa, through its render server) go to a file of their own: in the serial stream
+    # a host line can split a guest marker (Tech-Debt T22).
+    stderr_path = options["log"] + ".qemu-stderr" if "log" in options else os.path.join(work, "qemu-stderr.log")
+    qemu_stderr = open(stderr_path, "wb")
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=qemu_stderr)
+    qemu_stderr.close()
     atexit.register(lambda: qemu.poll() is None and qemu.kill())      # a failing hook must not leave QEMU running
     deadline = started + timeout
     transcript = bytearray()
@@ -1624,6 +1632,10 @@ def main():
         failures += judge_measurements(results, captures)
     for failure in failures:
         print("system-test: FAIL:", failure)
+    if failures and os.path.getsize(stderr_path):
+        with open(stderr_path, "rb") as stderr:
+            tail = stderr.read().decode("utf-8", "replace").splitlines()[-5:]
+        print(f"system-test: QEMU's stderr ({stderr_path}), last lines:", *tail, sep="\n  ")
     print("system-test:", "PASS" if not failures else "FAIL")
     return 0 if not failures else 1
 

@@ -152,7 +152,7 @@ What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); o
 - Hashing: System.Security.Cryptography's native shim for digests and HMAC (`CryptoNative_Evp*`, `CryptoNative_Hmac*`) is implemented in C# (`Platform/CryptoNative.cs`, `Security/Digests.cs`): MD5, SHA-1, SHA-256, SHA-384, SHA-512, `IncrementalHash`, `HMAC*`. No SHA-3, ciphers or keys.
 - Guests get 512 MiB of RAM.
 
-**S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image (`2-runtime/code/tools/s1-clrjit/README.md`).
+**S1 — RyuJIT in the kernel: done.** RyuJIT (dotnet/runtime `v11.0.0`) is built with kernel flags into `libosnet-jit.a` and linked into the kernel image ([S1-Spike.md](../2-runtime/code/jit-native/S1-Spike.md)).
 
 **M4/M5 — execution engine: done.** `run hello` in the shell runs an unmodified top-level-statements `hello.dll`. It prints a string literal and `42`, the latter formatted by JIT-compiled CoreLib code. `run smoke`, `run objects`, `run threads` and `run tasks` exercise the engine further. All the apps are ordinary IL `.dll`s in the ramdisk.
 

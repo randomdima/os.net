@@ -3,7 +3,7 @@
 #
 #   build-native-jit.sh <runtime-sources> <out-dir>
 #
-# Compiles, with the kernel's code-generation flags (see 2-runtime/code/tools/s1-clrjit):
+# Compiles, with the kernel's code-generation flags (see 2-runtime/code/jit-native/S1-Spike.md):
 #   - the x64 JIT (JIT_SOURCES + JIT_NATIVE_TARGET_SOURCES + JIT_AMD64_SOURCES of jit/CMakeLists.txt),
 #   - the GC-info encoder (gcinfo/) and the JIT-EE interface wrapper (tools/aot/jitinterface) from dotnet/runtime,
 #   - 2-runtime/code/jit-native (os.net's C/C++ runtime, PAL and host glue).
