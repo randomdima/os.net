@@ -104,14 +104,26 @@ _start:
 
     mov eax, 1
     cpuid
+    mov r8d, ecx
     and ecx, CPUID1_ECX_V2
     cmp ecx, CPUID1_ECX_V2
     jne .Lcpu_unsupported
 
+    /* The stack-guard cookie: the TSC, mixed with RDRAND where the CPU has it (CPUID.1:ECX bit 30). RDRAND can fail
+       transiently: Intel's DRNG guide retries ten times. */
     rdtsc
     shl rdx, 32
     or rax, rdx
     xor [rip + __security_cookie], rax
+    bt r8d, 30
+    jnc 2f
+    mov ecx, 10
+1:  rdrand rax
+    jc 3f
+    loop 1b
+    jmp 2f
+3:  xor [rip + __security_cookie], rax
+2:
 
     xor ebp, ebp
     and rsp, -16
@@ -315,6 +327,22 @@ osnet_spill_registers_and_call:
     pop r12
     pop rbx
     pop rbp
+    ret
+
+/* void osnet_capture_context(PAL_LIMITED_CONTEXT* context): the caller's IP (this call's return address), SP after
+   the return and callee-saved registers, for an unwinder to start from (FrameIterator.CallerReturnAddresses). */
+    .global osnet_capture_context
+osnet_capture_context:
+    mov rax, [rsp]
+    mov [rdi + 0x00], rax
+    lea rax, [rsp + 8]
+    mov [rdi + 0x08], rax
+    mov [rdi + 0x10], rbp
+    mov [rdi + 0x20], rbx
+    mov [rdi + 0x30], r12
+    mov [rdi + 0x38], r13
+    mov [rdi + 0x40], r14
+    mov [rdi + 0x48], r15
     ret
 
 /* ulong osnet_save_flags_and_disable_interrupts(void) / void osnet_restore_flags(ulong) */

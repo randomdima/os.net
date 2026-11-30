@@ -338,7 +338,10 @@ namespace OsNet.Host.Apps
         private void Unload(RunningApp app)
         {
             if (!app.Isolated)
+            {
                 Nucleus.UnloadContext(app.Id);         // an isolated universe asks for it once its last thread ended
+                ClearSharedCaches();
+            }
             app.MarkUnloading();
             const int ImmediateAttempts = 3;
             _ = Task.Run(async () =>
@@ -357,6 +360,31 @@ namespace OsNet.Host.Apps
                 else
                     Changed();
             });
+        }
+
+        /// <summary>System.Text.Json's handler that empties every options instance's metadata cache, as hot reload calls it.</summary>
+        private static readonly Lazy<Action> s_clearJsonCaches = new(() =>
+        {
+            System.Reflection.MethodInfo clear = typeof(System.Text.Json.JsonSerializerOptions).Assembly
+                .GetType("System.Text.Json.JsonSerializerOptionsUpdateHandler")?.GetMethod("ClearCache", [typeof(Type[])]);
+            return clear == null ? null : () => clear.Invoke(null, [null]);
+        });
+
+        /// <summary>
+        /// What the shared context's libraries cache about types they were handed: System.Text.Json's default options keep
+        /// the metadata of each type an app serialized, which would keep the app's context loaded (Tech-Debt R41). Emptied
+        /// whenever a trusted app unloads; the next serialization rebuilds what it needs.
+        /// </summary>
+        private void ClearSharedCaches()
+        {
+            try
+            {
+                s_clearJsonCaches.Value?.Invoke();
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning("Cannot clear System.Text.Json's caches: {Message}", e.Message);
+            }
         }
 
         public void OnCrash(int id)

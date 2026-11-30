@@ -29,8 +29,7 @@ namespace OsNet.Kernel.Execution
             ClasslibFunctions.AppDomain.UnhandledException = &AppThreads.EndOnUnhandledException;
             Runtime.Finalization.QueueOf = &FinalizerQueueOf;
             Runtime.Finalization.UniverseOf = &UniverseOfObject;
-            Diagnostics.ThreadDump.DescribeCode = &JitFrames.Describe;
-            Diagnostics.Profiler.DescribeCode = &JitFrames.Describe;
+            Diagnostics.FrameChain.DescribeCode = &JitFrames.Describe;
         }
 
         private static Runtime.FinalizerQueue FinalizerQueueOf(int universe) => Universes.Find(universe)?.Finalizers;

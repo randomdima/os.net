@@ -16,7 +16,8 @@ namespace OsNet.Kernel.Execution
     /// context lives a strong handle roots the keeper. Once it unloads only a long weak handle does, and its MethodTables
     /// carry the GC's Collectible flag, so the GC asks <see cref="KeeperOf"/> for the keeper of every live object of its
     /// types and marks it. Delegate types carry the flag always: a live delegate into the context's code marks the keeper
-    /// too. A stack word into its code (<see cref="NoteCodeWord"/>) and an engine operation for it (<see cref="ScanRoots"/>)
+    /// too; so do the context's GC statics holders, which are kept only by the keeper's dependent handles but may be held
+    /// from outside (a stale stack word). Every context kept weakly is tried in every full collection. A stack word into its code (<see cref="NoteCodeWord"/>) and an engine operation for it (<see cref="ScanRoots"/>)
     /// are roots of the keeper. An object of its types waiting for its finalizer is resurrected before long weak handles
     /// are cleared, so it keeps the keeper.</para>
     /// <para>A full collection that clears the weak handle collected everything the context owned on the heap
@@ -29,7 +30,10 @@ namespace OsNet.Kernel.Execution
     {
         /// <summary>The GC's MTFlag_Collectible (gc/env/gcenv.object.h), a bit NativeAOT's MethodTable leaves unused.</summary>
         public const uint CollectibleFlag = 0x0020_0000;
-        private const int MaxCandidates = 16;
+        /// <summary>Room for candidates at boot; it grows with the contexts kept weakly (<see cref="Unloading"/>).</summary>
+        private const int InitialCandidates = 16;
+        /// <summary>Kept and collected contexts the trace and <c>unload-check</c> name, per collection.</summary>
+        private const int MaxTraced = 16;
         private const int WeakTrackResurrection = 1;
 
         /// <summary>
@@ -105,8 +109,10 @@ namespace OsNet.Kernel.Execution
         private static volatile LoadContext[] s_contexts = System.Array.Empty<LoadContext>();
         private static Candidate* s_candidates;
         /// <summary>The candidates' contexts, read only before marking and after the collection, when no object moves.</summary>
-        private static readonly LoadContext[] s_candidateContexts = new LoadContext[MaxCandidates];
+        private static LoadContext[] s_candidateContexts = new LoadContext[InitialCandidates];
         private static int s_candidateCount;
+        /// <summary>Entries in both candidate arrays, at least the contexts kept weakly: each is tried in every full collection.</summary>
+        private static int s_candidateCapacity = InitialCandidates;
         private static bool s_collectedAny;
         private static nint s_delegateType;
         private static ThreadControlBlock* s_scanningThread;
@@ -114,17 +120,17 @@ namespace OsNet.Kernel.Execution
         private static bool s_reclaimerStarted;
         private static readonly System.Threading.Lock s_lock = new System.Threading.Lock();
         /// <summary>What kept candidates in the last full collection, for the reclaimer to log (<c>unload-trace</c>).</summary>
-        private static readonly LoadContext[] s_keptContexts = new LoadContext[MaxCandidates];
+        private static readonly LoadContext[] s_keptContexts = new LoadContext[MaxTraced];
         private static Candidate* s_kept;
         private static int s_keptCount;
 
         /// <summary>Runs the class constructor at boot: the GC calls in with the world stopped, where it could not allocate.</summary>
         public static void Initialize()
         {
-            s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
-            s_kept = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(Candidate)));
+            s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(InitialCandidates * sizeof(Candidate)));
+            s_kept = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxTraced * sizeof(Candidate)));
             s_strays = (Stray*)NativeHeap.AllocateZeroed((ulong)(MaxStrays * sizeof(Stray)));
-            s_collectedIds = (int*)NativeHeap.AllocateZeroed((ulong)(MaxCandidates * sizeof(int)));
+            s_collectedIds = (int*)NativeHeap.AllocateZeroed((ulong)(MaxTraced * sizeof(int)));
             if (s_check)
                 s_reclaimedIds = (byte*)NativeHeap.AllocateZeroed(MaxContextIds);
             RetiredCode.Initialize();
@@ -171,10 +177,36 @@ namespace OsNet.Kernel.Execution
             if (s_delegateType == 0)
                 s_delegateType = (nint)RuntimeTypes.Get(CoreLib.Type("System", "Delegate"));
             context.PrepareForCollection();
-            void** strong = context.KeeperHandle;
-            context.KeeperHandle = RuntimeServices.AllocateHandle(context.Keeper, WeakTrackResurrection);
-            RuntimeServices.FreeHandle(strong);
+            lock (s_lock)
+            {
+                int keptWeakly = 1;
+                foreach (LoadContext other in s_contexts)
+                    keptWeakly += other.KeptWeakly ? 1 : 0;
+                EnsureCandidateRoom(keptWeakly);
+                // Tried from now on, while the strong handle still holds the keeper: a collection that clears the weak handle
+                // has tried the context, so its objects and code words marked the keeper if they live (Tech-Debt C34).
+                context.KeptWeakly = true;
+                void** strong = context.KeeperHandle;
+                context.KeeperHandle = RuntimeServices.AllocateHandle(context.Keeper, WeakTrackResurrection);
+                RuntimeServices.FreeHandle(strong);
+            }
             EnsureReclaimer();
+        }
+
+        /// <summary>
+        /// Outside collections, under the lock: room for <paramref name="count"/> candidates. A collection that stops this
+        /// thread midway reads either arrays, each at least as long as the capacity it reads.
+        /// </summary>
+        private static void EnsureCandidateRoom(int count)
+        {
+            if (count <= s_candidateCapacity)
+                return;
+            int capacity = System.Math.Max(count, 2 * s_candidateCapacity);
+            Candidate* previous = s_candidates;
+            s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(capacity * sizeof(Candidate)));
+            s_candidateContexts = new LoadContext[capacity];
+            System.Threading.Volatile.Write(ref s_candidateCapacity, capacity);
+            NativeHeap.Free(previous);
         }
 
         /// <summary>Starts the reclaimer thread, which also frees retired tier-0 code (<see cref="RetiredCode"/>).</summary>
@@ -226,7 +258,10 @@ namespace OsNet.Kernel.Execution
 
         // ---- with the world stopped (GcEnvironment) ----
 
-        /// <summary>Before marking: the unloading contexts this collection tries (full collections only).</summary>
+        /// <summary>
+        /// Before marking: the unloading contexts this collection tries (full collections only), every one kept weakly. One
+        /// left out would lose its keeper with its objects still live, and a later collection would take it (Tech-Debt C34).
+        /// </summary>
         public static void BeginCollection(int condemned, int maxGeneration)
         {
             s_candidateCount = 0;
@@ -236,8 +271,10 @@ namespace OsNet.Kernel.Execution
                 return;
             foreach (LoadContext context in s_contexts)
             {
-                if (context.State != LoadContextState.Unloading || context.Unreclaimable || s_candidateCount == MaxCandidates)
+                if (!context.KeptWeakly || context.State != LoadContextState.Unloading || context.Unreclaimable)
                     continue;
+                if (s_candidateCount == s_candidateCapacity)
+                    Panic.Halt("more contexts kept weakly than the collector has room to try");
                 s_candidateContexts[s_candidateCount] = context;
                 Candidate* candidate = &s_candidates[s_candidateCount++];
                 *candidate = default;
@@ -339,7 +376,7 @@ namespace OsNet.Kernel.Execution
                 s_candidateContexts[i] = null;
                 if (*context.KeeperHandle != null)
                 {
-                    if (s_trace)
+                    if (s_trace && s_keptCount < MaxTraced)
                     {
                         s_keptContexts[s_keptCount] = context;
                         s_kept[s_keptCount++] = s_candidates[i];
@@ -349,7 +386,7 @@ namespace OsNet.Kernel.Execution
                 context.MarkCollected();
                 Statics.ClearThreadStatics(context.Id);
                 s_collectedAny = true;
-                if (s_check && s_collectedIdCount < MaxCandidates)
+                if (s_check && s_collectedIdCount < MaxTraced)
                     s_collectedIds[s_collectedIdCount++] = context.Id;
             }
             s_candidateCount = 0;

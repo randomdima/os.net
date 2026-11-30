@@ -49,6 +49,7 @@ SCHEDBENCH_DLL := $(BUILD)/bin/SchedBench/$(CONFIG)/net11.0/schedbench.dll
 RUNTIMEBENCH_DLL := $(BUILD)/bin/RuntimeBench/$(CONFIG)/net11.0/runtimebench.dll
 LEAKY_DLL   := $(BUILD)/bin/Leaky/$(CONFIG)/net11.0/leaky.dll
 CHURN_DLL   := $(BUILD)/bin/Churn/$(CONFIG)/net11.0/churn.dll
+JSON_DLL    := $(BUILD)/bin/Json/$(CONFIG)/net11.0/json.dll
 DERIVED_DLL := $(BUILD)/bin/Derived/$(CONFIG)/net11.0/derived.dll
 
 # os.net's replacement of the framework's stack-trace metadata, by name (OS-Plan.md D6).
@@ -127,6 +128,9 @@ $(LEAKY_DLL): $(wildcard 2-runtime/contexts/tests/apps/Leaky/*.cs 2-runtime/cont
 
 $(CHURN_DLL): $(wildcard 2-runtime/contexts/tests/apps/Churn/*.cs 2-runtime/contexts/tests/apps/Churn/*.csproj)
 	dotnet build 2-runtime/contexts/tests/apps/Churn -c $(CONFIG) --nologo -v q
+
+$(JSON_DLL): $(wildcard 2-runtime/contexts/tests/apps/Json/*.cs 2-runtime/contexts/tests/apps/Json/*.csproj)
+	dotnet build 2-runtime/contexts/tests/apps/Json -c $(CONFIG) --nologo -v q
 
 $(DERIVED_DLL): $(wildcard 2-runtime/code/tests/apps/Derived/*.cs 2-runtime/code/tests/apps/Derived/*.csproj) $(OBJECTS_DLL)
 	dotnet build 2-runtime/code/tests/apps/Derived -c $(CONFIG) --nologo -v q

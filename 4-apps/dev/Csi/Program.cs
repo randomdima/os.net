@@ -8,8 +8,7 @@ using OsNet.Runtime;
 
 // Interactive C#. Each line is a program of its own: an expression is printed, statements run. Lines are compiled
 // here, by Roslyn, and run from memory as assemblies submission1, submission2, ... in csi's own load context, which
-// unloads with it. Exit code: the number of lines
-// that failed to compile or run.
+// unloads with it. Exit code 1 if a line failed to compile or run.
 const string Usings = "using System;\nusing System.Collections.Generic;\nusing System.IO;\nusing System.Linq;\n#line 1\n";
 Console.WriteLine("C# on os.net: enter an expression or statements; 'exit' leaves.");
 IAppManager apps = App.Services.GetRequiredService<IAppManager>();
@@ -20,7 +19,11 @@ while (true)
     Console.Write("csi> ");
     string line = Console.ReadLine()?.Trim();
     if (line == null || line == "exit")
-        return failures;
+    {
+        if (failures != 0)
+            Console.WriteLine($"csi: {failures} of {submissions} lines failed");
+        return failures == 0 ? 0 : 1;
+    }
     if (line.Length == 0)
         continue;
 

@@ -324,10 +324,7 @@ namespace OsNet.Kernel.Execution
             string name = type is MetadataType metadataType
                 ? (metadataType.Namespace.IsEmpty ? "" : metadataType.GetNamespace() + ".") + metadataType.GetName()
                 : type.ToString();
-            int length = name.Length < capacity ? name.Length : capacity;
-            for (int i = 0; i < length; i++)
-                buffer[i] = name[i];
-            return length;
+            return TextBuffer.Write(name, buffer, capacity);
         }
 
         /// <summary>OsNetApps_List: the names of the apps in the ramdisk (<c>/apps</c>, assemblies with an entry point), newline-separated, into <paramref name="buffer"/>.</summary>
@@ -344,9 +341,7 @@ namespace OsNet.Kernel.Execution
                     names.Add(name.Substring(0, name.Length - ".dll".Length));
             }
             string text = string.Join('\n', names);
-            int length = text.Length < capacity ? text.Length : capacity;
-            for (int i = 0; i < length; i++)
-                buffer[i] = text[i];
+            TextBuffer.Write(text, buffer, capacity);
             return text.Length;
         }
 

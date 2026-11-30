@@ -27,6 +27,11 @@ namespace OsNet.Kernel.Execution
         public void* Keeper;
         /// <summary>A strong handle to <see cref="Keeper"/> while the context lives; a long weak one once it unloads.</summary>
         public void** KeeperHandle;
+        /// <summary>
+        /// Set, before <see cref="KeeperHandle"/> turns weak, once every full collection must try the context: only a
+        /// candidate's objects and code words mark its keeper (ContextCollector).
+        /// </summary>
+        public volatile bool KeptWeakly;
         private HashSet<TypeDesc> _types = new HashSet<TypeDesc>();
         private HashSet<MethodDesc> _methods = new HashSet<MethodDesc>();
         private List<int> _handles = new List<int>();

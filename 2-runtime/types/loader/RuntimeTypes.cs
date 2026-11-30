@@ -147,10 +147,14 @@ namespace OsNet.Kernel.Execution
                     var writer = new GCDescWriter(block, gcDescBytes);
                     GCDescEncoder.EncodeStandardGCDesc(ref writer, map, baseSize, 0);
                 }
+                // Collectible in a collectible context: a holder kept from outside (a stale stack word) marks the context's
+                // keeper as an object of its types does, or the context would go with the holder still live (Tech-Debt C34).
                 *(uint*)mt = ((uint)EETypeElementType.Class << (int)EETypeFlags.ElementTypeShift)
                     | (hasPointers ? (uint)EETypeFlags.HasPointersFlag : 0)
-                    | (uint)EETypeFlags.IsDynamicTypeFlag;
+                    | (uint)EETypeFlags.IsDynamicTypeFlag
+                    | (owner.IsCollectible ? ContextCollector.CollectibleFlag : 0);
                 *(uint*)(mt + 4) = (uint)baseSize;
+                *(void**)(mt + 8) = null;                               // no base type: not a delegate (ContextCollector.KeeperOf)
                 void** cursor = (void**)(mt + HeaderBytes);
                 *cursor++ = TypeManagerIndirection();
                 *cursor++ = owner.AllocateTypeMemory(16);

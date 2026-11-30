@@ -28,8 +28,13 @@ app.MapGet("/quit", (IHostApplicationLifetime lifetime) =>
     return "stopping";
 });
 
-OsNet.Runtime.App.Current?.Stopping.Register(app.Lifetime.StopApplication);
+if (AppContext.GetData("OsNet.System") != null)
+    StopWithAppManager(app.Lifetime);
 app.Lifetime.ApplicationStarted.Register(() => Console.WriteLine($"web: listening on port 8080 (started in {started.ElapsedMilliseconds} ms)"));
 app.Run();
 Console.WriteLine($"web: stopped after {requests} requests");
 return 0;
+
+// os.net's stop request only there (OS-Plan.md §3.14): elsewhere OsNet.Runtime need not be beside the app.
+[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+static void StopWithAppManager(IHostApplicationLifetime lifetime) => OsNet.Runtime.App.Current?.Stopping.Register(lifetime.StopApplication);

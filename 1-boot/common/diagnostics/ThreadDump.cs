@@ -17,9 +17,6 @@ namespace OsNet.Kernel.Diagnostics
     {
         private const int MaxFrames = 24;
 
-        /// <summary>Names code the kernel image's symbols do not cover (JIT-compiled methods); set by the execution engine.</summary>
-        public static delegate*<ulong, string> DescribeCode;
-
         private const int MaxThreads = 512;
 
         /// <summary>Self-IPI by which the NMI dump asks for <see cref="All"/>, from a context where setting an event is safe.</summary>
@@ -117,21 +114,7 @@ namespace OsNet.Kernel.Diagnostics
             if (saved == null || (ulong)saved < thread->StackBottom || (ulong)(saved + 7) > thread->StackTop)
                 return 0;
             frames[0] = saved[6];
-            return 1 + WalkFramePointers(saved[5], thread->StackBottom, thread->StackTop, frames + 1, capacity - 1);
-        }
-
-        private static int WalkFramePointers(ulong rbp, ulong stackBottom, ulong stackTop, ulong* frames, int capacity)
-        {
-            int count = 0;
-            while (count < capacity && rbp >= stackBottom && rbp + 16 <= stackTop && (rbp & 7) == 0)
-            {
-                ulong returnAddress = ((ulong*)rbp)[1];
-                if (returnAddress == 0)
-                    break;
-                frames[count++] = returnAddress;
-                rbp = *(ulong*)rbp;
-            }
-            return count;
+            return 1 + FrameChain.Walk(saved[5], thread->StackBottom, thread->StackTop, frames + 1, capacity - 1);
         }
 
         private static void Print(Snapshot* snapshot)
@@ -201,7 +184,7 @@ namespace OsNet.Kernel.Diagnostics
         {
             Log.Write("    at ");
             Log.WriteHex(address);
-            string described = name && DescribeCode != null ? DescribeCode(address) : null;
+            string described = name && FrameChain.DescribeCode != null ? FrameChain.DescribeCode(address) : null;
             if (described != null)
             {
                 Log.Write("  ");
@@ -432,7 +415,7 @@ namespace OsNet.Kernel.Diagnostics
                 Log.Write("    in ");
                 Log.WriteHex(cpu->Rip);
                 Log.WriteChar('\n');
-                count = WalkFramePointers(cpu->Rbp, thread->StackBottom, thread->StackTop, frames, MaxFrames);
+                count = FrameChain.Walk(cpu->Rbp, thread->StackBottom, thread->StackTop, frames, MaxFrames);
             }
             else if (Volatile.Read(ref thread->OnCpu) != 0)
             {

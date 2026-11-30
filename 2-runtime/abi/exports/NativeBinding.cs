@@ -111,6 +111,7 @@ namespace OsNet.Kernel.Execution
             "OsNetHost_ConsoleType" => (delegate*<char, void>)&SystemHost.ConsoleType,
             "OsNetHost_KeyEventsClaim" => (delegate*<int, void>)&SystemHost.KeyEventsClaim,
             "OsNetHost_KeyEventsRead" => (delegate*<ushort*, int, int>)&SystemHost.KeyEventsRead,
+            "OsNetHost_KeyboardLeds" => (delegate*<int, int>)&SystemHost.KeyboardLeds,
             "OsNetHost_Started" => (delegate*<void>)&SystemHost.Started,
             "OsNetHost_WaitForStop" => (delegate*<int, int>)&SystemHost.WaitForStop,
             "OsNetHost_TestResult" => (delegate*<char*, int, int, void>)&SystemHost.TestResult,

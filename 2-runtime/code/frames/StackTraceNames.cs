@@ -26,9 +26,7 @@ namespace OsNet.Kernel.Execution
                 AppendInstantiation(text, method.Instantiation);
             text.Append('\n');
             AppendParameters(text, method.Signature);
-            int length = text.Length < capacity ? text.Length : capacity;
-            for (int i = 0; i < length; i++)
-                buffer[i] = text[i];
+            TextBuffer.Write(text.ToString(), buffer, capacity);
             return text.Length;
         }
 

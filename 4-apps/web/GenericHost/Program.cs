@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -6,7 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
 using Microsoft.Extensions.Options;
 
-// A Generic Host whose hosted service greets a configured number of times, then stops the host. Exit code: greetings.
+// A Generic Host whose hosted service greets a configured number of times, then stops the host.
 var started = Stopwatch.StartNew();
 HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { Args = args });
 builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -27,12 +28,17 @@ using IHost host = builder.Build();
 GreetingCounter counter = host.Services.GetRequiredService<GreetingCounter>();       // RunAsync disposes the services
 IHostApplicationLifetime lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
 lifetime.ApplicationStarted.Register(() => Console.WriteLine($"generichost: started in {started.ElapsedMilliseconds} ms"));
-OsNet.Runtime.App.Current?.Stopping.Register(lifetime.StopApplication);       // stopped by the app manager
+if (AppContext.GetData("OsNet.System") != null)
+    StopWithAppManager(lifetime);
 lifetime.ApplicationStopped.Register(() => Console.WriteLine("generichost: stopped"));
 await host.RunAsync();
 int greetings = counter.Value;
 Console.WriteLine($"generichost: {greetings} greetings in {started.ElapsedMilliseconds} ms");
-return greetings;
+return 0;
+
+// os.net's stop request only there (OS-Plan.md §3.14): elsewhere OsNet.Runtime need not be beside the app.
+[MethodImpl(MethodImplOptions.NoInlining)]
+static void StopWithAppManager(IHostApplicationLifetime lifetime) => OsNet.Runtime.App.Current?.Stopping.Register(lifetime.StopApplication);
 
 public sealed class GreeterOptions
 {

@@ -248,6 +248,6 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
 - **Deferred:**
   - The PS/2 mouse (§8's default).
-  - PS/2 LEDs (Tech-Debt S46).
+  - PS/2 LEDs (Tech-Debt S46; done 2026-11-30: the Set LEDs exchange runs from the keyboard's interrupt, and the shell's `input` counts the reports it acknowledged).
   - `Console.ReadKey` key mode (S27).
 - **Next:** U3 builds on `ElementAt`, the queue's events and `SetCursor`.

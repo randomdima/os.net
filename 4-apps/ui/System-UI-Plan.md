@@ -112,7 +112,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
 - **A hung system UI** holding the screen. Mitigation: the chord revokes from the host, not the app.
 - **Per-app output** changing what the suites read from the serial log. Mitigation: the console path is the default; sinks only for apps started by the UI, and their output still reaches the log.
 - **First-run costs:** the system UI is the first big Razor app and starts at every boot. The code cache's units (U4.3: 38–40 ms first render with a unit, 81.5 ms without) matter at boot. Mitigation: measure boot to first frame in U5.2, and decide on ahead-of-time units (Components-Plan §8) from it.
-- **Retained contexts:** apps whose types a shared cache holds stay loaded (Tech-Debt R41). Relaunching from the UI makes that visible as memory growth. Mitigation: measured in U5.6; R41's fix if it shows.
+- **Retained contexts:** apps whose types a shared cache holds stay loaded. Relaunching from the UI makes that visible as memory growth. System.Text.Json's cache, the one found (Tech-Debt R41), is cleared when an app unloads since 2026-11-30; others are measured in U5.6.
 
 ## 7. Test intentions
 

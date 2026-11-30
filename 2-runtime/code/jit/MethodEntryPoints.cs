@@ -140,6 +140,14 @@ namespace OsNet.Kernel.Execution
             return entry.Precode;
         }
 
+        /// <summary>The compiled body <paramref name="method"/>'s precode leads to, compiled if need be (tests).</summary>
+        public static void* CompiledBody(MethodDesc method)
+        {
+            Entry entry = GetEntry(method);
+            EnsureCompiled(entry);
+            return entry.Code;
+        }
+
         private static Entry GetEntry(MethodDesc method)
         {
             lock (s_lock)

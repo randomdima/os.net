@@ -149,6 +149,17 @@ namespace OsNet.Kernel.Execution
         /// <summary>OsNetHost_KeyEventsRead: waits for PS/2 key events (HID usages, 0x8000 on a release, 0xFFFF after an overflow); -1 once given back.</summary>
         public static int KeyEventsRead(ushort* buffer, int capacity) => KeyEvents.Read(buffer, capacity);
 
+        /// <summary>
+        /// OsNetHost_KeyboardLeds: shows <paramref name="mask"/> on the PS/2 keyboard's LEDs (bit 0 Scroll, 1 Num, 2 Caps
+        /// Lock); -1 only asks. Returns the LED reports the keyboard acknowledged so far.
+        /// </summary>
+        public static int KeyboardLeds(int mask)
+        {
+            if (mask >= 0)
+                Drivers.Ps2Keyboard.SetLeds((byte)mask);
+            return Drivers.Ps2Keyboard.LedReports;
+        }
+
         /// <summary>OsNetHost_GcStatistics: the collections since the last reset (<see cref="Runtime.GcStatistics"/>), as lines.</summary>
         public static int GcStatistics(char* buffer, int capacity, int reset)
         {

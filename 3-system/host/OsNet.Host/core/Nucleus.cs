@@ -30,6 +30,13 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_KeyEventsRead")]
         public static extern int KeyEventsRead(ushort* buffer, int capacity);
 
+        /// <summary>
+        /// Shows <paramref name="mask"/> on the PS/2 keyboard's LEDs (bit 0 Scroll Lock, 1 Num Lock, 2 Caps Lock; -1 only
+        /// asks) without waiting; returns the LED reports the keyboard acknowledged so far.
+        /// </summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_KeyboardLeds")]
+        public static extern int KeyboardLeds(int mask);
+
         /// <summary>Gives the console back to the nucleus: a thread blocked reading it sees end of input.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_ReturnConsole")]
         public static extern void ReturnConsole();

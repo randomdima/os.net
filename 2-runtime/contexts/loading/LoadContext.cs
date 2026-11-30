@@ -445,20 +445,21 @@ namespace OsNet.Kernel.Execution
             return false;
         }
 
-        /// <summary>The innermost JIT-compiled frame of a collectible context on the calling thread's stack (a conservative scan), or null.</summary>
+        /// <summary>Frames <see cref="OfCallingCode"/> looks through for an app's.</summary>
+        private const int MaxCallingFrames = 256;
+
+        /// <summary>The collectible context of the innermost JIT-compiled frame on the calling thread's stack, or null.</summary>
+        /// <remarks>
+        /// Frames are unwound, not stack words scanned: a pool worker's stale return address into an app's code, left by
+        /// an earlier work item, named that app (Tech-Debt C35).
+        /// </remarks>
         public static LoadContext OfCallingCode()
         {
-            Threading.ThreadControlBlock* self = Threading.Scheduler.Current;
-            ulong here = (ulong)&self;
-            for (ulong* word = (ulong*)here; word < (ulong*)self->StackTop; word++)
+            ulong* returnAddresses = stackalloc ulong[MaxCallingFrames];
+            int count = Runtime.Unwinding.FrameIterator.CallerReturnAddresses(returnAddresses, MaxCallingFrames);
+            for (int i = 0; i < count; i++)
             {
-                if (!Runtime.Jit.CodeHeap.Contains((void*)*word))
-                    continue;
-                MethodDesc method = JitFrames.MethodAt(*word - 1);
-                if (method == null)
-                    continue;
-                LoadContext owner = Of(method);
-                if (owner.IsCollectible)
+                if (OfCode(returnAddresses[i] - 1) is { } owner)
                     return owner;
             }
             return null;

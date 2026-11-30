@@ -126,6 +126,11 @@ namespace OsNet.Kernel.Runtime.Unwinding
         private static extern void CatchFuncletReturn();
         [RuntimeImport("RhpCallFinallyFunclet2"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void FinallyFuncletReturn();
+        [RuntimeImport("osnet_capture_context"), MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern void CaptureContext(LimitedContext* context);
+
+        /// <summary>Where <c>RhpCallCatchFunclet</c> and <c>RhpCallFinallyFunclet</c> keep their REGDISPLAY*, from their SP at the funclet's call.</summary>
+        private const int CatchFuncletRegisters = 0x20, FinallyFuncletRegisters = 0x10;
 
         private static FrameDescription* s_table;
         private static int s_count;
@@ -304,6 +309,44 @@ namespace OsNet.Kernel.Runtime.Unwinding
             return found;
         }
 
+        /// <summary>
+        /// The return addresses of the calling thread's live frames, innermost first, from the caller of the method that
+        /// calls this; unwound by their CFI, so unlike a scan of stack words a stale address left by a finished call is
+        /// not among them. Ends at code without CFI (a thread's start), or when <paramref name="capacity"/> is reached.
+        /// </summary>
+        /// <remarks>
+        /// Never halts: a frame the unwinder cannot read ends the walk. Above a catch or finally funclet the walk
+        /// continues in the frame the funclet runs for, as the dispatcher's own iterator does.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int CallerReturnAddresses(ulong* returnAddresses, int capacity)
+        {
+            LimitedContext context;
+            CaptureContext(&context);
+            Iterator it = default;
+            it.Registers.Rax = &context.Rax;
+            it.Registers.Rdx = &context.Rdx;
+            it.Registers.Rbx = &context.Rbx;
+            it.Registers.Rbp = &context.Rbp;
+            it.Registers.R12 = &context.R12;
+            it.Registers.R13 = &context.R13;
+            it.Registers.R14 = &context.R14;
+            it.Registers.R15 = &context.R15;
+            it.Registers.SP = context.Rsp;
+            it.Registers.IP = context.IP;
+            int count = 0;
+            while (count < capacity && UnwindOneFrame(&it, haltOnUnsupported: false))
+            {
+                ulong ip = it.Registers.IP;
+                int registersAt = ip == (ulong)(delegate*<void>)&CatchFuncletReturn ? CatchFuncletRegisters
+                    : ip == (ulong)(delegate*<void>)&FinallyFuncletReturn ? FinallyFuncletRegisters : -1;
+                if (registersAt >= 0)
+                    it.Registers = **(RegDisplay**)(it.Registers.SP + (ulong)registersAt);
+                returnAddresses[count++] = it.Registers.IP;
+            }
+            return count;
+        }
+
         // ---- stack-frame iterator ----
 
         [RuntimeExport("RhpSfiInit")]
@@ -423,7 +466,7 @@ namespace OsNet.Kernel.Runtime.Unwinding
         }
 
         /// <summary>Applies the CFI of the current frame: registers and SP/IP become the caller's.</summary>
-        private static bool UnwindOneFrame(Iterator* it)
+        private static bool UnwindOneFrame(Iterator* it, bool haltOnUnsupported = true)
         {
             ulong lookupPc = LookupPc(it);
             FrameDescription* fde = Find(lookupPc);
@@ -431,7 +474,11 @@ namespace OsNet.Kernel.Runtime.Unwinding
                 return false;
             UnwindRow row;
             if (!CallFrameInfo.ComputeRow(fde, lookupPc, &row))
+            {
+                if (!haltOnUnsupported)
+                    return false;
                 Panic.Halt("unsupported CFI instruction while unwinding");
+            }
 
             ulong cfa;
             if (row.CfaRegister == DwarfRegister.Rsp)
@@ -440,7 +487,11 @@ namespace OsNet.Kernel.Runtime.Unwinding
             {
                 ulong* basePointer = RegisterSlot(it, row.CfaRegister);
                 if (basePointer == null)
+                {
+                    if (!haltOnUnsupported)
+                        return false;
                     Panic.Halt("CFA based on an untracked register");
+                }
                 cfa = *basePointer;
             }
             cfa = (ulong)((long)cfa + row.CfaOffset);

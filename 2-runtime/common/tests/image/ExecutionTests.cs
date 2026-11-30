@@ -323,12 +323,12 @@ namespace OsNet.Kernel.Testing
                 Assert.True(JitHost.PeakConcurrentCompilations > 1, "compilations ran at the same time");
         }
 
-        /// <summary>Interactive C#: lines typed at csi compile in-process and run from memory; exit code = failed lines.</summary>
+        /// <summary>Interactive C#: lines typed at csi compile in-process and run from memory; exit code 1 if a line failed.</summary>
         private static void CsiRunsLines()
         {
             foreach (char c in "Enumerable.Range(1, 10).Sum()\nvar words = new[] { \"os\", \"net\" }; Console.WriteLine(string.Join(\".\", words));\nMath.Sqrt(2)\nexit\n")
                 Console.ConsoleInput.Push(c);
-            Assert.Equal(0, (ulong)SystemHostTests.RunThroughAppManager("csi"), "csi: lines that failed");
+            Assert.Equal(0, (ulong)SystemHostTests.RunThroughAppManager("csi"), "csi exit code (1: a line failed)");
         }
 
         /// <summary>A loop-free method starts at tier 0; calls through its entry point past the threshold get it recompiled optimized.</summary>

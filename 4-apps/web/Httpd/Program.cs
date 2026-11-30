@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-// Serves GET requests on port 8080, one connection each, until a request for /quit. Exit code: requests served.
+// Serves GET requests on port 8080, one connection each, until a request for /quit.
 const int Port = 8080;
 var listener = new TcpListener(IPAddress.Any, Port);
 listener.Start();
@@ -17,7 +17,8 @@ while (true)
         break;
 }
 listener.Stop();
-return served;
+Console.WriteLine($"httpd: served {served} requests");
+return 0;
 
 static async Task<string> ServeAsync(TcpClient client, int number)
 {

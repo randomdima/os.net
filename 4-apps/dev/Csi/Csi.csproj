@@ -13,6 +13,6 @@
     <Compile Include="../Csc/CSharpCompiler.cs" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(RoslynDir)Microsoft.CodeAnalysis.dll" Private="false" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(RoslynDir)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
-    <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" />
+    <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" PrivateAssets="all" />
   </ItemGroup>
 </Project>

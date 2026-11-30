@@ -42,6 +42,7 @@ namespace OsNet.Host
                 device.ReclaimStatus();
                 text.Append($"  {device.Kind}: {device.Name}, {device.Events} events, {device.LedReports} LED reports\n");
             }
+            text.Append($"  ps2 keyboard: {Nucleus.KeyboardLeds(-1)} LED reports\n");
             return text.Append(cursor.Describe()).ToString();
         }
 

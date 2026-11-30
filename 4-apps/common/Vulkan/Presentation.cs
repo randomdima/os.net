@@ -297,6 +297,11 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     /// <summary>A plane surface on the first display's first mode (VK_KHR_display); null, with the reason, when there is no display.</summary>
     public static VkSurfaceKHR CreateDisplaySurface(Gpu gpu, out string reason)
     {
+        if (Array.IndexOf(gpu.InstanceExtensions, "VK_KHR_display") < 0)
+        {
+            reason = "no VK_KHR_display";
+            return VkSurfaceKHR.Null;
+        }
         uint count = 0;
         Gpu.Check(gpu.InstanceApi.vkGetPhysicalDeviceDisplayPropertiesKHR(gpu.PhysicalDevice, &count, null), "vkGetPhysicalDeviceDisplayPropertiesKHR");
         if (count == 0)

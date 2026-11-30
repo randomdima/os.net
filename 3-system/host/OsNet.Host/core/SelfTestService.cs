@@ -40,6 +40,7 @@ namespace OsNet.Host
             await Check("host.app_crash_contained", AppCrashContained);
             await Check("host.app_output_captured", AppOutputCaptured);
             await Check("host.app_changes_announced", AppChangesAnnounced);
+            await Check("host.app_json_unloads", AppJsonUnloads);
             await Check("host.shell_session_streams", ShellSessionOverStreams);
             await Check("host.system_status", SystemStatusSampled);
             await Check("host.isolated_uses_service", IsolatedUsesService);
@@ -146,6 +147,16 @@ namespace OsNet.Host
             return exitCode == 0 && all.Contains("Hello from IL on os.net!") && all.Contains("42") && written == all.Length
                 && kept.Length == Math.Min(16, written) && all.EndsWith(kept, StringComparison.Ordinal) && app.Output.Oldest == written - kept.Length
                 && waits && unloaded;
+        }
+
+        /// <summary>An app that serialized its own type with System.Text.Json's default options still unloads (Tech-Debt R41).</summary>
+        private async Task<bool> AppJsonUnloads()
+        {
+            OsNet.Apps.IRunningApp app = AppManager.Start("json", new OsNet.Apps.AppStartOptions { CaptureOutput = true });
+            int exitCode = await app.Completion;
+            bool unloaded = await Unloaded(app);
+            logger.LogInformation("json: {Output}; exit code {ExitCode}; unloaded: {Unloaded}", app.Output.Read(0).Trim(), exitCode, unloaded);
+            return exitCode == 0 && unloaded;
         }
 
         /// <summary>The app manager's version moves when an app starts, ends and unloads, and a waiter wakes for each.</summary>

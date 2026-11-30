@@ -31,9 +31,6 @@ namespace OsNet.Kernel.Diagnostics
 
         public static bool IsEnabled => s_enabled;
 
-        /// <summary>Names JIT-compiled code; set by the execution engine.</summary>
-        public static delegate*<ulong, string> DescribeCode;
-
         /// <summary>Starts a new window: earlier samples are dropped.</summary>
         public static void Start()
         {
@@ -57,13 +54,8 @@ namespace OsNet.Kernel.Diagnostics
             ulong bottom = thread->StackBottom, top = thread->StackTop;
             bool atRestore = IsAtRestoreFlagsReturn(frame->Rip) && frame->Rsp >= bottom && frame->Rsp + 8 <= top;
             sample[0] = atRestore ? *(ulong*)frame->Rsp : frame->Rip;
-            ulong rbp = frame->Rbp;
-            for (int level = 1; level < Depth; level++)
-            {
-                bool valid = rbp >= bottom && rbp + 16 <= top;
-                sample[level] = valid ? ((ulong*)rbp)[1] : 0;
-                rbp = valid ? *(ulong*)rbp : 0;
-            }
+            for (int level = 1 + FrameChain.Walk(frame->Rbp, bottom, top, sample + 1, Depth - 1); level < Depth; level++)
+                sample[level] = 0;
         }
 
         /// <summary>
@@ -119,7 +111,7 @@ namespace OsNet.Kernel.Diagnostics
         {
             if (address == 0)
                 return "-";
-            string method = DescribeCode != null ? DescribeCode(lookup) : null;
+            string method = FrameChain.DescribeCode != null ? FrameChain.DescribeCode(lookup) : null;
             return method != null ? "jit:" + method : "0x" + address.ToString("x");
         }
     }

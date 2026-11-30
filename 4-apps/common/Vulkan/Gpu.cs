@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Vortice.Vulkan;
 using static Vortice.Vulkan.Vulkan;
@@ -20,6 +21,8 @@ internal sealed unsafe class Gpu : IDisposable
     public readonly VkQueue Queue;
     public readonly uint QueueFamily;
     public readonly string Name;
+    /// <summary>The instance extensions asked for that the loader offers, and so enabled (a Windows loader has no VK_KHR_display).</summary>
+    public readonly string[] InstanceExtensions;
 
     /// <summary>
     /// Vulkan 1.3's dynamic rendering and synchronization2 are there (enabled on a graphics device); else 1.1's render passes
@@ -29,7 +32,7 @@ internal sealed unsafe class Gpu : IDisposable
     private readonly VkPhysicalDeviceMemoryProperties _memory;
 
     /// <param name="graphics">A queue that draws too, and on Vulkan 1.3, a device with dynamic rendering and synchronization2 enabled.</param>
-    /// <param name="instanceExtensions">Instance extensions to enable (a surface's).</param>
+    /// <param name="instanceExtensions">Instance extensions to enable (a surface's) where the loader offers them (<see cref="InstanceExtensions"/>).</param>
     /// <param name="deviceExtensions">Device extensions to enable (VK_KHR_swapchain).</param>
     /// <param name="preferredDevice">Part of the name of the device to use when there is one (llvmpipe: lavapipe, for reproducible frames).</param>
     /// <param name="vulkan13">False keeps to Vulkan 1.1 on a newer device: tests of that path.</param>
@@ -37,7 +40,8 @@ internal sealed unsafe class Gpu : IDisposable
         bool vulkan13 = true)
     {
         Check(vkInitialize(), "vkInitialize");
-        using (var extensions = new VkStringArray(instanceExtensions ?? []))
+        InstanceExtensions = Offered(instanceExtensions ?? []);
+        using (var extensions = new VkStringArray(InstanceExtensions))
         fixed (byte* name = System.Text.Encoding.UTF8.GetBytes(application + "\0"))
         {
             var app = new VkApplicationInfo { pApplicationName = name, applicationVersion = new VkVersion(1, 0, 0), apiVersion = VkVersion.Version_1_3 };
@@ -81,6 +85,21 @@ internal sealed unsafe class Gpu : IDisposable
         VkQueue handle;
         Api.vkGetDeviceQueue(QueueFamily, 0, &handle);
         Queue = handle;
+    }
+
+    private static string[] Offered(string[] wanted)
+    {
+        if (wanted.Length == 0)
+            return wanted;
+        uint count = 0;
+        Check(vkEnumerateInstanceExtensionProperties(&count, null), "vkEnumerateInstanceExtensionProperties");
+        var offered = new VkExtensionProperties[count];
+        fixed (VkExtensionProperties* list = offered)
+            Check(vkEnumerateInstanceExtensionProperties(&count, list), "vkEnumerateInstanceExtensionProperties");
+        var names = new HashSet<string>();
+        foreach (VkExtensionProperties extension in offered)
+            names.Add(Marshal.PtrToStringUTF8((nint)extension.extensionName));
+        return Array.FindAll(wanted, names.Contains);
     }
 
     /// <summary>The preferred device if there is one, else a discrete GPU, else the first device; its first queue family with <paramref name="needed"/>.</summary>

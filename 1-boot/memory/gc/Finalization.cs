@@ -102,6 +102,15 @@ namespace OsNet.Kernel.Runtime
 
         private static FinalizerQueue s_trusted;
 
+        /// <summary>Advanced at the end of every universe's finalization round: what waiting for pending finalizers waits on.</summary>
+        private static readonly KernelSequence s_roundsEnded = new KernelSequence();
+
+        /// <summary>
+        /// The longest a waiter sleeps between looks: a safety net for a change no round end announces (the caller's
+        /// universe doomed, its loop gone mid-round).
+        /// </summary>
+        private const ulong LookMilliseconds = 10;
+
         /// <summary>The engine's: the queue of the universe with this id (0: trusted), null if it is gone; and the universe an object's type belongs to.</summary>
         public static delegate*<int, FinalizerQueue> QueueOf;
         public static delegate*<void*, int> UniverseOf;
@@ -188,6 +197,7 @@ namespace OsNet.Kernel.Runtime
                 s_trusted.Request.Set();        // queued by a collection during the round
             if (mine.HasRouted)
                 mine.Request.Set();
+            s_roundsEnded.Advance();
         }
 
         /// <summary>GC.SuppressFinalize: the GC's "finalizer run" header bit, which keeps it off the ready queue.</summary>
@@ -203,19 +213,7 @@ namespace OsNet.Kernel.Runtime
 
         /// <summary>As <see cref="WaitForPending()"/>, for at most about <paramref name="milliseconds"/>; false if that ran out.</summary>
         /// <remarks>Bounded for callers that may be what a finalizer waits for (the finalizer thread itself, or a lock's holder).</remarks>
-        public static bool WaitForPending(int milliseconds)
-        {
-            if (s_trusted == null)
-                return true;
-            FinalizerQueue mine = Mine;
-            for (int waited = 0; (GcFinalizableCount() != 0 || s_trusted.Draining || mine.Draining || mine.HasRouted) && Scheduler.Current->Doomed == 0; waited++)
-            {
-                if (waited >= milliseconds)
-                    return false;
-                Scheduler.Sleep(1);
-            }
-            return true;
-        }
+        public static bool WaitForPending(int milliseconds) => s_trusted == null || WaitIdle(Mine, (ulong)milliseconds);
 
         /// <summary>
         /// GC.WaitForPendingFinalizers: returns once the GC's queue is empty, the trusted loop (which routes the other
@@ -224,11 +222,27 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhWaitForPendingFinalizers")]
         private static void WaitForPendingFinalizers(int allowReentrantWait)
         {
-            if (s_trusted == null)
-                return;
-            FinalizerQueue mine = Mine;
-            while ((GcFinalizableCount() != 0 || s_trusted.Draining || mine.Draining || mine.HasRouted) && Scheduler.Current->Doomed == 0)
-                Scheduler.Sleep(1);
+            if (s_trusted != null)
+                WaitIdle(Mine, ulong.MaxValue);
         }
+
+        /// <summary>Waits, at most <paramref name="milliseconds"/>, until no finalization is pending for <paramref name="mine"/>; false if that ran out.</summary>
+        private static bool WaitIdle(FinalizerQueue mine, ulong milliseconds)
+        {
+            ulong deadline = milliseconds == ulong.MaxValue ? ulong.MaxValue : Time.Tsc.NanosecondsSinceBoot + milliseconds * 1_000_000;
+            while (true)
+            {
+                ulong seen = s_roundsEnded.Value;
+                if (!Pending(mine) || Scheduler.Current->Doomed != 0)
+                    return true;
+                ulong now = Time.Tsc.NanosecondsSinceBoot;
+                if (now >= deadline)
+                    return false;
+                s_roundsEnded.WaitPast(seen, System.Math.Min(LookMilliseconds, (deadline - now + 999_999) / 1_000_000));
+            }
+        }
+
+        private static bool Pending(FinalizerQueue mine)
+            => GcFinalizableCount() != 0 || s_trusted.Draining || mine.Draining || mine.HasRouted;
     }
 }

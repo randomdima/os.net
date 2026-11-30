@@ -1,6 +1,7 @@
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Console;
 using OsNet.Kernel.Runtime;
+using OsNet.Kernel.Threading;
 
 namespace OsNet.Kernel.Drivers
 {
@@ -36,6 +37,26 @@ namespace OsNet.Kernel.Drivers
         private const string Shifted = "\0\x1b" + "!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
 
         private const byte PausePrefix = 0xE1;
+
+        // Keyboard commands and their answers (on the data port, interleaved with scancodes).
+        private const byte CommandSetLeds = 0xED;
+        private const byte Acknowledge = 0xFA, Resend = 0xFE;
+
+        /// <summary>
+        /// The Set LEDs exchange, driven by the keyboard's answers in the interrupt handler: 0xED, its acknowledgement, the
+        /// mask, its acknowledgement. A request made meanwhile is sent once the exchange ends.
+        /// </summary>
+        private enum LedStep : byte { Idle, CommandSent, MaskSent }
+        private static LedStep s_ledStep;
+        private static byte s_ledMask;
+        private static int s_ledRequested = -1;
+        private static int s_ledReports;
+
+        /// <summary>LED masks the keyboard acknowledged.</summary>
+        public static int LedReports => System.Threading.Volatile.Read(ref s_ledReports);
+#pragma warning disable CS0649 // accessed through `fixed`
+        private static SpinLock s_ledLock;
+#pragma warning restore CS0649
 
         // Set 1 make codes 0x00-0x58 to HID usages (as Linux's key codes, which equal them); '\0' = none.
         private const string Usages =
@@ -93,8 +114,63 @@ namespace OsNet.Kernel.Drivers
             LocalApic.EndOfInterrupt();
         }
 
+        /// <summary>
+        /// Shows <paramref name="mask"/> on the keyboard's LEDs (bit 0 Scroll Lock, 1 Num Lock, 2 Caps Lock). Returns at once;
+        /// the keyboard's answers complete it from the interrupt handler.
+        /// </summary>
+        public static void SetLeds(byte mask)
+        {
+            fixed (SpinLock* guard = &s_ledLock)
+            {
+                ulong flags = guard->Acquire();
+                s_ledRequested = mask;
+                if (s_ledStep == LedStep.Idle)
+                    StartLedExchange();
+                guard->Release(flags);
+            }
+        }
+
+        /// <summary>Under the LED lock: sends the latest request's command, if there is one.</summary>
+        private static void StartLedExchange()
+        {
+            if (s_ledRequested < 0)
+                return;
+            s_ledMask = (byte)s_ledRequested;
+            s_ledRequested = -1;
+            s_ledStep = LedStep.CommandSent;
+            WriteData(CommandSetLeds);
+        }
+
+        /// <summary>From the interrupt handler: the keyboard's answer to the byte last sent.</summary>
+        private static void OnLedAnswer(byte answer)
+        {
+            fixed (SpinLock* guard = &s_ledLock)
+            {
+                ulong flags = guard->Acquire();
+                if (answer == Resend && s_ledStep != LedStep.Idle)
+                    WriteData(s_ledStep == LedStep.CommandSent ? CommandSetLeds : s_ledMask);
+                else if (s_ledStep == LedStep.CommandSent)
+                {
+                    s_ledStep = LedStep.MaskSent;
+                    WriteData(s_ledMask);
+                }
+                else if (s_ledStep == LedStep.MaskSent)
+                {
+                    s_ledReports++;
+                    s_ledStep = LedStep.Idle;
+                    StartLedExchange();
+                }
+                guard->Release(flags);
+            }
+        }
+
         private static void Decode(byte scancode)
         {
+            if (scancode is Acknowledge or Resend)
+            {
+                OnLedAnswer(scancode);                              // never a set 1 scancode
+                return;
+            }
             if (s_pauseBytes > 0)
             {
                 s_pauseBytes--;                                     // E1 1D 45 E1 9D C5: Pause, which has no release

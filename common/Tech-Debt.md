@@ -20,10 +20,10 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 
 | Layer | Items |
 |---|---|
-| [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R27, R28, R36, R37, R38, R39, R40, R41, R14, R15, R17, R24, R25, S46, S35, T5, T19, T20, T23 |
-| [2-runtime](../2-runtime/Tech-Debt.md) | C31, C32, C33, C34, C35, E38, E5, E10, E13, E20, E21, E22, E23, E24, E25, E29, E33, E34, E32, E27, E35, E36, S40, B17, B19, T4, T11 |
+| [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R27, R28, R36, R37, R38, R39, R40, R24, R25, S35, T5, T19, T20, T23 |
+| [2-runtime](../2-runtime/Tech-Debt.md) | C31, C32, C33, E38, E5, E13, E20, E21, E22, E23, E24, E25, E29, E33, E34, E32, E27, E35, E36, S40, B19, T4, T11 |
 | [3-system](../3-system/Tech-Debt.md) | C30, E39, E26, S31, S32, S27, S36, S38, S39, S41, S44, S45, S48, S49, S29, S34, S30, T16, L1, L6, L10 |
-| [4-apps](../4-apps/Tech-Debt.md) | E28, T17, L5, L11, L12, L13, L14 |
+| [4-apps](../4-apps/Tech-Debt.md) | E28, T17, L5, L12 |
 | Blazor Native (its `docs/Tech-Debt.md`; [4-apps/ui/README.md](../4-apps/ui/README.md)) | S42, S43, S50, S51, W1, W2, W3, W4, W5, W6, W7, W8, W9, W10, W11, W12, W13, W14, W15, W16, W17, W18, W19, W20, W21, W22 |
 | common (below) | E37, B7, B8, B9, B13, T3, T14, T21, L8 |
 

@@ -164,24 +164,15 @@ namespace OsNet.Kernel.Diagnostics
             WalkFramePointers(framePointer);
         }
 
-        /// <summary>Walks the RBP chain (ILC emits standard frames: [rbp] = caller rbp, [rbp + 8] = return address).</summary>
-        /// <remarks>Tail calls (RyuJIT emits them for <c>return Call()</c>) leave no frame, so callers can be missing.</remarks>
+        /// <summary>The frame chain from <paramref name="framePointer"/>; the stack's bounds are unknown here (any stack, an IST one included), so at most <see cref="MaxStackSpan"/> above it.</summary>
         private static void WalkFramePointers(ulong framePointer)
         {
-            ulong first = framePointer;
-            for (int i = 0; i < MaxFrames; i++)
-            {
-                if (framePointer < HigherHalfStart || (framePointer & 7) != 0 || framePointer - first > MaxStackSpan)
-                    return;
-                ulong returnAddress = ((ulong*)framePointer)[1];
-                if (returnAddress == 0)
-                    return;
-                WriteFrame(returnAddress);
-                ulong next = *(ulong*)framePointer;
-                if (next <= framePointer)
-                    return;
-                framePointer = next;
-            }
+            if (framePointer < HigherHalfStart)
+                return;
+            ulong* frames = stackalloc ulong[MaxFrames];
+            int count = FrameChain.Walk(framePointer, framePointer, framePointer + MaxStackSpan + 16, frames, MaxFrames);
+            for (int i = 0; i < count; i++)
+                WriteFrame(frames[i]);
         }
 
         /// <summary><c>unload-check</c>: the method compiled at <paramref name="ip"/>, and whether its code was freed.</summary>
@@ -203,9 +194,9 @@ namespace OsNet.Kernel.Diagnostics
             WriteCheckedName(ip - 1);
             // JIT-compiled frames are named here (the host symbolises only kernel ones). Naming allocates, so not
             // from an interrupt handler, where the panic may be the allocator's own.
-            if (!KernelImage.Current.IsText(ip) && !Interrupts.InHandler && ThreadDump.DescribeCode != null)
+            if (!KernelImage.Current.IsText(ip) && !Interrupts.InHandler && FrameChain.DescribeCode != null)
             {
-                string name = ThreadDump.DescribeCode(ip);
+                string name = FrameChain.DescribeCode(ip);
                 if (name != null)
                 {
                     Log.Write("  ");

@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
+using OsNet.Devices;
 using OsNet.Drivers.Input;
 
 namespace OsNet.Host
@@ -8,7 +9,7 @@ namespace OsNet.Host
     /// <summary>
     /// The PS/2 keyboard's keys as input events (Input-Plan.md I3, option b): the nucleus keeps the driver and hands its
     /// key events to the host while the host runs; the thread here posts them to the input service. Stopping gives the
-    /// events back, so the recovery shell types as before.
+    /// events back, so the recovery shell types as before. The lock state shows on its LEDs.
     /// </summary>
     internal sealed unsafe class Ps2KeyboardService(IInputSink sink, InputService input) : IHostedService
     {
@@ -19,6 +20,7 @@ namespace OsNet.Host
         public Task StartAsync(CancellationToken cancellationToken)
         {
             Nucleus.KeyEventsClaim(1);
+            input.LocksChanged += ShowLocks;
             _reader = new Thread(Read) { IsBackground = true, Name = "ps2 keyboard" };
             _reader.Start();
             return Task.CompletedTask;
@@ -42,8 +44,12 @@ namespace OsNet.Host
             }
         }
 
+        private static void ShowLocks(KeyModifiers modifiers)
+            => Nucleus.KeyboardLeds(((modifiers & KeyModifiers.NumLock) != 0 ? 2 : 0) | ((modifiers & KeyModifiers.CapsLock) != 0 ? 4 : 0));
+
         public Task StopAsync(CancellationToken cancellationToken)
         {
+            input.LocksChanged -= ShowLocks;
             Nucleus.KeyEventsClaim(0);                      // the read returns -1
             _reader?.Join();
             return Task.CompletedTask;

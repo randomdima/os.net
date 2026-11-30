@@ -17,7 +17,36 @@ namespace OsNet.Kernel.Testing
         /// <summary>Long enough for idle pool workers to retire (20 s), taking stale stack words with them.</summary>
         private const ulong SettleMilliseconds = 45_000;
 
-        public static void Register(ref TestRun run) => run.Run("ee.unload_reclaims", &UnloadReclaims);
+        public static void Register(ref TestRun run)
+        {
+            run.Run("ee.caller_ignores_stale_words", &CallerIgnoresStaleWords);
+            run.Run("ee.unload_many_kept_by_objects", &ManyKeptByObjects);
+            run.Run("ee.unload_kept_by_statics_holder", &KeptByStaticsHolder);
+            run.Run("ee.unload_reclaims", &UnloadReclaims);
+        }
+
+        /// <summary>
+        /// A return address into an app's code that no live frame holds (as a pool worker keeps from an earlier work item)
+        /// names no calling app (Tech-Debt C35): a scan of stack words found it.
+        /// </summary>
+        private static void CallerIgnoresStaleWords()
+        {
+            LoadContext context = LoadContext.Create("churn");
+            try
+            {
+                Internal.TypeSystem.Ecma.EcmaModule module = context.Load("churn", throwIfNotFound: true);
+                ulong main = (ulong)MethodEntryPoints.CompiledBody(module.EntryPoint);
+                Assert.True(LoadContext.OfCode(main) == context, "churn's Main compiled into its context");
+                ulong* stale = stackalloc ulong[1];
+                stale[0] = main + 1;
+                Assert.True(LoadContext.OfCallingCode() == null, "no calling app with a stale return address on the stack");
+                Assert.Equal(main + 1, System.Threading.Volatile.Read(ref stale[0]), "the stale word stayed on the stack");
+            }
+            finally
+            {
+                context.RequestUnload();
+            }
+        }
 
         private struct Usage
         {
@@ -73,6 +102,102 @@ namespace OsNet.Kernel.Testing
         private static int s_exitCode;
 
         private static void RunChurnOnThread(void* argument) => s_exitCode = ExecutionEngine.Run("churn");
+
+        /// <summary>
+        /// More contexts unload at once than a collection used to try (16): the first ones with nothing left, the last ones each
+        /// with a live object of its own type. The first go; none of the last is collected while its object lives, though
+        /// it was left out of the collection that took the first; each goes once its object does (Tech-Debt C34).
+        /// </summary>
+        private static void ManyKeptByObjects()
+        {
+            s_keptHandles = (void***)Memory.NativeHeap.AllocateZeroed(KeptContexts * (ulong)sizeof(void**));
+            s_keptContexts = new LoadContext[KeptContexts];
+            Threading.Scheduler.Join(Threading.Scheduler.Create(&LoadKept, null, joinable: true, 1024 * 1024));
+            for (int round = 0; round < 3; round++)
+            {
+                GcEnvironment.Collect();
+                Finalization.WaitForPending();
+            }
+            int collected = 0, collectedHolding = 0;
+            for (int i = 0; i < KeptContexts; i++)
+            {
+                bool gone = s_keptContexts[i].State == LoadContextState.Collected;
+                collected += gone ? 1 : 0;
+                collectedHolding += gone && s_keptHandles[i] != null ? 1 : 0;
+            }
+            Assert.Equal(0, (ulong)collectedHolding, "contexts collected while an object of their types lives");
+            Assert.True(collected >= KeptContexts - HoldingContexts, "the contexts with nothing left collected");
+            for (int i = 0; i < KeptContexts; i++)
+            {
+                if (s_keptHandles[i] != null)
+                    Runtime.RuntimeServices.FreeHandle(s_keptHandles[i]);
+            }
+            Memory.NativeHeap.Free(s_keptHandles);
+            s_keptContexts = null;
+            ulong start = Time.Tsc.NanosecondsSinceBoot;
+            while (ContextCollector.Remains("kept") && Time.Tsc.NanosecondsSinceBoot - start < SettleMilliseconds * 1_000_000)
+            {
+                GcEnvironment.Collect();
+                Finalization.WaitForPending();
+                Threading.Scheduler.Sleep(100);
+            }
+            Assert.False(ContextCollector.Remains("kept"), "every context reclaimed once its object is gone");
+        }
+
+        private const int KeptContexts = 24, HoldingContexts = 8;
+        private static LoadContext[] s_keptContexts;
+        private static void*** s_keptHandles;
+
+        /// <summary>On a thread of its own, whose stack goes with it: stale words there would keep the contexts.</summary>
+        private static void LoadKept(void* argument)
+        {
+            for (int i = 0; i < KeptContexts; i++)
+            {
+                LoadContext context = s_keptContexts[i] = LoadContext.Create("kept");
+                var program = (Internal.TypeSystem.MetadataType)context.Load("churn", throwIfNotFound: true).GetType("OsNet.Apps.Churn"u8, "Program"u8);
+                MethodTable* square = RuntimeTypes.Get(program.GetNestedType("Square"u8));
+                if (i >= KeptContexts - HoldingContexts)
+                    s_keptHandles[i] = Runtime.RuntimeServices.AllocateHandle(GcEnvironment.Allocate(square, square->BaseSize, 0, 0));
+                context.RequestUnload();
+            }
+        }
+
+        /// <summary>
+        /// A context's GC statics holder held from outside (as a stale stack word holds one), its fields still null: the
+        /// context is not collected while it lives, since the holder's MethodTable is in the context's memory (Tech-Debt C34).
+        /// </summary>
+        private static void KeptByStaticsHolder()
+        {
+            Threading.Scheduler.Join(Threading.Scheduler.Create(&LoadHolder, null, joinable: true, 1024 * 1024));
+            for (int round = 0; round < 3; round++)
+            {
+                GcEnvironment.Collect();
+                Finalization.WaitForPending();
+            }
+            Assert.True(s_holderContext.State != LoadContextState.Collected, "context not collected while its statics holder lives");
+            Runtime.RuntimeServices.FreeHandle(s_holderHandle);
+            s_holderContext = null;
+            ulong start = Time.Tsc.NanosecondsSinceBoot;
+            while (ContextCollector.Remains("holder") && Time.Tsc.NanosecondsSinceBoot - start < SettleMilliseconds * 1_000_000)
+            {
+                GcEnvironment.Collect();
+                Finalization.WaitForPending();
+                Threading.Scheduler.Sleep(100);
+            }
+            Assert.False(ContextCollector.Remains("holder"), "context reclaimed once its holder is gone");
+        }
+
+        private static LoadContext s_holderContext;
+        private static void** s_holderHandle;
+
+        private static void LoadHolder(void* argument)
+        {
+            LoadContext context = s_holderContext = LoadContext.Create("holder");
+            var program = (Internal.TypeSystem.MetadataType)context.Load("churn", throwIfNotFound: true).GetType("OsNet.Apps.Churn"u8, "Program"u8);
+            Statics.GetReflectionView(program, out _, out _, out void* gcSlot);
+            s_holderHandle = Runtime.RuntimeServices.AllocateHandle(*(void**)gcSlot);
+            context.RequestUnload();
+        }
 
         private static void UnloadReclaims()
         {
