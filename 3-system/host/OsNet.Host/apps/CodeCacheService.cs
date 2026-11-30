@@ -39,7 +39,14 @@ namespace OsNet.Host
 
         private static CodeCacheService s_instance;
 
+        /// <summary>Held while a unit is read or written: a read never meets the rename that replaces its file.</summary>
         private readonly SemaphoreSlim _writing = new SemaphoreSlim(1, 1);
+        /// <summary>
+        /// Set while this thread does the cache's own file I/O, which then may enter <c>/disk/cache</c> whatever
+        /// <see cref="App.CurrentId"/> says: off an app's scope that comes from a conservative scan of the stack, which can
+        /// find a pool worker's stale return address into an app's code (Tech-Debt C35).
+        /// </summary>
+        [ThreadStatic] private static bool t_ownIo;
         /// <summary>App images read but not yet written.</summary>
         private int _pending;
         private volatile bool _stopping;
@@ -71,7 +78,7 @@ namespace OsNet.Host
                 logger.LogWarning("Cannot create {Path}: {Message}", AppDirectory, e.Message);
                 return;
             }
-            files.MayEnterPrivate = static () => App.CurrentId == 0;
+            files.MayEnterPrivate = static () => t_ownIo || App.CurrentId == 0;
             if (files.Resolve(Directory, out _) is { } directory)
                 files.MakePrivate(directory);
         }
@@ -141,6 +148,8 @@ namespace OsNet.Host
         {
             byte* image = null;
             int length;
+            _writing.Wait();
+            BeginOwnIo(path);
             try
             {
                 if (!File.Exists(path))
@@ -158,6 +167,11 @@ namespace OsNet.Host
                 System.Runtime.InteropServices.NativeMemory.Free(image);
                 return;
             }
+            finally
+            {
+                t_ownIo = false;
+                _writing.Release();
+            }
             int methods = Nucleus.ImportCode(context, name, image, length);
             System.Runtime.InteropServices.NativeMemory.Free(image);
             if (methods < 0)
@@ -172,17 +186,24 @@ namespace OsNet.Host
             return image != null && Write(path, image);
         }
 
-        /// <remarks>An interrupted write leaves a short file, which the engine's checksum refuses. Frees the image.</remarks>
+        /// <remarks>
+        /// Written under a temporary name and renamed over <paramref name="path"/>, so an app starting meanwhile reads the
+        /// previous image whole, not this one half written (Tech-Debt E39). An interrupted write leaves only the temporary
+        /// file. Frees the image.
+        /// </remarks>
         private bool Write(string path, Nucleus.CodeImage image)
         {
             using Nucleus.CodeImage owned = image;
             _writing.Wait();
+            BeginOwnIo(path);
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path));
-                using (FileStream output = File.Create(path))
+                string written = path + ".new";
+                using (FileStream output = File.Create(written))
                     output.Write(image.Bytes);
+                File.Move(written, path, overwrite: true);
                 logger.Log(path.StartsWith(AppDirectory, StringComparison.Ordinal) ? LogLevel.Debug : LogLevel.Information,
                     "Wrote {Path} ({Size} KiB) in {Milliseconds:F0} ms", path, image.Length / 1024,
                     System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -195,8 +216,17 @@ namespace OsNet.Host
             }
             finally
             {
+                t_ownIo = false;
                 _writing.Release();
             }
+        }
+
+        /// <summary>Marks this thread's cache I/O as the host's; logs when the stack scan would have named an app (C35's trap).</summary>
+        private void BeginOwnIo(string path)
+        {
+            if (App.Current == null && App.CurrentId is var attributed and not 0)
+                logger.LogInformation("{Path}: the calling thread's stack names app context {Context}; the cache's own I/O goes ahead", path, attributed);
+            t_ownIo = true;
         }
 
         private async Task TrainAsync()

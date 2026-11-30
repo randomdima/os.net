@@ -20,8 +20,11 @@ namespace OsNet.Host
     /// </summary>
     internal sealed partial class SelfTestService(IServiceProvider services, ILogger<SelfTestService> logger) : BackgroundService
     {
+        private CancellationToken _stopping;
+
         protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.Run(async () =>
         {
+            _stopping = stoppingToken;
             await Check("host.pci_drivers_matched", PciDriversMatched);
             await Check("host.virtio_blk_reads_writes", VirtioBlockReadsAndWrites);
             await Check("host.virtio_blk_requests_in_flight", VirtioBlockRequestsInFlight);
@@ -69,17 +72,33 @@ namespace OsNet.Host
             Nucleus.TestsDone();
         }, stoppingToken);
 
+        /// <remarks>
+        /// A check the host's stop overtakes gets no verdict: a test boot stops and restarts the host (ee.host_shell_scripted),
+        /// whose checks then fail on its disposed container (Tech-Debt T18).
+        /// </remarks>
         private async Task Check(string name, Func<Task<bool>> test)
         {
+            if (_stopping.IsCancellationRequested)
+                return;
             bool passed;
             try
             {
                 passed = await test();
             }
+            catch (Exception e) when (_stopping.IsCancellationRequested)
+            {
+                logger.LogInformation("{Test} not judged: the host is stopping ({Message})", name, e.Message);
+                return;
+            }
             catch (Exception e)
             {
                 logger.LogError(e, "{Test} failed", name);
                 passed = false;
+            }
+            if (!passed && _stopping.IsCancellationRequested)
+            {
+                logger.LogInformation("{Test} not judged: the host is stopping", name);
+                return;
             }
             Nucleus.TestResult(name, passed);
         }

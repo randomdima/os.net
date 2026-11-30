@@ -12,6 +12,6 @@ The JIT-compiled Generic Host the nucleus starts at boot: its composition root, 
 
 Every slice keeps unit tests in `tests/unit` (run by `common/tests`, `make host-test`) and IL fixtures in `tests/apps`.
 
-`OsNet.Drivers` and `OsNet.Host` are whole assemblies spanning slices, grouped by slice inside; a split per slice waits for a boot measurement ([Restructure-Plan.md](../common/Restructure-Plan.md) open decision 2). `OsNet.Runtime` and `OsNet.Abstractions` serve apps too; splitting them is Tech-Debt L1 and L6, for the portability review (L7).
+`OsNet.Drivers` and `OsNet.Host` are whole assemblies spanning slices, grouped by slice inside; a split per slice waits for a boot measurement ([Restructure-Plan.md](../common/Restructure-Plan.md) open decision 2). `OsNet.Runtime` and `OsNet.Abstractions` serve apps too; splitting them is Tech-Debt L1 and L6; the portability review of 2026-11-30 recommends splitting `OsNet.Runtime` and marking `OsNet.Abstractions`' ports, for the user to decide.
 
 Open defects and cleanups of this layer: [Tech-Debt.md](Tech-Debt.md).
