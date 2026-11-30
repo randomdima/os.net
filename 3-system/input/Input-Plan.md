@@ -125,7 +125,7 @@ The PS/2 mouse is not a stage unless the open decision adds it.
   - It must not lose releases when full: drop oldest presses first, or report an overflow that resets the host's key state, so no key sticks down.
   - The recovery shell's char path must keep working.
 - **Routing races:** a key pressed while one app holds the screen and released after it drops the lease. The service sends releases for held keys when the holder changes.
-- **The cursor plane under Venus and blob scanout.** The hardware cursor is a 2D virtio-gpu command beside a Venus swapchain; it is tested on both present paths (S44 is open for blob).
+- **The cursor plane under Venus and blob scanout.** The hardware cursor is a 2D virtio-gpu command beside a Venus swapchain; it is tested on both present paths (S44, the blob path's hang, closed on 2026-11-30).
 - **Event latency** depends on the host's interrupt path (a 21 µs wake round trip). Measured, not assumed.
 
 ## 7. Test intentions

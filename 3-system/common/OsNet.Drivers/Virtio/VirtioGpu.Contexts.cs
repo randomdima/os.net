@@ -248,17 +248,23 @@ namespace OsNet.Drivers.Virtio
         /// sees a ring's fences in increasing order, which its fence retirement (every fence up to the signalled one)
         /// relies on.
         /// </summary>
+        /// <remarks>
+        /// Returns the fence it took, never the slot's: once the device has the command, the completion thread may answer
+        /// it, release the slot and another submission reuse it with a fence of its own, and a show waited for that one
+        /// on the display timeline, which never reached it (Tech-Debt S44, S48).
+        /// </remarks>
         private long Send(Slot slot, VirtioGpuFenceTimeline timeline, ulong payloadPhysical, uint payloadBytes)
         {
+            long fence = 0;
             try
             {
                 lock (_submitLock)
                 {
-                    slot.Fence = Interlocked.Increment(ref _nextFence);
-                    *(ulong*)(slot.Request + 8) = (ulong)slot.Fence;
+                    fence = slot.Fence = Interlocked.Increment(ref _nextFence);
+                    *(ulong*)(slot.Request + 8) = (ulong)fence;
                     slot.Timeline = timeline;
                     slot.SubmittedAt = Stopwatch.GetTimestamp();
-                    timeline.Submitted(slot.Fence);
+                    timeline.Submitted(fence);
                     Interlocked.Increment(ref _submissionsInFlight);
                     Submit(slot, HeaderBytes, payloadPhysical, payloadBytes);
                 }
@@ -268,7 +274,7 @@ namespace OsNet.Drivers.Virtio
                 if (slot.Timeline != null)
                 {
                     Interlocked.Decrement(ref _submissionsInFlight);
-                    timeline.Fail(slot.Fence, new VirtioGpuException(0, "virtio-gpu: the submission was not sent"));
+                    timeline.Fail(fence, new VirtioGpuException(0, "virtio-gpu: the submission was not sent"));
                     slot.Timeline = null;
                 }
                 Release(slot);
@@ -276,7 +282,7 @@ namespace OsNet.Drivers.Virtio
             }
             _control.Notify();
             Interlocked.Increment(ref _submissions);
-            return slot.Fence;
+            return fence;
         }
 
         /// <summary>On the completion thread: a context submission came back; its slot returns to the pool, then its ring completes.</summary>

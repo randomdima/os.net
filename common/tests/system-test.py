@@ -1486,6 +1486,22 @@ def main():
                 raise RuntimeError(f"QMP {command}: {reply['error']}")
             # events ({"event": ...}) arrive in between and are skipped
 
+    def report_virtio_gpu_queues():
+        """
+        How far QEMU took and answered the virtio-gpu queues (control, cursor): a show that never completes (Tech-Debt S44,
+        S48) is either a command QEMU never took or one it took and never answered.
+        """
+        try:
+            for device in qmp("x-query-virtio"):
+                if "gpu" not in device.get("name", ""):
+                    continue
+                for queue, name in ((0, "control"), (1, "cursor")):
+                    state = qmp("x-query-virtio-queue-status", path=device["path"], queue=queue)
+                    print(f"system-test: {device['name']} {name} queue: avail {state.get('shadow-avail-idx')}, taken "
+                          f"{state.get('last-avail-idx')}, answered {state.get('used-idx')}, in use {state.get('inuse')}")
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"system-test: virtio queue status: {e}")
+
     def input_events(events):
         """
         QMP input-send-event: key, btn, rel and abs events (Input-Plan.md I0). QEMU routes each kind to its most recently
@@ -1609,6 +1625,8 @@ def main():
                 monitor_command("nmi")
             except OSError as e:
                 print(f"system-test: nmi: {e}")
+            if "gpu" in options or hostmem:
+                report_virtio_gpu_queues()
             deadline = time.monotonic() + 15
             read_until(b"\0never")
         qemu.kill()                         # no clean shutdown to wait for after a failed step

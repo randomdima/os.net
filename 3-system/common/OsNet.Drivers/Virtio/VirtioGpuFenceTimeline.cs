@@ -51,6 +51,30 @@ namespace OsNet.Drivers.Virtio
 
         public bool IsComplete(long fence) => Interlocked.Read(ref _completed) >= fence;
 
+        /// <summary>Awaits and blocked waits pending now.</summary>
+        public int Waiting
+        {
+            get
+            {
+                lock (_lock)
+                    return _waiting.Count + _blockedWaiting.Count;
+            }
+        }
+
+        /// <summary>The fences waited for now, awaited then blocked; empty when none waits (Tech-Debt S44, S48).</summary>
+        public string DescribeWaiters()
+        {
+            lock (_lock)
+            {
+                var text = new System.Text.StringBuilder();
+                foreach (Waiter waiter in _waiting)
+                    text.Append(text.Length == 0 ? "" : " ").Append(waiter.Fence);
+                foreach (BlockedWaiter waiter in _blockedWaiting)
+                    text.Append(text.Length == 0 ? "" : " ").Append(waiter.Fence).Append(" (blocked)");
+                return text.ToString();
+            }
+        }
+
         internal void Submitted(long fence)
         {
             lock (_lock)

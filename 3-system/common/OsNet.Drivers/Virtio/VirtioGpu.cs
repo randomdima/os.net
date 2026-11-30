@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -692,6 +693,7 @@ namespace OsNet.Drivers.Virtio
                 }
                 if (Volatile.Read(ref _submissionsInFlight) > 0)
                     RetireOverdueSubmissions();
+                ReportStalledDisplay();
                 // Bounded even when idle: a submission made while this thread waits is not seen until it wakes.
                 int wait = Volatile.Read(ref _submissionsInFlight) > 0 ? OverdueScanMilliseconds : IdleScanMilliseconds;
                 if (line == null)
@@ -706,6 +708,42 @@ namespace OsNet.Drivers.Virtio
                 else
                     slot.Finish(abandoned: true);
             }
+        }
+
+        /// <summary>When the display timeline first had a fence outstanding, unless reported (Tech-Debt S44, S48).</summary>
+        private long _displayBehindSince;
+        private bool _displayStallReported;
+
+        /// <summary>
+        /// On the completion thread: a display fence outstanding over 2 s logs the timeline and the slots holding fences,
+        /// once (Tech-Debt S44, S48: a show the device answered but the presenter still waited for).
+        /// </summary>
+        private void ReportStalledDisplay()
+        {
+            VirtioGpuFenceTimeline display = _display;
+            if (display.CompletedFence >= display.LastSubmitted && display.Waiting == 0)
+            {
+                _displayBehindSince = 0;
+                _displayStallReported = false;
+                return;
+            }
+            long now = Stopwatch.GetTimestamp();
+            if (_displayBehindSince == 0)
+                _displayBehindSince = now;
+            if (_displayStallReported || now - _displayBehindSince < 2 * Stopwatch.Frequency)
+                return;
+            _displayStallReported = true;
+            var text = new System.Text.StringBuilder($"virtio-gpu: display fence {display.LastSubmitted} submitted, {display.CompletedFence} completed, "
+                + $"{display.Completions} completions ({display.OutOfOrder} out of order), {Volatile.Read(ref _submissionsInFlight)} submissions in flight; "
+                + $"waiting for: {display.DescribeWaiters()}; slots with fences:");
+            foreach (Slot slot in _slots)
+            {
+                VirtioGpuFenceTimeline timeline = slot.Timeline;
+                if (timeline != null || slot.Retired)
+                    text.Append($" [{slot.Fence} {CommandName(*(uint*)slot.Request)} ring {timeline?.Ring.ToString() ?? "-"}{(timeline == display ? " display" : "")}"
+                        + $"{(slot.IsPending ? " pending" : "")}{(slot.Retired ? " retired" : "")}]");
+            }
+            Console.WriteLine(text.ToString());
         }
 
         /// <summary>The events thread: on a display event, rereads the display information and asks the open scanout to follow.</summary>

@@ -63,7 +63,7 @@ namespace OsNet.Vulkan.FrontEnd
     /// its semaphore and fence need no GPU work; in FIFO it blocks when every image is queued or shown, which paces the app
     /// at the refresh rate.
     /// </summary>
-    /// <remarks>Presenting and acquiring allocate nothing; the loop's continuations run on the thread pool.</remarks>
+    /// <remarks>Presenting and acquiring allocate nothing, but for an acquire stalled over a second, which logs; the loop's continuations run on the thread pool.</remarks>
     internal sealed class Swapchain(Device device, Surface surface, IPresentationPort port, VkExtent2D extent, VkFormat format, bool scanout, bool mailbox)
         : DeviceChild(device)
     {
@@ -73,6 +73,10 @@ namespace OsNet.Vulkan.FrontEnd
         private Task _loop;
         private int[] _queue;
         private int _head, _count, _shown = -1;
+        /// <summary>Where the presenter loop is, and the image it took (-1 none), for <see cref="DescribeLocked"/>.</summary>
+        private volatile string _presenterStep = "idle";
+        private volatile int _taken = -1;
+        private ValueTask _show;
         private long[] _presentedAt;
         private bool _closed, _lost;
         private long _nextDue;
@@ -166,6 +170,7 @@ namespace OsNet.Vulkan.FrontEnd
             index = 0;
             long start = Stopwatch.GetTimestamp();
             long limit = timeoutNanoseconds == ulong.MaxValue ? long.MaxValue : (long)Math.Min(timeoutNanoseconds / 1_000_000, long.MaxValue);
+            bool reported = false;
             while (true)
             {
                 IGpuFence rendering = null;
@@ -197,6 +202,11 @@ namespace OsNet.Vulkan.FrontEnd
                     long waited = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     if (waited >= limit)
                         return VkResult.VK_TIMEOUT;
+                    if (!reported && waited >= StalledAcquireMilliseconds)
+                    {
+                        reported = true;
+                        Console.WriteLine($"vulkan: an acquire has waited {waited} ms: {DescribeLocked()}");
+                    }
                     if (rendering == null)
                     {
                         _wake.Set();        // every image is busy: make sure the presenter is looking (it re-checks and waits again)
@@ -207,6 +217,38 @@ namespace OsNet.Vulkan.FrontEnd
                 }
                 // A replaced image frees itself when its rendering ends, which pulses nothing: wait on its fence, bounded likewise.
                 rendering.Wait((ulong)Math.Min(limit - (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, 100) * 1_000_000);
+            }
+        }
+
+        /// <summary>An acquire waiting this long logs the images' states once (Tech-Debt S44, S48: hangs not reproduced).</summary>
+        private const long StalledAcquireMilliseconds = 1000;
+
+        /// <summary>Under the lock: each image's state (a replaced one's fence too), the one shown and the queue.</summary>
+        private string DescribeLocked()
+        {
+            var text = new System.Text.StringBuilder(Mailbox ? "mailbox" : "fifo");
+            for (int i = 0; i < States.Length; i++)
+            {
+                text.Append(i == 0 ? "; images " : ", ").Append(i).Append(' ').Append(States[i]);
+                if (States[i] == SwapchainImageState.Replaced)
+                    text.Append(" (rendering ").Append(Fences[i].Signal.Status).Append(')');
+            }
+            return text.Append("; shown ").Append(_shown).Append(", queued ").Append(_count).Append("; presenter: ").Append(_presenterStep)
+                .Append(_taken >= 0 ? $" (image {_taken}, rendering {Fences[_taken].Signal.Status})" : "").Append("; show ").Append(ShowState())
+                .Append("; pool: ").Append(ThreadPool.PendingWorkItemCount).Append(" items pending, ").Append(ThreadPool.ThreadCount).Append(" threads")
+                .Append("; status ").Append(Status()).ToString();
+        }
+
+        /// <summary>The awaited show's state: completed with its continuation not run is the thread pool's matter, not the device's.</summary>
+        private string ShowState()
+        {
+            try
+            {
+                return _show.IsCompleted ? "completed" : "pending";
+            }
+            catch (InvalidOperationException)
+            {
+                return "consumed";
             }
         }
 
@@ -265,6 +307,7 @@ namespace OsNet.Vulkan.FrontEnd
                 }
                 if (!queued)
                 {
+                    _presenterStep = "waiting for a present";
                     await _wake.WaitAsync();
                     continue;
                 }
@@ -273,6 +316,7 @@ namespace OsNet.Vulkan.FrontEnd
                 if (_nextDue != 0 && now < _nextDue - Stopwatch.Frequency / 1000)
                 {
                     _pacer.WakeAt(_nextDue);
+                    _presenterStep = "pacing";
                     await _wake.WaitAsync();
                     continue;
                 }
@@ -284,12 +328,14 @@ namespace OsNet.Vulkan.FrontEnd
                     index = _queue[_head];
                     _head = (_head + 1) % _queue.Length;
                     _count--;
+                    _taken = index;
                 }
                 IGpuFence fence = Fences[index].Signal;
                 if (fence.Status == GpuWait.Timeout)
                 {
                     try
                     {
+                        _presenterStep = "waiting for the taken image's rendering";
                         await fence.WaitAsync();
                     }
                     catch (Exception)
@@ -311,8 +357,12 @@ namespace OsNet.Vulkan.FrontEnd
                 _nextDue = _nextDue == 0 || now - _nextDue > interval ? now + interval : _nextDue + interval;
                 try
                 {
+                    _presenterStep = "showing the taken image";
                     if (Scanout)
-                        await Port.ShowAsync(Buffers[index]);
+                    {
+                        _show = Port.ShowAsync(Buffers[index]);
+                        await _show;
+                    }
                     else
                         Copy(index);
                 }
@@ -324,6 +374,7 @@ namespace OsNet.Vulkan.FrontEnd
                 long shown = Stopwatch.GetTimestamp();
                 _showTicks += shown - now;
                 Shown(index, shown);
+                _taken = -1;
             }
         }
 
