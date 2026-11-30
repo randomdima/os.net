@@ -41,8 +41,7 @@ This layer's open items. The columns, the phases and the rules (remove an item w
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| B17 | `2-runtime/code/jit/gen-jit-callbacks.py`, `gen-typesystem-sources.py` | Manual regeneration steps. | A `make regen` target. | S | Any |
-| B19 | `2-runtime/code/jit-native/osnet_pal.cpp`, `osnet_crt.c` | We maintain our own versions of helpers that upstream's `src/native/minipal` provides (UTF-8 conversion, CPU features, random). | Compile the matching minipal sources and drop ours (OS-Plan §3.13). | S | Any |
+| B19 | `2-runtime/code/jit-native/osnet_pal.cpp`, `osnet_crt.c` | We maintain our own versions of helpers that upstream's `src/native/minipal` provides. Read on 2026-11-30: of them only the UTF-16 to UTF-8 conversion (24 lines) is real; `minipal_getcpufeatures` returns 0 on purpose (the kernel hands the JIT its instruction sets) and nothing random is ours. Upstream's `utf8.c` (2,300 lines) reports and branches on `errno`, and compilations run on several threads at once, so it needs a per-thread `errno` the kernel's C runtime does not have. | Compile `minipal/utf8.c` once the native side has a per-thread `errno` (`__errno_location` over a slot in the thread's control block), and drop ours (OS-Plan §3.13). | S | Any |
 
 ## 6. Tests
 

@@ -15,7 +15,7 @@
     <BlazorNativeVersion>0.1.0-dev</BlazorNativeVersion>
     <!-- dotnet/runtime's release, the one source of it (the Makefile reads it too): the kernel's runtime pack and ILCompiler,
          the app world's framework pack and the JIT and GC sources (common/build/fetch-runtime-sources.sh) must all match,
-         since the JIT-EE interface is checked exactly. -->
+         since the JIT-EE interface is checked exactly. After changing it, `make regen`. -->
     <OsNetRuntimeVersion>11.0.0</OsNetRuntimeVersion>
   </PropertyGroup>
 </Project>

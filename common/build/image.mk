@@ -21,7 +21,7 @@ DISK_FILES := $(wildcard 4-apps/dev/disk/*)
 # What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs.
 DISK_APP_MANIFESTS = $(foreach app,$(DISK_APP_DLLS) $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS),$(app:.dll=.deps.json) $(app:.dll=.runtimeconfig.json))
 
-$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) $(BUILD_FILES)
+$(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(DISK_SHARED_DLLS) $(BUILD_FILES_STAMP)
 	@mkdir -p $(BUILD)
 	rm -f $@
 	truncate -s 128M $@
@@ -41,11 +41,11 @@ $(DISK_IMG): $(DISK_FILES) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(U
 
 IMAGE_METADATA := $(BUILD)/osnet.metadata
 
-$(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) $(BUILD_FILES)
+$(DISK_ASPNET_LIST): $(METADATA_GEN) $(DISK_ASPNET_DLLS) $(BUILD_FILES_STAMP)
 	@dotnet $(METADATA_GEN) --closure-in=$(ASPNET_DIR) $(DISK_ASPNET_DLLS) | grep -vxF $(addprefix -e ,$(HOST_FRAMEWORK)) > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(BUILD_FILES)
+$(IMAGE_METADATA): $(METADATA_GEN) $(FRAMEWORK_LIST) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $(DISK_ASPNET_LIST) $(BUILD_FILES_STAMP)
 	@dotnet $(METADATA_GEN) --out=$@ --references=$(FRAMEWORK_PACK)/lib/net11.0 $$(cat $(FRAMEWORK_LIST)) $(SYSTEM_DLLS) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(DISK_SHARED_DLLS) $(DISK_COMPILER_DLLS) $(DISK_ASPNET_DLLS) $$(cat $(DISK_ASPNET_LIST))
 
 # $(call make-iso,<output.iso>,<limine.conf>,<staging dir>[,<more /system files>])
@@ -72,10 +72,10 @@ endef
 # writes the shared context's code, compiled without tiering, to a scratch disk; the images then carry it in /system.
 JITCACHE := $(BUILD)/osnet.jitcache
 
-$(BUILD)/limine-train.conf: 1-boot/machine/boot/limine.conf $(BUILD_FILES)
+$(BUILD)/limine-train.conf: 1-boot/machine/boot/limine.conf $(BUILD_FILES_STAMP)
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: jitcache.train|' $< > $@
 
-$(BUILD)/osnet-train.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(BUILD_FILES) $(BUILD)/limine-train.conf $(LIMINE)/limine
+$(BUILD)/osnet-train.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(BUILD_FILES_STAMP) $(BUILD)/limine-train.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-train.conf,$(ISO_ROOT)-train)
 
 $(JITCACHE): $(BUILD)/osnet-train.iso
@@ -93,7 +93,7 @@ $(BUILD)/limine-run.conf: 1-boot/machine/boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(CMDLINE)|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) $(BUILD_FILES) $(BUILD)/limine-run.conf $(LIMINE)/limine
+$(ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) $(BUILD_FILES_STAMP) $(BUILD)/limine-run.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-run.conf,$(ISO_ROOT),$(JITCACHE))
 
 # Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host.
@@ -105,7 +105,7 @@ $(BUILD)/limine-test.conf: 1-boot/machine/boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: test app.OsNet.Tests.Answer=42$(if $(TESTS), tests=$(TESTS))$(if $(PROFILE), profile)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) $(BUILD_FILES) $(BUILD)/limine-test.conf $(LIMINE)/limine
+$(TEST_ISO): $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) $(BUILD_FILES_STAMP) $(BUILD)/limine-test.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-test.conf,$(ISO_ROOT)-test,$(JITCACHE))
 
 run: $(ISO) $(DISK_IMG)
@@ -128,5 +128,5 @@ $(BUILD)/limine-system.conf: 1-boot/machine/boot/limine.conf FORCE
 	@sed 's|^\(\s*path:.*\)$$|\1\n    cmdline: $(SYSTEM_TEST_CMDLINE)$(if $(CMDLINE), $(CMDLINE))|' $< > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 
-$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) $(BUILD_FILES) $(BUILD)/limine-system.conf $(LIMINE)/limine
+$(BUILD)/osnet-system.iso: $(KERNEL_ELF) $(APP_DLLS) $(SYSTEM_DLLS) $(CONSOLE_FONT) $(LAYOUT_FILES) $(IMAGE_METADATA) $(JITCACHE) $(BUILD_FILES_STAMP) $(BUILD)/limine-system.conf $(LIMINE)/limine
 	$(call make-iso,$@,$(BUILD)/limine-system.conf,$(ISO_ROOT)-system,$(JITCACHE))

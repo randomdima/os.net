@@ -2,6 +2,11 @@
 
 Gotchas, debugging switches, measuring recipes and environment facts that are neither decisions (those are in [OS-Plan.md](OS-Plan.md) and the plans) nor defects (those are in the layers' Tech-Debt, indexed in [Tech-Debt.md](Tech-Debt.md)). Add to it when something costs time to find out. Most of it was first kept in agent memory, phase by phase, and moved here on 2026-11-29.
 
+## Build
+
+- `make regen` reruns the generators fed by the pinned dotnet/runtime (the JIT-EE callback table, the type system's file list); run it after `OsNetRuntimeVersion` moves.
+- The images depend on the makefiles through `build/makefiles.stamp`, their lines without comments and blank ones: a comment edit rebuilds nothing, any other edit rebuilds the images and the metadata.
+
 ## The shell around QEMU
 
 - **Never `pkill -f` a pattern that appears in your own command line** (`qemu`, `testhost`, …): it kills the calling shell. Kill by PID, or `pkill -x qemu-system-x86`.

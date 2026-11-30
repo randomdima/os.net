@@ -78,7 +78,7 @@ FRAMEWORK_PRIVATE := System.Private.CoreLib System.Private.TypeLoader System.Pri
 # the Makefile is parsed), and rewritten only when it changes. Recipes read it with $$(cat $(FRAMEWORK_LIST)).
 FRAMEWORK_LIST  := $(BUILD)/framework.list
 
-$(FRAMEWORK_LIST): $(KERNEL_OBJ) $(BUILD_FILES)
+$(FRAMEWORK_LIST): $(KERNEL_OBJ) $(BUILD_FILES_STAMP)
 	@{ for lib in $(FRAMEWORK_PRIVATE); do echo $(FRAMEWORK_PACK)/native/$$lib.dll; done; \
 	   { find $(FRAMEWORK_PACK)/lib/net11.0 -name '*.dll' -size -64k; \
 	     ls $(FRAMEWORK_PACK)/lib/net11.0/Microsoft.Extensions.*.dll; \
@@ -137,3 +137,9 @@ $(DERIVED_DLL): $(wildcard 2-runtime/code/tests/apps/Derived/*.cs 2-runtime/code
 
 $(OSNET_STACKTRACE_DLL): $(wildcard 2-runtime/common/System.Private.StackTraceMetadata/*.cs 2-runtime/common/System.Private.StackTraceMetadata/*.csproj)
 	dotnet build 2-runtime/common/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
+
+# Sources generated from the pinned dotnet/runtime: rerun after OsNetRuntimeVersion moves (Directory.Build.props) and
+# commit what changed. The JIT-EE callback table (its slot order is the JIT wrapper's ABI) and the type system's file list.
+regen: $(RUNTIME_SRC)/.complete
+	python3 -I 2-runtime/code/jit/gen-jit-callbacks.py $(RUNTIME_SRC)
+	python3 -I 2-runtime/types/tools/gen-typesystem-sources/gen-typesystem-sources.py $(RUNTIME_SRC)
