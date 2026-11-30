@@ -6,6 +6,8 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 
 - `make regen` reruns the generators fed by the pinned dotnet/runtime (the JIT-EE callback table, the type system's file list); run it after `OsNetRuntimeVersion` moves.
 - The images depend on the makefiles through `build/makefiles.stamp`, their lines without comments and blank ones: a comment edit rebuilds nothing, any other edit rebuilds the images and the metadata.
+- Every IL project builds as one MSBuild graph through `OsNet.proj` (`dotnet build OsNet.proj -c Release`; make runs it on every invocation, about 1–2 s when nothing changed). A new project under a layer joins it by being there; only the kernel and the nucleus are left out, for the image's NativeAOT publish.
+- An MSBuild worker node that is reused across builds can be left broken: once, every node of a make-started build died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found.
 
 ## The shell around QEMU
 

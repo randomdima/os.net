@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 MAX_SUBFOLDERS = 6
 INDEX_NAMES = {'Makefile', 'Directory.Build.props', 'Directory.Build.targets', 'NuGet.config'}
-INDEX_SUFFIXES = {'.md', '.csproj', '.mk', '.slnf'}
+INDEX_SUFFIXES = {'.md', '.csproj', '.proj', '.mk', '.slnf'}
 ROOT_ONLY = {'global.json'}
 
 

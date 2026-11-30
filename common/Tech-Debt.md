@@ -25,7 +25,7 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 | [3-system](../3-system/Tech-Debt.md) | C30, E39, S31, S32, S27, S36, S38, S39, S41, S45, S49, S29, S34, S30, T16, L1, L6, L10 |
 | [4-apps](../4-apps/Tech-Debt.md) | E28, T17, T25, L5, L12 |
 | Blazor Native (its `docs/Tech-Debt.md`; [4-apps/ui/README.md](../4-apps/ui/README.md)) | S42, S43, S50, S51, S56, S57, S58, S59, S60, S61, S62, S64, S65, S66, W1, W2, W3, W4, W5, W6, W7, W8, W9, W10, W12, W14, W15, W16, W18, W19, W20, W21, W22, W23, W24 |
-| common (below) | E37, B7, B8, B13, T3, T14, L8 |
+| common (below) | E37, B8, B13, T3, T14, L8 |
 
 ## 2. Execution engine
 
@@ -37,7 +37,6 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| B7 | each `layer.mk`'s app rules | 16 copy-paste `dotnet build` rules run one after another. Rules ignore `Directory.Build.props`, and `wildcard *.cs` misses subdirectories. | One traversal project, or a `foreach` generator. | M | Any |
 | B8 | `common/build/image.mk` (the ISOs) | Three 50 MB ISOs (run, test, system test) that differ only in their Limine command line (the system test's `Shell.MaxFailures=2`, the test's `test` and `tests=`); `make` builds both run and test ISOs. | One ISO, the command line's extra words passed by QEMU (an fw_cfg file the nucleus reads, which real hardware lacks); build only what the target needs. | M | Any |
 | B13 | `common/tests/system-test.py:96-109` | Duplicates `qemu.sh`'s command line (machine, memory, SMP, network, KVM detection, OVMF). | A headless mode in `qemu.sh` that the test spawns. | M | Any |
 

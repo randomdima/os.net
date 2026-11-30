@@ -13,7 +13,7 @@ The UI engine is **Blazor Native**, a project of its own: HTML and CSS parsed, s
 
 Blazor Native's checkout sits beside this one (`../blazor-native`). `make -C ../blazor-native pack` writes its packages to `../blazor-native/build/packages`, which `NuGet.config` names as the source of `BlazorNative*` packages. `Directory.Build.props` pins the version (`BlazorNativeVersion`).
 
-Packing a version again replaces it: blazor-native's `make pack` drops that version from the NuGet cache, and this Makefile rebuilds what uses a package whose file changed (in `BLAZOR_NATIVE_PACKAGES`, `../blazor-native/build/packages` by default). A new version is pinned here by hand.
+Packing a version again replaces it: blazor-native's `make pack` drops that version from the NuGet cache, so the next build restores it afresh and MSBuild rebuilds what uses its changed files. A new version is pinned here by hand.
 
 ## On the data disk
 

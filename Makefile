@@ -40,7 +40,7 @@ CMDLINE ?=
 GPU ?=
 GPU_OPTION := $(if $(GPU),--gpu=$(GPU))
 
-.PHONY: all regen iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
+.PHONY: all il-build regen iso run run-uefi test test-uefi test-smp test-gcstress host-test venus-protocol system-test system-test-uefi gpu-test venus-test check net-bench debug clean distclean FORCE \
         unit kernel e2e matrix check-fast venus-run venus-kernel gpu-reference gpu-baseline tree-check
 
 all: iso
@@ -50,3 +50,16 @@ $(RUNTIME_SRC)/.complete: common/build/fetch-runtime-sources.sh
 	common/build/fetch-runtime-sources.sh $(RUNTIME_SRC) $(RUNTIME_VERSION)
 
 include $(LAYER_MAKEFILES) common/build/image.mk common/build/tests.mk
+
+# Every IL project, built as one graph by OsNet.proj (common/Build-Plan.md M1) on every make: MSBuild decides what is out of
+# date, and an assembly it does not rewrite keeps its timestamp, so the rules that use it do not rerun.
+IL_OUTPUTS := $(METADATA_GEN) $(APP_DLLS) $(DISK_APP_DLLS) $(DISK_LIB_DLLS) $(DISK_UI_DLLS) $(UI_FONTS) $(DISK_SHARED_DLLS) \
+              $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) \
+              $(CSC_DLL) $(CSI_DLL) $(DISK_ASPNET_DLLS)
+
+il-build: $(RUNTIME_SRC)/.complete
+	dotnet build OsNet.proj -c $(CONFIG) --nologo -v q
+
+$(sort $(IL_OUTPUTS)): il-build ;
+# The kernel shares the type system's projects with MetadataGen: one build at a time writes their outputs.
+$(KERNEL_OBJ): | il-build

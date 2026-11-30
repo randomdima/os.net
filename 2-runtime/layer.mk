@@ -43,6 +43,7 @@ FAULT_DLL   := $(BUILD)/bin/Fault/$(CONFIG)/net11.0/fault.dll
 
 PRIMES_DLL  := $(BUILD)/bin/Primes/$(CONFIG)/net11.0/primes.dll
 
+# Its dependency missinglib.dll is deliberately left out of the image.
 MISSING_DLL := $(BUILD)/bin/Missing/$(CONFIG)/net11.0/missing.dll
 
 SCHEDBENCH_DLL := $(BUILD)/bin/SchedBench/$(CONFIG)/net11.0/schedbench.dll
@@ -88,55 +89,6 @@ $(FRAMEWORK_LIST): $(KERNEL_OBJ) $(BUILD_FILES_STAMP)
 # Reflection metadata for every assembly in the image (and the data disk's apps), built on the host as ILC builds it into a NativeAOT app
 # (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world (2-runtime/types/reflection/AppReflection.cs).
 METADATA_GEN   := $(BUILD)/bin/MetadataGen/$(CONFIG)/net11.0/metadata-gen.dll
-
-$(METADATA_GEN): $(RUNTIME_SRC)/.complete $(wildcard 2-runtime/types/tools/MetadataGen/*.cs 2-runtime/types/tools/MetadataGen/*.csproj) $(shell find 2-runtime/types/upstream/OsNet.TypeSystem 2-runtime/types/upstream/OsNet.MetadataTransform -name '*.cs' -o -name '*.csproj' -o -name '*.props')
-	dotnet build 2-runtime/types/tools/MetadataGen -c $(CONFIG) --nologo -v q
-
-$(SMOKE_DLL): $(wildcard 2-runtime/common/tests/apps/Smoke/*.cs 2-runtime/common/tests/apps/Smoke/*.csproj)
-	dotnet build 2-runtime/common/tests/apps/Smoke -c $(CONFIG) --nologo -v q
-
-$(OBJECTS_DLL): $(wildcard 2-runtime/code/tests/apps/Objects/*.cs 2-runtime/code/tests/apps/Objects/*.csproj)
-	dotnet build 2-runtime/code/tests/apps/Objects -c $(CONFIG) --nologo -v q
-
-$(HELLO_DLL): $(wildcard 2-runtime/common/tests/apps/Hello/*.cs 2-runtime/common/tests/apps/Hello/*.csproj)
-	dotnet build 2-runtime/common/tests/apps/Hello -c $(CONFIG) --nologo -v q
-
-$(THREADS_DLL): $(wildcard 2-runtime/threading/tests/apps/Threads/*.cs 2-runtime/threading/tests/apps/Threads/*.csproj)
-	dotnet build 2-runtime/threading/tests/apps/Threads -c $(CONFIG) --nologo -v q
-
-$(TASKS_DLL): $(wildcard 2-runtime/threading/tests/apps/Tasks/*.cs 2-runtime/threading/tests/apps/Tasks/*.csproj)
-	dotnet build 2-runtime/threading/tests/apps/Tasks -c $(CONFIG) --nologo -v q
-
-$(FAULT_DLL): $(wildcard 2-runtime/code/tests/apps/Fault/*.cs 2-runtime/code/tests/apps/Fault/*.csproj)
-	dotnet build 2-runtime/code/tests/apps/Fault -c $(CONFIG) --nologo -v q
-
-# Its dependency missinglib.dll is deliberately left out of the image.
-$(MISSING_DLL): $(wildcard 2-runtime/contexts/tests/apps/Missing/*.cs 2-runtime/contexts/tests/apps/Missing/*.csproj 2-runtime/contexts/tests/apps/MissingLib/*)
-	dotnet build 2-runtime/contexts/tests/apps/Missing -c $(CONFIG) --nologo -v q
-
-$(PRIMES_DLL): $(wildcard 2-runtime/common/tests/apps/Primes/*.cs 2-runtime/common/tests/apps/Primes/*.csproj)
-	dotnet build 2-runtime/common/tests/apps/Primes -c $(CONFIG) --nologo -v q
-
-$(SCHEDBENCH_DLL): $(wildcard 2-runtime/threading/tests/apps/SchedBench/*.cs 2-runtime/threading/tests/apps/SchedBench/*.csproj)
-	dotnet build 2-runtime/threading/tests/apps/SchedBench -c $(CONFIG) --nologo -v q
-
-$(RUNTIMEBENCH_DLL): $(wildcard 2-runtime/common/tests/apps/RuntimeBench/*.cs 2-runtime/common/tests/apps/RuntimeBench/*.csproj)
-	dotnet build 2-runtime/common/tests/apps/RuntimeBench -c $(CONFIG) --nologo -v q
-
-$(LEAKY_DLL): $(wildcard 2-runtime/contexts/tests/apps/Leaky/*.cs 2-runtime/contexts/tests/apps/Leaky/*.csproj)
-	dotnet build 2-runtime/contexts/tests/apps/Leaky -c $(CONFIG) --nologo -v q
-
-$(CHURN_DLL): $(wildcard 2-runtime/contexts/tests/apps/Churn/*.cs 2-runtime/contexts/tests/apps/Churn/*.csproj)
-	dotnet build 2-runtime/contexts/tests/apps/Churn -c $(CONFIG) --nologo -v q
-
-$(JSON_DLL): $(wildcard 2-runtime/contexts/tests/apps/Json/*.cs 2-runtime/contexts/tests/apps/Json/*.csproj)
-	dotnet build 2-runtime/contexts/tests/apps/Json -c $(CONFIG) --nologo -v q
-
-$(DERIVED_DLL): $(wildcard 2-runtime/code/tests/apps/Derived/*.cs 2-runtime/code/tests/apps/Derived/*.csproj) $(OBJECTS_DLL)
-	dotnet build 2-runtime/code/tests/apps/Derived -c $(CONFIG) --nologo -v q
-
-$(OSNET_STACKTRACE_DLL): $(wildcard 2-runtime/common/System.Private.StackTraceMetadata/*.cs 2-runtime/common/System.Private.StackTraceMetadata/*.csproj)
-	dotnet build 2-runtime/common/System.Private.StackTraceMetadata -c $(CONFIG) --nologo -v q
 
 # Sources generated from the pinned dotnet/runtime: rerun after OsNetRuntimeVersion moves (Directory.Build.props) and
 # commit what changed. The JIT-EE callback table (its slot order is the JIT wrapper's ABI) and the type system's file list.

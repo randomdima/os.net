@@ -2,6 +2,8 @@
 
 What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); open defects are in [Tech-Debt.md](Tech-Debt.md).
 
+**The build on MSBuild ([Build-Plan.md](Build-Plan.md)): M1 done.** Every IL project builds as one MSBuild graph (`OsNet.proj`); make still builds the kernel, the images and runs the tests. M2 moves the image into MSBuild, M3 the tests, and make goes.
+
 **virtio-gpu 2D, 3D plumbing, Vulkan compute, graphics, presentation and their test harness (GPU-Plan V0–V5, the virtual track): done.** [GPU-Plan.md](../3-system/graphics/GPU-Plan.md) starts with QEMU's virtual GPU; the hardware track (G0 onwards) waits for its gates.
 - V0: QEMU's Venus device runs under KVM with the host's RADV behind it, shown by a Linux reference guest (`3-system/graphics/tools/venus-guest/venus-guest.sh`).
 - V1: a managed virtio-gpu driver (`gpu0`) shows the console on its scanout, with damage-based presents, mode changes when QEMU's window is resized, the cursor, and errors reported as exceptions. The console draws on a display surface (`IDisplaySurface`): the GPU's scanout, or the firmware framebuffer without one.

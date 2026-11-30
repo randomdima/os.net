@@ -2,7 +2,7 @@
 
 A minimal x86_64 operating system where .NET is the native platform: the kernel is C#, IL is the executable format, and the kernel hosts the runtime.
 
-- [common/](common/README.md): cross-layer docs: [OS-Plan.md](common/OS-Plan.md) (principles, architecture, decisions, phases), [Status.md](common/Status.md) (what each phase delivered), [Tech-Debt.md](common/Tech-Debt.md), [OS-Research.md](common/OS-Research.md), [Restructure-Plan.md](common/Restructure-Plan.md), [Engineering-Notes.md](common/Engineering-Notes.md). How to work here: [CLAUDE.md](CLAUDE.md).
+- [common/](common/README.md): cross-layer docs: [OS-Plan.md](common/OS-Plan.md) (principles, architecture, decisions, phases), [Status.md](common/Status.md) (what each phase delivered), [Tech-Debt.md](common/Tech-Debt.md), [OS-Research.md](common/OS-Research.md), [Restructure-Plan.md](common/Restructure-Plan.md), [Build-Plan.md](common/Build-Plan.md), [Engineering-Notes.md](common/Engineering-Notes.md). How to work here: [CLAUDE.md](CLAUDE.md).
 
 ## Direction
 

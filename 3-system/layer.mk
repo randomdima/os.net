@@ -36,7 +36,6 @@ OSNET_ABSTRACTIONS_DLL := $(BUILD)/bin/OsNet.Abstractions/$(CONFIG)/net11.0/OsNe
 OSNET_RUNTIME_DLL := $(BUILD)/bin/OsNet.Runtime/$(CONFIG)/net11.0/OsNet.Runtime.dll
 
 OSNET_FRAMEWORK   := $(OSNET_ABSTRACTIONS_DLL) $(OSNET_RUNTIME_DLL) $(OSNET_STACKTRACE_DLL)
-OSNET_FRAMEWORK_SOURCES := $(wildcard 3-system/common/OsNet.Abstractions/*.cs 3-system/common/OsNet.Abstractions/*.csproj 3-system/common/OsNet.Runtime/*.cs 3-system/common/OsNet.Runtime/*.csproj)
 
 # The system host the nucleus starts at boot (OS-Plan.md §3.2), with what it needs, in the ramdisk's /system: its
 # drivers, file systems, network stack and the BCL ABI adapters (system assemblies, which bind the nucleus's privileged entry points),
@@ -48,37 +47,10 @@ PLATFORM_DLL := $(BUILD)/bin/OsNet.Platform/$(CONFIG)/net11.0/OsNet.Platform.dll
 DRIVERS_DLL  := $(BUILD)/bin/OsNet.Drivers/$(CONFIG)/net11.0/OsNet.Drivers.dll
 # The Vulkan front end with its Venus backend (GPU-Plan.md V3): not a system assembly, it binds no P/Invoke.
 VULKAN_DLL   := $(BUILD)/bin/OsNet.Vulkan/$(CONFIG)/net11.0/OsNet.Vulkan.dll
-HOST_SOURCES := $(shell find 3-system -name tests -prune -o \( -name '*.cs' -o -name '*.csproj' \) -print)
 SYSTEM_DLLS := $(OSNET_FRAMEWORK) $(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) $(HOST_FRAMEWORK) $(DEPENDENCY_MODEL)
 
 # Keyboard layouts (Input-Plan.md I4), read by the host's KeyboardLayout from /system.
 LAYOUT_FILES := $(wildcard 3-system/common/OsNet.Drivers/Input/*.kbd)
-
-$(BCL_DLL): $(wildcard 3-system/io/storage/tests/apps/Bcl/*.cs 3-system/io/storage/tests/apps/Bcl/*.csproj)
-	dotnet build 3-system/io/storage/tests/apps/Bcl -c $(CONFIG) --nologo -v q
-
-$(NET_DLL): $(wildcard 3-system/io/network/tests/apps/Net/*.cs 3-system/io/network/tests/apps/Net/*.csproj)
-	dotnet build 3-system/io/network/tests/apps/Net -c $(CONFIG) --nologo -v q
-
-$(DISKBENCH_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskBench/*.cs 3-system/io/storage/tests/apps/DiskBench/*.csproj)
-	dotnet build 3-system/io/storage/tests/apps/DiskBench -c $(CONFIG) --nologo -v q
-
-$(DISKHELLO_DLL): $(wildcard 3-system/io/storage/tests/apps/DiskHello/*.cs 3-system/io/storage/tests/apps/DiskHello/*.csproj 3-system/io/storage/tests/apps/DiskHelloLib/*)
-	dotnet build 3-system/io/storage/tests/apps/DiskHello -c $(CONFIG) --nologo -v q
-
-$(DISKHELLO_LIB_DLL): $(DISKHELLO_DLL) ;
-
-$(INPUTECHO_DLL): $(wildcard 3-system/input/tests/apps/InputEcho/*.cs 3-system/input/tests/apps/InputEcho/*.csproj) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 3-system/input/tests/apps/InputEcho -c $(CONFIG) --nologo -v q
-
-$(OSNET_ABSTRACTIONS_DLL): $(wildcard 3-system/common/OsNet.Abstractions/*.cs 3-system/common/OsNet.Abstractions/*.csproj)
-	dotnet build 3-system/common/OsNet.Abstractions -c $(CONFIG) --nologo -v q
-
-$(OSNET_RUNTIME_DLL): $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 3-system/common/OsNet.Runtime -c $(CONFIG) --nologo -v q
-
-$(HOST_DLL) $(STORAGE_DLL) $(NETWORK_DLL) $(PLATFORM_DLL) $(DRIVERS_DLL) $(VULKAN_DLL) &: $(HOST_SOURCES) $(OSNET_FRAMEWORK_SOURCES)
-	dotnet build 3-system/host/OsNet.Host -c $(CONFIG) --nologo -v q
 
 venus-protocol:
 	python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py
