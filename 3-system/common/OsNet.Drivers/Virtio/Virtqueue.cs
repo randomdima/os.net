@@ -37,6 +37,9 @@ namespace OsNet.Drivers.Virtio
         private int _freeCount;
         private ushort _lastUsed;
 
+        /// <summary>For a queue an app's thread and the completion thread both use at a high rate (<see cref="LockWaitEvents"/>).</summary>
+        internal void PrepareLockWaitEvent() => LockWaitEvents.Prepare(_lock);
+
         internal Virtqueue(ushort size, ushort index, MmioRegion notify, uint notifyOffset)
         {
             _size = size;

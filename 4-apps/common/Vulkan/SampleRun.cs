@@ -153,7 +153,8 @@ internal static class SampleRun
         long frames = 0, reportedAt = 0, steadyAllocated = 0, steadyFrames = 0, lastAcquired = 0, allocatingFrames = 0, allocatingWithCollection = 0;
         int failures = 0, reportFrames = 0, recreations = 0;
         bool looked = false;
-        double acquireTotal = 0, recordTotal = 0, submitTotal = 0, presentTotal = 0, intervalTotal = 0, intervalSquares = 0, intervalMax = 0;
+        double acquireTotal = 0, recordTotal = 0, submitTotal = 0, presentTotal = 0, intervalTotal = 0, intervalSquares = 0, intervalMax = 0, gpuTotal = 0;
+        int gpuFrames = 0;
         while (!stopping.IsCancellationRequested && (options.Seconds == 0 || clock.Elapsed.TotalSeconds < options.Seconds))
         {
             if (options.EveryMilliseconds > 0)
@@ -203,6 +204,11 @@ internal static class SampleRun
             recordTotal += times.Record;
             submitTotal += times.Submit;
             presentTotal += times.Present;
+            if (!double.IsNaN(times.GpuTime))
+            {
+                gpuTotal += times.GpuTime;
+                gpuFrames++;
+            }
             frames++;
             long now = clock.ElapsedMilliseconds;
             if (now - reportedAt >= 2000 && reportFrames > 0)
@@ -211,10 +217,10 @@ internal static class SampleRun
                 double spread = Math.Sqrt(Math.Max(intervalSquares / reportFrames - mean * mean, 0));
                 Console.WriteLine($"{app}: frame {frames}: acquire {acquireTotal / reportFrames:F2} ms, record {recordTotal / reportFrames:F3} ms, " +
                     $"submit {submitTotal / reportFrames:F3} ms, present {presentTotal / reportFrames:F3} ms, interval {mean:F2} ms (sd {spread:F2}, max {intervalMax:F2}), " +
-                    $"{reportFrames * 1000.0 / (now - reportedAt):F0} fps");
+                    $"{reportFrames * 1000.0 / (now - reportedAt):F0} fps{(gpuFrames > 0 ? $", gpu {gpuTotal / gpuFrames:F3} ms" : "")}");
                 reportedAt = now;
-                reportFrames = 0;
-                acquireTotal = recordTotal = submitTotal = presentTotal = intervalTotal = intervalSquares = intervalMax = 0;
+                reportFrames = gpuFrames = 0;
+                acquireTotal = recordTotal = submitTotal = presentTotal = intervalTotal = intervalSquares = intervalMax = gpuTotal = 0;
             }
         }
         Console.WriteLine($"{app}: {frames} frames in {clock.Elapsed.TotalSeconds:F1} s, {recreations} swapchain recreations, " +

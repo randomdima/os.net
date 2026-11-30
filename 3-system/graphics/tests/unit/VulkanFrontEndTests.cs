@@ -427,6 +427,55 @@ public unsafe class VulkanFrontEndTests : IDisposable
     }
 
     [Fact]
+    public void TimestampQueriesAreCheckedAgainstTheirPool()
+    {
+        (_, _, nint device, _) = CreateDevice();
+        var info = new VkQueryPoolCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, queryType = VkQueryType.VK_QUERY_TYPE_OCCLUSION, queryCount = 4 };
+        ulong pool;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateQueryPool(device, &info, null, &pool));       // timestamps only
+        info.queryType = VkQueryType.VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = 0;
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkCreateQueryPool(device, &info, null, &pool));
+        info.queryCount = 4;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkCreateQueryPool(device, &info, null, &pool));
+
+        const uint BottomOfPipe = (uint)VkPipelineStageFlagBits.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        nint buffer = CommandBuffer(device, out _);
+        Begin(buffer);
+        VulkanAbi.vkCmdResetQueryPool(buffer, pool, 1, 3);
+        VulkanAbi.vkCmdWriteTimestamp(buffer, BottomOfPipe, pool, 3);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEndCommandBuffer(buffer));
+        Assert.Contains("reset 1 3", _backend.Device.Calls);
+        Assert.Contains($"timestamp {BottomOfPipe} 3", _backend.Device.Calls);
+
+        Begin(buffer);
+        VulkanAbi.vkCmdResetQueryPool(buffer, pool, 2, 3);                                                  // past the pool
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(buffer));
+        Begin(buffer);
+        VulkanAbi.vkCmdWriteTimestamp(buffer, BottomOfPipe, pool, 4);                                       // past the pool
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(buffer));
+        Begin(buffer);
+        VulkanAbi.vkCmdWriteTimestamp(buffer, BottomOfPipe | 1, pool, 0);                                   // two stages
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkEndCommandBuffer(buffer));
+
+        const uint Bits64 = (uint)VkQueryResultFlagBits.VK_QUERY_RESULT_64_BIT;
+        const uint Availability = (uint)VkQueryResultFlagBits.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
+        ulong* results = stackalloc ulong[4];
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetQueryPoolResults(device, pool, 1, 2, 16, results, 8, Bits64));
+        Assert.Equal(101ul, results[0]);
+        Assert.Equal(102ul, results[1]);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkGetQueryPoolResults(device, pool, 1, 2, 15, results, 8, Bits64));          // too small
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkGetQueryPoolResults(device, pool, 1, 2, 32, results, 8, Bits64 | Availability)); // overlapping
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkGetQueryPoolResults(device, pool, 1, 2, 32, results, 16, Bits64 | Availability));
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkGetQueryPoolResults(device, pool, 3, 2, 16, results, 8, Bits64));          // past the pool
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkGetQueryPoolResults(device, pool, 0, 1, 8, results, 6, 0));                // stride not whole results
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED,
+            VulkanAbi.vkGetQueryPoolResults(device, pool, 0, 1, 8, results, 8, Bits64 | (uint)VkQueryResultFlagBits.VK_QUERY_RESULT_PARTIAL_BIT));  // not for timestamps
+        VulkanAbi.vkDestroyQueryPool(device, pool, null);
+        Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, VulkanAbi.vkGetQueryPoolResults(device, pool, 0, 1, 8, results, 8, Bits64));
+    }
+
+    [Fact]
     public void FencesWaitOnTheBackendAndReportLoss()
     {
         (_, _, nint device, _) = CreateDevice();
@@ -1151,7 +1200,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public int GetQueueFamilies(Span<VkQueueFamilyProperties> families)
         {
             if (families.Length > 0)
-                families[0] = new VkQueueFamilyProperties { queueCount = 4, queueFlags = (uint)(VkQueueFlagBits.VK_QUEUE_COMPUTE_BIT | VkQueueFlagBits.VK_QUEUE_GRAPHICS_BIT) };
+                families[0] = new VkQueueFamilyProperties { queueCount = 4, queueFlags = (uint)(VkQueueFlagBits.VK_QUEUE_COMPUTE_BIT | VkQueueFlagBits.VK_QUEUE_GRAPHICS_BIT), timestampValidBits = 64 };
             return 1;
         }
 
@@ -1343,5 +1392,23 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public void BindIndexBuffer(IGpuObject buffer, ulong offset, VkIndexType type) { }
         public void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance) => Draws++;
         public void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset, uint firstInstance) => Draws++;
+
+        public IGpuObject CreateQueryPool(VkQueryPoolCreateInfo* info, ulong pool)
+        {
+            Calls.Add($"query pool {info->queryCount}");
+            return new FakeObject(pool);
+        }
+
+        /// <summary>Each query's result is its index plus 100, all available.</summary>
+        public VkResult GetQueryPoolResults(IGpuObject pool, uint firstQuery, uint queryCount, nuint dataSize, void* data, ulong stride, uint flags)
+        {
+            Calls.Add($"results {firstQuery} {queryCount} {dataSize} {stride} {flags}");
+            for (uint i = 0; i < queryCount; i++)
+                *(ulong*)((byte*)data + i * stride) = firstQuery + i + 100;
+            return VkResult.VK_SUCCESS;
+        }
+
+        public void ResetQueryPool(IGpuObject pool, uint firstQuery, uint queryCount) => Calls.Add($"reset {firstQuery} {queryCount}");
+        public void WriteTimestamp(uint stage, IGpuObject pool, uint query) => Calls.Add($"timestamp {stage} {query}");
     }
 }

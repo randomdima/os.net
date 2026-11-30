@@ -29,6 +29,10 @@ internal sealed unsafe class Gpu : IDisposable
     /// and barriers stand in (<see cref="Barriers"/>, <see cref="GraphicsPipelines"/>).
     /// </summary>
     public readonly bool Vulkan13;
+
+    /// <summary>The queue's timestamps: how many bits count (0: it has none) and nanoseconds per tick.</summary>
+    public readonly uint TimestampValidBits;
+    public readonly float TimestampPeriod;
     private readonly VkPhysicalDeviceMemoryProperties _memory;
 
     /// <param name="graphics">A queue that draws too, and on Vulkan 1.3, a device with dynamic rendering and synchronization2 enabled.</param>
@@ -62,6 +66,11 @@ internal sealed unsafe class Gpu : IDisposable
         InstanceApi.vkGetPhysicalDeviceProperties(PhysicalDevice, &properties);
         Name = Marshal.PtrToStringUTF8((nint)properties.deviceName) ?? "?";
         Vulkan13 = vulkan13 && properties.apiVersion >= VkVersion.Version_1_3;     // both features are required in 1.3
+        TimestampPeriod = properties.limits.timestampPeriod;
+        VkQueueFamilyProperties* families = stackalloc VkQueueFamilyProperties[16];
+        uint familyCount = 16;
+        InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties(PhysicalDevice, &familyCount, families);
+        TimestampValidBits = QueueFamily < familyCount ? families[QueueFamily].timestampValidBits : 0;
         VkPhysicalDeviceMemoryProperties memory;
         InstanceApi.vkGetPhysicalDeviceMemoryProperties(PhysicalDevice, &memory);
         _memory = memory;

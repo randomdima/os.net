@@ -195,6 +195,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
     private VkImageView[] _views = [];
     private readonly VkPresentModeKHR _mode;
     private readonly bool _translucent;
+    private readonly Timestamps _timestamps;
     private int _frame;
 
     private ScreenPresenter(Gpu gpu, VkFormat format, VkSurfaceKHR surface, VkPresentModeKHR mode, VkExtent2D requested, bool translucent)
@@ -221,6 +222,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             _inFlight[i] = fence;
             _acquired[i] = Semaphore();
         }
+        _timestamps = Timestamps.TryCreate(gpu, FramesInFlight, 2);
         CreateSwapchain(VkSwapchainKHR.Null);
     }
 
@@ -450,9 +452,13 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         _gpu.Api.vkDestroySwapchainKHR(swapchain, null);
     }
 
-    /// <summary>What a frame cost the app's thread: waiting for an image, then recording, submitting and the present call, in milliseconds.</summary>
+    /// <summary>
+    /// What a frame cost the app's thread: waiting for an image, then recording, submitting and the present call, in
+    /// milliseconds; and <see cref="GpuTime"/>, the GPU's time for the frame that last used this one's slot (NaN when not read).
+    /// </summary>
     /// <remarks>Not <see cref="Drawn"/> when the swapchain was out of date: it was recreated instead.</remarks>
-    public readonly record struct FrameTimes(long AcquiredAt, double Acquire, double Record, double Submit, double Present, bool Recreated, bool Drawn = true);
+    public readonly record struct FrameTimes(long AcquiredAt, double Acquire, double Record, double Submit, double Present, bool Recreated, bool Drawn = true,
+        double GpuTime = double.NaN);
 
     /// <summary>
     /// Draws one frame of <paramref name="scene"/> and presents it; with <paramref name="readBack"/>, also copies the
@@ -469,6 +475,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         int slot = _frame++ % FramesInFlight;
         VkFence inFlight = _inFlight[slot];
         Gpu.Check(_gpu.Api.vkWaitForFences(1, &inFlight, true, ulong.MaxValue), "vkWaitForFences");
+        double gpuTime = ReadGpuTime(slot);
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         uint index;
         VkResult acquired = _gpu.Api.vkAcquireNextImageKHR(_swapchain, ulong.MaxValue, _acquired[slot], VkFence.Null, &index);
@@ -486,6 +493,8 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         Gpu.Check(_gpu.Api.vkResetCommandBuffer(commands, 0), "vkResetCommandBuffer");
         var begin = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
         Gpu.Check(_gpu.Api.vkBeginCommandBuffer(commands, &begin), "vkBeginCommandBuffer");
+        _timestamps?.Begin(commands, slot);
+        _timestamps?.Write(commands, slot, 0, VkPipelineStageFlags.TopOfPipe);
         VkImage image = _images[index];
         scene.Record(commands, image, _views[index], Extent);
         ImageWrite written = scene.Written;
@@ -495,6 +504,7 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             written = new ImageWrite(VkImageLayout.TransferSrcOptimal, VkPipelineStageFlags2.Transfer, VkAccessFlags2.TransferRead);
         }
         Barriers.Image(_gpu, commands, image, written.Layout, VkImageLayout.PresentSrcKHR, written.Stage, written.Access, VkPipelineStageFlags2.BottomOfPipe, VkAccessFlags2.None);
+        _timestamps?.Write(commands, slot, 1, VkPipelineStageFlags.BottomOfPipe);
         Gpu.Check(_gpu.Api.vkEndCommandBuffer(commands), "vkEndCommandBuffer");
         long recorded = System.Diagnostics.Stopwatch.GetTimestamp();
 
@@ -535,13 +545,22 @@ internal sealed unsafe class ScreenPresenter : IDisposable
             Gpu.Check(presented, "vkQueuePresentKHR");
         if (recreate)
             CreateSwapchain(_swapchain);
-        return new FrameTimes(acquiredAt, Milliseconds(start, acquiredAt), Milliseconds(acquiredAt, recorded), Milliseconds(recorded, submitted), Milliseconds(submitted, done), recreate);
+        return new FrameTimes(acquiredAt, Milliseconds(start, acquiredAt), Milliseconds(acquiredAt, recorded), Milliseconds(recorded, submitted), Milliseconds(submitted, done), recreate,
+            GpuTime: gpuTime);
+    }
+
+    /// <summary>The GPU's time for the frame that last used <paramref name="slot"/>, once its fence was waited for; NaN without timestamps.</summary>
+    private double ReadGpuTime(int slot)
+    {
+        Span<ulong> ticks = stackalloc ulong[2];
+        return _timestamps != null && _timestamps.TryRead(slot, ticks) ? _timestamps.Milliseconds(ticks[0], ticks[1]) : double.NaN;
     }
 
     public void Dispose()
     {
         _gpu.Api.vkDeviceWaitIdle();
         DestroySwapchain(_swapchain);
+        _timestamps?.Dispose();
         for (int i = 0; i < FramesInFlight; i++)
         {
             _gpu.Api.vkDestroyFence(_inFlight[i], null);

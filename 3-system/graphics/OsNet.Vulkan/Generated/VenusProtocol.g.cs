@@ -91,6 +91,11 @@ namespace OsNet.Vulkan.Venus
         VK_COMMAND_TYPE_vkCmdCopyImage_EXT = 113,
         VK_COMMAND_TYPE_vkCreateSampler_EXT = 70,
         VK_COMMAND_TYPE_vkDestroySampler_EXT = 71,
+        VK_COMMAND_TYPE_vkCreateQueryPool_EXT = 47,
+        VK_COMMAND_TYPE_vkDestroyQueryPool_EXT = 48,
+        VK_COMMAND_TYPE_vkGetQueryPoolResults_EXT = 49,
+        VK_COMMAND_TYPE_vkCmdResetQueryPool_EXT = 129,
+        VK_COMMAND_TYPE_vkCmdWriteTimestamp_EXT = 130,
         VK_COMMAND_TYPE_vkCreateGraphicsPipelines_EXT = 65,
         VK_COMMAND_TYPE_vkCmdBeginRendering_EXT = 213,
         VK_COMMAND_TYPE_vkCmdEndRendering_EXT = 214,
@@ -356,6 +361,18 @@ namespace OsNet.Vulkan.Venus
         public static void vn_decode_VkQueryPipelineStatisticFlagBits(VnDecoder* dec, VkQueryPipelineStatisticFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkQueryPipelineStatisticFlagBits_array(VnEncoder* enc, VkQueryPipelineStatisticFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
         public static void vn_decode_VkQueryPipelineStatisticFlagBits_array(VnDecoder* dec, VkQueryPipelineStatisticFlagBits* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkQueryPoolCreateFlagBits(VnEncoder* enc, VkQueryPoolCreateFlagBits* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkQueryPoolCreateFlagBits(VnDecoder* dec, VkQueryPoolCreateFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkQueryPoolCreateFlagBits_array(VnEncoder* enc, VkQueryPoolCreateFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkQueryPoolCreateFlagBits_array(VnDecoder* dec, VkQueryPoolCreateFlagBits* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkQueryResultFlagBits(VnEncoder* enc, VkQueryResultFlagBits* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkQueryResultFlagBits(VnDecoder* dec, VkQueryResultFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkQueryResultFlagBits_array(VnEncoder* enc, VkQueryResultFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkQueryResultFlagBits_array(VnDecoder* dec, VkQueryResultFlagBits* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
+        public static void vn_encode_VkQueryType(VnEncoder* enc, VkQueryType* val) => vn_encode_int32_t(enc, (int*)val);
+        public static void vn_decode_VkQueryType(VnDecoder* dec, VkQueryType* val) => vn_decode_int32_t(dec, (int*)val);
+        public static void vn_encode_VkQueryType_array(VnEncoder* enc, VkQueryType* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
+        public static void vn_decode_VkQueryType_array(VnDecoder* dec, VkQueryType* val, ulong count) => vn_decode_int32_t_array(dec, (int*)val, count);
         public static void vn_encode_VkQueueFlagBits(VnEncoder* enc, VkQueueFlagBits* val) => vn_encode_int32_t(enc, (int*)val);
         public static void vn_decode_VkQueueFlagBits(VnDecoder* dec, VkQueueFlagBits* val) => vn_decode_int32_t(dec, (int*)val);
         public static void vn_encode_VkQueueFlagBits_array(VnEncoder* enc, VkQueueFlagBits* val, ulong count) => vn_encode_int32_t_array(enc, (int*)val, count);
@@ -488,6 +505,8 @@ namespace OsNet.Vulkan.Venus
         public static void vn_decode_VkPipelineCache(VnDecoder* dec, ulong* val) => vn_decode_uint64_t(dec, val);
         public static void vn_encode_VkPipelineLayout(VnEncoder* enc, ulong* val) => vn_encode_uint64_t(enc, val);
         public static void vn_decode_VkPipelineLayout(VnDecoder* dec, ulong* val) => vn_decode_uint64_t(dec, val);
+        public static void vn_encode_VkQueryPool(VnEncoder* enc, ulong* val) => vn_encode_uint64_t(enc, val);
+        public static void vn_decode_VkQueryPool(VnDecoder* dec, ulong* val) => vn_decode_uint64_t(dec, val);
         public static void vn_encode_VkQueue(VnEncoder* enc, ulong* val) => vn_encode_uint64_t(enc, val);
         public static void vn_decode_VkQueue(VnDecoder* dec, ulong* val) => vn_decode_uint64_t(dec, val);
         public static void vn_encode_VkRenderPass(VnEncoder* enc, ulong* val) => vn_encode_uint64_t(enc, val);
@@ -3661,6 +3680,28 @@ namespace OsNet.Vulkan.Venus
             vn_encode_VkStructureType(enc, &stype);
             vn_encode_VkSamplerCreateInfo_pnext(enc, val->pNext);
             vn_encode_VkSamplerCreateInfo_self(enc, val);
+        }
+
+        // VkQueryPoolCreateInfo
+        public static void vn_encode_VkQueryPoolCreateInfo_pnext(VnEncoder* enc, void* val)
+        {
+            vn_encode_simple_pointer(enc, null);
+        }
+
+        public static void vn_encode_VkQueryPoolCreateInfo_self(VnEncoder* enc, VkQueryPoolCreateInfo* val)
+        {
+            vn_encode_VkFlags(enc, &val->flags);
+            vn_encode_VkQueryType(enc, &val->queryType);
+            vn_encode_uint32_t(enc, &val->queryCount);
+            vn_encode_VkFlags(enc, &val->pipelineStatistics);
+        }
+
+        public static void vn_encode_VkQueryPoolCreateInfo(VnEncoder* enc, VkQueryPoolCreateInfo* val)
+        {
+            VkStructureType stype = VkStructureType.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            vn_encode_VkStructureType(enc, &stype);
+            vn_encode_VkQueryPoolCreateInfo_pnext(enc, val->pNext);
+            vn_encode_VkQueryPoolCreateInfo_self(enc, val);
         }
 
         // VkVertexInputBindingDescription
@@ -6848,6 +6889,158 @@ namespace OsNet.Vulkan.Venus
             /* skip device */
             /* skip sampler */
             /* skip pAllocator */
+        }
+
+        // vkCreateQueryPool
+        public static void vn_encode_vkCreateQueryPool(VnEncoder* enc, uint cmd_flags, ulong device, VkQueryPoolCreateInfo* pCreateInfo, VkAllocationCallbacks* pAllocator, ulong* pQueryPool)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkCreateQueryPool_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkDevice(enc, &device);
+            if (vn_encode_simple_pointer(enc, pCreateInfo))
+                vn_encode_VkQueryPoolCreateInfo(enc, pCreateInfo);
+            if (vn_encode_simple_pointer(enc, pAllocator))
+                vn_unsupported();
+            if (vn_encode_simple_pointer(enc, pQueryPool))
+                vn_encode_VkQueryPool(enc, pQueryPool);
+        }
+
+        public static VkResult vn_decode_vkCreateQueryPool_reply(VnDecoder* dec, ulong device, VkQueryPoolCreateInfo* pCreateInfo, VkAllocationCallbacks* pAllocator, ulong* pQueryPool)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkCreateQueryPool_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            VkResult ret = default;
+            vn_decode_VkResult(dec, &ret);
+            /* skip device */
+            /* skip pCreateInfo */
+            /* skip pAllocator */
+            if (vn_decode_simple_pointer(dec))
+            {
+                vn_decode_VkQueryPool(dec, pQueryPool);
+            }
+            else
+            {
+                pQueryPool = null;
+            }
+            return ret;
+        }
+
+        // vkDestroyQueryPool
+        public static void vn_encode_vkDestroyQueryPool(VnEncoder* enc, uint cmd_flags, ulong device, ulong queryPool, VkAllocationCallbacks* pAllocator)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkDestroyQueryPool_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkDevice(enc, &device);
+            vn_encode_VkQueryPool(enc, &queryPool);
+            if (vn_encode_simple_pointer(enc, pAllocator))
+                vn_unsupported();
+        }
+
+        public static void vn_decode_vkDestroyQueryPool_reply(VnDecoder* dec, ulong device, ulong queryPool, VkAllocationCallbacks* pAllocator)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkDestroyQueryPool_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            /* skip device */
+            /* skip queryPool */
+            /* skip pAllocator */
+        }
+
+        // vkGetQueryPoolResults
+        public static void vn_encode_vkGetQueryPoolResults(VnEncoder* enc, uint cmd_flags, ulong device, ulong queryPool, uint firstQuery, uint queryCount, nuint dataSize, void* pData, ulong stride, uint flags)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkGetQueryPoolResults_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkDevice(enc, &device);
+            vn_encode_VkQueryPool(enc, &queryPool);
+            vn_encode_uint32_t(enc, &firstQuery);
+            vn_encode_uint32_t(enc, &queryCount);
+            vn_encode_size_t(enc, &dataSize);
+            vn_encode_array_size(enc, pData != null ? dataSize : 0); /* @out */
+            vn_encode_VkDeviceSize(enc, &stride);
+            vn_encode_VkFlags(enc, &flags);
+        }
+
+        public static VkResult vn_decode_vkGetQueryPoolResults_reply(VnDecoder* dec, ulong device, ulong queryPool, uint firstQuery, uint queryCount, nuint dataSize, void* pData, ulong stride, uint flags)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkGetQueryPoolResults_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            VkResult ret = default;
+            vn_decode_VkResult(dec, &ret);
+            /* skip device */
+            /* skip queryPool */
+            /* skip firstQuery */
+            /* skip queryCount */
+            /* skip dataSize */
+            if (vn_peek_array_size(dec))
+            {
+                nuint array_size = (nuint)vn_decode_array_size(dec, dataSize);
+                vn_decode_blob_array(dec, pData, array_size);
+            }
+            else
+            {
+                vn_decode_array_size_unchecked(dec);
+                pData = null;
+            }
+            /* skip stride */
+            /* skip flags */
+            return ret;
+        }
+
+        // vkCmdResetQueryPool
+        public static void vn_encode_vkCmdResetQueryPool(VnEncoder* enc, uint cmd_flags, ulong commandBuffer, ulong queryPool, uint firstQuery, uint queryCount)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkCmdResetQueryPool_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkCommandBuffer(enc, &commandBuffer);
+            vn_encode_VkQueryPool(enc, &queryPool);
+            vn_encode_uint32_t(enc, &firstQuery);
+            vn_encode_uint32_t(enc, &queryCount);
+        }
+
+        public static void vn_decode_vkCmdResetQueryPool_reply(VnDecoder* dec, ulong commandBuffer, ulong queryPool, uint firstQuery, uint queryCount)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkCmdResetQueryPool_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            /* skip commandBuffer */
+            /* skip queryPool */
+            /* skip firstQuery */
+            /* skip queryCount */
+        }
+
+        // vkCmdWriteTimestamp
+        public static void vn_encode_vkCmdWriteTimestamp(VnEncoder* enc, uint cmd_flags, ulong commandBuffer, VkPipelineStageFlagBits pipelineStage, ulong queryPool, uint query)
+        {
+            VkCommandTypeEXT cmd_type = VkCommandTypeEXT.VK_COMMAND_TYPE_vkCmdWriteTimestamp_EXT;
+            vn_encode_VkCommandTypeEXT(enc, &cmd_type);
+            vn_encode_VkFlags(enc, &cmd_flags);
+            vn_encode_VkCommandBuffer(enc, &commandBuffer);
+            vn_encode_VkPipelineStageFlagBits(enc, &pipelineStage);
+            vn_encode_VkQueryPool(enc, &queryPool);
+            vn_encode_uint32_t(enc, &query);
+        }
+
+        public static void vn_decode_vkCmdWriteTimestamp_reply(VnDecoder* dec, ulong commandBuffer, VkPipelineStageFlagBits pipelineStage, ulong queryPool, uint query)
+        {
+            VkCommandTypeEXT command_type;
+            vn_decode_VkCommandTypeEXT(dec, &command_type);
+            if (command_type != VkCommandTypeEXT.VK_COMMAND_TYPE_vkCmdWriteTimestamp_EXT)
+                vn_cs_decoder_set_fatal(dec);
+            /* skip commandBuffer */
+            /* skip pipelineStage */
+            /* skip queryPool */
+            /* skip query */
         }
 
         // vkCreateGraphicsPipelines

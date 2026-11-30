@@ -138,6 +138,15 @@ namespace OsNet.Vulkan.Backend
         /// <summary>A binary semaphore; the front end tracks its state, so every wait it forwards has a signal before it.</summary>
         IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong handle);
 
+        /// <summary>A pool of timestamp queries, without chained structures.</summary>
+        IGpuObject CreateQueryPool(VkQueryPoolCreateInfo* info, ulong handle);
+
+        /// <summary>
+        /// vkGetQueryPoolResults with arguments the front end checked against the pool: VK_SUCCESS, or VK_NOT_READY when a
+        /// query is not available, whose result is then left unwritten unless <paramref name="flags"/> asks for availability.
+        /// </summary>
+        VkResult GetQueryPoolResults(IGpuObject pool, uint firstQuery, uint queryCount, nuint dataSize, void* data, ulong stride, uint flags);
+
         /// <summary>Destroys an object made on this device (not a queue, command buffer or descriptor set: those go with their parent).</summary>
         void Destroy(IGpuObject obj);
 
@@ -224,6 +233,10 @@ namespace OsNet.Vulkan.Backend
         void BindIndexBuffer(IGpuObject buffer, ulong offset, VkIndexType type);
         void Draw(uint vertexCount, uint instanceCount, uint firstVertex, uint firstInstance);
         void DrawIndexed(uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset, uint firstInstance);
+
+        void ResetQueryPool(IGpuObject pool, uint firstQuery, uint queryCount);
+        /// <summary>Writes the GPU's timestamp into <paramref name="query"/> once the work before it has passed <paramref name="stage"/> (one stage bit).</summary>
+        void WriteTimestamp(uint stage, IGpuObject pool, uint query);
     }
 
     /// <summary>What waiting for a fence found.</summary>

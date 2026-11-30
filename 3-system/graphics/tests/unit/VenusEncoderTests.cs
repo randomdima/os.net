@@ -680,6 +680,26 @@ public unsafe class VenusEncoderTests
     }
 
     [Fact]
+    public void TimestampQueries()
+    {
+        Check("vkCreateQueryPool", enc =>
+        {
+            var info = new VkQueryPoolCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, queryType = VkQueryType.VK_QUERY_TYPE_TIMESTAMP, queryCount = 12 };
+            ulong pool = 0xc001;
+            vn_encode_vkCreateQueryPool(enc, Reply, 0x3001, &info, null, &pool);
+        });
+        Check("vkDestroyQueryPool", enc => vn_encode_vkDestroyQueryPool(enc, 0, 0x3001, 0xc001, null));
+        Check("vkGetQueryPoolResults", enc =>
+        {
+            ulong* results = stackalloc ulong[6];
+            vn_encode_vkGetQueryPoolResults(enc, Reply, 0x3001, 0xc001, 3, 3, 6 * sizeof(ulong), results, 16,
+                (uint)(VkQueryResultFlagBits.VK_QUERY_RESULT_64_BIT | VkQueryResultFlagBits.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
+        });
+        Check("vkCmdResetQueryPool", enc => vn_encode_vkCmdResetQueryPool(enc, 0, 0x7001, 0xc001, 3, 3));
+        Check("vkCmdWriteTimestamp", enc => vn_encode_vkCmdWriteTimestamp(enc, 0, 0x7001, VkPipelineStageFlagBits.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0xc001, 4));
+    }
+
+    [Fact]
     public void OverflowStopsTheCommand()
     {
         byte* small = stackalloc byte[16];

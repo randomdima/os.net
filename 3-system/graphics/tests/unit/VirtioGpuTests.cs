@@ -6,6 +6,22 @@ namespace OsNet.Kernel.HostTests;
 public class VirtioGpuTests
 {
     [Fact]
+    public void ALocksWaitEventIsMadeUpFront()
+    {
+        // Where Lock keeps its wait event (dotnet/runtime's Lock.cs): an AutoResetEvent once a waiter needed one.
+        System.Reflection.FieldInfo waitEvent = typeof(Lock).GetField("_waitEventOrCondition", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var gate = new Lock();
+        Assert.Null(waitEvent.GetValueDirect(__makeref(gate)));
+        OsNet.Drivers.Hardware.LockWaitEvents.Prepare(gate);
+        Assert.IsType<AutoResetEvent>(waitEvent.GetValueDirect(__makeref(gate)));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        lock (gate)
+        {
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
     public void AllocatesFirstFitAlignedAndMergesFreedRanges()
     {
         var ranges = new RangeAllocator(1 << 20, 4096);

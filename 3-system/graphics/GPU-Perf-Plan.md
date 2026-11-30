@@ -4,7 +4,7 @@ How the parts of the GPU stack that every backend shares can do less work per fr
 
 The Venus encoder and the virtio-gpu driver are out of scope, except where a change to the interface reaches them. GPU-Plan.md §4.5a's rules apply throughout: no device-visible memory on the GC heap, nothing allocated per frame or per submission, and ordinary code rather than workarounds for the JIT.
 
-**Status:** proposed (2026-11-30). No stage has started.
+**Status:** F0 done (2026-11-30); F1 next. Results in §9.
 
 ## 1. Problem
 
@@ -207,3 +207,33 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 - **What "the latest point" means across batches** of one submission (F5), and whether a present after several submissions waits for their latest or only the one named by its semaphores.
 - **F6's scope.** Whether to do it at all, and for which ports, is decided by F0's numbers.
 - **Venus's inline submission limit** (§1, outside scope): a Tech-Debt item for the backend, to send long recordings from a DMA buffer without waiting. To be filed when this plan is adopted, or folded into S39's.
+
+## 9. Results
+
+**F0 result (done, 2026-11-30).** The GPU's time per frame is measured in the guest.
+
+- **Front end.** Timestamp query pools: `vkCreateQueryPool`, `vkDestroyQueryPool`, `vkGetQueryPoolResults`, `vkCmdResetQueryPool` and `vkCmdWriteTimestamp` (`Abi/VulkanAbi.Queries.cs`).
+  - Only timestamp pools are made; occlusion and pipeline-statistics pools are refused (S38).
+  - Query ranges are checked against their pool, a reset is refused inside rendering, and a timestamp needs one stage bit and a queue family whose timestamps are valid.
+  - Results are checked to fit the app's buffer (stride, width, availability) before the backend writes them. `VK_QUERY_RESULT_PARTIAL_BIT` is refused, as timestamps do not allow it.
+- **Backend interface.** A device creates query pools and reads their results; a command buffer resets queries and writes timestamps.
+- **Venus.** The five commands joined the encoder manifest, and their streams match venus-protocol's C encoder (`VenusEncoderTests.TimestampQueries`).
+  - Results are read as Mesa's Venus driver reads them. The reply carries the whole array, so availability is asked for unless the app waits, and only available results are copied out. Unavailable results stay unwritten, as the specification says.
+  - Reading results is one ring-0 round trip on the app's thread. The samples read the previous use of a frame slot right after waiting for its fence, outside every timed section, so `frame_app_thread_ms` did not move (0.098 ms against 0.102). The unpaced MAILBOX triangle now runs at about 9,000 frames a second, against 12,000–16,000 before, because of that round trip.
+- **A lock's wait event, found on the way.** With a round trip per frame, the unpaced MAILBOX triangle once counted 64 B over its steady frames. `alloc-trace=WaitableObject` named it: the app's thread made the wait event of the driver's command-slot lock (`VirtioGpu.Begin`), contended with the completion thread and the presenter, which is Tech-Debt T21's pattern on another lock.
+  - The free command slots are now bits taken and given back without a lock, so every command skips a lock and a `SemaphoreSlim`.
+  - The control queue's lock and the submission lock, which apps' submissions, presenters' shows and the completion thread share, make their wait events when the driver starts (`OsNet.Drivers.Hardware.LockWaitEvents`; a stock test checks that the event exists afterwards).
+- **Samples.** The presenter in `4-apps/common/Vulkan` writes timestamps at the top and bottom of each frame's commands. Each report line ends with the GPU's mean time (`…, gpu 0.989 ms`). `Timestamps.cs` is Blazor Native's glue, copied, with reading split from resetting.
+- **GPU time per frame** (KVM, egl-headless, RX 9070 XT behind RADV, 1280×800, host GPU 7–8% busy):
+
+  | Scene | GPU per frame |
+  |---|---|
+  | text3d (ray-marched compute, 2×2 samples) | 0.99 ms |
+  | mandelbrot (compute) | 0.39–0.73 ms |
+  | cubes (depth, instancing, blending) | 0.07 ms |
+  | textures | 0.035 ms |
+  | triangle | 0.03 ms |
+
+  The baseline gained `gpu_frame_cubes_ms` and `gpu_frame_text3d_ms`.
+- **UI engine: left for the next package.** Blazor Native's htmlview prints its GPU time per frame off screen (`--frames N`, since its commit 5df0417). The package os.net pins predates that, and the Blazor Native checkout had uncommitted work in progress, so it was not repacked. The step and its metric (`gpu_frame_ui_ms`, htmlview on `08-states.html`) come with the next pinned package.
+

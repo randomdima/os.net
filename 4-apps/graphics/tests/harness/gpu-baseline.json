@@ -90,6 +90,26 @@
       "unit": "ms",
       "value": 0.46
     },
+    "gpu_frame_cubes_ms": {
+      "host_load": {
+        "cpu_percent": 3.2,
+        "gpu_busy_percent": 7.0
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 0.05 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run cubes 3 --check`",
+      "unit": "ms",
+      "value": 0.07
+    },
+    "gpu_frame_text3d_ms": {
+      "host_load": {
+        "cpu_percent": 4.4,
+        "gpu_busy_percent": 7.9
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 0.2 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run text3d 3 --check`",
+      "unit": "ms",
+      "value": 0.989
+    },
     "present_to_shown_ms": {
       "host_load": {
         "cpu_percent": 0.8,

@@ -103,6 +103,13 @@ vkCmdCopyImage
 vkCreateSampler
 vkDestroySampler
 
+# Timestamp queries (GPU-Perf-Plan.md F0)
+vkCreateQueryPool
+vkDestroyQueryPool
+vkGetQueryPoolResults
+vkCmdResetQueryPool
+vkCmdWriteTimestamp
+
 # Graphics: dynamic rendering (Vulkan 1.3 core), no render passes
 vkCreateGraphicsPipelines
 vkCmdBeginRendering

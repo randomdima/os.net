@@ -30,6 +30,7 @@ namespace OsNet.Vulkan.FrontEnd
         Surface,
         Swapchain,
         Sampler,
+        QueryPool,
     }
 
     /// <summary>

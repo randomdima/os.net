@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using OsNet.Drivers.Hardware;
@@ -78,9 +79,15 @@ namespace OsNet.Drivers.Virtio
         private readonly InterruptLine _configLine;
         private readonly DmaBuffer _slotMemory;
         private readonly Slot[] _slots;
-        private readonly Stack<int> _freeSlots = new Stack<int>();
-        private readonly SemaphoreSlim _slotsAvailable;
-        private readonly Lock _lock = new Lock();
+        /// <summary>
+        /// Bit i set: slot i is free. Taken and given back without a lock: every command's submitter and the completion
+        /// thread meet here, and a lock's first contended wait would make its wait event inside whichever allocation-free
+        /// measurement was running (Tech-Debt T21's pattern).
+        /// </summary>
+        private long _freeSlots;
+        /// <summary>Submitters waiting for a slot; a freed slot wakes them through <see cref="_slotFreed"/>.</summary>
+        private int _slotWaiters;
+        private readonly SemaphoreSlim _slotFreed = new SemaphoreSlim(0);
         private readonly DmaBuffer _cursorMemory;
         private readonly object[] _cursorTokens = new object[CursorSlots];
         private readonly Stack<int> _freeCursorSlots = new Stack<int>();
@@ -112,6 +119,9 @@ namespace OsNet.Drivers.Virtio
             HasBlobs = (features & FeatureResourceBlob) != 0;
             HasContextInit = (features & FeatureContextInit) != 0;
             _control = _transport.CreateQueue(0, 64);
+            // Apps' submissions, presenters' shows and the completion thread meet at both (LockWaitEvents).
+            _control.PrepareLockWaitEvent();
+            LockWaitEvents.Prepare(_submitLock);
             _cursor = _transport.CreateQueue(1, CursorSlots, interrupt: false);
             _cursor.SuppressInterrupts();
             _configLine = _transport.RouteConfigInterrupt();
@@ -119,15 +129,14 @@ namespace OsNet.Drivers.Virtio
             int capsets = Has3D ? (int)Math.Min(_transport.DeviceConfig.Read32(ConfigCapsets), MaxCapsets) : 0;
             _hostVisible = HasBlobs ? _transport.FindSharedMemory(SharedMemoryHostVisible) : null;
 
-            int slots = Math.Min(_control.Size / 3, 16);
+            int slots = Math.Min(_control.Size / 3, 16);          // at most 64: the free slots are bits of a long
             _slotMemory = DmaBuffer.Allocate(slots * SlotBytes);
             _slots = new Slot[slots];
             for (int i = 0; i < slots; i++)
             {
                 _slots[i] = new Slot(i, _slotMemory.Pointer + i * SlotBytes, _slotMemory.Physical + (ulong)(i * SlotBytes));
-                _freeSlots.Push(i);
+                _freeSlots |= 1L << i;
             }
-            _slotsAvailable = new SemaphoreSlim(slots, slots);
             _cursorMemory = DmaBuffer.Allocate(CursorSlots * 64);
             for (int i = 0; i < CursorSlots; i++)
             {
@@ -551,14 +560,7 @@ namespace OsNet.Drivers.Virtio
         private Slot Begin(uint type, int requestBytes, uint contextId = 0, int ring = -1)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_slotsAvailable.Wait(CommandTimeoutMilliseconds))
-            {
-                Interlocked.Increment(ref _errors);
-                throw new VirtioGpuException(0, "virtio-gpu: no command slot freed within " + CommandTimeoutMilliseconds + " ms");
-            }
-            Slot slot;
-            lock (_lock)
-                slot = _slots[_freeSlots.Pop()];
+            Slot slot = TakeSlot();
             slot.RequestBytes = requestBytes;
             new Span<byte>(slot.Request, requestBytes).Clear();
             *(uint*)slot.Request = type;
@@ -643,9 +645,45 @@ namespace OsNet.Drivers.Virtio
         {
             if (slot.Retired)
                 return;
-            lock (_lock)
-                _freeSlots.Push(slot.Index);
-            _slotsAvailable.Release();
+            Interlocked.Or(ref _freeSlots, 1L << slot.Index);
+            if (Volatile.Read(ref _slotWaiters) != 0)
+                _slotFreed.Release();
+        }
+
+        /// <summary>A free slot, waiting up to the command timeout while all are in use.</summary>
+        /// <remarks>
+        /// A waiter counts itself before it looks at the free slots again, and <see cref="Release"/> frees its slot before
+        /// it looks for waiters (both interlocked), so a slot freed meanwhile is either seen or wakes it. A wake-up no waiter
+        /// needed only makes a later wait look again.
+        /// </remarks>
+        private Slot TakeSlot()
+        {
+            long start = Environment.TickCount64;
+            while (true)
+            {
+                long free = Volatile.Read(ref _freeSlots);
+                if (free != 0)
+                {
+                    int index = BitOperations.TrailingZeroCount(free);
+                    if (Interlocked.CompareExchange(ref _freeSlots, free & ~(1L << index), free) == free)
+                        return _slots[index];
+                    continue;
+                }
+                long left = CommandTimeoutMilliseconds - (Environment.TickCount64 - start);
+                Interlocked.Increment(ref _slotWaiters);
+                try
+                {
+                    if (Volatile.Read(ref _freeSlots) == 0 && (left <= 0 || !_slotFreed.Wait((int)left)))
+                    {
+                        Interlocked.Increment(ref _errors);
+                        throw new VirtioGpuException(0, "virtio-gpu: no command slot freed within " + CommandTimeoutMilliseconds + " ms");
+                    }
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _slotWaiters);
+                }
+            }
         }
 
         private static string CommandName(uint type) => type switch

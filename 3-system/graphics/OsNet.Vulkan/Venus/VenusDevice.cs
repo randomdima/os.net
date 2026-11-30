@@ -23,6 +23,7 @@ namespace OsNet.Vulkan.Venus
         ImageView,
         Semaphore,
         Sampler,
+        QueryPool,
     }
 
     /// <summary>A host object named by its front-end handle, which is its Venus object id.</summary>
@@ -290,6 +291,84 @@ namespace OsNet.Vulkan.Venus
             }
             Check(result, "vkCreateSampler");
             return new VenusObject(sampler, VenusKind.Sampler);
+        }
+
+        public IGpuObject CreateQueryPool(VkQueryPoolCreateInfo* info, ulong pool)
+        {
+            VkResult result;
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkCreateQueryPool(enc, VenusConnection.Flags(true), handle, info, null, &pool);
+                }
+                while (Connection.Retry());
+                result = vn_decode_vkCreateQueryPool_reply(Connection.Call(), handle, info, null, &pool);
+                Connection.EndCall();
+            }
+            Check(result, "vkCreateQueryPool");
+            return new VenusObject(pool, VenusKind.QueryPool);
+        }
+
+        /// <summary>Above this many bytes of packed results, the scratch they are read into comes from the heap.</summary>
+        private const int StackResultBytes = 1024;
+
+        /// <summary>
+        /// As Mesa's Venus driver reads results (<c>vn_get_query_pool_results</c>): the reply carries the whole array, so
+        /// unless the host writes every result (a wait), availability is asked for and only available results are copied
+        /// out, leaving the others unwritten as the specification says.
+        /// </summary>
+        public VkResult GetQueryPoolResults(IGpuObject pool, uint firstQuery, uint queryCount, nuint dataSize, void* data, ulong stride, uint flags)
+        {
+            const uint Bits64 = (uint)VkQueryResultFlagBits.VK_QUERY_RESULT_64_BIT;
+            const uint Availability = (uint)VkQueryResultFlagBits.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
+            const uint Written = (uint)(VkQueryResultFlagBits.VK_QUERY_RESULT_WAIT_BIT | VkQueryResultFlagBits.VK_QUERY_RESULT_PARTIAL_BIT);
+            ulong id = pool.Handle;
+            int width = (flags & Bits64) != 0 ? 8 : 4;
+            bool allWritten = (flags & Written) != 0;
+            uint packedFlags = allWritten ? flags : flags | Availability;
+            int packedStride = (packedFlags & Availability) != 0 ? 2 * width : width;
+            if (allWritten && (ulong)packedStride == stride)
+                return ReadQueryResults(id, firstQuery, queryCount, dataSize, data, stride, flags);
+
+            int packedSize = packedStride * (int)queryCount;
+            Span<byte> scratch = packedSize <= StackResultBytes ? stackalloc byte[StackResultBytes] : new byte[packedSize];
+            fixed (byte* packed = scratch)
+            {
+                VkResult result = ReadQueryResults(id, firstQuery, queryCount, (nuint)packedSize, packed, (ulong)packedStride, packedFlags);
+                if (result is not (VkResult.VK_SUCCESS or VkResult.VK_NOT_READY))
+                    return result;
+                int copied = (flags & Availability) != 0 ? 2 * width : width;
+                byte* source = packed, destination = (byte*)data;
+                for (uint i = 0; i < queryCount; i++, source += packedStride, destination += stride)
+                {
+                    bool available = result == VkResult.VK_SUCCESS || (width == 8 ? *(ulong*)(source + width) != 0 : *(uint*)(source + width) != 0);
+                    if (available)
+                        System.Buffer.MemoryCopy(source, destination, copied, copied);
+                    else if ((flags & Availability) != 0)
+                        new Span<byte>(destination + width, width).Clear();
+                }
+                return result;
+            }
+        }
+
+        private VkResult ReadQueryResults(ulong pool, uint firstQuery, uint queryCount, nuint dataSize, void* data, ulong stride, uint flags)
+        {
+            lock (Connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = Connection.Begin(reply: true);
+                    vn_encode_vkGetQueryPoolResults(enc, VenusConnection.Flags(true), handle, pool, firstQuery, queryCount, dataSize, data, stride, flags);
+                }
+                while (Connection.Retry());
+                VkResult result = vn_decode_vkGetQueryPoolResults_reply(Connection.Call(), handle, pool, firstQuery, queryCount, dataSize, data, stride, flags);
+                Connection.EndCall();
+                return result;
+            }
         }
 
         public IGpuObject CreateSemaphore(VkSemaphoreCreateInfo* info, ulong semaphore)
@@ -674,6 +753,9 @@ namespace OsNet.Vulkan.Venus
                             break;
                         case VenusKind.Sampler:
                             vn_encode_vkDestroySampler(enc, 0, handle, id, null);
+                            break;
+                        case VenusKind.QueryPool:
+                            vn_encode_vkDestroyQueryPool(enc, 0, handle, id, null);
                             break;
                     }
                 }
@@ -1332,6 +1414,38 @@ namespace OsNet.Vulkan.Venus
                 {
                     enc = connection.Begin(reply: false);
                     vn_encode_vkCmdDrawIndexed(enc, 0, handle, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+                }
+                while (connection.Retry());
+                connection.Commit();
+            }
+        }
+
+        public void ResetQueryPool(IGpuObject pool, uint firstQuery, uint queryCount)
+        {
+            ulong id = pool.Handle;
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdResetQueryPool(enc, 0, handle, id, firstQuery, queryCount);
+                }
+                while (connection.Retry());
+                connection.Commit();
+            }
+        }
+
+        public void WriteTimestamp(uint stage, IGpuObject pool, uint query)
+        {
+            ulong id = pool.Handle;
+            lock (connection.Sync)
+            {
+                VnEncoder* enc;
+                do
+                {
+                    enc = connection.Begin(reply: false);
+                    vn_encode_vkCmdWriteTimestamp(enc, 0, handle, (VkPipelineStageFlagBits)stage, id, query);
                 }
                 while (connection.Retry());
                 connection.Commit();

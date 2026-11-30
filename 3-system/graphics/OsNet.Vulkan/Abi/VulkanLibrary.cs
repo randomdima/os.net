@@ -161,6 +161,11 @@ namespace OsNet.Vulkan.Abi
             Add(nameof(VulkanAbi.vkDestroyImageView), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroyImageView, Level.Device);
             Add(nameof(VulkanAbi.vkCreateSampler), (nint)(delegate*<nint, VkSamplerCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateSampler, Level.Device);
             Add(nameof(VulkanAbi.vkDestroySampler), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroySampler, Level.Device);
+            Add(nameof(VulkanAbi.vkCreateQueryPool), (nint)(delegate*<nint, VkQueryPoolCreateInfo*, VkAllocationCallbacks*, ulong*, VkResult>)&VulkanAbi.vkCreateQueryPool, Level.Device);
+            Add(nameof(VulkanAbi.vkDestroyQueryPool), (nint)(delegate*<nint, ulong, VkAllocationCallbacks*, void>)&VulkanAbi.vkDestroyQueryPool, Level.Device);
+            Add(nameof(VulkanAbi.vkGetQueryPoolResults), (nint)(delegate*<nint, ulong, uint, uint, nuint, void*, ulong, uint, VkResult>)&VulkanAbi.vkGetQueryPoolResults, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdResetQueryPool), (nint)(delegate*<nint, ulong, uint, uint, void>)&VulkanAbi.vkCmdResetQueryPool, Level.Device);
+            Add(nameof(VulkanAbi.vkCmdWriteTimestamp), (nint)(delegate*<nint, uint, ulong, uint, void>)&VulkanAbi.vkCmdWriteTimestamp, Level.Device);
             Add(nameof(VulkanAbi.vkCmdPipelineBarrier2), (nint)(delegate*<nint, VkDependencyInfo*, void>)&VulkanAbi.vkCmdPipelineBarrier2, Level.Device);
             Add(nameof(VulkanAbi.vkCmdClearColorImage), (nint)(delegate*<nint, ulong, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void>)&VulkanAbi.vkCmdClearColorImage, Level.Device);
             Add(nameof(VulkanAbi.vkCmdCopyBufferToImage), (nint)(delegate*<nint, ulong, ulong, VkImageLayout, uint, VkBufferImageCopy*, void>)&VulkanAbi.vkCmdCopyBufferToImage, Level.Device);

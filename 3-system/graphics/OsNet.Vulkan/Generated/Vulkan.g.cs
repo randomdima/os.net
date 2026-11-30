@@ -1682,6 +1682,44 @@ namespace OsNet.Vulkan
     }
 
     [System.Flags]
+    public enum VkQueryPoolCreateFlagBits : uint
+    {
+        VK_QUERY_POOL_CREATE_RESET_BIT_KHR = 0x00000001,
+    }
+
+    [System.Flags]
+    public enum VkQueryResultFlagBits : uint
+    {
+        VK_QUERY_RESULT_64_BIT = 0x00000001,
+        VK_QUERY_RESULT_WAIT_BIT = 0x00000002,
+        VK_QUERY_RESULT_WITH_AVAILABILITY_BIT = 0x00000004,
+        VK_QUERY_RESULT_PARTIAL_BIT = 0x00000008,
+        VK_QUERY_RESULT_WITH_STATUS_BIT_KHR = 0x00000010,
+    }
+
+    public enum VkQueryType : int
+    {
+        VK_QUERY_TYPE_OCCLUSION = 0,
+        VK_QUERY_TYPE_PIPELINE_STATISTICS = 1,
+        VK_QUERY_TYPE_TIMESTAMP = 2,
+        VK_QUERY_TYPE_RESULT_STATUS_ONLY_KHR = 1000023000,
+        VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT = 1000028004,
+        VK_QUERY_TYPE_PERFORMANCE_QUERY_KHR = 1000116000,
+        VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR = 1000150000,
+        VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_SIZE_KHR = 1000150001,
+        VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_NV = 1000165000,
+        VK_QUERY_TYPE_TIME_ELAPSED_QCOM = 1000173000,
+        VK_QUERY_TYPE_PERFORMANCE_QUERY_INTEL = 1000210000,
+        VK_QUERY_TYPE_VIDEO_ENCODE_FEEDBACK_KHR = 1000299000,
+        VK_QUERY_TYPE_MESH_PRIMITIVES_GENERATED_EXT = 1000328000,
+        VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT = 1000382000,
+        VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_BOTTOM_LEVEL_POINTERS_KHR = 1000386000,
+        VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR = 1000386001,
+        VK_QUERY_TYPE_MICROMAP_SERIALIZATION_SIZE_EXT = 1000396000,
+        VK_QUERY_TYPE_MICROMAP_COMPACTED_SIZE_EXT = 1000396001,
+    }
+
+    [System.Flags]
     public enum VkQueueFlagBits : uint
     {
         VK_QUEUE_GRAPHICS_BIT = 0x00000001,
@@ -4624,6 +4662,17 @@ namespace OsNet.Vulkan
         public float maxLod;
         public VkBorderColor borderColor;
         public uint unnormalizedCoordinates;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkQueryPoolCreateInfo
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public uint flags;
+        public VkQueryType queryType;
+        public uint queryCount;
+        public uint pipelineStatistics;
     }
 
     [StructLayout(LayoutKind.Sequential)]

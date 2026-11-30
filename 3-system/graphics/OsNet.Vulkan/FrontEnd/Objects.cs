@@ -265,6 +265,13 @@ namespace OsNet.Vulkan.FrontEnd
         public VkImageMemoryBarrier2[] ImageBarriers2 = new VkImageMemoryBarrier2[4];
     }
 
+    /// <summary>A pool of timestamp queries (the only kind offered).</summary>
+    internal sealed class QueryPool(Device device, uint count) : DeviceChild(device)
+    {
+        public override ObjectKind Kind => ObjectKind.QueryPool;
+        public uint Count { get; } = count;
+    }
+
     internal sealed class Fence(Device device) : DeviceChild(device)
     {
         public override ObjectKind Kind => ObjectKind.Fence;

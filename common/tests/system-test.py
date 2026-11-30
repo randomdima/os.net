@@ -1097,8 +1097,9 @@ VENUS_STEPS = [
                                       "!held at once failed"], before=measure_host_load),
     ("run mandelbrot 3 --check", ["on the screen", "the first frame matches the CPU", " 0 B allocated over the ", "vulkan: swapchain 1280x800 (blob scanout)",
                                   " 0 errors", "mandelbrot exited with 0"]),
-    ("run text3d 3 --check", ["on the screen", " 0 B allocated over the ", "the first frame shows the word where it belongs", "vulkan: swapchain 1280x800 (blob scanout)",
-                              " 0 errors", "text3d exited with 0"]),
+    # The samples on the screen report the GPU's time per frame from timestamp queries (GPU-Perf-Plan.md F0).
+    Step("run text3d 3 --check", ["on the screen", " 0 B allocated over the ", "the first frame shows the word where it belongs", "vulkan: swapchain 1280x800 (blob scanout)",
+                                  ", gpu ", " 0 errors", "text3d exited with 0"], before=measure_host_load),
     # Graphics and presentation (GPU-Plan.md V4): a graphics pipeline with dynamic rendering, presented through a
     # VK_KHR_display swapchain whose images the scanout shows in place; its first frame read back and checked, nothing
     # allocated per frame; then the same off screen.
@@ -1106,8 +1107,8 @@ VENUS_STEPS = [
                                     "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "triangle exited with 0"], PROMPT,
          (b"on the screen, 3 images", check_triangle_on_screen), before=measure_host_load),
     # Depth, indexed and instanced draws, and blending (V5).
-    ("run cubes 3 --check", ["on the screen", "the first frame shows the cubes in depth under the band", " 0 B allocated over the ",
-                             "vulkan: swapchain 1280x800 (blob scanout)", " 0 errors", "cubes exited with 0"]),
+    Step("run cubes 3 --check", ["on the screen", "the first frame shows the cubes in depth under the band", " 0 B allocated over the ",
+                                 "vulkan: swapchain 1280x800 (blob scanout)", ", gpu ", " 0 errors", "cubes exited with 0"], before=measure_host_load),
     # Show when ready (Tech-Debt.md S41): a frame drawn on change meets an idle swapchain and is shown as soon as it is
     # rendered; MAILBOX keeps the newest present, the app unpaced and the display at its rate.
     Step("run triangle 3 --every 100 --check", ["a frame every 100 ms", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
