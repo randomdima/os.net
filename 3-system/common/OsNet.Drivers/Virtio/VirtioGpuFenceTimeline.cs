@@ -22,11 +22,13 @@ namespace OsNet.Drivers.Virtio
         private readonly List<Waiter> _waiting = new List<Waiter>();
         private readonly Stack<Waiter> _pool = new Stack<Waiter>();
         private readonly List<Waiter> _ready = new List<Waiter>();
+        private readonly List<BlockedWaiter> _blockedWaiting = new List<BlockedWaiter>();
+        private readonly Stack<BlockedWaiter> _blockedPool = new Stack<BlockedWaiter>();
+        private readonly List<BlockedWaiter> _blockedReady = new List<BlockedWaiter>();
         private long _submitted;
         private long _completed;
         private long _completions;
         private long _outOfOrder;
-        private int _blocked;
         private Exception _failure;
 
         public VirtioGpuFenceTimeline(int ring) => Ring = ring;
@@ -87,9 +89,21 @@ namespace OsNet.Drivers.Virtio
                         _ready.Add(waiter);
                     }
                 }
-                if (_blocked > 0)
-                    Monitor.PulseAll(_lock);
+                for (int i = _blockedWaiting.Count - 1; i >= 0; i--)
+                {
+                    BlockedWaiter waiter = _blockedWaiting[i];
+                    if (waiter.Fence <= _completed || _failure != null)
+                    {
+                        _blockedWaiting.RemoveAt(i);
+                        waiter.Signalled = true;
+                        _blockedReady.Add(waiter);
+                    }
+                }
             }
+            // After the lock: a woken waiter does not find it held (Tech-Debt T21).
+            foreach (BlockedWaiter waiter in _blockedReady)
+                waiter.Event.Set();
+            _blockedReady.Clear();
             foreach (Waiter waiter in _ready)
                 waiter.Signal(Volatile.Read(ref _failure));
             _ready.Clear();
@@ -105,35 +119,38 @@ namespace OsNet.Drivers.Virtio
 
         /// <summary>
         /// Blocks until <paramref name="fence"/> completes or <paramref name="timeoutMilliseconds"/> pass (-1: no limit);
-        /// false on timeout. Allocates nothing.
+        /// false on timeout. Allocates nothing once warm.
         /// </summary>
+        /// <remarks>
+        /// On an event of its own, pooled, which the completion thread sets after leaving the timeline's lock: a monitor's
+        /// waiter woken under the lock re-entered it while the completion thread still held it, and the lock's first
+        /// contended wait made its wait event inside allocation-free measurements (Tech-Debt T21).
+        /// </remarks>
         /// <exception cref="VirtioGpuException">The ring failed (an error response, a timeout, the device reset).</exception>
         public bool Wait(long fence, int timeoutMilliseconds)
         {
+            BlockedWaiter waiter;
             lock (_lock)
             {
-                _blocked++;
-                try
-                {
-                    long deadline = timeoutMilliseconds < 0 ? long.MaxValue : Environment.TickCount64 + timeoutMilliseconds;
-                    while (_completed < fence && _failure == null)
-                    {
-                        long remaining = deadline - Environment.TickCount64;
-                        if (remaining <= 0 || !Monitor.Wait(_lock, (int)Math.Min(remaining, int.MaxValue)))
-                        {
-                            if (_completed >= fence || _failure != null)
-                                break;
-                            return false;
-                        }
-                    }
-                }
-                finally
-                {
-                    _blocked--;
-                }
                 if (_failure != null)
                     throw _failure;
-                return true;
+                if (_completed >= fence)
+                    return true;
+                waiter = _blockedPool.Count > 0 ? _blockedPool.Pop() : new BlockedWaiter();
+                waiter.Fence = fence;
+                waiter.Signalled = false;
+                _blockedWaiting.Add(waiter);
+            }
+            bool signalled = waiter.Event.WaitOne(timeoutMilliseconds);
+            lock (_lock)
+            {
+                if (!waiter.Signalled)
+                    _blockedWaiting.Remove(waiter);
+                if (signalled || !waiter.Signalled)
+                    _blockedPool.Push(waiter);          // signalled as the timeout ran out, its event may yet be set: not reused
+                if (_failure != null)
+                    throw _failure;
+                return _completed >= fence;
             }
         }
 
@@ -173,6 +190,14 @@ namespace OsNet.Drivers.Virtio
         {
             lock (_lock)
                 _pool.Push(waiter);
+        }
+
+        /// <summary>One blocked wait, reused: its event is set once its fence completes or the ring fails.</summary>
+        private sealed class BlockedWaiter
+        {
+            public readonly AutoResetEvent Event = new AutoResetEvent(false);
+            public long Fence;
+            public bool Signalled;
         }
 
         /// <summary>One pending await, reused: its core is reset when its result is taken.</summary>
