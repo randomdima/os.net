@@ -1,6 +1,6 @@
 {
   "environment": {
-    "commit": "b924ff3",
+    "commit": "17d5c16",
     "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
     "cpus": 16,
     "driver": "radv Mesa 26.2.6",
@@ -12,88 +12,98 @@
   "metrics": {
     "copy_device_gib_s": {
       "host_load": {
-        "cpu_percent": 1.0,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 6.6,
+        "gpu_busy_percent": 6.9
       },
       "quiet": true,
       "rule": "regresses below the baseline / 1.5 - 0 GiB/s; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run vkcompute bench`",
       "unit": "GiB/s",
-      "value": 146.0
+      "value": 140.1
     },
     "copy_path_rows_ms": {
       "host_load": {
-        "cpu_percent": 0.9,
-        "gpu_busy_percent": 4.3
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.9
       },
       "quiet": true,
       "rule": "regresses above 2.0x the baseline + 0.2 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --check`",
       "unit": "ms",
-      "value": 0.24
+      "value": 0.21
     },
     "copy_readback_gib_s": {
       "host_load": {
-        "cpu_percent": 1.0,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 6.6,
+        "gpu_busy_percent": 6.9
       },
       "quiet": true,
       "rule": "regresses below the baseline / 1.5 - 0 GiB/s; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run vkcompute bench`",
       "unit": "GiB/s",
-      "value": 17.2
+      "value": 17.6
+    },
+    "device_local_buffer_ms": {
+      "host_load": {
+        "cpu_percent": 3.4,
+        "gpu_busy_percent": 8.6
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 0.05 ms; judged when the host's CPUs were at most 50% busy before the step; from `run vkcompute memory`",
+      "unit": "ms",
+      "value": 0.181
     },
     "dispatch_round_trip_ms": {
       "host_load": {
-        "cpu_percent": 1.0,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 6.6,
+        "gpu_busy_percent": 6.9
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.03 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run vkcompute bench`",
       "unit": "ms",
-      "value": 0.126
+      "value": 0.08
     },
     "fence_round_trip_ms": {
       "host_load": {
-        "cpu_percent": 1.0,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 6.6,
+        "gpu_busy_percent": 6.9
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.03 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run vkcompute bench`",
       "unit": "ms",
-      "value": 0.11
+      "value": 0.07
     },
     "frame_app_thread_ms": {
       "host_load": {
-        "cpu_percent": 0.8,
-        "gpu_busy_percent": 4.9
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.9
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.05 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --check`",
       "unit": "ms",
-      "value": 0.102
+      "value": 0.086
     },
     "frame_interval_ms": {
       "host_load": {
-        "cpu_percent": 0.8,
-        "gpu_busy_percent": 4.9
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.9
       },
       "quiet": true,
       "rule": "regresses above 1.0x the baseline + 0.6 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --check`",
       "unit": "ms",
-      "value": 16.66
+      "value": 13.31
     },
     "frame_interval_sd_ms": {
       "host_load": {
-        "cpu_percent": 0.8,
-        "gpu_busy_percent": 4.9
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.9
       },
       "quiet": true,
       "rule": "regresses above 2.0x the baseline + 0.5 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --check`",
       "unit": "ms",
-      "value": 0.46
+      "value": 0.59
     },
     "gpu_frame_cubes_ms": {
       "host_load": {
-        "cpu_percent": 3.2,
-        "gpu_busy_percent": 7.0
+        "cpu_percent": 2.4,
+        "gpu_busy_percent": 7.6
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.05 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run cubes 3 --check`",
@@ -102,64 +112,114 @@
     },
     "gpu_frame_text3d_ms": {
       "host_load": {
-        "cpu_percent": 4.4,
-        "gpu_busy_percent": 7.9
+        "cpu_percent": 2.1,
+        "gpu_busy_percent": 7.3
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.2 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run text3d 3 --check`",
       "unit": "ms",
-      "value": 0.989
+      "value": 0.994
+    },
+    "host_visible_buffer_ms": {
+      "host_load": {
+        "cpu_percent": 3.4,
+        "gpu_busy_percent": 8.6
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 0.05 ms; judged when the host's CPUs were at most 50% busy before the step; from `run vkcompute memory`",
+      "unit": "ms",
+      "value": 0.238
+    },
+    "host_visible_free_ms": {
+      "host_load": {
+        "cpu_percent": 3.4,
+        "gpu_busy_percent": 8.6
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 0.05 ms; judged when the host's CPUs were at most 50% busy before the step; from `run vkcompute memory`",
+      "unit": "ms",
+      "value": 0.075
+    },
+    "mailbox_interval_ms": {
+      "host_load": {
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.1
+      },
+      "quiet": true,
+      "rule": "regresses above 1.0x the baseline + 0.6 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --mailbox`",
+      "unit": "ms",
+      "value": 13.31
+    },
+    "present_to_shown_mailbox_ms": {
+      "host_load": {
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.1
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 1.0 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --mailbox`",
+      "unit": "ms",
+      "value": 1.77
     },
     "present_to_shown_ms": {
       "host_load": {
-        "cpu_percent": 0.8,
-        "gpu_busy_percent": 4.9
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.9
       },
       "quiet": true,
       "rule": "regresses above 1.0x the baseline + 3.0 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --check`",
       "unit": "ms",
-      "value": 32.99
+      "value": 26.39
+    },
+    "present_to_shown_on_change_ms": {
+      "host_load": {
+        "cpu_percent": 1.8,
+        "gpu_busy_percent": 7.1
+      },
+      "quiet": true,
+      "rule": "regresses above 1.5x the baseline + 1.0 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --every 100`",
+      "unit": "ms",
+      "value": 2.22
     },
     "ring0_submit_fence_ms": {
       "host_load": {
-        "cpu_percent": 0.9,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 2.7,
+        "gpu_busy_percent": 7.0
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.03 ms; judged when the host's CPUs were at most 50% busy before the step; from `gpu bench3d`",
       "unit": "ms",
-      "value": 0.079
+      "value": 0.066
     },
     "show_ms": {
       "host_load": {
-        "cpu_percent": 0.8,
-        "gpu_busy_percent": 4.9
+        "cpu_percent": 1.7,
+        "gpu_busy_percent": 7.9
       },
       "quiet": true,
       "rule": "regresses above 2.0x the baseline + 0.5 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --check`",
       "unit": "ms",
-      "value": 1.88
+      "value": 1.86
     },
     "submit_call_ms": {
       "host_load": {
-        "cpu_percent": 1.0,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 6.6,
+        "gpu_busy_percent": 6.9
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.02 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run vkcompute bench`",
       "unit": "ms",
-      "value": 0.011
+      "value": 0.01
     },
     "venus_command_reply_ms": {
       "host_load": {
-        "cpu_percent": 0.9,
-        "gpu_busy_percent": 3.9
+        "cpu_percent": 2.7,
+        "gpu_busy_percent": 7.0
       },
       "quiet": true,
       "rule": "regresses above 1.5x the baseline + 0.03 ms; judged when the host's CPUs were at most 50% busy before the step; from `gpu bench3d`",
       "unit": "ms",
-      "value": 0.08
+      "value": 0.064
     }
   },
-  "recorded": "2026-11-28 00:44 UTC"
+  "recorded": "2026-11-30 20:50 UTC"
 }

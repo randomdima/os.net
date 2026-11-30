@@ -4,7 +4,7 @@ How the parts of the GPU stack that every backend shares can do less work per fr
 
 The Venus encoder and the virtio-gpu driver are out of scope, except where a change to the interface reaches them. GPU-Plan.md §4.5a's rules apply throughout: no device-visible memory on the GC heap, nothing allocated per frame or per submission, and ordinary code rather than workarounds for the JIT.
 
-**Status:** F0 and F1 done (2026-11-30); F2 next. Results in §9.
+**Status:** F0–F2 done (2026-11-30); F3 next. Results in §9.
 
 ## 1. Problem
 
@@ -243,4 +243,11 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 - **Presentation port.** `IPresentationPort.ShowAsync` became `Show`, which returns once the device has taken the buffer, at most until the driver's timeout. The lease sends the show under its lock and waits outside it, so presents and mode changes never wait for the device's answer. The driver's `SetScanoutBlob` returns a `VirtioGpuShow` (the display timeline and the flush's fence) to wait on; nothing in the show path is asynchronous any more.
 - **Measured** (`make venus-test`, same host and setup as F0): every baseline within bounds; FIFO interval 16.66 ms (sd 0.51), present to shown 32.98 ms, show 1.87 ms; a frame on an idle swapchain shown 2.1 ms after its present; MAILBOX's newest shown 1.75 ms after its present (1.84 ms before), 0 errors, 0 B per frame.
 - **Tests.** `VulkanFrontEndTests` checks that every show comes from a thread outside the pool. Saturating the pool on purpose was not added to the guest suite: xunit and the host need the pool themselves, and the unit check pins the property that mattered.
+
+**F2 result (done, 2026-11-30).** The refresh clock belongs to the display, and its rate is the EDID's.
+
+- **Port and screen.** `IPresentationPort.NextRefresh(timestamp)` gives the display's first refresh at or after a time; `IScreen.RefreshMillihertz` gives its rate. The screen service keeps one grid of refreshes from its start, so every presenter on the screen, and a swapchain that replaced another, share its phase.
+- **Rate.** The preferred mode's rate is read from the EDID (`Edid.TryRefreshMillihertz`: the first detailed timing's pixel clock over its total pixels per frame), else 60 Hz. Under egl-headless QEMU 11.1.3's EDID says 74.99 Hz. What its GTK window's EDID says (whether it follows the monitor) is not checked yet. `gpu` prints it (`edid: preferred 1280x800 at 74.99 Hz`), and `VK_KHR_display` reports it as the mode's refresh rate.
+- **Presenter.** A show counts for the port's refresh nearest to it, and the next show may come at the refresh after that, a millisecond early at most. A show a little late for its refresh keeps the cadence rather than skipping one.
+- **Measured** under egl-headless (75 Hz): FIFO interval 13.31 ms (sd 0.59), present to shown 26.39 ms (two frames queued, 32.99 ms at 60 Hz), MAILBOX interval 13.31 ms with its newest shown 1.77 ms after its present, a frame on an idle swapchain shown 2.2 ms after its present. The motion page's step no longer names 60 Hz figures. The baseline was recorded again from this run (21 metrics; the S39 allocation costs, MAILBOX's and the idle swapchain's are judged for the first time).
 

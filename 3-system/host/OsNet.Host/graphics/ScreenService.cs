@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using OsNet.Devices;
+using OsNet.Drivers.Display;
 using OsNet.Drivers.Virtio;
 
 namespace OsNet.Host
@@ -19,8 +21,13 @@ namespace OsNet.Host
     /// </remarks>
     internal sealed class ScreenService(IServiceProvider services, Microsoft.Extensions.Configuration.IConfiguration configuration) : IScreen
     {
-        /// <summary>virtio-gpu reports no refresh rate; QEMU's displays refresh at about this.</summary>
-        private const int RefreshMillihertz = 60_000;
+        /// <summary>Without a refresh rate in the display's EDID: QEMU's displays refresh at about this.</summary>
+        private const int DefaultRefreshMillihertz = 60_000;
+
+        /// <summary>Where the screen's refresh clock starts: one clock for every presenter (GPU-Perf-Plan.md F2).</summary>
+        private readonly long _clockOrigin = Stopwatch.GetTimestamp();
+        /// <summary>Read from the EDID at first use; 0 until then.</summary>
+        private int _refreshMillihertz;
 
         private readonly Lock _lock = new Lock();
         private Lease _lease;
@@ -42,6 +49,43 @@ namespace OsNet.Host
         private string NameOf(int app) => app == 0 ? "the host" : (services.GetService(typeof(Apps.AppManager)) as Apps.AppManager)?.FindRunning(app)?.Name ?? $"app {app}";
 
         public (int Width, int Height) Mode => Gpu?.Scanout is { } scanout ? Requested(Gpu, scanout) : (0, 0);
+
+        /// <summary>
+        /// The preferred mode's rate from the display's EDID (75 Hz from QEMU 11 under egl-headless), else 60 Hz. virtio-gpu
+        /// reports no vertical blank, so a timer at this rate is the refresh (Tech-Debt S41). Read once.
+        /// </summary>
+        public int RefreshMillihertz
+        {
+            get
+            {
+                int rate = Volatile.Read(ref _refreshMillihertz);
+                if (rate == 0)
+                    Volatile.Write(ref _refreshMillihertz, rate = ReadRefreshMillihertz());
+                return rate;
+            }
+        }
+
+        private int ReadRefreshMillihertz()
+        {
+            try
+            {
+                if (Gpu is { HasEdid: true } gpu && Edid.TryRefreshMillihertz(gpu.GetEdid(0), out int rate) && rate is >= 10_000 and <= 1_000_000)
+                    return rate;
+            }
+            catch (VirtioGpuException)
+            {
+            }
+            return DefaultRefreshMillihertz;
+        }
+
+        /// <summary>A grid of refreshes at <see cref="RefreshMillihertz"/> from the service's start.</summary>
+        public long NextRefresh(long timestamp)
+        {
+            if (timestamp <= _clockOrigin)
+                return _clockOrigin;
+            long period = Stopwatch.Frequency * 1000 / RefreshMillihertz;
+            return _clockOrigin + (timestamp - _clockOrigin + period - 1) / period * period;
+        }
 
         private static (int Width, int Height) Requested(VirtioGpu gpu, VirtioGpuScanout scanout)
         {
@@ -199,7 +243,8 @@ namespace OsNet.Host
             public int Errors => Volatile.Read(ref _errors);
             public bool IsLost => Volatile.Read(ref _disposed) != 0;
             public bool CanScanOut => gpu.HasBlobs && gpu.Has3D;
-            public int RefreshMillihertz => ScreenService.RefreshMillihertz;
+            public int RefreshMillihertz => owner.RefreshMillihertz;
+            public long NextRefresh(long timestamp) => owner.NextRefresh(timestamp);
             public int RequestedWidth => Requested(gpu, scanout).Width;
             public int RequestedHeight => Requested(gpu, scanout).Height;
 
@@ -331,6 +376,8 @@ namespace OsNet.Host
         private readonly List<IScreenLease> _leases = new List<IScreenLease>();
 
         public (int Width, int Height) Mode => screen.Mode;
+
+        public int RefreshMillihertz => screen.RefreshMillihertz;
 
         public IScreenLease TryAcquire()
         {

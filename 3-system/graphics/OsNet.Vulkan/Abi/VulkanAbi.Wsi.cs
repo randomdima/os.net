@@ -20,7 +20,6 @@ namespace OsNet.Vulkan.Abi
         /// <summary>Three images: one shown, one queued behind it, one being drawn.</summary>
         private const uint DefaultSwapchainImages = 3;
         private const uint MaxSurfaceExtent = 4096;
-        private const uint DisplayRefreshMillihertz = 60_000;
         private const uint SwapchainUsage = (uint)(VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT
             | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         private const uint IdentityTransform = (uint)VkSurfaceTransformFlagBitsKHR.VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -169,7 +168,7 @@ namespace OsNet.Vulkan.Abi
             modes[0] = new VkDisplayModePropertiesKHR
             {
                 displayMode = target.Mode.Handle,
-                parameters = new VkDisplayModeParametersKHR { visibleRegion = ScreenMode(), refreshRate = DisplayRefreshMillihertz },
+                parameters = new VkDisplayModeParametersKHR { visibleRegion = ScreenMode(), refreshRate = (uint)(Driver.Screen?.RefreshMillihertz ?? 60_000) },
             };
             return Enumerate<VkDisplayModePropertiesKHR>(modes, pPropertyCount, pProperties);
         }

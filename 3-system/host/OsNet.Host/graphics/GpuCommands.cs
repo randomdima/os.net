@@ -117,8 +117,9 @@ namespace OsNet.Host
                               $"{(gpu.UsesInterrupts ? "interrupts" : "polling")}");
             DisplayMode mode = gpu.Mode(0);
             Out.WriteLine($"  display 0 asks for {mode.Width}x{mode.Height}{(mode.Enabled ? "" : " (disabled)")}");
-            if (Edid.TryPreferredMode(gpu.GetEdid(0), out int width, out int height))
-                Out.WriteLine($"  edid: preferred {width}x{height}");
+            byte[] edid = gpu.GetEdid(0);
+            if (Edid.TryPreferredMode(edid, out int width, out int height))
+                Out.WriteLine($"  edid: preferred {width}x{height}" + (Edid.TryRefreshMillihertz(edid, out int rate) ? $" at {rate / 1000.0:F2} Hz" : ""));
             VirtioGpuScanout scanout = gpu.Scanout;
             if (scanout != null)
                 Out.WriteLine($"  scanout 0: {scanout.Width}x{scanout.Height}, {scanout.Presents} presents ({scanout.PresentedBytes >> 10} KiB), " +

@@ -1141,8 +1141,9 @@ VENUS_STEPS = [
     # Interaction-Plan.md U3.6: continuous motion (spinning, pulsing, colour-cycling) at the display's rate through blob
     # scanout. The engine allocates nothing per frame (AnimationTests); the viewer's two input-port calls a frame allocate
     # through the app proxies' App.Current switch (Tech-Debt.md S49), so the step only shows the figure.
-    Step("run htmlview /disk/pages/motion.html 4", ["on the screen", "htmlview: 2", " B allocated per frame after the first second",
-                                                   "vulkan: swapchain 1280x800 (blob scanout): 2", "frames shown, interval 16.", " 0 errors",
+    # The display's rate is its EDID's (GPU-Perf-Plan.md F2: about 75 Hz under egl-headless), which the FIFO baselines judge.
+    Step("run htmlview /disk/pages/motion.html 4", ["on the screen", " frames in 4.", " B allocated per frame after the first second",
+                                                   "vulkan: swapchain 1280x800 (blob scanout): ", "frames shown, interval 1", " 0 errors",
                                                    "htmlview: frame on the app thread (update to presented): median ", "htmlview exited with 0"],
          before=measure_host_load),
     # Components-Plan.md U4.1: a C# app on the UI host, driven by keyboard: its handlers switch the theme, resize, save.

@@ -55,7 +55,7 @@ namespace OsNet.Vulkan.FrontEnd
     /// A swapchain over a presentation port (GPU-Plan.md §4.0, OS-Plan.md D52): linear images whose memory the port shows
     /// in place (blob scanout), or, when it cannot, copies into the port's surface. A present queues the image behind a
     /// fence of the presenting queue; the presenter, a thread of the swapchain's own that blocks (GPU-Perf-Plan.md F1),
-    /// waits for the display's next refresh, takes the image, waits for its fence, then shows it, which frees the one shown
+    /// waits for the display's next refresh (the port's clock, one per display), takes the image, waits for its fence, then shows it, which frees the one shown
     /// before it. A present to an idle swapchain is shown as soon as its rendering is done; the refresh rate only caps how
     /// often (Tech-Debt.md S41). FIFO queues every present; MAILBOX keeps one, a newer present replacing it, so the app is
     /// never paced. Acquiring takes an image that is neither queued nor shown (nor replaced and still rendering), so the
@@ -81,6 +81,7 @@ namespace OsNet.Vulkan.FrontEnd
         private volatile int _taken = -1;
         private long[] _presentedAt;
         private bool _closed, _lost;
+        /// <summary>The port's refresh the next show may come at (a millisecond early at most); 0 before the first show.</summary>
         private long _nextDue;
         private int _errors;
         private string _lastError;
@@ -283,7 +284,6 @@ namespace OsNet.Vulkan.FrontEnd
 
         private void PresentLoop()
         {
-            long interval = Stopwatch.Frequency * 1000 / Math.Max(Port.RefreshMillihertz, 1000);
             while (true)
             {
                 int index;
@@ -323,8 +323,10 @@ namespace OsNet.Vulkan.FrontEnd
                 if (Volatile.Read(ref _closed))
                     return;
                 long now = Stopwatch.GetTimestamp();
-                // A timeline at the refresh rate: late frames start it again rather than bunch up.
-                _nextDue = _nextDue == 0 || now - _nextDue > interval ? now + interval : _nextDue + interval;
+                // The port's refreshes: this show counts for the nearest one (so a show a little late for its refresh keeps
+                // the cadence), and the next may come at the refresh after it.
+                long period = Stopwatch.Frequency * 1000 / Math.Max(Port.RefreshMillihertz, 1000);
+                _nextDue = Port.NextRefresh(Port.NextRefresh(now - period / 2) + 1);
                 try
                 {
                     _presenterStep = "showing the taken image";

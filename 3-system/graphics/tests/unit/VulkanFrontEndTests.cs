@@ -1092,6 +1092,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public bool InUse { get; set; }
         public FakePort Lease { get; private set; }
         public (int Width, int Height) Mode => (width, height);
+        public int RefreshMillihertz => 60_000;
 
         public IScreenLease TryAcquire() => InUse || Lease is { Disposed: false } ? null : Lease = new FakePort(width, height);
     }
@@ -1108,6 +1109,11 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public int RequestedHeight => height;
         public bool CanScanOut => true;
         public int RefreshMillihertz => 1_000_000;                  // 1 ms between frames: the tests do not wait for 60 Hz
+        public long NextRefresh(long timestamp)
+        {
+            long period = System.Diagnostics.Stopwatch.Frequency / 1000;
+            return (timestamp + period - 1) / period * period;
+        }
         public bool IsLost { get; private set; }
         public int Errors => 0;
         public event Action ModeRequested { add { } remove { } }

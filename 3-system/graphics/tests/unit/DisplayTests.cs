@@ -142,4 +142,25 @@ public class DisplayTests
         Assert.False(Edid.TryPreferredMode(edid, out _, out _));
         Assert.False(Edid.TryPreferredMode(edid.AsSpan(0, 100), out _, out _));
     }
+
+    [Fact]
+    public void EdidRefreshRateIsThePixelClockOverTheFramesTotalPixels()
+    {
+        // CEA-861 1080p60: 148.5 MHz over 2200 x 1125 pixels.
+        var edid = new byte[128];
+        new byte[] { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 }.CopyTo(edid, 0);
+        edid[54] = 14850 & 0xFF;
+        edid[55] = 14850 >> 8;
+        edid[56] = 1920 & 0xFF;
+        edid[57] = 280 & 0xFF;
+        edid[58] = (1920 >> 8) << 4 | 280 >> 8;
+        edid[59] = 1080 & 0xFF;
+        edid[60] = 45;
+        edid[61] = (1080 >> 8) << 4;
+        Assert.True(Edid.TryRefreshMillihertz(edid, out int millihertz));
+        Assert.Equal(60_000, millihertz);
+
+        edid[54] = edid[55] = 0;
+        Assert.False(Edid.TryRefreshMillihertz(edid, out _));
+    }
 }

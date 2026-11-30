@@ -26,8 +26,15 @@ namespace OsNet.Devices
         /// <summary>Frames in device memory can be shown in place; otherwise they are copied into the rows.</summary>
         bool CanScanOut { get; }
 
-        /// <summary>The display's refresh rate in millihertz: the pace a FIFO presenter shows frames at.</summary>
+        /// <summary>The display's refresh rate in millihertz.</summary>
         int RefreshMillihertz { get; }
+
+        /// <summary>
+        /// The display's first refresh at or after <paramref name="timestamp"/> (<see cref="System.Diagnostics.Stopwatch"/>
+        /// ticks): when a frame shown then is first seen. One clock per display, so every presenter on it, and a swapchain
+        /// that replaced another, keep its phase (GPU-Perf-Plan.md F2). A presenter shows at most one frame per refresh.
+        /// </summary>
+        long NextRefresh(long timestamp);
 
         /// <summary>The size the display asks for now; it differs from Width × Height after a mode request until the presenter follows.</summary>
         int RequestedWidth { get; }

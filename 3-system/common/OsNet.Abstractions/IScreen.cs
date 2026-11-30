@@ -12,6 +12,9 @@ namespace OsNet.Devices
 
         /// <summary>The size the display asks for now, lent or not; (0, 0) when there is no screen to lend.</summary>
         (int Width, int Height) Mode { get; }
+
+        /// <summary>The display's refresh rate in millihertz: its EDID's where it says, else 60 Hz.</summary>
+        int RefreshMillihertz { get; }
     }
 
     /// <summary>The lent screen: a port of the scanout's size when lent; disposing it shows the console again.</summary>
