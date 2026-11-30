@@ -532,9 +532,11 @@ namespace OsNet.Kernel.Threading
             next->Cpu = cpu->Index;
             next->OnCpu = 1;
             previous->InterruptNesting = cpu->InterruptNesting;
+            previous->HandlingVector = cpu->HandlingVector;
             cpu->PreviousThread = previous;
             SetCurrentThreadPointer(next);
             cpu->InterruptNesting = next->InterruptNesting;
+            cpu->HandlingVector = next->HandlingVector;
             ThreadLocalStorage.Activate(next->ThreadPointer);
             cpu->Switches++;
             SwitchContext(&previous->SavedRsp, next->SavedRsp);

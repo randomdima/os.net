@@ -138,7 +138,15 @@ namespace OsNet.Kernel.Arch.X64
             Write(RegisterInterruptCommandLow, IcrAllExcludingSelf | command);
         }
 
-        public static void EndOfInterrupt() => Write(RegisterEndOfInterrupt, 0);
+        public static void EndOfInterrupt()
+        {
+            PerCpu* cpu = PerCpu.This;
+            cpu->LastAcknowledged = cpu->HandlingVector;
+            cpu->LastAcknowledgedAt = Time.Tsc.Now;
+            cpu->LastAcknowledgedBy = cpu->CurrentThread != null ? cpu->CurrentThread->Id : 0;
+            cpu->Acknowledgements++;
+            Write(RegisterEndOfInterrupt, 0);
+        }
 
         /// <summary>The calling CPU's in-service and requested vectors (256 bits each) and its timer: for hang diagnostics.</summary>
         public static void ReadState(uint* inService, uint* requested, out uint timerCount, out uint lvtTimer, out uint taskPriority)

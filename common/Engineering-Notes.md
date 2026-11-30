@@ -16,6 +16,8 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 | Switch | What it does |
 |---|---|
 | Ctrl+\ (serial) | dumps every thread; the system test dumps on failure |
+| QEMU monitor `nmi` | the NMI hang dump, which works with no thread able to run: per CPU its interrupted state, local APIC (in-service and requested vectors), the external vector its thread is handling, the last vector entered and the last EOI (flagged "thread level" if written outside a handler) with their counts, then run queues, timed waits (`LOST`, `OVERDUE`) and every thread. `qemu.sh` and `system-test.py` send it on a timeout or failed step; `qemu.sh --test --timeout=8` on the test ISO forces one |
+| `stop-trace` | a GC stop that waits over 0.5 ms for a CPU logs where that CPU took the stop IPI (`in` the interrupted instruction, `at` the word at its stack pointer: the caller when it was a `ret`, as in `osnet_restore_flags`); `common/tools/symbolize.sh LOG build/kernel/osnet-kernel.elf` names them. At most 64 per boot (Tech-Debt R39) |
 | `unload-trace` | logs why a context is kept: thread role, universe or the object type holding it; dumps a stuck universe's threads |
 | `unload-check` | keeps reclaimed type chunks mapped, walks the heap at each full GC for objects of collected contexts' types, and names freed JIT frames in panics |
 | `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |

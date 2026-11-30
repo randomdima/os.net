@@ -221,6 +221,8 @@ namespace OsNet.Kernel.Diagnostics
             public uint TimerCount, LvtTimer, TaskPriority;
             public fixed uint InService[8];
             public fixed uint Requested[8];
+            public int HandlingVector, LastEntered, LastAcknowledged;
+            public ulong LastEnteredAt, LastAcknowledgedAt, LastAcknowledgedBy, ExternalEntries, Acknowledgements;
             public int Generation;
         }
 
@@ -257,6 +259,14 @@ namespace OsNet.Kernel.Diagnostics
             mine->SpinLockDepth = cpu->SpinLockDepth;
             mine->KernelLockDepth = cpu->KernelLockDepth;
             LocalApic.ReadState(mine->InService, mine->Requested, out mine->TimerCount, out mine->LvtTimer, out mine->TaskPriority);
+            mine->HandlingVector = cpu->HandlingVector;
+            mine->LastEntered = cpu->LastEntered;
+            mine->LastEnteredAt = cpu->LastEnteredAt;
+            mine->LastAcknowledged = cpu->LastAcknowledged;
+            mine->LastAcknowledgedAt = cpu->LastAcknowledgedAt;
+            mine->LastAcknowledgedBy = cpu->LastAcknowledgedBy;
+            mine->ExternalEntries = cpu->ExternalEntries;
+            mine->Acknowledgements = cpu->Acknowledgements;
             Volatile.Write(ref mine->Generation, generation + 1);
             Interlocked.Increment(ref s_arrived);
 
@@ -335,6 +345,30 @@ namespace OsNet.Kernel.Diagnostics
             WriteVectors(" in-service", cpu->InService);
             WriteVectors(" requested", cpu->Requested);
             Log.WriteChar('\n');
+            ulong ticks = Tsc.Now;
+            Log.Write("    handling ");
+            Log.WriteHex((ulong)cpu->HandlingVector);
+            Log.Write(" last-entered ");
+            Log.WriteHex((ulong)cpu->LastEntered);
+            WriteAgo(ticks, cpu->LastEnteredAt);
+            Log.Write(" last-eoi ");
+            Log.WriteHex((ulong)cpu->LastAcknowledged);
+            Log.Write(cpu->LastAcknowledged == 0 && cpu->Acknowledgements != 0 ? " (thread level)" : "");
+            Log.Write(" by thread ");
+            Log.WriteDecimal(cpu->LastAcknowledgedBy);
+            WriteAgo(ticks, cpu->LastAcknowledgedAt);
+            Log.Write(" entries ");
+            Log.WriteDecimal(cpu->ExternalEntries);
+            Log.Write(" eois ");
+            Log.WriteDecimal(cpu->Acknowledgements);
+            Log.WriteChar('\n');
+        }
+
+        private static void WriteAgo(ulong now, ulong then)
+        {
+            Log.Write(" (");
+            Log.WriteDecimal(then == 0 || then > now ? 0 : Tsc.TicksToNanoseconds(now - then) / 1_000_000);
+            Log.Write(" ms ago)");
         }
 
         private static void WriteVectors(string label, uint* bits)

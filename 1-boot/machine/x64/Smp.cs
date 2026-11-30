@@ -39,6 +39,17 @@ namespace OsNet.Kernel.Arch.X64
         private static int s_stopGeneration;
         private static int s_parked;
 
+        /// <summary>
+        /// <c>stop-trace</c> on the kernel command line: a stop that waits over <see cref="LateStopMicroseconds"/> for a CPU
+        /// logs where that CPU was when it took the IPI, the end of an interrupts-off section (Tech-Debt R39).
+        /// </summary>
+        private static bool s_trace;
+        private const ulong LateStopMicroseconds = 500;
+        private const int MaxLateStopReports = 64;
+        private static ulong s_stopStartedAt;
+        private static ulong s_lateTicks, s_lateRip, s_lateReturn;
+        private static int s_lateCpu, s_lateReports;
+
         [System.Runtime.RuntimeImport("osnet_ap_entry"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ApEntryTrampoline();
 
@@ -53,6 +64,7 @@ namespace OsNet.Kernel.Arch.X64
         public static void StartApplicationProcessors(BootRequests* boot)
         {
             Interrupts.SetHandler(StopVector, &OnStopInterrupt);
+            s_trace = CommandLine.HasFlag("stop-trace");
             var response = (MpResponse*)boot->Mp.Response;
             if (response == null)
                 return;
@@ -109,7 +121,46 @@ namespace OsNet.Kernel.Arch.X64
         {
             LocalApic.EndOfInterrupt();
             if (StopRequested)
+            {
+                if (s_trace)
+                    NoteArrival(frame);
                 Park();
+            }
+        }
+
+        /// <remarks>
+        /// The latest CPU to arrive is kept (a race between two late ones only loses the earlier). Interrupted at a
+        /// <c>ret</c>, as in <c>osnet_restore_flags</c>, the word at the stack pointer is the caller's return address.
+        /// </remarks>
+        private static void NoteArrival(InterruptFrame* frame)
+        {
+            ulong waited = Tsc.Now - Volatile.Read(ref s_stopStartedAt);
+            if (waited <= s_lateTicks)
+                return;
+            s_lateTicks = waited;
+            s_lateCpu = PerCpu.This->Index;
+            s_lateRip = frame->Rip;
+            s_lateReturn = *(ulong*)frame->Rsp;
+        }
+
+        /// <summary>The late CPU of the stop just completed, as frames <c>common/tools/symbolize.sh</c> names.</summary>
+        private static void ReportLateStop()
+        {
+            ulong microseconds = Tsc.TicksToNanoseconds(s_lateTicks) / 1000;
+            if (microseconds < LateStopMicroseconds || s_lateReports >= MaxLateStopReports)
+                return;
+            s_lateReports++;
+            Log.Write("smp: a stop waited ");
+            Log.WriteDecimal(microseconds);
+            Log.Write(" us for cpu ");
+            Log.WriteDecimal((ulong)s_lateCpu);
+            Log.WriteLine(", interrupted at:");
+            Log.Write("    in ");
+            Log.WriteHex(s_lateRip);
+            Log.WriteChar('\n');
+            Log.Write("    at ");
+            Log.WriteHex(s_lateReturn);
+            Log.WriteChar('\n');
         }
 
         /// <summary>Whether a collection wants every other CPU parked.</summary>
@@ -130,6 +181,11 @@ namespace OsNet.Kernel.Arch.X64
             if (OnlineCount <= 1)
                 return;
             Volatile.Write(ref s_parked, 0);
+            if (s_trace)
+            {
+                s_lateTicks = 0;
+                Volatile.Write(ref s_stopStartedAt, Tsc.Now);
+            }
             Volatile.Write(ref s_stopRequested, 1);
             LocalApic.SendToOthers(StopVector);
             while (Volatile.Read(ref s_parked) < OnlineCount - 1)
@@ -137,6 +193,8 @@ namespace OsNet.Kernel.Arch.X64
                 TlbShootdown.Serve();
                 Cpu.Pause();
             }
+            if (s_trace)
+                ReportLateStop();
         }
 
         public static void ResumeOthers()

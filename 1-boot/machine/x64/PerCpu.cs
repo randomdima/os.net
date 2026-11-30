@@ -63,6 +63,25 @@ namespace OsNet.Kernel.Arch.X64
         /// <summary>1 while the idle thread polls its run queue before halting: a thread queued here then needs no wake IPI.</summary>
         public int Polling;
 
+        /// <summary>The external vector (32 and up) whose handler the running thread is in; 0 at thread level. Saved per thread.</summary>
+        public int HandlingVector;
+        /// <summary>
+        /// The last external vector dispatched here, and when (TSC); with <see cref="LastAcknowledged"/>, for the NMI hang
+        /// dump (Tech-Debt T20: a vector left in service).
+        /// </summary>
+        public int LastEntered;
+        public ulong LastEnteredAt;
+        /// <summary>
+        /// <see cref="HandlingVector"/> when this CPU last wrote its EOI register (0: written at thread level, which only a
+        /// handler that switched threads before its EOI does), when (TSC), and by which thread.
+        /// </summary>
+        public int LastAcknowledged;
+        public ulong LastAcknowledgedAt;
+        public ulong LastAcknowledgedBy;
+        /// <summary>External vectors dispatched and EOIs written here: a gap of more than the handler running means a lost EOI.</summary>
+        public ulong ExternalEntries;
+        public ulong Acknowledgements;
+
         [RuntimeImport("osnet_set_gs_base"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void SetGsBase(PerCpu* block);
 

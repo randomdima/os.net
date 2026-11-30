@@ -13,10 +13,6 @@ namespace OsNet.Kernel.Runtime
     /// </summary>
     internal static unsafe class RuntimeContract
     {
-        private static delegate* unmanaged<void> s_threadExitCallback;
-
-        public static delegate* unmanaged<void> ThreadExitCallback => s_threadExitCallback;
-
         /// <summary>The current thread's stack range (RuntimeHelpers.EnsureSufficientExecutionStack).</summary>
         [RuntimeExport("RhGetCurrentThreadStackBounds")]
         private static void GetCurrentThreadStackBounds(nint* low, nint* high)
@@ -37,8 +33,9 @@ namespace OsNet.Kernel.Runtime
         [RuntimeExport("RhGetThreadStaticStorage")]
         private static void** ThreadStaticStorage() => &Scheduler.Current->ThreadStaticStorage;
 
+        /// <remarks>The kernel world's threads run no exit callback; each app universe keeps its own (AppThreads).</remarks>
         [RuntimeExport("RhSetThreadExitCallback")]
-        private static void SetThreadExitCallback(delegate* unmanaged<void> callback) => s_threadExitCallback = callback;
+        private static void SetThreadExitCallback(delegate* unmanaged<void> callback) { }
 
         [RuntimeExport("RhSpinWait")]
         private static void SpinWait(int iterations)

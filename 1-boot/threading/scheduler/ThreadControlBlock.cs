@@ -134,6 +134,8 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x145)] public byte IsolatedWait;
         /// <summary>The thread pool the thread's universe runs (<see cref="PoolScheduling"/>); null for the trusted one's.</summary>
         [FieldOffset(0x148)] public PoolDomain* Pool;
+        /// <summary>The CPU's <see cref="Arch.X64.PerCpu.HandlingVector"/> while the thread is switched out: a handler may switch.</summary>
+        [FieldOffset(0x150)] public int HandlingVector;
     }
 
     /// <summary>FIFO of threads (a wait queue or a run queue), guarded by its owner's <see cref="SpinLock"/>.</summary>

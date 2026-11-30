@@ -107,8 +107,23 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeExport("osnet_interrupt_dispatch")]
         private static void Dispatch(InterruptFrame* frame)
         {
-            PerCpu.This->InterruptNesting++;
-            DispatchCore(frame);
+            PerCpu* cpu = PerCpu.This;
+            cpu->InterruptNesting++;
+            int vector = (int)frame->Vector;
+            if (vector < ExceptionVector.Count || vector == SpuriousVector)
+            {
+                DispatchCore(frame);
+            }
+            else
+            {
+                int outer = cpu->HandlingVector;
+                cpu->HandlingVector = vector;
+                cpu->LastEntered = vector;
+                cpu->LastEnteredAt = Time.Tsc.Now;
+                cpu->ExternalEntries++;
+                DispatchCore(frame);
+                PerCpu.This->HandlingVector = outer;        // another CPU's if the handler switched threads: the vector moves with the thread
+            }
             if (--PerCpu.This->InterruptNesting == 0 && !RunsOnIstStack(frame->Vector))
                 Threading.Scheduler.RescheduleIfNeeded();
         }
