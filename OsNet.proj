@@ -1,8 +1,29 @@
 <Project Sdk="Microsoft.Build.Traversal">
-  <!-- The build's root (common/Build-Plan.md): `dotnet build` here builds every IL project as one graph. The kernel and
-       its nucleus are published by the image build (2-runtime/layer.mk), not built here. -->
+  <!-- The build's root (common/Build-Plan.md): `dotnet build` here builds every project as one graph, the kernel
+       published by NativeAOT, then the images (each layer's layer.targets, common/build/image.targets). -->
   <ItemGroup>
     <ProjectReference Include="1-boot/**/*.csproj;2-runtime/**/*.csproj;3-system/**/*.csproj;4-apps/**/*.csproj"
                       Exclude="1-boot/OsNet.Nucleus.csproj;2-runtime/OsNet.Kernel.csproj" />
+    <!-- ILC writes the kernel's object file (KernelObject) as part of the publish; the nucleus is its reference. -->
+    <ProjectReference Include="2-runtime/OsNet.Kernel.csproj" Targets="Publish" Test="false" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <BuildDir>build/</BuildDir>
+    <KernelOut>$(BuildDir)kernel/</KernelOut>
+    <NativeOut>$(BuildDir)native/</NativeOut>
+    <BinTfm>$(Configuration)/net11.0</BinTfm>
+    <!-- The SDK MSBuild runs in, and the dotnet installation around it. -->
+    <SdkDir>$([MSBuild]::NormalizeDirectory('$(MSBuildBinPath)'))</SdkDir>
+    <DotnetRoot>$([MSBuild]::NormalizeDirectory('$(SdkDir)', '..', '..'))</DotnetRoot>
+    <Dotnet>$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))</Dotnet>
+    <QemuTimeout Condition="'$(QemuTimeout)' == ''">900</QemuTimeout>
+  </PropertyGroup>
+
+  <Import Project="common/build/tasks.targets" />
+  <Import Project="1-boot/layer.targets" />
+  <Import Project="2-runtime/layer.targets" />
+  <Import Project="3-system/layer.targets" />
+  <Import Project="4-apps/layer.targets" />
+  <Import Project="common/build/image.targets" />
 </Project>

@@ -2,7 +2,7 @@
 
 What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); open defects are in [Tech-Debt.md](Tech-Debt.md).
 
-**The build on MSBuild ([Build-Plan.md](Build-Plan.md)): M1 done.** Every IL project builds as one MSBuild graph (`OsNet.proj`); make still builds the kernel, the images and runs the tests. M2 moves the image into MSBuild, M3 the tests, and make goes.
+**The build on MSBuild ([Build-Plan.md](Build-Plan.md)): M1–M2 done.** `dotnet build` at the root (`OsNet.proj`) builds every project, the kernel and the images; make still runs the tests. M3 moves the tests, and make goes.
 
 **virtio-gpu 2D, 3D plumbing, Vulkan compute, graphics, presentation and their test harness (GPU-Plan V0–V5, the virtual track): done.** [GPU-Plan.md](../3-system/graphics/GPU-Plan.md) starts with QEMU's virtual GPU; the hardware track (G0 onwards) waits for its gates.
 - V0: QEMU's Venus device runs under KVM with the host's RADV behind it, shown by a Linux reference guest (`3-system/graphics/tools/venus-guest/venus-guest.sh`).

@@ -1,0 +1,148 @@
+<Project>
+  <!-- The images: the data disk, the reflection metadata, the boot image's JIT cache and the ISOs. Imported by OsNet.proj,
+       after the layers. `dotnet build` builds the run and test ISOs and the data disk; SystemIso the system test's ISO.
+
+       Kernel command-line words: Cmdline adds to every image's (`-p:Cmdline=eh-trace`); the test image takes Tests, a
+       prefix filter of the in-kernel suites (`-p:Tests=ee.`), and Profile=1, which samples every CPU and reports at the
+       end (common/tools/profile-report.py). Each Limine configuration is rewritten only when its command line changes,
+       so an image is rebuilt only then. -->
+  <PropertyGroup>
+    <Metadata>$(BuildDir)osnet.metadata</Metadata>
+    <DiskAspNetList>$(BuildDir)disk-aspnet.list</DiskAspNetList>
+    <DataDisk>$(BuildDir)osnet-disk.img</DataDisk>
+    <!-- The boot image's JIT code cache (OS-Plan.md P8): an image without one boots once with `jitcache.train`, and its
+         host writes the shared context's code, compiled without tiering, to a scratch disk; the images then carry it in
+         /system. -->
+    <Jitcache>$(BuildDir)osnet.jitcache</Jitcache>
+    <TrainIso>$(BuildDir)osnet-train.iso</TrainIso>
+    <RunIso>$(BuildDir)osnet.iso</RunIso>
+    <TestIso>$(BuildDir)osnet-test.iso</TestIso>
+    <SystemIso>$(BuildDir)osnet-system.iso</SystemIso>
+    <LimineTemplate>1-boot/machine/boot/limine.conf</LimineTemplate>
+
+    <_TestCmdline>test app.OsNet.Tests.Answer=42</_TestCmdline>
+    <_TestCmdline Condition="'$(Tests)' != ''">$(_TestCmdline) tests=$(Tests)</_TestCmdline>
+    <_TestCmdline Condition="'$(Profile)' != ''">$(_TestCmdline) profile</_TestCmdline>
+    <_TestCmdline Condition="'$(Cmdline)' != ''">$(_TestCmdline) $(Cmdline)</_TestCmdline>
+    <!-- The system test drives the normal image; its one option makes the shell give up after two failures, not three. -->
+    <_SystemCmdline>Shell.MaxFailures=2</_SystemCmdline>
+    <_SystemCmdline Condition="'$(Cmdline)' != ''">$(_SystemCmdline) $(Cmdline)</_SystemCmdline>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <DiskFile Include="4-apps/dev/disk/*" />
+    <!-- What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs. -->
+    <DiskAppManifest Include="@(DiskApp->'%(RelativeDir)%(Filename).deps.json');@(DiskApp->'%(RelativeDir)%(Filename).runtimeconfig.json')" />
+    <DiskAppManifest Include="@(DiskCompilerApp->'%(RelativeDir)%(Filename).deps.json');@(DiskCompilerApp->'%(RelativeDir)%(Filename).runtimeconfig.json')" />
+    <DiskAppManifest Include="@(DiskAspNetApp->'%(RelativeDir)%(Filename).deps.json');@(DiskAspNetApp->'%(RelativeDir)%(Filename).runtimeconfig.json')" />
+    <ImageAssembly Include="@(SystemAssembly);@(RamdiskApp);@(DiskApp);@(DiskLib);@(DiskUi);@(DiskShared);@(DiskCompiler);@(DiskAspNetApp)" />
+  </ItemGroup>
+
+  <Target Name="Image" AfterTargets="Build" DependsOnTargets="DataDisk;RunIso;TestIso" />
+
+  <!-- What the disk's ASP.NET Core apps reference of the shared framework, directly or not, beyond the ramdisk's;
+       rewritten only when it changes. Static references only: an assembly an app loads by name alone would need adding. -->
+  <Target Name="DiskAspNetList" Inputs="$(MetadataGen);@(DiskAspNetApp);$(MSBuildThisFileFullPath)" Outputs="$(DiskAspNetList).stamp">
+    <Exec Command="&quot;$(Dotnet)&quot; $(MetadataGen) --closure-in=$(AspNetDir) @(DiskAspNetApp, ' ')"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_AspNetClosure" />
+    </Exec>
+    <ItemGroup>
+      <_AspNetClosure Remove="@(HostFramework)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(DiskAspNetList)" Lines="@(_AspNetClosure)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Touch Files="$(DiskAspNetList).stamp" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="Metadata" DependsOnTargets="FrameworkList;DiskAspNetList"
+          Inputs="$(MetadataGen);$(FrameworkList);$(DiskAspNetList);@(ImageAssembly)" Outputs="$(Metadata)">
+    <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
+    <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DiskAspNet" /></ReadLinesFromFile>
+    <Exec Command="&quot;$(Dotnet)&quot; $(MetadataGen) --out=$(Metadata) --references=$(FrameworkPack)/lib/net11.0 @(_Framework, ' ') @(ImageAssembly, ' ') @(_DiskAspNet, ' ')" />
+  </Target>
+
+  <!-- Data disk (virtio-blk): a FAT32 file system with the disk's apps and the files the storage tests read. -->
+  <Target Name="DataDisk" DependsOnTargets="DiskAspNetList"
+          Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
+          Outputs="$(DataDisk)">
+    <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DiskAspNet" /></ReadLinesFromFile>
+    <PropertyGroup>
+      <_Mcopy>mcopy -i $(DataDisk)</_Mcopy>
+    </PropertyGroup>
+    <Delete Files="$(DataDisk)" />
+    <Exec Command="mkfs.fat -C -F 32 -n OSNET $(DataDisk) 131072 &gt;/dev/null" />
+    <Exec Command="mmd -i $(DataDisk) ::/docs ::/apps ::/apps/fonts ::/shared ::/shared/Microsoft.AspNetCore.App ::/pages" />
+    <Exec Command="$(_Mcopy) @(DiskApp, ' ') @(DiskLib, ' ') @(DiskUi, ' ') @(DiskCompiler, ' ') @(DiskAspNetApp, ' ') @(DiskAppManifest, ' ') ::/apps/" />
+    <Exec Command="$(_Mcopy) @(UiFont, ' ') ::/apps/fonts/" />
+    <Exec Command="$(_Mcopy) $(UiPagesDir)* ::/pages/" />
+    <Exec Command="$(_Mcopy) @(_DiskAspNet, ' ') ::/shared/Microsoft.AspNetCore.App/" />
+    <Exec Command="$(_Mcopy) @(DiskShared, ' ') ::/shared/" />
+    <Exec Command="$(_Mcopy) @(DiskFile, ' ') ::/" />
+    <Exec Command="$(_Mcopy) 4-apps/dev/disk/readme.txt ::/docs/nested.txt" />
+    <OsNetRepeatedText Text="0123456789abcdef" Bytes="20480" File="$(BuildDir)pattern.bin" />
+    <Exec Command="$(_Mcopy) $(BuildDir)pattern.bin &quot;::/docs/A long file name.bin&quot;" />
+    <OsNetRepeatedText Text="0123456789abcdef" Bytes="4194304" File="$(BuildDir)bench.bin" />
+    <Exec Command="$(_Mcopy) $(BuildDir)bench.bin ::/bench.bin" />
+  </Target>
+
+  <!-- One ISO (OsNet.proj's targets below call it with its properties): the kernel, the ramdisk's apps and /system, the
+       Limine configuration IsoConf with a module line for each, IsoExtra in /system. -->
+  <Target Name="BootImage" DependsOnTargets="FetchLimine"
+          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(LimineDir)limine;$(MSBuildThisFileFullPath)"
+          Outputs="$(IsoPath)">
+    <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
+    <RemoveDir Directories="$(IsoStage)" />
+    <Copy SourceFiles="$(KernelElf)" DestinationFolder="$(IsoStage)/boot" />
+    <Copy SourceFiles="@(RamdiskApp)" DestinationFolder="$(IsoStage)/apps" />
+    <!-- In this order: os.net's framework assemblies replace the pack's of the same name. -->
+    <Copy SourceFiles="@(_Framework)" DestinationFolder="$(IsoStage)/system" />
+    <Copy SourceFiles="@(SystemAssembly);$(Metadata);$(ConsoleFont);@(LayoutFile);$(IsoExtra)" DestinationFolder="$(IsoStage)/system" />
+    <Copy SourceFiles="$(IsoConf)" DestinationFiles="$(IsoStage)/boot/limine/limine.conf" />
+    <OsNetLimineModules Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" />
+    <Copy SourceFiles="$(LimineDir)limine-bios.sys;$(LimineDir)limine-bios-cd.bin;$(LimineDir)limine-uefi-cd.bin" DestinationFolder="$(IsoStage)/boot/limine" />
+    <Copy SourceFiles="$(LimineDir)BOOTX64.EFI" DestinationFolder="$(IsoStage)/EFI/BOOT" />
+    <Exec Command="xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus -apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(IsoStage) -o $(IsoPath)" />
+    <Exec Command="$(LimineDir)limine bios-install $(IsoPath) 2&gt;/dev/null" />
+  </Target>
+
+  <PropertyGroup>
+    <_IsoInputsReady>KernelElf;Metadata;FetchLimine</_IsoInputsReady>
+  </PropertyGroup>
+
+  <Target Name="TrainIso" DependsOnTargets="$(_IsoInputsReady)">
+    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="jitcache.train" Output="$(BuildDir)limine-train.conf" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
+             Properties="IsoPath=$(TrainIso);IsoConf=$(BuildDir)limine-train.conf;IsoStage=$(BuildDir)iso_root-train;IsoExtra=" />
+  </Target>
+
+  <Target Name="Jitcache" DependsOnTargets="TrainIso" Inputs="$(TrainIso)" Outputs="$(Jitcache)">
+    <PropertyGroup>
+      <_TrainDisk>$(BuildDir)train-disk.img</_TrainDisk>
+    </PropertyGroup>
+    <Delete Files="$(_TrainDisk)" />
+    <Exec Command="mkfs.fat -C -F 16 -n TRAIN $(_TrainDisk) 32768 &gt;/dev/null" />
+    <Exec Command="common/tools/qemu.sh --test --smp=4 --timeout=$(QemuTimeout) --log=$(BuildDir)serial-train.log --symbols=$(KernelElf) --disk=$(_TrainDisk) --keep-disk-writes $(TrainIso)"
+          StandardOutputImportance="low" />
+    <Exec Command="mcopy -n -o -i $(_TrainDisk) ::/cache/boot.jitcache $(Jitcache)" />
+    <Delete Files="$(_TrainDisk)" />
+  </Target>
+
+  <Target Name="RunIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
+    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(Cmdline)" Output="$(BuildDir)limine-run.conf" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
+             Properties="IsoPath=$(RunIso);IsoConf=$(BuildDir)limine-run.conf;IsoStage=$(BuildDir)iso_root;IsoExtra=$(Jitcache)" />
+  </Target>
+
+  <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
+  <Target Name="TestIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
+    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(_TestCmdline)" Output="$(BuildDir)limine-test.conf" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
+             Properties="IsoPath=$(TestIso);IsoConf=$(BuildDir)limine-test.conf;IsoStage=$(BuildDir)iso_root-test;IsoExtra=$(Jitcache)" />
+  </Target>
+
+  <Target Name="SystemIso" DependsOnTargets="Build;$(_IsoInputsReady);Jitcache">
+    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(_SystemCmdline)" Output="$(BuildDir)limine-system.conf" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
+             Properties="IsoPath=$(SystemIso);IsoConf=$(BuildDir)limine-system.conf;IsoStage=$(BuildDir)iso_root-system;IsoExtra=$(Jitcache)" />
+  </Target>
+</Project>

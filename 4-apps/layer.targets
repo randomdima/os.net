@@ -1,0 +1,66 @@
+<Project>
+  <!-- 4-apps' build: the apps, the system UI on Blazor Native's packages, and the samples. Imported by OsNet.proj. -->
+  <PropertyGroup>
+    <!-- Blazor Native's sample apps, published, and its reference pages (4-apps/ui/samples): the viewer (htmlview) with
+         the engine's assemblies beside it, the apps on the UI host (Components-Plan.md U4), the Razor ones (ASP.NET apps:
+         Components comes with the shared framework's closure). The disk has the fonts beside the apps (/disk/apps/fonts)
+         and the pages in /disk/pages. -->
+    <BnSamples>$(BuildDir)bin/Samples/$(BinTfm)/</BnSamples>
+    <HtmlViewDir>$(BnSamples)apps/HtmlView/</HtmlViewDir>
+    <UiPagesDir>$(BnSamples)pages/</UiPagesDir>
+    <!-- The C# compiler: Roslyn from the SDK global.json selects. -->
+    <RoslynDir>$(SdkDir)Roslyn/bincore/</RoslynDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RamdiskApp Include="$(BuildDir)bin/Httpd/$(BinTfm)/httpd.dll" />
+
+    <!-- Two apps sharing a service by reference through a contract assembly (OS-Plan.md §3.11), and an untrusted app
+         that misbehaves on purpose, run isolated by the host's tests (OS-Plan.md P9). -->
+    <DiskApp Include="$(BuildDir)bin/GreetServer/$(BinTfm)/greetserver.dll" />
+    <DiskApp Include="$(BuildDir)bin/GreetClient/$(BinTfm)/greetclient.dll" />
+    <DiskApp Include="$(BuildDir)bin/Hostile/$(BinTfm)/hostile.dll" />
+    <!-- Vulkan through an unmodified binding (GPU-Plan.md V3): compute samples checked against the CPU, the GPU's
+         Mandelbrot zoom and ray-marched 3D text; graphics presented through a swapchain (V4), and depth, instancing and
+         blending (V5). They share their Vulkan glue as source (4-apps/common/Vulkan), their binding, Vortice.Vulkan,
+         through /disk/shared; their shaders are SPIR-V in their IL. -->
+    <DiskApp Include="$(BuildDir)bin/VulkanCompute/$(BinTfm)/vkcompute.dll" />
+    <DiskApp Include="$(BuildDir)bin/Mandelbrot/$(BinTfm)/mandelbrot.dll" />
+    <DiskApp Include="$(BuildDir)bin/Text3D/$(BinTfm)/text3d.dll" />
+    <DiskApp Include="$(BuildDir)bin/Triangle/$(BinTfm)/triangle.dll" />
+    <DiskApp Include="$(BuildDir)bin/Cubes/$(BinTfm)/cubes.dll" />
+    <DiskApp Include="$(BuildDir)bin/Textures/$(BinTfm)/textures.dll" />
+    <DiskApp Include="$(HtmlViewDir)htmlview.dll" />
+    <DiskApp Include="$(BnSamples)apps/Settings/settings.dll" />
+    <DiskApp Include="$(BnSamples)apps/TaskList/tasklist.dll" />
+
+    <UiFont Include="$(HtmlViewDir)fonts/LiberationSans-Regular.ttf;$(HtmlViewDir)fonts/LiberationSans-Bold.ttf;
+                     $(HtmlViewDir)fonts/LiberationSans-Italic.ttf;$(HtmlViewDir)fonts/LiberationSans-BoldItalic.ttf;
+                     $(HtmlViewDir)fonts/LiberationMono-Regular.ttf;$(HtmlViewDir)fonts/LICENSE" />
+    <!-- The engine's assemblies, one copy for every UI app, and its platform for os.net, found by name beside the apps. -->
+    <DiskUi Include="$(HtmlViewDir)BlazorNative.dll;$(HtmlViewDir)BlazorNative.Text.dll;$(HtmlViewDir)BlazorNative.Vulkan.dll;
+                     $(HtmlViewDir)BlazorNative.App.dll;$(HtmlViewDir)BlazorNative.Platform.dll;
+                     $(BnSamples)apps/RazorTasks/BlazorNative.Components.dll;
+                     $(BuildDir)bin/BlazorNative.Platform.OsNet/$(BinTfm)/BlazorNative.Platform.OsNet.dll" />
+
+    <!-- Libraries every app shares (/disk/shared): loaded once, into the shared load context. -->
+    <DiskShared Include="$(BuildDir)bin/Greeting/$(BinTfm)/OsNet.Samples.Greeting.dll" />
+    <DiskShared Include="$(BuildDir)bin/VulkanCompute/$(BinTfm)/Vortice.Vulkan.dll" />
+
+    <!-- Roslyn and its host apps, on the data disk. Their reflection metadata goes in the image like everyone's: Roslyn
+         formats enums and finds its resources by type name. -->
+    <DiskCompilerApp Include="$(BuildDir)bin/Csc/$(BinTfm)/csc.dll;$(BuildDir)bin/Csi/$(BinTfm)/csi.dll" />
+    <DiskCompiler Include="@(DiskCompilerApp);$(RoslynDir)Microsoft.CodeAnalysis.dll;$(RoslynDir)Microsoft.CodeAnalysis.CSharp.dll" />
+
+    <!-- ASP.NET Core apps: a Kestrel app, a Generic Host app, the Razor samples and the system UI (System-UI-Plan.md U5),
+         with what they reference of the shared framework (DiskAspNetList) in /disk/shared/Microsoft.AspNetCore.App,
+         loaded once for every app, except what the system host needs to start (HostFramework, in the ramdisk): the disk
+         is mounted by the host. -->
+    <DiskAspNetApp Include="$(BuildDir)bin/Web/$(BinTfm)/web.dll" />
+    <DiskAspNetApp Include="$(BuildDir)bin/GenericHost/$(BinTfm)/generichost.dll" />
+    <DiskAspNetApp Include="$(BnSamples)apps/RazorTasks/razortasks.dll" />
+    <DiskAspNetApp Include="$(BnSamples)apps/RazorSettings/razorsettings.dll" />
+    <DiskAspNetApp Include="$(BuildDir)bin/Desktop/$(BinTfm)/desktop.dll" />
+    <DiskAspNetApp Include="$(BnSamples)apps/UiDemo/uidemo.dll" />
+  </ItemGroup>
+</Project>

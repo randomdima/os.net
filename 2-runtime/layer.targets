@@ -1,0 +1,104 @@
+<Project>
+  <!-- 2-runtime's build: the image (OsNet.Kernel over OsNet.Nucleus, RyuJIT and libm, the export table, the link), the
+       app world's framework list, reflection metadata, and the engine's IL test fixtures. Imported by OsNet.proj. -->
+  <PropertyGroup>
+    <RuntimeSources>$(BuildDir)deps/runtime/</RuntimeSources>
+    <!-- The object file ILC writes for the kernel's static library, before archiving. -->
+    <KernelObject>$(BuildDir)obj/OsNet.Kernel/$(BinTfm)/linux-x64/native/OsNet.Kernel.o</KernelObject>
+    <KernelElf>$(KernelOut)osnet-kernel.elf</KernelElf>
+    <!-- RyuJIT and its native support, from the pinned dotnet/runtime sources (2-runtime/code/jit-native/README.md). -->
+    <JitLibrary>$(NativeOut)libosnet-jit.a</JitLibrary>
+    <!-- musl's libm (MIT): the C math functions for RyuJIT's constant folding and app CoreLib's Math imports. -->
+    <MuslSources>$(BuildDir)deps/musl/</MuslSources>
+    <LibmLibrary>$(NativeOut)libosnet-m.a</LibmLibrary>
+    <!-- The kernel's exported functions by name, for binding JIT-compiled app code to the kernel. -->
+    <ExportsObject>$(KernelOut)exports.o</ExportsObject>
+
+    <!-- The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel's publish
+         restores (OS-Plan.md D4: each app domain loads its own CoreLib). -->
+    <FrameworkPack>$([MSBuild]::ValueOrDefault('$(NuGetPackageRoot)', '$(HOME)/.nuget/packages/'))microsoft.netcore.app.runtime.nativeaot.linux-x64/$(OsNetRuntimeVersion)/runtimes/linux-x64</FrameworkPack>
+    <FrameworkList>$(BuildDir)framework.list</FrameworkList>
+    <!-- Reflection metadata for every assembly in the image and the data disk's apps, built on the host as ILC builds it
+         into a NativeAOT app (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world
+         (2-runtime/types/reflection/AppReflection.cs). -->
+    <MetadataGen>$(BuildDir)bin/MetadataGen/$(BinTfm)/metadata-gen.dll</MetadataGen>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <JitNativeSource Include="2-runtime/code/jit-native/*" />
+    <!-- Framework assemblies for apps beyond the small ones (facades into CoreLib, about 3 MiB in all) and the
+         Microsoft.Extensions ones (in the core framework since .NET 11; ASP.NET Core builds on them): larger
+         implementation assemblies apps commonly use. os.net's own replacements (OsNetFramework) override by name. -->
+    <FrameworkLib Include="System.Collections;System.Collections.Concurrent;System.Linq;System.Runtime.InteropServices;
+                           System.Private.Uri;System.Runtime.Numerics;System.Collections.Immutable;System.Text.RegularExpressions;
+                           System.Net.Primitives;System.Net.Sockets;System.Diagnostics.DiagnosticSource;System.Net.NameResolution;
+                           System.Net.Http;System.Net.Security;System.Threading.Channels;System.Net.NetworkInformation;
+                           System.Security.Cryptography;System.IO.Compression;System.Formats.Asn1;System.Net.Quic;
+                           System.Reflection.Metadata;System.Text.Encoding.CodePages;System.Linq.Expressions;System.Reflection.Emit;
+                           System.Private.Xml;System.Private.Xml.Linq;System.Text.Json;System.Text.Encodings.Web;System.IO.Pipelines;System.Console;
+                           System.Net.WebSockets;System.ComponentModel.TypeConverter;System.ComponentModel.Annotations;System.Diagnostics.Process;
+                           System.Drawing.Primitives;System.Runtime.Serialization.Formatters" />
+    <!-- NativeAOT's private libraries (CoreLib and the reflection stack), from the pack's native/ folder. -->
+    <FrameworkPrivate Include="System.Private.CoreLib;System.Private.TypeLoader;System.Private.Reflection.Execution" />
+
+    <!-- IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK. -->
+    <RamdiskApp Include="$(BuildDir)bin/Smoke/$(BinTfm)/smoke.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Objects/$(BinTfm)/objects.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Hello/$(BinTfm)/hello.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Threads/$(BinTfm)/threads.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Tasks/$(BinTfm)/tasks.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Fault/$(BinTfm)/fault.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Primes/$(BinTfm)/primes.dll" />
+    <!-- Its dependency missinglib.dll is deliberately left out of the image. -->
+    <RamdiskApp Include="$(BuildDir)bin/Missing/$(BinTfm)/missing.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/SchedBench/$(BinTfm)/schedbench.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/RuntimeBench/$(BinTfm)/runtimebench.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Leaky/$(BinTfm)/leaky.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Churn/$(BinTfm)/churn.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Json/$(BinTfm)/json.dll" />
+    <RamdiskApp Include="$(BuildDir)bin/Derived/$(BinTfm)/derived.dll" />
+
+    <!-- os.net's replacement of the framework's stack-trace metadata, by name (OS-Plan.md D6). -->
+    <OsNetFramework Include="$(BuildDir)bin/System.Private.StackTraceMetadata/$(BinTfm)/System.Private.StackTraceMetadata.dll" />
+  </ItemGroup>
+
+  <!-- Before the graph: the kernel's and MetadataGen's type system compile these sources. The script keeps its own stamp
+       (the commit and the paths) and does nothing when they are in place. -->
+  <Target Name="FetchRuntimeSources" BeforeTargets="Build">
+    <Exec Command="common/build/fetch-runtime-sources.sh $(RuntimeSources) $(OsNetRuntimeVersion)" />
+  </Target>
+
+  <Target Name="JitLibrary" DependsOnTargets="FetchRuntimeSources"
+          Inputs="$(RuntimeSources).complete;@(JitNativeSource)" Outputs="$(JitLibrary)">
+    <Exec Command="2-runtime/code/jit-native/build-native-jit.sh $(RuntimeSources) $(NativeOut)" />
+  </Target>
+
+  <Target Name="FetchMusl">
+    <Exec Command="2-runtime/code/jit-native/fetch-musl.sh $(MuslSources)" />
+  </Target>
+
+  <Target Name="LibmLibrary" DependsOnTargets="FetchMusl"
+          Inputs="$(MuslSources).complete;2-runtime/code/jit-native/build-libm.sh" Outputs="$(LibmLibrary)">
+    <Exec Command="2-runtime/code/jit-native/build-libm.sh $(MuslSources) $(NativeOut)" />
+  </Target>
+
+  <Target Name="ExportsObject" DependsOnTargets="EntryObject;LibmLibrary"
+          Inputs="$(EntryObject);$(KernelObject);$(LibmLibrary);2-runtime/abi/exports/gen-export-table.sh" Outputs="$(ExportsObject)">
+    <Exec Command="2-runtime/abi/exports/gen-export-table.sh $(KernelOut)exports.S $(EntryObject) $(KernelObject) $(LibmLibrary)" />
+    <Exec Command="clang --target=x86_64-elf -c $(KernelOut)exports.S -o $(ExportsObject)" />
+  </Target>
+
+  <ItemGroup>
+    <KernelLinkInput Include="$(EntryObject);$(KernelObject);$(ExportsObject);$(JitLibrary);$(GcLibrary);$(LibmLibrary)" />
+  </ItemGroup>
+  <Target Name="KernelElf" DependsOnTargets="EntryObject;ExportsObject;JitLibrary;GcLibrary;LibmLibrary"
+          Inputs="@(KernelLinkInput);1-boot/machine/boot/linker.ld" Outputs="$(KernelElf)">
+    <Exec Command="ld.lld -T 1-boot/machine/boot/linker.ld -nostdlib -static --no-pie -z max-page-size=0x1000 --build-id=sha1 -Map=$(KernelOut)kernel.map -o $(KernelElf) @(KernelLinkInput, ' ')" />
+  </Target>
+
+  <!-- Computed after the graph: on a clean NuGet cache the pack exists only once the kernel's restore has run. -->
+  <Target Name="FrameworkList">
+    <OsNetFrameworkList PackDir="$(FrameworkPack)" PrivateNames="@(FrameworkPrivate)" Names="@(FrameworkLib)"
+                        SmallBytes="64512" Output="$(FrameworkList)" />
+  </Target>
+</Project>

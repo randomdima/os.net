@@ -8,19 +8,19 @@
 # firmwares; the system test keeps the standard VGA, so the terminal on the firmware framebuffer stays covered.
 WITH_ECHO := 3-system/io/network/tools/echo-server/with-echo-server.sh 5555
 
-test: $(TEST_ISO) $(DISK_IMG)
+test: images
 	cp $(DISK_IMG) $(BUILD)/test-disk.img
 	$(WITH_ECHO) common/tools/qemu.sh --test --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bios$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk.img --keep-disk-writes $(TEST_ISO)
 	fsck.fat -n $(BUILD)/test-disk.img
 
-test-uefi: $(TEST_ISO) $(DISK_IMG)
+test-uefi: images
 	cp $(DISK_IMG) $(BUILD)/test-disk-uefi.img
 	$(WITH_ECHO) common/tools/qemu.sh --test --uefi --gpu=2d --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-uefi$(SMP_SUFFIX).log --symbols=$(KERNEL_ELF) \
 	    --disk=$(BUILD)/test-disk-uefi.img $(TEST_ISO)
 
 # The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another.
-test-smp: $(TEST_ISO) $(DISK_IMG)
+test-smp: images
 	for n in 1 2 4 8; do $(MAKE) --no-print-directory test SMP=$$n || exit 1; done
 
 # GC stress (OS-Plan.md §7): a collection every GCSTRESS allocations, generations 0, 1 and 2 in turn, each followed by the
@@ -41,20 +41,20 @@ host-test:
 	dotnet test 3-system/common/tests --nologo -v q
 	dotnet test 4-apps/common/tests --nologo -v q
 
-system-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
+system-test: system-image
 	cp $(DISK_IMG) $(BUILD)/system-disk.img
-	python3 -I common/tests/system-test.py $< --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk.img
+	python3 -I common/tests/system-test.py $(SYSTEM_ISO) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk.img
 
-system-test-uefi: $(BUILD)/osnet-system.iso $(DISK_IMG)
+system-test-uefi: system-image
 	cp $(DISK_IMG) $(BUILD)/system-disk-uefi.img
-	python3 -I common/tests/system-test.py $< --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk-uefi.img
+	python3 -I common/tests/system-test.py $(SYSTEM_ISO) --uefi --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-system-uefi.log $(ONLY_OPTION) --disk=$(BUILD)/system-disk-uefi.img
 
 # The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, common/tests/system-test.py --gpu): the console and
 # a test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
 # present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of `check`.
-gpu-test: $(BUILD)/osnet-system.iso $(DISK_IMG)
+gpu-test: system-image
 	cp $(DISK_IMG) $(BUILD)/gpu-disk.img
-	python3 -I common/tests/system-test.py $< --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
+	python3 -I common/tests/system-test.py $(SYSTEM_ISO) --gpu --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-gpu.log $(ONLY_OPTION) --disk=$(BUILD)/gpu-disk.img
 
 # The Venus tier (GPU-Plan.md V2-V5), opt-in: it needs KVM, a host GPU's render node, and QEMU with Venus and
 # egl-headless, and skips, saying which is missing (4-apps/graphics/tests/harness/gpu_harness.py preflight; then the guest's capsets). First the
@@ -66,14 +66,14 @@ venus-test:
 	@status=0; python3 -I 4-apps/graphics/tests/harness/gpu_harness.py preflight || status=$$?; \
 	if [ $$status -eq 0 ]; then $(MAKE) --no-print-directory venus-run; elif [ $$status -ne 77 ]; then exit $$status; fi
 
-venus-run: $(TEST_ISO) $(BUILD)/osnet-system.iso $(DISK_IMG)
+venus-run: system-image
 	cp $(DISK_IMG) $(BUILD)/venus-disk.img
-	@status=0; python3 -I common/tests/system-test.py $(BUILD)/osnet-system.iso --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) \
+	@status=0; python3 -I common/tests/system-test.py $(SYSTEM_ISO) --venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) \
 	    --log=$(BUILD)/serial-venus-system.log $(ONLY_OPTION) --disk=$(BUILD)/venus-disk.img --keep-disk-writes || status=$$?; \
 	if [ $$status -eq 77 ]; then exit 0; elif [ $$status -ne 0 ]; then exit $$status; fi; \
 	$(if $(ONLY),true,$(MAKE) --no-print-directory venus-kernel)
 
-venus-kernel: $(TEST_ISO) $(DISK_IMG)
+venus-kernel: images
 	cp $(DISK_IMG) $(BUILD)/venus-test-disk.img
 	$(WITH_ECHO) common/tools/qemu.sh --test --gpu=venus --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-venus$(SMP_SUFFIX).log \
 	    --symbols=$(KERNEL_ELF) --disk=$(BUILD)/venus-test-disk.img $(TEST_ISO)
@@ -83,6 +83,18 @@ tree-check:
 	python3 -I common/build/check-structure.py
 	python3 -I common/build/check-layers.py
 	python3 -I common/build/check-links.py
+
+# The harness's reference images (4-apps/graphics/tests/reference), rendered by the same app assemblies on stock .NET and the host's
+# own Vulkan driver. Run on purpose when a scene changes (SCENES="cubes" for some), and look at the images before
+# committing them.
+SCENES ?=
+gpu-reference: images
+	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py references $(SCENES)
+
+# Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline (4-apps/graphics/tests/harness/gpu-baseline.json);
+# refuses a run measured while the host was busy, unless FORCE=1.
+gpu-baseline:
+	python3 -I 4-apps/graphics/tests/harness/gpu_harness.py baseline record
 
 # Test tiers (OS-Plan.md §7): run the tier a change touches; `check` is the full gate.
 unit: tree-check host-test
@@ -95,13 +107,12 @@ check: unit kernel e2e test-uefi system-test-uefi
 # Network and HTTP measurements on the normal image: boot time to the host's shell, `net bench` against the echo
 # server, and 4-apps/web/Web's latency and throughput through the port forward (common/tests/system-test.py --bench). `PROFILE=1`
 # profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.py build/serial-bench.log build/kernel/osnet-kernel.elf).
-net-bench: $(BUILD)/osnet-system.iso $(DISK_IMG)
+net-bench: system-image
 	cp $(DISK_IMG) $(BUILD)/bench-disk.img
-	$(WITH_ECHO) python3 -I common/tests/system-test.py $< --bench $(if $(PROFILE),--profile) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
+	$(WITH_ECHO) python3 -I common/tests/system-test.py $(SYSTEM_ISO) --bench $(if $(PROFILE),--profile) --smp=$(SMP) --timeout=$(QEMU_TIMEOUT) --log=$(BUILD)/serial-bench.log --disk=$(BUILD)/bench-disk.img
 
 clean:
-	rm -rf $(OUT) $(BUILD)/kernel-publish $(ISO_ROOT) $(ISO_ROOT)-test $(ISO_ROOT)-system $(ISO_ROOT)-train $(ISO) $(TEST_ISO) $(BUILD)/osnet-system.iso \
-	       $(BUILD)/osnet-train.iso $(JITCACHE) $(BUILD)/limine-test.conf $(BUILD)/limine-run.conf $(BUILD)/limine-system.conf $(BUILD)/limine-train.conf \
+	rm -rf $(BUILD)/kernel $(BUILD)/kernel-publish $(BUILD)/iso_root* $(BUILD)/*.iso $(BUILD)/osnet.jitcache $(BUILD)/limine-*.conf \
 	       $(BUILD)/bin $(BUILD)/obj $(BUILD)/*.log
 
 distclean:

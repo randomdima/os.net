@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <!-- Release unless asked: the images carry Release builds, and a plain `dotnet build` builds the images. -->
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

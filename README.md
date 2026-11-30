@@ -47,7 +47,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
 
 | Command | Effect |
 |---|---|
-| `make` | Build `build/osnet.iso`; on the way, one headless boot of the image (`jitcache.train`) compiles the boot set for `/system/osnet.jitcache` |
+| `dotnet build` (or `make`) | Build everything (`OsNet.proj`): the kernel, `build/osnet.iso`, the test image and the data disk; on the way, one headless boot of the image (`jitcache.train`) compiles the boot set for `/system/osnet.jitcache` |
 | `make run` / `make run-uefi` | Boot in QEMU; serial on the terminal |
 | `make test` / `make test-uefi` | Headless boot of the test image (kernel command line `test`): runs the in-kernel suites and exits 0 iff all pass. On failure, panic stacks are symbolised. `TESTS=<prefix>` runs only the tests whose names start with the prefix, e.g. `make test TESTS=ee.run_bcl`. |
 | `make host-test` | Host-side unit tests for hardware-independent kernel and host logic, one runner per layer (`<layer>/common/tests`) over each slice's `tests/unit`; FAT over images mkfs.fat builds |

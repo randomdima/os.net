@@ -31,13 +31,13 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| E37 | `common/build/image.mk` (`$(JITCACHE)`), `2-runtime/code/codecache/CacheImage.cs` (`Open`) | The boot image's code cache is trained at the training machine's ISA level, and an image whose fingerprint differs is refused whole. So a boot with `isa=v2`/`isa=v3` below that level, or on a CPU of another level (an image trained on an AVX-512 host booted on one without, or under TCG), compiles everything the boot image would have supplied: the cold boot's 680 ms to the shell instead of 480 ms under KVM (Runtime-Perf-Plan.md §12). | Accept a unit whose ISA flags are a subset of this boot's: code compiled for less is correct on more, since every method's acceleration checks are folded consistently and Vector&lt;T&gt; is fixed (E35); tier-up then recompiles the hot part. Or train the boot image at v2 as well and ship both. | S | Any |
+| E37 | `common/build/image.targets` (`Jitcache`), `2-runtime/code/codecache/CacheImage.cs` (`Open`) | The boot image's code cache is trained at the training machine's ISA level, and an image whose fingerprint differs is refused whole. So a boot with `isa=v2`/`isa=v3` below that level, or on a CPU of another level (an image trained on an AVX-512 host booted on one without, or under TCG), compiles everything the boot image would have supplied: the cold boot's 680 ms to the shell instead of 480 ms under KVM (Runtime-Perf-Plan.md §12). | Accept a unit whose ISA flags are a subset of this boot's: code compiled for less is correct on more, since every method's acceleration checks are folded consistently and Vector&lt;T&gt; is fixed (E35); tier-up then recompiles the hot part. Or train the boot image at v2 as well and ship both. | S | Any |
 
 ## 5. Build and tools
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| B8 | `common/build/image.mk` (the ISOs) | Three 50 MB ISOs (run, test, system test) that differ only in their Limine command line (the system test's `Shell.MaxFailures=2`, the test's `test` and `tests=`); `make` builds both run and test ISOs. | One ISO, the command line's extra words passed by QEMU (an fw_cfg file the nucleus reads, which real hardware lacks); build only what the target needs. | M | Any |
+| B8 | `common/build/image.targets` (the ISOs) | Three 50 MB ISOs (run, test, system test) that differ only in their Limine command line (the system test's `Shell.MaxFailures=2`, the test's `test` and `tests=`); `dotnet build` builds both run and test ISOs. | One ISO, the command line's extra words passed by QEMU (an fw_cfg file the nucleus reads, which real hardware lacks); build only what the target needs. | M | Any |
 | B13 | `common/tests/system-test.py:96-109` | Duplicates `qemu.sh`'s command line (machine, memory, SMP, network, KVM detection, OVMF). | A headless mode in `qemu.sh` that the test spawns. | M | Any |
 
 ## 6. Tests

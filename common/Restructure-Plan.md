@@ -159,7 +159,7 @@ The tree is abridged and shows where each piece comes from; `[n]` is the folder'
 
 ```text
 /  [5]                     README.md (index), LICENSE, THIRD_PARTY_NOTICES.md, global.json, Directory.Build.props/.targets,
-                           Makefile (thin: includes common/build/*.mk and each layer's layer.mk)
+                           OsNet.proj (the build's root: imports each layer's layer.targets and common/build/*.targets)
 common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's status log), OS-Research.md,
                            Tech-Debt.md (ID index once split), Restructure-Plan.md
   build/                   make fragments for qemu, iso, disk images, layer and structure checks
@@ -169,7 +169,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
   paths/                   feature-path walkthroughs across layers (input, storage, network, graphics, app lifecycle)
   third_party/             fonts/terminus (used by the 1-boot console and the 3-system display)
 
-1-boot/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.mk, Directory.Build.props, OsNet.Nucleus.csproj (stage 5)
+1-boot/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.targets, Directory.Build.props, OsNet.Nucleus.csproj (stage 5)
   common/  [3]             diagnostics/ (Log, Panic, CrashDiagnostics, Profiler, ThreadDump), security/ (Digests),
                            testing/ (in-image harness: KernelTest, KernelTests, TestWatchdog)
   machine/  [5]            boot/ (entry.S, linker.ld, limine.conf, Boot/*.cs, fetch-limine.sh), x64/ (Arch/X64),
@@ -186,7 +186,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
                            QemuDebugExit), legacy/ (Ps2Keyboard, Serial16550), console/ (framebuffer console, PSF,
                            line editor, KernelShell), tests/ (DeviceTests)   Keyboard-Input-Path.md, Keyboard-Code-Flow.md
 
-2-runtime/  [6]            README.md, Tech-Debt.md (its layer's rows), layer.mk, OsNet.Kernel.csproj (the image)
+2-runtime/  [6]            README.md, Tech-Debt.md (its layer's rows), layer.targets, OsNet.Kernel.csproj (the image)
   common/  [4]             engine/ (ExecutionEngine, SystemHost, Statics, NativeList, CoreLib), image/ (KernelMain),
                            bindings/ (engine half of OsNet.Runtime: ThreadRoles, TypeServices; Tech-Debt L1),
                            tests/ (RuntimeTests, ExecutionTests, BenchTests; apps Smoke, Hello, Primes, RuntimeBench)
@@ -208,7 +208,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
   abi/  [3]                system-native/ (SystemNative*, CryptoNative, Errno), exports/ (KernelExports,
                            LoadContextExports, NativeBinding, gen-export-table.sh), tests/ (SystemHostTests)
 
-3-system/  [6]             README.md, Tech-Debt.md (its layer's rows), layer.mk, OsNet.Host.csproj (composition root)
+3-system/  [6]             README.md, Tech-Debt.md (its layer's rows), layer.targets, OsNet.Host.csproj (composition root)
   common/  [4]             contracts/ (OsNet.Abstractions; split ports from app contracts in stage 5, Tech-Debt L6),
                            hardware/ (InterruptLine, PciFunction, Nucleus, PCI enumerator and drivers),
                            virtio/ (transport, Virtqueue, RangeAllocator), tests/ (the layer's unit-test runner)
@@ -229,7 +229,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
                            venus-guest*, spirv-cs.py, venus-protocol), tests/ (DisplayTests, VirtioGpuTests,
                            VenusEncoderTests, VenusReferenceStreams, VulkanFrontEndTests)   GPU-Plan.md (V0–V4)
 
-4-apps/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.mk
+4-apps/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.targets
   common/  [3]             app/ (portable OsNet.Runtime: App, AppHost, Cross, Revocable, Isolated), generators/
                            (OsNet.Generators), vulkan/ (apps/Vulkan: fixes the upward reference)
   ui/  [5]                 UI-Plan, UI-Engine-Plan, Interaction-Plan, Components-Plan, System-UI-Plan, Panels-Plan,
@@ -253,7 +253,7 @@ Tech-Debt.md splits by layer once the code has moved, when the paths its rows ci
 
 ## 6. Build
 
-- **Root `Makefile`.** It becomes thin and includes `common/build/*.mk` and each layer's `layer.mk`.
+- **Root build.** It becomes thin and includes each layer's build rules and `common/build`'s (since Build-Plan.md M2: `OsNet.proj` importing `layer.targets` and `common/build/*.targets`).
   - Each layer gets its own targets, for example `make boot`, `make runtime`, `make system`, `make apps`, and `make test-<layer>`.
   - Existing target names (`run`, `check`, `test`, `gpu-test`, `ui-test`, `window`, `sdk`, `android`, …) stay as aliases.
 - **Output paths.** `Directory.Build.props` names output by project name, so moving projects does not change `build/bin/...` paths. The Makefile's `*_DLL` variables survive the moves.

@@ -1,0 +1,101 @@
+<Project>
+  <!-- The image build's own small tasks, compiled by MSBuild from the source here (RoslynCodeTaskFactory). -->
+
+  <!-- The app world's framework (2-runtime/layer.targets, FrameworkList): the private libraries first, then every assembly
+       of the pack's lib folder under SmallBytes, the Microsoft.Extensions ones and the named ones, ordinally sorted.
+       The list file is rewritten only when it changes. -->
+  <UsingTask TaskName="OsNetFrameworkList" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <PackDir Required="true" />
+      <PrivateNames ParameterType="System.String[]" Required="true" />
+      <Names ParameterType="System.String[]" Required="true" />
+      <SmallBytes ParameterType="System.Int64" Required="true" />
+      <Output Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var lib = System.IO.Path.Combine(PackDir, "lib", "net11.0");
+        var chosen = new System.Collections.Generic.SortedSet<string>(System.StringComparer.Ordinal);
+        foreach (var file in System.IO.Directory.GetFiles(lib, "*.dll"))
+        {
+            var name = System.IO.Path.GetFileName(file);
+            if (new System.IO.FileInfo(file).Length <= SmallBytes || name.StartsWith("Microsoft.Extensions."))
+                chosen.Add(file);
+        }
+        foreach (var name in Names)
+            chosen.Add(System.IO.Path.Combine(lib, name + ".dll"));
+        var lines = PrivateNames.Select(n => System.IO.Path.Combine(PackDir, "native", n + ".dll")).Concat(chosen);
+        var content = string.Join("\n", lines) + "\n";
+        if (!System.IO.File.Exists(Output) || System.IO.File.ReadAllText(Output) != content)
+            System.IO.File.WriteAllText(Output, content);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- A Limine configuration from the template with a command line after its path line; rewritten only when it changes,
+       so the images that take it are not rebuilt needlessly. -->
+  <UsingTask TaskName="OsNetLimineConf" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Template Required="true" />
+      <CommandLine />
+      <Output Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = new System.Text.StringBuilder();
+        foreach (var line in System.IO.File.ReadAllLines(Template))
+        {
+            text.Append(line).Append('\n');
+            if (line.TrimStart().StartsWith("path:"))
+                text.Append("    cmdline: ").Append(CommandLine ?? "").Append('\n');
+        }
+        var content = text.ToString();
+        if (!System.IO.File.Exists(Output) || System.IO.File.ReadAllText(Output) != content)
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Output));
+            System.IO.File.WriteAllText(Output, content);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- Appends a Limine module line for each file the boot image's ramdisk carries, staged under StageDir. -->
+  <UsingTask TaskName="OsNetLimineModules" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Conf Required="true" />
+      <StageDir Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var lines = new System.Collections.Generic.List<string>();
+        foreach (var (dir, pattern) in new[] { ("system", "*.dll"), ("system", "*.metadata"), ("system", "*.psf"),
+                                               ("system", "*.kbd"), ("system", "*.jitcache"), ("apps", "*.dll") })
+        {
+            var files = System.IO.Directory.GetFiles(System.IO.Path.Combine(StageDir, dir), pattern);
+            System.Array.Sort(files, System.StringComparer.Ordinal);
+            foreach (var file in files)
+                lines.Add("    module_path: boot():/" + dir + "/" + System.IO.Path.GetFileName(file));
+        }
+        System.IO.File.AppendAllLines(Conf, lines);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- A file of Bytes bytes: Text repeated. -->
+  <UsingTask TaskName="OsNetRepeatedText" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Text Required="true" />
+      <Bytes ParameterType="System.Int32" Required="true" />
+      <File Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var unit = System.Text.Encoding.ASCII.GetBytes(Text);
+        var data = new byte[Bytes];
+        for (int i = 0; i < data.Length; i++)
+            data[i] = unit[i % unit.Length];
+        System.IO.File.WriteAllBytes(File, data);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

@@ -1,0 +1,29 @@
+<Project>
+  <!-- 1-boot's build: the asm shim, upstream's standalone GC with its glue, Limine. Imported by OsNet.proj. -->
+  <PropertyGroup>
+    <EntryObject>$(KernelOut)entry.o</EntryObject>
+    <ConsoleFont>common/third_party/fonts/terminus/ter-v16n.psf</ConsoleFont>
+    <!-- Upstream's standalone GC and its glue, from the pinned dotnet/runtime sources (1-boot/memory/gc-native, OS-Plan.md §3.9). -->
+    <GcLibrary>$(NativeOut)libosnet-gc.a</GcLibrary>
+    <LimineDir>$(BuildDir)deps/limine/</LimineDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <GcNativeSource Include="1-boot/memory/gc-native/*" />
+  </ItemGroup>
+
+  <!-- The console font is embedded by the shim (.incbin). -->
+  <Target Name="EntryObject" Inputs="1-boot/machine/boot/entry.S;$(ConsoleFont)" Outputs="$(EntryObject)">
+    <MakeDir Directories="$(KernelOut)" />
+    <Exec Command="clang --target=x86_64-elf -ffreestanding -mno-red-zone -c 1-boot/machine/boot/entry.S -o $(EntryObject)" />
+  </Target>
+
+  <Target Name="GcLibrary" DependsOnTargets="FetchRuntimeSources"
+          Inputs="$(RuntimeSources).complete;@(GcNativeSource)" Outputs="$(GcLibrary)">
+    <Exec Command="1-boot/memory/gc-native/build-native-gc.sh $(RuntimeSources) $(NativeOut)" />
+  </Target>
+
+  <!-- The script keeps its own stamp and does nothing when the pinned release is in place. -->
+  <Target Name="FetchLimine">
+    <Exec Command="1-boot/machine/boot/fetch-limine.sh $(LimineDir)" />
+  </Target>
+</Project>

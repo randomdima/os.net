@@ -8,7 +8,6 @@ MUSL_SHA256=a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
 dest=${1:?usage: fetch-musl.sh <dest-dir>}
 # The stamp holds the version, so bumping MUSL_VERSION refetches.
 if [[ "$(cat "$dest/.complete" 2>/dev/null)" == "$MUSL_VERSION" ]]; then
-    touch "$dest/.complete"     # newer than this script, or make runs it every time
     exit 0
 fi
 
