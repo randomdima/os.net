@@ -36,6 +36,9 @@ internal sealed unsafe class Gpu : IDisposable
 
     /// <summary>VK_KHR_present_id and VK_KHR_present_wait were asked for, offered, and enabled with their features.</summary>
     public readonly bool PresentWait;
+
+    /// <summary>VK_KHR_incremental_present was asked for and offered, and so enabled.</summary>
+    public readonly bool IncrementalPresent;
     private readonly VkPhysicalDeviceMemoryProperties _memory;
 
     /// <param name="graphics">A queue that draws too, and on Vulkan 1.3, a device with dynamic rendering and synchronization2 enabled.</param>
@@ -87,6 +90,7 @@ internal sealed unsafe class Gpu : IDisposable
         var presentWait = new VkPhysicalDevicePresentWaitFeaturesKHR { presentWait = true };
         var presentId = new VkPhysicalDevicePresentIdFeaturesKHR { pNext = &presentWait, presentId = true };
         var features13 = new VkPhysicalDeviceVulkan13Features { pNext = PresentWait ? &presentId : null, dynamicRendering = true, synchronization2 = true };
+        IncrementalPresent = Array.IndexOf(wantedOnDevice, "VK_KHR_incremental_present") >= 0;
         using var enabled = new VkStringArray(wantedOnDevice);
         var deviceInfo = new VkDeviceCreateInfo
         {

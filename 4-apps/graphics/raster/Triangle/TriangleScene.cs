@@ -48,6 +48,24 @@ internal sealed unsafe class TriangleScene : IScene
 
     public void Advance(long frame, double seconds) => _frame.Angle = (float)(seconds * TurnsPerSecond * 2 * Math.PI);
 
+    /// <summary>
+    /// The square the turning triangle stays in: the circle through its farthest corner, in pixels, and two pixels more
+    /// for rasterisation's edge rule; the background outside it never changes.
+    /// </summary>
+    public VkRect2D? Changing(VkExtent2D extent)
+    {
+        float radius = 0f;
+        for (int i = 0; i < 3; i++)
+        {
+            (float x, float y) = TriangleModel.Vertex(i);
+            radius = MathF.Max(radius, MathF.Sqrt(x * x + y * y) * _frame.Scale);
+        }
+        float aspect = (float)extent.width / extent.height;
+        int halfWidth = (int)MathF.Ceiling(radius / aspect * extent.width / 2) + 2, halfHeight = (int)MathF.Ceiling(radius * extent.height / 2) + 2;
+        int left = Math.Max((int)extent.width / 2 - halfWidth, 0), top = Math.Max((int)extent.height / 2 - halfHeight, 0);
+        return new VkRect2D(left, top, (uint)Math.Min(2 * halfWidth, (int)extent.width - left), (uint)Math.Min(2 * halfHeight, (int)extent.height - top));
+    }
+
     public void Record(VkCommandBuffer commands, VkImage image, VkImageView view, VkExtent2D extent)
     {
         _frame.Aspect = (float)extent.width / extent.height;

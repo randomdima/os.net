@@ -5062,6 +5062,30 @@ namespace OsNet.Vulkan
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkRectLayerKHR
+    {
+        public VkOffset2D offset;
+        public VkExtent2D extent;
+        public uint layer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkPresentRegionKHR
+    {
+        public uint rectangleCount;
+        public VkRectLayerKHR* pRectangles;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct VkPresentRegionsKHR
+    {
+        public VkStructureType sType;
+        public void* pNext;
+        public uint swapchainCount;
+        public VkPresentRegionKHR* pRegions;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public unsafe struct VkPresentInfoKHR
     {
         public VkStructureType sType;

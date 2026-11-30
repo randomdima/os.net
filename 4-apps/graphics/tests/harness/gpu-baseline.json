@@ -20,6 +20,16 @@
       "unit": "GiB/s",
       "value": 140.1
     },
+    "copy_path_damage_rows_ms": {
+      "host_load": {
+        "cpu_percent": 1.4,
+        "gpu_busy_percent": 4.8
+      },
+      "quiet": true,
+      "rule": "regresses above 2.0x the baseline + 0.2 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --damage`",
+      "unit": "ms",
+      "value": 0.21
+    },
     "copy_path_rows_ms": {
       "host_load": {
         "cpu_percent": 1.7,
@@ -199,6 +209,16 @@
       "rule": "regresses above 1.5x the baseline + 0.03 ms; judged when the host's CPUs were at most 50% busy before the step; from `gpu bench3d`",
       "unit": "ms",
       "value": 0.066
+    },
+    "show_damage_ms": {
+      "host_load": {
+        "cpu_percent": 1.4,
+        "gpu_busy_percent": 5.3
+      },
+      "quiet": true,
+      "rule": "regresses above 2.0x the baseline + 0.5 ms; judged when the host's GPU was at most 10% and its CPUs 50% busy before the step; from `run triangle 3 --damage`",
+      "unit": "ms",
+      "value": 1.85
     },
     "show_ms": {
       "host_load": {

@@ -373,12 +373,14 @@ namespace OsNet.Drivers.Virtio
         /// <summary>
         /// SET_SCANOUT_BLOB then RESOURCE_FLUSH, sent without waiting: <paramref name="resourceId"/> (a blob the host can
         /// scan out: with virgl, one exported as a dma-buf) is shown on <paramref name="scanout"/> in place, its pixels at
-        /// offset 0 with <paramref name="stride"/> bytes per row. The returned show completes once the device answered
+        /// offset 0 with <paramref name="stride"/> bytes per row. The flush covers <paramref name="damage"/> (what changed
+        /// since the frame shown before; the whole blob when unsure). The returned show completes once the device answered
         /// both. Allocates nothing once warm.
         /// </summary>
         /// <remarks>QEMU 11 ignores the offset (it imports the dma-buf from its start) and imports with an implicit
         /// modifier, so the blob must hold a linear image at offset 0.</remarks>
-        public VirtioGpuShow SetScanoutBlob(int scanout, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
+        public VirtioGpuShow SetScanoutBlob(int scanout, uint resourceId, VirtioGpuFormat format, int width, int height, int stride,
+            (int X, int Y, int Width, int Height) damage)
         {
             VirtioGpuFenceTimeline display = _display;
             if (display.Failure != null)                // one refused show does not refuse the next
@@ -395,7 +397,7 @@ namespace OsNet.Drivers.Virtio
             request[10] = (uint)stride;                 // strides[0]; offsets[0] stays 0
             Send(set, display, 0, 0);
             Slot flush = Begin(CommandResourceFlush, HeaderBytes + 24);
-            WriteFlush(flush, resourceId, 0, 0, width, height);
+            WriteFlush(flush, resourceId, damage.X, damage.Y, damage.Width, damage.Height);
             return new VirtioGpuShow(display, Send(flush, display, 0, 0));
         }
 

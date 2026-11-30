@@ -64,6 +64,7 @@ namespace OsNet.Vulkan.Abi
                 };
                 device.PresentIds = device.Swapchains && Enabled(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, "VK_KHR_present_id"u8)
                                     && FeatureEnabled(pCreateInfo, VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR);
+                device.IncrementalPresent = device.Swapchains && Enabled(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, "VK_KHR_incremental_present"u8);
                 device.PresentWait = device.PresentIds && Enabled(pCreateInfo->enabledExtensionCount, pCreateInfo->ppEnabledExtensionNames, "VK_KHR_present_wait"u8)
                                      && FeatureEnabled(pCreateInfo, VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR);
                 driver.Add(device);

@@ -830,7 +830,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         byte** extensions = stackalloc byte*[]
         {
             (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_swapchain"), (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_present_id"),
-            (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_present_wait"),
+            (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_present_wait"), (byte*)Marshal.StringToCoTaskMemUTF8("VK_KHR_incremental_present"),
         };
         var waitFeature = new VkPhysicalDevicePresentWaitFeaturesKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR, presentWait = 1 };
         var idFeature = new VkPhysicalDevicePresentIdFeaturesKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, pNext = &waitFeature, presentId = 1 };
@@ -840,7 +840,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
             pNext = presentWait ? &idFeature : null,
             queueCreateInfoCount = 1,
             pQueueCreateInfos = &queue,
-            enabledExtensionCount = presentWait ? 3u : 1u,
+            enabledExtensionCount = presentWait ? 4u : 1u,
             ppEnabledExtensionNames = extensions,
         };
         nint device, handle;
@@ -867,13 +867,13 @@ public unsafe class VulkanFrontEndTests : IDisposable
     }
 
     private static VkResult CreateSwapchain(nint device, ulong surface, uint width, uint height, ulong old, out ulong swapchain,
-        VkPresentModeKHR mode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR)
+        VkPresentModeKHR mode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR, uint images = 2)
     {
         var info = new VkSwapchainCreateInfoKHR
         {
             sType = VkStructureType.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             surface = surface,
-            minImageCount = 2,
+            minImageCount = images,
             imageFormat = VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
             imageColorSpace = VkColorSpaceKHR.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
             imageExtent = new VkExtent2D { width = width, height = height },
@@ -890,13 +890,25 @@ public unsafe class VulkanFrontEndTests : IDisposable
         return result;
     }
 
-    private static VkResult Present(nint queue, ulong swapchain, uint index, ulong wait, ulong presentId = 0)
+    /// <param name="changed">Rectangles for VK_KHR_incremental_present; null for none.</param>
+    private static VkResult Present(nint queue, ulong swapchain, uint index, ulong wait, ulong presentId = 0, VkRectLayerKHR[] changed = null)
     {
-        var ids = new VkPresentIdKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_ID_KHR, swapchainCount = 1, pPresentIds = &presentId };
+        fixed (VkRectLayerKHR* rectangles = changed)
+        {
+            var region = new VkPresentRegionKHR { rectangleCount = (uint)(changed?.Length ?? 0), pRectangles = rectangles };
+            var regions = new VkPresentRegionsKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR, swapchainCount = 1, pRegions = &region };
+            var ids = new VkPresentIdKHR { sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_ID_KHR, swapchainCount = 1, pPresentIds = &presentId,
+                pNext = changed != null ? &regions : null };
+            return PresentWith(queue, swapchain, index, wait, presentId != 0 ? &ids : changed != null ? &regions : null);
+        }
+    }
+
+    private static VkResult PresentWith(nint queue, ulong swapchain, uint index, ulong wait, void* next)
+    {
         var info = new VkPresentInfoKHR
         {
             sType = VkStructureType.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-            pNext = presentId != 0 ? &ids : null,
+            pNext = next,
             waitSemaphoreCount = wait != 0 ? 1u : 0u,
             pWaitSemaphores = &wait,
             swapchainCount = 1,
@@ -1036,6 +1048,52 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, Present(queue, swapchain, index, 0, 3));                  // ids must increase
         Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0, 7));
         Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForPresentKHR(device, swapchain, 5, 5_000_000_000));
+        VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
+    }
+
+    [Fact]
+    public void APresentsDamageReachesThePortAndAMailboxUnitesWhatItReplaced()
+    {
+        var screen = new FakeScreen(1280, 800);
+        VulkanDriver.Current.Screen = screen;
+        (_, _, nint device, nint queue, ulong surface) = CreatePresentingDevice(presentWait: true);
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out ulong swapchain));
+        FakePort port = screen.Lease;
+        VkRectLayerKHR[] Rect(int x, int y, uint width, uint height) => [new VkRectLayerKHR { offset = new VkOffset2D { x = x, y = y }, extent = new VkExtent2D { width = width, height = height } }];
+
+        uint index;
+        ulong id = 0;
+        void Frame(VkRectLayerKHR[] changed)
+        {
+            uint image;
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &image));
+            Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, image, 0, ++id, changed));
+            Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForPresentKHR(device, swapchain, id, 5_000_000_000));
+        }
+        Frame(Rect(10, 20, 30, 40));
+        Frame(Rect(10, 20, 30, 40));
+        Frame(Rect(1200, 700, 500, 500));                                                       // clipped to the image
+        Frame([]);                                                                              // no rectangles: the whole image
+        Assert.Equal([(0, 0, 1280, 800), (10, 20, 30, 40), (1200, 700, 80, 100), (0, 0, 1280, 800)], port.Damage);
+        VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
+
+        // MAILBOX: a present replaced before it was shown hands its damage on to the one that replaced it (four images: one
+        // shown, one held in the show, one queued, one replacing it).
+        port.Damage.Clear();
+        Assert.Equal(VkResult.VK_SUCCESS, CreateSwapchain(device, surface, 1280, 800, 0, out swapchain, VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR, images: 4));
+        Frame(Rect(0, 0, 10, 10));
+        port.Gate = new TaskCompletionSource();                                                 // the presenter busy with the next show
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &index));
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0, ++id, Rect(100, 100, 10, 10)));
+        Until(() => port.Damage.Count == 2);
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &index));
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0, ++id, Rect(200, 200, 10, 10)));  // queued
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkAcquireNextImageKHR(device, swapchain, ulong.MaxValue, 0, Fence(device), &index));
+        Assert.Equal(VkResult.VK_SUCCESS, Present(queue, swapchain, index, 0, ++id, Rect(300, 300, 10, 10)));  // replaces it
+        port.Gate.SetResult();
+        port.Gate = null;
+        Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForPresentKHR(device, swapchain, id, 5_000_000_000));
+        Assert.Equal((200, 200, 110, 110), port.Damage[^1]);
         VulkanAbi.vkDestroySwapchainKHR(device, swapchain, null);
     }
 
@@ -1189,10 +1247,16 @@ public unsafe class VulkanFrontEndTests : IDisposable
         /// <summary>Whether every show so far came from a thread of its own rather than the thread pool.</summary>
         public bool ShownOffThePool { get; private set; } = true;
 
-        public void Show(ScanoutBuffer buffer)
+        /// <summary>The rectangle each show said changed.</summary>
+        public List<(int X, int Y, int Width, int Height)> Damage { get; } = new List<(int, int, int, int)>();
+
+        public void Show(ScanoutBuffer buffer, int x, int y, int width, int height)
         {
             lock (Shown)
+            {
                 Shown.Add(buffer);
+                Damage.Add((x, y, width, height));
+            }
             ShownOffThePool &= !Thread.CurrentThread.IsThreadPoolThread;
             Gate?.Task.Wait();
         }

@@ -149,3 +149,4 @@ VkDisplaySurfaceCreateInfoKHR
 VkPresentIdKHR
 VkPhysicalDevicePresentIdFeaturesKHR
 VkPhysicalDevicePresentWaitFeaturesKHR
+VkPresentRegionsKHR

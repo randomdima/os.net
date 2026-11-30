@@ -51,6 +51,8 @@ namespace OsNet.Devices
         /// has taken it, so the buffer shown before is free again: a presenter's thread blocks here (GPU-Perf-Plan.md F1),
         /// at most until the driver's timeout. Throws if the device refused it or the port is lost. Allocates nothing once warm.
         /// </summary>
-        void Show(ScanoutBuffer buffer);
+        /// <param name="x">With <paramref name="y"/>, <paramref name="width"/> and <paramref name="height"/>: the part that
+        /// differs from the frame shown before (GPU-Perf-Plan.md F4), the whole buffer when unsure. The port may show more.</param>
+        void Show(ScanoutBuffer buffer, int x, int y, int width, int height);
     }
 }

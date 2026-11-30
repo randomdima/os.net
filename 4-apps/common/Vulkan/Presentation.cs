@@ -30,6 +30,12 @@ internal interface IScene : IDisposable
 
     /// <summary>What a passed check showed, for the console.</summary>
     string Checked { get; }
+
+    /// <summary>
+    /// A rectangle every pixel that differs between any two of the scene's frames lies in, for VK_KHR_incremental_present
+    /// (GPU-Perf-Plan.md F4); null when it may change anywhere.
+    /// </summary>
+    VkRect2D? Changing(VkExtent2D extent) => null;
 }
 
 /// <summary>
@@ -230,7 +236,10 @@ internal sealed unsafe class ScreenPresenter : IDisposable
 
     /// <summary>The instance and device extensions a presenter needs.</summary>
     public static readonly string[] InstanceExtensions = ["VK_KHR_surface", "VK_KHR_display"];
-    public static readonly string[] DeviceExtensions = ["VK_KHR_swapchain", "VK_KHR_present_id", "VK_KHR_present_wait"];
+    public static readonly string[] DeviceExtensions = ["VK_KHR_swapchain", "VK_KHR_present_id", "VK_KHR_present_wait", "VK_KHR_incremental_present"];
+
+    /// <summary>Presents say what changed (<see cref="IScene.Changing"/>), where the device has VK_KHR_incremental_present.</summary>
+    public bool Damage { get; set; }
 
     /// <summary>
     /// Each frame waits until the one before it is shown, then renders (VK_KHR_present_wait, where the device has it): a
@@ -540,10 +549,14 @@ internal sealed unsafe class ScreenPresenter : IDisposable
         long submitted = System.Diagnostics.Stopwatch.GetTimestamp();
         VkSwapchainKHR swapchain = _swapchain;
         ulong presentId = _lastPresentId + 1;
-        var ids = new VkPresentIdKHR { swapchainCount = 1, pPresentIds = &presentId };
+        VkRect2D? changing = Damage && _gpu.IncrementalPresent ? scene.Changing(Extent) : null;
+        var rectangle = new VkRectLayerKHR { offset = changing?.offset ?? default, extent = changing?.extent ?? default };
+        var region = new VkPresentRegionKHR { rectangleCount = 1, pRectangles = &rectangle };
+        var regions = new VkPresentRegionsKHR { swapchainCount = 1, pRegions = &region };
+        var ids = new VkPresentIdKHR { pNext = changing != null ? &regions : null, swapchainCount = 1, pPresentIds = &presentId };
         var present = new VkPresentInfoKHR
         {
-            pNext = _gpu.PresentWait ? &ids : null,
+            pNext = _gpu.PresentWait ? &ids : changing != null ? &regions : null,
             waitSemaphoreCount = 1,
             pWaitSemaphores = &signal,
             swapchainCount = 1,

@@ -487,6 +487,9 @@ METRICS = [
     Metric("gpu_frame_text3d_ms", "run text3d 3 --check", r"text3d: frame \d+: .*?, gpu ([\d.]+) ms", "ms", "lower", 1.5, 0.2, "gpu"),
     # A continuous app that waits for each frame to be shown before drawing the next (GPU-Perf-Plan.md F3).
     Metric("present_to_shown_paced_ms", "run triangle 3 --paced", r"swapchain 1280x800 \(blob scanout\): .*?present to shown ([\d.]+) ms", "ms", "lower", 1.5, 1.0, "gpu"),
+    # Presents that say what changed (GPU-Perf-Plan.md F4): the triangle's square, about half the screen.
+    Metric("show_damage_ms", "run triangle 3 --damage", r"swapchain 1280x800 \(blob scanout\): .*?show ([\d.]+) ms", "ms", "lower", 2.0, 0.5, "gpu"),
+    Metric("copy_path_damage_rows_ms", "run triangle 3 --damage", r"swapchain 1280x800 \(copy\): .*?copying rows ([\d.]+) ms", "ms", "lower", 2.0, 0.2, "gpu"),
     Metric("copy_path_rows_ms", "run triangle 3 --check", r"swapchain 1280x800 \(copy\): .*?copying rows ([\d.]+) ms", "ms", "lower", 2.0, 0.2, "gpu"),
 ]
 

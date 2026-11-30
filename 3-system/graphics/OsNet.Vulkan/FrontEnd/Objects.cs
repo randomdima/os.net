@@ -85,6 +85,9 @@ namespace OsNet.Vulkan.FrontEnd
         /// <summary>VK_KHR_present_wait and its feature were enabled: vkWaitForPresentKHR may be called.</summary>
         public bool PresentWait { get; set; }
 
+        /// <summary>VK_KHR_incremental_present was enabled: presents may say what changed.</summary>
+        public bool IncrementalPresent { get; set; }
+
         /// <summary>The samplerAnisotropy feature was enabled.</summary>
         public bool SamplerAnisotropy { get; set; }
     }

@@ -219,7 +219,8 @@ namespace OsNet.Host
                     {
                         scanout.Show(_resource);                // the scanout takes a blob only from the resource lent to it
                         if (_blobShown && _newest.Resource != 0)
-                            scanout.ShowBlob(_resource, (uint)_newest.Resource, VirtioGpuFormat.B8G8R8X8, _newest.Width, _newest.Height, _newest.Stride);
+                            scanout.ShowBlob(_resource, (uint)_newest.Resource, VirtioGpuFormat.B8G8R8X8, _newest.Width, _newest.Height, _newest.Stride,
+                                (0, 0, _newest.Width, _newest.Height));
                         else
                             gpu.TransferAndFlush(_resource.Id, 0, 0, _resource.Width, _resource.Height, _resource.Stride);
                     }
@@ -284,7 +285,7 @@ namespace OsNet.Host
             }
 
             /// <summary>Sent under the lease's lock, waited for outside it, so presents and mode changes do not wait for the device's answer.</summary>
-            public void Show(ScanoutBuffer buffer)
+            public void Show(ScanoutBuffer buffer, int x, int y, int width, int height)
             {
                 if (buffer.Resource == 0 || buffer.Resource > uint.MaxValue || buffer.Format != ScanoutFormat.B8G8R8X8)
                     throw new ArgumentException("virtio-gpu: not a blob this scanout can show", nameof(buffer));
@@ -293,13 +294,18 @@ namespace OsNet.Host
                 {
                     if (IsLost)
                         throw new ObjectDisposedException(nameof(IScreenLease), "the screen's lease ended");
+                    // After the lease's own surface was shown (copied presents), the whole blob is new to the display.
+                    bool whole = !_blobShown;
                     _blobShown = true;
                     _newest = buffer;
                     if (_suspended)
                         return;
+                    (int X, int Y, int Width, int Height) damage = Clip(x, y, width, height, buffer.Width, buffer.Height);
+                    if (whole || damage.Width == 0 || damage.Height == 0)  // nothing changed: the buffer still changes, flushed whole
+                        damage = (0, 0, buffer.Width, buffer.Height);
                     try
                     {
-                        show = scanout.ShowBlob(_resource, (uint)buffer.Resource, VirtioGpuFormat.B8G8R8X8, buffer.Width, buffer.Height, buffer.Stride);
+                        show = scanout.ShowBlob(_resource, (uint)buffer.Resource, VirtioGpuFormat.B8G8R8X8, buffer.Width, buffer.Height, buffer.Stride, damage);
                     }
                     catch (Exception e) when (e is VirtioGpuException or ObjectDisposedException)
                     {
@@ -316,6 +322,12 @@ namespace OsNet.Host
                     Interlocked.Increment(ref _errors);
                     throw;
                 }
+            }
+
+            private static (int X, int Y, int Width, int Height) Clip(int x, int y, int width, int height, int boundsWidth, int boundsHeight)
+            {
+                int left = Math.Clamp(x, 0, boundsWidth), top = Math.Clamp(y, 0, boundsHeight);
+                return (left, top, Math.Clamp(width, 0, boundsWidth - left), Math.Clamp(height, 0, boundsHeight - top));
             }
 
             public event Action ModeRequested;

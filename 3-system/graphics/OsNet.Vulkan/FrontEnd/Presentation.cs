@@ -36,6 +36,27 @@ namespace OsNet.Vulkan.FrontEnd
         public Swapchain Showing;
     }
 
+    /// <summary>
+    /// What changed in a present against the one before it (VK_KHR_incremental_present, GPU-Perf-Plan.md F4): one
+    /// rectangle bounding the app's, or the whole image.
+    /// </summary>
+    internal readonly record struct PresentDamage(int X, int Y, int Width, int Height)
+    {
+        public static PresentDamage Whole(VkExtent2D extent) => new PresentDamage(0, 0, (int)extent.width, (int)extent.height);
+
+        public bool IsEmpty => Width <= 0 || Height <= 0;
+
+        public PresentDamage Union(PresentDamage other)
+        {
+            if (IsEmpty)
+                return other;
+            if (other.IsEmpty)
+                return this;
+            int left = Math.Min(X, other.X), top = Math.Min(Y, other.Y);
+            return new PresentDamage(left, top, Math.Max(X + Width, other.X + other.Width) - left, Math.Max(Y + Height, other.Y + other.Height) - top);
+        }
+    }
+
     internal enum SwapchainImageState
     {
         Available,
@@ -82,12 +103,15 @@ namespace OsNet.Vulkan.FrontEnd
         private long[] _presentedAt;
         /// <summary>VK_KHR_present_id: each queued image's id (0 for none), the last id presented, and the highest id shown.</summary>
         private long[] _presentIds;
+        /// <summary>What each queued image changed against the present before it.</summary>
+        private PresentDamage[] _damage;
         private long _lastPresentId, _shownPresentId;
         private bool _closed, _lost;
         /// <summary>The port's refresh the next show may come at (a millisecond early at most); 0 before the first show.</summary>
         private long _nextDue;
         private int _errors;
         private string _lastError;
+        private long _copiedPixels;
         private long _replaced, _frames, _intervalTicks, _intervalSquares, _latencyTicks, _maxLatency, _lastShownAt, _showTicks, _copyTicks;
         private double _minInterval = double.MaxValue, _maxInterval;
 
@@ -130,6 +154,7 @@ namespace OsNet.Vulkan.FrontEnd
             _queue = new int[images.Length];
             _presentedAt = new long[images.Length];
             _presentIds = new long[images.Length];
+            _damage = new PresentDamage[images.Length];
         }
 
         public void Start()
@@ -261,18 +286,21 @@ namespace OsNet.Vulkan.FrontEnd
 
         /// <summary>
         /// Queues an acquired image, whose fence the presenting queue signals once its rendering is done, labelled
-        /// <paramref name="presentId"/> (0 for none; the caller checked <see cref="AcceptsPresentId"/>). In MAILBOX it
-        /// replaces the image queued before it, if the presenter has not taken that one yet.
+        /// <paramref name="presentId"/> (0 for none; the caller checked <see cref="AcceptsPresentId"/>), having changed
+        /// <paramref name="damage"/> (null: the whole image). In MAILBOX it replaces the image queued before it, if the
+        /// presenter has not taken that one yet, and takes on what that one changed, since the display never saw it.
         /// </summary>
-        public void Queue(uint index, ulong presentId = 0)
+        public void Queue(uint index, ulong presentId = 0, PresentDamage? damage = null)
         {
             lock (_lock)
             {
                 _presentIds[index] = (long)presentId;
+                _damage[index] = damage ?? PresentDamage.Whole(Extent);
                 if (presentId != 0)
                     _lastPresentId = (long)presentId;
                 if (Mailbox && _count > 0)
                 {
+                    _damage[index] = _damage[index].Union(_damage[_queue[_head]]);
                     States[_queue[_head]] = SwapchainImageState.Replaced;
                     _head = (_head + 1) % _queue.Length;
                     _count--;
@@ -302,6 +330,7 @@ namespace OsNet.Vulkan.FrontEnd
             while (true)
             {
                 int index;
+                PresentDamage damage;
                 lock (_lock)
                 {
                     _presenterStep = "waiting for a present";
@@ -321,6 +350,8 @@ namespace OsNet.Vulkan.FrontEnd
                     _head = (_head + 1) % _queue.Length;
                     _count--;
                     _taken = index;
+                    // The port's first frame from this swapchain replaces whatever it showed before.
+                    damage = _frames == 0 ? PresentDamage.Whole(Extent) : _damage[index];
                     _presenterStep = "waiting for the taken image's rendering";
                 }
                 IGpuFence fence = Fences[index].Signal;
@@ -346,9 +377,9 @@ namespace OsNet.Vulkan.FrontEnd
                 {
                     _presenterStep = "showing the taken image";
                     if (Scanout)
-                        Port.Show(Buffers[index]);
+                        Port.Show(Buffers[index], damage.X, damage.Y, damage.Width, damage.Height);
                     else
-                        Copy(index);
+                        Copy(index, damage);
                 }
                 catch (Exception e)
                 {
@@ -362,15 +393,21 @@ namespace OsNet.Vulkan.FrontEnd
             }
         }
 
-        private unsafe void Copy(int index)
+        /// <summary>Copies what changed into the port's surface, which holds the frame shown before, and presents it.</summary>
+        private unsafe void Copy(int index, PresentDamage damage)
         {
-            int width = Math.Min((int)Extent.width, Port.Width), height = Math.Min((int)Extent.height, Port.Height);
+            int right = Math.Min(Math.Min((int)Extent.width, Port.Width), damage.X + damage.Width);
+            int bottom = Math.Min(Math.Min((int)Extent.height, Port.Height), damage.Y + damage.Height);
+            int left = Math.Max(damage.X, 0), top = Math.Max(damage.Y, 0);
+            if (right <= left || bottom <= top)
+                return;
             byte* pixels = (byte*)Pixels[index];
             long start = Stopwatch.GetTimestamp();
-            for (int y = 0; y < height; y++)
-                new ReadOnlySpan<uint>(pixels + (long)y * RowPitch, width).CopyTo(Port.Row(y));
+            for (int y = top; y < bottom; y++)
+                new ReadOnlySpan<uint>(pixels + (long)y * RowPitch + left * 4L, right - left).CopyTo(Port.Row(y)[left..]);
             _copyTicks += Stopwatch.GetTimestamp() - start;
-            Port.Present(0, 0, width, height);
+            _copiedPixels += (long)(right - left) * (bottom - top);
+            Port.Present(left, top, right - left, bottom - top);
         }
 
         private void Shown(int index, long at)
@@ -463,7 +500,7 @@ namespace OsNet.Vulkan.FrontEnd
                 return $"{Extent.width}x{Extent.height} ({(Scanout ? "blob scanout" : "copy")}{(Mailbox ? ", mailbox" : "")}): {_frames} frames shown" +
                        $"{(Mailbox ? $", {_replaced} replaced" : "")}, interval {mean:F2} ms " +
                        $"(sd {spread:F2}, min {(_frames > 1 ? _minInterval : 0):F2}, max {_maxInterval:F2}), show {_showTicks / (double)frames * 1000 / frequency:F2} ms" +
-                       $"{(Scanout ? "" : $" (copying rows {_copyTicks / (double)frames * 1000 / frequency:F2} ms)")}, " +
+                       $"{(Scanout ? "" : $" (copying rows {_copyTicks / (double)frames * 1000 / frequency:F2} ms, {_copiedPixels * 100.0 / frames / Math.Max((long)Extent.width * Extent.height, 1):F0}% of the image)")}, " +
                        $"present to shown {_latencyTicks / (double)frames * 1000 / frequency:F2} ms (max {_maxLatency * 1000.0 / frequency:F2}), " +
                        $"{_errors} errors{(_lastError != null ? " (" + _lastError + ")" : "")}";
             }

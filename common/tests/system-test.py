@@ -1116,6 +1116,10 @@ VENUS_STEPS = [
     Step("run triangle 3 --mailbox --check", ["on the screen, 3 images, mailbox", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
                                               "vulkan: swapchain 1280x800 (blob scanout, mailbox): ", " replaced, interval ", " 0 errors", "triangle exited with 0"],
          before=measure_host_load),
+    # Presents that say what changed, shown in place (GPU-Perf-Plan.md F4): the flush covers the triangle's square.
+    Step("run triangle 3 --damage --check", ["on the screen, 3 images, damage", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
+                                             "vulkan: swapchain 1280x800 (blob scanout): ", " 0 errors", "triangle exited with 0"],
+         PROMPT, (b"on the screen, 3 images", check_triangle_on_screen), before=measure_host_load),
     # Just in time (GPU-Perf-Plan.md F3): each frame waits until the one before it is shown (VK_KHR_present_wait), so it is
     # seen about a refresh after it is drawn, not two.
     Step("run triangle 3 --paced --check", ["on the screen, 3 images, paced", "the first frame shows the triangle where it belongs", " 0 B allocated over the ",
@@ -1186,6 +1190,11 @@ VENUS_STEPS = [
     ("gpu present copy", ["copy their images"]),
     Step("run triangle 3 --check", ["on the screen", "the first frame shows the triangle where it belongs", "vulkan: swapchain 1280x800 (copy)", " 0 errors",
                                     "triangle exited with 0"], before=measure_host_load),
+    # Presents that say what changed (GPU-Perf-Plan.md F4): the copy takes only the triangle's square, and the screen read
+    # through VNC is still the triangle's.
+    Step("run triangle 3 --damage --check", ["on the screen, 3 images, damage", "the first frame shows the triangle where it belongs",
+                                             "vulkan: swapchain 1280x800 (copy)", "% of the image)", " 0 errors", "triangle exited with 0"],
+         PROMPT, (b"on the screen, 3 images", check_triangle_on_screen), before=measure_host_load),
     ("gpu present blob", ["scan their images out in place"]),
     # A resized window while the triangle runs: the swapchain becomes suboptimal and the app makes one of the new size.
     ("start triangle 0", ["started triangle"]),

@@ -172,13 +172,14 @@ namespace OsNet.Drivers.Virtio
         /// completes once the device took it.
         /// </summary>
         /// <exception cref="ObjectDisposedException">The console has the scanout back, so a late frame never covers it.</exception>
-        public VirtioGpuShow ShowBlob(VirtioGpuResource lender, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
+        public VirtioGpuShow ShowBlob(VirtioGpuResource lender, uint resourceId, VirtioGpuFormat format, int width, int height, int stride,
+            (int X, int Y, int Width, int Height) damage)
         {
             lock (_lock)
             {
                 if (_closed || _shown != lender || lender == null)
                     throw new ObjectDisposedException(nameof(VirtioGpuScanout), "virtio-gpu: the scanout is not lent to this presenter");
-                return _gpu.SetScanoutBlob(_index, resourceId, format, width, height, stride);
+                return _gpu.SetScanoutBlob(_index, resourceId, format, width, height, stride, damage);
             }
         }
 

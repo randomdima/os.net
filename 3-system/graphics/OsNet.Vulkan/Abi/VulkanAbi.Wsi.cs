@@ -15,7 +15,8 @@ namespace OsNet.Vulkan.Abi
     /// </summary>
     public static unsafe partial class VulkanAbi
     {
-        private const uint SurfaceSpecVersion = 25, DisplaySpecVersion = 23, SwapchainSpecVersion = 70, PresentIdSpecVersion = 1, PresentWaitSpecVersion = 1;
+        private const uint SurfaceSpecVersion = 25, DisplaySpecVersion = 23, SwapchainSpecVersion = 70, PresentIdSpecVersion = 1, PresentWaitSpecVersion = 1,
+            IncrementalPresentSpecVersion = 2;
         private const uint MaxSwapchainImages = 4;
         /// <summary>Three images: one shown, one queued behind it, one being drawn.</summary>
         private const uint DefaultSwapchainImages = 3;
@@ -42,9 +43,15 @@ namespace OsNet.Vulkan.Abi
         internal static VkExtensionProperties[] InstanceExtensions => s_instanceExtensions ??=
             [Extension("VK_KHR_surface", SurfaceSpecVersion), Extension("VK_KHR_display", DisplaySpecVersion)];
 
-        /// <summary>The swapchain, and present ids with waits for them (GPU-Perf-Plan.md F3): an app can render each frame just in time.</summary>
+        /// <summary>
+        /// The swapchain; present ids with waits for them, so an app can render each frame just in time (GPU-Perf-Plan.md
+        /// F3); presents that say what changed, so the port copies and flushes only that (F4).
+        /// </summary>
         internal static VkExtensionProperties[] DeviceExtensions => s_deviceExtensions ??=
-            [Extension("VK_KHR_swapchain", SwapchainSpecVersion), Extension("VK_KHR_present_id", PresentIdSpecVersion), Extension("VK_KHR_present_wait", PresentWaitSpecVersion)];
+        [
+            Extension("VK_KHR_swapchain", SwapchainSpecVersion), Extension("VK_KHR_present_id", PresentIdSpecVersion), Extension("VK_KHR_present_wait", PresentWaitSpecVersion),
+            Extension("VK_KHR_incremental_present", IncrementalPresentSpecVersion),
+        ];
 
         /// <summary>Whether <paramref name="name"/> is among the <paramref name="count"/> extension names.</summary>
         private static bool Enabled(uint count, byte** names, ReadOnlySpan<byte> name)
@@ -653,7 +660,8 @@ namespace OsNet.Vulkan.Abi
                 if (info == null || info->sType != VkStructureType.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR || info->swapchainCount == 0 || info->pSwapchains == null
                     || info->pImageIndices == null || (info->waitSemaphoreCount != 0 && info->pWaitSemaphores == null))
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
-                if (!TryPresentIds(info, out ulong* presentIds) || (presentIds != null && !device.PresentIds))
+                if (!TryPresentIds(info, out ulong* presentIds) || (presentIds != null && !device.PresentIds)
+                    || !TryPresentRegions(info, out VkPresentRegionKHR* regions) || (regions != null && !device.IncrementalPresent))
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 for (uint i = 0; i < info->swapchainCount; i++)
                 {
@@ -679,7 +687,7 @@ namespace OsNet.Vulkan.Abi
                     }
                     if (result >= 0)
                     {
-                        swapchain.Queue(index, presentIds != null ? presentIds[i] : 0);
+                        swapchain.Queue(index, presentIds != null ? presentIds[i] : 0, regions != null ? Damage(swapchain, &regions[i]) : null);
                         result = swapchain.Status();
                     }
                     else
@@ -711,6 +719,43 @@ namespace OsNet.Vulkan.Abi
                 presentIds = ids->pPresentIds;
             }
             return true;
+        }
+
+        /// <summary>A VkPresentRegionsKHR's regions, one per swapchain (null: none); false when its count differs from the present's.</summary>
+        private static bool TryPresentRegions(VkPresentInfoKHR* info, out VkPresentRegionKHR* regions)
+        {
+            regions = null;
+            for (var next = (VkBaseStructure*)info->pNext; next != null; next = (VkBaseStructure*)next->pNext)
+            {
+                if (next->sType != VkStructureType.VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR)
+                    continue;
+                var present = (VkPresentRegionsKHR*)next;
+                if (present->swapchainCount != info->swapchainCount)
+                    return false;
+                regions = present->pRegions;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The rectangle bounding a region's, clipped to the swapchain's images; null (the whole image) for a region of no
+        /// rectangles, as the specification has it. A rectangle's layer is ignored: swapchain images have one.
+        /// </summary>
+        private static PresentDamage? Damage(Swapchain swapchain, VkPresentRegionKHR* region)
+        {
+            if (region->rectangleCount == 0 || region->pRectangles == null)
+                return null;
+            int width = (int)swapchain.Extent.width, height = (int)swapchain.Extent.height;
+            var damage = new PresentDamage(0, 0, 0, 0);
+            for (uint i = 0; i < region->rectangleCount; i++)
+            {
+                VkRectLayerKHR rectangle = region->pRectangles[i];
+                int left = Math.Clamp(rectangle.offset.x, 0, width), top = Math.Clamp(rectangle.offset.y, 0, height);
+                int right = (int)Math.Clamp((long)rectangle.offset.x + rectangle.extent.width, left, width);
+                int bottom = (int)Math.Clamp((long)rectangle.offset.y + rectangle.extent.height, top, height);
+                damage = damage.Union(new PresentDamage(left, top, right - left, bottom - top));
+            }
+            return damage;
         }
 
         /// <summary>
