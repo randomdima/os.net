@@ -1,6 +1,4 @@
 using System;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace OsNet.Devices
 {
@@ -20,7 +18,7 @@ namespace OsNet.Devices
 
     /// <summary>
     /// GPU-Plan.md §4.0's presentation port: what a swapchain presents through. Frames are either shown in place
-    /// (<see cref="ShowAsync"/>, when <see cref="CanScanOut"/>) or copied into the surface's rows and presented, as the
+    /// (<see cref="Show"/>, when <see cref="CanScanOut"/>) or copied into the surface's rows and presented, as the
     /// console and V3's demos do (<see cref="IDisplaySurface"/>). One presenter at a time: the screen is lent.
     /// </summary>
     public interface IPresentationPort : IDisplaySurface, IDisposable
@@ -42,10 +40,10 @@ namespace OsNet.Devices
         int Errors { get; }
 
         /// <summary>
-        /// Shows <paramref name="buffer"/> from now on, in place of whatever the port showed. Completes once the device has
-        /// taken it, so the buffer shown before is free again; faults if the device refused it or the port is lost.
-        /// Allocates nothing once warm.
+        /// Shows <paramref name="buffer"/> from now on, in place of whatever the port showed, and returns once the device
+        /// has taken it, so the buffer shown before is free again: a presenter's thread blocks here (GPU-Perf-Plan.md F1),
+        /// at most until the driver's timeout. Throws if the device refused it or the port is lost. Allocates nothing once warm.
         /// </summary>
-        ValueTask ShowAsync(ScanoutBuffer buffer, CancellationToken cancellationToken = default);
+        void Show(ScanoutBuffer buffer);
     }
 }

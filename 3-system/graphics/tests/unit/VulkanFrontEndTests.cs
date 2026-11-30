@@ -983,6 +983,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         }
         Until(() => port.Shown.Count == 7);
         Assert.Equal(VkResult.VK_ERROR_VALIDATION_FAILED, Present(queue, swapchain, index, 0));     // not acquired any more
+        Assert.True(port.ShownOffThePool);                                                      // the presenter is the swapchain's own thread (GPU-Perf-Plan.md F1)
 
         ulong image;
         count = 1;
@@ -1125,11 +1126,15 @@ public unsafe class VulkanFrontEndTests : IDisposable
         /// <summary>While set, a show is not taken until the test completes it: the presenter stays busy with it.</summary>
         public TaskCompletionSource Gate { get; set; }
 
-        public ValueTask ShowAsync(ScanoutBuffer buffer, CancellationToken cancellationToken = default)
+        /// <summary>Whether every show so far came from a thread of its own rather than the thread pool.</summary>
+        public bool ShownOffThePool { get; private set; } = true;
+
+        public void Show(ScanoutBuffer buffer)
         {
             lock (Shown)
                 Shown.Add(buffer);
-            return Gate != null ? new ValueTask(Gate.Task) : default;
+            ShownOffThePool &= !Thread.CurrentThread.IsThreadPoolThread;
+            Gate?.Task.Wait();
         }
 
         public void Lose() => IsLost = true;

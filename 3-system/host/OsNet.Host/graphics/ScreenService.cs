@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Tasks;
 using OsNet.Devices;
 using OsNet.Drivers.Virtio;
 
@@ -176,7 +175,7 @@ namespace OsNet.Host
                     {
                         scanout.Show(_resource);                // the scanout takes a blob only from the resource lent to it
                         if (_blobShown && _newest.Resource != 0)
-                            _ = scanout.ShowBlobAsync(_resource, (uint)_newest.Resource, VirtioGpuFormat.B8G8R8X8, _newest.Width, _newest.Height, _newest.Stride);
+                            scanout.ShowBlob(_resource, (uint)_newest.Resource, VirtioGpuFormat.B8G8R8X8, _newest.Width, _newest.Height, _newest.Stride);
                         else
                             gpu.TransferAndFlush(_resource.Id, 0, 0, _resource.Width, _resource.Height, _resource.Stride);
                     }
@@ -239,27 +238,38 @@ namespace OsNet.Host
                 }
             }
 
-            public ValueTask ShowAsync(ScanoutBuffer buffer, CancellationToken cancellationToken = default)
+            /// <summary>Sent under the lease's lock, waited for outside it, so presents and mode changes do not wait for the device's answer.</summary>
+            public void Show(ScanoutBuffer buffer)
             {
                 if (buffer.Resource == 0 || buffer.Resource > uint.MaxValue || buffer.Format != ScanoutFormat.B8G8R8X8)
-                    return ValueTask.FromException(new ArgumentException("virtio-gpu: not a blob this scanout can show", nameof(buffer)));
+                    throw new ArgumentException("virtio-gpu: not a blob this scanout can show", nameof(buffer));
+                VirtioGpuShow show;
                 lock (_lock)
                 {
                     if (IsLost)
-                        return ValueTask.FromException(new ObjectDisposedException(nameof(IScreenLease), "the screen's lease ended"));
+                        throw new ObjectDisposedException(nameof(IScreenLease), "the screen's lease ended");
                     _blobShown = true;
                     _newest = buffer;
                     if (_suspended)
-                        return ValueTask.CompletedTask;
+                        return;
                     try
                     {
-                        return scanout.ShowBlobAsync(_resource, (uint)buffer.Resource, VirtioGpuFormat.B8G8R8X8, buffer.Width, buffer.Height, buffer.Stride);
+                        show = scanout.ShowBlob(_resource, (uint)buffer.Resource, VirtioGpuFormat.B8G8R8X8, buffer.Width, buffer.Height, buffer.Stride);
                     }
                     catch (Exception e) when (e is VirtioGpuException or ObjectDisposedException)
                     {
                         Interlocked.Increment(ref _errors);
-                        return ValueTask.FromException(e);
+                        throw;
                     }
+                }
+                try
+                {
+                    show.Wait();
+                }
+                catch (Exception e) when (e is VirtioGpuException or TimeoutException)
+                {
+                    Interlocked.Increment(ref _errors);
+                    throw;
                 }
             }
 

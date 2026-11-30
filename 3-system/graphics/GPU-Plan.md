@@ -186,7 +186,7 @@ Not goals: Vulkan conformance certification, video decode (VCN), ray tracing, me
 
   A swapchain sees only that port. Its seed is V1's `IDisplaySurface` (`3-system/common/OsNet.Abstractions`): one consumer draws rows, presents damaged rectangles, and applies the mode the display asks for.
 
-  Since V4 the port is `IPresentationPort` (`3-system/common/OsNet.Abstractions`): an `IDisplaySurface` (rows to copy into, presents) that can also show a `ScanoutBuffer` in place (`ShowAsync`: a virtio-gpu blob now, a VRAM address for G9's page flips), with its refresh rate, the size the display asks for, and whether it was lost. The screen lease (`IScreenLease`) is one.
+  Since V4 the port is `IPresentationPort` (`3-system/common/OsNet.Abstractions`): an `IDisplaySurface` (rows to copy into, presents) that can also show a `ScanoutBuffer` in place (`Show`, which blocks until the device has taken it since GPU-Perf-Plan.md F1: a virtio-gpu blob now, a VRAM address for G9's page flips), with its refresh rate, the size the display asks for, and whether it was lost. The screen lease (`IScreenLease`) is one.
 
 ### 4.1 Firmware
 

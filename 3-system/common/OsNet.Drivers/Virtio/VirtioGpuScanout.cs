@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using System.Threading.Tasks;
 using OsNet.Devices;
 
 namespace OsNet.Drivers.Virtio
@@ -169,17 +168,17 @@ namespace OsNet.Drivers.Virtio
 
         /// <summary>
         /// While <paramref name="lender"/> is shown in the console's place (<see cref="Show"/>), shows the blob
-        /// <paramref name="resourceId"/> in place instead (a swapchain image, scanned out without a copy). Completes once
-        /// the device took it; faults if it refused it, or with <see cref="ObjectDisposedException"/> when the console
-        /// has the scanout back, so a late frame never covers it.
+        /// <paramref name="resourceId"/> in place instead (a swapchain image, scanned out without a copy). The returned show
+        /// completes once the device took it.
         /// </summary>
-        public ValueTask ShowBlobAsync(VirtioGpuResource lender, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
+        /// <exception cref="ObjectDisposedException">The console has the scanout back, so a late frame never covers it.</exception>
+        public VirtioGpuShow ShowBlob(VirtioGpuResource lender, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
         {
             lock (_lock)
             {
                 if (_closed || _shown != lender || lender == null)
-                    return ValueTask.FromException(new ObjectDisposedException(nameof(VirtioGpuScanout), "virtio-gpu: the scanout is not lent to this presenter"));
-                return _gpu.SetScanoutBlobAsync(_index, resourceId, format, width, height, stride);
+                    throw new ObjectDisposedException(nameof(VirtioGpuScanout), "virtio-gpu: the scanout is not lent to this presenter");
+                return _gpu.SetScanoutBlob(_index, resourceId, format, width, height, stride);
             }
         }
 

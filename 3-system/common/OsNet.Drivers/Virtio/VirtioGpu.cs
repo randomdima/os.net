@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Numerics;
 using System.Threading;
-using System.Threading.Tasks;
 using OsNet.Drivers.Hardware;
 
 namespace OsNet.Drivers.Virtio
@@ -372,14 +371,14 @@ namespace OsNet.Drivers.Virtio
         }
 
         /// <summary>
-        /// SET_SCANOUT_BLOB then RESOURCE_FLUSH, without waiting: <paramref name="resourceId"/> (a blob the host can scan
-        /// out: with virgl, one exported as a dma-buf) is shown on <paramref name="scanout"/> in place, its pixels at
-        /// offset 0 with <paramref name="stride"/> bytes per row. Completes once the device answered both; faults with
-        /// the device's error. Allocates nothing once warm.
+        /// SET_SCANOUT_BLOB then RESOURCE_FLUSH, sent without waiting: <paramref name="resourceId"/> (a blob the host can
+        /// scan out: with virgl, one exported as a dma-buf) is shown on <paramref name="scanout"/> in place, its pixels at
+        /// offset 0 with <paramref name="stride"/> bytes per row. The returned show completes once the device answered
+        /// both. Allocates nothing once warm.
         /// </summary>
         /// <remarks>QEMU 11 ignores the offset (it imports the dma-buf from its start) and imports with an implicit
         /// modifier, so the blob must hold a linear image at offset 0.</remarks>
-        public ValueTask SetScanoutBlobAsync(int scanout, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
+        public VirtioGpuShow SetScanoutBlob(int scanout, uint resourceId, VirtioGpuFormat format, int width, int height, int stride)
         {
             VirtioGpuFenceTimeline display = _display;
             if (display.Failure != null)                // one refused show does not refuse the next
@@ -397,7 +396,7 @@ namespace OsNet.Drivers.Virtio
             Send(set, display, 0, 0);
             Slot flush = Begin(CommandResourceFlush, HeaderBytes + 24);
             WriteFlush(flush, resourceId, 0, 0, width, height);
-            return display.WaitAsync(Send(flush, display, 0, 0));
+            return new VirtioGpuShow(display, Send(flush, display, 0, 0));
         }
 
         /// <summary>
@@ -902,6 +901,15 @@ namespace OsNet.Drivers.Virtio
     }
 
     /// <summary>A device's error response (VIRTIO_GPU_RESP_ERR_*), or a command it did not answer.</summary>
+    /// <summary>A show sent to the device (<see cref="VirtioGpu.SetScanoutBlob"/>): done once the device answered its flush.</summary>
+    public readonly struct VirtioGpuShow(VirtioGpuFenceTimeline display, long fence)
+    {
+        /// <summary>Blocks until the device answered; allocates nothing once warm.</summary>
+        /// <exception cref="VirtioGpuException">The device refused the show, or the display timeline failed.</exception>
+        /// <exception cref="TimeoutException">No answer within the timeline's backstop.</exception>
+        public void Wait() => display.Wait(fence);
+    }
+
     public sealed class VirtioGpuException(uint response, string message) : IOException(message)
     {
         public const uint Unspecified = 0x1200;

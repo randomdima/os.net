@@ -4,7 +4,7 @@ How the parts of the GPU stack that every backend shares can do less work per fr
 
 The Venus encoder and the virtio-gpu driver are out of scope, except where a change to the interface reaches them. GPU-Plan.md §4.5a's rules apply throughout: no device-visible memory on the GC heap, nothing allocated per frame or per submission, and ordinary code rather than workarounds for the JIT.
 
-**Status:** F0 done (2026-11-30); F1 next. Results in §9.
+**Status:** F0 and F1 done (2026-11-30); F2 next. Results in §9.
 
 ## 1. Problem
 
@@ -236,4 +236,11 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 
   The baseline gained `gpu_frame_cubes_ms` and `gpu_frame_text3d_ms`.
 - **UI engine: left for the next package.** Blazor Native's htmlview prints its GPU time per frame off screen (`--frames N`, since its commit 5df0417). The package os.net pins predates that, and the Blazor Native checkout had uncommitted work in progress, so it was not repacked. The step and its metric (`gpu_frame_ui_ms`, htmlview on `08-states.html`) come with the next pinned package.
+
+**F1 result (done, 2026-11-30).** A swapchain's presenter is a thread of its own that blocks; no frame waits for a thread-pool worker.
+
+- **Front end.** The presenter loop that `Task.Run` started, its `Pacer` thread and the `AsyncSignal` both used are gone. One thread per swapchain waits on the swapchain's monitor for a present, waits there with a timeout until the refresh is due, takes the image, waits for its rendering fence in 100 ms slices (so a stop is seen), then shows it. A stop pulses the monitor; `Close` joins the thread. The thread count per swapchain is unchanged (the pacer's thread became the presenter).
+- **Presentation port.** `IPresentationPort.ShowAsync` became `Show`, which returns once the device has taken the buffer, at most until the driver's timeout. The lease sends the show under its lock and waits outside it, so presents and mode changes never wait for the device's answer. The driver's `SetScanoutBlob` returns a `VirtioGpuShow` (the display timeline and the flush's fence) to wait on; nothing in the show path is asynchronous any more.
+- **Measured** (`make venus-test`, same host and setup as F0): every baseline within bounds; FIFO interval 16.66 ms (sd 0.51), present to shown 32.98 ms, show 1.87 ms; a frame on an idle swapchain shown 2.1 ms after its present; MAILBOX's newest shown 1.75 ms after its present (1.84 ms before), 0 errors, 0 B per frame.
+- **Tests.** `VulkanFrontEndTests` checks that every show comes from a thread outside the pool. Saturating the pool on purpose was not added to the guest suite: xunit and the host need the pool themselves, and the unit check pins the property that mattered.
 

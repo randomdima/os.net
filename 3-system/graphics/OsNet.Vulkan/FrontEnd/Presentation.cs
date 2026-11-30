@@ -1,9 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
-using System.Threading.Tasks;
-using System.Threading.Tasks.Sources;
 using OsNet.Devices;
+using OsNet.Drivers.Hardware;
 using OsNet.Vulkan.Backend;
 
 namespace OsNet.Vulkan.FrontEnd
@@ -55,28 +54,31 @@ namespace OsNet.Vulkan.FrontEnd
     /// <summary>
     /// A swapchain over a presentation port (GPU-Plan.md §4.0, OS-Plan.md D52): linear images whose memory the port shows
     /// in place (blob scanout), or, when it cannot, copies into the port's surface. A present queues the image behind a
-    /// fence of the presenting queue; a presenter loop (one per swapchain, its awaits pooled) waits for the display's next
-    /// refresh, takes the image, waits for its fence, then shows it, which frees the one shown before it. A present to an
-    /// idle swapchain is shown as soon as its rendering is done; the refresh rate only caps how often (Tech-Debt.md S41).
-    /// FIFO queues every present; MAILBOX keeps one, a newer present replacing it, so the app is never paced. Acquiring
-    /// takes an image that is neither queued nor shown (nor replaced and still rendering), so the image is free at once and
-    /// its semaphore and fence need no GPU work; in FIFO it blocks when every image is queued or shown, which paces the app
-    /// at the refresh rate.
+    /// fence of the presenting queue; the presenter, a thread of the swapchain's own that blocks (GPU-Perf-Plan.md F1),
+    /// waits for the display's next refresh, takes the image, waits for its fence, then shows it, which frees the one shown
+    /// before it. A present to an idle swapchain is shown as soon as its rendering is done; the refresh rate only caps how
+    /// often (Tech-Debt.md S41). FIFO queues every present; MAILBOX keeps one, a newer present replacing it, so the app is
+    /// never paced. Acquiring takes an image that is neither queued nor shown (nor replaced and still rendering), so the
+    /// image is free at once and its semaphore and fence need no GPU work; in FIFO it blocks when every image is queued or
+    /// shown, which paces the app at the refresh rate.
     /// </summary>
-    /// <remarks>Presenting and acquiring allocate nothing, but for an acquire stalled over a second, which logs; the loop's continuations run on the thread pool.</remarks>
+    /// <remarks>
+    /// Presenting and acquiring allocate nothing, but for an acquire stalled over a second, which logs. The presenter needs
+    /// no thread-pool worker, so a busy pool delays no frame (GPU-Plan V5 saw one starve it).
+    /// </remarks>
     internal sealed class Swapchain(Device device, Surface surface, IPresentationPort port, VkExtent2D extent, VkFormat format, bool scanout, bool mailbox)
         : DeviceChild(device)
     {
+        /// <summary>How long a presenter's wait for a rendering fence lasts before it looks whether it was stopped.</summary>
+        private const ulong FenceSliceNanoseconds = 100_000_000;
+
         private readonly object _lock = new object();
-        private readonly AsyncSignal _wake = new AsyncSignal();
-        private Pacer _pacer;
-        private Task _loop;
+        private Thread _presenter;
         private int[] _queue;
         private int _head, _count, _shown = -1;
-        /// <summary>Where the presenter loop is, and the image it took (-1 none), for <see cref="DescribeLocked"/>.</summary>
+        /// <summary>Where the presenter is, and the image it took (-1 none), for <see cref="DescribeLocked"/>.</summary>
         private volatile string _presenterStep = "idle";
         private volatile int _taken = -1;
-        private ValueTask _show;
         private long[] _presentedAt;
         private bool _closed, _lost;
         private long _nextDue;
@@ -127,37 +129,17 @@ namespace OsNet.Vulkan.FrontEnd
 
         public void Start()
         {
-            PrepareWaitEvent(_lock);
-            _pacer = new Pacer(_wake);
-            _loop = Task.Run(Present);
-        }
-
-        /// <summary>
-        /// Makes <paramref name="gate"/>'s wait event now: <c>System.Threading.Lock</c> makes it on its first contended wait,
-        /// 120 B on the waiting thread, and the app and the presenter take the swapchain's lock thousands of times a second
-        /// with MAILBOX, so an allocation-free frame would count it (Tech-Debt T21's pattern). Another thread tries the gate
-        /// for a millisecond while this one holds it.
-        /// </summary>
-        private static void PrepareWaitEvent(object gate)
-        {
-            lock (gate)
-            {
-                var contender = new Thread(() =>
-                {
-                    if (Monitor.TryEnter(gate, 1))
-                        Monitor.Exit(gate);
-                }) { IsBackground = true, Name = "vulkan lock warm-up" };
-                contender.Start();
-                contender.Join();
-            }
+            LockWaitEvents.Prepare(_lock);                  // the app and the presenter take it thousands of times a second with MAILBOX
+            _presenter = new Thread(Present) { IsBackground = true, Name = "swapchain presenter" };
+            _presenter.Start();
         }
 
         /// <summary>The presenter; if it fails, the swapchain is lost rather than leaving its app waiting for images forever.</summary>
-        private async Task Present()
+        private void Present()
         {
             try
             {
-                await PresentLoop();
+                PresentLoop();
             }
             catch (Exception e)
             {
@@ -230,7 +212,6 @@ namespace OsNet.Vulkan.FrontEnd
                     }
                     if (rendering == null)
                     {
-                        _wake.Set();        // every image is busy: make sure the presenter is looking (it re-checks and waits again)
                         // Bounded, so a lost port or device is noticed even if nothing pulses.
                         Monitor.Wait(_lock, (int)Math.Min(limit - waited, 100));
                         continue;
@@ -244,7 +225,7 @@ namespace OsNet.Vulkan.FrontEnd
         /// <summary>An acquire waiting this long logs the images' states once (Tech-Debt S44, S48: hangs not reproduced).</summary>
         private const long StalledAcquireMilliseconds = 1000;
 
-        /// <summary>Under the lock: each image's state (a replaced one's fence too), the one shown and the queue.</summary>
+        /// <summary>Under the lock: each image's state (a replaced one's fence too), the one shown, the queue and the presenter.</summary>
         private string DescribeLocked()
         {
             var text = new System.Text.StringBuilder(Mailbox ? "mailbox" : "fifo");
@@ -254,23 +235,10 @@ namespace OsNet.Vulkan.FrontEnd
                 if (States[i] == SwapchainImageState.Replaced)
                     text.Append(" (rendering ").Append(Fences[i].Signal.Status).Append(')');
             }
+            int taken = _taken;
             return text.Append("; shown ").Append(_shown).Append(", queued ").Append(_count).Append("; presenter: ").Append(_presenterStep)
-                .Append(_taken >= 0 ? $" (image {_taken}, rendering {Fences[_taken].Signal.Status})" : "").Append("; show ").Append(ShowState())
-                .Append("; pool: ").Append(ThreadPool.PendingWorkItemCount).Append(" items pending, ").Append(ThreadPool.ThreadCount).Append(" threads")
-                .Append("; status ").Append(Status()).ToString();
-        }
-
-        /// <summary>The awaited show's state: completed with its continuation not run is the thread pool's matter, not the device's.</summary>
-        private string ShowState()
-        {
-            try
-            {
-                return _show.IsCompleted ? "completed" : "pending";
-            }
-            catch (InvalidOperationException)
-            {
-                return "consumed";
-            }
+                .Append(taken >= 0 ? $" (image {taken}, rendering {Fences[taken].Signal.Status})" : "")
+                .Append(_presenter is { IsAlive: false } ? ", ended" : "").Append("; status ").Append(Status()).ToString();
         }
 
         public bool IsAcquired(uint index)
@@ -293,14 +261,13 @@ namespace OsNet.Vulkan.FrontEnd
                     _head = (_head + 1) % _queue.Length;
                     _count--;
                     _replaced++;
-                    Monitor.PulseAll(_lock);
                 }
                 States[index] = SwapchainImageState.Queued;
                 _presentedAt[index] = Stopwatch.GetTimestamp();
                 _queue[(_head + _count) % _queue.Length] = (int)index;
                 _count++;
+                Monitor.PulseAll(_lock);
             }
-            _wake.Set();
         }
 
         /// <summary>An acquired image given back unpresented (its present was refused).</summary>
@@ -314,56 +281,36 @@ namespace OsNet.Vulkan.FrontEnd
             }
         }
 
-        private async Task PresentLoop()
+        private void PresentLoop()
         {
             long interval = Stopwatch.Frequency * 1000 / Math.Max(Port.RefreshMillihertz, 1000);
             while (true)
             {
-                bool queued;
-                lock (_lock)
-                {
-                    if (_closed)
-                        return;
-                    queued = _count > 0;
-                }
-                if (!queued)
-                {
-                    _presenterStep = "waiting for a present";
-                    await _wake.WaitAsync();
-                    continue;
-                }
-                // Paced before the image is taken, so in MAILBOX the newest present at the refresh is the one shown.
-                long now = Stopwatch.GetTimestamp();
-                if (_nextDue != 0 && now < _nextDue - Stopwatch.Frequency / 1000)
-                {
-                    _pacer.WakeAt(_nextDue);
-                    _presenterStep = "pacing";
-                    await _wake.WaitAsync();
-                    continue;
-                }
                 int index;
                 lock (_lock)
                 {
-                    if (_count == 0)
+                    _presenterStep = "waiting for a present";
+                    while (!_closed && _count == 0)
+                        Monitor.Wait(_lock);
+                    if (_closed)
+                        return;
+                    // Paced before the image is taken, so in MAILBOX the newest present at the refresh is the one shown.
+                    long early = _nextDue - Stopwatch.Frequency / 1000 - Stopwatch.GetTimestamp();
+                    if (_nextDue != 0 && early > 0)
+                    {
+                        _presenterStep = "pacing";
+                        Monitor.Wait(_lock, (int)Math.Max(early * 1000 / Stopwatch.Frequency, 1));
                         continue;
+                    }
                     index = _queue[_head];
                     _head = (_head + 1) % _queue.Length;
                     _count--;
                     _taken = index;
+                    _presenterStep = "waiting for the taken image's rendering";
                 }
                 IGpuFence fence = Fences[index].Signal;
-                if (fence.Status == GpuWait.Timeout)
-                {
-                    try
-                    {
-                        _presenterStep = "waiting for the taken image's rendering";
-                        await fence.WaitAsync();
-                    }
-                    catch (Exception)
-                    {
-                        // Device loss: the status says so below.
-                    }
-                }
+                while (fence.Status == GpuWait.Timeout && !Volatile.Read(ref _closed))
+                    fence.Wait(FenceSliceNanoseconds);
                 if (fence.Status == GpuWait.Lost)
                 {
                     lock (_lock)
@@ -373,17 +320,16 @@ namespace OsNet.Vulkan.FrontEnd
                         return;
                     }
                 }
-                now = Stopwatch.GetTimestamp();
+                if (Volatile.Read(ref _closed))
+                    return;
+                long now = Stopwatch.GetTimestamp();
                 // A timeline at the refresh rate: late frames start it again rather than bunch up.
                 _nextDue = _nextDue == 0 || now - _nextDue > interval ? now + interval : _nextDue + interval;
                 try
                 {
                     _presenterStep = "showing the taken image";
                     if (Scanout)
-                    {
-                        _show = Port.ShowAsync(Buffers[index]);
-                        await _show;
-                    }
+                        Port.Show(Buffers[index]);
                     else
                         Copy(index);
                 }
@@ -445,16 +391,17 @@ namespace OsNet.Vulkan.FrontEnd
                 _closed = true;
                 Monitor.PulseAll(_lock);
             }
-            _wake.Set();
         }
 
-        /// <summary>Stops the presenter and waits up to <paramref name="timeout"/> for it (a fence it awaits ends with the device).</summary>
+        /// <summary>
+        /// Stops the presenter and waits up to <paramref name="timeout"/> for it: a show in progress ends with the device's
+        /// answer or the driver's timeout, a wait for rendering within a slice.
+        /// </summary>
         public void Close(TimeSpan timeout)
         {
             Stop();
-            if (_loop != null && !_loop.Wait(timeout))
+            if (_presenter != null && !_presenter.Join(timeout))
                 Console.WriteLine("vulkan: a swapchain's presenter did not stop within " + timeout.TotalSeconds + " s");
-            _pacer?.Dispose();
         }
 
         /// <summary>The swapchain's frames as the display saw them: count, the interval between shows, the time from present to shown.</summary>
@@ -475,113 +422,6 @@ namespace OsNet.Vulkan.FrontEnd
                        $"present to shown {_latencyTicks / (double)frames * 1000 / frequency:F2} ms (max {_maxLatency * 1000.0 / frequency:F2}), " +
                        $"{_errors} errors{(_lastError != null ? " (" + _lastError + ")" : "")}";
             }
-        }
-    }
-
-    /// <summary>
-    /// Sets a signal at a given time, from a thread of its own that sleeps until then: the kernel's sleep, not a
-    /// System.Threading.Timer, whose one lost firing would leave the presenter, and the app acquiring, waiting forever
-    /// (seen once in GPU-Plan V4's testing). Allocates nothing per request.
-    /// </summary>
-    internal sealed class Pacer : IDisposable
-    {
-        private readonly object _lock = new object();
-        private readonly AsyncSignal _signal;
-        private long _due;
-        private bool _stopped;
-
-        public Pacer(AsyncSignal signal)
-        {
-            _signal = signal;
-            new Thread(Run) { IsBackground = true, Name = "swapchain pacer" }.Start();
-        }
-
-        /// <summary>Sets the signal at <paramref name="timestamp"/> (<see cref="Stopwatch"/> ticks), replacing an earlier request.</summary>
-        public void WakeAt(long timestamp)
-        {
-            lock (_lock)
-            {
-                _due = timestamp;
-                Monitor.Pulse(_lock);
-            }
-        }
-
-        private void Run()
-        {
-            while (true)
-            {
-                long due;
-                lock (_lock)
-                {
-                    while (_due == 0 && !_stopped)
-                        Monitor.Wait(_lock);
-                    if (_stopped)
-                        return;
-                    due = _due;
-                    _due = 0;
-                }
-                long milliseconds = (due - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency;
-                if (milliseconds > 0)
-                    Thread.Sleep((int)milliseconds);
-                _signal.Set();
-            }
-        }
-
-        public void Dispose()
-        {
-            lock (_lock)
-            {
-                _stopped = true;
-                Monitor.Pulse(_lock);
-            }
-        }
-    }
-
-    /// <summary>An auto-reset signal one consumer awaits; reused, so awaiting it allocates nothing.</summary>
-    internal sealed class AsyncSignal : IValueTaskSource
-    {
-        private readonly Lock _lock = new Lock();
-        private ManualResetValueTaskSourceCore<bool> _core = new ManualResetValueTaskSourceCore<bool> { RunContinuationsAsynchronously = true };
-        private bool _set, _waiting;
-
-        public ValueTask WaitAsync()
-        {
-            lock (_lock)
-            {
-                if (_set)
-                {
-                    _set = false;
-                    return default;
-                }
-                _waiting = true;
-                return new ValueTask(this, _core.Version);
-            }
-        }
-
-        public void Set()
-        {
-            lock (_lock)
-            {
-                if (!_waiting)
-                {
-                    _set = true;
-                    return;
-                }
-                _waiting = false;
-                _core.SetResult(true);
-            }
-        }
-
-        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
-
-        public void OnCompleted(Action<object> continuation, object state, short token, ValueTaskSourceOnCompletedFlags flags)
-            => _core.OnCompleted(continuation, state, token, flags);
-
-        public void GetResult(short token)
-        {
-            _core.GetResult(token);
-            lock (_lock)
-                _core.Reset();
         }
     }
 }
