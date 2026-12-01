@@ -16,6 +16,8 @@
          on 5556). The port is fixed in the test image, so runs needing it take turns. -->
     <WithEcho>3-system/io/network/tools/echo-server/with-echo-server.sh 5555</WithEcho>
     <_Qemu>common/tools/qemu.sh --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
+    <!-- Runs a file-based C# tool (a .cs file with a dotnet run shebang line), compiled on its first run and cached. -->
+    <_RunFile>&quot;$(Dotnet)&quot; run --file</_RunFile>
     <_SystemTest>python3 -I common/tests/system-test.py $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
   </PropertyGroup>
 
@@ -28,9 +30,7 @@
 
   <!-- The repository's own rules (Restructure-Plan.md §4.1): folders, layer references, Markdown links. -->
   <Target Name="TreeCheck">
-    <Exec Command="python3 -I common/build/check-structure.py" />
-    <Exec Command="python3 -I common/build/check-layers.py" />
-    <Exec Command="python3 -I common/build/check-links.py" />
+    <Exec Command="$(_RunFile) common/build/tree-check.cs" />
   </Target>
 
   <!-- Each layer's unit tests on stock .NET. The generated Vulkan types and Venus encoder
@@ -130,7 +130,7 @@
 
   <!-- Network and HTTP measurements on the normal image (system-test.py in its bench mode): boot time to the host's shell,
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
-       Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.py build/serial-bench.log
+       Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.cs build/serial-bench.log
        build/kernel/osnet-kernel.elf). -->
   <Target Name="NetBench" DependsOnTargets="Images;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)bench-disk.img" />
@@ -163,8 +163,8 @@
        commit what changed. The JIT-EE callback table (its slot order is the JIT wrapper's ABI) and the type system's file
        list. -->
   <Target Name="Regen" DependsOnTargets="FetchRuntimeSources">
-    <Exec Command="python3 -I 2-runtime/code/jit/gen-jit-callbacks.py $(RuntimeSources)" />
-    <Exec Command="python3 -I 2-runtime/types/tools/gen-typesystem-sources/gen-typesystem-sources.py $(RuntimeSources)" />
+    <Exec Command="$(_RunFile) 2-runtime/code/tools/gen-jit-callbacks.cs -- $(RuntimeSources)" />
+    <Exec Command="$(_RunFile) 2-runtime/types/tools/gen-typesystem-sources/gen-typesystem-sources.cs -- $(RuntimeSources)" />
   </Target>
 
   <Target Name="VenusProtocol">

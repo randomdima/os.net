@@ -164,7 +164,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
                            Tech-Debt.md (ID index once split), Restructure-Plan.md
   build/                   the image's and the tests' targets, layer and structure checks
                            ← qemu.sh, fetch-runtime-sources.sh
-  tools/                   symbolize.sh, profile-report.py
+  tools/                   symbolize.sh, profile-report.cs, qemu-monitor.cs
   tests/                   system-test runner; cases are registered per slice   ← framework part of system-test.py
   paths/                   feature-path walkthroughs across layers (input, storage, network, graphics, app lifecycle)
   third_party/             fonts/terminus (used by the 1-boot console and the 3-system display)
@@ -193,11 +193,11 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
                            Runtime-Perf-Plan.md
   types/  [5]              upstream/ (TypeSystem, Compiler, MetadataTransform), loader/ (AppTypeSystemContext,
                            AppTypeLoader, RuntimeTypes, TypeHeap), reflection/ (AppReflection), tools/ (MetadataGen,
-                           gen-typesystem-sources.py), tests/ (TypeSystemTests, BindingTests)
+                           gen-typesystem-sources.cs), tests/ (TypeSystemTests, BindingTests)
   code/  [6]               jit/ (Runtime/Jit, JitHost.*, MethodEntryPoints, VirtualInvokeStub, RetiredCode),
                            jit-native/ (native/jit), codecache/ (Execution/Caching), frames/ (JitFrames,
                            StackTraceNames, JitFailure, System.Private.StackTraceMetadata, JIT-frame GC roots),
-                           tools/ (build-native-jit.sh, build-libm.sh, fetch-musl.sh, gen-jit-callbacks.py, jit-layout,
+                           tools/ (build-native-jit.sh, build-libm.sh, fetch-musl.sh, gen-jit-callbacks.cs, jit-layout,
                            spikes/s1-clrjit), tests/ (CodeGenerationTests, CodeCacheTests, VectorRegisters;
                            apps Objects, Derived, Fault)   GC-Roots-Plan.md
   contexts/  [4]           loading/ (LoadContext*, AssemblyRequests, AppClassLibrary, AddressMap), isolation/
@@ -226,7 +226,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
   graphics/  [5]           display/ (Edid, FirmwareFramebuffer, TextScreen, PsfFont, ScreenService), virtio-gpu/
                            (VirtioGpu*, Venus.cs), vulkan/ (OsNet.Vulkan, VulkanService, GpuCommands,
                            SelfTestService.Gpu*/Vulkan), tools/ (gen-venus.py, venus-subset.txt, venus-vectors,
-                           venus-guest*, spirv-cs.py, venus-protocol), tests/ (DisplayTests, VirtioGpuTests,
+                           venus-guest*, venus-protocol), tests/ (DisplayTests, VirtioGpuTests,
                            VenusEncoderTests, VenusReferenceStreams, VulkanFrontEndTests)   GPU-Plan.md (V0–V4)
 
 4-apps/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.targets
@@ -352,13 +352,13 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
 5. **Splitting UiTests.** Decided: one project, grouped by area inside (engine, interaction, components, hosting).
 6. **System-test case registration.** Decided: neither. The system test boots the whole stack and drives apps of every layer, so by rule 5 it is a cross-layer suite and stays whole in `common/tests`; its steps run in order in one boot, and each names the plan stage it checks.
 7. **Fixtures that reference upper layers.** Decided: rule 5; `Hostile` is in `4-apps/ipc/tests` beside `Greeting`, and `CrossCallTests` in `4-apps/ipc/tests/unit`.
-8. **Index files.** Decided: build manifests (`*.csproj`, `*.mk`, `Directory.Build.*`) count as index files; `common/build/check-structure.py` allows them.
+8. **Index files.** Decided: build manifests (`*.csproj`, `*.mk`, `Directory.Build.*`) count as index files; `common/build/check-structure.py` (since Build-Plan M4 `common/build/tree-check.cs`) allows them.
 
 ## 12. Progress
 
 As of 2026-11-29, on master. Each stage was checked with `dotnet build -t:Check` (and `venus-test` where the host GPU was quiet enough).
 
-- **Stage 0, done.** Baseline recorded; in-flight work committed; `common/build/check-structure.py`, `check-layers.py` and `check-links.py`; tools find the root by `global.json`.
+- **Stage 0, done.** Baseline recorded; in-flight work committed; `common/build/check-structure.py`, `check-layers.py` and `check-links.py` (one C# file since Build-Plan M4, `tree-check.cs`); tools find the root by `global.json`.
 - **Stage 1, done.** Plans moved under their own names (decided: names are unique and stable, so references by name need no rewrite). `OS-Plan.md` stays whole in `common/`; the README became the index, its status log `common/Status.md`, its nucleus rules `1-boot/README.md`.
 - **Stages 2–4, done.** Every layer moved; each move is a renames-only commit followed by the path fixes, so history follows the files. The tree meets §4.1 everywhere (`dotnet build -t:TreeCheck`, in the unit tier, enforcing).
   - Deviations from §5: projects keep their names as folder names; `OsNet.Drivers`, `OsNet.Runtime` and `OsNet.Abstractions` sit whole in `3-system/common`, `OsNet.Host` in `3-system/host` (grouped by slice inside); the reference pages sit beside their images (`/disk/pages/*.png`, the HTML changed accordingly); `KernelTests.cs` (the in-image runner, with the M1 suites) sits in `2-runtime/common/image`.

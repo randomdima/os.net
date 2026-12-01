@@ -6,7 +6,7 @@ What the JIT world needs from the nucleus: types loaded from IL, code compiled b
 |---|---|---|
 | `common/` | `engine/` (execution engine, system-host start, statics), `image/` (`KernelMain`, the recovery shell, the in-image test runner), `System.Private.StackTraceMetadata` (the app world's substitute), `tests/` (the layer's unit-test runner, engine suites, the basic IL fixtures and benchmarks) | [Runtime-Perf-Plan.md](common/Runtime-Perf-Plan.md) |
 | `types/` | `upstream/` (ILC's type system, compiler pieces, metadata transform), `loader/` (app type system, type loader, runtime types, type heap), `reflection/`, `tools/` (MetadataGen, the type-system source list) | |
-| `code/` | `jit/` (JIT host, RyuJIT glue, entry points, stubs, tiering), `jit-native/` (C/C++ glue, its build, libm), `codecache/`, `frames/` (JIT frames, stack-trace names, compilation failures), `tools/` (JIT-EE layout probe, the S1 spike) | [GC-Roots-Plan.md](code/GC-Roots-Plan.md) |
+| `code/` | `jit/` (JIT host, RyuJIT glue, entry points, stubs, tiering), `jit-native/` (C/C++ glue, its build, libm), `codecache/`, `frames/` (JIT frames, stack-trace names, compilation failures), `tools/` (the JIT-EE callback table's generator) | [GC-Roots-Plan.md](code/GC-Roots-Plan.md) |
 | `contexts/` | `loading/` (load contexts, assembly requests, app class library, CoreLib, address map), `isolation/`, `unloading/` | |
 | `threading/` | `app-threads/` (app threads, scheduling redirects, continuations) | |
 | `abi/` | `system-native/` (the `SystemNative_*` the nucleus serves), `exports/` (kernel and load-context exports, native binding, the export table) | |

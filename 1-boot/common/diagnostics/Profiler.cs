@@ -8,7 +8,7 @@ namespace OsNet.Kernel.Diagnostics
     /// <summary>
     /// Sampling profiler: every CPU's timer tick records the interrupted instruction address and two return
     /// addresses from the frame-pointer chain. The report names JIT-compiled code itself and lists kernel addresses
-    /// for common/tools/profile-report.py to resolve against the ELF.
+    /// for common/tools/profile-report.cs to resolve against the ELF.
     /// </summary>
     /// <remarks>
     /// <para>Enabled by the <c>profile</c> command-line flag; the test run starts a new window at its beginning and

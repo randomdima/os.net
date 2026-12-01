@@ -45,8 +45,8 @@ for arg in "$@"; do
         *) image=$arg ;;
     esac
 done
+root=$(cd "$(dirname "$0")/../.." && pwd)
 if [[ -z "$image" ]]; then
-    root=$(cd "$(dirname "$0")/../.." && pwd)
     image=$root/build/osnet.iso
     disk=${disk:-$root/build/osnet-disk.img}
 fi
@@ -136,15 +136,7 @@ if (( ! test_mode )); then
 fi
 
 send_nmi() {
-    python3 -I - "$1" <<'PYTHON'
-import socket, sys, time
-monitor = socket.socket(socket.AF_UNIX)
-monitor.settimeout(5)
-monitor.connect(sys.argv[1])
-monitor.recv(4096)
-monitor.sendall(b"nmi\n")
-time.sleep(0.5)
-PYTHON
+    "$root/common/tools/qemu-monitor.cs" "$1" nmi
 }
 
 # QEMU stays in this script's process group (no job control), so its stdio serial keeps the terminal (VS Code's

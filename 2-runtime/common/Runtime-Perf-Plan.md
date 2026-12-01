@@ -55,7 +55,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 ## 4. Stages and key design decisions
 
 - **S0: measure** (done: results and the new order in §8). Build the microbenchmark app and its `bench` registration.
-  - Capture profiles of the four workloads with the existing sampling profiler (`1-boot/common/diagnostics/Profiler.cs`, the `profile` flag, `common/tools/profile-report.py`).
+  - Capture profiles of the four workloads with the existing sampling profiler (`1-boot/common/diagnostics/Profiler.cs`, the `profile` flag, `common/tools/profile-report.cs`).
   - Add a switch that measures the D40 tax, and record KVM numbers if a host allows it.
   - Output: a ranked list of where steady-state time goes. It may reorder S1–S6.
 - **S1: code-generation information (E13)** (done for the type-based answers: results in §9).
@@ -147,7 +147,7 @@ S0 is done. Where steady-state time goes, measured under KVM: calls, then the en
   - The host shell's `profile start|report` opens and reports a sampling window. `dotnet build -t:NetBench -p:Profile=1` uses it to profile 4-apps/web/Web's warmed-up load alone.
   - The tests' window now starts at the first test.
   - Ticks fall on a fixed 2 ms grid. Before, a CPU the scheduler re-armed more often than every 10 ms was never sampled: the first HTTP profile had 51 samples in 15 s.
-  - `common/tools/profile-report.py` sums samples into categories by innermost frame.
+  - `common/tools/profile-report.cs` sums samples into categories by innermost frame.
 - **Other knobs:**
   - `jit-code=TEXT` logs the code of matching methods in hex, for disassembly on the development machine.
   - `bench.alloc=MIB` sets the allocation benchmark's size: P4's 48 MiB takes milliseconds under KVM.

@@ -16,7 +16,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 
 ## Layers
 
-The repository is four layers, each depending only on the ones below it, plus `common/` for what spans them ([Restructure-Plan.md](common/Restructure-Plan.md), OS-Plan.md §3.14). Each layer is split into vertical slices; a feature keeps its slice name in every layer it reaches, so its path can be followed down or up. Each folder holds at most six subfolders, and a folder with subfolders holds only its index (`README.md`, build manifests) and docs of its own level (`common/build/check-structure.py`).
+The repository is four layers, each depending only on the ones below it, plus `common/` for what spans them ([Restructure-Plan.md](common/Restructure-Plan.md), OS-Plan.md §3.14). Each layer is split into vertical slices; a feature keeps its slice name in every layer it reaches, so its path can be followed down or up. Each folder holds at most six subfolders, and a folder with subfolders holds only its index (`README.md`, build manifests) and docs of its own level (`common/build/tree-check.cs`).
 
 | Layer | Holds | Compiled |
 |---|---|---|
@@ -69,7 +69,7 @@ The build is MSBuild ([common/Build-Plan.md](common/Build-Plan.md)): `dotnet bui
 | `dotnet build -t:Kernel -p:Tests=bench -p:Smp=4` | Scheduling benchmarks (`bench.*`, `2-runtime/threading/tests/apps/SchedBench`): prime counting on `Parallel.For` and on plain threads, parallel allocation, queued work behind blocked pool workers, bytes per blocked thread, memset/memmove. The plain suites skip them. |
 | `dotnet build -t:NetBench` | Boot time to the host's shell, `net bench` (TCP throughput through the host's echo server and over loopback, round trips) and 4-apps/web/Web's HTTP latency and throughput through the port forward |
 | `dotnet build -p:Cmdline=jitcache=off && common/tools/qemu.sh` | Boot without linking cached code (`jitcache-trace` logs what a cache image refuses and what cannot be cached) |
-| `dotnet build -t:Kernel -p:Profile=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `common/tools/profile-report.py build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
+| `dotnet build -t:Kernel -p:Profile=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `common/tools/profile-report.cs build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
 | `dotnet build -p:Cmdline=crash && common/tools/qemu.sh` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `common/tools/qemu.sh --gdb` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
 | `3-system/graphics/tools/venus-guest/venus-guest.sh` | The Venus reference (GPU-Plan.md V0): a Fedora Cloud guest (downloaded into `.tmp/venus/`) with QEMU's Venus device prints `vulkaninfo --summary` and checks host-visible memory, then powers off |

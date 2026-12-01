@@ -26,14 +26,22 @@ warnings=(-Wno-invalid-offsetof -Wno-unused-parameter -Wno-unknown-pragmas -Wno-
           -Wno-null-conversion -Wno-return-type -Wno-switch -Wno-unused-private-field)
 cxx=(clang++ -std=c++17 -fno-rtti -fno-exceptions "${codegen[@]}" "${defines[@]}" "${includes[@]}" "${warnings[@]}")
 
-gc_sources=$(python3 -I - "$src/coreclr/gc/CMakeLists.txt" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read()
-for name in ("GC_SOURCES", "GC_WKS_SVR_SOURCES"):
-    block = re.search(r"set\s*\(\s*" + name + r"\s(.*?)\)", text, re.S).group(1)
-    print("\n".join("coreclr/gc/" + t for t in block.split() if t.endswith(".cpp")))
-PY
-)
+# The .cpp files of CMake `set(NAME ...)` lists, prefixed: cmake_sources CMAKELISTS PREFIX NAME...
+cmake_sources() {
+    local text re name token
+    local -a tokens
+    text=$(<"$1")
+    for name in "${@:3}"; do
+        re="set[[:space:]]*\([[:space:]]*$name[[:space:]]([^)]*)\)"
+        [[ $text =~ $re ]] || { echo "${0##*/}: no set($name ...) in $1" >&2; return 1; }
+        read -r -d '' -a tokens <<< "${BASH_REMATCH[1]}" || true
+        for token in "${tokens[@]}"; do
+            if [[ $token == *.cpp ]]; then echo "$2$token"; fi
+        done
+    done
+}
+
+gc_sources=$(cmake_sources "$src/coreclr/gc/CMakeLists.txt" coreclr/gc/ GC_SOURCES GC_WKS_SVR_SOURCES)
 
 jobs=()
 for f in $gc_sources; do jobs+=("$src/$f"); done

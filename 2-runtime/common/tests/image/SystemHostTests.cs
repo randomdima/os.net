@@ -11,7 +11,7 @@ namespace OsNet.Kernel.Testing
     {
         /// <summary>
         /// No shell; the network configured before the host reports started, its resolver asking the host-side test DNS
-        /// server (3-system/io/network/tools/echo-server/echo-server.py on the echo port + 1, reached as 10.0.2.2). The self-tests run on the kernel
+        /// server (3-system/io/network/tools/echo-server on the echo port + 1, reached as 10.0.2.2). The self-tests run on the kernel
         /// command line's <c>test</c> flag and report through OsNetHost_TestResult.
         /// </summary>
         private const string Options = "Shell.Enabled=false Network.WaitForAddress=true Network.Dns.Server=10.0.2.2 Network.Dns.Port=5556";

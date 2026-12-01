@@ -33,14 +33,22 @@ cxx=("${shim[@]}" -include jitpch.h)   # the JIT's precompiled header, implicit 
 # C++ uses the host's standard headers (declarations only; nothing from libstdc++ is linked). C is freestanding.
 cc=(clang -std=c11 -ffreestanding "${codegen[@]}" -I"$here/2-runtime/code/jit-native" -Wno-unused-parameter)
 
-jit_sources=$(python3 -I - "$src/coreclr/jit/CMakeLists.txt" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read()
-for name in ("JIT_SOURCES", "JIT_NATIVE_TARGET_SOURCES", "JIT_AMD64_SOURCES"):
-    block = re.search(r"set\s*\(\s*" + name + r"\s(.*?)\)", text, re.S).group(1)
-    print("\n".join("coreclr/jit/" + t for t in block.split() if t.endswith(".cpp")))
-PY
-)
+# The .cpp files of CMake `set(NAME ...)` lists, prefixed: cmake_sources CMAKELISTS PREFIX NAME...
+cmake_sources() {
+    local text re name token
+    local -a tokens
+    text=$(<"$1")
+    for name in "${@:3}"; do
+        re="set[[:space:]]*\([[:space:]]*$name[[:space:]]([^)]*)\)"
+        [[ $text =~ $re ]] || { echo "${0##*/}: no set($name ...) in $1" >&2; return 1; }
+        read -r -d '' -a tokens <<< "${BASH_REMATCH[1]}" || true
+        for token in "${tokens[@]}"; do
+            if [[ $token == *.cpp ]]; then echo "$2$token"; fi
+        done
+    done
+}
+
+jit_sources=$(cmake_sources "$src/coreclr/jit/CMakeLists.txt" coreclr/jit/ JIT_SOURCES JIT_NATIVE_TARGET_SOURCES JIT_AMD64_SOURCES)
 
 jobs=()
 add() { jobs+=("$1|$2"); }

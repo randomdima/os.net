@@ -2,7 +2,7 @@
 
 What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); open defects are in [Tech-Debt.md](Tech-Debt.md).
 
-**The build on MSBuild ([Build-Plan.md](Build-Plan.md)): done.** `dotnet build` at the root (`OsNet.proj`) builds every project, the kernel and the images; the test tiers are its targets (`dotnet build -t:Check`), interactive boots `common/tools/qemu.sh`. Make is gone (OS-Plan D66).
+**The build on MSBuild ([Build-Plan.md](Build-Plan.md)): done.** `dotnet build` at the root (`OsNet.proj`) builds every project, the kernel and the images; the test tiers are its targets (`dotnet build -t:Check`), interactive boots `common/tools/qemu.sh`. Make is gone (OS-Plan D66). The project's own Python moves to C# (M4–M6): M4, the build's and the tools' Python, is done.
 
 **virtio-gpu 2D, 3D plumbing, Vulkan compute, graphics, presentation and their test harness (GPU-Plan V0–V5, the virtual track): done.** [GPU-Plan.md](../3-system/graphics/GPU-Plan.md) starts with QEMU's virtual GPU; the hardware track (G0 onwards) waits for its gates.
 - V0: QEMU's Venus device runs under KVM with the host's RADV behind it, shown by a Linux reference guest (`3-system/graphics/tools/venus-guest/venus-guest.sh`).

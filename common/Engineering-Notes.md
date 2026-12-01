@@ -9,6 +9,8 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - The image targets are incremental by `Inputs`/`Outputs`, so a step that leaves its output untouched when nothing changed (a fetch script's stamp, a list file written only when different) must not touch it either, or everything after it reruns. The disk and ISO targets also take `common/build/image.targets` itself as an input: editing it, even a comment, rebuilds the images and retrains the boot image's JIT cache (one headless boot).
 - The test tiers are targets of `OsNet.proj` (`common/build/tests.targets`); an `Exec` that runs QEMU or a test script sets `IgnoreStandardErrorWarningFormat`, or a serial line that looks like `error: …` fails the build. Interactive boots are `common/tools/qemu.sh` after a build: MSBuild gives a tool no terminal input.
 - MSBuild splits `-p:` values at commas and semicolons: `-p:Tests=runtime.%2Cgc.` (spaces are fine; quote the value for the shell).
+- The project's tools are C#, not Python (Build-Plan M4–M6): a single-file tool is a file-based program (`common/build/tree-check.cs`, `common/tools/profile-report.cs`), run as `./tool.cs ARGS` or `dotnet run --file tool.cs -- ARGS`. At the root a bare `dotnet run tool.cs` picks `OsNet.proj` instead and fails, so the shebang line is `#!/usr/bin/env -S dotnet run --file`. The repository's `Directory.Build.props` applies to them: the analyzers require that `#!` line (CA2266), nullable is off unless the file says `#:property Nullable=enable`, and the outputs go to `build/bin/<file name>/`. The first run after a change compiles (a few seconds); later ones start in about 0.05 s.
+- An XML comment cannot contain `--` (MSB4024): describe a command-line option in a targets file's comment in words.
 - An MSBuild worker node that is reused across builds can be left broken: once, every node of a build started from make died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found.
 
 ## The shell around QEMU
@@ -35,7 +37,7 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 | `unload-check` | keeps reclaimed type chunks mapped, walks the heap at each full GC for objects of collected contexts' types, and names freed JIT frames in panics |
 | `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |
 | `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`dotnet build -t:GcStress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
-| `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report.py LOG build/kernel/osnet-kernel.elf` symbolises |
+| `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report.cs LOG build/kernel/osnet-kernel.elf` symbolises |
 
 ## Runtime invariants
 

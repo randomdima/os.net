@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The host side of the network tests (with-echo-server.sh starts it beside QEMU); runs on the development machine's stock .NET. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>echo-server</AssemblyName>
+    <RootNamespace>OsNet.Tools.EchoServer</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>
