@@ -16,7 +16,8 @@ namespace OsNet.SystemTest
     /// (common/build/reload.targets) as a RAM disk: reloads in a row, each marked on its command line and passing the kernel
     /// suites with every CPU online and the same RAM in its memory map, with HTTP traffic through the port forward in flight;
     /// the RAM disk's contents, the address and the previous boot's log carried over; corrupt images refused; an
-    /// unconfirmed trial and a panic on trial resetting into the ISO; and reload against cold boot timed.
+    /// unconfirmed trial and a panic on trial resetting into the ISO; and reload against cold boot timed. One reload, two
+    /// refusals and the unconfirmed trial are driven by osnet-remote alone, as an agent drives the device (A3 and A4).
     /// </summary>
     internal static partial class Reload
     {
@@ -29,18 +30,32 @@ namespace OsNet.SystemTest
 
         private static readonly byte[] Prompt = Machine.Prompt;
 
+        /// <summary>How long one osnet-remote command may take: a reload's upload, the new boot and the confirm.</summary>
+        private static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(StepSeconds);
+
         [GeneratedRegex(@"memory map: (\d+) KiB of RAM")]
         private static partial Regex RamLine();
 
         [GeneratedRegex(@"address (\d+\.\d+\.\d+\.\d+)")]
         private static partial Regex AddressLine();
 
+        /// <summary>osnet-remote reload's upload line: how many of the image's files it sent.</summary>
+        [GeneratedRegex(@"^upload: .*, (?<sent>\d+) of \d+ files sent", RegexOptions.Multiline)]
+        private static partial Regex UploadLine();
+
         /// <summary>4-apps/web/Httpd's page for "/", which carries a request number and the time: every byte else is fixed.</summary>
         [GeneratedRegex(@"\AHello from os\.net httpd: / \(request \d+, 4 CPUs, \d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ\)\n\z")]
         private static partial Regex Page();
 
-        public static void Run(Machine machine, double coldBootSeconds, List<string> failures)
+        /// <param name="remote">osnet-remote against the admin service's forward.</param>
+        /// <param name="images">The build's reload images (build/reload): run, and the corrupt-sum and corrupt-elf the tier's disk also holds.</param>
+        public static void Run(Machine machine, double coldBootSeconds, RemoteClient remote, string images, List<string> failures)
         {
+            if (remote == null)
+            {
+                failures.Add("--reload needs --remote=CLIENT (osnet-remote.dll)");
+                return;
+            }
             int bootStart = 0;
             string ram = Ram(machine, bootStart);
             string address = Address(machine, failures);
@@ -105,6 +120,10 @@ namespace OsNet.SystemTest
             if (failures.Count > 0)
                 return;
 
+            ClientReload(machine, remote, images, failures);
+            if (failures.Count > 0)
+                return;
+
             // Time to the shell: a reload without the suites against the cold boot.
             double sent = Clock.Seconds;
             int timed = ReloadInto(machine, $"reload {Image} --no-trial marker=timed", "marker=timed", failures);
@@ -114,8 +133,18 @@ namespace OsNet.SystemTest
             string jumpToPrompt = JumpToPrompt(machine, timed);
             Console.WriteLine(FormattableString.Invariant($"reload-test: reload to the shell {reloadSeconds:F1} s ({jumpToPrompt}); cold boot to the shell {coldBootSeconds:F1} s"));
 
-            // An unconfirmed trial resets: the machine boots the ISO again, which knows nothing of the reload.
-            int trial = ReloadInto(machine, $"reload {Image} --trial=20 marker=unconfirmed", "marker=unconfirmed", failures);
+            // An unconfirmed trial resets: the machine boots the ISO again, which knows nothing of the reload. Driven by the
+            // client with its default image, which it sent before: nothing to send again.
+            int beforeTrial = machine.Transcript.Length;
+            RemoteClient.Result unconfirmed = remote.Run(ClientTimeout, "reload", "--trial=20", "--no-confirm", "--", "marker=unconfirmed");
+            Report(unconfirmed);
+            if (unconfirmed.ExitCode != 0 || !unconfirmed.Output.Contains("confirm: not asked", StringComparison.Ordinal)
+                || UploadLine().Match(unconfirmed.Output) is not { Success: true } upload || upload.Groups["sent"].Value != "0")
+            {
+                failures.Add(unconfirmed.Describe("osnet-remote reload --trial=20 --no-confirm (the default image, nothing sent, not confirmed)"));
+                return;
+            }
+            int trial = AwaitNewBoot(machine, beforeTrial, "osnet-remote reload --no-confirm", "marker=unconfirmed", giveUpAtPrompt: false, failures);
             if (trial < 0)
                 return;
             if (!BackToTheIso(machine, "reload: trial expired", trial, failures))
@@ -146,7 +175,16 @@ namespace OsNet.SystemTest
         {
             int before = machine.Transcript.Length;
             machine.Send(command);
-            if (machine.ReadUntil("os.net: reloading"u8.ToArray(), giveUpAt: Prompt) == null)
+            return AwaitNewBoot(machine, before, command, marker, giveUpAtPrompt: true, failures);
+        }
+
+        /// <summary>
+        /// The boot a reload started after <paramref name="before"/>, up to its prompt: the transcript offset where it began,
+        /// or -1. A prompt before the jump means a refusal when the reload was typed (<paramref name="giveUpAtPrompt"/>).
+        /// </summary>
+        private static int AwaitNewBoot(Machine machine, int before, string command, string marker, bool giveUpAtPrompt, List<string> failures)
+        {
+            if (machine.ReadUntil("os.net: reloading"u8.ToArray(), giveUpAt: giveUpAtPrompt ? Prompt : null, start: before) == null)
             {
                 failures.Add($"'{command}': no reload ({Tail(machine, before)})");
                 return -1;
@@ -165,6 +203,64 @@ namespace OsNet.SystemTest
                 return -1;
             }
             return start;
+        }
+
+        /// <summary>
+        /// osnet-remote's reload end to end: an image refused on this side by its own sums and one the machine refuses, the
+        /// boot running on after both; then the run image sent to /disk/reload/run, reloaded into, told by its mark and
+        /// confirmed, all by the client; and the previous boot's log read back with <c>log --previous</c>.
+        /// </summary>
+        private static void ClientReload(Machine machine, RemoteClient remote, string images, List<string> failures)
+        {
+            RemoteClient.Result ready = remote.Run(ClientTimeout, "wait", "--timeout=60");
+            if (ready.ExitCode != 0)
+            {
+                failures.Add(ready.Describe("osnet-remote wait"));
+                return;
+            }
+            string boot = ready.Output.Trim();
+
+            RemoteClient.Result local = remote.Run(ClientTimeout, "reload", Path.Combine(images, "corrupt-sum"));
+            Report(local);
+            if (local.ExitCode != 1 || !local.Errors.Contains("the image is refused here: checksum mismatch: boot/osnet-kernel.elf", StringComparison.Ordinal))
+                failures.Add(local.Describe("osnet-remote reload of corrupt-sum (refused here, exit 1)"));
+            RemoteClient.Result refused = remote.Run(ClientTimeout, "reload", Path.Combine(images, "corrupt-elf"));
+            Report(refused);
+            if (refused.ExitCode != 1 || !refused.Errors.Contains("reload refused: the nucleus: not an ELF file", StringComparison.Ordinal))
+                failures.Add(refused.Describe("osnet-remote reload of corrupt-elf (refused by the machine, exit 1)"));
+            RemoteClient.Result still = remote.Run(ClientTimeout, "wait", "--timeout=10");
+            if (still.Output.Trim() != boot)
+                failures.Add($"after the refused images: boot {still.Output.Trim()}, not the same {boot}");
+            if (failures.Count > 0)
+                return;
+
+            int before = machine.Transcript.Length;
+            RemoteClient.Result reload = remote.Run(ClientTimeout, "reload", Path.Combine(images, "run"), "--", "marker=client");
+            Report(reload);
+            if (reload.ExitCode != 0 || !reload.Output.Contains("confirm: ", StringComparison.Ordinal) || !reload.Output.Contains("reload: boot confirmed", StringComparison.Ordinal))
+            {
+                failures.Add(reload.Describe("osnet-remote reload of run"));
+                return;
+            }
+            int start = AwaitNewBoot(machine, before, "osnet-remote reload", "marker=client", giveUpAtPrompt: false, failures);
+            if (start < 0)
+                return;
+            if (machine.ReadUntil("reload: boot confirmed"u8.ToArray(), start: start) == null)
+                failures.Add("osnet-remote reload: no 'reload: boot confirmed' in the new boot's log");
+
+            RemoteClient.Result previous = remote.Run(ClientTimeout, "log", "--previous");
+            string[] expected = ["admin: shell: reload /disk/reload/run reload.mark=", "marker=client", "os.net: reloading"];
+            string[] missing = expected.Where(e => !previous.Output.Contains(e, StringComparison.Ordinal)).ToArray();
+            Console.WriteLine($"reload-test: osnet-remote log --previous: {previous.Output.Length} characters, {(previous.ExitCode == 0 && missing.Length == 0 ? "ok" : "FAILED")}");
+            if (previous.ExitCode != 0 || missing.Length > 0)
+                failures.Add($"osnet-remote log --previous: exit {previous.ExitCode}, missing {string.Join(", ", missing.Select(Text.Quote))}");
+        }
+
+        /// <summary>A client run's output and errors, each line marked, for the tier's log.</summary>
+        private static void Report(RemoteClient.Result result)
+        {
+            foreach (string line in (result.Output + result.Errors).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Console.WriteLine($"reload-test: osnet-remote: {line}");
         }
 
         /// <summary>After a reset: the ISO's own boot, with no reload word on its command line, up to the shell.</summary>

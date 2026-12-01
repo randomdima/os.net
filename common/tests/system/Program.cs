@@ -23,7 +23,7 @@ namespace OsNet.SystemTest
 
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload]
+                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload --remote=CLIENT]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -49,7 +49,9 @@ namespace OsNet.SystemTest
             the disk's writes) and as the scanout shows it; and the run's measurements, written to build/gpu-harness/measured.json
             with the host's load before each, judged against 4-apps/graphics/tests/harness/gpu-baseline.json. It exits 77 (skipped) when the device offers
             no Venus capset. --reload runs the reload tier instead of the steps (Remote-Diagnostics-Plan.md A4; Reload.cs) on an image
-            whose data disk holds reload images, with resets rebooting the ISO (`dotnet build -t:ReloadTest`). --memory sets the
+            whose data disk holds reload images, with resets rebooting the ISO (`dotnet build -t:ReloadTest`); part of it is driven
+            by osnet-remote (CLIENT, its .dll) through a forward to the admin service, with the images the build left in the
+            ISO's folder under reload/. --memory sets the
             guest's RAM (QEMU's size syntax, default 512M).
 
             """;
@@ -93,6 +95,14 @@ namespace OsNet.SystemTest
             return scale != 0 ? long.Parse(size[..^1], CultureInfo.InvariantCulture) * scale : long.Parse(size, CultureInfo.InvariantCulture) >> 20;
         }
 
+        /// <summary>A port on 127.0.0.1 that nothing listens on now, for a forward into the guest.</summary>
+        private static int FreePort()
+        {
+            using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            return ((IPEndPoint)probe.LocalEndPoint).Port;
+        }
+
         private static int Run(string[] argv)
         {
             List<string> args = argv.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
@@ -116,12 +126,8 @@ namespace OsNet.SystemTest
             string work = Directory.CreateTempSubdirectory("osnet-system-test-").FullName;
             string monitorPath = Path.Combine(work, "monitor.sock");
             string vncPath = Path.Combine(work, "vnc.sock");
-            int hostPort;
-            using (var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
-            {
-                probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-                hostPort = ((IPEndPoint)probe.LocalEndPoint).Port;
-            }
+            int hostPort = FreePort();
+            int adminPort = options.ContainsKey("reload") ? FreePort() : 0;
             options.TryGetValue("disk", out string disk);
             var qemuMachine = new QemuMachine
             {
@@ -135,6 +141,7 @@ namespace OsNet.SystemTest
                 Disk = disk,
                 KeepDiskWrites = options.ContainsKey("keep-disk-writes"),
                 HttpPort = hostPort,
+                AdminPort = adminPort,
                 // Without a GPU the suite tests the PS/2 keyboard: QEMU gives keys to the last keyboard the guest enabled,
                 // which a virtio keyboard would be (Input-Plan.md I3). The GPU suites test the virtio keyboard.
                 VirtioKeyboard = gpu || hostmem != null,
@@ -221,7 +228,11 @@ namespace OsNet.SystemTest
                     }
                 }
                 if (options.ContainsKey("reload"))
-                    Reload.Run(machine, Clock.Seconds - started, failures);
+                {
+                    RemoteClient remote = options.TryGetValue("remote", out string client) ? new RemoteClient(client, adminPort) : null;
+                    string images = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0])), "reload");
+                    Reload.Run(machine, Clock.Seconds - started, remote, images, failures);
+                }
                 else
                     RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);
             }

@@ -41,7 +41,11 @@ namespace OsNet.Remote
         private readonly HttpClient _http;
 
         /// <param name="device"><c>HOST[:PORT]</c> or an <c>http://</c> URL.</param>
-        public AdminClient(string device)
+        /// <param name="freshConnections">
+        /// A connection per request: across a reload, a kept connection belongs to the old boot, and a request sent on it
+        /// waits until the new boot's network stack resets it.
+        /// </param>
+        public AdminClient(string device, bool freshConnections = false)
         {
             string url = device.Contains("://", StringComparison.Ordinal) ? device : "http://" + device;
             if (!Uri.TryCreate(url.TrimEnd('/') + "/", UriKind.Absolute, out Uri address) || address.Scheme != Uri.UriSchemeHttp)
@@ -50,7 +54,10 @@ namespace OsNet.Remote
             if (!authority.Contains(':', StringComparison.Ordinal))
                 address = new UriBuilder(address) { Port = DefaultPort }.Uri;
             Address = address;
-            _http = new HttpClient(new SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(10) })
+            var handler = new SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(10) };
+            if (freshConnections)
+                handler.PooledConnectionLifetime = TimeSpan.Zero;
+            _http = new HttpClient(handler)
             {
                 BaseAddress = address,
                 Timeout = Timeout.InfiniteTimeSpan,         // streams run as long as they run; callers bound the rest
@@ -159,6 +166,18 @@ namespace OsNet.Remote
             long before = destination.CanSeek ? destination.Position : 0;
             await body.CopyToAsync(destination, cancellationToken);
             return destination.CanSeek ? destination.Position - before : -1;
+        }
+
+        /// <summary><c>GET /files/PATH</c> as text; null when the machine has no such file (404).</summary>
+        public async Task<string> ReadTextOrNullAsync(string remote, CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, FilesPath(remote));
+            using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return null;
+            string text = await response.Content.ReadAsStringAsync(cancellationToken);
+            return response.IsSuccessStatusCode ? text
+                : throw new RemoteFailure(ExitCodes.Failed, $"GET /{request.RequestUri}: {(int)response.StatusCode} {text.Trim()}");
         }
 
         /// <summary>Whether <paramref name="remote"/> can be read: <c>GET /files/PATH</c> answered 200.</summary>

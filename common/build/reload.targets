@@ -26,15 +26,15 @@
 
   <!-- The tier's data disk, 256 MiB: the data disk's files, the run image at /reload/os.net, and two images the reload
        must refuse: /reload/corrupt-sum, whose nucleus does not match its sum, and /reload/corrupt-elf, whose "nucleus" is a
-       text file with a correct sum. -->
+       text file with a correct sum. Both stay in build/reload too, for the tier's osnet-remote to send. -->
   <Target Name="ReloadDisk" DependsOnTargets="DataDisk;ReloadImages" Inputs="$(DataDisk);$(ReloadDir)run/SHA256SUMS;$(MSBuildThisFileFullPath)" Outputs="$(ReloadDisk)">
     <PropertyGroup>
       <_ReloadStage>$(BuildDir)reload-disk/</_ReloadStage>
-      <_CorruptSum>$(_ReloadStage)reload/corrupt-sum/</_CorruptSum>
-      <_CorruptElf>$(_ReloadStage)reload/corrupt-elf/</_CorruptElf>
+      <_CorruptSum>$(ReloadDir)corrupt-sum/</_CorruptSum>
+      <_CorruptElf>$(ReloadDir)corrupt-elf/</_CorruptElf>
       <_OnlyKernel>timeout: 0%0A%0A/os.net%0A    protocol: limine%0A    path: boot():/boot/osnet-kernel.elf%0A    cmdline: %0A</_OnlyKernel>
     </PropertyGroup>
-    <RemoveDir Directories="$(_ReloadStage)" />
+    <RemoveDir Directories="$(_ReloadStage);$(_CorruptSum);$(_CorruptElf)" />
     <MakeDir Directories="$(_ReloadStage)reload;$(_CorruptSum)boot;$(_CorruptElf)boot" />
     <Exec Command="mcopy -s -n -i $(DataDisk) &quot;::/*&quot; $(_ReloadStage)" />
     <Exec Command="cp -r $(ReloadDir)run $(_ReloadStage)reload/os.net" />
@@ -51,6 +51,7 @@
     <GetFileHash Files="$(_CorruptElf)boot/osnet-kernel.elf"><Output TaskParameter="Hash" PropertyName="_CorruptElfKernel" /></GetFileHash>
     <WriteLinesToFile File="$(_CorruptElf)SHA256SUMS" Overwrite="true"
                       Lines="$(_CorruptElfConf.ToLowerInvariant())  limine.conf;$(_CorruptElfKernel.ToLowerInvariant())  boot/osnet-kernel.elf" />
+    <Exec Command="cp -r $(_CorruptSum) $(_CorruptElf) $(_ReloadStage)reload/" />
 
     <Delete Files="$(ReloadDisk)" />
     <Exec Command="mkfs.fat -C -F 32 -n OSNET $(ReloadDisk) 262144 &gt;/dev/null" />
@@ -63,9 +64,10 @@
   </Target>
 
   <!-- The reload tier (common/tests/system/Reload.cs): the normal machine with serial, 3 GiB for the RAM disk and the
-       staged image, the echo server for the suites' network tests, and resets that reboot the ISO. -->
+       staged image, the echo server for the suites' network tests, resets that reboot the ISO, and osnet-remote through a
+       forward to the admin service for the reloads it drives. -->
   <Target Name="ReloadTest" DependsOnTargets="TestPrerequisites;Images;ReloadIso">
-    <Exec Command="$(SystemTestRunner) $(ReloadIso) --reload --memory=3G --smp=4 --timeout=2400 $(EchoOption) --log=$(BuildDir)serial-reload.log"
+    <Exec Command="$(SystemTestRunner) $(ReloadIso) --reload --remote=$(RemoteClient) --memory=3G --smp=4 --timeout=2400 $(EchoOption) --log=$(BuildDir)serial-reload.log"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 </Project>

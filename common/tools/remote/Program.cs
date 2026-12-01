@@ -21,6 +21,8 @@ namespace OsNet.Remote
                                            the live log from N (default: what is logged next), resumed at the last line
                                            across lost connections and from the start of a new boot; ends once a line
                                            holds TEXT (exit 0) or after S seconds (exit 1 when TEXT was awaited)
+              log --previous               the end of the log of the boot before a reload (/system/previous-boot.log);
+                                           exit 1 when this boot was not reloaded
               exec COMMAND...              each argument one command line of the machine's shell, all in one session;
                                            the output streams; exit 1 when a line says a command failed
               put LOCAL REMOTE             a file, or a folder's files, to REMOTE under /disk (REMOTE ending in / keeps
@@ -34,6 +36,16 @@ namespace OsNet.Remote
               wait [--new-boot=ID] [--timeout=S]
                                            until the service answers (with a boot ID other than ID); prints the boot ID;
                                            S defaults to 120
+              reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]
+                                           a new nucleus in place: IMAGE-DIR (default: this build's build/reload/run, from
+                                           dotnet build -t:ReloadImages) checked against its SHA256SUMS and sent to
+                                           /disk/reload/NAME, files the machine already has with the same sum skipped
+                                           (--all: sent anyway); the shell's `reload` with the trial (default the machine's,
+                                           120 s) and WORDs for the new command line; the new boot awaited (S seconds,
+                                           default 120), checked to be this reload's by a mark on its command line, and
+                                           confirmed (--no-confirm: left on trial). One line per phase with its time;
+                                           exit 1 when the image is refused, here or by the machine, or another boot came
+                                           back; 3 when no new boot answered
 
             Exit codes: 0 done; 1 the machine answered with a failure; 2 usage; 3 no answer, a lost connection, or a
             checksum that did not match.
@@ -42,8 +54,11 @@ namespace OsNet.Remote
         private const string DeviceVariable = "OSNET_DEVICE";
         private const string DefaultDevice = "127.0.0.1:8081";
 
+        /// <summary>Where a reloaded boot serves the log of the boot before it (a module from the old nucleus; Remote-Diagnostics-Plan.md A4).</summary>
+        private const string PreviousBootLog = "/system/previous-boot.log";
+
         /// <summary>Options that take a value, given as <c>--NAME=VALUE</c> or <c>--NAME VALUE</c>.</summary>
-        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot"];
+        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial"];
 
         /// <summary>How long a <c>run</c> waits for an earlier instance of its app to unload before starting another.</summary>
         private static readonly TimeSpan UnloadWait = TimeSpan.FromSeconds(20);
@@ -81,6 +96,7 @@ namespace OsNet.Remote
             Dictionary<string, string> options = Options(argv, ref next);
             foreach ((string name, string value) in global)
                 options.TryAdd(name, value);
+            bool separated = argv[next - 1] == "--";
             string[] arguments = argv[next..];
             string device = options.GetValueOrDefault("device") ?? Environment.GetEnvironmentVariable(DeviceVariable) ?? DefaultDevice;
             using var client = new AdminClient(device);
@@ -88,13 +104,14 @@ namespace OsNet.Remote
             return command switch
             {
                 "status" => await StatusAsync(client, Allowed(options, "json"), none),
-                "log" => await LogAsync(client, Allowed(options, "from", "errors", "follow", "until", "timeout"), none),
+                "log" => await LogAsync(client, Allowed(options, "from", "errors", "follow", "until", "timeout", "previous"), none),
                 "exec" => await ExecAsync(client, Positional(arguments, 1, int.MaxValue, "exec COMMAND..."), none),
                 "put" => await PutAsync(client, Positional(arguments, 2, 2, "put LOCAL REMOTE"), none),
                 "get" => await GetAsync(client, Positional(arguments, 1, 2, "get REMOTE [LOCAL]"), none),
                 "rm" => await RemoveAsync(client, Positional(arguments, 1, 1, "rm REMOTE"), none),
                 "run" => await RunAppAsync(client, Allowed(options, "start").ContainsKey("start"), Positional(arguments, 1, int.MaxValue, "run [--start] APP [ARG...]"), none),
                 "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
+                "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout"), arguments, separated, none),
                 _ => throw new RemoteFailure(ExitCodes.Usage, $"no command {command}"),
             };
         }
@@ -167,6 +184,19 @@ namespace OsNet.Remote
         {
             long? from = Number(options, "from");
             bool errorsOnly = options.ContainsKey("errors");
+            if (options.ContainsKey("previous"))
+            {
+                if (options.Keys.Any(name => name is not ("previous" or "device")))
+                    throw new RemoteFailure(ExitCodes.Usage, "log --previous takes no other option");
+                string previous = await client.ReadTextOrNullAsync(PreviousBootLog, cancellationToken);
+                if (previous == null)
+                {
+                    Console.Error.WriteLine($"log: no {PreviousBootLog}: this boot was not reloaded");
+                    return ExitCodes.Failed;
+                }
+                Console.Write(previous);
+                return ExitCodes.Ok;
+            }
             if (!options.ContainsKey("follow"))
             {
                 if (options.ContainsKey("until") || options.ContainsKey("timeout"))
@@ -324,6 +354,30 @@ namespace OsNet.Remote
             Console.Error.WriteLine(last == null ? $"wait: no answer from {client.Address} within {limit.TotalSeconds:F0} s"
                 : $"wait: still boot {last} after {limit.TotalSeconds:F0} s");
             return ExitCodes.Transport;
+        }
+
+        /// <param name="separated">The options ended with <c>--</c>: every argument is a word for the command line.</param>
+        private static async Task<int> ReloadAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, bool separated, CancellationToken cancellationToken)
+        {
+            const string Form = "reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]";
+            string image = separated || arguments.Length == 0 ? null : arguments[0];
+            string[] words = separated ? arguments
+                : arguments.Length <= 1 ? []
+                : arguments[1] == "--" ? arguments[2..]
+                : throw new RemoteFailure(ExitCodes.Usage, $"usage: {Form}");
+            if (options.ContainsKey("trial") && options.ContainsKey("no-trial"))
+                throw new RemoteFailure(ExitCodes.Usage, "--trial and --no-trial together");
+            image ??= ImageReload.DefaultImage()
+                ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -t:ReloadImages");
+            var reload = new ImageReload(client, Console.Out)
+            {
+                TrialSeconds = options.ContainsKey("no-trial") ? 0 : Number(options, "trial") is { } trial ? checked((int)trial) : null,
+                Confirm = !options.ContainsKey("no-confirm"),
+                EveryFile = options.ContainsKey("all"),
+                BootTimeout = TimeSpan.FromSeconds(Number(options, "timeout") ?? 120),
+                Words = words,
+            };
+            return await reload.RunAsync(image, cancellationToken);
         }
 
         private static void Write(string text)

@@ -22,6 +22,8 @@ namespace OsNet.Qemu
     /// <param name="scratch">A file name this check may write and its <c>.back</c> beside it; both deleted after.</param>
     public sealed partial class RemoteCheck(string client, int port, string[] swapApps, string scratch)
     {
+        private readonly RemoteClient remote = new(client, port);
+
         private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(120);
         private static readonly TimeSpan UnloadTimeout = TimeSpan.FromSeconds(20);
 
@@ -50,8 +52,8 @@ namespace OsNet.Qemu
 
         private string CheckStatus(TextWriter report)
         {
-            Result summary = Client("status");
-            Result json = Client("status", "--json");
+            RemoteClient.Result summary = Client("status");
+            RemoteClient.Result json = Client("status", "--json");
             if (summary.ExitCode != 0 || !summary.Output.StartsWith("boot ", StringComparison.Ordinal))
                 return summary.Describe("status");
             if (json.ExitCode != 0)
@@ -64,10 +66,10 @@ namespace OsNet.Qemu
 
         private string CheckExec(string token)
         {
-            Result echo = Client("exec", $"echo {token}-exec");
+            RemoteClient.Result echo = Client("exec", $"echo {token}-exec");
             if (echo.ExitCode != 0 || echo.Output != $"{token}-exec\n")
                 return echo.Describe("exec echo");
-            Result unknown = Client("exec", $"no-such-command-{token}");
+            RemoteClient.Result unknown = Client("exec", $"no-such-command-{token}");
             return unknown.ExitCode == 1 && unknown.Output.StartsWith("unknown command: ", StringComparison.Ordinal) ? null
                 : unknown.Describe("exec of an unknown command (exit 1 expected)");
         }
@@ -79,18 +81,18 @@ namespace OsNet.Qemu
             Random.Shared.NextBytes(bytes);
             File.WriteAllBytes(scratch, bytes);
             const string Remote = "/disk/remote-check/upload.bin";
-            Result put = Client("put", scratch, Remote);
+            RemoteClient.Result put = Client("put", scratch, Remote);
             if (put.ExitCode != 0 || Rate().Match(put.Output) is not { Success: true } rate)
                 return put.Describe("put");
             report.WriteLine($"qemu: osnet-remote: {put.Output.Trim()}");
-            Result get = Client("get", Remote, scratch + ".back");
+            RemoteClient.Result get = Client("get", Remote, scratch + ".back");
             if (get.ExitCode != 0 || !File.ReadAllBytes(scratch + ".back").AsSpan().SequenceEqual(bytes))
                 return get.ExitCode != 0 ? get.Describe("get") : "get: the file read back differs from the one put";
-            Result remove = Client("rm", Remote);
+            RemoteClient.Result remove = Client("rm", Remote);
             if (remove.ExitCode != 0)
                 return remove.Describe("rm");
-            Result gone = Client("get", Remote, scratch + ".back");
-            Result refused = Client("put", scratch, "/disk/../system/upload.bin");
+            RemoteClient.Result gone = Client("get", Remote, scratch + ".back");
+            RemoteClient.Result refused = Client("put", scratch, "/disk/../system/upload.bin");
             report.WriteLine($"qemu: osnet-remote: {UploadBytes >> 20} MiB put at {rate.Groups[1].Value} MiB/s, read back the same, removed");
             return gone.ExitCode != 1 ? gone.Describe("get after rm (exit 1 expected)")
                 : refused.ExitCode != 1 ? refused.Describe("put outside /disk (exit 1 expected)")
@@ -120,7 +122,7 @@ namespace OsNet.Qemu
                 Stop(follow);
                 return $"log --follow: never connected: {notes.ToString().Trim()}";
             }
-            Result echo = Client("exec", $"echo {token}-log");
+            RemoteClient.Result echo = Client("exec", $"echo {token}-log");
             if (echo.ExitCode != 0)
             {
                 Stop(follow);
@@ -146,7 +148,7 @@ namespace OsNet.Qemu
             for (int build = 0; build < swapApps.Length; build++)
             {
                 var clock = Stopwatch.StartNew();
-                Result run = Client("run", swapApps[build], "one", "two");
+                RemoteClient.Result run = Client("run", swapApps[build], "one", "two");
                 long runMs = clock.ElapsedMilliseconds;
                 if (run.ExitCode != 0 || !run.Output.Contains(expected[build] + "\n", StringComparison.Ordinal)
                     || !run.Output.Contains($"  {SwapAppName} exited with 0 after ", StringComparison.Ordinal))
@@ -166,54 +168,17 @@ namespace OsNet.Qemu
         /// <summary>How many instances of the swap app the app manager lists, unloading ones included; -1 when status failed.</summary>
         private int Instances()
         {
-            Result json = Client("status", "--json");
+            RemoteClient.Result json = Client("status", "--json");
             if (json.ExitCode != 0)
                 return -1;
             using JsonDocument status = JsonDocument.Parse(json.Output);
             return status.RootElement.GetProperty("apps").EnumerateArray().Count(app => app.GetProperty("name").GetString() == SwapAppName);
         }
 
-        private sealed record Result(int ExitCode, string Output, string Errors)
-        {
-            public string Describe(string what) => $"{what}: exit {ExitCode}, \"{Output.Trim()}\"{(Errors.Length != 0 ? $", \"{Errors.Trim()}\"" : "")}";
-        }
+        private RemoteClient.Result Client(params string[] arguments) => remote.Run(CommandTimeout, arguments);
 
-        private Result Client(params string[] arguments)
-        {
-            using Process process = Start(arguments);
-            var errors = process.StandardError.ReadToEndAsync();
-            string output = process.StandardOutput.ReadToEndAsync().WaitAsync(CommandTimeout).GetAwaiter().GetResult();
-            if (!process.WaitForExit(CommandTimeout))
-            {
-                Stop(process);
-                return new Result(-1, output, "timed out");
-            }
-            return new Result(process.ExitCode, output, errors.GetAwaiter().GetResult());
-        }
+        private Process Start(params string[] arguments) => remote.Start(arguments);
 
-        private Process Start(params string[] arguments)
-        {
-            var start = new ProcessStartInfo(Environment.ProcessPath)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            foreach (string argument in new List<string> { client, $"--device=127.0.0.1:{port}" }.Concat(arguments))
-                start.ArgumentList.Add(argument);
-            return Process.Start(start);
-        }
-
-        private static void Stop(Process process)
-        {
-            try
-            {
-                process.Kill();
-                process.WaitForExit();
-            }
-            catch (InvalidOperationException)
-            {
-            }
-        }
+        private static void Stop(Process process) => RemoteClient.Stop(process);
     }
 }

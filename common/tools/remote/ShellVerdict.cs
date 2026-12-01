@@ -10,13 +10,14 @@ namespace OsNet.Remote
     /// <remarks>
     /// The lines recognised: <c>unknown command: X</c>; <c>usage: …</c>; <c>no app named 'X'</c>; <c>no running app 'X'</c>;
     /// <c>run: …</c>, <c>start: …</c>, <c>ls: …</c>, <c>cat: …</c>, <c>shell: …</c>; <c>input: usage…</c> and
-    /// <c>input: no layout…</c>; and <c>  APP exited with N after …</c> with N other than 0. Anything else counts as success,
+    /// <c>input: no layout…</c>; <c>reload: refused: …</c> and <c>reload: unknown option …</c>; and
+    /// <c>  APP exited with N after …</c> with N other than 0. Anything else counts as success,
     /// including an app's own output that happens to look like one of these when it starts a line: <c>echo usage: x</c>
     /// "fails".
     /// </remarks>
     internal static partial class ShellVerdict
     {
-        [GeneratedRegex(@"^(unknown command: |usage: |no app named '|no running app '|(run|start|ls|cat|shell): |input: (usage|no layout))")]
+        [GeneratedRegex(@"^(unknown command: |usage: |no app named '|no running app '|(run|start|ls|cat|shell): |input: (usage|no layout)|reload: (refused: |unknown option ))")]
         private static partial Regex FailureLine();
 
         [GeneratedRegex(@"^  (?<app>\S+) exited with (?<code>-?[0-9]+) after [0-9]+ ms$")]
