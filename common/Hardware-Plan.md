@@ -64,11 +64,11 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
   - It already carries on without a disk (`StorageService` logs and skips) and without a network interface (`NetworkService`: loopback only).
 - **Apps.**
   - `4-apps/web/Httpd` is a ramdisk app, and `Apps:Start` starts apps from the kernel command line (`AppManager`).
-  - Kestrel's apps are disk apps (`DiskAspNetApp`).
+  - Kestrel's apps are disk apps (`DiskAspNetApp`). Since H4 the stick's image brings `/disk` as a RAM disk (§5).
 - **Log.** The nucleus log is a 64 KiB ring drained to serial (`1-boot/common/diagnostics/Log.cs`). It is a transmit queue, not a record that a page could serve. Since H1 a second 64 KiB ring keeps the last of everything logged, which the host's terminal shows on a machine without serial (§9) and H5 can serve.
 - **Graphics.** The console draws on the firmware framebuffer when there is no virtio-gpu. Vulkan, and so the desktop, exists only through Venus, which only QEMU provides.
 - **Image.**
-  - The ISO (about 59 MB) is a hybrid image (`common/build/image.targets`: xorriso with an EFI boot partition and a protective MBR), so it can be written to a USB stick as it is.
+  - The ISO (about 59 MB; the stick's 79 MB since H4, with the data disk) is a hybrid image (`common/build/image.targets`: xorriso with an EFI boot partition and a protective MBR), so it can be written to a USB stick as it is.
   - The boot image's code cache is trained on the development machine's CPU (Zen 5); a different CPU may refuse it whole (Tech-Debt E37).
 - **Scale tested.** Guests have 512 MiB and at most 8 CPUs. This machine has 24 GiB and 16 threads. Since H1 the device-like machine has the same.
 
@@ -125,8 +125,8 @@ The RTL8125 has no public datasheet.
 
 Remote-Diagnostics-Plan.md decides its server, contents and security. This plan constrains it:
 
-- It must run with the ramdisk only (no disk before H7).
-- Kestrel is a disk app today. So either its closure moves into the ramdisk (a bigger image, and a longer first boot while it is JIT-compiled), or the first server is a small one in the host or a ramdisk app, like `4-apps/web/Httpd`. H4 meets the same question first.
+- It must run without a disk driver (none before H7).
+- Kestrel is a disk app. Since H4 the stick's image carries the data disk as a RAM disk, so `/disk` and Kestrel's apps are there on the device too (§5, H4); a server in the host or a ramdisk app, like `4-apps/web/Httpd`, remains the alternative.
 
 ### 3.6 Order
 
@@ -149,6 +149,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **A device-like QEMU machine.** Before each device run, the same image boots in QEMU configured as close to this machine as QEMU allows:
   - UEFI, 16 CPUs, 24 GiB;
   - no serial port, and no i8042 where QEMU's machine can drop it;
+  - no disk: the image brings its own as a RAM disk (since H4);
   - `qemu-xhci` with a USB keyboard and mouse behind a hub (since H2), and NVMe when H7 arrives;
   - virtio-net on QEMU's user network in place of the RTL8125, which QEMU does not model (since H3), so DHCP runs as on the device.
 
@@ -260,9 +261,11 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 
 **H4: ASP.NET on the device.**
 
-- A Kestrel app (`4-apps/web/Web`, or a smaller one) serves the development machine's browser over the RTL8125, at the device's scale.
+- A Kestrel app (`4-apps/web/Web`) serves the development machine's browser over the RTL8125, at the device's scale.
+- **The route, the user's decision (2026-12-01):** Kestrel and its apps are disk apps (§1.2) and the device has no storage driver before H7, so the stick brings the data disk. The device images (`dotnet build -t:DeviceIso`) carry `build/osnet-disk.img` as a gzip-compressed Limine module (`/disks/disk0.img`, a `$` path, which Limine decompresses as it loads it). The nucleus grants it to the host as `OsNetCap_RamDisk`, in place in Limine's module memory, which the frame allocator and the GC never use, and the host registers it as the block device `disk0` (`RamDisk`, after the PCI disks). `/disk`, the disk apps and the persistent code cache then work unchanged; writes live in RAM and are lost at reset. The QEMU tiers' images are unchanged and keep their virtio disk. Rejected: moving Kestrel's closure into the ramdisk (every image grows, and only Kestrel is helped), and fetching it over the network (a protocol and a server first).
+- The disk suites run on the device too: `_DeviceExcludedTests` keeps out only what needs the host's echo server and DNS (`ee.run_net`, the `host.` self-tests, most of which drive virtio devices) and q35's layout.
 - Measured: the app's first start (JIT-compiling ASP.NET's closure), requests per second and latency, against QEMU's (OS-Plan §7's baselines).
-- **Open decision for this stage:** Kestrel and its apps are disk apps (§1.2) and the device has no storage driver before H7. Either the app and its closure go into the ramdisk image (a bigger image, as §3.5 weighs), or another route brings them (over the network, once H3 works).
+- NVMe (H7) replaces the RAM disk as `/disk` on the device when it comes.
 
 **H5: admin page.** A stage of Remote-Diagnostics-Plan.md. This plan needs from it:
 
@@ -474,3 +477,11 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **USB (S88):** every one of the four xHCI controllers said `firmware did not own it`, so no handover from firmware ran on this boot. The receivers sit behind a High-speed hub `214b:7250` on controller `66:00.3`, port 1; controller `64:00.3` has a Genesys hub pair, `05e3:0610` (High speed) and `05e3:0626` (SuperSpeed, "SuperSpeed ports not served", S89).
 - **Unplugging that hub:** `1.1 gone`, `1.2 gone`, `1.3 gone`, `1 gone`, then `warn: … port 1: Address Device failed (completion 4)` and `1 gone` again. The port's contacts bounced while the plug was pulled: the driver saw a connect, enumerated, and Address Device ended in a USB Transaction Error on a device already leaving; the next status change detached it. That was handled correctly, and is now logged as information, not a warning: a failure while bringing up a device on a port whose connect status has dropped is a bounce, not a fault (`XhciController.FailureLevel`). Plugging the hub back in works: the user reported that the keyboard enumerated again and typed, so hot-plug re-attach through a hub is verified on the device.
 - **Log noise, fixed:** with no disk, `StorageService: No block device disk0 for /disk` once is right, but the code cache then warned that it could not create `/disk/cache/apps` and, later, after the shell's prompt, that it could not write `shared.jitcache` (`Read-only file system`). It now says once, as information, that code compiled this boot is not kept, and then neither reads nor writes. The `no export for P/Invoke` lines for `GlobalizationNative_GetLocaleInfoInt`, `_LoadICU`, `_GetLocaleInfoGroupingSizes` and `SystemNative_GetControlCharacters` show in QEMU too, on every host boot; they were only mentioned in OS-Plan P8 as harmless, and are now Tech-Debt E40.
+
+**H4, QEMU part (2026-12-01).** The stick's image brings the data disk, and an ASP.NET Core app from it answers HTTP on the device-like machine. Never run on the device (Tech-Debt S92).
+
+- **The image:** the three device ISOs carry `build/osnet-disk.img` (128 MiB, about 47 MiB in use) gzip-compressed by a build task (`OsNetGzip`) as `/disks/disk0.img`, 19.5 MB; each ISO grew from 59 to 79 MB. Every menu entry loads it. Shrinking the image instead was not needed: compressed, its free space costs almost nothing, and the RAM disk keeps the disk's 81 MiB of free space for the code cache and apps' writes.
+- **Loading:** Limine decompresses it into its module memory as it loads the entry (`module: /disks/disk0.img, 134217728 B` in the boot's summary). On the device-like machine kernel entry moved from 0.9–2.0 s to 2.7 s after reset (KVM); the device's USB read and decompression will differ.
+- **The nucleus:** `OsNetCap_RamDisk` hands the host each module under `/disks/` (address and size, writable through the direct map), and `OsNetHost_RamdiskFile` no longer lists them as ramdisk files. **The host:** `RamDisk` (`3-system/common/OsNet.Drivers/Hardware/RamDisk.cs`) copies whole sectors in place and refuses requests outside the image; `AddRamDisks` names it after the PCI disks, so `disk0` here. `StorageService` and the code cache are unchanged.
+- **Evidence:** `KernelDevice`'s suites run now has 164 tests instead of 156: `ee.run_from_disk`, `ee.run_bcl`, `ee.csc_compiles_and_runs`, `ee.csi_runs_lines`, `ee.compiles_concurrently`, `ee.host_shell_scripted`, `ee.cache_app_round_trip` and `ee.isolated_bcl` run from the RAM disk. Its host run additionally requires `/disk is the FAT32 file system on disk0`, types `start web` and, once `web: listening on port 8080` shows, fetches `/` through a port QEMU forwards to the guest's 8080: `Hello from ASP.NET Core on os.net (request 1, 16 CPUs)`. Unit tests cover the RAM disk's bounds and round trip.
+- **Left for the device:** boot the stick's default entry with the cable in, read `module: /disks/disk0.img` and `/disk is the FAT32 file system on disk0 (128 MiB)`, type `start web`, and fetch `http://DEVICE:8080/` from the development machine; the boot time from reset shows what loading the module costs there.

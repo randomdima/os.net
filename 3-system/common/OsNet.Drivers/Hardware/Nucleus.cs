@@ -20,6 +20,9 @@ namespace OsNet.Drivers.Hardware
         [DllImport("osnet", EntryPoint = "OsNetApps_ExpectWait")]
         public static extern void ExpectWait(int kind);
 
+        [DllImport("osnet", EntryPoint = "OsNetCap_RamDisk")]
+        public static extern int RamDisk(int index, byte** data, ulong* size);
+
         [DllImport("osnet", EntryPoint = "OsNetCap_PciRange")]
         public static extern int PciRange(int* startBus, int* endBus);
 

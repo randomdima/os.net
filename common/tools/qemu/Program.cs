@@ -25,8 +25,8 @@ namespace OsNet.Qemu
               --gdb                start paused, with the GDB stub on :1234
               --tcg                QEMU's emulator even where KVM is usable
               --device             the device-like machine (Hardware-Plan.md §4): UEFI, 16 CPUs, 24 GiB, no serial
-                                   port, no i8042, no disk, virtio-net for the device's NIC, 2560x1440; --smp
-                                   overrides the CPUs
+                                   port, no i8042, no disk (the image brings its own as a RAM disk), virtio-net for
+                                   the device's NIC, 2560x1440; --smp overrides the CPUs
               --test               headless; the run passes when the guest does what --expect says (exit 0), fails on
                                    its isa-debug-exit failure status or the timeout; the guest's disk writes are
                                    dropped unless --keep-disk-writes
@@ -34,8 +34,9 @@ namespace OsNet.Qemu
                                    (test) poweroff (the default): the guest powers off through ACPI; reboot: it resets
                                    (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
                                    screen and the guest is still up 30 s later (with --device, beside the boot's
-                                   and the host's log lines, the DHCP lease, and "input" typed on the USB keyboard
-                                   answered)
+                                   and the host's log lines, the DHCP lease and /disk mounted; "input" typed on the
+                                   USB keyboard answered; and "start web" typed, after which 4-apps/web/Web answers
+                                   HTTP through a port forwarded to the guest's 8080)
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -75,6 +76,16 @@ namespace OsNet.Qemu
         /// </summary>
         private const string TypedCommand = "input";
         private static readonly string[] TypedAnswer = ["input: ", "hub, ", ", keyboard, ", ", mouse, "];
+
+        /// <summary>
+        /// Typed next on the device-like machine (Hardware-Plan.md H4): an ASP.NET Core app from <c>/disk</c>, which the
+        /// image brings as a RAM disk; once the screen shows it listening, the runner asks it for its page through the
+        /// port forwarded to the guest's 8080, giving it <see cref="WebSeconds"/> from the prompt.
+        /// </summary>
+        private const string WebCommand = "start web";
+        private static readonly string[] WebLog = ["OsNet.Host.StorageService: /disk is the FAT32 file system on disk0", "web: listening on port 8080"];
+        private const string WebPage = "Hello from ASP.NET Core on os.net";
+        private const double WebSeconds = 180;
 
         [GeneratedRegex(@"^\[test\] summary: [0-9]+ passed, 0 failed", RegexOptions.Multiline)]
         private static partial Regex TestsPassed();
@@ -157,7 +168,8 @@ namespace OsNet.Qemu
                 HostMem = options.GetValueOrDefault("hostmem", "1G"),
                 Disk = disk,
                 KeepDiskWrites = !test || options.ContainsKey("keep-disk-writes"),
-                HttpPort = test ? 0 : int.Parse(Environment.GetEnvironmentVariable("OSNET_HTTP_PORT") ?? "8080", CultureInfo.InvariantCulture),
+                HttpPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_HTTP_PORT") ?? "8080", CultureInfo.InvariantCulture)
+                    : device && expect == "prompt" ? FreePort() : 0,
                 Tcg = options.ContainsKey("tcg"),
             };
             List<string> args;
@@ -221,8 +233,10 @@ namespace OsNet.Qemu
                 ? new ScreenText(Path.Combine(RepositoryRoot(), "common/third_party/fonts/terminus/ter-v16n.psf")) : null;
             var qmp = new Qmp(qmpPath);
             using var monitor = new HumanMonitor(monitorPath);
-            string screenText = null, screenFailure = null, missingLog = null;
-            bool stayedUp = false, typed = false;
+            string screenText = null, screenFailure = null, missingLog = null, webError = null, webBody = null, webFailure = null;
+            bool stayedUp = false, typed = false, webStarted = false;
+            string[] required = machine.Device ? [.. ScreenOnlyLog, .. TypedAnswer, .. WebLog] : [];
+            var seen = new HashSet<string>();        // across readings: the screen holds only its last 45 rows
 
             int status;
             using (Process qemu = Start(args))
@@ -248,6 +262,7 @@ namespace OsNet.Qemu
                     if (screen != null)
                     {
                         screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
+                        seen.UnionWith(required.Where(line => screenText?.Contains(line, StringComparison.Ordinal) == true));
                         Match failure = ScreenFailure().Match(screenText ?? "");
                         if (failure.Success)
                         {
@@ -264,10 +279,18 @@ namespace OsNet.Qemu
                                 promptSeenAt = clock.Elapsed.TotalSeconds;
                             else if (machine.Device && !typed)
                                 typed = Type(monitor, TypedCommand);
-                            else if (clock.Elapsed.TotalSeconds - promptSeenAt >= StayUpSeconds)
+                            else if (machine.Device && !webStarted)
+                                webStarted = Type(monitor, WebCommand);
+                            else if (machine.Device && webBody == null && seen.Contains(WebLog[^1]))
+                                webBody = AskWeb(machine.HttpPort, out webError);
+                            double upSeconds = clock.Elapsed.TotalSeconds - promptSeenAt;
+                            bool webDone = !machine.Device || webBody != null || upSeconds >= WebSeconds;
+                            if (upSeconds >= StayUpSeconds && webDone)
                             {
-                                missingLog = machine.Device ? ScreenOnlyLog.Concat(TypedAnswer).FirstOrDefault(line => !screenText.Contains(line, StringComparison.Ordinal)) : null;
-                                stayedUp = missingLog == null;
+                                missingLog = required.FirstOrDefault(line => !seen.Contains(line));
+                                if (machine.Device && webBody?.Contains(WebPage, StringComparison.Ordinal) != true)
+                                    webFailure = webError ?? Text(webBody);
+                                stayedUp = missingLog == null && webFailure == null;
                                 KillAndWait(qemu);
                                 status = 0;
                                 break;
@@ -311,9 +334,12 @@ namespace OsNet.Qemu
                 Console.WriteLine("qemu: QEMU crashed at exit (SIGSEGV) after the guest finished: the known virgl teardown crash");
                 passed = true;
             }
+            if (webBody != null)
+                Console.WriteLine($"qemu: GET / on the guest's 8080: {Text(webBody)}");
             Console.WriteLine(passed ? $"qemu: PASS ({(stayedUp ? $"up {StayUpSeconds:F0} s with the prompt on screen" : reason)})"
                 : screenFailure != null ? $"qemu: FAIL (the screen shows \"{screenFailure}\")"
                 : missingLog != null ? $"qemu: FAIL (the prompt, but no \"{missingLog}\" on the screen)"
+                : webFailure != null ? $"qemu: FAIL (GET / on the guest's 8080 did not show \"{WebPage}\": {webFailure})"
                 : status switch
                 {
                     GuestFailed => "qemu: FAIL (kernel reported failure)",
@@ -333,13 +359,13 @@ namespace OsNet.Qemu
             return 1;
         }
 
-        /// <summary>Types <paramref name="text"/> (lower-case letters) and Enter on the guest's keyboard; false if the monitor would not.</summary>
+        /// <summary>Types <paramref name="text"/> (lower-case letters and spaces) and Enter on the guest's keyboard; false if the monitor would not.</summary>
         private static bool Type(HumanMonitor monitor, string text)
         {
             try
             {
                 foreach (char c in text)
-                    monitor.Command($"sendkey {c}");
+                    monitor.Command(c == ' ' ? "sendkey spc" : $"sendkey {c}");
                 monitor.Command("sendkey ret");
                 return true;
             }
@@ -347,6 +373,32 @@ namespace OsNet.Qemu
             {
                 return false;
             }
+        }
+
+        /// <summary>GET / from the guest's 8080 through <paramref name="port"/> on 127.0.0.1: the body, or null and why.</summary>
+        private static string AskWeb(int port, out string error)
+        {
+            using var client = new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(30) };
+            try
+            {
+                error = null;
+                return client.GetStringAsync($"http://127.0.0.1:{port}/").GetAwaiter().GetResult();
+            }
+            catch (Exception e) when (e is System.Net.Http.HttpRequestException or System.Threading.Tasks.TaskCanceledException)
+            {
+                error = e.Message;
+                return null;
+            }
+        }
+
+        private static string Text(string body) => body == null ? "no answer" : $"\"{body.Trim()}\"";
+
+        /// <summary>A TCP port on 127.0.0.1 that nothing listens on now.</summary>
+        private static int FreePort()
+        {
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         }
 
         /// <summary>The screen's text through a screendump; null if QEMU could not make one (it is exiting).</summary>

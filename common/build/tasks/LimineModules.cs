@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using Microsoft.Build.Framework;
 
-/// <summary>Adds a Limine module line for each file the boot image's ramdisk carries, staged under StageDir, to each entry.</summary>
+/// <summary>
+/// Adds a Limine module line for each file the boot image's ramdisk carries, staged under StageDir, to each entry, and
+/// one for each gzip-compressed disk image in StageDir/disks, which Limine decompresses ('$') and the nucleus serves as a
+/// RAM disk (OsNetCap_RamDisk).
+/// </summary>
 public class OsNetLimineModules : Microsoft.Build.Utilities.Task
 {
     [Required] public string Conf { get; set; }
@@ -20,6 +24,14 @@ public class OsNetLimineModules : Microsoft.Build.Utilities.Task
             Array.Sort(files, StringComparer.Ordinal);
             foreach (string file in files)
                 lines.Add("    module_path: boot():/" + dir + "/" + Path.GetFileName(file));
+        }
+        string disks = Path.Combine(StageDir, "disks");
+        if (Directory.Exists(disks))
+        {
+            string[] images = Directory.GetFiles(disks, "*.img");
+            Array.Sort(images, StringComparer.Ordinal);
+            foreach (string image in images)
+                lines.Add("    module_path: $boot():/disks/" + Path.GetFileName(image));
         }
         // Into every entry of a menu: an entry's module lines are its own.
         var conf = new List<string>();

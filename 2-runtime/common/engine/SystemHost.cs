@@ -241,10 +241,10 @@ namespace OsNet.Kernel.Execution
         public static int RamdiskCount() => BootModules.Count;
 
         /// <summary>OsNetHost_RamdiskFile: module <paramref name="index"/>'s path (NUL-terminated, as Limine gives it) and contents, read-only.</summary>
-        /// <returns>0, or -1 for an index out of range.</returns>
+        /// <returns>0, or -1 for an index out of range or a disk image (OsNetCap_RamDisk's).</returns>
         public static int RamdiskFile(int index, byte** path, byte** data, ulong* size)
         {
-            if (index < 0 || index >= BootModules.Count)
+            if (index < 0 || index >= BootModules.Count || BootModules.IsDisk(BootModules.Get(index)))
                 return -1;
             LimineFile* file = BootModules.Get(index);
             *path = file->Path;

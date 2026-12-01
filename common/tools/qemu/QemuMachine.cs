@@ -68,7 +68,7 @@ namespace OsNet.Qemu
 
         /// <summary>
         /// The device-like machine (Hardware-Plan.md §4), the rehearsal before a run on the Ryzen 7 255 mini PC: UEFI,
-        /// no serial port, no i8042, no isa-debug-exit, no disk or virtio input, a USB keyboard and mouse behind a hub on
+        /// no serial port, no i8042, no isa-debug-exit, no disk (the device images bring theirs as a RAM disk) or virtio input, a USB keyboard and mouse behind a hub on
         /// xHCI as the device's receivers are (for the firmware, Limine's menu and the host's xHCI driver,
         /// Hardware-Plan.md H2), the standard VGA at the device's 2560×1440, and virtio-net on QEMU's user network in
         /// place of the device's RTL8125, which QEMU does not model (H3), so the host's DHCP runs as it will there. <see cref="Memory"/> and <see cref="Smp"/> should be its 24 GiB and 16 CPUs.

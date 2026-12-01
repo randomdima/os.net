@@ -337,6 +337,27 @@ namespace OsNet.Kernel.Platform
         /// <summary>OsNetCap_FramebufferRelease: the nucleus draws its log on the framebuffer again.</summary>
         public static void FramebufferRelease() => Diagnostics.Log.ReleaseScreen();
 
+        // ---- RAM disks ----
+
+        /// <summary>
+        /// OsNetCap_RamDisk: disk image <paramref name="index"/> that the boot loader loaded (a module under <c>/disks/</c>),
+        /// to read and write in place through the direct map. Writes last until the machine resets.
+        /// </summary>
+        /// <remarks>
+        /// The bytes stay in Limine's executable-and-modules memory, which the frame allocator never hands out and the GC
+        /// never sees, so they are the host's for the whole boot; a host that restarts gets the same bytes, writes included.
+        /// </remarks>
+        /// <returns>0, or -1 when there is no such image.</returns>
+        public static int RamDisk(int index, byte** data, ulong* size)
+        {
+            Boot.LimineFile* file = Boot.BootModules.Disk(index);
+            if (file == null)
+                return -1;
+            *data = file->Address;
+            *size = file->Size;
+            return 0;
+        }
+
         private static bool ValidAccess(int offset, int width, int size)
             => width is 1 or 2 or 4 && offset >= 0 && offset % width == 0 && offset + width <= size;
 

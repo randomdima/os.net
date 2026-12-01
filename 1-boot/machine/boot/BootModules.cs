@@ -23,6 +23,21 @@ namespace OsNet.Kernel.Boot
             return null;
         }
 
+        /// <summary>Whether the module is a disk image (under <c>/disks/</c>), which the host gets as a RAM disk, not as a ramdisk file.</summary>
+        public static bool IsDisk(LimineFile* file) => IsUnder(file, "/disks/");
+
+        /// <summary>The <paramref name="index"/>th disk image, in module order, or null.</summary>
+        public static LimineFile* Disk(int index)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                LimineFile* file = Get(i);
+                if (IsDisk(file) && index-- == 0)
+                    return file;
+            }
+            return null;
+        }
+
         /// <summary>Whether the module's path contains <paramref name="directory"/> (e.g. <c>/system/</c>) right before its file name.</summary>
         public static bool IsUnder(LimineFile* file, string directory)
         {
