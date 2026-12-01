@@ -7,6 +7,12 @@
     <Compile Include="../../memory/physical/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
     <Compile Include="../../memory/physical/UsableFrames.cs" Link="Kernel/Memory/UsableFrames.cs" />
     <Compile Include="../../machine/boot/LimineMemoryMap.cs" Link="Kernel/Boot/LimineMemoryMap.cs" />
+    <Compile Include="../../machine/boot/LimineResponses.cs" Link="Kernel/Boot/LimineResponses.cs" />
+    <Compile Include="../../machine/reload/ElfImage.cs" Link="Kernel/Reload/ElfImage.cs" />
+    <Compile Include="../../machine/reload/LimineRequests.cs" Link="Kernel/Reload/LimineRequests.cs" />
+    <Compile Include="../../machine/reload/HandoverMemoryMap.cs" Link="Kernel/Reload/HandoverMemoryMap.cs" />
+    <Compile Include="../../machine/reload/HandoverPageTables.cs" Link="Kernel/Reload/HandoverPageTables.cs" />
+    <Compile Include="../../machine/reload/HandoverResponses.cs" Link="Kernel/Reload/HandoverResponses.cs" />
     <Compile Include="../../runtime/exceptions/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
     <Compile Include="../security/Digests.cs" Link="Kernel/Security/Digests.cs" />
     <Compile Include="../../machine/acpi/Fadt.cs" Link="Kernel/Platform/Acpi/Fadt.cs" />
