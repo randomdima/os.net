@@ -9,7 +9,7 @@
 # so the output can be read side by side with venus-protocol's vn_protocol_driver_*.h.
 #
 #   3-system/graphics/tools/gen-venus/gen-venus.py            regenerate 3-system/graphics/OsNet.Vulkan/Generated/*.g.cs
-#   3-system/graphics/tools/gen-venus/gen-venus.py --check    fail if they differ from what would be generated (make host-test)
+#   3-system/graphics/tools/gen-venus/gen-venus.py --check    fail if they differ from what would be generated (dotnet build -t:HostTest)
 
 import argparse
 import re

@@ -398,7 +398,7 @@ namespace OsNet.Kernel.Testing
         private static void RunsPrimes() => Assert.Equal(0, (ulong)ExecutionEngine.Run("primes"), "primes.dll exit code");
 
         /// <summary>
-        /// net.dll: UDP and TCP through System.Net.Sockets to the host's echo server (make test starts it), over the host's
+        /// net.dll: UDP and TCP through System.Net.Sockets to the host's echo server (the Kernel target starts it), over the host's
         /// network, which the test host configures before it reports started and points at the echo server's DNS.
         /// </summary>
         private static void RunsNet()

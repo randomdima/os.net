@@ -37,7 +37,7 @@ Each phase is demonstrable on its own and ends with a result section, as GPU-Pla
   - Shaders are compiled to SPIR-V on the build host (`4-apps/common/Vulkan/Shaders.targets`). The guest has no shader compiler, so a renderer needs a fixed set of shaders.
   - While the host's GPU is busy, every Venus number moves with it (V5; T17).
 - On the hardware track, graphics shaders come late (GPU-Plan G7). Until then the AMD backend cannot run a Vulkan renderer.
-- The host has lavapipe, Mesa's CPU Vulkan driver (Vulkan 1.4), next to RADV. Vortice code runs natively on the host (`make gpu-reference`).
+- The host has lavapipe, Mesa's CPU Vulkan driver (Vulkan 1.4), next to RADV. Vortice code runs natively on the host (`dotnet build -t:GpuReference`).
 
 **Text.** The only font is Terminus, a PSF bitmap font (`common/third_party/fonts/terminus`, `3-system/common/OsNet.Drivers/Display/PsfFont.cs`). Globalization runs in invariant mode (OS-Plan §1), so the BCL brings no Unicode line-breaking, bidi or segmentation data. `System.IO.Compression`'s native shim is not implemented, so neither inflate (PNG) nor Brotli (WOFF2) works in the guest.
 
@@ -153,9 +153,9 @@ U1's engine layers up to the display list do not need the front-end items, so th
 
 ## 7. Test intentions
 
-**On stock .NET:** the engine's, in Blazor Native (`make test` there; Blazor Native's `docs/Design.md` §6).
+**On stock .NET:** the engine's, in Blazor Native (`dotnet build -t:Kernel` there; Blazor Native's `docs/Design.md` §6).
 
-**In the guest (`make venus-test`):**
+**In the guest (`dotnet build -t:VenusTest`):**
 
 - the viewer shows reference pages, read back through QEMU's VNC server as the GPU harness does (OS-Plan D53), and compared with references;
 - a window resize relays the page out;

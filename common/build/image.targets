@@ -1,6 +1,6 @@
 <Project>
   <!-- The images: the data disk, the reflection metadata, the boot image's JIT cache and the ISOs. Imported by OsNet.proj,
-       after the layers. `dotnet build` builds the run and test ISOs and the data disk; SystemIso the system test's ISO.
+       after the layers. `dotnet build` builds the run and test ISOs and the data disk; SystemIso adds the system test's ISO.
 
        Kernel command-line words: Cmdline adds to every image's (`-p:Cmdline=eh-trace`); the test image takes Tests, a
        prefix filter of the in-kernel suites (`-p:Tests=ee.`), and Profile=1, which samples every CPU and reports at the
@@ -140,7 +140,7 @@
              Properties="IsoPath=$(TestIso);IsoConf=$(BuildDir)limine-test.conf;IsoStage=$(BuildDir)iso_root-test;IsoExtra=$(Jitcache)" />
   </Target>
 
-  <Target Name="SystemIso" DependsOnTargets="Build;$(_IsoInputsReady);Jitcache">
+  <Target Name="SystemIso" DependsOnTargets="Images;$(_IsoInputsReady);Jitcache">
     <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(_SystemCmdline)" Output="$(BuildDir)limine-system.conf" />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
              Properties="IsoPath=$(SystemIso);IsoConf=$(BuildDir)limine-system.conf;IsoStage=$(BuildDir)iso_root-system;IsoExtra=$(Jitcache)" />

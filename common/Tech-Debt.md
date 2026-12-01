@@ -21,7 +21,7 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 | Layer | Items |
 |---|---|
 | [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R27, R28, R36, R37, R38, R40, R24, R25, S35, T19, T20, T23 |
-| [2-runtime](../2-runtime/Tech-Debt.md) | C31, C32, C33, E38, E5, E13, E20, E21, E22, E23, E24, E25, E29, E33, E34, E32, E27, E35, E36, S40, B19, T4, T11, T24 |
+| [2-runtime](../2-runtime/Tech-Debt.md) | C31, C32, C33, C37, E38, E5, E13, E20, E21, E22, E23, E24, E25, E29, E33, E34, E32, E27, E35, E36, S40, B19, T4, T11, T24 |
 | [3-system](../3-system/Tech-Debt.md) | C30, E39, S31, S32, S27, S36, S38, S39, S41, S45, S49, S29, S34, S30, T16, L1, L6, L10 |
 | [4-apps](../4-apps/Tech-Debt.md) | E28, T17, T25, L5, L12 |
 | Blazor Native (its `docs/Tech-Debt.md`; [4-apps/ui/README.md](../4-apps/ui/README.md)) | S42, S43, S50, S51, S56, S57, S58, S59, S60, S61, S62, S64, S65, S66, W1, W2, W3, W4, W5, W6, W7, W8, W9, W10, W12, W14, W15, W16, W18, W19, W20, W21, W22, W23, W24 |
@@ -44,8 +44,8 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| T3 | `build/serial-*.log` | Suite time is about 99 s, of which `ee.csc_compiles_and_runs` takes 60 s and `ee.run_bcl` 21 s. UEFI once took 145 s for `run_bcl`. `make check` runs everything twice. | A firmware smoke subset for UEFI; investigate the UEFI slowdown. | M | Any |
-| T14 | `common/tools/qemu.sh`, `common/tests/system-test.py` (`--venus`) | QEMU segfaults at exit when its virtio-gpu-gl device was reset during the run (any host restart, or the host stopping at the end of `make venus-test`): the host's Mesa GL driver (radeonsi, `si_delete_shader_selector` in `_mesa_free_context_data`) crashes destroying virgl's GL context (seen with QEMU 11.1.3, virglrenderer 1.3.0, Mesa 26.2.6; also V0's Linux guest). The Venus runs judge by the guest's verdict when QEMU dies by SIGSEGV after it (the kernel's test summary, or `os.net: powering off`). Still in every full `make venus-test` of GPU-Plan V5. | Report it upstream with a reproducer; drop the exception once fixed. | S | Any |
+| T3 | `build/serial-*.log` | Suite time is about 99 s, of which `ee.csc_compiles_and_runs` takes 60 s and `ee.run_bcl` 21 s. UEFI once took 145 s for `run_bcl`. `dotnet build -t:Check` runs everything twice. | A firmware smoke subset for UEFI; investigate the UEFI slowdown. | M | Any |
+| T14 | `common/tools/qemu.sh`, `common/tests/system-test.py` (`--venus`) | QEMU segfaults at exit when its virtio-gpu-gl device was reset during the run (any host restart, or the host stopping at the end of `dotnet build -t:VenusTest`): the host's Mesa GL driver (radeonsi, `si_delete_shader_selector` in `_mesa_free_context_data`) crashes destroying virgl's GL context (seen with QEMU 11.1.3, virglrenderer 1.3.0, Mesa 26.2.6; also V0's Linux guest). The Venus runs judge by the guest's verdict when QEMU dies by SIGSEGV after it (the kernel's test summary, or `os.net: powering off`). Still in every full `dotnet build -t:VenusTest` of GPU-Plan V5. | Report it upstream with a reproducer; drop the exception once fixed. | S | Any |
 
 ## 7. Documentation and licensing
 

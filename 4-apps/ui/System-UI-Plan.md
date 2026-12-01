@@ -94,7 +94,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
 | Stage | Content | Proof |
 |---|---|---|
-| U5.0 | Done: reruns served their own types by reflection (S33, C34); Razor apps unload; `unload-check` diagnostics | `make test`; repeated runs of `bcl` and the Razor samples in one boot, all unloaded |
+| U5.0 | Done: reruns served their own types by reflection (S33, C34); Razor apps unload; `unload-check` diagnostics | `dotnet build -t:Kernel`; repeated runs of `bcl` and the Razor samples in one boot, all unloaded |
 | U5.1 | Host contracts: lifecycle events, per-app output sinks and rings, shell sessions over streams, `ISystemStatus` | host and kernel tests on stock .NET and in the guest; the text console unchanged |
 | U5.2 | The system UI app: launcher (installed apps), running apps with Stop, live from events; boots by default with Venus | Venus step: boot shows the UI (VNC), an app started and stopped by keys and clicks, the list following |
 | U5.3 | Screen hand-off and input to the lease holder; the return-to-console chord; console on the UI's failure | Venus step: a Vulkan sample started from the UI takes the screen and gives it back; the chord shows the console from the UI and from an app |
@@ -151,7 +151,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
 
 **U5.0 result (done, 2026-11-29, e877525).** Before the UI, apps could not be relaunched safely. Reflection unified a named type by metadata reader and handle alone, so an app run again in one boot was served the earlier run's types. With them it allocated objects of freed MethodTables (the GC's page faults, Tech-Debt C34), called freed code, and failed reflection checks (S33). `AppTypeLoader` now redirects the unification key's `Equals` to compare the type handle too. Razor apps also stayed loaded until `RazorHost` disposed its renderer. `unload-check` is a boot flag for diagnosing what keeps or outlives a context.
 
-**U5.1 result (done, 2026-11-29).** The host contracts the system UI needs, each tested by a host self-test in `make test`:
+**U5.1 result (done, 2026-11-29).** The host contracts the system UI needs, each tested by a host self-test in `dotnet build -t:Kernel`:
 
 - **App changes** (`host.app_changes_announced`):
   - `IAppManager.Version` counts starts, state changes, ends and unloads;
@@ -164,7 +164,7 @@ Verified against the code on 2026-11-29 (line numbers drift).
   - they also go to the serial log, and to a forwarding writer if one is given.
 
   `DescriptorTable` resolves descriptors 0–2 per calling app, so the shared `Console.Out` finds them at each write.
-- **Shell sessions over streams** (`host.shell_session_streams`). `IShell.RunSessionAsync(reader, writer, token)` runs the console's commands on a host thread. The apps it runs print into its writer. The console's session is the same code over `Console.In` and `Console.Out`, and `make system-test` passes unchanged.
+- **Shell sessions over streams** (`host.shell_session_streams`). `IShell.RunSessionAsync(reader, writer, token)` runs the console's commands on a host thread. The apps it runs print into its writer. The console's session is the same code over `Console.In` and `Console.Out`, and `dotnet build -t:SystemTest` passes unchanged.
 - **System status** (`host.system_status`). `ISystemStatus.Sample()` gives:
   - uptime, processors, busy time and context switches;
   - physical memory managed and free (a new `OsNetHost_Memory` export);

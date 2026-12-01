@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Testing
 {
     /// <summary>
     /// Scheduling (OS-Plan.md P4) and runtime (Runtime-Perf-Plan.md S0) measurements, run only when selected
-    /// (<c>make test TESTS=bench SMP=8</c>): their
+    /// (<c>dotnet build -t:Kernel -p:Tests=bench -p:Smp=8</c>): their
     /// numbers go to the log; they fail only when the work itself does.
     /// </summary>
     internal static unsafe class BenchTests

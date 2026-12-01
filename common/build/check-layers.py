@@ -6,7 +6,7 @@
 #     composition root) and the layer's test runner (common/tests) may reference any slice of its layer. Sibling-slice
 #     references are warnings until the assembly splits of Restructure-Plan.md stage 5.
 #
-#   common/build/check-layers.py            fail on an upward reference (make check)
+#   common/build/check-layers.py            fail on an upward reference (dotnet build -t:TreeCheck)
 #   common/build/check-layers.py --report   list findings, exit 0
 
 import re

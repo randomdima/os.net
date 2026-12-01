@@ -2,7 +2,10 @@
 # Boots an os.net image in QEMU.
 #
 #   qemu.sh [--test] [--uefi] [--gdb] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--symbols=ELF] [--disk=FILE]
-#           [--keep-disk-writes] [--gpu=2d|venus] [--hostmem=SIZE] [--tcg] <image.iso>
+#           [--keep-disk-writes] [--gpu=2d|venus] [--hostmem=SIZE] [--tcg] [<image.iso>]
+#
+#   Without an image, the normal image `dotnet build` built (build/osnet.iso) with its data disk (build/osnet-disk.img)
+#   unless --disk names another: `dotnet build && common/tools/qemu.sh --gpu=venus`.
 #
 #   --test     headless; exit 0 iff the kernel reports success through isa-debug-exit
 #   --uefi     boot through OVMF instead of SeaBIOS
@@ -42,7 +45,12 @@ for arg in "$@"; do
         *) image=$arg ;;
     esac
 done
-[[ -n "$image" ]] || { echo "usage: qemu.sh [options] <image.iso>" >&2; exit 2; }
+if [[ -z "$image" ]]; then
+    root=$(cd "$(dirname "$0")/../.." && pwd)
+    image=$root/build/osnet.iso
+    disk=${disk:-$root/build/osnet-disk.img}
+fi
+[[ -f "$image" ]] || { echo "qemu.sh: no $image (dotnet build makes it)" >&2; exit 2; }
 
 # x86-64-v2 is the kernel's ISA floor (see 1-boot/machine/boot/entry.S); TCG's default qemu64 model lacks it. host-cache-info shows the
 # host's caches in CPUID instead of QEMU's made-up ones (a 16 MiB L3): the GC caps gen0 at the L3 (Tech-Debt R40).

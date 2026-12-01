@@ -15,7 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Keyboard layouts as data (Input-Plan.md I4), read by KeyboardLayout: files, not resources:
-         GetManifestResourceStream gives null in the guest. The images carry them in /system (Makefile LAYOUT_FILES). -->
+         GetManifestResourceStream gives null in the guest. The images carry them in /system (LayoutFile in 3-system/layer.targets). -->
     <None Include="Input/*.kbd" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

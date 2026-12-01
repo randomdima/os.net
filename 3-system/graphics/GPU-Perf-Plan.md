@@ -51,7 +51,7 @@ Outside this plan's scope, and recorded for completeness: Venus sends a submissi
 - **The presenter does not depend on the thread pool.** With every pool worker blocked, a swapchain keeps its pace.
 - **The GPU's time per frame is measurable in the guest,** and the harness records it as a baseline beside the CPU-side ones, for the samples and the UI engine.
 - **A present's cost on the copy path follows its damage,** and so does the flush on blob scanout wherever QEMU's display honours a partial flush (to be measured).
-- **No regression.** Every metric in `gpu-baseline.json` stays within its bounds, 0 B are allocated per frame, the harness's captures stay bit-identical to the references, and `make check` and `make venus-test` pass.
+- **No regression.** Every metric in `gpu-baseline.json` stays within its bounds, 0 B are allocated per frame, the harness's captures stay bit-identical to the references, and `dotnet build -t:Check` and `dotnet build -t:VenusTest` pass.
 - **Every interface change suits a native backend.** Anything added to `IGpuBackend` or `IPresentationPort` is something G6–G9 can implement directly (GPU-Plan §4.0), not a Venus shortcut.
 
 ## 3. Options considered
@@ -102,7 +102,7 @@ Outside this plan's scope, and recorded for completeness: Venus sends a submissi
 - **Vulkan's rules hold.** A refused call changes nothing (as `SubmissionBuilder.Undo` does today). Extensions are offered only when implemented whole. Valid usage beyond protecting the host stays the host driver's or the debug build's (GPU-Plan §4.0).
 - **"Shown" has one meaning.** On virtio-gpu, "shown" is when the device acknowledged the scanout's flush. There is no photon-accurate time without a vertical blank. Present wait, the baselines and the latency targets all use that one definition, and the plan states it once rather than implying more.
 - **Apps change only through standard Vulkan.** Using present wait and incremental present is Blazor Native's work, under its own instructions, in its glue (`engine/BlazorNative.Vulkan/Glue/Presentation.cs`). The samples' copy (`4-apps/common/Vulkan/Presentation.cs`, OS-Plan D65) follows where a sample shows the feature.
-- **Each stage is gated on the V5 harness:** `make venus-test` with its baselines, and `make check`. A stage that adds a measurement adds it to `gpu-baseline.json` through `make gpu-baseline`, as a reviewed change.
+- **Each stage is gated on the V5 harness:** `dotnet build -t:VenusTest` with its baselines, and `dotnet build -t:Check`. A stage that adds a measurement adds it to `gpu-baseline.json` through `dotnet build -t:GpuBaseline`, as a reviewed change.
 
 ## 5. Stages
 
@@ -188,7 +188,7 @@ The order is measurement first (F0), so that every later stage reports GPU time 
   - damage is united across replaced presents and clipped;
   - a folded present waits for the right point, and every edge case in §6 falls back;
   - nothing allocated per frame on either thread.
-- **In `make venus-test`:**
+- **In `dotnet build -t:VenusTest`:**
   - GPU frame time recorded and judged;
   - a paced continuous app meets §2's latency, with no frame rendered and not shown;
   - a sample presenting partial damage, captured off screen, from the swapchain and from the scanout, still identical to its reference;
@@ -241,7 +241,7 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 
 - **Front end.** The presenter loop that `Task.Run` started, its `Pacer` thread and the `AsyncSignal` both used are gone. One thread per swapchain waits on the swapchain's monitor for a present, waits there with a timeout until the refresh is due, takes the image, waits for its rendering fence in 100 ms slices (so a stop is seen), then shows it. A stop pulses the monitor; `Close` joins the thread. The thread count per swapchain is unchanged (the pacer's thread became the presenter).
 - **Presentation port.** `IPresentationPort.ShowAsync` became `Show`, which returns once the device has taken the buffer, at most until the driver's timeout. The lease sends the show under its lock and waits outside it, so presents and mode changes never wait for the device's answer. The driver's `SetScanoutBlob` returns a `VirtioGpuShow` (the display timeline and the flush's fence) to wait on; nothing in the show path is asynchronous any more.
-- **Measured** (`make venus-test`, same host and setup as F0): every baseline within bounds; FIFO interval 16.66 ms (sd 0.51), present to shown 32.98 ms, show 1.87 ms; a frame on an idle swapchain shown 2.1 ms after its present; MAILBOX's newest shown 1.75 ms after its present (1.84 ms before), 0 errors, 0 B per frame.
+- **Measured** (`dotnet build -t:VenusTest`, same host and setup as F0): every baseline within bounds; FIFO interval 16.66 ms (sd 0.51), present to shown 32.98 ms, show 1.87 ms; a frame on an idle swapchain shown 2.1 ms after its present; MAILBOX's newest shown 1.75 ms after its present (1.84 ms before), 0 errors, 0 B per frame.
 - **Tests.** `VulkanFrontEndTests` checks that every show comes from a thread outside the pool. Saturating the pool on purpose was not added to the guest suite: xunit and the host need the pool themselves, and the unit check pins the property that mattered.
 
 **F2 result (done, 2026-11-30).** The refresh clock belongs to the display, and its rate is the EDID's.

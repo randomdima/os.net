@@ -4,11 +4,12 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 
 ## Build
 
-- `make regen` reruns the generators fed by the pinned dotnet/runtime (the JIT-EE callback table, the type system's file list); run it after `OsNetRuntimeVersion` moves.
+- `dotnet build -t:Regen` reruns the generators fed by the pinned dotnet/runtime (the JIT-EE callback table, the type system's file list); run it after `OsNetRuntimeVersion` moves.
 - `dotnet build` at the root (`OsNet.proj`) builds every project as one graph, the kernel's NativeAOT publish included, then the images (each layer's `layer.targets`, `common/build/image.targets`). A no-op build takes 1–2 s and rewrites nothing. A new project under a layer joins the graph by being there.
 - The image targets are incremental by `Inputs`/`Outputs`, so a step that leaves its output untouched when nothing changed (a fetch script's stamp, a list file written only when different) must not touch it either, or everything after it reruns. The disk and ISO targets also take `common/build/image.targets` itself as an input: editing it, even a comment, rebuilds the images and retrains the boot image's JIT cache (one headless boot).
-- MSBuild splits `-p:` values at commas and semicolons: `-p:Tests=runtime.%2Cgc.` (the Makefile escapes them).
-- An MSBuild worker node that is reused across builds can be left broken: once, every node of a make-started build died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found.
+- The test tiers are targets of `OsNet.proj` (`common/build/tests.targets`); an `Exec` that runs QEMU or a test script sets `IgnoreStandardErrorWarningFormat`, or a serial line that looks like `error: …` fails the build. Interactive boots are `common/tools/qemu.sh` after a build: MSBuild gives a tool no terminal input.
+- MSBuild splits `-p:` values at commas and semicolons: `-p:Tests=runtime.%2Cgc.` (spaces are fine; quote the value for the shell).
+- An MSBuild worker node that is reused across builds can be left broken: once, every node of a build started from make died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found.
 
 ## The shell around QEMU
 
@@ -16,11 +17,11 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - QEMU segfaults at exit after a virtio-gpu-gl device was reset (Tech-Debt T14); the Venus runs judge by the guest's verdict.
 - QEMU's stderr is merged into the serial stream, so a host line (Mesa's "radv is not a conformant Vulkan implementation") can split a marker the harness waits for (T22). A rerun decides.
 - system-test output has CR stripped: expectations use `\n` only.
-- Running `common/tools/qemu.sh` on a test image directly leaves out the host's echo and DNS server, so `host.net_dns` and `ee.run_net` fail: wrap it as the make targets do (`3-system/io/network/tools/echo-server/with-echo-server.sh 5555 common/tools/qemu.sh …`). Runs that need the server take turns, since its port is fixed in the image.
+- Running `common/tools/qemu.sh` on a test image directly leaves out the host's echo and DNS server, so `host.net_dns` and `ee.run_net` fail: wrap it as the test targets do (`3-system/io/network/tools/echo-server/with-echo-server.sh 5555 common/tools/qemu.sh …`). Runs that need the server take turns, since its port is fixed in the image.
 - The nucleus log is buffered once boot is done: callers with interrupts on write the ring to the serial port, a FIFO's worth at a time with interrupts on between. Output logged with interrupts off waits for the next such caller, so a hang's last lines come out with the NMI hang dump (QEMU's `nmi`), which writes the ring first; panics and the machine's exits flush it too (`Log.BeginDirect`, `Log.Flush`). A thread of its own writing the ring competed for the CPUs and made other threads' locks contended (Tech-Debt T21).
 - `qemu.sh --tcg` uses QEMU's emulator even where KVM is available: the suites take about 25 minutes, and the boot image's code cache, trained under KVM, is refused for its instruction sets (Tech-Debt E37).
-- `common/tests/system-test.py ISO [--venus|--gpu] [--disk=COPY] [--keep-disk-writes] "--commands=a;b"` runs ad hoc shell commands; `--only=` filters steps (`--only=__none__` for boot time alone), `--pcap=FILE` records network traffic. `make venus-test ONLY="run triangle,stop triangle"` iterates on a few steps.
-- Kernel command-line words are added with `CMDLINE=` (`make run CMDLINE=Apps.Start=mandelbrot+0`); `Apps.Start=APP+ARG+…` starts apps at boot.
+- `common/tests/system-test.py ISO [--venus|--gpu] [--disk=COPY] [--keep-disk-writes] "--commands=a;b"` runs ad hoc shell commands; `--only=` filters steps (`--only=__none__` for boot time alone), `--pcap=FILE` records network traffic. `dotnet build -t:VenusTest -p:Only="run triangle%2Cstop triangle"` iterates on a few steps.
+- Kernel command-line words are added with `-p:Cmdline=` (`dotnet build -p:Cmdline=Apps.Start=mandelbrot+0 && common/tools/qemu.sh`); `Apps.Start=APP+ARG+…` starts apps at boot.
 
 ## Debugging switches
 
@@ -33,7 +34,7 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 | `unload-trace` | logs why a context is kept: thread role, universe or the object type holding it; dumps a stuck universe's threads |
 | `unload-check` | keeps reclaimed type chunks mapped, walks the heap at each full GC for objects of collected contexts' types, and names freed JIT frames in panics |
 | `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |
-| `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`make test-gcstress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
+| `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`dotnet build -t:GcStress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
 | `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report.py LOG build/kernel/osnet-kernel.elf` symbolises |
 
 ## Runtime invariants
@@ -62,24 +63,24 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 
 ## Measuring
 
-- **Microbenchmarks:** `make test TESTS=bench SMP=n` (the `bench.*` tests are skipped otherwise); `make test TESTS=bench.runtime` with the same assembly on stock .NET for comparison.
-- **Network:** `make net-bench`; the echo server sets `TCP_NODELAY`, since Nagle and delayed ACKs between slirp and the guest add 40 ms.
-- **Unloading:** `make test TESTS=ee.unload` (the Churn app twenty times).
+- **Microbenchmarks:** `dotnet build -t:Kernel -p:Tests=bench -p:Smp=n` (the `bench.*` tests are skipped otherwise); `dotnet build -t:Kernel -p:Tests=bench.runtime` with the same assembly on stock .NET for comparison.
+- **Network:** `dotnet build -t:NetBench`; the echo server sets `TCP_NODELAY`, since Nagle and delayed ACKs between slirp and the guest add 40 ms.
+- **Unloading:** `dotnet build -t:Kernel -p:Tests=ee.unload` (the Churn app twenty times).
 - **Code cache and boot:** prebuilt images with command-line words appended, one primed disk per workload (`--keep-disk-writes`), cold, warm and boot runs compared; results in OS-Plan P8.
 - **Host load moves every number.** Check the host GPU's `gpu_busy_percent` before measuring; the GPU baselines are judged only after a quiet before-step (GPU ≤ 10%, CPUs ≤ 50%; T17). Compare A and B inside one guest boot where possible.
 
 ## GPU, Venus and QEMU
 
-- `make run GPU=venus` (VS Code "os.net: boot", BIOS, venus) gives a guest with Venus; `make run GPU=2d` a 2D virtio-gpu in GTK, where resizing the window is a mode change. Shell `gpu [info|caps|venus|blob|bench|bench3d|present copy|blob|wait-mode S]`.
+- `common/tools/qemu.sh --gpu=venus` (VS Code "os.net: boot", BIOS, venus) gives a guest with Venus; `common/tools/qemu.sh --gpu=2d` a 2D virtio-gpu in GTK, where resizing the window is a mode change. Shell `gpu [info|caps|venus|blob|bench|bench3d|present copy|blob|wait-mode S]`.
 - Samples: `APP [SECONDS] [--check] [--offscreen] [--hold] [--frame N] [--size WxH] [--dump PATH]`; `run vkcompute all|info|bench N|loop`.
-- The harness (`4-apps/graphics/tests/harness/gpu_harness.py`): references are re-rendered on the host by `make gpu-reference [SCENES=…]` (look at the PNGs before committing), baselines recorded by `make gpu-baseline [FORCE=1]`. Mismatches go to `build/gpu-harness/<scene>.<kind>.{actual,reference,diff}.png`.
+- The harness (`4-apps/graphics/tests/harness/gpu_harness.py`): references are re-rendered on the host by `dotnet build -t:GpuReference [-p:Scenes=…]` (look at the PNGs before committing), baselines recorded by `dotnet build -t:GpuBaseline [-p:Force=1]`. Mismatches go to `build/gpu-harness/<scene>.<kind>.{actual,reference,diff}.png`.
 - Read GPU results back from `HOST_CACHED` memory: an uncached mapping costs 24 ms per 4 MB frame. A read-back into host-cached memory still costs about 12 ms of GPU per 1280×800 frame, natively too.
 - `screendump` cannot read a GL scanout ("no surface"): the tests read the screen through QEMU's VNC server (egl-headless). VNC never sends the cursor's position, and screendump omits the cursor.
 - A fence on a Venus ring above 0 needs a bound `VkQueue`; otherwise the render server kills the context (S36).
 - A presenter stuck before showing logs once, after a second, each image's state and where its loop waits (`vulkan: an acquire has waited`); the driver logs a display fence outstanding, or waited for past the last one submitted, over 2 s (`virtio-gpu: display fence`); and on a failed GPU step the harness prints how far QEMU took and answered the virtio-gpu queues. Together they found a show waiting for another ring's fence (Tech-Debt S44, S48).
 - Host preview without QEMU: link the sample's glue and shader into a console app in `.tmp`, run it on the host's RADV (with validation layers), dump raw frames.
 - Load test: a native `dotnet vkcompute.dll loop` drives the host GPU to 100%; kill it by PID afterwards.
-- Venus protocol vectors: `VENUS_PROTOCOL_SRC=$PWD/.tmp/ref/venus-protocol sh 3-system/graphics/tools/venus-vectors/run.sh`; the encoder is regenerated by `make venus-protocol`.
+- Venus protocol vectors: `VENUS_PROTOCOL_SRC=$PWD/.tmp/ref/venus-protocol sh 3-system/graphics/tools/venus-vectors/run.sh`; the encoder is regenerated by `dotnet build -t:VenusProtocol`.
 
 ## Input
 

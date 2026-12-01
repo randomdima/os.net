@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    HTTP load generator for 4-apps/web/Web under `make net-bench` (Runtime-Perf-Plan.md R35): raw keep-alive sockets, one thread
+    HTTP load generator for 4-apps/web/Web under `dotnet build -t:NetBench` (Runtime-Perf-Plan.md R35): raw keep-alive sockets, one thread
     per connection, so the client costs a few microseconds per request and is not what limits the measurement (the
     Python client used about 115% of a core at 17,000 requests/s). Runs on the development machine's stock .NET.
   -->

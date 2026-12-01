@@ -42,7 +42,8 @@ jobs:
         run: make -C blazor-native pack
 
       - name: Build and boot (BIOS + UEFI)
-        run: make -C os.net check
+        working-directory: os.net
+        run: dotnet build -t:Check
 
       - name: Upload logs and image
         if: always()

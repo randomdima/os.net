@@ -11,7 +11,7 @@
 
 | Folder | What |
 |---|---|
-| `build/` | The images' targets and small tasks (`image.targets`, `tasks.targets`, imported by `OsNet.proj` after each layer's `layer.targets`), make's test targets (`tests.mk`); repository checks (folder structure, layer references, Markdown links); fetching the pinned runtime sources |
+| `build/` | The images' targets and small tasks (`image.targets`, `tasks.targets`, imported by `OsNet.proj` after each layer's `layer.targets`), the test tiers (`tests.targets`); repository checks (folder structure, layer references, Markdown links); fetching the pinned runtime sources |
 | `tools/` | QEMU launcher, panic symbolizer, profile report |
 | `tests/` | The system test (`system-test.py`): boots an image and drives its shells over serial |
 | `third_party/` | The Terminus console font (the nucleus's console and the host's text screen) |

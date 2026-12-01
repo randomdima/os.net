@@ -10,7 +10,7 @@ The JIT-compiled Generic Host the nucleus starts at boot: its composition root, 
 | `input/` | Tests and IL fixtures of the input path (its service is in `host/OsNet.Host/input`, its drivers and layouts in `common/OsNet.Drivers`) | [Input-Plan.md](input/Input-Plan.md) |
 | `graphics/` | `OsNet.Vulkan` (the Vulkan front end and Venus backend); `tools/` (the encoder generator, venus-protocol, reference streams, the Venus reference guest); `tests/` | [GPU-Plan.md](graphics/GPU-Plan.md) |
 
-Every slice keeps unit tests in `tests/unit` (run by `common/tests`, `make host-test`) and IL fixtures in `tests/apps`.
+Every slice keeps unit tests in `tests/unit` (run by `common/tests`, `dotnet build -t:HostTest`) and IL fixtures in `tests/apps`.
 
 `OsNet.Drivers` and `OsNet.Host` are whole assemblies spanning slices, grouped by slice inside; a split per slice waits for a boot measurement ([Restructure-Plan.md](../common/Restructure-Plan.md) open decision 2). `OsNet.Runtime` and `OsNet.Abstractions` serve apps too; splitting them is Tech-Debt L1 and L6; the portability review of 2026-11-30 recommends splitting `OsNet.Runtime` and marking `OsNet.Abstractions`' ports, for the user to decide.
 

@@ -30,8 +30,8 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 
 - **A repeatable runtime benchmark suite exists**, and every stage records results before and after. It has two parts:
   - microbenchmarks, reported in ns per operation: virtual, interface and delegate calls; static access; `Dictionary`/`HashSet` operations; `List.Contains`; sorting; casts; generic-dictionary lookups; allocation; span and string search;
-  - the existing workloads: Roslyn (`ee.csc_compiles_and_runs`), HTTP against 4-apps/web/Web (`make net-bench`), `2-runtime/common/tests/apps/Primes`, and parallel allocation (`make test TESTS=bench SMP=n`).
-- **Every stage that ships improves at least one workload measurably, with ranges over at least 3 runs, and regresses none beyond noise.** The regression checks cover cold and warm boot, the first HTTP request, `make check`, `make test-smp` and `make test-gcstress`.
+  - the existing workloads: Roslyn (`ee.csc_compiles_and_runs`), HTTP against 4-apps/web/Web (`dotnet build -t:NetBench`), `2-runtime/common/tests/apps/Primes`, and parallel allocation (`dotnet build -t:Kernel -p:Tests=bench -p:Smp=n`).
+- **Every stage that ships improves at least one workload measurably, with ranges over at least 3 runs, and regresses none beyond noise.** The regression checks cover cold and warm boot, the first HTTP request, `dotnet build -t:Check`, `dotnet build -t:KernelSmp` and `dotnet build -t:GcStress`.
 - **Profile evidence decides the order and the cut.** A stage whose profile shows no measurable share of time is recorded as not worth doing, not built.
 - **KVM numbers are recorded wherever a KVM host is available**, and TCG-only conclusions are labelled as such.
 
@@ -104,10 +104,10 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 - **Static readonly folding:** constructors with side effects, constructors that throw, and per-universe values.
 - **Comparers:** enums, nullables, strings, custom `IEquatable<T>` types and reference types with overridden equality.
 - **AVX:** many threads keep distinct values in vector registers across preemption, interrupts and migration between CPUs, and detect any corruption. Vectorised BCL operations give the same results with and without AVX.
-- **Precise roots:** `make test-gcstress` passes with precise roots on; unloading (`2-runtime/contexts/tests/apps/Churn`) still reclaims as it did in P6; pause statistics are recorded against P7's numbers.
+- **Precise roots:** `dotnet build -t:GcStress` passes with precise roots on; unloading (`2-runtime/contexts/tests/apps/Churn`) still reclaims as it did in P6; pause statistics are recorded against P7's numbers.
 - **No regressions:**
-  - `make check`, `make test-smp` and `make test-gcstress` all pass;
-  - `make net-bench` stays within its ranges;
+  - `dotnet build -t:Check`, `dotnet build -t:KernelSmp` and `dotnet build -t:GcStress` all pass;
+  - `dotnet build -t:NetBench` stays within its ranges;
   - P8's cold and warm boot ranges hold.
 
 ## 7. Open decisions
@@ -138,20 +138,20 @@ S0 is done. Where steady-state time goes, measured under KVM: calls, then the en
 ### Tooling added
 
 - **`2-runtime/common/tests/apps/RuntimeBench`** (`runtimebench`): 49 microbenchmarks.
-  - On os.net: `make test TESTS=bench.runtime`, 5 timed runs each; `CMDLINE=runtimebench=PREFIX,...` selects some.
+  - On os.net: `dotnet build -t:Kernel -p:Tests=bench.runtime`, 5 timed runs each; `-p:Cmdline=runtimebench=PREFIX%2C...` selects some.
   - On stock .NET: `dotnet run --project 2-runtime/common/tests/apps/RuntimeBench -c Release -- --runs=5`.
   - Each benchmark returns a checksum of its work. The checksums were equal in all 18 runs on both runtimes, and a run whose checksum changes between repetitions exits 1.
 - **`bench.branches`:** what a direct, a register-indirect and a memory-indirect call cost in the nucleus at CPL 0.
 - **`jit.runtimestate`** (kernel command line, measurement only): compiles without `CORJIT_FLAG_RELOC` and reports a class whose constructor has completed as initialised. Such code is never cached (its record is marked uncacheable), so it cannot reach a cache image. It is ignored in the training boot.
 - **Profiler:**
-  - The host shell's `profile start|report` opens and reports a sampling window. `make net-bench PROFILE=1` uses it to profile 4-apps/web/Web's warmed-up load alone.
+  - The host shell's `profile start|report` opens and reports a sampling window. `dotnet build -t:NetBench -p:Profile=1` uses it to profile 4-apps/web/Web's warmed-up load alone.
   - The tests' window now starts at the first test.
   - Ticks fall on a fixed 2 ms grid. Before, a CPU the scheduler re-armed more often than every 10 ms was never sampled: the first HTTP profile had 51 samples in 15 s.
   - `common/tools/profile-report.py` sums samples into categories by innermost frame.
 - **Other knobs:**
   - `jit-code=TEXT` logs the code of matching methods in hex, for disassembly on the development machine.
   - `bench.alloc=MIB` sets the allocation benchmark's size: P4's 48 MiB takes milliseconds under KVM.
-  - `CMDLINE` now reaches the system-test image (`make net-bench CMDLINE=...`).
+  - `Cmdline` now reaches the system-test image (`dotnet build -t:NetBench -p:Cmdline=...`).
 
 ### Microbenchmarks (ns per operation)
 
@@ -423,10 +423,10 @@ Cold boot (`jitcache=off`) is the one place more JIT work could show (devirtuali
 
 ### Tests
 
-- `make check` passes: unit (140), the in-kernel suites under BIOS and UEFI (156 each, the 17 new ones included), the system, GPU and UEFI system tests.
-- `make matrix` passes on its second run. The first stopped in `test-uefi` with "managed heap exhausted" in `ee.csi_runs_lines` right after `ee.csc_compiles_and_runs`, Tech-Debt T15's known signature; `make check`'s own UEFI run had passed. The rerun passed all of it: UEFI (156), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (156 each) and `make test-gcstress` (55).
-- `make venus-test` passes: every harness scene against its reference image, the measurements within the baseline, the suites under virtio-gpu-gl (156).
-- The type-layout port passed `make test` with an `ee.struct_layouts` test before it was set aside.
+- `dotnet build -t:Check` passes: unit (140), the in-kernel suites under BIOS and UEFI (156 each, the 17 new ones included), the system, GPU and UEFI system tests.
+- `dotnet build -t:Matrix` passes on its second run. The first stopped in `test-uefi` with "managed heap exhausted" in `ee.csi_runs_lines` right after `ee.csc_compiles_and_runs`, Tech-Debt T15's known signature; `dotnet build -t:Check`'s own UEFI run had passed. The rerun passed all of it: UEFI (156), the UEFI system test, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs (156 each) and `dotnet build -t:GcStress` (55).
+- `dotnet build -t:VenusTest` passes: every harness scene against its reference image, the measurements within the baseline, the suites under virtio-gpu-gl (156).
+- The type-layout port passed `dotnet build -t:Kernel` with an `ee.struct_layouts` test before it was set aside.
 
 ### Next
 
@@ -527,11 +527,11 @@ Primes' inner loop calls a method that is not inlined, so it is 4.5% faster sequ
 - New in-kernel tests (`BindingTests.cs`, against `Binding` in objects.dll and its copy in derived.dll, every callee loop-free and not inlined, so each starts at tier 0):
   - `ee.binding_tier_up`, in the shared context: direct, virtual, interface (on a class and a boxed struct, through its unboxing stub), delegate (static, instance, `ldvirtftn`) and function-pointer calls give the same sum at tier 0 and once every callee tiered up and its precode was rebound; delegates and a function pointer made at tier 0 equal ones made after, are removed from a combination by them, and name their methods; the calls give the same sum again after collections that free the replaced tier-0 code.
   - `ee.binding_unload`: the same in three app contexts in turn, each unloaded and reclaimed after its precodes were rebound, the next one reusing the freed memory.
-  - Both run in `make test-gcstress` too.
+  - Both run in `dotnet build -t:GcStress` too.
 - `bench.branches` also measures a direct call to a precode-shaped stub, through its cell and rebound.
-- `make check` passes on its second run: unit (140), the in-kernel suites under BIOS and UEFI (158 each, the two new ones included), the system, GPU and UEFI system tests. The first stopped in `test-uefi` with "managed heap exhausted" in `ee.csi_runs_lines` right after `ee.csc_compiles_and_runs` (Tech-Debt T15's signature; its BIOS half had passed).
-- `make matrix` passes on its second run. The first stopped the same way (T15, UEFI, `ee.csi_runs_lines`). The rerun passed all of it: UEFI (158), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (158 each) and `make test-gcstress` (57). Roslyn alone leaves 108 MiB live before and after E30 (the `csc` runs above), so T15 is not made worse by it.
-- `make venus-test` passes: every harness scene against its reference image, every measurement within its baseline, the suites under virtio-gpu-gl (158); QEMU's known crash at exit (T14) followed.
+- `dotnet build -t:Check` passes on its second run: unit (140), the in-kernel suites under BIOS and UEFI (158 each, the two new ones included), the system, GPU and UEFI system tests. The first stopped in `test-uefi` with "managed heap exhausted" in `ee.csi_runs_lines` right after `ee.csc_compiles_and_runs` (Tech-Debt T15's signature; its BIOS half had passed).
+- `dotnet build -t:Matrix` passes on its second run. The first stopped the same way (T15, UEFI, `ee.csi_runs_lines`). The rerun passed all of it: UEFI (158), the UEFI system test, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs (158 each) and `dotnet build -t:GcStress` (57). Roslyn alone leaves 108 MiB live before and after E30 (the `csc` runs above), so T15 is not made worse by it.
+- `dotnet build -t:VenusTest` passes: every harness scene against its reference image, every measurement within its baseline, the suites under virtio-gpu-gl (158); QEMU's known crash at exit (T14) followed.
 
 ### Next
 
@@ -539,7 +539,7 @@ E30 is closed: what is left of call costs is one indirect call through memory pe
 
 ## 11. Memory and allocation: T15, R33, R34
 
-Item 4 of §8's order, with Tech-Debt T15 first: it had stopped almost every `make check` and `make matrix` under UEFI.
+Item 4 of §8's order, with Tech-Debt T15 first: it had stopped almost every `dotnet build -t:Check` and `dotnet build -t:Matrix` under UEFI.
 
 ### T15: "managed heap exhausted" after Roslyn
 
@@ -562,7 +562,7 @@ Item 4 of §8's order, with Tech-Debt T15 first: it had stopped almost every `ma
 
 **What is left (Tech-Debt R36).** The range is still the heap. With the heap cut to 188 MiB (`gc.Reserve=199`), a suite fails with "no LOH space" for 8.5 MiB while 99 MiB of objects sit in 182 MiB committed, mostly free basic regions. Upstream gives a large-page heap a range twice its limit; doing that here means frames mapped on commit and returned on decommit, which D37 avoided.
 
-**Evidence that it no longer reproduces.** Before the fix, the first UEFI suite run with the dump failed in `ee.csi_runs_lines` (8.5 MiB, "no LOH space"), as four of the five previous first runs of `make check` and `make matrix` had. After it, every full UEFI suite at the normal heap passed: five with the final build (`make check`'s, `make matrix`'s, three more `make test-uefi`) and five with parts of the fix or the dump. With smaller heaps (`gc.Reserve`) the margin shows:
+**Evidence that it no longer reproduces.** Before the fix, the first UEFI suite run with the dump failed in `ee.csi_runs_lines` (8.5 MiB, "no LOH space"), as four of the five previous first runs of `dotnet build -t:Check` and `dotnet build -t:Matrix` had. After it, every full UEFI suite at the normal heap passed: five with the final build (`dotnet build -t:Check`'s, `dotnet build -t:Matrix`'s, three more `dotnet build -t:KernelUefi`) and five with parts of the fix or the dump. With smaller heaps (`gc.Reserve`) the margin shows:
 - 208 MiB: one pass (final fix) and one failure (before the refused-allocation wait existed);
 - 188 MiB and 168 MiB: failures with "no LOH space" after csc's context had gone, the range full of free basic regions (R36);
 - `ee.csc_*` and `ee.csi_*` alone at 148 MiB: csi's 19.9 MiB array waited through two collections and was allocated; a later 1.2 MiB one failed with nothing left to wait for.
@@ -590,7 +590,7 @@ So the margin is a few tens of MiB, until R36 and E23 are done.
 **What was done (OS-Plan D57).**
 - `RhpNewFast` and `RhpNewArrayFast` (also `RhpNewPtrArrayFast` and `RhNewString`) are in `1-boot/machine/boot/entry.S`, and JIT-compiled code, the kernel and both CoreLibs call them directly. Each reads the thread's allocation context with one `gs`-relative load, bumps it with interrupts on, writes the MethodTable (and length) beyond the context's pointer, and commits with one store of the new pointer.
 - **Restartable, not interrupt-free.** `isr_common` checks, before it dispatches, whether the interrupted instruction lies between a fast path's first instruction and its commit, and if so moves it back to the first. A collection stops CPUs with an IPI, and the stopped thread restarts and rereads a context the GC may have retired. A preempted thread does the same when it runs again, on whatever CPU. Before the commit nothing the GC reads has changed, and after it the object is whole. Upstream reaches the same end by stopping threads only at safe points, which os.net does not have (R29); C36's barriers need the same kind of fix-up and can sit beside this one.
-- **What goes to C#:** a full context, an array of 85,000 bytes or more, a length outside 0 to 2³¹−1, and GC stress (`gcstress=N`), whose countdown moved into the fast path, so `make test-gcstress` runs it too. The C# path tries the bump again with interrupts off before the GC refills the context, as before.
+- **What goes to C#:** a full context, an array of 85,000 bytes or more, a length outside 0 to 2³¹−1, and GC stress (`gcstress=N`), whose countdown moved into the fast path, so `dotnet build -t:GcStress` runs it too. The C# path tries the bump again with interrupts off before the GC refills the context, as before.
 - **Test `smp.allocations_restart_cleanly`:** one thread more than CPUs allocates objects, `int[]`, `byte[]` and strings without pause and checks each batch, while collections run every millisecond. It passes once 200 fast paths were restarted (counted in `isr_common`), or after 2 s. On 4 CPUs it reached 200 in 1.2 s, on 1 CPU in 1.1 s, and under GC stress it saw 21 in 2 s.
 
 **Measured** (method as above; "before" is T15's commit, `68779f9`):
@@ -613,8 +613,8 @@ So the margin is a few tens of MiB, until R36 and E23 are done.
 - The other microbenchmarks are within ±3%, apart from `cast.array_store` (+6%) and `list.struct32.contains` (−5%), which move between images (§10).
 
 **Tests.**
-- `make matrix` passed on its first run: UEFI (159), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (159 each, 200 restarts in each), `make test-gcstress` (58, 29 restarts).
-- `make check` passed on its second run: unit (140), BIOS and UEFI suites (159 each), the system, GPU and UEFI system tests. The first failed in the GPU test's `gpu bench`: "one text row present" counted 800 B allocated over 200 presents where it counts 0. It did not recur in three `make gpu-test` runs or in the rerun (Tech-Debt T21).
+- `dotnet build -t:Matrix` passed on its first run: UEFI (159), the UEFI system test, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs (159 each, 200 restarts in each), `dotnet build -t:GcStress` (58, 29 restarts).
+- `dotnet build -t:Check` passed on its second run: unit (140), BIOS and UEFI suites (159 each), the system, GPU and UEFI system tests. The first failed in the GPU test's `gpu bench`: "one text row present" counted 800 B allocated over 200 presents where it counts 0. It did not recur in three `dotnet build -t:GpuTest` runs or in the rerun (Tech-Debt T21).
 
 ### R34: native heap and code heap
 
@@ -650,13 +650,13 @@ Both of the first two are `NativeHeap.Free`, once per unwind record and once per
 - The context's unwind records are freed one by one under the kernel lock; that no longer shows.
 
 **Tests.**
-- `make check` and `make matrix` passed on their first runs: unit (140), BIOS and UEFI suites (160 each), the system, GPU and UEFI system tests, `make test-smp` on 1, 2, 4 and 8 CPUs (160 each) and `make test-gcstress` (58).
+- `dotnet build -t:Check` and `dotnet build -t:Matrix` passed on their first runs: unit (140), BIOS and UEFI suites (160 each), the system, GPU and UEFI system tests, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs (160 each) and `dotnet build -t:GcStress` (58).
 - Unload reclaim per cycle as before: `ee.unload_reclaims` GC live +95 KB, native +3.0 KB, code 0; `ee.isolated_reclaims` −248 KB GC live, 666 ms per run.
 - One earlier BIOS suite measured `ee.isolated_reclaims` before the last isolated universe of the test (`hello`) was reclaimed, so its per-cycle figures looked worse (−162 against −248 KB). That is a race in what the test measures, not in what is reclaimed: two reruns gave −182 KB from a different start, with every heap back at its base.
 
 ### After the three items
 
-- `make venus-test` passed on its second run: every harness scene against its reference image, every measurement within its baseline (13), the suites under virtio-gpu-gl (160), then QEMU's known crash at exit (T14). The first run failed in `gpu wait-mode 20` when a host Mesa warning on QEMU's stderr split the step's marker in the harness's merged stream (Tech-Debt T22).
+- `dotnet build -t:VenusTest` passed on its second run: every harness scene against its reference image, every measurement within its baseline (13), the suites under virtio-gpu-gl (160), then QEMU's known crash at exit (T14). The first run failed in `gpu wait-mode 20` when a host Mesa warning on QEMU's stderr split the step's marker in the harness's merged stream (Tech-Debt T22).
 - New debt: R36 (the GC's range is the heap), T21 (one-off allocation count in `gpu bench`), T22 (the Venus harness's merged stream). E23 is retagged Any with its Roslyn numbers; E31 and T15 are closed.
 - **Next**, by §8's order: the pool's spinning and parking (R35), then S4 (the fixed cost of each collection, which now weighs more in parallel allocation), S3 and S5. On memory: R36 and E23, which together decide how much headroom the 512 MiB guests keep.
 
@@ -747,11 +747,11 @@ Host, guest and method as in §8–§11: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BI
 ### Tests
 
 - **`smp.vector_state_survives_preemption`** (new, in the SMP and GC stress suites): 2n+1 threads on n CPUs each hold values of their own in every register of the enabled state (ZMM0–31 and k0–7 at v4) for about 40 µs at a time and check them after every hold, while the timer preempts them, the test thread collects every 5 ms (each collection stops every CPU by IPI), and the holders sleep every 16 holds so idle CPUs take preempted holders from others. A hold that ends on another CPU than it started on was interrupted, switched out and resumed there; the test runs until 20 such holds or 3 s. With the save cut back to x87 and SSE as a negative control, this test and `interrupts.extended_state_preserved` both failed (852,728 and 232 corrupted words).
-  - Results in `make matrix` (all at v4, ZMM and opmask): 1 CPU, 21,944 holds on 3 threads (none can move); 2 CPUs, 40,998 holds, 680 moved; 4 CPUs, 81,286 holds, 1,504 moved; 8 CPUs, 159,671 holds on 17 threads, 1,861 moved; GC stress (4 CPUs, a collection every 2,000 allocations), 80,287 holds, 1,489 moved. About 200 collections ran in each, 3,100–22,400 context switches, and no word changed in any run, nor in `make check`'s BIOS and UEFI suites or the earlier runs at v2 and v3.
+  - Results in `dotnet build -t:Matrix` (all at v4, ZMM and opmask): 1 CPU, 21,944 holds on 3 threads (none can move); 2 CPUs, 40,998 holds, 680 moved; 4 CPUs, 81,286 holds, 1,504 moved; 8 CPUs, 159,671 holds on 17 threads, 1,861 moved; GC stress (4 CPUs, a collection every 2,000 allocations), 80,287 holds, 1,489 moved. About 200 collections ran in each, 3,100–22,400 context switches, and no word changed in any run, nor in `dotnet build -t:Check`'s BIOS and UEFI suites or the earlier runs at v2 and v3.
 - **`interrupts.extended_state_preserved`** now loads every register of the width and its breakpoint handler sets them all to ones before its floating-point work.
 - **`ee.vector_isa_matches_saved_state`**: JIT-compiled code reports exactly the widths whose state is saved (Vector128/256/512, AVX2, AVX-512F) and Vector&lt;T&gt; at 16 bytes, at v2, v3 and v4; explicit 256- and 512-bit arithmetic is right lane by lane.
 - **`ee.vectorized_bcl_matches_scalar`**: span `IndexOf`, `LastIndexOf`, `IndexOfAny`, `IndexOfAnyExcept`, `Count`, `SequenceEqual`, `SequenceCompareTo`, `Array.IndexOf`, ordinal `string.IndexOf`, UTF-8 transcoding, `ToUpperInvariant` and `Ascii.IsValid` against scalar loops, at every length from 0 to 200 and every position of the sought value; passed at v2, v3 and v4.
-- **Gates**, each on its first run: `make check` (unit 140, BIOS and UEFI suites 163 each, the system, GPU and UEFI system tests), `make matrix` (UEFI 163, the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs 163 each, `make test-gcstress` 59) and `make venus-test` (all twelve harness captures match their references, all thirteen measurements within the baseline, the suites under virtio-gpu-gl 163, then QEMU's known crash at exit, Tech-Debt T14). T15 did not recur; T21 and T22 did not appear.
+- **Gates**, each on its first run: `dotnet build -t:Check` (unit 140, BIOS and UEFI suites 163 each, the system, GPU and UEFI system tests), `dotnet build -t:Matrix` (UEFI 163, the UEFI system test, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs 163 each, `dotnet build -t:GcStress` 59) and `dotnet build -t:VenusTest` (all twelve harness captures match their references, all thirteen measurements within the baseline, the suites under virtio-gpu-gl 163, then QEMU's known crash at exit, Tech-Debt T14). T15 did not recur; T21 and T22 did not appear.
 
 ### Next
 
@@ -791,7 +791,7 @@ With the new load generator, 4-apps/web/Web panicked on every run (#GP in `Async
 
 ### Load generator
 
-`3-system/io/network/tools/HttpLoad` (`http-load`, stock .NET on the development machine, no packages): raw keep-alive sockets, a thread per connection, latency percentiles from every request after a warm-up, either a closed loop or a fixed offered rate (paced with `nanosleep`; a request's latency counts from when it was due). It used 10–17% of a host core at 44,000 requests/s in the closed loop (7–8% at 5,000/s), where the Python client used 115% at 17,000: S0's HTTP numbers measured the client. `make net-bench` uses it when it is built (`dotnet build 3-system/io/network/tools/HttpLoad -c Release`), else the Python client (`--python-client` forces it); `make net-bench PROFILE=1` profiles its closed loop, or a fixed rate with `OSNET_PROFILE_RATE`. The host shell's new `cpu` reads the nucleus's busy time, switches, wake IPIs and timer interrupts, so the bench reports guest CPU per request beside QEMU's host CPU per request (`/proc`), plus 5 s of idle.
+`3-system/io/network/tools/HttpLoad` (`http-load`, stock .NET on the development machine, no packages): raw keep-alive sockets, a thread per connection, latency percentiles from every request after a warm-up, either a closed loop or a fixed offered rate (paced with `nanosleep`; a request's latency counts from when it was due). It used 10–17% of a host core at 44,000 requests/s in the closed loop (7–8% at 5,000/s), where the Python client used 115% at 17,000: S0's HTTP numbers measured the client. `dotnet build -t:NetBench` uses it when it is built (`dotnet build 3-system/io/network/tools/HttpLoad -c Release`), else the Python client (`--python-client` forces it); `dotnet build -t:NetBench -p:Profile=1` profiles its closed loop, or a fixed rate with `OSNET_PROFILE_RATE`. The host shell's new `cpu` reads the nucleus's busy time, switches, wake IPIs and timer interrupts, so the bench reports guest CPU per request beside QEMU's host CPU per request (`/proc`), plus 5 s of idle.
 
 The bench's HTTP part now runs 4-apps/web/Web in the background: the first request after it listens, one connection for 5 s (latency), eight connections in a closed loop for 10 s (throughput), and eight connections offering 5,000 requests/s for 10 s (latency and CPU at a fixed load).
 
@@ -854,10 +854,10 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 
 ### Tests
 
-- In-kernel `smp.timed_waits_race_wakes` (above): in `make matrix` 4, 8, 16 and 32 waiters on 1, 2, 4 and 8 CPUs, 9,000–97,000 waits each, a third to two fifths of them timed out, none early or lost; under GC stress 48,000 waits.
-- `make check` passed on its first run: unit, BIOS and UEFI suites (164 each), the system, GPU and UEFI system tests.
-- `make matrix` passed on its first run: UEFI (164), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (164 each), `make test-gcstress` (60).
-- `make venus-test` passed on its first run: all twelve harness captures match their references, all thirteen measurements within the baseline, the suites under virtio-gpu-gl (164), then QEMU's known crash at exit (Tech-Debt T14), after the system run and after the suites. T21 and T22 did not appear.
+- In-kernel `smp.timed_waits_race_wakes` (above): in `dotnet build -t:Matrix` 4, 8, 16 and 32 waiters on 1, 2, 4 and 8 CPUs, 9,000–97,000 waits each, a third to two fifths of them timed out, none early or lost; under GC stress 48,000 waits.
+- `dotnet build -t:Check` passed on its first run: unit, BIOS and UEFI suites (164 each), the system, GPU and UEFI system tests.
+- `dotnet build -t:Matrix` passed on its first run: UEFI (164), the UEFI system test, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs (164 each), `dotnet build -t:GcStress` (60).
+- `dotnet build -t:VenusTest` passed on its first run: all twelve harness captures match their references, all thirteen measurements within the baseline, the suites under virtio-gpu-gl (164), then QEMU's known crash at exit (Tech-Debt T14), after the system run and after the suites. T21 and T22 did not appear.
 
 ### Next
 
@@ -904,7 +904,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
 - Host, guest and method as in §8–§13: Ryzen 7 9700X, KVM, 4 CPUs, 512 MiB, BIOS.
 - Three boots per configuration, each cell the median with (min–max) across boots.
 - **Workloads, one boot each:**
-  - `make net-bench`: 4-apps/web/Web under `3-system/io/network/tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
+  - `dotnet build -t:NetBench`: 4-apps/web/Web under `3-system/io/network/tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
   - `bench.alloc` with `bench.alloc=512`, three repetitions of sequential and parallel, alone with `bench.primes`;
   - Roslyn (`ee.csc_compiles_and_runs`) alone. Its window also holds the host's self-tests, whose stopped apps induce 4 full collections;
   - churn run and stopped 6 times through the host's shell (`common/tests/system-test.py --commands`).
@@ -1020,25 +1020,25 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 ### Tests
 
 - **Instrumentation's commit:**
-  - `make check` failed twice in pre-existing ways:
+  - `dotnet build -t:Check` failed twice in pre-existing ways:
     - a BIOS suite crashed csi in `mark_through_cards_for_uoh_objects` on a dead object of csc's unloaded context (Tech-Debt C34);
     - the rerun's UEFI suite ran out of physical memory in `Isolation.MMap`.
   - In both, csc's context had not been unloaded by the host's collections (a live object of its types kept it, C31), so its native memory overlapped csi's.
   - The same retention appeared in 2 of 4 BIOS suites run on the unchanged tree (reserve at its fullest 24 MiB free, against 46–50 MiB without it), and 1 of 3 on the instrumented one.
-  - `make matrix` passed on its first run.
-- **C36's commit:** `make check` and `make matrix` passed on their first runs.
+  - `dotnet build -t:Matrix` passed on its first run.
+- **C36's commit:** `dotnet build -t:Check` and `dotnet build -t:Matrix` passed on their first runs.
 - **The budget's commit:**
-  - `make check`'s BIOS suite hung in `ee.host_shell_scripted` (Tech-Debt T20, a new signature). The NMI dump shows:
+  - `dotnet build -t:Check`'s BIOS suite hung in `ee.host_shell_scripted` (Tech-Debt T20, a new signature). The NMI dump shows:
     - a collection induced by a pool worker on CPU 2 waiting in `StopOthers`;
     - CPUs 0 and 3 parked;
     - CPU 1 running a pool worker in the GC's `wait_for_gc_done` with interrupts on, but with the stop vector 0xF1 still in service in its local APIC, so neither the stop IPI nor its timer (0x20 requested) reached it.
   - How 0xF1 stayed in service is not known: the stop handler acknowledges first.
-  - In the same run `make matrix` passed, except `make test-gcstress`: `smp.barriers_complete_cleanly` saw no interrupted barrier in its 2 s, its threads being mostly in the collections GC stress triggers. The test now requires a completed barrier only without GC stress (`6be559b`).
+  - In the same run `dotnet build -t:Matrix` passed, except `dotnet build -t:GcStress`: `smp.barriers_complete_cleanly` saw no interrupted barrier in its 2 s, its threads being mostly in the collections GC stress triggers. The test now requires a completed barrier only without GC stress (`6be559b`).
 - **On the final tree** (the budget and the test's fix), every gate passed on its first run:
-  - `make check`: unit, BIOS and UEFI suites (165 each), the system, GPU and UEFI system tests;
-  - `make matrix`: UEFI (165), the UEFI system test, `make test-smp` on 1, 2, 4 and 8 CPUs (165 each), `make test-gcstress` (61).
+  - `dotnet build -t:Check`: unit, BIOS and UEFI suites (165 each), the system, GPU and UEFI system tests;
+  - `dotnet build -t:Matrix`: UEFI (165), the UEFI system test, `dotnet build -t:KernelSmp` on 1, 2, 4 and 8 CPUs (165 each), `dotnet build -t:GcStress` (61).
   - The UEFI suites' reserve bottomed at 24.8 MiB free, against 15 MiB in §13's run.
-- **`make venus-test`** at the end passed on its second run: all twelve harness captures match their references, all thirteen measurements are within the baseline, the suites under virtio-gpu-gl pass (165), then QEMU's known crash at exit (Tech-Debt T14). The first run failed twice:
+- **`dotnet build -t:VenusTest`** at the end passed on its second run: all twelve harness captures match their references, all thirteen measurements are within the baseline, the suites under virtio-gpu-gl pass (165), then QEMU's known crash at exit (Tech-Debt T14). The first run failed twice:
   - `vkcompute bench 1000` counted 120 B allocated over its first 1,000 submissions where every other run counts 0 (Tech-Debt T21);
   - `gpu wait-mode 20` missed its marker, split by the host's Mesa warning (T22).
 

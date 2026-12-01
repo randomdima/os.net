@@ -11,7 +11,7 @@ using OsNet.Vulkan.Venus;
 
 namespace OsNet.Host
 {
-    /// <summary>The Vulkan front end's checks (GPU-Plan.md V3), run when it has the Venus backend (<c>make venus-test</c>).</summary>
+    /// <summary>The Vulkan front end's checks (GPU-Plan.md V3), run when it has the Venus backend (<c>dotnet build -t:VenusTest</c>).</summary>
     internal sealed partial class SelfTestService
     {
         private static VulkanDriver Vulkan => VulkanDriver.Current;

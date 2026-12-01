@@ -58,7 +58,7 @@ Code, tests, build and docs are grouped by history and language, not by layer. S
 - **Four horizontal layers as top-level folders.** Each one has its own code, tests, build rules and docs, and is checked to depend only downwards.
 - **Vertical slices inside each layer.** The same slice name is reused in every layer that touches a feature, so a feature's path can be followed through the layers.
 - **The structure rules in Section 4.1 hold at every level.** They are checked by a script.
-- **Behaviour does not change.** At every stage, `make check` (BIOS and UEFI), host tests, `ui-test` and `gpu-test`/`venus-test` pass the same set as the baseline. The ramdisk and disk images hold the same files.
+- **Behaviour does not change.** At every stage, `dotnet build -t:Check` (BIOS and UEFI), host tests, `ui-test` and `gpu-test`/`venus-test` pass the same set as the baseline. The ramdisk and disk images hold the same files.
 - **Docs live with their layer and slice.** Doc names stay unique and stable, so the ~1,100 references by name stay valid; a link check finds no dangling links.
 - **The layer check works.** A build or test fails when a project references a layer above it.
 
@@ -103,7 +103,7 @@ These hold at every level, from the repo root to the inside of a project.
 2. **A folder with subfolders holds only index files and docs for its own level.** Code, scripts and data go into a subfolder.
    - **Index files:**
      - `README.md`;
-     - build manifests that compose the subfolders: `*.csproj`, `Directory.Build.props`/`.targets`, `Makefile`/`*.mk`, solution filters.
+     - build manifests that compose the subfolders: `*.csproj`, `*.proj`, `*.targets`, `Directory.Build.props`/`.targets`, solution filters.
    - **Docs for the level:** `*.md` describing that folder's scope, such as plans, results and code-flow walkthroughs. This replaces a separate `docs/` folder and saves a slot.
    - **Tool-required files at the repo root only:** `global.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.gitignore`.
 3. **A leaf folder** (one with no subfolders) may hold any number of files.
@@ -162,8 +162,8 @@ The tree is abridged and shows where each piece comes from; `[n]` is the folder'
                            OsNet.proj (the build's root: imports each layer's layer.targets and common/build/*.targets)
 common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's status log), OS-Research.md,
                            Tech-Debt.md (ID index once split), Restructure-Plan.md
-  build/                   make fragments for qemu, iso, disk images, layer and structure checks
-                           ← Makefile parts, qemu.sh, fetch-runtime-sources.sh
+  build/                   the image's and the tests' targets, layer and structure checks
+                           ← qemu.sh, fetch-runtime-sources.sh
   tools/                   symbolize.sh, profile-report.py
   tests/                   system-test runner; cases are registered per slice   ← framework part of system-test.py
   paths/                   feature-path walkthroughs across layers (input, storage, network, graphics, app lifecycle)
@@ -254,11 +254,11 @@ Tech-Debt.md splits by layer once the code has moved, when the paths its rows ci
 ## 6. Build
 
 - **Root build.** It becomes thin and includes each layer's build rules and `common/build`'s (since Build-Plan.md M2: `OsNet.proj` importing `layer.targets` and `common/build/*.targets`).
-  - Each layer gets its own targets, for example `make boot`, `make runtime`, `make system`, `make apps`, and `make test-<layer>`.
+  - Each layer gets its own targets, for example one to build it and one to test it.
   - Existing target names (`run`, `check`, `test`, `gpu-test`, `ui-test`, `window`, `sdk`, `android`, …) stay as aliases.
-- **Output paths.** `Directory.Build.props` names output by project name, so moving projects does not change `build/bin/...` paths. The Makefile's `*_DLL` variables survive the moves.
+- **Output paths.** `Directory.Build.props` names output by project name, so moving projects does not change `build/bin/...` paths. The image's lists of assemblies survive the moves.
 - **Layer property.** Each layer gets a `Directory.Build.props` that sets the layer (Tech-Debt L8). A check fails the build when a project references a project of a higher layer, or when a portable project references an `osnet` P/Invoke.
-- **Structure check.** A check in `common/build` enforces Section 4.1's rules 1–2: count the subfolders, and list the non-index files in each folder that has subfolders. It runs in `make check` and in CI.
+- **Structure check.** A check in `common/build` enforces Section 4.1's rules 1–2: count the subfolders, and list the non-index files in each folder that has subfolders. It runs in `dotnet build -t:Check` and in CI.
 - **Kernel image.**
   - **Stages 1–4:** `2-runtime/OsNet.Kernel.csproj` globs sources from both 1-boot and 2-runtime, so the move is folder-only and no seams are needed.
   - **Stage 5:** 1-boot becomes `OsNet.Nucleus`. ILC already links several assemblies into one `.o`. The ten upward references become registration seams that the composition root wires at start.
@@ -282,7 +282,7 @@ Each stage moves code, its tests, its docs and its build rules together, then ru
 0. **Baseline.**
    - Commit or stash the work in flight. Today that is `Makefile`, the `.kbd` layouts, `InputServiceTests`, `ui/sdk` and `Interrupt-Path-Plan.md`.
    - Record results:
-     - `make check`, host tests, `ui-test`, `gpu-test` and `venus-test`;
+     - `dotnet build -t:Check`, host tests, `ui-test`, `gpu-test` and `venus-test`;
      - the ramdisk and disk file lists;
      - the image size.
    - Add, in report-only mode:
@@ -318,7 +318,7 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
   Mitigation: `git grep` for every old root after each stage, so that none remain.
 - **Doc references.** Around 1,100 references, many as "OS-Plan.md D64" inside code comments. A rewrite by hand would drift. Script it, and keep the IDs stable.
 - **History.** `git mv` keeps blame, and `git log --follow` works file by file. Moves and content edits go in separate commits, so rename detection holds.
-- **Image content.** The ramdisk layout (`/system`, `/apps`) comes from Makefile lists. A move must not change it. Compare file lists against the baseline.
+- **Image content.** The ramdisk layout (`/system`, `/apps`) comes from the build's lists. A move must not change it. Compare file lists against the baseline.
 - **Globbing across slices.** `OsNet.Host.csproj` and, until stage 5, the kernel csproj glob files from slices. A file that lands in the wrong folder silently joins or leaves an assembly. Compare the compiled file lists against the baseline.
 - **Assembly splits change boot.** More assemblies mean more code-cache units (P8) and more metadata to load (`osnet.metadata`). Measure boot time and image size in stage 5 before accepting.
 - **Seams in the nucleus.** Upward calls turned into registered function pointers must be set before first use. Panic and crash paths need them most: a panic before registration must still print something.
@@ -346,7 +346,7 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
    - Option one: one assembly per slice (for example, virtio-net beside `OsNet.Network`).
    - Option two: keep the grouped `OsNet.Drivers` and `OsNet.Host`, which glob from the slices.
    - Decide by measuring boot time and code-cache size.
-   - Decided for now: grouped (option two), the assemblies whole in `3-system/common` and `3-system/host`, grouped by slice inside. A split adds assemblies to `/system` that every boot loads, links from the code cache and describes in `osnet.metadata`; take it only with a measurement: boot to the host's shell cold and warm (`make net-bench`, `jitcache=off`), and the boot image's code-cache and metadata sizes, before and after.
+   - Decided for now: grouped (option two), the assemblies whole in `3-system/common` and `3-system/host`, grouped by slice inside. A split adds assemblies to `/system` that every boot loads, links from the code cache and describes in `osnet.metadata`; take it only with a measurement: boot to the host's shell cold and warm (`dotnet build -t:NetBench`, `jitcache=off`), and the boot image's code-cache and metadata sizes, before and after.
 3. **Placing the GC.** Decided: the GC and its EE glue in `1-boot/memory/gc`; the load-context side (`ContextCollector`, keepers) in `2-runtime/contexts/unloading`, reached through `UnloadingHooks`.
 4. **Citation format in comments.** Decided: doc name + ID, unchanged; doc names are unique and stable.
 5. **Splitting UiTests.** Decided: one project, grouped by area inside (engine, interaction, components, hosting).
@@ -356,11 +356,11 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
 
 ## 12. Progress
 
-As of 2026-11-29, on master. Each stage was checked with `make check` (and `venus-test` where the host GPU was quiet enough).
+As of 2026-11-29, on master. Each stage was checked with `dotnet build -t:Check` (and `venus-test` where the host GPU was quiet enough).
 
 - **Stage 0, done.** Baseline recorded; in-flight work committed; `common/build/check-structure.py`, `check-layers.py` and `check-links.py`; tools find the root by `global.json`.
 - **Stage 1, done.** Plans moved under their own names (decided: names are unique and stable, so references by name need no rewrite). `OS-Plan.md` stays whole in `common/`; the README became the index, its status log `common/Status.md`, its nucleus rules `1-boot/README.md`.
-- **Stages 2–4, done.** Every layer moved; each move is a renames-only commit followed by the path fixes, so history follows the files. The tree meets §4.1 everywhere (`make tree-check`, in the unit tier, enforcing).
+- **Stages 2–4, done.** Every layer moved; each move is a renames-only commit followed by the path fixes, so history follows the files. The tree meets §4.1 everywhere (`dotnet build -t:TreeCheck`, in the unit tier, enforcing).
   - Deviations from §5: projects keep their names as folder names; `OsNet.Drivers`, `OsNet.Runtime` and `OsNet.Abstractions` sit whole in `3-system/common`, `OsNet.Host` in `3-system/host` (grouped by slice inside); the reference pages sit beside their images (`/disk/pages/*.png`, the HTML changed accordingly); `KernelTests.cs` (the in-image runner, with the M1 suites) sits in `2-runtime/common/image`.
   - Host-side unit tests run as one project per layer (`<layer>/common/tests`) over each slice's `tests/unit`.
 - **Stage 5, in part.** The nucleus is its own assembly, `1-boot/OsNet.Nucleus.csproj`; its three upward calls became `UnloadingHooks`, `Panic.CheckedCodeName` and the recovery shell's move to `2-runtime/common/image`. Not part of the restructure after all: the `OsNet.Runtime` split (Tech-Debt L1) and the `OsNet.Abstractions` split (L6) change what apps reference, and the register leaves both to a decision on the portability review's recommendations (2026-11-30, in their rows); the assemblies sit in `3-system/common` until then. The driver and service assemblies stay grouped (open decision 2).

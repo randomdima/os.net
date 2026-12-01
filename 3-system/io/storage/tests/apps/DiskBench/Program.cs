@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-// Reads /disk/bench.bin (the Makefile fills it with the repeated 16-byte pattern 0123456789abcdef) from start to
+// Reads /disk/bench.bin (the build fills it with the repeated 16-byte pattern 0123456789abcdef) from start to
 // end, once per read size, and reports KiB/s. Exit code: the number of passes whose data did not match.
 const string Path = "/disk/bench.bin";
 ReadOnlySpan<byte> pattern = "0123456789abcdef"u8;

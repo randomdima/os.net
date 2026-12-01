@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarises a profile from a serial log (make test PROFILE=1, make net-bench PROFILE=1) by category and function.
+"""Summarises a profile from a serial log (dotnet build -t:Kernel -p:Profile=1, -t:NetBench -p:Profile=1) by category and function.
 
     profile-report.py <serial.log> <osnet-kernel.elf> [--top=N]
 
@@ -46,7 +46,7 @@ def main():
 
     header = re.search(r"^profile: (\d+) samples$", log, re.M)
     if header is None:
-        print("profile-report: no profile in the log (run with PROFILE=1)")
+        print("profile-report: no profile in the log (run with -p:Profile=1)")
         return 1
     total = int(header.group(1))
     stacks = [(int(count), frames.split(" | "))

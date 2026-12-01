@@ -1,0 +1,183 @@
+<Project>
+  <!-- The test tiers (OS-Plan.md §7), measurements and regeneration, as targets of OsNet.proj: `dotnet build -t:Check`.
+       Imported last.
+
+       Properties: Smp, the guest's CPUs (4; other counts get their own serial logs, build/serial-bios-smp8.log);
+       QemuTimeout in seconds (900); Only, comma-separated prefixes of the system tests' shell steps
+       (`-p:Only="run text3d"`); Tests, Cmdline and Profile for the test image (common/build/image.targets). MSBuild splits
+       -p: values at commas: write them %2C (`-p:Tests=runtime.%2Cgc.`). -->
+  <PropertyGroup>
+    <Smp Condition="'$(Smp)' == ''">4</Smp>
+    <SmpSuffix Condition="'$(Smp)' != '4'">-smp$(Smp)</SmpSuffix>
+    <OnlyOption Condition="'$(Only)' != ''">--only="$(Only)"</OnlyOption>
+    <_ProfileOption Condition="'$(Profile)' != ''">--profile</_ProfileOption>
+    <GcStress Condition="'$(GcStress)' == ''">2000</GcStress>
+    <!-- The network tests talk to a UDP and TCP echo server on the host, which the guest reaches as 10.0.2.2:5555 (DNS
+         on 5556). The port is fixed in the test image, so runs needing it take turns. -->
+    <WithEcho>3-system/io/network/tools/echo-server/with-echo-server.sh 5555</WithEcho>
+    <_Qemu>common/tools/qemu.sh --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
+    <_SystemTest>python3 -I common/tests/system-test.py $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <UnitTestProject Include="1-boot/common/tests/*.csproj;2-runtime/common/tests/*.csproj;3-system/common/tests/*.csproj;4-apps/common/tests/*.csproj" />
+  </ItemGroup>
+
+  <!-- The images, once: the tiers below run this build's (and inner runs, which set _ImagesBuilt, the outer's). -->
+  <Target Name="Images" DependsOnTargets="Build" Condition="'$(_ImagesBuilt)' != 'true'" />
+
+  <!-- The repository's own rules (Restructure-Plan.md §4.1): folders, layer references, Markdown links. -->
+  <Target Name="TreeCheck">
+    <Exec Command="python3 -I common/build/check-structure.py" />
+    <Exec Command="python3 -I common/build/check-layers.py" />
+    <Exec Command="python3 -I common/build/check-links.py" />
+  </Target>
+
+  <!-- Each layer's unit tests on stock .NET. The generated Vulkan types and Venus encoder
+       (3-system/graphics/OsNet.Vulkan/Generated) must match what gen-venus.py makes from venus-protocol (VenusProtocol
+       regenerates them); the GPU harness's image comparison and baseline rules are checked on synthetic data. -->
+  <Target Name="HostTest">
+    <Exec Command="python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py --check" />
+    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py self-test" />
+    <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
+  </Target>
+
+  <!-- The in-kernel suites (`test` on the kernel command line), BIOS. Test runs boot from their own copies of the data
+       disk, so they do not contend for QEMU's image lock with a run of the normal image. This one keeps its writes, which
+       fsck.fat then checks: the FAT driver must leave a consistent file system behind. The suites run with virtio-vga, so
+       the host's virtio-gpu self-tests (host.virtio_gpu_*) run under both firmwares; the system test keeps the standard
+       VGA, so the terminal on the firmware framebuffer stays covered. -->
+  <Target Name="Kernel" DependsOnTargets="Images;TestIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk.img" />
+    <Exec Command="$(WithEcho) $(_Qemu) --test --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+    <Exec Command="fsck.fat -n $(BuildDir)test-disk.img" />
+  </Target>
+
+  <Target Name="KernelUefi" DependsOnTargets="Images;TestIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk-uefi.img" />
+    <Exec Command="$(WithEcho) $(_Qemu) --test --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk-uefi.img $(TestIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <!-- The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another. -->
+  <Target Name="KernelSmp" DependsOnTargets="Images">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=1" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=2" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=4" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=8" />
+  </Target>
+
+  <!-- GC stress (OS-Plan.md §7): a collection every GcStress allocations, generations 0, 1 and 2 in turn, each followed by
+       the GC's own heap verification, over the suites that exercise the runtime, the engine's apps and unloading. -->
+  <PropertyGroup>
+    <_GcStressTests>runtime.,gc.,threads.,smp.,exceptions.,types.,ee.run_hello,ee.run_objects,ee.run_threads,ee.run_tasks,ee.run_bcl,ee.unload,ee.binding</_GcStressTests>
+  </PropertyGroup>
+  <Target Name="GcStress" DependsOnTargets="Images">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel"
+             Properties="_ImagesBuilt=true;Tests=$(_GcStressTests);Cmdline=gcstress=$(GcStress) gc.HeapVerify=1 $(Cmdline)" />
+  </Target>
+
+  <!-- The normal image, driven through the host's shell and the recovery shell over serial. -->
+  <Target Name="SystemTest" DependsOnTargets="Images;SystemIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)system-disk.img" />
+    <Exec Command="$(_SystemTest) --log=$(BuildDir)serial-system.log $(OnlyOption) --disk=$(BuildDir)system-disk.img"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <Target Name="SystemTestUefi" DependsOnTargets="Images;SystemIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)system-disk-uefi.img" />
+    <Exec Command="$(_SystemTest) --uefi --log=$(BuildDir)serial-system-uefi.log $(OnlyOption) --disk=$(BuildDir)system-disk-uefi.img"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <!-- The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, system-test.py in its gpu mode): the console and a
+       test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
+       present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of Check. -->
+  <Target Name="GpuTest" DependsOnTargets="Images;SystemIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)gpu-disk.img" />
+    <Exec Command="$(_SystemTest) --gpu --log=$(BuildDir)serial-gpu.log $(OnlyOption) --disk=$(BuildDir)gpu-disk.img"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <!-- The Venus tier (GPU-Plan.md V2-V5), opt-in: it needs KVM, a host GPU's render node, and QEMU with Venus and
+       egl-headless, and skips, saying which is missing (gpu_harness.py preflight, exit 77; then the guest's capsets).
+       First the system test (system-test.py in its venus mode): the shell's `gpu` commands and timings, the Vulkan samples, each
+       harness scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches
+       and difference maps go to build/gpu-harness), and the run's measurements judged against
+       4-apps/graphics/tests/harness/gpu-baseline.json. Then, unless Only is set, the in-kernel suites with the host's
+       self-tests under virtio-gpu-gl. -->
+  <Target Name="VenusTest">
+    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py preflight" IgnoreExitCode="true" StandardOutputImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_Preflight" />
+    </Exec>
+    <Error Condition="'$(_Preflight)' != '0' and '$(_Preflight)' != '77'" Text="Venus preflight failed (exit $(_Preflight))." />
+    <CallTarget Targets="_VenusSystem" Condition="'$(_Preflight)' == '0'" />
+  </Target>
+
+  <Target Name="_VenusSystem" DependsOnTargets="Images;TestIso;SystemIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)venus-disk.img" />
+    <Exec Command="$(_SystemTest) --venus --log=$(BuildDir)serial-venus-system.log $(OnlyOption) --disk=$(BuildDir)venus-disk.img --keep-disk-writes"
+          IgnoreExitCode="true" StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="_VenusStatus" />
+    </Exec>
+    <Error Condition="'$(_VenusStatus)' != '0' and '$(_VenusStatus)' != '77'" Text="Venus system test failed (exit $(_VenusStatus))." />
+    <Copy Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''" SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)venus-test-disk.img" />
+    <Exec Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''"
+          Command="$(WithEcho) $(_Qemu) --test --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)venus-test-disk.img $(TestIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <!-- Network and HTTP measurements on the normal image (system-test.py in its bench mode): boot time to the host's shell,
+       `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
+       Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.py build/serial-bench.log
+       build/kernel/osnet-kernel.elf). -->
+  <Target Name="NetBench" DependsOnTargets="Images;SystemIso">
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)bench-disk.img" />
+    <Exec Command="$(WithEcho) $(_SystemTest) --bench $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(BuildDir)bench-disk.img"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <!-- The tiers: run the one a change touches; Check is the full gate. -->
+  <Target Name="Unit" DependsOnTargets="TreeCheck;HostTest" />
+  <Target Name="E2e" DependsOnTargets="SystemTest;GpuTest" />
+  <Target Name="Matrix" DependsOnTargets="KernelUefi;SystemTestUefi;KernelSmp;GcStress" />
+  <Target Name="CheckFast" DependsOnTargets="Unit;Kernel" />
+  <Target Name="Check" DependsOnTargets="Unit;Kernel;E2e;KernelUefi;SystemTestUefi" />
+
+  <!-- The harness's reference images (4-apps/graphics/tests/reference), rendered by the same app assemblies on stock .NET
+       and the host's own Vulkan driver. Run on purpose when a scene changes (`-p:Scenes=cubes` for some), and look at the
+       images before committing them. -->
+  <Target Name="GpuReference" DependsOnTargets="Images">
+    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py references $(Scenes)" StandardOutputImportance="high" />
+  </Target>
+
+  <!-- Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline
+       (4-apps/graphics/tests/harness/gpu-baseline.json); refuses a run measured while the host was busy, unless Force=1. -->
+  <Target Name="GpuBaseline">
+    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py baseline record" EnvironmentVariables="FORCE=$(Force)"
+          StandardOutputImportance="high" />
+  </Target>
+
+  <!-- Sources generated from the pinned dotnet/runtime: rerun after OsNetRuntimeVersion moves (Directory.Build.props) and
+       commit what changed. The JIT-EE callback table (its slot order is the JIT wrapper's ABI) and the type system's file
+       list. -->
+  <Target Name="Regen" DependsOnTargets="FetchRuntimeSources">
+    <Exec Command="python3 -I 2-runtime/code/jit/gen-jit-callbacks.py $(RuntimeSources)" />
+    <Exec Command="python3 -I 2-runtime/types/tools/gen-typesystem-sources/gen-typesystem-sources.py $(RuntimeSources)" />
+  </Target>
+
+  <Target Name="VenusProtocol">
+    <Exec Command="python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py" />
+  </Target>
+
+  <!-- `dotnet clean`: the projects' outputs (the Traversal SDK), then the images and logs. The fetched sources and the
+       native libraries stay; deleting build/ removes everything. -->
+  <Target Name="CleanImages" AfterTargets="Clean">
+    <ItemGroup>
+      <_ImageFile Include="$(BuildDir)*.iso;$(Jitcache);$(BuildDir)limine-*.conf;$(BuildDir)*.log;$(BuildDir)*.img;$(Metadata);$(FrameworkList);$(DiskAspNetList);$(DiskAspNetList).stamp" />
+    </ItemGroup>
+    <Delete Files="@(_ImageFile)" />
+    <RemoveDir Directories="$(KernelOut);$(BuildDir)iso_root;$(BuildDir)iso_root-test;$(BuildDir)iso_root-system;$(BuildDir)iso_root-train" />
+  </Target>
+</Project>

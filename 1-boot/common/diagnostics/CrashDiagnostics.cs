@@ -4,7 +4,7 @@ namespace OsNet.Kernel.Diagnostics
 {
     /// <summary>
     /// Deliberate faults that exercise the panic path end to end (register dump, stack walk, host-side
-    /// symbolisation). Selected with the <c>crash</c> command-line flag: <c>make run CMDLINE=crash</c>.
+    /// symbolisation). Selected with the <c>crash</c> command-line flag: <c>dotnet build -p:Cmdline=crash &amp;&amp; common/tools/qemu.sh</c>.
     /// </summary>
     internal static unsafe class CrashDiagnostics
     {

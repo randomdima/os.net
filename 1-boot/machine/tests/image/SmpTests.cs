@@ -7,7 +7,7 @@ using OsNet.Kernel.Time;
 namespace OsNet.Kernel.Testing
 {
     /// <summary>
-    /// Threads on every CPU QEMU gives (<c>make test SMP=n</c>): spreading work, collecting while others allocate, and
+    /// Threads on every CPU QEMU gives (<c>dotnet build -t:Kernel -p:Smp=n</c>): spreading work, collecting while others allocate, and
     /// keeping vector state across preemption.
     /// </summary>
     internal static unsafe class SmpTests

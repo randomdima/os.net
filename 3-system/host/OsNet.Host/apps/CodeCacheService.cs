@@ -20,7 +20,7 @@ namespace OsNet.Host
     /// <remarks>
     /// <para>With <c>jitcache.train</c> on the kernel command line the host instead writes the shared context's code to
     /// <c>/disk/cache/boot.jitcache</c> once it has started and settled, and powers off: the image build puts that file in
-    /// the ramdisk (<c>make</c>), so the boot itself does not compile what it always compiles.</para>
+    /// the ramdisk (<c>dotnet build</c>), so the boot itself does not compile what it always compiles.</para>
     /// <para>Images are trusted once their checksum holds, so only the host writes them (OS-Plan.md D43, Tech-Debt E26):
     /// <c>/disk/cache</c> is private to the host's own code; apps, trusted or isolated, cannot open anything under it. An
     /// isolated app's code is cached under <c>isolated/</c>, keyed to isolated universes.</para>

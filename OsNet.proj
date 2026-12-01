@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.Build.Traversal">
   <!-- The build's root (common/Build-Plan.md): `dotnet build` here builds every project as one graph, the kernel
-       published by NativeAOT, then the images (each layer's layer.targets, common/build/image.targets). -->
+       published by NativeAOT, then the images (each layer's layer.targets, common/build/image.targets); the test tiers are targets
+       (common/build/tests.targets: `dotnet build -t:CheckFast`). -->
   <ItemGroup>
     <ProjectReference Include="1-boot/**/*.csproj;2-runtime/**/*.csproj;3-system/**/*.csproj;4-apps/**/*.csproj"
                       Exclude="1-boot/OsNet.Nucleus.csproj;2-runtime/OsNet.Kernel.csproj" />
@@ -26,4 +27,5 @@
   <Import Project="3-system/layer.targets" />
   <Import Project="4-apps/layer.targets" />
   <Import Project="common/build/image.targets" />
+  <Import Project="common/build/tests.targets" />
 </Project>

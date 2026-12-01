@@ -16,7 +16,7 @@ namespace OsNet.Host
 {
     /// <summary>
     /// The host's own checks of its drivers, run once it has started when the kernel command line has <c>test</c>
-    /// (<c>make test</c>): each verdict goes to the nucleus's test run, which waits for them.
+    /// (<c>dotnet build -t:Kernel</c>): each verdict goes to the nucleus's test run, which waits for them.
     /// </summary>
     internal sealed partial class SelfTestService(IServiceProvider services, ILogger<SelfTestService> logger) : BackgroundService
     {

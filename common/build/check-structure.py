@@ -4,7 +4,7 @@
 #   2. a folder with subfolders holds only index files (README.md, build manifests, NuGet.config) and docs (*.md) of its own level;
 #      LICENSE files and dotfiles (tool configuration) are allowed anywhere; the repository root also holds global.json.
 #
-#   common/build/check-structure.py            fail on any violation (make check)
+#   common/build/check-structure.py            fail on any violation (dotnet build -t:TreeCheck)
 #   common/build/check-structure.py --report   list violations, exit 0
 
 import subprocess
@@ -13,8 +13,8 @@ from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
 MAX_SUBFOLDERS = 6
-INDEX_NAMES = {'Makefile', 'Directory.Build.props', 'Directory.Build.targets', 'NuGet.config'}
-INDEX_SUFFIXES = {'.md', '.csproj', '.proj', '.targets', '.mk', '.slnf'}
+INDEX_NAMES = {'Directory.Build.props', 'Directory.Build.targets', 'NuGet.config'}
+INDEX_SUFFIXES = {'.md', '.csproj', '.proj', '.targets', '.slnf'}
 ROOT_ONLY = {'global.json'}
 
 

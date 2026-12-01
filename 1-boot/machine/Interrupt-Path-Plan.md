@@ -54,7 +54,7 @@ The estimated total at 5,000 requests/s is 15,000–20,000 interrupts/s across t
 These apply only if the work is started:
 
 - The interrupt-to-thread path is measured by segment, so any change is judged against numbers rather than estimates.
-- Latency or CPU per request in `make net-bench` improves measurably at a fixed load, without raising idle CPU.
+- Latency or CPU per request in `dotnet build -t:NetBench` improves measurably at a fixed load, without raising idle CPU.
 - Every driver can be written as JIT host code, including drivers for level-triggered or shared lines, with no device-specific code in the nucleus.
 - Recovery (the serial boot log and the recovery shell) never depends on the host.
 
@@ -66,7 +66,7 @@ Each stage stands alone and is gated by S0's numbers. Order is by expected value
 
 - **Entry and exit cost per interrupt.** Fire a software line (`OsNetCap_InterruptSoftware` / `InterruptRaise`, which uses the real vector path) in a loop. Measure with clean extended state, and with a thread holding dirty AVX-512 state.
 - **Segment latency.** Split the time from interrupt entry → `Deliver` → the woken thread running → the driver's first ring read. This is the metric Scheduling-Plan lists as "interrupt → driver thread → socket waiter → app continuation."
-- **Rates per source** under `make net-bench` and at idle: timer, each IPI, and each device vector. The host shell's `cpu` already reports timer interrupts and wake IPIs; device interrupts per line are counted (`InterruptLine.Delivered`) but not reported there.
+- **Rates per source** under `dotnet build -t:NetBench` and at idle: timer, each IPI, and each device vector. The host shell's `cpu` already reports timer interrupts and wake IPIs; device interrupts per line are counted (`InterruptLine.Delivered`) but not reported there.
 
 ### S1. MSI affinity
 
@@ -114,7 +114,7 @@ Each stage stands alone and is gated by S0's numbers. Order is by expected value
 
 - **S0:** the benchmarks are repeatable from boot to boot within a stated noise band, and report typical and dirty-state entry costs separately.
 - **S1, S2:**
-  - `make net-bench` latency percentiles and CPU per request at fixed loads, against the current baseline;
+  - `dotnet build -t:NetBench` latency percentiles and CPU per request at fixed loads, against the current baseline;
   - idle CPU unchanged;
   - no lost wakeups (a stress test with interrupts arriving while the thread switches between polling and blocking).
 - **S3:**

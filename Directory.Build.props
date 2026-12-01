@@ -15,9 +15,9 @@
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(OsNetOutputName)/</BaseIntermediateOutputPath>
     <!-- The Blazor Native packages the UI builds on (NuGet.config's blazor-native source; `make pack` there). -->
     <BlazorNativeVersion>0.1.0-dev</BlazorNativeVersion>
-    <!-- dotnet/runtime's release, the one source of it (the Makefile reads it too): the kernel's runtime pack and ILCompiler,
+    <!-- dotnet/runtime's release, the one source of it (the build's targets read it too): the kernel's runtime pack and ILCompiler,
          the app world's framework pack and the JIT and GC sources (common/build/fetch-runtime-sources.sh) must all match,
-         since the JIT-EE interface is checked exactly. After changing it, `make regen`. -->
+         since the JIT-EE interface is checked exactly. After changing it, `dotnet build -t:Regen`. -->
     <OsNetRuntimeVersion>11.0.0</OsNetRuntimeVersion>
   </PropertyGroup>
 </Project>

@@ -1,15 +1,24 @@
 {
-    // Test tiers (OS-Plan.md §7). Filters from the terminal: `make kernel TESTS=ee.`, `make venus-test ONLY="run text3d"`.
-    // Not tests: `make gpu-reference` renders the GPU harness's reference images, `make gpu-baseline` records its baseline.
+    // Test tiers (OS-Plan.md §7), targets of OsNet.proj. Filters from the terminal: `dotnet build -t:Kernel -p:Tests=ee.`,
+    // `dotnet build -t:VenusTest -p:Only="run text3d"`. Not tests: `dotnet build -t:GpuReference` renders the GPU harness's
+    // reference images, `dotnet build -t:GpuBaseline` records its baseline.
     "version": "2.0.0",
     "tasks": [
         {
             "label": "os.net: test",
             "type": "shell",
-            "command": "make ${input:tier}",
+            "command": "dotnet build -t:${input:tier}",
             "options": { "cwd": "${workspaceFolder}" },
             "group": { "kind": "test", "isDefault": true },
             "problemMatcher": []
+        },
+        {
+            "label": "os.net: build",
+            "type": "shell",
+            "command": "dotnet build",
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$msCompile"
         }
     ],
     "inputs": [
@@ -18,15 +27,15 @@
             "type": "pickString",
             "description": "Test tier",
             "options": [
-                { "label": "unit: stock .NET, seconds", "value": "unit" },
-                { "label": "check-fast: unit + kernel", "value": "check-fast" },
-                { "label": "kernel: in-kernel suites, BIOS", "value": "kernel" },
-                { "label": "e2e: system and GPU 2D tests", "value": "e2e" },
-                { "label": "venus-test: Venus, reference images, baselines (KVM + host GPU; skips without)", "value": "venus-test" },
-                { "label": "check: the full gate", "value": "check" },
-                { "label": "matrix: UEFI, SMP, GC stress", "value": "matrix" }
+                { "label": "Unit: stock .NET, seconds", "value": "Unit" },
+                { "label": "CheckFast: unit + kernel", "value": "CheckFast" },
+                { "label": "Kernel: in-kernel suites, BIOS", "value": "Kernel" },
+                { "label": "E2e: system and GPU 2D tests", "value": "E2e" },
+                { "label": "VenusTest: Venus, reference images, baselines (KVM + host GPU; skips without)", "value": "VenusTest" },
+                { "label": "Check: the full gate", "value": "Check" },
+                { "label": "Matrix: UEFI, SMP, GC stress", "value": "Matrix" }
             ],
-            "default": "check-fast"
+            "default": "CheckFast"
         }
     ]
 }

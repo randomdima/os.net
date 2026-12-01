@@ -2,7 +2,7 @@
   <!--
     The kernel image's managed part: an ordinary NativeAOT static library over the real System.Private.CoreLib
     and BCL. The stock ILC pipeline compiles it to one object file (obj/.../native/OsNet.Kernel.o), which the
-    Makefile links with the asm shim. NativeAOT's C++ runtime is not linked: the kernel implements the runtime
+    build links with the asm shim (2-runtime/layer.targets). NativeAOT's C++ runtime is not linked: the kernel implements the runtime
     contract (Rh* exports, SystemNative_* OS ABI) in C# (OS-Plan.md D2, OS-Research.md §11).
   -->
   <PropertyGroup>

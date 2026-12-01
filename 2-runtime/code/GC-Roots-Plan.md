@@ -38,7 +38,7 @@ What precise roots would and would not change, by phase of the pause (Runtime-Pe
 
 ## 3. Goal and success criteria
 
-- `make test-gcstress` (with heap verification) passes with precise roots on. A conservative fallback switch exists, and the suites pass both ways.
+- `dotnet build -t:GcStress` (with heap verification) passes with precise roots on. A conservative fallback switch exists, and the suites pass both ways.
 - Unloading reclaims as in P6, measured by `ee.unload_reclaims` and `ee.isolated_reclaims`. csc's context goes within the host's collections in every suite run (10 of 10 runs, against 2 of 4 failures now).
 - Full collections' pinned survival falls by at least half on the workloads above.
 - No pause or throughput regression beyond noise on S4's workloads, with S4's pause split recorded before and after.
@@ -89,7 +89,7 @@ What precise roots would and would not change, by phase of the pause (Runtime-Pe
 
 ## 7. Test intentions
 
-- `make test-gcstress` with precise roots, and the same with the validation mode that compares precise against conservative roots.
+- `dotnet build -t:GcStress` with precise roots, and the same with the validation mode that compares precise against conservative roots.
 - Unloading: `ee.unload_reclaims` and `ee.isolated_reclaims` at their P6 and P9 numbers. csc's context goes within the host's collections in every suite run.
 - A thread in a compute loop, and one blocked in a P/Invoke, are stopped and their roots reported right (a test per frame kind: JIT-compiled, funclet, transition, kernel).
 - S4's pause split before and after, on HTTP, allocation, Roslyn and churn.

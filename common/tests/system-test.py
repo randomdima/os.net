@@ -12,18 +12,18 @@ prefixes (for iterating on one step). The run passes only if every check holds a
 through isa-debug-exit with the success status.
 
 --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
-with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`make net-bench`, with the echo server running): boot time to the host's shell, `net bench`
+with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`dotnet build -t:NetBench`, with the echo server running): boot time to the host's shell, `net bench`
 against the echo server, and HTTP latency and throughput of 4-apps/web/Web through the port forward; with --profile, the nucleus's
-sampling profiler covers 4-apps/web/Web's warmed-up load instead (`make net-bench PROFILE=1`; common/tools/profile-report.py reads the log). --isolation-bench
+sampling profiler covers 4-apps/web/Web's warmed-up load instead (`dotnet build -t:NetBench -p:Profile=1`; common/tools/profile-report.py reads the log). --isolation-bench
 measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
 copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
 virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
 on its scanout through QEMU's screendump, the cursor, a mode change requested through QEMU's VNC server as a resized
-client window would, and present timings (`make gpu-test`). --venus boots with virtio-gpu-gl (blob resources, Venus,
+client window would, and present timings (`dotnet build -t:GpuTest`). --venus boots with virtio-gpu-gl (blob resources, Venus,
 a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D plumbing (GPU-Plan.md V2): capsets, a
 Venus round trip, a blob written and read back through its mapping, submission timings, the Vulkan samples against the
 CPU, the demos with their first frames checked, the Vulkan timings (GPU-Plan.md V3), a swapchain's frames on the screen
-(V4), and that a restarted host finds no context or blob left (`make venus-test`; needs KVM and a host GPU). It also
+(V4), and that a restarted host finds no context or blob left (`dotnet build -t:VenusTest`; needs KVM and a host GPU). It also
 runs the GPU harness (V5, 4-apps/graphics/tests/harness/gpu_harness.py): each scene at the harness's screen size, compared with its reference
 image as the app read it back off screen and from its swapchain (the apps write them to the data disk, so the run keeps
 the disk's writes) and as the scanout shows it; and the run's measurements, written to build/gpu-harness/measured.json
@@ -1219,7 +1219,7 @@ BENCH_STEPS = [
     ("gc", ["gc: "]),
 ]
 
-# --bench with 3-system/io/network/tools/HttpLoad built (`make net-bench`): 4-apps/web/Web in the background, so the shell can read the nucleus's CPU
+# --bench with 3-system/io/network/tools/HttpLoad built (`dotnet build -t:NetBench`): 4-apps/web/Web in the background, so the shell can read the nucleus's CPU
 # counters around each load (Runtime-Perf-Plan.md R35).
 HTTP_LOAD_BENCH_STEPS = [
     ("run net bench", ["net exited with 0"]),
@@ -1350,7 +1350,7 @@ def judge_measurements(results, captures):
         json.dump(measured, f, indent=2, sort_keys=True)
         f.write("\n")
     if not os.path.exists(gpu_harness.BASELINE_FILE):
-        print("system-test: no baseline yet (4-apps/graphics/tests/harness/gpu-baseline.json): `make gpu-baseline` records this run's")
+        print("system-test: no baseline yet (4-apps/graphics/tests/harness/gpu-baseline.json): `dotnet build -t:GpuBaseline` records this run's")
         return []
     with open(gpu_harness.BASELINE_FILE) as f:
         baseline = json.load(f)

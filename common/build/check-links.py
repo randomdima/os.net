@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Checks that every relative link in the repository's Markdown files names a file or folder that exists.
 #
-#   common/build/check-links.py            fail on a dangling link (make check)
+#   common/build/check-links.py            fail on a dangling link (dotnet build -t:TreeCheck)
 #   common/build/check-links.py --report   list them, exit 0
 
 import re

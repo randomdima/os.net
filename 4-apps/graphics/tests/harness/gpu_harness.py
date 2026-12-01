@@ -5,7 +5,7 @@
     gpu_harness.py references [SCENE...]     renders reference images on the host's own Vulkan driver (4-apps/graphics/tests/reference)
     gpu_harness.py compare ACTUAL SCENE      compares an image (PPM or PNG) with a scene's reference
     gpu_harness.py baseline record [FILE]    makes a run's measurements (build/gpu-harness/measured.json) the baseline
-    gpu_harness.py self-test                 checks the comparison, the PNG codec and the baseline rules (make unit)
+    gpu_harness.py self-test                 checks the comparison, the PNG codec and the baseline rules (dotnet build -t:Unit)
 
 common/tests/system-test.py --venus imports it: it captures each scene off screen, from the swapchain and from the scanout,
 compares them as they arrive, and judges the run's measurements against 4-apps/graphics/tests/harness/gpu-baseline.json.
@@ -75,7 +75,7 @@ SCENES = {
 # Each app's project directory under build/bin.
 APP_DIRS = {"triangle": "Triangle", "cubes": "Cubes", "mandelbrot": "Mandelbrot", "text3d": "Text3D", "textures": "Textures", "htmlview": "HtmlView"}
 
-# Where the guest's data disk keeps the reference pages (the Makefile's disk image; the fonts are beside the apps).
+# Where the guest's data disk keeps the reference pages (the build's disk image, common/build/image.targets; the fonts are beside the apps).
 GUEST_PAGES = "/disk/pages/"
 # Blazor Native's samples, as 4-apps/ui/samples unpacks them: htmlview with its fonts beside it, and the pages.
 BLAZOR_NATIVE_SAMPLES = os.path.join(ROOT, "build/bin/Samples/Release/net11.0")
@@ -301,7 +301,7 @@ def render_references(names):
         build = (os.path.join(BLAZOR_NATIVE_SAMPLES, "apps", APP_DIRS[scene.app]) if scene.page
                  else os.path.join(ROOT, "build/bin", APP_DIRS[scene.app], "Release", "net11.0"))
         if not os.path.exists(os.path.join(build, scene.app + ".dll")):
-            print(f"gpu-harness: {name}: {scene.app}.dll is not built; run `make` first")
+            print(f"gpu-harness: {name}: {scene.app}.dll is not built; run `dotnet build` first")
             return 1
         # The app's own build, run on stock .NET: its framework references (not copied, the guest has them) beside it,
         # and no deps.json, so the host loads whatever is in the directory.
@@ -528,7 +528,7 @@ def judge_run(measured, baseline):
     if differing:
         notes.append("environment differs from the baseline's (" + ", ".join(
             f"{k}: {baseline['environment'].get(k)} -> {measured['environment'].get(k)}" for k in differing)
-            + "): only the always-judged metrics count; record a new baseline (`make gpu-baseline`)")
+            + "): only the always-judged metrics count; record a new baseline (`dotnet build -t:GpuBaseline`)")
     for metric in METRICS:
         entry, base = measured["metrics"].get(metric.name), baseline["metrics"].get(metric.name)
         if entry is None or base is None:
@@ -555,7 +555,7 @@ def record_baseline(path):
     if (loud or missing) and os.environ.get("FORCE") != "1":
         print("gpu-harness: not recorded: " + "; ".join(
             ([f"the host was busy while measuring {', '.join(loud)}"] if loud else [])
-            + ([f"the run did not measure {', '.join(missing)} (a full `make venus-test` does)"] if missing else []))
+            + ([f"the run did not measure {', '.join(missing)} (a full `dotnet build -t:VenusTest` does)"] if missing else []))
             + "; measure again, or FORCE=1")
         return 1
     for metric in METRICS:
@@ -570,7 +570,7 @@ def record_baseline(path):
 
 
 def self_test():
-    """The comparison, the PNG codec and the baseline rules on synthetic images and numbers (part of `make unit`)."""
+    """The comparison, the PNG codec and the baseline rules on synthetic images and numbers (part of `dotnet build -t:Unit`)."""
     import tempfile
     width, height = 64, 40
 

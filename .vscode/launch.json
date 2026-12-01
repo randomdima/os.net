@@ -8,7 +8,7 @@
             "name": "os.net: boot",
             "type": "node-terminal",
             "request": "launch",
-            "command": "make ${input:firmware} GPU=${input:gpu}",
+            "command": "dotnet build && common/tools/qemu.sh ${input:firmware} ${input:gpu}",
             "cwd": "${workspaceFolder}"
         },
         {
@@ -26,21 +26,21 @@
             "type": "pickString",
             "description": "Firmware",
             "options": [
-                { "label": "BIOS", "value": "run" },
-                { "label": "UEFI", "value": "run-uefi" }
+                { "label": "BIOS", "value": "" },
+                { "label": "UEFI", "value": "--uefi" }
             ],
-            "default": "run"
+            "default": ""
         },
         {
             "id": "gpu",
             "type": "pickString",
             "description": "GPU: venus (Vulkan, needs KVM and a host GPU), 2d (virtio-gpu), none (standard VGA)",
             "options": [
-                { "label": "venus", "value": "venus" },
-                { "label": "2d", "value": "2d" },
+                { "label": "venus", "value": "--gpu=venus" },
+                { "label": "2d", "value": "--gpu=2d" },
                 { "label": "none", "value": "" }
             ],
-            "default": "venus"
+            "default": "--gpu=venus"
         }
     ]
 }
