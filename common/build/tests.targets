@@ -76,17 +76,19 @@
        suites, which must power off through ACPI S5; the reboot test, which must reset; and the host, whose prompt must
        show and stay beside the boot's log, which must answer "input" typed on the USB keyboard behind a hub
        (Hardware-Plan.md H2), and whose "start web" must serve 4-apps/web/Web's page through a forwarded port (H4); the admin
-       service it starts at boot must answer every route through another (Remote-Diagnostics-Plan.md A1). The runner reads the screen, since there is
-       no serial log; build/screen-device-*.log keep its last reading. -->
+       service it starts at boot must answer every route through another (Remote-Diagnostics-Plan.md A1), and osnet-remote
+       must drive it: state, shell, files, the live log, and an app built here swapped in twice with no reboot (A3). The
+       runner reads the screen, since there is no serial log; build/screen-device-*.log keep its last reading. -->
   <PropertyGroup>
     <_DeviceRun>$(QemuRunner) --device --test</_DeviceRun>
+    <_SwapApps>$(BuildDir)bin/SwapApp/$(BinTfm)/swapapp.dll,$(BuildDir)bin/SwapAppChanged/$(BinTfm)/swapapp.dll</_SwapApps>
   </PropertyGroup>
   <Target Name="KernelDevice" DependsOnTargets="TestPrerequisites;Images;DeviceIso">
     <Exec Command="$(_DeviceRun) --timeout=$(QemuTimeout) --log=$(BuildDir)screen-device-suites.log $(DeviceSuitesIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
     <Exec Command="$(_DeviceRun) --timeout=300 --expect=reboot --log=$(BuildDir)screen-device-reboot.log $(DeviceRebootIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
-    <Exec Command="$(_DeviceRun) --timeout=300 --expect=prompt --log=$(BuildDir)screen-device-host.log $(DeviceIso)"
+    <Exec Command="$(_DeviceRun) --timeout=300 --expect=prompt --remote=$(RemoteClient) --swap=$(_SwapApps) --log=$(BuildDir)screen-device-host.log $(DeviceIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 

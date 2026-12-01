@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The app swap's first build (Remote-Diagnostics-Plan.md A3): in no image; osnet-remote run uploads it to a running
+       machine and runs it there with no reboot. SwapAppChanged is the same app, changed. -->
+  <PropertyGroup>
+    <AssemblyName>swapapp</AssemblyName>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+</Project>

@@ -38,6 +38,10 @@ namespace OsNet.Qemu
                                    USB keyboard answered; "start web" typed, after which 4-apps/web/Web answers
                                    HTTP through a port forwarded to the guest's 8080; and the admin service,
                                    4-apps/web/Admin, answering every route through a port forwarded to its 8081)
+              --remote=CLIENT --swap=APP1,APP2
+                                   (test, --device --expect=prompt) after the admin service's check, the client
+                                   (osnet-remote.dll) drives the machine: status, exec, put and get, log --follow,
+                                   and the app swap, run APP1 then APP2 (two builds of one app) with no reboot
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -121,7 +125,7 @@ namespace OsNet.Qemu
                 Console.Write(Usage);
                 return 0;
             }
-            string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect"];
+            string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect", "remote", "swap"];
             string unknown = options.Keys.FirstOrDefault(k => !known.Contains(k));
             string gpuOption = options.GetValueOrDefault("gpu");
             string expect = options.GetValueOrDefault("expect", "poweroff");
@@ -130,6 +134,7 @@ namespace OsNet.Qemu
                 : gpuOption is not (null or "2d" or "venus") ? $"--gpu={gpuOption}: 2d or venus"
                 : expect is not ("poweroff" or "reboot" or "prompt") ? $"--expect={expect}: poweroff, reboot or prompt"
                 : device && (gpuOption != null || options.ContainsKey("disk") || options.ContainsKey("echo")) ? "--device takes no --gpu, --disk or --echo"
+                : options.ContainsKey("remote") && options.GetValueOrDefault("swap")?.Split(',').Length != 2 ? "--remote needs --swap=APP1,APP2"
                 : null;
             if (invalid != null)
             {
@@ -301,6 +306,11 @@ namespace OsNet.Qemu
                             {
                                 using var admin = new AdminCheck(machine.AdminPort);
                                 adminFailure = admin.Run(command => Type(monitor, command), () => ReadScreen(monitor, screen, screenDump), Console.Out);
+                                if (adminFailure == null && options.TryGetValue("remote", out string client))
+                                {
+                                    var remote = new RemoteCheck(client, machine.AdminPort, options["swap"].Split(','), stem + ".remote-check.bin");
+                                    adminFailure = remote.Run(Console.Out) is { } remoteFailure ? "osnet-remote: " + remoteFailure : null;
+                                }
                                 adminChecked = true;
                             }
                             double upSeconds = clock.Elapsed.TotalSeconds - promptSeenAt;

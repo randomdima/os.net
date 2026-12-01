@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    osnet-remote (Remote-Diagnostics-Plan.md A3): the development machine's client of a running os.net's admin service
+    (4-apps/web/Admin), the one thing agents and tiers call: state, the log, shell commands, files, and an app built here
+    run on the machine with no reboot. Runs on the development machine's stock .NET.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>osnet-remote</AssemblyName>
+    <RootNamespace>OsNet.Remote</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,340 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+
+namespace OsNet.Remote
+{
+    /// <summary>osnet-remote: drives a running os.net through its admin service. See <see cref="Usage"/>.</summary>
+    public static class Program
+    {
+        private const string Usage = """
+            osnet-remote: drives a running os.net through its admin service (Remote-Diagnostics-Plan.md A3).
+
+                osnet-remote [--device=HOST[:PORT]] COMMAND ...
+
+            The machine is --device, else $OSNET_DEVICE, else 127.0.0.1:8081 (QEMU's forward); the port defaults to 8081.
+
+              status [--json]              boot ID, uptime, CPUs, memory, network and apps; --json: the service's JSON
+              log [--from=N] [--errors]    the log's history from position N (default: the oldest kept); the position to
+                                           continue from goes to stderr as "log: next --from=N"
+              log --follow [--from=N] [--errors] [--until=TEXT] [--timeout=S]
+                                           the live log from N (default: what is logged next), resumed at the last line
+                                           across lost connections and from the start of a new boot; ends once a line
+                                           holds TEXT (exit 0) or after S seconds (exit 1 when TEXT was awaited)
+              exec COMMAND...              each argument one command line of the machine's shell, all in one session;
+                                           the output streams; exit 1 when a line says a command failed
+              put LOCAL REMOTE             a file, or a folder's files, to REMOTE under /disk (REMOTE ending in / keeps
+                                           the name); each checked by SHA-256 against the machine's count
+              get REMOTE [LOCAL]           a file from the machine, to LOCAL or standard output
+              rm REMOTE                    deletes a file under /disk
+              run [--start] APP [ARG...]   APP (an assembly built here, or its build folder) and the private assemblies
+                                           its deps.json lists go to /disk/apps; a running instance is stopped first,
+                                           then `run APP ARG...` (--start: `start`) on the machine, its output streamed;
+                                           exit 1 when the app exits with other than 0
+              wait [--new-boot=ID] [--timeout=S]
+                                           until the service answers (with a boot ID other than ID); prints the boot ID;
+                                           S defaults to 120
+
+            Exit codes: 0 done; 1 the machine answered with a failure; 2 usage; 3 no answer, a lost connection, or a
+            checksum that did not match.
+            """;
+
+        private const string DeviceVariable = "OSNET_DEVICE";
+        private const string DefaultDevice = "127.0.0.1:8081";
+
+        /// <summary>Options that take a value, given as <c>--NAME=VALUE</c> or <c>--NAME VALUE</c>.</summary>
+        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot"];
+
+        /// <summary>How long a <c>run</c> waits for an earlier instance of its app to unload before starting another.</summary>
+        private static readonly TimeSpan UnloadWait = TimeSpan.FromSeconds(20);
+
+        public static int Main(string[] argv)
+        {
+            try
+            {
+                return RunAsync(argv).GetAwaiter().GetResult();
+            }
+            catch (RemoteFailure e)
+            {
+                Console.Error.WriteLine($"osnet-remote: {e.Message}");
+                if (e.ExitCode == ExitCodes.Usage)
+                    Console.Error.Write(Usage);
+                return e.ExitCode;
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or JsonException)
+            {
+                Console.Error.WriteLine($"osnet-remote: {e.Message}");
+                return ExitCodes.Transport;
+            }
+        }
+
+        private static async Task<int> RunAsync(string[] argv)
+        {
+            int next = 0;
+            Dictionary<string, string> global = Options(argv, ref next);
+            if (global.ContainsKey("help") || next == argv.Length)
+            {
+                Console.Write(Usage);
+                return global.ContainsKey("help") ? ExitCodes.Ok : ExitCodes.Usage;
+            }
+            string command = argv[next++];
+            Dictionary<string, string> options = Options(argv, ref next);
+            foreach ((string name, string value) in global)
+                options.TryAdd(name, value);
+            string[] arguments = argv[next..];
+            string device = options.GetValueOrDefault("device") ?? Environment.GetEnvironmentVariable(DeviceVariable) ?? DefaultDevice;
+            using var client = new AdminClient(device);
+            CancellationToken none = CancellationToken.None;
+            return command switch
+            {
+                "status" => await StatusAsync(client, Allowed(options, "json"), none),
+                "log" => await LogAsync(client, Allowed(options, "from", "errors", "follow", "until", "timeout"), none),
+                "exec" => await ExecAsync(client, Positional(arguments, 1, int.MaxValue, "exec COMMAND..."), none),
+                "put" => await PutAsync(client, Positional(arguments, 2, 2, "put LOCAL REMOTE"), none),
+                "get" => await GetAsync(client, Positional(arguments, 1, 2, "get REMOTE [LOCAL]"), none),
+                "rm" => await RemoveAsync(client, Positional(arguments, 1, 1, "rm REMOTE"), none),
+                "run" => await RunAppAsync(client, Allowed(options, "start").ContainsKey("start"), Positional(arguments, 1, int.MaxValue, "run [--start] APP [ARG...]"), none),
+                "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
+                _ => throw new RemoteFailure(ExitCodes.Usage, $"no command {command}"),
+            };
+        }
+
+        /// <summary>The <c>--NAME[=VALUE]</c> options from <paramref name="next"/> on, up to the first other word or <c>--</c>.</summary>
+        private static Dictionary<string, string> Options(string[] argv, ref int next)
+        {
+            var options = new Dictionary<string, string>();
+            for (; next < argv.Length && argv[next].StartsWith("--", StringComparison.Ordinal); next++)
+            {
+                if (argv[next] == "--")
+                {
+                    next++;
+                    break;
+                }
+                int equals = argv[next].IndexOf('=', StringComparison.Ordinal);
+                string name = equals < 0 ? argv[next][2..] : argv[next][2..equals];
+                string value = equals < 0 ? "" : argv[next][(equals + 1)..];
+                if (equals < 0 && ValueOptions.Contains(name))
+                {
+                    if (++next == argv.Length)
+                        throw new RemoteFailure(ExitCodes.Usage, $"--{name} needs a value");
+                    value = argv[next];
+                }
+                options[name] = value;
+            }
+            return options;
+        }
+
+        private static Dictionary<string, string> Allowed(Dictionary<string, string> options, params string[] names)
+        {
+            string unknown = options.Keys.FirstOrDefault(name => name != "device" && !names.Contains(name));
+            return unknown == null ? options : throw new RemoteFailure(ExitCodes.Usage, $"unknown option --{unknown}");
+        }
+
+        private static string[] Positional(string[] arguments, int least, int most, string form)
+            => arguments.Length >= least && arguments.Length <= most ? arguments : throw new RemoteFailure(ExitCodes.Usage, $"usage: {form}");
+
+        private static long? Number(Dictionary<string, string> options, string name)
+            => !options.TryGetValue(name, out string text) ? null
+                : long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long value) ? value
+                : throw new RemoteFailure(ExitCodes.Usage, $"--{name}={text}: not a number");
+
+        private static async Task<int> StatusAsync(AdminClient client, Dictionary<string, string> options, CancellationToken cancellationToken)
+        {
+            using JsonDocument status = await client.StatusAsync(cancellationToken);
+            if (options.ContainsKey("json"))
+            {
+                Console.WriteLine(status.RootElement.GetRawText());
+                return ExitCodes.Ok;
+            }
+            JsonElement root = status.RootElement;
+            JsonElement memory = root.GetProperty("memory");
+            JsonElement gc = root.GetProperty("gc");
+            JsonElement network = root.GetProperty("network");
+            Console.WriteLine($"boot {root.GetProperty("bootId").GetString()}, up {root.GetProperty("uptimeMs").GetInt64() / 1000.0:F1} s, " +
+                $"{root.GetProperty("cpu").GetProperty("count").GetInt32()} CPUs");
+            Console.WriteLine($"memory {memory.GetProperty("usedBytes").GetInt64() >> 20} MiB used of {memory.GetProperty("totalBytes").GetInt64() >> 20} MiB; " +
+                $"heap {gc.GetProperty("heapBytes").GetInt64() >> 20} MiB after {gc.GetProperty("collections").GetInt32()} collections");
+            Console.WriteLine($"network {(network.GetProperty("address").GetString() ?? "down")}");
+            foreach (JsonElement app in root.GetProperty("apps").EnumerateArray())
+            {
+                Console.WriteLine($"app {app.GetProperty("id").GetInt32()} {app.GetProperty("name").GetString()} {app.GetProperty("state").GetString()}, " +
+                    $"up {app.GetProperty("upMs").GetInt64() / 1000.0:F1} s{(app.GetProperty("isolated").GetBoolean() ? ", isolated" : "")}");
+            }
+            return ExitCodes.Ok;
+        }
+
+        private static async Task<int> LogAsync(AdminClient client, Dictionary<string, string> options, CancellationToken cancellationToken)
+        {
+            long? from = Number(options, "from");
+            LogErrors filter = options.ContainsKey("errors") ? new LogErrors() : null;
+            if (!options.ContainsKey("follow"))
+            {
+                if (options.ContainsKey("until") || options.ContainsKey("timeout"))
+                    throw new RemoteFailure(ExitCodes.Usage, "--until and --timeout are for log --follow");
+                (string text, long start, long end) = await client.ReadLogAsync(from, cancellationToken);
+                foreach (string line in text.Replace("\r", "").Split('\n').SkipLast(1))
+                {
+                    if (filter?.Keep(line) != false)
+                        Console.WriteLine(line);
+                }
+                if (from is { } asked && start > asked)
+                    Console.Error.WriteLine($"log: {start - asked} characters were no longer kept");
+                Console.Error.WriteLine($"log: next --from={end}");
+                return ExitCodes.Ok;
+            }
+            string until = options.GetValueOrDefault("until");
+            long? seconds = Number(options, "timeout");
+            using var timeout = seconds is { } limit ? new CancellationTokenSource(TimeSpan.FromSeconds(limit)) : new CancellationTokenSource();
+            using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            var live = new LiveLog(client, Console.Out, Console.Error) { Filter = filter, Until = until };
+            if (await live.FollowAsync(from, stopping.Token))
+                return ExitCodes.Ok;
+            if (until == null)
+                return ExitCodes.Ok;
+            Console.Error.WriteLine($"log: no line with \"{until}\" within {seconds} s");
+            return ExitCodes.Failed;
+        }
+
+        private static async Task<int> ExecAsync(AdminClient client, string[] commands, CancellationToken cancellationToken)
+        {
+            string output = await client.ShellAsync(commands, Write, cancellationToken);
+            string failure = ShellVerdict.Failure(Lines(output));
+            if (failure == null)
+                return ExitCodes.Ok;
+            Console.Error.WriteLine($"osnet-remote: the shell reported a failure: {failure.Trim()}");
+            return ExitCodes.Failed;
+        }
+
+        private static async Task<int> PutAsync(AdminClient client, string[] arguments, CancellationToken cancellationToken)
+        {
+            (string local, string remote) = (arguments[0], arguments[1]);
+            if (!remote.StartsWith("/disk/", StringComparison.Ordinal))
+                throw new RemoteFailure(ExitCodes.Usage, $"{remote}: REMOTE is a path under /disk/");
+            List<(string Local, string Remote)> files;
+            if (Directory.Exists(local))
+            {
+                string root = remote.EndsWith('/') ? remote : remote + "/";
+                files = Directory.GetFiles(local, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+                    .Select(file => (file, root + Path.GetRelativePath(local, file).Replace('\\', '/'))).ToList();
+            }
+            else if (File.Exists(local))
+                files = [(local, remote.EndsWith('/') ? remote + Path.GetFileName(local) : remote)];
+            else
+                throw new RemoteFailure(ExitCodes.Usage, $"{local}: no such file or folder");
+            await PutFilesAsync(client, files, cancellationToken);
+            return ExitCodes.Ok;
+        }
+
+        /// <summary>Uploads each file, one line per file: its size, checksum and rate.</summary>
+        private static async Task PutFilesAsync(AdminClient client, IEnumerable<(string Local, string Remote)> files, CancellationToken cancellationToken)
+        {
+            foreach ((string local, string remote) in files)
+            {
+                Upload upload = await client.PutAsync(local, remote, cancellationToken);
+                Console.WriteLine($"put {upload.Path}: {upload.Bytes} bytes, SHA-256 {upload.Sha256[..16]}… verified, " +
+                    $"{upload.Elapsed.TotalMilliseconds:F0} ms ({upload.MebibytesPerSecond:F1} MiB/s)");
+            }
+        }
+
+        private static async Task<int> GetAsync(AdminClient client, string[] arguments, CancellationToken cancellationToken)
+        {
+            if (arguments.Length == 1 || arguments[1] == "-")
+            {
+                await using Stream output = Console.OpenStandardOutput();
+                await client.GetAsync(arguments[0], output, cancellationToken);
+                return ExitCodes.Ok;
+            }
+            string partial = arguments[1] + ".part";
+            await using (FileStream file = File.Create(partial))
+                await client.GetAsync(arguments[0], file, cancellationToken);
+            File.Move(partial, arguments[1], overwrite: true);
+            return ExitCodes.Ok;
+        }
+
+        private static async Task<int> RemoveAsync(AdminClient client, string[] arguments, CancellationToken cancellationToken)
+        {
+            await client.DeleteAsync(arguments[0], cancellationToken);
+            return ExitCodes.Ok;
+        }
+
+        /// <summary>The app swap: stop what runs of the app, upload it, wait for the old instance to unload, run it.</summary>
+        private static async Task<int> RunAppAsync(AdminClient client, bool background, string[] arguments, CancellationToken cancellationToken)
+        {
+            (string name, List<string> files) = AppFiles.Find(arguments[0], out string error);
+            if (name == null)
+                throw new RemoteFailure(ExitCodes.Usage, error);
+            if (await client.ExistsAsync($"/apps/{name}.dll", cancellationToken))
+                throw new RemoteFailure(ExitCodes.Failed, $"{name} is an app of the machine's ramdisk, which the app manager finds before /disk/apps: rename the assembly");
+            foreach (int id in await InstancesAsync(client, name, running: true, cancellationToken))
+                await client.ShellAsync([$"stop {id}"], Write, cancellationToken);
+            await PutFilesAsync(client, files.Select(file => (file, AppFiles.DiskAppDirectory + Path.GetFileName(file))), cancellationToken);
+            var clock = Stopwatch.StartNew();
+            while ((await InstancesAsync(client, name, running: false, cancellationToken)).Count != 0)
+            {
+                if (clock.Elapsed > UnloadWait)
+                    throw new RemoteFailure(ExitCodes.Failed, $"an earlier {name} is still not unloaded after {UnloadWait.TotalSeconds:F0} s: something on the machine still references it");
+                await Task.Delay(250, cancellationToken);
+            }
+            string commandLine = string.Join(' ', [background ? "start" : "run", name, .. arguments[1..]]);
+            string output = await client.ShellAsync([commandLine], Write, cancellationToken);
+            string[] lines = Lines(output);
+            int? exitCode = lines.Select(line => ShellVerdict.ExitCode(line, name)).LastOrDefault(code => code != null);
+            string failure = exitCode == null ? ShellVerdict.Failure(lines) : null;
+            if (failure != null || background && !lines.Any(line => line.StartsWith($"  started {name} as ", StringComparison.Ordinal)))
+            {
+                Console.Error.WriteLine($"osnet-remote: {commandLine}: {failure?.Trim() ?? "not started"}");
+                return ExitCodes.Failed;
+            }
+            if (exitCode is { } code && code != 0)
+            {
+                Console.Error.WriteLine($"osnet-remote: {name} exited with {code}");
+                return ExitCodes.Failed;
+            }
+            return ExitCodes.Ok;
+        }
+
+        /// <summary>The ids of the app manager's instances of <paramref name="name"/>: running ones, or ones still unloading.</summary>
+        private static async Task<List<int>> InstancesAsync(AdminClient client, string name, bool running, CancellationToken cancellationToken)
+        {
+            using JsonDocument status = await client.StatusAsync(cancellationToken);
+            return status.RootElement.GetProperty("apps").EnumerateArray()
+                .Where(app => app.GetProperty("name").GetString() == name && (app.GetProperty("state").GetString() == "Running") == running)
+                .Select(app => app.GetProperty("id").GetInt32()).ToList();
+        }
+
+        private static async Task<int> WaitAsync(AdminClient client, Dictionary<string, string> options, CancellationToken cancellationToken)
+        {
+            string old = options.GetValueOrDefault("new-boot");
+            var limit = TimeSpan.FromSeconds(Number(options, "timeout") ?? 120);
+            string last = null;
+            for (var clock = Stopwatch.StartNew(); clock.Elapsed < limit; await Task.Delay(500, cancellationToken))
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attempt.CancelAfter(TimeSpan.FromSeconds(3));
+                try
+                {
+                    last = await client.BootIdAsync(attempt.Token);
+                    if (last != null && last != old)
+                    {
+                        Console.WriteLine(last);
+                        return ExitCodes.Ok;
+                    }
+                }
+                catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                {
+                }
+            }
+            Console.Error.WriteLine(last == null ? $"wait: no answer from {client.Address} within {limit.TotalSeconds:F0} s"
+                : $"wait: still boot {last} after {limit.TotalSeconds:F0} s");
+            return ExitCodes.Transport;
+        }
+
+        private static void Write(string text)
+        {
+            Console.Write(text);
+            Console.Out.Flush();
+        }
+
+        private static string[] Lines(string text) => text.Replace("\r", "").Split('\n');
+    }
+}

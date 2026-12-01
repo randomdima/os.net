@@ -27,6 +27,7 @@
     <MetadataGen>$(HostBin)MetadataGen/$(BinTfm)/metadata-gen.dll</MetadataGen>
     <QemuRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.Qemu/$(BinTfm)/osnet-qemu.dll</QemuRunner>
     <SystemTestRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.SystemTest/$(BinTfm)/system-test.dll</SystemTestRunner>
+    <RemoteClient>$(HostBin)OsNet.Remote/$(BinTfm)/osnet-remote.dll</RemoteClient>
     <GpuHarnessRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</GpuHarnessRunner>
     <RunFile>&quot;$(Dotnet)&quot; run --file</RunFile>
     <QemuTimeout Condition="'$(QemuTimeout)' == ''">900</QemuTimeout>

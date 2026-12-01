@@ -15,7 +15,7 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - An XML comment cannot contain `--` (MSB4024): describe a command-line option in a targets file's comment in words.
 - Inline tasks (`RoslynCodeTaskFactory`) compile against .NET Standard, not the SDK's runtime: newer APIs such as `Convert.ToHexString` are missing (CS0117), and the build then also reports MSB4036, task not found.
 - Any edit under `3-system/graphics/tools/venus-protocol` or `gen-venus`, or to the generated Vulkan files, fails `HostTest` until `dotnet build -t:VenusProtocol` (Python) regenerates and re-records the hashes in `Generated/gen-venus.sha256`.
-- An MSBuild worker node that is reused across builds can be left broken: once, every node of a build started from make died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found. It came back on 2026-12-01 in `HostTest`'s test host (3-system's unit tests), the same `OutOfMemoryException` in `Thread.StartCore`, while builds of two other checkouts ran beside it with plenty of free memory; the build then waited forever for the dead test host and had to be killed by PID, and the tests passed when run again.
+- An MSBuild worker node that is reused across builds can be left broken: once, every node of a build started from make died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found. It came back on 2026-12-01 in `HostTest`'s test host (3-system's unit tests), the same `OutOfMemoryException` in `Thread.StartCore`, while builds of two other checkouts ran beside it with plenty of free memory; the build then waited forever for the dead test host and had to be killed by PID, and the tests passed when run again. Later that day the same suite's test host stalled without dying, alive but idle (2 s of CPU in 6 minutes) beside builds of three other checkouts; killing it by PID ended the build, and the suite passed in a second when run alone. A `HostTest` that shows no progress for minutes is this, not a slow test.
 
 ## The shell around QEMU
 
@@ -46,6 +46,8 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 | `GET /log?from=N` | the log's history from position N (default the oldest kept) as text; headers `X-Log-Start`, `X-Log-End` (the next `from`), `X-Log-Missed` | `curl -i 'http://ADDRESS:8081/log?from=0'` |
 | `GET /log/live?from=N` | the log as Server-Sent Events, whole lines, from N (default: only what comes next); each event's `id` is the position after it, and `Last-Event-ID` resumes there; events `missed` (characters the history no longer held) and `reset` (the position was another boot's) | `curl -N http://ADDRESS:8081/log/live`, `curl -N -H 'Last-Event-ID: N' …` |
 | `POST /shell` | the body's command line in a session of the host's shell (several lines run in one session); the output streams, without banner or prompts | `curl -N --data-binary 'status' http://ADDRESS:8081/shell` |
+| `PUT /files/PATH` | the body written to `/PATH`, under `/disk` only (403 elsewhere), folders created; answers `{path, bytes, sha256, milliseconds}` | `curl -T app.dll http://ADDRESS:8081/files/disk/apps/app.dll` |
+| `GET /files/PATH`, `DELETE /files/PATH` | read any file back; remove one under `/disk` | `curl -o x http://ADDRESS:8081/files/disk/x`, `curl -X DELETE …` |
 
 Every answer carries `X-Boot-Id`, which changes with every start of the host. Gotchas:
 
@@ -53,6 +55,29 @@ Every answer carries `X-Boot-Id`, which changes with every start of the host. Go
 - A command's output goes to the request, not the log; the log gets one line per command run (`admin: shell: COMMAND`), so remote actions are on the screen. An app a command started (`start web`) keeps forwarding its output to the request's writer for as long as it runs: after the request it is dropped. A request cut short stops its session only between commands: `run APP` runs to its end.
 - Positions count from the boot, so a cursor is only good within one boot (check `X-Boot-Id`). A live event is sent when its line ends: the console's prompt shows once a command is typed after it.
 - Every boot from the stick is the admin service's cold start: the stick's RAM disk carries no code cache, so the persistent cache only helps across a reload (the times are in Remote-Diagnostics-Plan.md §9).
+
+### osnet-remote, the agent's client
+
+Remote-Diagnostics-Plan.md A3: `common/tools/remote`, built by `dotnet build` into `build/host/OsNet.Remote/Release/net11.0/osnet-remote` (or `dotnet run --project common/tools/remote -- ARGS`). An agent drives the machine with it, not with `curl`. The machine is `--device=HOST[:PORT]`, else `$OSNET_DEVICE`, else `127.0.0.1:8081`, QEMU's forward; `--help` lists everything.
+
+| Command | What | Read the result |
+|---|---|---|
+| `status [--json]` | boot ID, uptime, CPUs, memory, network, apps | first line `boot ID, up …`; `--json` is `GET /status`'s |
+| `log [--from=N] [--errors]` | the history from N | stdout the text; stderr ends `log: next --from=N`, the next call's N |
+| `log --follow [--from=N] [--errors] [--until=TEXT] [--timeout=S]` | the live log, resumed at the last event's id after a lost connection, from the start when the boot ID changes | stderr `log: following … from …` once connected (start the action after it); exit 0 when a line held TEXT, 1 when S passed first |
+| `exec "CMD" ["CMD"…]` | shell command lines in one session, output streamed | exit 1 and `osnet-remote: the shell reported a failure: LINE` on stderr when a line says a command failed |
+| `put LOCAL REMOTE` | a file or a folder's files to `/disk/…` | one line per file: bytes, SHA-256 verified, ms, MiB/s; exit 3 on a checksum mismatch |
+| `get REMOTE [LOCAL]`, `rm REMOTE` | read any file back; delete under `/disk` | exit 1 when the file is not there |
+| `run [--start] APP.dll\|BUILD-DIR [ARGS]` | the app swap: stop its running instance, upload it and the private assemblies its `deps.json` lists to `/disk/apps`, wait for the old instance to unload, `run` (or `start`) it, stream its output | exit 1 when it exits with other than 0 (`osnet-remote: APP exited with N`) |
+| `wait [--new-boot=ID] [--timeout=S]` | until the service answers, with another boot ID than ID | prints the boot ID; exit 3 at the timeout |
+
+Exit codes, every command: **0** done, **1** the machine answered with a failure, **2** usage, **3** no answer, a lost connection or a checksum that did not match. Gotchas:
+
+- The shell has no exit status: `exec` judges by the lines its commands print when they fail (`unknown command:`, `usage:`, `no app named`, `run:`/`start:`/`ls:`/`cat:` errors, `APP exited with N` (indented) with N other than 0, the admin service's `shell: …`; the list is `ShellVerdict`'s). An app's own line that starts like one of them counts too.
+- Apps run by name from the ramdisk's `/apps` first, then `/disk/apps`, a flat folder: `run` refuses an assembly whose name the ramdisk has (`hello`), since the uploaded one would never run. An uploaded app is not in `osnet.metadata`, so reflection over its own types finds nothing (`Type.GetType`, `Activator`); plain code runs. Renaming a fixture of the image keeps it from meeting the image's metadata under the same name.
+- A changed assembly has a new MVID, so its cached code (`/disk/cache/apps/NAME.jitcache`) is refused and compiled again; nothing stale runs.
+- `log --errors` filters on this side (`LogErrors`: `warn:`/`fail:`/`crit:`, `Unhandled exception`, `os.net: PANIC`, a failed verdict, and the indented lines after one).
+- `PUT /files/PATH` writes `PATH.part` and renames it once the body has all arrived, so a cut upload leaves the old file; Kestrel's 30 MB body limit is lifted for it.
 
 ## Debugging switches
 

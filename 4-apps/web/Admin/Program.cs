@@ -13,6 +13,8 @@ const string Usage = """
       GET  /log/live?from=N    the log as Server-Sent Events from N (default: what comes next), whole lines; resumes at
                                Last-Event-ID; events "missed" (characters no longer kept) and "reset" (N was another boot's)
       POST /shell              the body's command line (or lines) in a session of the host's shell; the output streams
+      PUT  /files/PATH         the body written to /PATH, under /disk only; answers its bytes and SHA-256 as JSON
+      GET  /files/PATH         the file /PATH;  DELETE /files/PATH  removes it, under /disk only
     Every answer carries X-Boot-Id.
     """;
 // A read of the log: today's whole history (64 KiB) at once.
@@ -173,6 +175,8 @@ app.MapPost("/shell", async context =>
         await context.Response.WriteAsync($"shell: {e.Message}\n", stopping);
     }
 });
+
+FileRoutes.Map(app);
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {
