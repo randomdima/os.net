@@ -8,6 +8,9 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- No commit id in the outputs (the informational version, Source Link in the PDBs): with it every commit changed every
+         assembly and the kernel, so the first build after one rewrote the image and retrained its JIT cache. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <!-- The Android host packs the app OsNetApp names: each app gets outputs of its own. -->
     <OsNetOutputName>$(MSBuildProjectName)</OsNetOutputName>
     <OsNetOutputName Condition="'$(OsNetApp)' != ''">$(MSBuildProjectName)-$(OsNetApp)</OsNetOutputName>
