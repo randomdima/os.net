@@ -21,5 +21,5 @@ echo "${LIMINE_SHA256}  $download/limine-binary.tar.xz" | sha256sum --check --qu
 rm -rf "$dest"
 mkdir -p "$dest"
 tar -xJf "$download/limine-binary.tar.xz" -C "$dest" --strip-components=1
-cc -O2 -std=c99 -o "$dest/limine" "$dest/limine.c"
+clang -O2 -std=c99 -o "$dest/limine" "$dest/limine.c"
 echo "$LIMINE_VERSION" > "$dest/.complete"

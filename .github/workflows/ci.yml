@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso clang lld llvm libstdc++-14-dev \
-            mtools dosfstools glslc
+            mtools dosfstools glslc git curl tar xz-utils
 
       - name: Enable KVM when the runner exposes it
         run: |

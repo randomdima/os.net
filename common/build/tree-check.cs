@@ -8,7 +8,9 @@
 //              references only its layer's common/, itself and lower layers, but the layer's root projects and its test
 //              runner (common/tests) may reference any slice; sibling-slice references are warnings until the assembly
 //              splits of Restructure-Plan.md stage 5 (OS-Plan.md §3.14);
-//   links:     every relative link in a Markdown file names a file or folder that exists.
+//   links:     every relative link in a Markdown file names a file or folder that exists;
+//   packages:  the README's prerequisites name every Fedora package, and CI's workflow every Ubuntu package, of the build
+//              and test roles in common/build/prerequisites.targets.
 //
 //   common/build/tree-check.cs            fail on a violation (dotnet build -t:TreeCheck)
 //   common/build/tree-check.cs --report   list them, exit 0
@@ -19,6 +21,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 bool report = args.Contains("--report");
 string root = Git(Directory.GetCurrentDirectory(), "rev-parse", "--show-toplevel").Trim();
@@ -44,7 +47,12 @@ foreach (string line in dangling)
     Console.WriteLine(line);
 Console.WriteLine($"check-links: {dangling.Count} dangling link(s)");
 
-return report || (structure.Count == 0 && errors.Count == 0 && dangling.Count == 0) ? 0 : 1;
+var unlisted = Packages.Unlisted(root);
+foreach (string line in unlisted)
+    Console.WriteLine(line);
+Console.WriteLine($"check-packages: {unlisted.Count} unlisted package(s)");
+
+return report || (structure.Count == 0 && errors.Count == 0 && dangling.Count == 0 && unlisted.Count == 0) ? 0 : 1;
 
 static string Git(string directory, params string[] arguments)
 {
@@ -172,6 +180,43 @@ static partial class Layers
                 string target = item.Replace('\\', '/').Split('*')[0];
                 yield return (match.Groups[1].Value, item, Path.Combine(Path.GetDirectoryName(project)!, target));
             }
+        }
+    }
+}
+
+static partial class Packages
+{
+    const string Manifest = "common/build/prerequisites.targets";
+    const string Readme = "README.md";
+    const string Workflow = ".github/workflows/ci.yml";
+
+    [GeneratedRegex(@"[\s`,;()\\]+")]
+    private static partial Regex Separators();
+
+    public static List<string> Unlisted(string root)
+    {
+        var items = XDocument.Load(Path.Combine(root, Manifest)).Descendants()
+            .Where(e => e.Name.LocalName is "HostTool" or "HostPackage" && (string?)e.Attribute("Role") is "build" or "test")
+            .ToList();
+        string readme = File.ReadAllText(Path.Combine(root, Readme));
+        int start = readme.IndexOf("## Prerequisites", StringComparison.Ordinal);
+        int end = start < 0 ? -1 : readme.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+        string prerequisites = start < 0 ? "" : end < 0 ? readme[start..] : readme[start..end];
+        var found = new List<string>();
+        Check(items, "Fedora", Words(prerequisites), $"{Readme} (Prerequisites)", found);
+        Check(items, "Ubuntu", Words(File.ReadAllText(Path.Combine(root, Workflow))), Workflow, found);
+        return found;
+    }
+
+    static HashSet<string> Words(string text) => Separators().Split(text).ToHashSet(StringComparer.Ordinal);
+
+    static void Check(List<XElement> items, string distribution, HashSet<string> words, string where, List<string> found)
+    {
+        foreach (XElement item in items)
+        {
+            string package = (string?)item.Attribute(distribution) ?? "";
+            if (package.Length > 0 && !words.Contains(package))
+                found.Add($"{where}: no {distribution} package {package} ({Manifest}: {item.Attribute("Include")?.Value})");
         }
     }
 }

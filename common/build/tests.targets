@@ -59,14 +59,14 @@
        fsck.fat then checks: the FAT driver must leave a consistent file system behind. The suites run with virtio-vga, so
        the host's virtio-gpu self-tests (host.virtio_gpu_*) run under both firmwares; the system test keeps the standard
        VGA, so the terminal on the firmware framebuffer stays covered. -->
-  <Target Name="Kernel" DependsOnTargets="Images;TestIso">
+  <Target Name="Kernel" DependsOnTargets="TestPrerequisites;Images;TestIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk.img" />
     <Exec Command="$(WithEcho) $(_Qemu) --test --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
     <Exec Command="fsck.fat -n $(BuildDir)test-disk.img" />
   </Target>
 
-  <Target Name="KernelUefi" DependsOnTargets="Images;TestIso">
+  <Target Name="KernelUefi" DependsOnTargets="TestPrerequisites;Images;TestIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk-uefi.img" />
     <Exec Command="$(WithEcho) $(_Qemu) --test --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk-uefi.img $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
@@ -91,13 +91,13 @@
   </Target>
 
   <!-- The normal image, driven through the host's shell and the recovery shell over serial. -->
-  <Target Name="SystemTest" DependsOnTargets="Images;SystemIso">
+  <Target Name="SystemTest" DependsOnTargets="TestPrerequisites;Images;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)system-disk.img" />
     <Exec Command="$(_SystemTest) --log=$(BuildDir)serial-system.log $(OnlyOption) --disk=$(BuildDir)system-disk.img"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
-  <Target Name="SystemTestUefi" DependsOnTargets="Images;SystemIso">
+  <Target Name="SystemTestUefi" DependsOnTargets="TestPrerequisites;Images;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)system-disk-uefi.img" />
     <Exec Command="$(_SystemTest) --uefi --log=$(BuildDir)serial-system-uefi.log $(OnlyOption) --disk=$(BuildDir)system-disk-uefi.img"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
@@ -106,7 +106,7 @@
   <!-- The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, the system test in its gpu mode): the console and a
        test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
        present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of Check. -->
-  <Target Name="GpuTest" DependsOnTargets="Images;SystemIso">
+  <Target Name="GpuTest" DependsOnTargets="TestPrerequisites;Images;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)gpu-disk.img" />
     <Exec Command="$(_SystemTest) --gpu --log=$(BuildDir)serial-gpu.log $(OnlyOption) --disk=$(BuildDir)gpu-disk.img"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
@@ -127,7 +127,7 @@
     <CallTarget Targets="_VenusSystem" Condition="'$(_Preflight)' == '0'" />
   </Target>
 
-  <Target Name="_VenusSystem" DependsOnTargets="Images;TestIso;SystemIso">
+  <Target Name="_VenusSystem" DependsOnTargets="TestPrerequisites;Images;TestIso;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)venus-disk.img" />
     <Exec Command="$(_SystemTest) --venus --log=$(BuildDir)serial-venus-system.log $(OnlyOption) --disk=$(BuildDir)venus-disk.img --keep-disk-writes"
           IgnoreExitCode="true" StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true">
@@ -144,7 +144,7 @@
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
        Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.cs build/serial-bench.log
        build/kernel/osnet-kernel.elf). -->
-  <Target Name="NetBench" DependsOnTargets="Images;SystemIso">
+  <Target Name="NetBench" DependsOnTargets="TestPrerequisites;Images;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)bench-disk.img" />
     <Exec Command="$(WithEcho) $(_SystemTest) --bench $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(BuildDir)bench-disk.img"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
@@ -180,6 +180,7 @@
   </Target>
 
   <Target Name="VenusProtocol">
+    <OsNetFindTools Tools="@(HostTool->WithMetadataValue('Identity', 'python3'))" />
     <Exec Command="python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py" />
     <!-- Globbed after the generator ran, so a new output file is in the stamp. -->
     <ItemGroup>
