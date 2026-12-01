@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Reads manifest resources (Tech-Debt E41): its own file and strings, and the framework's code page tables. -->
+  <PropertyGroup>
+    <AssemblyName>resources</AssemblyName>
+    <RootNamespace>OsNet.Apps.Resources</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>RamdiskApp</OsNetImage>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="greeting.txt" LogicalName="greeting.txt" />
+  </ItemGroup>
+</Project>

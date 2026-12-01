@@ -3,7 +3,20 @@
     The engine's hardware-free logic on stock .NET. Kernel sources are compiled in directly (against the real BCL),
     so anything listed here must stay within the API surface the kernel corelib shares with the BCL (OS-Plan.md §7).
   -->
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeSources Condition="'$(RuntimeSources)' == ''">$(MSBuildThisFileDirectory)../../../build/deps/runtime</RuntimeSources>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../contexts/loading/AddressMap.cs" Link="Kernel/Execution/AddressMap.cs" />
+    <Compile Include="../../types/reflection/ResourceIndex.cs" Link="Kernel/Execution/ResourceIndex.cs" />
+    <!-- The reader NativeAOT's reflection reads the resource index with (internal to OsNet.MetadataTransform). -->
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatReader.cs" Link="Upstream/NativeFormatReader.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatReader.Primitives.cs" Link="Upstream/NativeFormatReader.Primitives.cs" />
+    <Compile Include="$(RuntimeSources)/src/coreclr/tools/Common/Internal/NativeFormat/NativeFormatReader.String.cs" Link="Upstream/NativeFormatReader.String.cs" />
+    <!-- The resource index's writer and name hash, as the kernel has them. -->
+    <ProjectReference Include="../../types/upstream/OsNet.MetadataTransform/OsNet.MetadataTransform.csproj" />
+    <!-- A resource of the test assembly's own (ResourceIndexTests). -->
+    <EmbeddedResource Include="../../types/tests/unit/ResourceIndexTests.cs" LogicalName="ResourceIndexTests.cs" />
   </ItemGroup>
 </Project>

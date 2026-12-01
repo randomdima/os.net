@@ -157,6 +157,29 @@ namespace OsNet.Kernel.Memory
         }
 
         /// <summary>
+        /// Maps the frames behind the mapped range [<paramref name="address"/>, +<paramref name="bytes"/>) a second time,
+        /// read-only, at a fresh address near the kernel (<see cref="NearKernelBase"/>); returns the alias of
+        /// <paramref name="address"/>. For data that 32-bit offsets from that region must reach (a ramdisk file's
+        /// manifest resources). Never unmapped: the frames must outlive the kernel's use of the alias.
+        /// </summary>
+        public static ulong AliasNearKernel(ulong address, ulong bytes)
+        {
+            ulong first = PhysicalMemory.AlignDown(address, PageTables.Size4K);
+            ulong length = PhysicalMemory.AlignUp(address + bytes, PageTables.Size4K) - first;
+            ulong alias = ReserveNearKernel(length);
+            for (ulong offset = 0; offset < length; offset += PageTables.Size4K)
+            {
+                InterruptGuard guard = InterruptGuard.Enter();
+                ulong frame = s_tables.Translate(first + offset);
+                if (frame == ulong.MaxValue)
+                    Panic.Halt("alias of an unmapped page");
+                s_tables.Map4K(alias + offset, frame, PageFlags.None);
+                guard.Exit();
+            }
+            return alias + (address - first);
+        }
+
+        /// <summary>
         /// Maps the frame at <paramref name="physical"/> read-only and executable at a fresh address of the dynamic region: a
         /// reload's trampoline, which the handover's page tables map at the same address.
         /// </summary>

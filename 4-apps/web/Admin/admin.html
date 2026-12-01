@@ -237,13 +237,11 @@ function showTab(errors) {
 $("tab-log").onclick = () => showTab(false);
 $("tab-errors").onclick = () => showTab(true);
 
-// The shell: one session per WebSocket; closing it ends the session. Where the session never starts (os.net's Kestrel
-// accepts the upgrade, then fails it: Tech-Debt E41), each line runs on its own through POST /shell instead.
+// The shell: one session per WebSocket; closing it ends the session.
 const shellOutput = $("shell-output"), shellInput = $("shell-input");
-let shell = null, typed = [], typedAt = 0, unsent = [], perLine = false;
+let shell = null, typed = [], typedAt = 0, unsent = [];
 
 function connectShell() {
-  if (perLine) { setShellState("one session per line (POST /shell)", "muted"); for (const line of unsent.splice(0)) postLine(line); return; }
   if (shell && shell.readyState <= WebSocket.OPEN) shell.close();
   const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/shell/ws`);
   let started = false;                  // the session's banner came
@@ -258,25 +256,14 @@ function connectShell() {
     if (shell !== socket) return;
     shell = null;
     if (!started) {
-      perLine = true;
-      shellWrite("[the WebSocket shell did not open: each line runs in a session of its own, through POST /shell]\n");
-      connectShell();
+      unsent = [];
+      shellWrite(`[the shell did not start${e.reason ? ": " + e.reason : ""}; Enter tries again]\n`);
+      setShellState("not connected", "muted");
       return;
     }
     shellWrite(`\n[session closed${e.reason ? ": " + e.reason : ""}; Enter starts a new one]\n`);
     setShellState("not connected", "muted");
   };
-}
-
-async function postLine(line) {
-  shellWrite(`os.net> ${line}\n`);
-  try {
-    const response = await fetch("/shell", { method: "POST", body: line });
-    const reader = response.body.getReader(), decoder = new TextDecoder();
-    for (let part; !(part = await reader.read()).done;) shellWrite(decoder.decode(part.value, { stream: true }));
-  } catch (error) {
-    shellWrite(`[${error.message}]\n`);
-  }
 }
 
 function setShellState(text, cls) { const el = $("shell-state"); el.textContent = text; el.className = cls; }
@@ -293,7 +280,6 @@ $("shell-form").onsubmit = e => {
   shellInput.value = "";
   if (line.trim()) { typed.push(line); typedAt = typed.length; }
   if (shell && shell.readyState === WebSocket.OPEN) { shellWrite(line + "\n"); shell.send(line); return; }
-  if (perLine) { if (line.trim()) postLine(line); return; }
   if (line.trim()) unsent.push(line);
   connectShell();
 };

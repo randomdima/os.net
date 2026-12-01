@@ -109,32 +109,8 @@ namespace OsNet.Qemu
             return null;
         }
 
-        /// <summary>
-        /// One session over the WebSocket: its banner and prompt, <c>status</c> answered in the console's form, the session
-        /// ended by closing the socket. Until Tech-Debt E41 is fixed, Kestrel's upgrade fails on os.net for want of its
-        /// string resources: that failure, and only that one, as its log entry shows it, is reported and let pass.
-        /// </summary>
+        /// <summary>One session over the WebSocket: its banner and prompt, <c>status</c> answered in the console's form, the session ended by closing the socket.</summary>
         private string CheckShellSocket(TextWriter report)
-        {
-            long from = ReadLog(0).End;
-            try
-            {
-                return CheckShellSession(report);
-            }
-            catch (System.Net.WebSockets.WebSocketException e)
-            {
-                using HttpResponseMessage response = _client.GetAsync($"log?errors&from={from}").GetAwaiter().GetResult();
-                string errors = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                if (!errors.Contains("MissingManifestResourceException", StringComparison.Ordinal)
-                    || !errors.Contains("Microsoft.AspNetCore.Server.Kestrel.Core.CoreStrings", StringComparison.Ordinal))
-                    return $"/shell/ws: {e.Message}";
-                report.WriteLine("qemu: admin: /shell/ws: the upgrade failed for want of Kestrel's string resources, as Tech-Debt E41 expects; " +
-                    "the log has Kestrel's report of it with its stack");
-                return null;
-            }
-        }
-
-        private string CheckShellSession(TextWriter report)
         {
             using var timeout = new CancellationTokenSource(StreamTimeout);
             using var socket = new System.Net.WebSockets.ClientWebSocket();

@@ -139,6 +139,7 @@ namespace OsNet.Kernel.Execution
         {
             lock (_moduleLock)
                 _moduleContexts.Add(module, context);
+            AppResources.Register(module);
         }
 
         public void MarkSystemModule(EcmaModule module)

@@ -43,7 +43,7 @@ var apps = (IAppManager)os.GetService(typeof(IAppManager));
 var log = (ILogHistory)os.GetService(typeof(ILogHistory));
 var hostLoggers = (ILoggerFactory)os.GetService(typeof(ILoggerFactory));
 var errorCounts = new LogErrorCounts(log);
-byte[] page = Encoding.UTF8.GetBytes(AdminPage.Html);
+byte[] page = ReadPage();
 string bootId = status.Sample().BootId;
 long appStartedAt = apps.Find(OsNet.Runtime.App.Current.Id.ToString())?.StartedAt ?? startedAt;
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -286,6 +286,16 @@ async Task AnnounceAddressAsync(CancellationToken stopping)
     catch (OperationCanceledException)
     {
     }
+}
+
+// admin.html, embedded by Admin.csproj.
+static byte[] ReadPage()
+{
+    using Stream stream = typeof(Program).Assembly.GetManifestResourceStream("admin.html")
+        ?? throw new InvalidOperationException("admin.html is not among admin.dll's manifest resources");
+    var page = new byte[stream.Length];
+    stream.ReadExactly(page);
+    return page;
 }
 
 // The request's end or the app's, for a stream or a command to wait on. Disposed with the request: otherwise each one
