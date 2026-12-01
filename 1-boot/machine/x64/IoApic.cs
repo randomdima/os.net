@@ -43,6 +43,16 @@ namespace OsNet.Kernel.Arch.X64
             }
         }
 
+        /// <summary>Masks every input of every I/O APIC, as at <see cref="Initialize"/>: before a reload's jump.</summary>
+        public static void MaskAll()
+        {
+            for (int i = 0; i < Madt.Layout.IoApicCount; i++)
+            {
+                for (uint input = 0; input < s_controllers.Inputs[i]; input++)
+                    WriteEntry(s_controllers.Registers[i], input, Masked);
+            }
+        }
+
         /// <summary>
         /// Routes legacy ISA <paramref name="irq"/> to <paramref name="vector"/> on the bootstrap CPU, honouring MADT
         /// overrides, on the I/O APIC that serves its GSI.

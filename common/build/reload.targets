@@ -1,0 +1,71 @@
+<Project>
+  <!-- Reload images and their tier (Remote-Diagnostics-Plan.md A4). Imported by OsNet.proj after the tiers.
+
+       A reload image is a directory per boot entry (common/build/tasks/ReloadImage.cs): the entry's files at their ISO
+       paths, a limine.conf with that entry alone, and SHA256SUMS over all of it. The shell's `reload DIR` reads one from a
+       file system (3-system/host/OsNet.Host/core/ImageReload.cs). The tier boots an ISO whose data disk (a RAM disk, as on
+       the device) holds the run image's reload image at /reload/os.net and two corrupt ones. -->
+  <UsingTask TaskName="OsNetReloadImage" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)ReloadImage.cs" /></Task>
+  </UsingTask>
+
+  <PropertyGroup>
+    <ReloadDir>$(BuildDir)reload/</ReloadDir>
+    <ReloadDisk>$(BuildDir)reload-disk.img</ReloadDisk>
+    <ReloadIso>$(BuildDir)osnet-reload.iso</ReloadIso>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <BootIso Include="reload" Path="$(ReloadIso)" CommandLine="$(Cmdline)" Extra="$(Jitcache)" Disk="$(ReloadDisk)" />
+  </ItemGroup>
+
+  <!-- On demand: build/reload/run, the run ISO's entry as a reload image. -->
+  <Target Name="ReloadImages" DependsOnTargets="RunIso" Inputs="$(RunIso);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)run/SHA256SUMS">
+    <OsNetReloadImage StageDir="$(BuildDir)iso_root-run" Output="$(ReloadDir)run" />
+  </Target>
+
+  <!-- The tier's data disk, 256 MiB: the data disk's files, the run image at /reload/os.net, and two images the reload
+       must refuse: /reload/corrupt-sum, whose nucleus does not match its sum, and /reload/corrupt-elf, whose "nucleus" is a
+       text file with a correct sum. -->
+  <Target Name="ReloadDisk" DependsOnTargets="DataDisk;ReloadImages" Inputs="$(DataDisk);$(ReloadDir)run/SHA256SUMS;$(MSBuildThisFileFullPath)" Outputs="$(ReloadDisk)">
+    <PropertyGroup>
+      <_ReloadStage>$(BuildDir)reload-disk/</_ReloadStage>
+      <_CorruptSum>$(_ReloadStage)reload/corrupt-sum/</_CorruptSum>
+      <_CorruptElf>$(_ReloadStage)reload/corrupt-elf/</_CorruptElf>
+      <_OnlyKernel>timeout: 0%0A%0A/os.net%0A    protocol: limine%0A    path: boot():/boot/osnet-kernel.elf%0A    cmdline: %0A</_OnlyKernel>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_ReloadStage)" />
+    <MakeDir Directories="$(_ReloadStage)reload;$(_CorruptSum)boot;$(_CorruptElf)boot" />
+    <Exec Command="mcopy -s -n -i $(DataDisk) &quot;::/*&quot; $(_ReloadStage)" />
+    <Exec Command="cp -r $(ReloadDir)run $(_ReloadStage)reload/os.net" />
+
+    <WriteLinesToFile File="$(_CorruptSum)limine.conf" Lines="$([MSBuild]::Unescape('$(_OnlyKernel)'))" Overwrite="true" />
+    <Copy SourceFiles="$(ReloadDir)run/boot/osnet-kernel.elf" DestinationFolder="$(_CorruptSum)boot" />
+    <GetFileHash Files="$(_CorruptSum)limine.conf"><Output TaskParameter="Hash" PropertyName="_CorruptSumConf" /></GetFileHash>
+    <WriteLinesToFile File="$(_CorruptSum)SHA256SUMS" Overwrite="true"
+                      Lines="$(_CorruptSumConf.ToLowerInvariant())  limine.conf;0000000000000000000000000000000000000000000000000000000000000000  boot/osnet-kernel.elf" />
+
+    <WriteLinesToFile File="$(_CorruptElf)limine.conf" Lines="$([MSBuild]::Unescape('$(_OnlyKernel)'))" Overwrite="true" />
+    <WriteLinesToFile File="$(_CorruptElf)boot/osnet-kernel.elf" Lines="not an ELF file" Overwrite="true" />
+    <GetFileHash Files="$(_CorruptElf)limine.conf"><Output TaskParameter="Hash" PropertyName="_CorruptElfConf" /></GetFileHash>
+    <GetFileHash Files="$(_CorruptElf)boot/osnet-kernel.elf"><Output TaskParameter="Hash" PropertyName="_CorruptElfKernel" /></GetFileHash>
+    <WriteLinesToFile File="$(_CorruptElf)SHA256SUMS" Overwrite="true"
+                      Lines="$(_CorruptElfConf.ToLowerInvariant())  limine.conf;$(_CorruptElfKernel.ToLowerInvariant())  boot/osnet-kernel.elf" />
+
+    <Delete Files="$(ReloadDisk)" />
+    <Exec Command="mkfs.fat -C -F 32 -n OSNET $(ReloadDisk) 262144 &gt;/dev/null" />
+    <Exec Command="mcopy -s -i $(ReloadDisk) $(_ReloadStage)* ::/" />
+    <RemoveDir Directories="$(_ReloadStage)" />
+  </Target>
+
+  <Target Name="ReloadIso" DependsOnTargets="$(_IsoInputsReady);Jitcache;ReloadDisk">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=reload" />
+  </Target>
+
+  <!-- The reload tier (common/tests/system/Reload.cs): the normal machine with serial, 3 GiB for the RAM disk and the
+       staged image, the echo server for the suites' network tests, and resets that reboot the ISO. -->
+  <Target Name="ReloadTest" DependsOnTargets="TestPrerequisites;Images;ReloadIso">
+    <Exec Command="$(SystemTestRunner) $(ReloadIso) --reload --memory=3G --smp=4 --timeout=2400 $(EchoOption) --log=$(BuildDir)serial-reload.log"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+</Project>

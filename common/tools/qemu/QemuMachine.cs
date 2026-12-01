@@ -74,6 +74,12 @@ namespace OsNet.Qemu
         /// </summary>
         public bool VirtioKeyboard { get; init; } = true;
 
+        /// <summary>
+        /// Whether a reset reboots the guest (its firmware, then the same ISO) instead of ending QEMU: a reload's trial that
+        /// expires must bring the ISO back (Remote-Diagnostics-Plan.md A4).
+        /// </summary>
+        public bool Reboots { get; init; }
+
         /// <summary>QEMU's emulator even where KVM is available.</summary>
         public bool Tcg { get; init; }
 
@@ -122,10 +128,11 @@ namespace OsNet.Qemu
             {
                 "-machine", Gpu == Gpu.Venus ? "q35,memory-backend=ram" : "q35", "-cpu", "max,host-cache-info=on", "-m", Memory, "-smp", Smp,
                 "-cdrom", Image, "-boot", "order=d",            // the CD first: a data disk is not bootable
-                "-no-reboot",
                 "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                 "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
             };
+            if (!Reboots)
+                args.Add("-no-reboot");
             foreach (string device in InputDevices.Where(d => VirtioKeyboard || !d.Contains("keyboard", StringComparison.Ordinal)))
                 args.AddRange(["-device", device]);
             args.AddRange(["-netdev", UserNetwork()]);

@@ -4,6 +4,8 @@ namespace OsNet.Power
     {
         PowerOff,
         Reboot,
+        /// <summary>Starts the nucleus a reload prepared (Remote-Diagnostics-Plan.md A4) in place of this one.</summary>
+        Reload,
     }
 
     /// <summary>Stops the system: the host stops its services, then the machine powers off or restarts.</summary>

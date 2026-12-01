@@ -14,9 +14,29 @@ namespace OsNet.Kernel.Arch.X64
 
         private static readonly InterruptLine[] s_lines = new InterruptLine[LastVector - FirstVector + 1];
         private static long s_delivered;
+        private static long s_stray;
 
         /// <summary>Device interrupts delivered so far, on every CPU.</summary>
         public static long Delivered => System.Threading.Interlocked.Read(ref s_delivered);
+
+        /// <summary>Interrupts on vectors no line has owned: what a device signalled before a reload (Remote-Diagnostics-Plan.md A4).</summary>
+        public static long Stray => System.Threading.Interlocked.Read(ref s_stray);
+
+        /// <summary>
+        /// Every device vector acknowledges and drops its interrupts until a line owns it: one the previous nucleus routed
+        /// may still be pending in a local APIC when a reloaded nucleus first enables interrupts.
+        /// </summary>
+        public static void Initialize()
+        {
+            for (int vector = FirstVector; vector <= LastVector; vector++)
+                Interrupts.SetHandler((byte)vector, &Unowned);
+        }
+
+        private static void Unowned(InterruptFrame* frame)
+        {
+            System.Threading.Interlocked.Increment(ref s_stray);
+            LocalApic.EndOfInterrupt();
+        }
 
         /// <summary>A line on a free vector; null when none are left.</summary>
         /// <param name="onInterrupt">Also run in interrupt context on each interrupt (nucleus drivers); it must not allocate or block.</param>

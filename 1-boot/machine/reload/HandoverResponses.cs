@@ -61,7 +61,8 @@ namespace OsNet.Kernel.Reload
         /// <summary><c>struct limine_file</c> through <c>part_uuid</c>.</summary>
         public const int FileBytes = 112;
         public const int MaxModules = 1024;
-        public const int MaxMemmapEntries = 512;
+        /// <summary>A reload's map gains an entry per run of free memory its modules landed in: 93 to 345 entries were seen in QEMU.</summary>
+        public const int MaxMemmapEntries = 2048;
         private const int VideoModeBytes = 40;
         /// <summary>Absorbs the writes of allocations made once the arena is full, so a failed write ends in one check: the largest single allocation.</summary>
         private const ulong SpillBytes = MaxMemmapEntries * 24 + 4096;

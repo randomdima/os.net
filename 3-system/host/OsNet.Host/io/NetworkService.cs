@@ -27,6 +27,9 @@ namespace OsNet.Host
         /// <summary>How long DHCP waits for an interface's link to come up (a cable, autonegotiation) before trying anyway.</summary>
         public int LinkWaitSeconds { get; set; } = 10;
 
+        /// <summary>The address the previous nucleus held (a reload's hint, Remote-Diagnostics-Plan.md §3.5): DHCP asks for it first.</summary>
+        public string PreviousAddress { get; set; }
+
         public DnsResolverOptions Dns { get; set; } = new DnsResolverOptions();
     }
 
@@ -74,10 +77,16 @@ namespace OsNet.Host
         {
             ThreadRoles.Set(ThreadRoles.Role.Service);
             WaitForLink(settings);
+            uint previous = IPv4.TryParse(settings.PreviousAddress, out uint address) ? address : 0;
             for (int attempt = 1; attempt <= settings.DhcpAttempts && !_stopping; attempt++)
             {
-                if (stack.ConfigureByDhcp(DhcpTimeoutMilliseconds))
+                if (stack.ConfigureByDhcp(DhcpTimeoutMilliseconds, previous, out bool acknowledged))
                 {
+                    if (previous != 0)
+                    {
+                        logger.LogInformation(acknowledged ? "{Interface}: the previous address {Address} acknowledged (DHCP INIT-REBOOT)"
+                            : "{Interface}: the previous address {Address} refused; discovered a new one", settings.Interface, settings.PreviousAddress);
+                    }
                     logger.LogInformation("{Interface}: {Address}/{Prefix} via DHCP, gateway {Gateway}, DNS {Dns}", settings.Interface,
                         IPv4.Format(stack.Address), System.Numerics.BitOperations.PopCount(stack.SubnetMask),
                         IPv4.Format(stack.Gateway), IPv4.Format(stack.DnsServer));

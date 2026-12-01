@@ -180,13 +180,15 @@ namespace OsNet.Kernel.Arch.X64
         {
             if (OnlineCount <= 1)
                 return;
+            // Another CPU stopping the others (a collection against a reload) waits for this one: park as its IPI would have.
+            while (Interlocked.CompareExchange(ref s_stopRequested, 1, 0) != 0)
+                Park();
             Volatile.Write(ref s_parked, 0);
             if (s_trace)
             {
                 s_lateTicks = 0;
                 Volatile.Write(ref s_stopStartedAt, Tsc.Now);
             }
-            Volatile.Write(ref s_stopRequested, 1);
             LocalApic.SendToOthers(StopVector);
             while (Volatile.Read(ref s_parked) < OnlineCount - 1)
             {
@@ -196,6 +198,19 @@ namespace OsNet.Kernel.Arch.X64
             if (s_trace)
                 ReportLateStop();
         }
+
+        /// <summary>
+        /// A reload's last step, with interrupts off and the host stopped: stops every other CPU, then sends each, and this
+        /// one, to <paramref name="leave"/>, which never returns.
+        /// </summary>
+        public static void HandOver(delegate*<void> leave)
+        {
+            StopOthers();
+            Volatile.Write(ref s_handOver, (nint)leave);
+            leave();
+        }
+
+        private static nint s_handOver;
 
         public static void ResumeOthers()
         {
@@ -218,6 +233,9 @@ namespace OsNet.Kernel.Arch.X64
             while (StopRequested && Volatile.Read(ref s_stopGeneration) == generation)
             {
                 TlbShootdown.Serve();
+                var leave = (delegate*<void>)Volatile.Read(ref s_handOver);
+                if (leave != null)
+                    leave();
                 Cpu.Pause();
             }
             if (thread != null)

@@ -111,6 +111,7 @@ namespace OsNet.Kernel.Diagnostics
         {
             if (Smp.OnlineCount > 1)
                 LocalApic.SendNmiToOthers();
+            Reload.TrialBoot.ResetAfterPanic();
             QemuDebugExit.Exit(QemuDebugExit.Failure);
             Cpu.HaltForever();
         }

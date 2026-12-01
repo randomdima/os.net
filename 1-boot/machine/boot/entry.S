@@ -1789,6 +1789,130 @@ osnet_init_array_bounds:
     mov [rsi], rax
     ret
 
+/* ---- Reload (Remote-Diagnostics-Plan.md A4; OsNet.Kernel.Reload.Reloader) ----
+ * osnet_reload_blob..osnet_reload_blob_end is copied into a page of the handover and called there: that page is mapped
+ * at the same address in the old nucleus's page tables and the handover's, so the code survives the switch of CR3 that
+ * leaves the old image behind. Each CPU sets the machine state Limine's base revision 5+ hands over (PROTOCOL.md, x86-64):
+ * PAT0 WB, PAT1 WT, PAT2 UC-, PAT3 UC, PAT4 WP, PAT5 WC; CR4 PAE alone; CR0 PE, ET, WP, PG; EFER LME, LMA and NXE where
+ * the CPU has it; Limine's GDT with CS 0x28 and the data selectors 0x30, FS and GS bases 0; no IDT, no LDT; RFLAGS 2;
+ * every general register 0 but RDI on an AP. The handover block (rdi) is the layout of Reloader.Block. */
+#define HO_CR3 0
+#define HO_STACK 8
+#define HO_ENTRY 16
+#define HO_EFER 24
+#define HO_GDTR 32
+#define HO_PARKED 48
+#define HO_IDTR 56
+#define MP_RESERVED 8
+#define MP_GOTO 16
+
+.macro RELOAD_MACHINE_STATE
+    mov ecx, 0x277                      /* IA32_PAT */
+    mov eax, 0x00070406
+    mov edx, 0x00070105
+    wrmsr
+    mov eax, 0x20                       /* CR4: PAE alone; clearing PGE drops the old image's global TLB entries */
+    mov cr4, rax
+    mov rax, [rdi + HO_CR3]
+    mov cr3, rax
+    lgdt [rdi + HO_GDTR]
+    push 0x28
+    lea rax, [rip + 1f]
+    push rax
+    retfq
+1:  mov eax, 0x30
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov fs, ax
+    mov gs, ax
+    xor eax, eax
+    xor edx, edx
+    mov ecx, 0xC0000100                 /* FS base */
+    wrmsr
+    mov ecx, 0xC0000101                 /* GS base */
+    wrmsr
+    mov ecx, 0xC0000102                 /* kernel GS base */
+    wrmsr
+    lidt [rdi + HO_IDTR]
+    lldt ax
+    mov ecx, 0xC0000080                 /* EFER: LME and LMA kept, NXE as the block says, the rest cleared */
+    rdmsr
+    and eax, 0x500
+    or eax, [rdi + HO_EFER]
+    xor edx, edx
+    wrmsr
+    mov eax, 0x80010011                 /* CR0: PG, WP, ET, PE */
+    mov cr0, rax
+    push 2
+    popfq
+.endm
+
+.macro ZERO_REGISTERS_BUT_RDI
+    xor eax, eax
+    xor ebx, ebx
+    xor ecx, ecx
+    xor edx, edx
+    xor esi, esi
+    xor ebp, ebp
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor r11d, r11d
+    xor r12d, r12d
+    xor r13d, r13d
+    xor r14d, r14d
+    xor r15d, r15d
+.endm
+
+    .section .text
+    .balign 16
+    .global osnet_reload_blob
+osnet_reload_blob:
+/* +0: void bsp(Block* rdi): onto the handover's stack, then into the new nucleus's entry point. */
+    cli
+    mov rsp, [rdi + HO_STACK]
+    RELOAD_MACHINE_STATE
+    push 0                              /* the return address Limine leaves on the stack */
+    push qword ptr [rdi + HO_ENTRY]
+    ZERO_REGISTERS_BUT_RDI
+    xor edi, edi
+    ret
+
+    .balign 16
+    .global osnet_reload_blob_ap
+osnet_reload_blob_ap:
+/* void ap(Block* rdi, MpInfo* rsi): onto the CPU's parking stack, then Limine's parking loop: wait for goto_address and
+   jump there with rdi = the MpInfo. */
+    cli
+    mov rsp, [rsi + MP_RESERVED]
+    mov r8, rsi
+    RELOAD_MACHINE_STATE
+    lock inc qword ptr [rdi + HO_PARKED]
+2:  mov rax, [r8 + MP_GOTO]
+    test rax, rax
+    jnz 3f
+    pause
+    jmp 2b
+3:  mov rdi, r8
+    push 0
+    push rax
+    ZERO_REGISTERS_BUT_RDI
+    ret
+    .global osnet_reload_blob_end
+osnet_reload_blob_end:
+
+/* void osnet_reload_blob_bounds(ulong* start, ulong* ap, ulong* end): the blob's addresses for its copy. */
+    .global osnet_reload_blob_bounds
+osnet_reload_blob_bounds:
+    lea rax, [rip + osnet_reload_blob]
+    mov [rdi], rax
+    lea rax, [rip + osnet_reload_blob_ap]
+    mov [rsi], rax
+    lea rax, [rip + osnet_reload_blob_end]
+    mov [rdx], rax
+    ret
+
 /* void osnet_tls_bounds(TlsTemplate* out) — the TLS template from 1-boot/machine/boot/linker.ld. */
     .global osnet_tls_bounds
 osnet_tls_bounds:

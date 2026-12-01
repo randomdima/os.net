@@ -85,6 +85,8 @@ namespace OsNet.Host
                     _output.WriteLine("  recovery    stop the host and go to the nucleus's recovery shell");
                     _output.WriteLine("  poweroff    stop the host, then the machine");
                     _output.WriteLine("  reboot      stop the host, then restart the machine");
+                    _output.WriteLine("  reload DIR [--trial=S|--no-trial] [WORDS]   check the image in DIR, then stop the host and start it in place");
+                    _output.WriteLine("  confirm     keep this reloaded boot: end its trial, which would reset the machine");
                     return true;
                 case "apps":
                     foreach (string app in apps.List())
@@ -181,10 +183,59 @@ namespace OsNet.Host
                 case "reboot":
                     power.Request(PowerAction.Reboot);
                     return false;
+                case "reload":
+                    return !Reload(argument);
+                case "confirm":
+                    int left = Nucleus.ReloadTrial();
+                    _output.WriteLine(Nucleus.ReloadConfirm() != 0 ? $"reload: boot confirmed ({left} s were left)" : "reload: this boot is not on trial");
+                    return true;
                 default:
                     _output.WriteLine($"unknown command: {command}");
                     return true;
             }
+        }
+
+        /// <returns>True when the image was prepared and the host is stopping for it.</returns>
+        private bool Reload(string argument)
+        {
+            string[] words = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0)
+            {
+                _output.WriteLine("usage: reload DIR [--trial=SECONDS|--no-trial] [WORDS]");
+                return false;
+            }
+            int trial = ImageReload.DefaultTrialSeconds;
+            int next = 1;
+            for (; next < words.Length && words[next].StartsWith("--", StringComparison.Ordinal); next++)
+            {
+                if (words[next] == "--no-trial")
+                    trial = 0;
+                else if (!words[next].StartsWith("--trial=", StringComparison.Ordinal) || !int.TryParse(words[next].AsSpan(8), out trial) || trial < 0)
+                {
+                    _output.WriteLine($"reload: unknown option {words[next]}");
+                    return false;
+                }
+            }
+            int boot = configuration.GetValue("reload:boot", 0) + 1;
+            string address = network.HasInterface && network.Address != 0 ? IPv4.Format(network.Address) : null;
+            string refusal;
+            try
+            {
+                refusal = ImageReload.Prepare(words[0], trial, string.Join(' ', words, next, words.Length - next), boot, address, _output);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Nucleus.ReloadCancel();
+                refusal = e.Message;
+            }
+            if (refusal != null)
+            {
+                _output.WriteLine($"reload: refused: {refusal}");
+                return false;
+            }
+            _output.WriteLine("reload: stopping the host");
+            power.Request(PowerAction.Reload);
+            return true;
         }
 
         private void RunApp(string commandLine)

@@ -42,4 +42,5 @@
   <Import Project="4-apps/layer.targets" />
   <Import Project="common/build/image.targets" />
   <Import Project="common/build/tests.targets" />
+  <Import Project="common/build/reload.targets" />
 </Project>

@@ -57,6 +57,7 @@ namespace OsNet.Kernel.Arch.X64
 
                 LoadOnThisCpu();
             }
+            DeviceInterrupts.Initialize();
         }
 
         /// <summary>Loads the shared IDT on the calling CPU (application processors; allocation-free).</summary>

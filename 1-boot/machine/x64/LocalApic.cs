@@ -148,6 +148,44 @@ namespace OsNet.Kernel.Arch.X64
             Write(RegisterEndOfInterrupt, 0);
         }
 
+        /// <summary>
+        /// Before a reload's jump (Remote-Diagnostics-Plan.md A4), with interrupts off: the calling CPU's APIC as Limine hands
+        /// it over (TPR 0, SVR 0x1FF, every local interrupt masked), its timer stopped and nothing left in service.
+        /// </summary>
+        /// <remarks>
+        /// What is still requested stays requested: the new nucleus takes it once it enables interrupts, and a device
+        /// vector no line owns is acknowledged and dropped there (<see cref="DeviceInterrupts"/>).
+        /// </remarks>
+        public static void QuiesceForReload()
+        {
+            const uint RegisterVersion = 0x030, RegisterLvtThermal = 0x330, RegisterLvtPerformance = 0x340,
+                RegisterLvtLint0 = 0x350, RegisterLvtError = 0x370;
+            Write(RegisterTimerInitialCount, 0);
+            uint lastLvt = (Read(RegisterVersion) >> 16) & 0xFF;
+            Write(RegisterLvtTimer, Read(RegisterLvtTimer) | LvtMasked);
+            if (lastLvt >= 5)
+                Write(RegisterLvtThermal, Read(RegisterLvtThermal) | LvtMasked);
+            if (lastLvt >= 4)
+                Write(RegisterLvtPerformance, Read(RegisterLvtPerformance) | LvtMasked);
+            Write(RegisterLvtLint0, Read(RegisterLvtLint0) | LvtMasked);
+            Write(RegisterLvtLint1, Read(RegisterLvtLint1) | LvtMasked);
+            Write(RegisterLvtError, Read(RegisterLvtError) | LvtMasked);
+            Write(RegisterTaskPriority, 0);
+            Write(RegisterSpurious, SpuriousSoftwareEnable | 0xFF);
+            for (int i = 0; i < 256 && InServiceAny(); i++)
+                Write(RegisterEndOfInterrupt, 0);
+        }
+
+        private static bool InServiceAny()
+        {
+            for (uint i = 0; i < 8; i++)
+            {
+                if (Read(RegisterInService + i * 0x10) != 0)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>The calling CPU's in-service and requested vectors (256 bits each) and its timer: for hang diagnostics.</summary>
         public static void ReadState(uint* inService, uint* requested, out uint timerCount, out uint lvtTimer, out uint taskPriority)
         {

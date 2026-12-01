@@ -22,6 +22,45 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_Reboot")]
         public static extern void Reboot();
 
+        // ---- reload (Remote-Diagnostics-Plan.md A4) ----
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_ReloadBegin")]
+        public static extern void ReloadBegin();
+
+        /// <returns>Where to write the file's <paramref name="size"/> bytes; null when memory is short.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ReloadFile")]
+        public static extern byte* ReloadFile(int kernel, char* path, int pathLength, char* text, int textLength, ulong size, byte* sha256);
+
+        /// <returns>0 when ready; otherwise the refusal's length.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ReloadPrepare")]
+        private static extern int ReloadPrepareNative(char* commandLine, int length, char* message, int capacity);
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_ReloadCancel")]
+        public static extern void ReloadCancel();
+
+        /// <summary>Starts the prepared nucleus, once the host has stopped; returns only if nothing was prepared.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_Reload")]
+        public static extern void Reload();
+
+        /// <summary>Ends a reloaded boot's trial; 1 if it was on one.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ReloadConfirm")]
+        public static extern int ReloadConfirm();
+
+        /// <summary>Whole seconds left in this boot's trial; -1 when not on trial.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ReloadTrial")]
+        public static extern int ReloadTrial();
+
+        /// <returns>Null when the handover is ready; otherwise why the image was refused.</returns>
+        public static string ReloadPrepare(string commandLine)
+        {
+            const int Capacity = 512;
+            char* message = stackalloc char[Capacity];
+            int length;
+            fixed (char* line = commandLine)
+                length = ReloadPrepareNative(line, commandLine.Length, message, Capacity);
+            return length == 0 ? null : new string(message, 0, Math.Min(length, Capacity));
+        }
+
         /// <summary>Types a character into the console (the shell's line editor reads it), from keys no app holds.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_ConsoleType")]
         public static extern void ConsoleType(char c);

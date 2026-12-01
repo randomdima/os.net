@@ -1,0 +1,316 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using OsNet.GpuHarness;
+using OsNet.Qemu;
+
+namespace OsNet.SystemTest
+{
+    /// <summary>
+    /// The reload tier (Remote-Diagnostics-Plan.md A4, §7), on the image whose data disk holds reload images
+    /// (common/build/reload.targets) as a RAM disk: reloads in a row, each marked on its command line and passing the kernel
+    /// suites with every CPU online and the same RAM in its memory map, with HTTP traffic through the port forward in flight;
+    /// the RAM disk's contents, the address and the previous boot's log carried over; corrupt images refused; an
+    /// unconfirmed trial and a panic on trial resetting into the ISO; and reload against cold boot timed.
+    /// </summary>
+    internal static partial class Reload
+    {
+        /// <summary>The suites a reloaded boot runs: all but those needing q35's virtio-blk, which this machine lacks (its disk is a RAM disk).</summary>
+        private const string Suites = "test app.OsNet.Tests.Answer=42 test.end=host tests=!pci.enumerates_q35,!caps.refuse,!host.pci_drivers,!host.virtio_blk";
+        private const string Image = "/disk/reload/os.net";
+        private const int Reloads = 3;
+        /// <summary>The longest a reload or a reset may take to reach the shell, the suites included.</summary>
+        private const double StepSeconds = 600;
+
+        private static readonly byte[] Prompt = Machine.Prompt;
+
+        [GeneratedRegex(@"memory map: (\d+) KiB of RAM")]
+        private static partial Regex RamLine();
+
+        [GeneratedRegex(@"address (\d+\.\d+\.\d+\.\d+)")]
+        private static partial Regex AddressLine();
+
+        /// <summary>4-apps/web/Httpd's page for "/", which carries a request number and the time: every byte else is fixed.</summary>
+        [GeneratedRegex(@"\AHello from os\.net httpd: / \(request \d+, 4 CPUs, \d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ\)\n\z")]
+        private static partial Regex Page();
+
+        public static void Run(Machine machine, double coldBootSeconds, List<string> failures)
+        {
+            int bootStart = 0;
+            string ram = Ram(machine, bootStart);
+            string address = Address(machine, failures);
+            if (ram == null || address == null)
+            {
+                failures.Add("no memory map total or address in the first boot");
+                return;
+            }
+            Console.WriteLine($"reload-test: first boot: {ram} KiB of RAM, address {address}");
+
+            // Something only this boot writes to the RAM disk: an app's code cache, written when the app exits.
+            Check(machine, "run hello", ["hello exited with 0"], failures);
+            Check(machine, "ls /disk/cache/apps", ["hello.jitcache"], failures);
+            if (failures.Count > 0)
+                return;
+
+            Check(machine, $"reload /disk/reload/corrupt-sum", ["reload: refused: checksum mismatch: boot():/boot/osnet-kernel.elf"], failures);
+            Check(machine, $"reload /disk/reload/corrupt-elf", ["reload: refused: the nucleus: not an ELF file"], failures);
+            Check(machine, "echo still the first boot", ["still the first boot"], failures);
+            if (failures.Count > 0)
+                return;
+
+            for (int n = 1; n <= Reloads && failures.Count == 0; n++)
+            {
+                // HTTP requests into the guest while it reloads: frames in flight in virtio-net's queues when it stops.
+                Check(machine, "start httpd", ["httpd"], failures);
+                string body = TryGet(machine.HostPort);
+                if (body == null || !Page().IsMatch(body))
+                    failures.Add($"before reload {n}: httpd's page is {Text.Quote(body ?? "missing")}");
+                using var traffic = new Traffic(machine.HostPort);
+                // The persistent code cache a suites boot wrote to the RAM disk holds the code the devirtualization and comparer
+                // tests count compiling, and it carries over like everything on the disk: later suites boots run without the cache,
+                // and so without the cache's own tests, which ran in the first (Suites ends with its tests= list).
+                string cache = n == 1 ? "" : ",!ee.cache_ jitcache=off";
+                bootStart = ReloadInto(machine, $"reload {Image} --trial=900 {Suites}{cache} marker={n}", $"marker={n}", failures);
+                if (bootStart < 0)
+                    return;
+                Console.WriteLine($"reload-test: reload {n}: {traffic.Answered} HTTP answers in flight, {traffic.Wrong} wrong");
+                if (traffic.Wrong > 0)
+                    failures.Add($"reload {n}: {traffic.Wrong} HTTP answers were not httpd's page");
+                string suites = machine.Transcript.Ascii(bootStart, machine.Transcript.Length);
+                if (!suites.Contains("os.net: kernel suites PASSED", StringComparison.Ordinal))
+                    failures.Add($"reload {n}: the kernel suites did not pass");
+                if (!suites.Contains("cpus: 4 of 4 online", StringComparison.Ordinal))
+                    failures.Add($"reload {n}: not every CPU online");
+                string newRam = Ram(machine, bootStart);
+                if (newRam != ram)
+                    failures.Add($"reload {n}: {newRam ?? "no"} KiB of RAM in the memory map, {ram} in the first boot's");
+                if (!suites.Contains("the previous address " + address + " acknowledged", StringComparison.Ordinal))
+                    failures.Add($"reload {n}: no INIT-REBOOT for {address}");
+                Check(machine, "net", [$"address {address} "], failures);
+                Check(machine, "ls /disk/cache/apps", ["hello.jitcache"], failures);
+                // Its last 64 KiB: a suites boot's start has scrolled out, its last words are the reload that ended it.
+                PreviousLog(machine, n, ["os.net: the previous boot's log", $"reload: command line: Apps.Start=admin reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
+                Check(machine, "confirm", ["reload: boot confirmed"], failures);
+                Check(machine, "start httpd", ["httpd"], failures);
+                string after = TryGet(machine.HostPort);
+                if (after == null || !Page().IsMatch(after))
+                    failures.Add($"after reload {n}: httpd's page is {Text.Quote(after ?? "missing")}");
+                Check(machine, "stop httpd", [], failures);
+            }
+            if (failures.Count > 0)
+                return;
+
+            // Time to the shell: a reload without the suites against the cold boot.
+            double sent = Clock.Seconds;
+            int timed = ReloadInto(machine, $"reload {Image} --no-trial marker=timed", "marker=timed", failures);
+            if (timed < 0)
+                return;
+            double reloadSeconds = Clock.Seconds - sent;
+            string jumpToPrompt = JumpToPrompt(machine, timed);
+            Console.WriteLine(FormattableString.Invariant($"reload-test: reload to the shell {reloadSeconds:F1} s ({jumpToPrompt}); cold boot to the shell {coldBootSeconds:F1} s"));
+
+            // An unconfirmed trial resets: the machine boots the ISO again, which knows nothing of the reload.
+            int trial = ReloadInto(machine, $"reload {Image} --trial=20 marker=unconfirmed", "marker=unconfirmed", failures);
+            if (trial < 0)
+                return;
+            if (!BackToTheIso(machine, "reload: trial expired", trial, failures))
+                return;
+
+            // A panic on trial resets after a few seconds instead of halting.
+            int panic = machine.Transcript.Length;
+            machine.Send($"reload {Image} --trial=600 marker=panic crash");
+            BackToTheIso(machine, "reload: panic on trial", panic, failures);
+        }
+
+        /// <summary>Sends a reload and waits for the new boot's prompt; the transcript offset where the new boot began, or -1.</summary>
+        private static int ReloadInto(Machine machine, string command, string marker, List<string> failures)
+        {
+            double deadline = machine.Deadline;
+            machine.Deadline = Math.Min(deadline, Clock.Seconds + StepSeconds);
+            try
+            {
+                return ReloadIntoWithin(machine, command, marker, failures);
+            }
+            finally
+            {
+                machine.Deadline = deadline;
+            }
+        }
+
+        private static int ReloadIntoWithin(Machine machine, string command, string marker, List<string> failures)
+        {
+            int before = machine.Transcript.Length;
+            machine.Send(command);
+            if (machine.ReadUntil("os.net: reloading"u8.ToArray(), giveUpAt: Prompt) == null)
+            {
+                failures.Add($"'{command}': no reload ({Tail(machine, before)})");
+                return -1;
+            }
+            int start = machine.Transcript.LastIndexOf("os.net: reloading"u8.ToArray());
+            if (machine.ReadUntil(Encoding.ASCII.GetBytes(marker), start: start) == null)
+            {
+                failures.Add($"'{command}': the new boot's command line has no {marker}");
+                return -1;
+            }
+            // The suites' own host prints prompts: the boot's shell is the one after "boot ok".
+            if (machine.ReadUntil("os.net: boot ok"u8.ToArray(), start: start) == null
+                || machine.ReadUntil(Prompt, start: machine.Transcript.LastIndexOf("os.net: boot ok"u8.ToArray())) == null)
+            {
+                failures.Add($"'{command}': no shell prompt after the reload");
+                return -1;
+            }
+            return start;
+        }
+
+        /// <summary>After a reset: the ISO's own boot, with no reload word on its command line, up to the shell.</summary>
+        private static bool BackToTheIso(Machine machine, string cause, int from, List<string> failures)
+        {
+            double deadline = machine.Deadline;
+            machine.Deadline = Math.Min(deadline, Clock.Seconds + StepSeconds);
+            if (machine.ReadUntil(Encoding.ASCII.GetBytes(cause), start: from) == null)
+            {
+                machine.Deadline = deadline;
+                failures.Add($"no '{cause}'");
+                return false;
+            }
+            int reset = machine.Transcript.LastIndexOf(Encoding.ASCII.GetBytes(cause));
+            if (machine.ReadUntil("os.net: kernel entered"u8.ToArray(), start: reset) == null || machine.ReadUntil(Prompt, start: reset) == null)
+            {
+                machine.Deadline = deadline;
+                failures.Add($"after '{cause}': the ISO did not boot to the shell");
+                return false;
+            }
+            machine.Deadline = deadline;
+            string boot = machine.Transcript.Ascii(reset, machine.Transcript.Length);
+            if (boot.Contains("reload.boot=", StringComparison.Ordinal))
+            {
+                failures.Add($"after '{cause}': a reloaded image came back, not the ISO");
+                return false;
+            }
+            Console.WriteLine($"reload-test: after '{cause}', the ISO booted again");
+            return true;
+        }
+
+        private static void Check(Machine machine, string command, string[] expected, List<string> failures)
+        {
+            (string output, _) = machine.Shell(command);
+            if (output == null)
+            {
+                failures.Add($"'{command}': no prompt after it");
+                return;
+            }
+            string[] missing = expected.Where(e => !output.Contains(e, StringComparison.Ordinal)).ToArray();
+            Console.WriteLine($"reload-test: '{command}' {(missing.Length == 0 ? "ok" : "FAILED")}");
+            if (missing.Length > 0)
+                failures.Add($"'{command}': missing {string.Join(", ", missing.Select(Text.Quote))}");
+        }
+
+        /// <summary>
+        /// The previous boot's log holds that boot's prompts, so its end is told by a line echoed after it, not by a prompt.
+        /// </summary>
+        private static void PreviousLog(Machine machine, int reload, string[] expected, List<string> failures)
+        {
+            int from = machine.Transcript.Length;
+            machine.Send("cat /system/previous-boot.log");
+            // Numbered: the previous boot's own log holds the end line of the reload before.
+            byte[] end = Encoding.ASCII.GetBytes($"\nend of the previous log {reload}");
+            machine.Send($"echo end of the previous log {reload}");
+            if (machine.ReadUntil(end, start: from) == null || machine.ReadUntil(Prompt, start: machine.Transcript.LastIndexOf(end)) == null)
+            {
+                failures.Add("'cat /system/previous-boot.log': no end");
+                return;
+            }
+            string output = machine.Transcript.Ascii(from, machine.Transcript.Length);
+            string[] missing = expected.Where(e => !output.Contains(e, StringComparison.Ordinal)).ToArray();
+            Console.WriteLine($"reload-test: 'cat /system/previous-boot.log' {(missing.Length == 0 ? "ok" : "FAILED")}");
+            if (missing.Length > 0)
+                failures.Add($"'cat /system/previous-boot.log': missing {string.Join(", ", missing.Select(Text.Quote))}");
+        }
+
+        private static string Ram(Machine machine, int from)
+        {
+            Match match = RamLine().Match(machine.Transcript.Ascii(from, machine.Transcript.Length));
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        private static string Address(Machine machine, List<string> failures)
+        {
+            (string output, _) = machine.Shell("net");
+            Match match = output == null ? Match.Empty : AddressLine().Match(output);
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        /// <summary>The new nucleus's own measure: from kernel entry to its shell, as its log tells it.</summary>
+        private static string JumpToPrompt(Machine machine, int from)
+        {
+            Match match = Regex.Match(machine.Transcript.Ascii(from, machine.Transcript.Length), @"boot ok, (\d+) ms after kernel entry");
+            return match.Success ? $"kernel entry to boot ok {match.Groups[1].Value} ms" : "no boot ok line";
+        }
+
+        private static string TryGet(int port)
+        {
+            for (int attempt = 0; attempt < 30; attempt++)
+            {
+                try
+                {
+                    return Web.HttpGet(port, "/");
+                }
+                catch (IOException)
+                {
+                    Thread.Sleep(500);
+                }
+            }
+            return null;
+        }
+
+        private static string Tail(Machine machine, int from)
+        {
+            string text = machine.Transcript.Ascii(from, machine.Transcript.Length).Trim();
+            return text.Length > 300 ? "..." + text[^300..] : text;
+        }
+
+        /// <summary>GETs in a loop until disposed, 20 a second, each answer checked; failures to connect are expected once the guest stops.</summary>
+        private sealed class Traffic : IDisposable
+        {
+            private readonly Thread _thread;
+            private volatile bool _stop;
+
+            public int Answered;
+            public int Wrong;
+
+            public Traffic(int port)
+            {
+                _thread = new Thread(() =>
+                {
+                    while (!_stop)
+                    {
+                        try
+                        {
+                            string body = Web.HttpGet(port, "/");
+                            Interlocked.Increment(ref Answered);
+                            if (!Page().IsMatch(body))
+                                Interlocked.Increment(ref Wrong);
+                            Thread.Sleep(50);
+                        }
+                        catch (Exception e) when (e is IOException or InvalidOperationException)
+                        {
+                            Thread.Sleep(20);
+                        }
+                    }
+                }) { IsBackground = true };
+                _thread.Start();
+            }
+
+            public void Dispose()
+            {
+                _stop = true;
+                _thread.Join(TimeSpan.FromSeconds(130));
+            }
+        }
+    }
+}

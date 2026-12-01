@@ -23,7 +23,7 @@ namespace OsNet.SystemTest
 
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                            [--pcap=FILE] [--capture=DIR] [--echo=PORT]
+                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -48,7 +48,9 @@ namespace OsNet.SystemTest
             image as the app read it back off screen and from its swapchain (the apps write them to the data disk, so the run keeps
             the disk's writes) and as the scanout shows it; and the run's measurements, written to build/gpu-harness/measured.json
             with the host's load before each, judged against 4-apps/graphics/tests/harness/gpu-baseline.json. It exits 77 (skipped) when the device offers
-            no Venus capset.
+            no Venus capset. --reload runs the reload tier instead of the steps (Remote-Diagnostics-Plan.md A4; Reload.cs) on an image
+            whose data disk holds reload images, with resets rebooting the ISO (`dotnet build -t:ReloadTest`). --memory sets the
+            guest's RAM (QEMU's size syntax, default 512M).
 
             """;
 
@@ -125,6 +127,8 @@ namespace OsNet.SystemTest
             {
                 Image = args[0],
                 Smp = smp,
+                Memory = options.GetValueOrDefault("memory", "512M"),
+                Reboots = options.ContainsKey("reload"),
                 Uefi = options.ContainsKey("uefi"),
                 Gpu = hostmem != null ? Gpu.Venus : gpu ? Gpu.TwoD : Gpu.Standard,
                 HostMem = hostmem ?? "1G",
@@ -216,7 +220,10 @@ namespace OsNet.SystemTest
                         plan = [];
                     }
                 }
-                RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);
+                if (options.ContainsKey("reload"))
+                    Reload.Run(machine, Clock.Seconds - started, failures);
+                else
+                    RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);
             }
 
             if (failures.Count == 0)

@@ -267,8 +267,8 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 
 - **D65 and the page:** a plain HTML page (recommended), or Blazor Native.
 - ~~**The port.**~~ Resolved by A1's implementation: **8081**. It is the next port after the web apps' 8080, so it is easy to remember and taken by no app; it is unprivileged on the development machine too, so an interactive QEMU run forwards the same number (127.0.0.1:8081) and the address reads the same in QEMU and on the device. Port 80 was considered, for a page at the bare address, but QEMU's forward on the development machine could not use it without privileges, so the number would differ between the two.
-- **The trial deadline's default,** set from A1's measurement of the slow case.
-- **The reload's image on the wire:** the ISO itself (parsed on the device), the files that `limine.conf` names (sent as an archive), or something the build emits for it.
+- **The trial deadline's default,** set from A1's measurement of the slow case. Until then `reload` uses 120 s (A4).
+- ~~The reload's image on the wire~~ **decided in A4 (2026-12-01): a directory per boot entry that the build emits** (§9, A4). The client sends it as files; the device reads them from a file system.
 - **The log history's size,** and whether it stays text or gains structure (a level and a time per line).
 - **Remote test runs:** suites first and then the host (a `test.end` value), or the suites runnable from a host that is already up.
 - **Hangs:** the watchdog, a switchable outlet, or a person (A6).
@@ -341,3 +341,44 @@ The boot image's own cache covers the host in the first three rows, so "cold" th
 On the normal machine, variants of the route (`curl -T`, an experiment not kept) split the time: the body read and dropped took 34 ms (465 MiB/s), so the network and Kestrel are not the limit; written without hashing, 5.1 s; hashed without writing, 0.75 s; and a `GET` of the file 0.08–0.10 s. The cost is the FAT write to the virtio disk: FAT32 with 512-byte clusters, so 16 MiB is 32,768 cluster allocations and FAT updates, through synchronous block requests. On the RAM disk the same writes are memory copies. The hash-only 0.75 s does not match the device-like machine, where hashing and writing together took 146 ms, and was not chased. For A4, an image of about 60 MB uploads in well under a second on the device-like machine; on the device it is the RTL8125 and the RAM disk, to measure (S93).
 
 **Swap turnaround** (the tier, device-like machine): `osnet-remote run` of the 4.5 KiB app, from the command to its exit (stop check, three uploads, unload wait, `run`): 88 ms for the first build and 104 ms for the changed one; each instance was gone from the app manager's list 42–64 ms after it exited.
+
+### A4: reload in QEMU (2026-12-01; owed on the device, Tech-Debt S95, S96)
+
+**The image (§8, decided).** A reload image is a directory per boot entry, which the build emits (`dotnet build -t:ReloadImages`: `build/reload/run`, the run ISO's entry): the entry's files at their ISO paths, a `limine.conf` holding that entry alone, and `SHA256SUMS` in sha256sum's format over every file it names and the configuration. Why this form:
+- It is what Limine itself reads: the nucleus, its modules and the command line come from `limine.conf` as Limine would take them, so the reload starts exactly what the stick would. Nothing new describes an image.
+- Files, not an archive: A3's upload copies files into a file system, and `sha256sum -c` checks a copy on the development machine; there is no archive format to write and parse on both sides. Unchanged files (most of `/system`) can later be skipped by their sums.
+- Not the ISO: parsing ISO 9660 on the device would be new code for no gain, and the ISO carries the data disk, which a reload hands over in place instead.
+- Compressed modules (`$`, the data disk) are left out of the image; an image that names one is refused. A reload image may name its own `/disks/` modules, uncompressed, and then the running RAM disk is not carried.
+
+**The commands** (Engineering-Notes.md, "Reload"; what A3 calls remotely):
+- `reload DIR [--trial=SECONDS|--no-trial] [WORDS]` reads the image from a file system and hands each file to the nucleus with its sum (`OsNetHost_ReloadFile`), which checks the sums, the ELF and the requests and builds the handover while everything runs (`OsNetHost_ReloadPrepare`). A refused image is freed and the old nucleus keeps running, with `reload: refused: REASON` on the shell and in the log. Ready, the shell stops the host (`PowerAction.Reload`), and the nucleus quiets the devices and jumps (`OsNetHost_Reload`).
+- The new command line is the entry's, then `reload.boot=N`, `reload.trial=SECONDS` (default 120 s until §8's measurement), `Network.PreviousAddress=ADDRESS`, then WORDS.
+- `confirm` ends the trial. An expired trial resets the machine; a panic on trial shows for 5 s, then resets.
+
+**What the nucleus does** (`1-boot/machine/reload`):
+- Everything it hands over lies in frames taken now from its free memory: the image (loaded from the staged ELF), the modules (read straight into frames by the host), the previous log's module, and one arena for the page tables, responses, strings, stacks and the trampoline. Building overwrites nothing in use; a refusal frees it all.
+- The memory map is firmware's map as the first boot got it, with all RAM the old nucleus used free again but for those claims (`HandoverMemoryMap`). The RAM it hands out is the same in every boot, which each boot logs (`memory map: N KiB of RAM`) and the tier compares.
+- The responses copy what the first boot's bootloader gave (bootloader info, the framebuffer with its EDID and modes, RSDP, TSC frequency, the CPUs) and point the new image's requests at them, the HHDM offset kept. Requests a reload cannot answer exactly (another base revision, an unknown request, x2APIC, internal modules) refuse the image.
+- At the jump: every PCI function but bridges (and a display controller no driver claimed, which scans out firmware's framebuffer) loses bus mastering, MSI is turned off, MSI-X masked, INTx disabled; every I/O APIC input is masked; each CPU masks its local APIC's sources and leaves nothing in service. The CPUs stop as for a collection (`Smp.HandOver`), each calls a trampoline mapped at the same address in both page tables, and sets Limine's machine state (PAT, CR0, CR4, EFER, its GDT, no IDT, RFLAGS 2, zeroed registers). The APs wait in Limine's parking loop for `goto_address`; the BSP jumps once they all have.
+- Known differences from Limine, invisible to os.net's nucleus, are in Tech-Debt S95. A device vector still requested in a local APIC when the new nucleus enables interrupts is acknowledged and dropped (`DeviceInterrupts`), where it used to panic.
+
+**Carried over (§3.5).** The RAM disk in place (its module record as Limine gave it); the DHCP lease as `Network.PreviousAddress`, which the DHCP client requests first in INIT-REBOOT and QEMU's server acknowledges; this boot's log history (64 KiB) as the module `/system/previous-boot.log`. A panic record waits for A6: a panicking boot does not reload, and a reset keeps nothing unless the firmware leaves RAM alone.
+
+**The driver audit (§6).** Every PCI driver (virtio's transport for blk, net, gpu and input; xHCI; RTL8125; there is no AHCI or NVMe driver) already reset its controller before programming it, but turned bus mastering on before that reset: a device the old nucleus left running could write into reused memory in between. Now each enables memory decoding only, resets, then enables bus mastering (Tech-Debt S96); the virtio reset wait is bounded, xHCI's halt is checked, and enabling MSI-X turns MSI off. The RTL8125 part never ran (QEMU has no RTL8125).
+
+**The tier** (`dotnet build -t:ReloadTest`; `common/tests/system/Reload.cs`). An ISO whose RAM disk holds the reload image boots on the normal machine (BIOS, 4 CPUs, 3 GiB, serial, resets reboot the ISO). It runs an app so that its code cache lands on the RAM disk, refuses an image with a wrong sum and one whose nucleus is not an ELF, then reloads three times with HTTP requests through the port forward in flight; each new boot runs the kernel suites (`test ... test.end=host`) and must pass them with 4 of 4 CPUs and the first boot's RAM total, get the old address by INIT-REBOOT, still hold the app's cache file, show the previous boot's log, confirm its trial, and serve httpd's page intact. Then a reload without suites is timed, an unconfirmed 20 s trial must reset into the ISO, and a reload whose nucleus panics (`crash`) on trial must too.
+
+**Measured** (the tier's run, KVM on the development machine, 4 CPUs, 3 GiB, BIOS; one run):
+
+| | Cold boot from the ISO | Reload |
+|---|---|---|
+| To the shell, as the runner sees it | 2.3 s from QEMU's start | 1.6 s from typing `reload` |
+| Firmware and Limine | 1.8 s (`kernel entered 1817 ms after reset`) | none |
+| Checking and staging the image | none | 0.7 to 1.0 s for 223 files, 52.1 MiB, from the RAM disk |
+| Kernel entry to the shell (`boot ok`) | 257 ms | 257 ms |
+| Kernel entry to the next kernel entry, a reload without suites | | 1.27 s (TSC: 320217 to 321490 ms after reset) |
+
+- The new boot is indistinguishable in its log from a cold one but for `reload.boot=N` on its command line: `bootloader: Limine 12.11.1`, `cpus: 4 of 4 online`, and `memory map: 3145204 KiB of RAM` in every boot. Only the shares differ: the cold boot's map has 14548 KiB bootloader-reclaimable and 452 entries (a Limine module each), a reloaded boot's 4416 KiB (the handover's arena: 4 MiB and 64 KiB per CPU, of which 430 to 500 KiB are used, the five 64 KiB stacks among them) and 29 to 345 entries, by how the old nucleus's free memory was split.
+- Each reload's suites passed (166 tests with the code cache, 162 without its own tests), with 78 to 107 HTTP answers through the forward in flight and none wrong, and INIT-REBOOT acknowledged the address every time.
+- The unconfirmed 20 s trial reset into the ISO; the panic on trial reset 5 s after `os.net: PANIC`.
+- On the device the reload saves the firmware's POST and Limine's menu and loading: about 12 s of the 17 s of Hardware-Plan.md §9 (H3). Measuring it there is A5.

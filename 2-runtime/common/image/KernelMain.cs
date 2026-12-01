@@ -86,6 +86,7 @@ namespace OsNet.Kernel
             Log.StartBuffering();
 
             Report();
+            Reload.TrialBoot.Start();
 
             if (CommandLine.HasFlag("crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
@@ -97,7 +98,7 @@ namespace OsNet.Kernel
             Log.WriteDecimal(MillisecondsSinceEntry());
             Log.WriteLine(" ms after kernel entry");
             if (!CommandLine.HasFlag("recovery"))
-                Execution.SystemHost.Run();
+                Execution.SystemHost.Run(CommandLine.TestMode ? "SelfTests=false" : "");     // after the suites (test.end=host), not again
             Console.KernelShell.Run();
         }
 
@@ -149,8 +150,9 @@ namespace OsNet.Kernel
 
         /// <summary>
         /// The verdict and what Hardware-Plan.md H1 measures, on the screen as well as serial; then a run that passed powers
-        /// off (or reboots, <c>test.end=reboot</c>) after <c>test.hold=SECONDS</c>, and one that failed ends QEMU or, on
-        /// any other machine, stays halted with its failures on the screen.
+        /// off (or reboots, <c>test.end=reboot</c>, or goes on to the host, <c>test.end=host</c>) after
+        /// <c>test.hold=SECONDS</c>, and one that failed ends QEMU or, on any other machine, stays halted with its failures on
+        /// the screen.
         /// </summary>
         private static void EndTestRun(bool passed)
         {
@@ -180,6 +182,8 @@ namespace OsNet.Kernel
                 Log.WriteLine("os.net: halted with the failures on the screen");
                 Cpu.HaltForever();
             }
+            if (CommandLine.Option("test.end") == "host")
+                return;                                 // on to the host, where a remote client reads the verdict (Remote-Diagnostics-Plan.md §4)
             ulong hold = CommandLine.Number("test.hold", 0);
             bool reboot = CommandLine.Option("test.end") == "reboot";
             if (hold != 0)
@@ -192,6 +196,28 @@ namespace OsNet.Kernel
             if (reboot)
                 Machine.Reboot();
             Machine.PowerOff();
+        }
+
+        /// <summary>The RAM the memory map hands out in any form: the same in every boot of the machine, reloads included (Remote-Diagnostics-Plan.md A4).</summary>
+        private static void ReportMemoryMap()
+        {
+            var memmap = (MemmapResponse*)s_boot->Memmap.Response;
+            ulong ram = 0, reclaimable = 0;
+            for (ulong i = 0; i < memmap->EntryCount; i++)
+            {
+                MemmapEntry* entry = memmap->Entries[i];
+                if (Reload.HandoverMemoryMap.IsRam(entry->Type))
+                    ram += entry->Length;
+                if (entry->Type == MemmapType.BootloaderReclaimable)
+                    reclaimable += entry->Length;
+            }
+            Log.Write("  memory map: ");
+            Log.WriteDecimal(ram / 1024);
+            Log.Write(" KiB of RAM, ");
+            Log.WriteDecimal(reclaimable / 1024);
+            Log.Write(" KiB of it bootloader-reclaimable, ");
+            Log.WriteDecimal(memmap->EntryCount);
+            Log.WriteLine(" entries");
         }
 
         private static void RequireResponses(BootRequests* boot)
@@ -253,6 +279,7 @@ namespace OsNet.Kernel
                 Log.WriteLine(" B");
             }
 
+            ReportMemoryMap();
             Log.Write("  memory: GC heap ");
             Log.WriteDecimal(GcHeap.Bytes / (1024 * 1024));
             Log.Write(" MiB; reserve ");

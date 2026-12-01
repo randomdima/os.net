@@ -77,9 +77,26 @@ namespace OsNet.Host
         /// A check the host's stop overtakes gets no verdict: a test boot stops and restarts the host (ee.host_shell_scripted),
         /// whose checks then fail on its disposed container (Tech-Debt T18).
         /// </remarks>
+        /// <summary>
+        /// Whether the kernel command line's <c>tests=</c> leaves <paramref name="name"/> out with a <c>!PREFIX</c>, as it does
+        /// the nucleus's own tests: a machine without virtio-blk (a RAM disk for <c>/disk</c>) leaves out its checks.
+        /// </summary>
+        private bool Excluded(string name)
+        {
+            string filter = services.GetService<Microsoft.Extensions.Configuration.IConfiguration>()?["tests"];
+            if (string.IsNullOrEmpty(filter))
+                return false;
+            foreach (string prefix in filter.Split(','))
+            {
+                if (prefix.Length > 1 && prefix[0] == '!' && name.StartsWith(prefix.Substring(1), StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
         private async Task Check(string name, Func<Task<bool>> test)
         {
-            if (_stopping.IsCancellationRequested)
+            if (_stopping.IsCancellationRequested || Excluded(name))
                 return;
             bool passed;
             try

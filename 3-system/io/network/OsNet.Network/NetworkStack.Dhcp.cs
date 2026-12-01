@@ -13,10 +13,21 @@ namespace OsNet.Network
         /// <summary>The configuration DHCP gave (RFC 2131: DISCOVER, OFFER, REQUEST, ACK).</summary>
         public readonly record struct DhcpLease(uint Address, uint SubnetMask, uint Gateway, uint DnsServer);
 
+        private const byte DhcpDiscover = 1, DhcpOffer = 2, DhcpRequest = 3, DhcpAck = 5, DhcpNak = 6;
+
         /// <summary>Gets an address by DHCP on the interface and configures the stack with it. Blocks until done.</summary>
         /// <returns>False if the interface is missing or no server answered in time.</returns>
-        public bool ConfigureByDhcp(int timeoutMilliseconds = 3000)
+        public bool ConfigureByDhcp(int timeoutMilliseconds = 3000) => ConfigureByDhcp(timeoutMilliseconds, 0, out _);
+
+        /// <param name="previous">
+        /// The address held before (a reload's hint, Remote-Diagnostics-Plan.md §3.5), asked for first in DHCP's INIT-REBOOT
+        /// state (RFC 2131 §3.2, §4.3.2): a REQUEST with no server identifier, which the server acknowledges or refuses. On a
+        /// refusal or no answer, discovery from scratch; 0 for none.
+        /// </param>
+        /// <param name="previousAcknowledged">Whether the server acknowledged <paramref name="previous"/>.</param>
+        public bool ConfigureByDhcp(int timeoutMilliseconds, uint previous, out bool previousAcknowledged)
         {
+            previousAcknowledged = false;
             INetworkInterface device = _interface;
             if (device == null)
                 return false;
@@ -26,13 +37,24 @@ namespace OsNet.Network
             try
             {
                 uint transaction = (uint)Random.Shared.Next();
-                byte[] offer = DhcpExchange(endpoint, transaction, messageType: 1, requested: 0, server: 0, expectedType: 2, timeoutMilliseconds);
-                if (offer == null)
-                    return false;
-                uint offered = BinaryPrimitives.ReadUInt32BigEndian(offer.AsSpan(16));
-                byte[] ack = DhcpExchange(endpoint, transaction, messageType: 3, offered, DhcpOption(offer, 54), expectedType: 5, timeoutMilliseconds);
+                byte[] ack = null;
+                if (previous != 0)
+                {
+                    ack = DhcpExchange(endpoint, transaction, DhcpRequest, previous, server: 0, DhcpAck, timeoutMilliseconds, orType: DhcpNak);
+                    ack = ack != null && MessageType(ack) == DhcpAck ? ack : null;
+                    previousAcknowledged = ack != null;
+                    transaction++;
+                }
                 if (ack == null)
-                    return false;
+                {
+                    byte[] offer = DhcpExchange(endpoint, transaction, DhcpDiscover, requested: 0, server: 0, DhcpOffer, timeoutMilliseconds);
+                    if (offer == null)
+                        return false;
+                    uint offered = BinaryPrimitives.ReadUInt32BigEndian(offer.AsSpan(16));
+                    ack = DhcpExchange(endpoint, transaction, DhcpRequest, offered, DhcpOption(offer, 54), DhcpAck, timeoutMilliseconds);
+                    if (ack == null)
+                        return false;
+                }
                 DhcpLease lease = ParseLease(ack);
                 Enter();
                 try
@@ -53,7 +75,9 @@ namespace OsNet.Network
             }
         }
 
-        private byte[] DhcpExchange(UdpEndpoint endpoint, uint transaction, byte messageType, uint requested, uint server, byte expectedType, int timeoutMilliseconds)
+        /// <summary>Sends one message and waits for the reply of <paramref name="expectedType"/> (or <paramref name="orType"/>, when not 0).</summary>
+        private byte[] DhcpExchange(UdpEndpoint endpoint, uint transaction, byte messageType, uint requested, uint server, byte expectedType,
+                                    int timeoutMilliseconds, byte orType = 0)
         {
             var message = new byte[300];
             message[0] = 1;                                     // BOOTREQUEST
@@ -93,7 +117,7 @@ namespace OsNet.Network
                     if (length >= DhcpMinimum && reply[0] == 2 && BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(4)) == transaction
                         && BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(236)) == 0x6382_5363
                         && FindDhcpOption(reply.AsSpan(0, length), 53, out int offset, out int optionLength) && optionLength >= 1
-                        && reply[offset] == expectedType)
+                        && (reply[offset] == expectedType || (orType != 0 && reply[offset] == orType)))
                         return reply.AsSpan(0, length).ToArray();
                     continue;
                 }
@@ -102,6 +126,9 @@ namespace OsNet.Network
                     return null;
             }
         }
+
+        private static byte MessageType(ReadOnlySpan<byte> message)
+            => FindDhcpOption(message, 53, out int offset, out int length) && length >= 1 ? message[offset] : (byte)0;
 
         internal static DhcpLease ParseLease(ReadOnlySpan<byte> ack)
             => new DhcpLease(BinaryPrimitives.ReadUInt32BigEndian(ack.Slice(16)), DhcpOption(ack, 1), DhcpOption(ack, 3), DhcpOption(ack, 6));

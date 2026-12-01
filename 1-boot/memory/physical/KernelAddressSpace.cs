@@ -156,6 +156,19 @@ namespace OsNet.Kernel.Memory
             return virtualBase + (physical - first);
         }
 
+        /// <summary>
+        /// Maps the frame at <paramref name="physical"/> read-only and executable at a fresh address of the dynamic region: a
+        /// reload's trampoline, which the handover's page tables map at the same address.
+        /// </summary>
+        public static ulong MapExecutablePage(ulong physical)
+        {
+            ulong page = ReserveRange(PageTables.Size4K);
+            InterruptGuard guard = InterruptGuard.Enter();
+            s_tables.Map4K(page, physical, PageFlags.Executable);
+            guard.Exit();
+            return page;
+        }
+
         /// <summary>Backs the page-aligned range [<paramref name="start"/>, <paramref name="end"/>) with fresh zeroed frames.</summary>
         public static void Commit(ulong start, ulong end, PageFlags flags = PageFlags.Writable)
         {

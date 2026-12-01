@@ -24,7 +24,7 @@ namespace OsNet.Host
             lifetime.StopApplication();
         }
 
-        /// <summary>Powers off or reboots if that was requested; otherwise returns.</summary>
+        /// <summary>Powers off, reboots or reloads if that was requested; otherwise returns.</summary>
         public void Perform()
         {
             switch (Volatile.Read(ref _requested))
@@ -34,6 +34,10 @@ namespace OsNet.Host
                     break;
                 case (int)PowerAction.Reboot:
                     Nucleus.Reboot();
+                    break;
+                case (int)PowerAction.Reload:
+                    Nucleus.Reload();
+                    Nucleus.Reboot();           // nothing was prepared: the machine's own image instead
                     break;
             }
         }
