@@ -77,6 +77,18 @@ namespace OsNet.Kernel.Platform.Acpi
             return null;
         }
 
+        /// <summary>A table the XSDT does not list (the DSDT, which the FADT points to) at <paramref name="physical"/>; null if its checksum fails.</summary>
+        public static Header* At(ulong physical)
+        {
+            if (physical == 0)
+                return null;
+            var table = (Header*)ToVirtual(physical);
+            return Valid(table) ? table : null;
+        }
+
+        /// <summary>The whole table, header included.</summary>
+        public static System.ReadOnlySpan<byte> Bytes(Header* table) => new(table, (int)table->Length);
+
         private static bool Valid(Header* table)
         {
             byte sum = 0;

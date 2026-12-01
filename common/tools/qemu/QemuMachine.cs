@@ -66,6 +66,17 @@ namespace OsNet.Qemu
         /// <summary>QEMU's emulator even where KVM is available.</summary>
         public bool Tcg { get; init; }
 
+        /// <summary>
+        /// The device-like machine (Hardware-Plan.md §4), the rehearsal before a run on the Ryzen 7 255 mini PC: UEFI,
+        /// no serial port, no i8042, no isa-debug-exit, no device os.net drives (no NIC, disk or virtio input), a USB
+        /// keyboard for the firmware and Limine's menu (xHCI, which os.net does not drive yet), the standard VGA at the
+        /// device's 2560×1440. <see cref="Memory"/> and <see cref="Smp"/> should be its 24 GiB and 16 CPUs.
+        /// </summary>
+        public bool Device { get; init; }
+
+        public const string DeviceMemory = "24G";
+        public const string DeviceSmp = "16";
+
         /// <summary>The UEFI firmware: $OVMF, else the first of <see cref="OvmfCandidates"/> that exists; null if none.</summary>
         public static string FindOvmf()
         {
@@ -90,6 +101,8 @@ namespace OsNet.Qemu
         /// <summary>The arguments after the program's name; throws InvalidOperationException without UEFI firmware.</summary>
         public List<string> Arguments()
         {
+            if (Device)
+                return DeviceArguments();
             // x86-64-v2 is the kernel's ISA floor (1-boot/machine/boot/entry.S); TCG's default qemu64 model lacks it.
             // host-cache-info shows the host's caches in CPUID instead of QEMU's made-up ones (a 16 MiB L3): the GC caps gen0
             // at the L3 (Tech-Debt R40).
@@ -122,5 +135,16 @@ namespace OsNet.Qemu
                 args.AddRange(["-bios", FindOvmf() ?? throw new InvalidOperationException("no OVMF firmware found; set OVMF=<path>")]);
             return args;
         }
+
+        private List<string> DeviceArguments() =>
+        [
+            "-machine", "q35,i8042=off", "-cpu", "max,host-cache-info=on", "-m", Memory, "-smp", Smp,
+            "-cdrom", Image, "-boot", "order=d", "-no-reboot",
+            "-serial", "none", "-parallel", "none", "-nic", "none",
+            "-vga", "none", "-device", "VGA,xres=2560,yres=1440",
+            "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
+            "-accel", !Tcg && KvmUsable() ? "kvm" : "tcg",
+            "-bios", FindOvmf() ?? throw new InvalidOperationException("no OVMF firmware found; set OVMF=<path>"),
+        ];
     }
 }

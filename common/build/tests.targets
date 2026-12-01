@@ -70,6 +70,23 @@
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
+  <!-- The device-like machine (Hardware-Plan.md §4 and H1), the rehearsal before every run on the Ryzen 7 255 mini PC:
+       UEFI, 16 CPUs, 24 GiB, no serial port, no i8042, no NIC or disk, 2560x1440. It boots the USB stick's image
+       (DeviceIso) three times, once per menu entry: the suites, which must power off through ACPI S5; the reboot test,
+       which must reset; and the host, whose prompt must show and stay. The runner reads the screen, since there is no
+       serial log; build/screen-device-*.log keep its last reading. -->
+  <PropertyGroup>
+    <_DeviceRun>$(QemuRunner) --device --test</_DeviceRun>
+  </PropertyGroup>
+  <Target Name="KernelDevice" DependsOnTargets="TestPrerequisites;Images;DeviceIso">
+    <Exec Command="$(_DeviceRun) --timeout=$(QemuTimeout) --log=$(BuildDir)screen-device-suites.log $(DeviceSuitesIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+    <Exec Command="$(_DeviceRun) --timeout=300 --expect=reboot --log=$(BuildDir)screen-device-reboot.log $(DeviceRebootIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+    <Exec Command="$(_DeviceRun) --timeout=300 --expect=prompt --log=$(BuildDir)screen-device-host.log $(DeviceIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
   <!-- The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another. -->
   <ItemGroup>
     <_SmpCount Include="1;2;4;8" />
@@ -146,7 +163,7 @@
   <!-- The tiers: run the one a change touches; Check is the full gate. -->
   <Target Name="Unit" DependsOnTargets="TreeCheck;HostTest" />
   <Target Name="E2e" DependsOnTargets="SystemTest;GpuTest" />
-  <Target Name="Matrix" DependsOnTargets="KernelUefi;SystemTestUefi;KernelSmp;GcStress" />
+  <Target Name="Matrix" DependsOnTargets="KernelUefi;SystemTestUefi;KernelSmp;GcStress;KernelDevice" />
   <Target Name="CheckFast" DependsOnTargets="Unit;Kernel" />
   <Target Name="Check" DependsOnTargets="Unit;Kernel;E2e;KernelUefi;SystemTestUefi" />
 
@@ -211,7 +228,7 @@
        native libraries stay; deleting build/ removes everything. -->
   <Target Name="CleanImages" AfterTargets="Clean">
     <ItemGroup>
-      <_ImageFile Include="$(BuildDir)*.iso;$(Jitcache);$(BuildDir)limine-*.conf;$(BuildDir)*.log;$(BuildDir)*.img;$(Metadata);$(FrameworkList);$(DiskAspNetList);$(DiskAspNetList).stamp" />
+      <_ImageFile Include="$(BuildDir)*.iso;$(Jitcache);$(BuildDir)limine-*.conf;$(BuildDir)*.log;$(BuildDir)*.img;$(BuildDir)*.ppm;$(Metadata);$(FrameworkList);$(DiskAspNetList);$(DiskAspNetList).stamp" />
     </ItemGroup>
     <Delete Files="@(_ImageFile)" />
     <RemoveDir Directories="$(KernelOut);@(BootIso->'$(BuildDir)iso_root-%(Identity)')" />

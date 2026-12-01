@@ -27,6 +27,10 @@ namespace OsNet.Kernel.Drivers
         private const byte ConfigPort1Interrupt = 0x01;
         private const byte ConfigPort1ClockDisabled = 0x10;
         private const byte ConfigTranslation = 0x40;
+        /// <summary>Bytes a keyboard may have queued before boot; a controller still full after them is not one.</summary>
+        private const int MaxStaleBytes = 64;
+        /// <summary>For an 8042 that USB legacy support emulates in SMM, each port access is a trap into firmware.</summary>
+        private const ulong ProbeTimeoutMicroseconds = 50_000;
 
         private const byte ReleasedBit = 0x80;
         private const byte ExtendedPrefix = 0xE0;
@@ -88,15 +92,31 @@ namespace OsNet.Kernel.Drivers
             };
         }
 
+        /// <summary>Whether an 8042 answered at boot; without one nothing touches its ports again.</summary>
+        public static bool IsPresent { get; private set; }
+
+        /// <summary>
+        /// Probes the controller and, if it answers, enables port 1 and its interrupt. Firmware may declare an 8042 that
+        /// is not there (the Ryzen 7 255 mini PC's FADT does, Hardware-Plan.md §1.1), so only an answer counts: a status
+        /// port that reads all ones (nothing decodes it), output that never drains, or no reply to Read Configuration
+        /// means none.
+        /// </summary>
         public static void Initialize()
         {
-            s_down = (ulong*)Memory.KernelAddressSpace.AllocateZeroed(4 * sizeof(ulong));
+            if (Cpu.In8(StatusCommandPort) == 0xFF)
+                return;
             WriteCommand(CommandDisablePort2);
-            while ((Cpu.In8(StatusCommandPort) & StatusOutputFull) != 0)
-                Cpu.In8(DataPort);                                  // flush stale bytes
-
+            for (int i = 0; i < MaxStaleBytes && (Cpu.In8(StatusCommandPort) & StatusOutputFull) != 0; i++)
+                Cpu.In8(DataPort);
+            if ((Cpu.In8(StatusCommandPort) & StatusOutputFull) != 0)
+                return;
             WriteCommand(CommandReadConfig);
-            byte config = ReadData();
+            if (!WaitOutputFull(ProbeTimeoutMicroseconds))
+                return;
+            byte config = Cpu.In8(DataPort);
+
+            IsPresent = true;
+            s_down = (ulong*)Memory.KernelAddressSpace.AllocateZeroed(4 * sizeof(ulong));
             config |= ConfigPort1Interrupt | ConfigTranslation;
             config &= unchecked((byte)~ConfigPort1ClockDisabled);
             WriteCommand(CommandWriteConfig);
@@ -105,6 +125,18 @@ namespace OsNet.Kernel.Drivers
 
             Interrupts.SetHandler(Vector, &OnInterrupt);
             IoApic.RouteIsaIrq(IsaIrq, Vector);
+        }
+
+        private static bool WaitOutputFull(ulong microseconds)
+        {
+            ulong deadline = Time.Tsc.Now + microseconds * (Time.Tsc.Frequency / 1_000_000);
+            while ((Cpu.In8(StatusCommandPort) & StatusOutputFull) == 0)
+            {
+                if (Time.Tsc.Now > deadline)
+                    return false;
+                Cpu.Pause();
+            }
+            return true;
         }
 
         private static void OnInterrupt(InterruptFrame* frame)
@@ -120,6 +152,8 @@ namespace OsNet.Kernel.Drivers
         /// </summary>
         public static void SetLeds(byte mask)
         {
+            if (!IsPresent)
+                return;
             fixed (SpinLock* guard = &s_ledLock)
             {
                 ulong flags = guard->Acquire();
@@ -256,13 +290,6 @@ namespace OsNet.Kernel.Drivers
         {
             WaitInputEmpty();
             Cpu.Out8(DataPort, value);
-        }
-
-        private static byte ReadData()
-        {
-            for (int i = 0; i < 100_000 && (Cpu.In8(StatusCommandPort) & StatusOutputFull) == 0; i++)
-                Cpu.Pause();
-            return Cpu.In8(DataPort);
         }
 
         private static void WaitInputEmpty()

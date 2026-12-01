@@ -23,8 +23,20 @@ namespace OsNet.Kernel.Drivers
         private const byte LineStatusTransmitEmpty = 0x20;
         private const byte LineControlDivisorLatch = 0x80;
         private const byte LineControl8N1 = 0x03;
+        /// <summary>MCR LOOP (bit 4), with OUT1, OUT2 and RTS: transmitted bytes come back as received ones.</summary>
+        private const byte ModemControlLoopback = 0x1E;
+        private const byte ProbeByte = 0xAE;
+        /// <summary>A loopback byte is back within a character time, 87 µs at 115200 baud; a port read takes about a microsecond.</summary>
+        private const int ProbeReads = 2000;
 
-        /// <summary>115200 baud, 8N1, FIFOs on, interrupts off.</summary>
+        /// <summary>Whether a UART answered at boot; without one the log is the screen's alone and nothing touches COM1 again.</summary>
+        public static bool IsPresent { get; private set; }
+
+        /// <summary>
+        /// 115200 baud, 8N1, FIFOs on, interrupts off, if a 16550 answers: a byte sent in loopback mode comes back.
+        /// Nothing decodes an absent UART's ports, so they read all ones and the byte never does.
+        /// </summary>
+        /// <remarks>The first thing the kernel does, before it logs; allocation-free, with no clock yet.</remarks>
         public static void Initialize()
         {
             Cpu.Out8(InterruptEnable, 0x00);
@@ -33,12 +45,19 @@ namespace OsNet.Kernel.Drivers
             Cpu.Out8(InterruptEnable, 0);   // divisor high
             Cpu.Out8(LineControl, LineControl8N1);
             Cpu.Out8(FifoControl, 0xC7);    // enable + clear FIFOs, 14-byte threshold
+            Cpu.Out8(ModemControl, ModemControlLoopback);
+            Cpu.Out8(Data, ProbeByte);
+            for (int i = 0; i < ProbeReads && (Cpu.In8(LineStatus) & LineStatusDataReady) == 0; i++)
+                Cpu.Pause();
+            IsPresent = Cpu.In8(LineStatus) != 0xFF && Cpu.In8(Data) == ProbeByte;
             Cpu.Out8(ModemControl, 0x03);   // DTR + RTS
         }
 
         /// <summary>Delivers received bytes to <see cref="Console.ConsoleInput"/> via IRQ 4.</summary>
         public static unsafe void EnableInput()
         {
+            if (!IsPresent)
+                return;
             Interrupts.SetHandler(Vector, &OnInterrupt);
             IoApic.RouteIsaIrq(IsaIrq, Vector);
             Cpu.Out8(ModemControl, 0x03 | ModemControlInterruptsEnabled);

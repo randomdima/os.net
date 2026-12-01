@@ -233,6 +233,12 @@ namespace OsNet.SystemTest
         /// <summary>A QMP command's answer (the "return" object).</summary>
         public JsonNode Qmp(string command, JsonObject arguments = null) => qmp.Execute(command, arguments);
 
+        /// <summary>Connects QMP now, so its SHUTDOWN event reaches <see cref="ShutdownReason"/>.</summary>
+        public void ConnectQmp() => qmp.Connect(TimeSpan.FromSeconds(10));
+
+        /// <summary>Once QEMU has exited: why it shut down ("guest-shutdown" for an ACPI power-off), or null.</summary>
+        public string ShutdownReason() => qmp.ShutdownReason();
+
         /// <summary>
         /// QMP input-send-event: key, btn, rel and abs events (Input-Plan.md I0). QEMU routes each kind to its most
         /// recently activated handler: a virtio-input device once the guest enables it, else the PS/2 keyboard. (Its

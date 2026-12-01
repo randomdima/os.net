@@ -30,6 +30,19 @@
     <!-- The system test drives the normal image; its one option makes the shell give up after two failures, not three. -->
     <_SystemCmdline>Shell.MaxFailures=2</_SystemCmdline>
     <_SystemCmdline Condition="'$(Cmdline)' != ''">$(_SystemCmdline) $(Cmdline)</_SystemCmdline>
+
+    <!-- The USB stick for the first real machine (Hardware-Plan.md H1), and the device-like machine's copies of it.
+         Its suites leave out the tests that need what the device lacks or QEMU's own devices: the data disk (the
+         compilers, disk apps and the code cache's round trip), the network and the host's echo server, virtio's
+         devices and q35's PCI layout. -->
+    <DeviceIso>$(BuildDir)osnet-device.iso</DeviceIso>
+    <DeviceSuitesIso>$(BuildDir)osnet-device-suites.iso</DeviceSuitesIso>
+    <DeviceRebootIso>$(BuildDir)osnet-device-reboot.iso</DeviceRebootIso>
+    <_DeviceExcludedTests>!pci.enumerates_q35,!caps.refuse_what_is_taken,!host.,!ee.run_from_disk,!ee.run_bcl,!ee.run_net,!ee.csc_,!ee.csi_,!ee.compiles_concurrently,!ee.host_shell_scripted,!ee.cache_app_round_trip,!ee.isolated_bcl</_DeviceExcludedTests>
+    <_DeviceSuitesCmdline>test app.OsNet.Tests.Answer=42 test.hold=20 tests=$(_DeviceExcludedTests)</_DeviceSuitesCmdline>
+    <_DeviceSuitesCmdline Condition="'$(Cmdline)' != ''">$(_DeviceSuitesCmdline) $(Cmdline)</_DeviceSuitesCmdline>
+    <_DeviceRebootCmdline>test tests=time. test.hold=10 test.end=reboot</_DeviceRebootCmdline>
+    <_DeviceRebootCmdline Condition="'$(Cmdline)' != ''">$(_DeviceRebootCmdline) $(Cmdline)</_DeviceRebootCmdline>
   </PropertyGroup>
 
   <ItemGroup>
@@ -144,6 +157,14 @@
     <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
     <BootIso Include="test" Path="$(TestIso)" CommandLine="$(_TestCmdline)" Extra="$(Jitcache)" />
     <BootIso Include="system" Path="$(SystemIso)" CommandLine="$(_SystemCmdline)" Extra="$(Jitcache)" />
+    <!-- A Limine menu (Menu): the host by default after 5 s, chosen with a USB keyboard. The device-like machine has no
+         one to choose, so it boots copies that differ only in their default entry and timeout. -->
+    <BootIso Include="device" Path="$(DeviceIso)" Menu="true" Timeout="5" DefaultEntry="1" Extra="$(Jitcache)" />
+    <BootIso Include="device-suites" Path="$(DeviceSuitesIso)" Menu="true" Timeout="0" DefaultEntry="2" Extra="$(Jitcache)" />
+    <BootIso Include="device-reboot" Path="$(DeviceRebootIso)" Menu="true" Timeout="0" DefaultEntry="3" Extra="$(Jitcache)" />
+    <DeviceMenuEntry Include="os.net" CommandLine="$(Cmdline)" />
+    <DeviceMenuEntry Include="os.net kernel suites, then power off" CommandLine="$(_DeviceSuitesCmdline)" />
+    <DeviceMenuEntry Include="os.net reboot test" CommandLine="$(_DeviceRebootCmdline)" />
   </ItemGroup>
 
   <!-- The ISO named Iso: its paths, and its Limine configuration, rewritten only when its command line changes, so the
@@ -159,13 +180,15 @@
       <IsoConf>$(BuildDir)limine-$(Iso).conf</IsoConf>
       <IsoStage>$(BuildDir)iso_root-$(Iso)</IsoStage>
     </PropertyGroup>
-    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="@(_BootIso->'%(CommandLine)')" Output="$(IsoConf)" />
+    <OsNetLimineConf Condition="'@(_BootIso->'%(Menu)')' != 'true'" Template="$(LimineTemplate)" CommandLine="@(_BootIso->'%(CommandLine)')" Output="$(IsoConf)" />
+    <OsNetLimineConf Condition="'@(_BootIso->'%(Menu)')' == 'true'" Template="$(LimineTemplate)" Entries="@(DeviceMenuEntry)"
+                     Timeout="@(_BootIso->'%(Timeout)')" DefaultEntry="@(_BootIso->'%(DefaultEntry)')" Output="$(IsoConf)" />
   </Target>
 
   <!-- One ISO: the kernel, the ramdisk's apps and /system, the Limine configuration with a module line for each, the
        ISO's extra files in /system. -->
   <Target Name="BootImage" DependsOnTargets="_BootIso;ImageItems;FetchLimine"
-          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(LimineDir)limine;$(MSBuildThisFileFullPath)"
+          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
     <RemoveDir Directories="$(IsoStage)" />
@@ -212,5 +235,12 @@
 
   <Target Name="SystemIso" DependsOnTargets="Images;$(_IsoInputsReady);Jitcache">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=system" />
+  </Target>
+
+  <!-- On demand (`dotnet build -t:DeviceIso`), not in the default build: the stick's image and the device-like tier's. -->
+  <Target Name="DeviceIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device-suites" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device-reboot" />
   </Target>
 </Project>

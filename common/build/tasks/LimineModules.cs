@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Microsoft.Build.Framework;
 
-/// <summary>Appends a Limine module line for each file the boot image's ramdisk carries, staged under StageDir.</summary>
+/// <summary>Adds a Limine module line for each file the boot image's ramdisk carries, staged under StageDir, to each entry.</summary>
 public class OsNetLimineModules : Microsoft.Build.Utilities.Task
 {
     [Required] public string Conf { get; set; }
@@ -21,7 +21,31 @@ public class OsNetLimineModules : Microsoft.Build.Utilities.Task
             foreach (string file in files)
                 lines.Add("    module_path: boot():/" + dir + "/" + Path.GetFileName(file));
         }
-        File.AppendAllLines(Conf, lines);
+        // Into every entry of a menu: an entry's module lines are its own.
+        var conf = new List<string>();
+        bool inEntry = false;
+        foreach (string line in File.ReadAllLines(Conf))
+        {
+            if (line.StartsWith("/", StringComparison.Ordinal))
+            {
+                if (inEntry)
+                    AddEntryModules(conf, lines);
+                inEntry = true;
+            }
+            conf.Add(line);
+        }
+        if (inEntry)
+            AddEntryModules(conf, lines);
+        File.WriteAllLines(Conf, conf);
         return true;
+    }
+
+    /// <summary>After the entry's last option line, before the blank lines that separate it from the next.</summary>
+    private static void AddEntryModules(List<string> conf, List<string> modules)
+    {
+        int end = conf.Count;
+        while (end > 0 && conf[end - 1].Trim().Length == 0)
+            end--;
+        conf.InsertRange(end, modules);
     }
 }

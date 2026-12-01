@@ -817,7 +817,7 @@ Each phase ends with `dotnet build -t:Check` green on BIOS and UEFI. A phase als
 | unit | `dotnet build -t:Unit` | stock .NET (`3-system/common/tests`); seconds, no QEMU |
 | kernel | `dotnet build -t:Kernel` (`-p:Tests=` filters) | in-kernel suites, BIOS |
 | e2e | `dotnet build -t:E2e` | system tests and the GPU 2D test against the real image |
-| matrix | `dotnet build -t:Matrix` | UEFI variants, SMP variants, GC stress |
+| matrix | `dotnet build -t:Matrix` | UEFI variants, SMP variants, GC stress, the device-like machine (`KernelDevice`, Hardware-Plan.md §4) |
 | gpu | `dotnet build -t:VenusTest` | Venus and the GPU harness: the Vulkan samples, reference images, performance baselines; opt-in, needs KVM and a host GPU, skips without |
 | gates | `dotnet build -t:CheckFast` = unit + kernel; `dotnet build -t:Check` = unit + kernel + e2e + UEFI | |
 

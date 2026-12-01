@@ -89,7 +89,9 @@ namespace OsNet.Kernel.Execution.Caching
             Boot.LimineFile* file = Boot.BootModules.Find(BootImageName);
             if (file == null || !Enabled)
                 return;
-            Attach(shared, "boot", file->Address, (long)file->Size);
+            CacheUnit unit = Attach(shared, "boot", file->Address, (long)file->Size);
+            if (unit != null)
+                Log.WriteLine("jitcache: boot accepted: " + unit.MethodCount.ToString() + " methods");     // whether a CPU takes it is Tech-Debt E37
         }
 
         /// <summary>

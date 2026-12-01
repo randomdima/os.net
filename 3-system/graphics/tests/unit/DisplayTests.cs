@@ -71,6 +71,18 @@ public class DisplayTests
         Assert.Equal(TextScreen.Background, display.Pixel(99, 49));       // margins too
     }
 
+    /// <summary>At the Ryzen 7 255 mini PC's 2560x1440 the font is drawn at twice its size (Hardware-Plan.md H1).</summary>
+    [Fact]
+    public void ScalesTheFontOnTallScreens()
+    {
+        var display = new MemoryDisplay(2560, 1440);
+        using TextScreen screen = TextScreen.Create(display, BlockFont());
+        Assert.Equal((160, 45), (screen.Columns, screen.Rows));
+        screen.Write("\n !");
+        Assert.Equal(TextScreen.Background, display.Pixel(3, 2 * GlyphHeight + 8));                         // the space at (0, 1)
+        Assert.Equal(TextScreen.Foreground, display.Pixel(2 * GlyphWidth * 2 - 1, 2 * GlyphHeight * 2 - 1));      // the last pixel of '!' at (1, 1)
+    }
+
     [Fact]
     public void PresentsOnlyTheBandOfRowsAWriteTouched()
     {

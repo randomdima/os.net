@@ -18,6 +18,8 @@ namespace OsNet.Kernel
         private const ulong BootStackBytes = 1024 * 1024;
 
         private static BootRequests* s_boot;
+        /// <summary>The TSC at kernel entry: counted from reset (or the VM's start), so it is also firmware's and Limine's time.</summary>
+        private static ulong s_entryTicks;
         private static ulong s_gcHeapTicks, s_gcInitTicks;
         private static ulong s_bootStackBottom;
         private static ulong s_bootStackTop;
@@ -29,11 +31,14 @@ namespace OsNet.Kernel
         [RuntimeExport("osnet_kmain")]
         private static void Main()
         {
+            s_entryTicks = Cpu.ReadTimestampCounter();
             PerCpu.InitializeBootstrap();
             Serial16550.Initialize();
+            Qemu.Detect();
+            s_boot = Limine.Requests();
+            Console.FramebufferConsole.InitializeEarly(s_boot);
             Log.WriteLine("os.net: kernel entered");
 
-            s_boot = Limine.Requests();
             if (!s_boot->BaseRevisionSupported)
                 Panic.Halt("bootloader does not support Limine base revision 6");
             RequireResponses(s_boot);
@@ -56,7 +61,7 @@ namespace OsNet.Kernel
             s_gcHeapTicks = Cpu.ReadTimestampCounter() - gcStart;
             PhysicalMemory.ResetLowestFree();
             NativeHeap.Initialize();
-            Console.FramebufferConsole.Initialize(s_boot);
+            Console.FramebufferConsole.Initialize();
             ThreadLocalStorage.Initialize();
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
             Tsc.Initialize(s_boot);                 // the GC times its collections
@@ -86,13 +91,11 @@ namespace OsNet.Kernel
                 CrashDiagnostics.PageFaultInNestedCalls();
 
             if (CommandLine.TestMode)
-            {
-                bool passed = KernelTests.RunAll();
-                QemuDebugExit.Exit(passed ? QemuDebugExit.Success : QemuDebugExit.Failure);
-                Cpu.HaltForever();
-            }
+                EndTestRun(KernelTests.RunAll());
 
-            Log.WriteLine("os.net: boot ok");
+            Log.Write("os.net: boot ok, ");
+            Log.WriteDecimal(MillisecondsSinceEntry());
+            Log.WriteLine(" ms after kernel entry");
             if (!CommandLine.HasFlag("recovery"))
                 Execution.SystemHost.Run();
             Console.KernelShell.Run();
@@ -116,6 +119,7 @@ namespace OsNet.Kernel
             if (Execution.JitHost.UseRunTimeState)
                 Diagnostics.Log.WriteLine("jit: run-time state on: not relocatable, completed class constructors reported; nothing compiled is cached");
             Platform.Acpi.AcpiTables.Initialize(s_boot);
+            Platform.Acpi.AcpiPower.Initialize();
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();
             Smp.StartApplicationProcessors(s_boot);
@@ -130,6 +134,64 @@ namespace OsNet.Kernel
             Console.KeyEvents.Initialize();
             Ps2Keyboard.Initialize();
             Serial16550.EnableInput();
+        }
+
+        /// <summary>What was found instead of assumed (Hardware-Plan.md H1): QEMU or not, the legacy devices, ACPI's reset and S5.</summary>
+        private static void ReportMachine()
+        {
+            Log.Write(Qemu.Detected ? "  machine: QEMU" : "  machine: not QEMU");
+            Log.Write(Serial16550.IsPresent ? "; COM1 answered" : "; no UART at COM1");
+            Log.WriteLine(Ps2Keyboard.IsPresent ? "; an 8042 answered" : "; no 8042 answered");
+            Platform.Acpi.AcpiPower.Report();
+        }
+
+        private static ulong MillisecondsSinceEntry() => Tsc.TicksToNanoseconds(Cpu.ReadTimestampCounter() - s_entryTicks) / 1_000_000;
+
+        /// <summary>
+        /// The verdict and what Hardware-Plan.md H1 measures, on the screen as well as serial; then a run that passed powers
+        /// off (or reboots, <c>test.end=reboot</c>) after <c>test.hold=SECONDS</c>, and one that failed ends QEMU or, on
+        /// any other machine, stays halted with its failures on the screen.
+        /// </summary>
+        private static void EndTestRun(bool passed)
+        {
+            ReportMachine();
+            Log.Write("[test] machine: ");
+            Log.WriteDecimal((ulong)Smp.OnlineCount);
+            Log.Write(" of ");
+            Log.WriteDecimal((ulong)Smp.CpuCount);
+            Log.Write(" CPUs; ");
+            Log.WriteDecimal(PhysicalMemory.ManagedBytes / (1024 * 1024));
+            Log.Write(" MiB managed, GC heap ");
+            Log.WriteDecimal(GcHeap.Bytes / (1024 * 1024));
+            Log.Write(" MiB; kernel entered ");
+            Log.WriteDecimal(Tsc.TicksToNanoseconds(s_entryTicks) / 1_000_000);
+            Log.Write(" ms after reset; ");
+            Log.WriteDecimal(MillisecondsSinceEntry());
+            Log.WriteLine(" ms since");
+            char* statistics = stackalloc char[1024];
+            int length = Execution.Caching.CodeCache.Statistics(statistics, 1024);
+            Log.Write("[test] ");
+            Log.Write(statistics, System.Math.Min(length, 1024));
+            Log.WriteChar('\n');
+            Log.WriteLine(passed ? "os.net: kernel suites PASSED" : "os.net: kernel suites FAILED");
+            if (!passed)
+            {
+                QemuDebugExit.Exit(QemuDebugExit.Failure);
+                Log.WriteLine("os.net: halted with the failures on the screen");
+                Cpu.HaltForever();
+            }
+            ulong hold = CommandLine.Number("test.hold", 0);
+            bool reboot = CommandLine.Option("test.end") == "reboot";
+            if (hold != 0)
+            {
+                Log.Write(reboot ? "os.net: rebooting in " : "os.net: powering off in ");
+                Log.WriteDecimal(hold);
+                Log.WriteLine(" s");
+                Scheduler.Sleep(hold * 1000);
+            }
+            if (reboot)
+                Machine.Reboot();
+            Machine.PowerOff();
         }
 
         private static void RequireResponses(BootRequests* boot)
@@ -227,8 +289,17 @@ namespace OsNet.Kernel
                 Log.WriteDecimal((ulong)Console.FramebufferConsole.Columns);
                 Log.Write("x");
                 Log.WriteDecimal((ulong)Console.FramebufferConsole.Rows);
-                Log.WriteLine(" cells");
+                Log.Write(" cells at ");
+                Log.WriteDecimal(Console.FramebufferConsole.FontScale);
+                Log.WriteLine("x");
             }
+
+            ReportMachine();
+            Log.Write("  boot: kernel entered ");
+            Log.WriteDecimal(Tsc.TicksToNanoseconds(s_entryTicks) / 1_000_000);
+            Log.Write(" ms after reset (firmware and Limine), devices ready ");
+            Log.WriteDecimal(MillisecondsSinceEntry());
+            Log.WriteLine(" ms after that");
 
             Log.Write("  time: tsc ");
             Log.WriteDecimal(Tsc.Frequency / 1_000_000);

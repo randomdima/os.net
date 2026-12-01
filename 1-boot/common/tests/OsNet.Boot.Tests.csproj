@@ -7,5 +7,7 @@
     <Compile Include="../../memory/physical/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
     <Compile Include="../../runtime/exceptions/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
     <Compile Include="../security/Digests.cs" Link="Kernel/Security/Digests.cs" />
+    <Compile Include="../../machine/acpi/Fadt.cs" Link="Kernel/Platform/Acpi/Fadt.cs" />
+    <Compile Include="../../machine/acpi/SleepPackage.cs" Link="Kernel/Platform/Acpi/SleepPackage.cs" />
   </ItemGroup>
 </Project>

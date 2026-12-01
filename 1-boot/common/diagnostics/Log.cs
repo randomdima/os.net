@@ -7,7 +7,7 @@ namespace OsNet.Kernel.Diagnostics
 {
     /// <summary>
     /// Allocation-free kernel log over serial, and on the framebuffer while the host's terminal does not hold it; safe in
-    /// any context, including panic.
+    /// any context, including panic. A machine without a UART (<see cref="Serial16550.IsPresent"/>) has the screen alone.
     /// </summary>
     /// <remarks>
     /// <para>Each call's output stays together across CPUs: a recursive spinlock owned by a CPU, held with interrupts off
@@ -149,9 +149,11 @@ namespace OsNet.Kernel.Diagnostics
                 Serial16550.Write(s_ring[s_head % RingBytes]);
         }
 
-        /// <summary>Under the lock: one byte for the UART, buffered unless output is direct.</summary>
+        /// <summary>Under the lock: one byte for the UART, buffered unless output is direct; dropped without a UART.</summary>
         private static void Emit(byte value)
         {
+            if (!Serial16550.IsPresent)
+                return;
             if (s_direct != 0)
             {
                 WriteOldest(s_tail - s_head);
@@ -209,6 +211,22 @@ namespace OsNet.Kernel.Diagnostics
             Section section = Section.Enter();
             Write("0x");
             for (int shift = 60; shift >= 0; shift -= 4)
+            {
+                int nibble = (int)(value >> shift) & 0xF;
+                Put((char)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10));
+            }
+            section.Exit();
+        }
+
+        /// <summary>Hexadecimal without leading zeros (<c>0xcf9</c>), for port numbers and register values.</summary>
+        public static void WriteHexShort(ulong value)
+        {
+            Section section = Section.Enter();
+            Write("0x");
+            int shift = 60;
+            while (shift > 0 && (value >> shift & 0xF) == 0)
+                shift -= 4;
+            for (; shift >= 0; shift -= 4)
             {
                 int nibble = (int)(value >> shift) & 0xF;
                 Put((char)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10));

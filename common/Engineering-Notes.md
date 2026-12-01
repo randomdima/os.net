@@ -28,6 +28,9 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - The runner's `--tcg` uses QEMU's emulator even where KVM is available: the suites take about 25 minutes, and the boot image's code cache, trained under KVM, is refused for its instruction sets (Tech-Debt E37).
 - `build/host/OsNet.SystemTest/Release/net11.0/system-test ISO [--venus|--gpu] [--disk=COPY] [--keep-disk-writes] "--commands=a;b"` (built by `dotnet build`; `common/tests/system`) runs ad hoc shell commands; `--only=` filters steps (`--only=__none__` for boot time alone), `--pcap=FILE` records network traffic. `dotnet build -t:VenusTest -p:Only="run triangle%2Cstop triangle"` iterates on a few steps.
 - Kernel command-line words are added with `-p:Cmdline=` (`dotnet build -p:Cmdline=Apps.Start=mandelbrot+0 && dotnet run --project common/tools/qemu`); `Apps.Start=APP+ARG+…` starts apps at boot.
+- A test run passes by powering off through ACPI S5, not by QEMU's exit port: QEMU then exits 0, which it also does after a reset under `-no-reboot` (a triple fault included), so the runner and the system test judge by QMP's `SHUTDOWN` event (`guest-shutdown` for a power-off, `guest-reset` for a reset), connecting QMP before the guest can finish. The exit port is only for failure (35), and only under QEMU (CPUID's hypervisor bit, then fw_cfg's "QEMU" signature at port 0x510).
+- The device-like machine (Hardware-Plan.md §4): `dotnet run --project common/tools/qemu -- --device` boots `build/osnet-device.iso` (`dotnet build -t:DeviceIso`) in a window, with a USB keyboard for Limine's menu and no serial; `dotnet build -t:KernelDevice` is the rehearsal (in `Matrix`). q35's `i8042=off` also clears the FADT's 8042 flag, unlike the real device's FADT, which declares one that is not there: the probe decides either way. Its screen is the log: the runner reads text back from screendumps with the console font (`common/tools/qemu/ScreenText.cs`), fails at once on `PANIC` or a failed verdict, and leaves its last reading in `build/screen-device-*.log`; the screen holds the last 45 rows.
+- A Limine menu needs the module lines in every entry; `OsNetLimineModules` puts them there. The build tasks' sources are not inputs of the targets that use them, except `LimineModules.cs` for the ISOs: after editing another task, touch what it makes.
 
 ## Debugging switches
 
@@ -42,6 +45,7 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 | `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |
 | `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`dotnet build -t:GcStress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
 | `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report/profile-report.cs LOG build/kernel/osnet-kernel.elf` symbolises |
+| `tests=!PREFIX,…`, `test.hold=S`, `test.end=reboot` | a `!` prefix leaves tests out (the device's suites, `_DeviceExcludedTests` in `common/build/image.targets`); after a pass, keep the verdict on screen S seconds, then reboot instead of powering off. A failed run on a machine other than QEMU stays halted with its failures listed after the summary |
 
 ## Runtime invariants
 

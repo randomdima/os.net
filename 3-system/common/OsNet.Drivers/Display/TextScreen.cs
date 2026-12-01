@@ -29,6 +29,15 @@ namespace OsNet.Drivers.Display
         private int _column;
         private int _row;
         private bool _released;
+        private int _scale;
+        private int _cellWidth;
+        private int _cellHeight;
+
+        /// <summary>
+        /// Surface lines per whole-pixel step of the font's scale: 2× from 1440 lines, so the grid keeps 45–89 rows in any
+        /// mode, as the nucleus's console does (1-boot's FramebufferConsole).
+        /// </summary>
+        public const int LinesPerScale = 720;
 
         private TextScreen(IDisplaySurface surface, PsfFont font)
         {
@@ -86,8 +95,11 @@ namespace OsNet.Drivers.Display
         /// </summary>
         private void Layout()
         {
-            int columns = Math.Max(1, _surface.Width / _font.Width);
-            int rows = Math.Max(1, _surface.Height / _font.Height);
+            _scale = Math.Max(1, _surface.Height / LinesPerScale);
+            _cellWidth = _font.Width * _scale;
+            _cellHeight = _font.Height * _scale;
+            int columns = Math.Max(1, _surface.Width / _cellWidth);
+            int rows = Math.Max(1, _surface.Height / _cellHeight);
             var cells = new char[columns * rows];
             cells.AsSpan().Fill(' ');
             if (_cells != null)
@@ -106,7 +118,7 @@ namespace OsNet.Drivers.Display
             _line = new uint[_surface.Width];
             Volatile.Write(ref _columns, columns);
             Volatile.Write(ref _rows, rows);
-            for (int y = rows * _font.Height; y < _surface.Height; y++)
+            for (int y = rows * _cellHeight; y < _surface.Height; y++)
                 _surface.Row(y).Fill(_background);
             Flush(presentAll: true);
         }
@@ -175,25 +187,27 @@ namespace OsNet.Drivers.Display
             if (presentAll)
                 _surface.Present(0, 0, _surface.Width, _surface.Height);
             else if (first >= 0)
-                _surface.Present(0, first * _font.Height, _surface.Width, (last - first + 1) * _font.Height);
+                _surface.Present(0, first * _cellHeight, _surface.Width, (last - first + 1) * _cellHeight);
         }
 
         private void DrawRow(int row)
         {
             ReadOnlySpan<char> cells = _cells.AsSpan(row * _columns, _columns);
             Span<uint> line = _line;
-            int glyphWidth = _font.Width;
-            for (int y = 0; y < _font.Height; y++)
+            for (int y = 0; y < _cellHeight; y++)
             {
                 for (int column = 0; column < cells.Length; column++)
                 {
-                    ReadOnlySpan<byte> bits = _font.GlyphRow(cells[column], y);
-                    Span<uint> cell = line.Slice(column * glyphWidth, glyphWidth);
+                    ReadOnlySpan<byte> bits = _font.GlyphRow(cells[column], y / _scale);
+                    Span<uint> cell = line.Slice(column * _cellWidth, _cellWidth);
                     for (int x = 0; x < cell.Length; x++)
-                        cell[x] = (bits[x >> 3] & (0x80 >> (x & 7))) != 0 ? _foreground : _background;
+                    {
+                        int fontX = x / _scale;
+                        cell[x] = (bits[fontX >> 3] & (0x80 >> (fontX & 7))) != 0 ? _foreground : _background;
+                    }
                 }
-                line.Slice(cells.Length * glyphWidth).Fill(_background);
-                line.CopyTo(_surface.Row(row * _font.Height + y));
+                line.Slice(cells.Length * _cellWidth).Fill(_background);
+                line.CopyTo(_surface.Row(row * _cellHeight + y));
             }
         }
 

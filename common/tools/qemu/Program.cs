@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace OsNet.Qemu
 {
@@ -23,10 +24,18 @@ namespace OsNet.Qemu
               --disk=FILE          the data disk; with no image, build/osnet-disk.img
               --gdb                start paused, with the GDB stub on :1234
               --tcg                QEMU's emulator even where KVM is usable
-              --test               headless; the run's verdict is the guest's isa-debug-exit status (exit 0 on success);
-                                   the guest's disk writes are dropped unless --keep-disk-writes
+              --device             the device-like machine (Hardware-Plan.md §4): UEFI, 16 CPUs, 24 GiB, no serial
+                                   port, no i8042, no NIC or disk, 2560x1440; --smp overrides the CPUs
+              --test               headless; the run passes when the guest does what --expect says (exit 0), fails on
+                                   its isa-debug-exit failure status or the timeout; the guest's disk writes are
+                                   dropped unless --keep-disk-writes
+              --expect=poweroff|reboot|prompt
+                                   (test) poweroff (the default): the guest powers off through ACPI; reboot: it resets
+                                   (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
+                                   screen and the guest is still up 30 s later
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
-              --log=FILE           (test) the serial output, also to FILE
+              --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
+                                   runner last read it
               --symbols=ELF        (test) after a failure, the log's raw frames named from ELF
               --echo=PORT          the network tests' echo, DNS and HTTP server on 127.0.0.1:PORT-PORT+2 while QEMU runs
                                    (the test image's is 5555)
@@ -36,14 +45,24 @@ namespace OsNet.Qemu
             serial console and forwards 127.0.0.1:$OSNET_HTTP_PORT (8080) to the guest's 8080, where `run httpd` listens.
             """;
 
-        /// <summary>isa-debug-exit: QEMU's status is (value &lt;&lt; 1) | 1; values are OsNet.Kernel.Platform.QemuDebugExit.</summary>
-        private const int GuestPassed = 33, GuestFailed = 35, TimedOut = 124;
+        /// <summary>isa-debug-exit: QEMU's status is (value &lt;&lt; 1) | 1; the value is OsNet.Kernel.Platform.QemuDebugExit's.</summary>
+        private const int GuestFailed = 35, TimedOut = 124;
 
         /// <summary>QEMU's exit status after SIGSEGV, as .NET reports a death by signal N: 128 + N.</summary>
         private const int KilledBySegfault = 128 + 11;
 
+        /// <summary>How long the host must stay up, prompt on screen, for --expect=prompt.</summary>
+        private const double StayUpSeconds = 30;
+
+        /// <summary>The host's shell prompt (3-system's ShellSession), as the screen reads back: trailing spaces cut.</summary>
+        private const string Prompt = "os.net>";
+
         [GeneratedRegex(@"^\[test\] summary: [0-9]+ passed, 0 failed", RegexOptions.Multiline)]
         private static partial Regex TestsPassed();
+
+        /// <summary>What on the screen of a machine without serial ends its run as failed at once.</summary>
+        [GeneratedRegex(@"os\.net: kernel suites FAILED|os\.net: PANIC|\[test\] watchdog:|os\.net: still on after ACPI S5|os\.net: no ACPI S5")]
+        private static partial Regex ScreenFailure();
 
         public static int Main(string[] argv)
         {
@@ -64,12 +83,19 @@ namespace OsNet.Qemu
                 Console.Write(Usage);
                 return 0;
             }
-            string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize"];
+            string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect"];
             string unknown = options.Keys.FirstOrDefault(k => !known.Contains(k));
             string gpuOption = options.GetValueOrDefault("gpu");
-            if (unknown != null || gpuOption is not (null or "2d" or "venus"))
+            string expect = options.GetValueOrDefault("expect", "poweroff");
+            bool device = options.ContainsKey("device");
+            string invalid = unknown != null ? $"unknown option --{unknown}"
+                : gpuOption is not (null or "2d" or "venus") ? $"--gpu={gpuOption}: 2d or venus"
+                : expect is not ("poweroff" or "reboot" or "prompt") ? $"--expect={expect}: poweroff, reboot or prompt"
+                : device && (gpuOption != null || options.ContainsKey("disk") || options.ContainsKey("echo")) ? "--device has no GPU, disk or network to give"
+                : null;
+            if (invalid != null)
             {
-                Console.Error.WriteLine(unknown != null ? $"qemu: unknown option --{unknown}" : $"qemu: --gpu={gpuOption}: 2d or venus");
+                Console.Error.WriteLine($"qemu: {invalid}");
                 Console.Error.Write(Usage);
                 return 2;
             }
@@ -90,8 +116,9 @@ namespace OsNet.Qemu
             if (image == null)
             {
                 string root = RepositoryRoot();
-                image = Path.Combine(root, "build/osnet.iso");
-                disk ??= Path.Combine(root, "build/osnet-disk.img");
+                image = Path.Combine(root, device ? "build/osnet-device.iso" : "build/osnet.iso");
+                if (!device)
+                    disk ??= Path.Combine(root, "build/osnet-disk.img");
             }
             if (!File.Exists(image))
             {
@@ -103,8 +130,10 @@ namespace OsNet.Qemu
             var machine = new QemuMachine
             {
                 Image = image,
-                Smp = options.GetValueOrDefault("smp", "4"),
-                Uefi = options.ContainsKey("uefi"),
+                Device = device,
+                Memory = device ? QemuMachine.DeviceMemory : "512M",
+                Smp = options.GetValueOrDefault("smp", device ? QemuMachine.DeviceSmp : "4"),
+                Uefi = device || options.ContainsKey("uefi"),
                 Gpu = gpu,
                 HostMem = options.GetValueOrDefault("hostmem", "1G"),
                 Disk = disk,
@@ -125,13 +154,15 @@ namespace OsNet.Qemu
             if (options.ContainsKey("gdb"))
                 args.AddRange(["-s", "-S"]);
             string log = options.GetValueOrDefault("log");
-            if (log != null)
+            if (device)
+                log ??= Path.ChangeExtension(image, ".screen.log");         // no serial port: the screen is the log
+            else if (log != null)
                 args.AddRange(["-chardev", $"stdio,id=serial0,logfile={log},signal=on", "-serial", "chardev:serial0"]);
             else
                 args.AddRange(["-serial", "stdio"]);
 
             using EchoServer echo = options.TryGetValue("echo", out string port) ? EchoServer.Start(int.Parse(port, CultureInfo.InvariantCulture), Console.Out) : null;
-            return test ? RunTest(machine, args, options, log) : RunInteractive(gpu, args);
+            return test ? RunTest(machine, args, options, log, expect) : RunInteractive(gpu, args);
         }
 
         /// <summary>QEMU in this terminal: its serial console on stdio, its window (or VNC), its exit status.</summary>
@@ -154,57 +185,121 @@ namespace OsNet.Qemu
         }
 
         /// <summary>
-        /// A headless run judged by the guest's isa-debug-exit status. At the timeout an NMI makes every CPU print its
-        /// state and every thread's stack (Tech-Debt T20) before QEMU is killed; a failed run's raw frames are then named.
+        /// A headless run, judged by how it ends: the shutdown QEMU's QMP reports (an ACPI power-off, a reset), the guest's
+        /// isa-debug-exit failure status, or on a machine without serial what its screen shows. At the timeout an NMI
+        /// makes every CPU print its state and every thread's stack (Tech-Debt T20) before QEMU is killed; a failed run's
+        /// raw frames are then named.
         /// </summary>
-        private static int RunTest(QemuMachine machine, List<string> args, Dictionary<string, string> options, string log)
+        private static int RunTest(QemuMachine machine, List<string> args, Dictionary<string, string> options, string log, string expect)
         {
             string stem = Path.ChangeExtension(machine.Image, null);
-            string monitorPath = stem + ".monitor";
+            string monitorPath = stem + ".monitor", qmpPath = stem + ".qmp", screenDump = stem + ".screen.ppm";
             args.AddRange(["-display", machine.Gpu == Gpu.Venus ? "egl-headless" : "none",
-                           "-monitor", $"unix:{monitorPath},server=on,wait=off", "-d", "guest_errors,cpu_reset", "-D", stem + ".qemu.log"]);
+                           "-monitor", $"unix:{monitorPath},server=on,wait=off", "-qmp", $"unix:{qmpPath},server=on,wait=off",
+                           "-d", "guest_errors,cpu_reset", "-D", stem + ".qemu.log"]);
             double timeout = double.Parse(options.GetValueOrDefault("timeout", "60"), CultureInfo.InvariantCulture);
+            ScreenText screen = machine.Device || expect == "prompt"
+                ? new ScreenText(Path.Combine(RepositoryRoot(), "common/third_party/fonts/terminus/ter-v16n.psf")) : null;
+            var qmp = new Qmp(qmpPath);
+            using var monitor = new HumanMonitor(monitorPath);
+            string screenText = null, screenFailure = null;
+            bool stayedUp = false;
 
             int status;
             using (Process qemu = Start(args))
             {
-                if (qemu.WaitForExit(TimeSpan.FromSeconds(timeout)))
-                    status = qemu.ExitCode;
-                else
+                try
                 {
-                    try
+                    qmp.Connect(TimeSpan.FromSeconds(10));
+                }
+                catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or System.Text.Json.JsonException)
+                {
+                    Console.WriteLine($"qemu: QMP: {e.Message}");
+                }
+                var clock = Stopwatch.StartNew();
+                double promptSeenAt = -1;
+                while (true)
+                {
+                    double wait = screen != null ? 2 : Math.Max(timeout - clock.Elapsed.TotalSeconds, 0);
+                    if (qemu.WaitForExit(TimeSpan.FromSeconds(wait)))
                     {
-                        using var monitor = new HumanMonitor(monitorPath);
-                        monitor.Command("nmi");
+                        status = qemu.ExitCode;
+                        break;
                     }
-                    catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException)
+                    if (screen != null)
                     {
-                        Console.WriteLine($"qemu: nmi: {e.Message}");
+                        screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
+                        Match failure = ScreenFailure().Match(screenText ?? "");
+                        if (failure.Success)
+                        {
+                            screenFailure = failure.Value;
+                            Thread.Sleep(3000);                 // the rest of the report
+                            screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
+                            KillAndWait(qemu);
+                            status = GuestFailed;
+                            break;
+                        }
+                        if (expect == "prompt" && screenText != null && screenText.Contains(Prompt, StringComparison.Ordinal))
+                        {
+                            if (promptSeenAt < 0)
+                                promptSeenAt = clock.Elapsed.TotalSeconds;
+                            else if (clock.Elapsed.TotalSeconds - promptSeenAt >= StayUpSeconds)
+                            {
+                                stayedUp = true;
+                                KillAndWait(qemu);
+                                status = 0;
+                                break;
+                            }
+                        }
                     }
-                    if (!qemu.WaitForExit(TimeSpan.FromSeconds(10)))         // the dump goes out over serial at 115200 baud
-                        qemu.Kill();
-                    qemu.WaitForExit();
-                    status = TimedOut;
+                    if (clock.Elapsed.TotalSeconds >= timeout)
+                    {
+                        try
+                        {
+                            monitor.Command("nmi");
+                        }
+                        catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException)
+                        {
+                            Console.WriteLine($"qemu: nmi: {e.Message}");
+                        }
+                        if (!qemu.WaitForExit(TimeSpan.FromSeconds(10)))     // the dump goes out over serial at 115200 baud
+                        {
+                            if (screen != null)
+                                screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
+                            KillAndWait(qemu);
+                        }
+                        status = TimedOut;
+                        break;
+                    }
                 }
             }
+            string reason = qmp.ShutdownReason();
             File.Delete(monitorPath);
+            File.Delete(qmpPath);
+            if (machine.Device && screenText != null)
+                File.WriteAllText(log, screenText);
 
             string transcript = log != null && File.Exists(log) ? File.ReadAllText(log) : "";
+            string expectedReason = expect == "reboot" ? "guest-reset" : "guest-shutdown";
             // Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (Tech-Debt T14):
-            // a Venus run whose log shows the kernel's own verdict passed is judged by that verdict.
-            if (machine.Gpu == Gpu.Venus && status == KilledBySegfault && TestsPassed().IsMatch(transcript))
+            // a Venus run that powered off, or whose log shows the kernel's own verdict passed, is judged by that.
+            bool passed = stayedUp || status == 0 && reason == expectedReason;
+            if (!passed && machine.Gpu == Gpu.Venus && status == KilledBySegfault && (reason == expectedReason || TestsPassed().IsMatch(transcript)))
             {
-                Console.WriteLine("qemu: QEMU crashed at exit (SIGSEGV) after the tests passed: the known virgl teardown crash");
-                status = GuestPassed;
+                Console.WriteLine("qemu: QEMU crashed at exit (SIGSEGV) after the guest finished: the known virgl teardown crash");
+                passed = true;
             }
-            Console.WriteLine(status switch
-            {
-                GuestPassed => "qemu: PASS",
-                GuestFailed => "qemu: FAIL (kernel reported failure)",
-                TimedOut => $"qemu: FAIL (timeout after {timeout}s)",
-                _ => $"qemu: FAIL (exit status {status})",
-            });
-            if (status == GuestPassed)
+            Console.WriteLine(passed ? $"qemu: PASS ({(stayedUp ? $"up {StayUpSeconds:F0} s with the prompt on screen" : reason)})"
+                : screenFailure != null ? $"qemu: FAIL (the screen shows \"{screenFailure}\")"
+                : status switch
+                {
+                    GuestFailed => "qemu: FAIL (kernel reported failure)",
+                    TimedOut => $"qemu: FAIL (timeout after {timeout}s)",
+                    _ => $"qemu: FAIL (exit status {status}, QEMU's shutdown reason {reason ?? "unknown"}; expected {expectedReason})",
+                });
+            if (machine.Device && screenText != null && !passed)
+                Console.Write($"qemu: the screen, last read (also {log}):\n{screenText}");
+            if (passed)
                 return 0;
             if (options.TryGetValue("symbols", out string elf) && Symbolizer.HasFrames(transcript))
             {
@@ -213,6 +308,27 @@ namespace OsNet.Qemu
                     Console.WriteLine(line);
             }
             return 1;
+        }
+
+        /// <summary>The screen's text through a screendump; null if QEMU could not make one (it is exiting).</summary>
+        private static string ReadScreen(HumanMonitor monitor, ScreenText screen, string dump)
+        {
+            try
+            {
+                File.Delete(dump);
+                monitor.Command($"screendump {dump}");
+                return File.Exists(dump) ? screen.Read(dump) : null;
+            }
+            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or FormatException)
+            {
+                return null;
+            }
+        }
+
+        private static void KillAndWait(Process qemu)
+        {
+            qemu.Kill();
+            qemu.WaitForExit();
         }
 
         /// <summary>QEMU with this process's standard input, output and error.</summary>

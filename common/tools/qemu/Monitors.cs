@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 
 namespace OsNet.Qemu
 {
@@ -70,20 +73,77 @@ namespace OsNet.Qemu
         }
     }
 
-    /// <summary>QMP: the connection is made, and capabilities negotiated, on first use.</summary>
+    /// <summary>QMP: the connection is made, and capabilities negotiated, on first use; the events it sends are kept.</summary>
     public sealed class Qmp(string path)
     {
         private Socket socket;
         private readonly MemoryStream pending = new();
+
+        /// <summary>The events QEMU sent so far that this connection read.</summary>
+        public List<JsonObject> Events { get; } = [];
+
+        /// <summary>Connects now, while QEMU may still be creating its socket: events are sent only to a connected client.</summary>
+        public void Connect(TimeSpan within)
+        {
+            DateTime deadline = DateTime.UtcNow + within;
+            while (socket == null)
+            {
+                try
+                {
+                    Execute("query-status");
+                }
+                catch (Exception e) when (e is IOException or SocketException && DateTime.UtcNow < deadline)
+                {
+                    Thread.Sleep(50);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Once QEMU has exited: the reason of its SHUTDOWN event (QAPI ShutdownCause: "guest-shutdown" for an ACPI
+        /// power-off, "guest-reset" for a reset under -no-reboot), reading what is left on the socket; null if none came.
+        /// </summary>
+        public string ShutdownReason()
+        {
+            if (socket != null)
+            {
+                try
+                {
+                    for (string line; (line = ReadLine()).Length > 0;)
+                        Keep(JsonNode.Parse(line));
+                }
+                catch (Exception e) when (e is IOException or SocketException or System.Text.Json.JsonException)
+                {
+                }
+            }
+            JsonObject shutdown = Events.LastOrDefault(e => (string)e["event"] == "SHUTDOWN");
+            return (string)shutdown?["data"]?["reason"];
+        }
+
+        private void Keep(JsonNode message)
+        {
+            if (message is JsonObject e && e.ContainsKey("event"))
+                Events.Add(e);
+        }
 
         /// <summary>A command's answer (the "return" object); an "error" answer throws InvalidOperationException.</summary>
         public JsonNode Execute(string command, JsonObject arguments = null)
         {
             if (socket == null)
             {
-                socket = UnixSocket.Connect(path);
-                JsonNode.Parse(ReadLine());                     // the greeting
-                Execute("qmp_capabilities");
+                Socket connected = UnixSocket.Connect(path);
+                socket = connected;
+                try
+                {
+                    JsonNode.Parse(ReadLine());                 // the greeting
+                    Execute("qmp_capabilities");
+                }
+                catch
+                {
+                    socket = null;
+                    connected.Dispose();
+                    throw;
+                }
             }
             var request = new JsonObject { ["execute"] = command };
             if (arguments is { Count: > 0 })
@@ -99,7 +159,9 @@ namespace OsNet.Qemu
                     if (answer.ContainsKey("error"))
                         throw new InvalidOperationException($"QMP {command}: {answer["error"].ToJsonString()}");
                 }
-                // events ({"event": ...}) arrive in between and are skipped
+                if (reply == null)
+                    throw new IOException("QMP closed");
+                Keep(reply);                                    // events ({"event": ...}) arrive in between
             }
         }
 

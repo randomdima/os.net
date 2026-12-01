@@ -28,8 +28,8 @@ namespace OsNet.SystemTest
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
             there, and power off through the host. --only runs just the steps whose command starts with one of the given
-            prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` makes QEMU exit
-            through isa-debug-exit with the success status.
+            prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` powers the guest off
+            through ACPI (QMP's SHUTDOWN reason guest-shutdown).
 
             --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
             with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --echo runs the network tests' echo server (common/tools/qemu) on 127.0.0.1:PORT-PORT+2 while QEMU runs. --bench measures instead (`dotnet build -t:NetBench`, with --echo=5555): boot time to the host's shell, `net bench`
@@ -168,6 +168,14 @@ namespace OsNet.SystemTest
             };
             if (logPath != null)
                 machine.LogTo(logPath);
+            try
+            {
+                machine.ConnectQmp();
+            }
+            catch (Exception e) when (Channels.Failed(e))
+            {
+                Console.WriteLine($"system-test: QMP: {e.Message}");
+            }
 
             Step[] bench = options.ContainsKey("builtin-client") ? Steps.Bench : Steps.HttpLoadBench;
             IEnumerable<Step> steps = options.ContainsKey("bench") ? (options.ContainsKey("profile") ? Steps.ProfileBench : bench)
@@ -244,14 +252,15 @@ namespace OsNet.SystemTest
             }
             byte[] rest = machine.ReadRest();
             machine.Transcript.Append(rest);
-            if (failures.Count == 0 && status == KilledBySegfault && hostmem != null && machine.Transcript.Span.IndexOf("os.net: powering off"u8) >= 0)
+            string reason = machine.ShutdownReason();
+            if (failures.Count == 0 && status == KilledBySegfault && hostmem != null && reason == "guest-shutdown")
             {
                 // Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (the restart
                 // step); the guest had powered off. GPU-Plan.md V2.
                 Console.WriteLine("system-test: QEMU crashed at exit (SIGSEGV) after the guest powered off: the known virgl teardown crash, not a failure");
             }
-            else if (failures.Count == 0 && status != 33)
-                failures.Add($"QEMU exit status {status}, expected 33 (isa-debug-exit success)");
+            else if (failures.Count == 0 && (status != 0 || reason != "guest-shutdown"))
+                failures.Add($"QEMU exit status {status}, shutdown reason {reason ?? "unknown"}; expected 0 after an ACPI power-off (guest-shutdown)");
 
             machine.Finish(rest);
             if (skipped != null)

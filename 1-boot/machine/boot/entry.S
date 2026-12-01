@@ -141,6 +141,8 @@ _start:
     inc rsi
     jmp .Lputs
 .Lreport_failure:
+    bt r8d, 31                      /* QEMU's exit port only under a hypervisor (CPUID.1:ECX[31]) */
+    jnc osnet_halt_forever
     mov dx, QEMU_DEBUG_EXIT_PORT
     mov eax, QEMU_DEBUG_EXIT_FAILURE
     out dx, eax
@@ -426,6 +428,22 @@ osnet_halt_forever:
     cli
 1:  hlt
     jmp 1b
+
+/* The last way to reset: with an empty IDT, int3 cannot be delivered, nor the #DF that follows, and the CPU shuts
+   down (Intel SDM Vol. 3A §6.15, interrupt 8: a fault during #DF), which PC chipsets turn into a reset. */
+    .global osnet_triple_fault
+osnet_triple_fault:
+    cli
+    lidt [rip + .Lempty_idt]
+    int3
+    jmp osnet_halt_forever
+
+    .section .rodata
+    .balign 8
+.Lempty_idt:
+    .word 0
+    .quad 0
+    .text
 
 /* Application processor entry (Limine's goto_address; rdi = limine_mp_info*). extra_argument (+24) points to
    OsNet.Kernel.Arch.X64.Smp.ApStart: { kernel CR3, stack top, entry function }. Leaves the bootloader's page

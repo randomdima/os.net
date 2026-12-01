@@ -14,22 +14,31 @@ namespace OsNet.Kernel.Testing
     {
         public int Passed;
         public int Failed;
+        /// <summary>The failed tests' names, repeated after the summary: on a screen without scrollback the lines that named them are gone.</summary>
+        private string _failedNames;
 
         /// <summary>
-        /// <c>tests=prefix</c> on the kernel command line runs only the tests whose names start with it. Measurements
-        /// (<c>bench.</c>) run only when the prefix names them.
+        /// <c>tests=prefix,…</c> on the kernel command line runs only the tests whose names start with one of the prefixes;
+        /// a prefix written <c>!prefix</c> leaves its tests out instead (<c>tests=!ee.run_net</c> runs all others).
+        /// Measurements (<c>bench.</c>) run only when the filter names them.
         /// </summary>
         private static readonly string s_filter = Boot.CommandLine.Option("tests");
 
-        /// <summary>Whether <paramref name="name"/> starts with one of the filter's comma-separated prefixes.</summary>
         private static bool Selected(string name)
         {
+            bool anyIncluded = false, included = false;
             foreach (string prefix in s_filter.Split(','))
             {
-                if (name.StartsWith(prefix, System.StringComparison.Ordinal))
-                    return true;
+                if (prefix.StartsWith('!'))
+                {
+                    if (name.StartsWith(prefix.Substring(1), System.StringComparison.Ordinal))
+                        return false;
+                    continue;
+                }
+                anyIncluded = true;
+                included |= name.StartsWith(prefix, System.StringComparison.Ordinal);
             }
-            return false;
+            return included || !anyIncluded;
         }
 
         public void Run(string name, delegate*<void> test)
@@ -66,6 +75,7 @@ namespace OsNet.Kernel.Testing
             else
             {
                 Failed++;
+                _failedNames = _failedNames == null ? name : _failedNames + ", " + name;
                 Log.Write("[test] ");
                 Log.Write(name);
                 Log.WriteLine(" FAILED");
@@ -91,6 +101,8 @@ namespace OsNet.Kernel.Testing
             Log.WriteLine(" KiB in use");
             if (Passed + Failed == 0)
                 Log.WriteLine("[test] no test matched tests=" + s_filter);
+            if (_failedNames != null)
+                Log.WriteLine("[test] failed: " + _failedNames);
         }
     }
 

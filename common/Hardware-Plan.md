@@ -40,11 +40,11 @@ Read on 2026-12-01 under the Windows 11 already installed on it (H0 result, §9)
 
 ### 1.2 What os.net assumes today
 
-Verified in the source against this device's facts:
+Verified in the source against this device's facts, before H1. H1 changed the first three (§9).
 
 - **PS/2.**
   - `1-boot/devices/legacy/Ps2Keyboard.cs` (`Initialize`) flushes the controller in a loop that ends only when the status port stops reporting output.
-  - With no controller, port `0x64` most likely reads `0xFF`, so boot would hang there (Tech-Debt S83).
+  - With no controller, port `0x64` most likely reads `0xFF`, so boot would hang there (Tech-Debt S83). The device-like machine hung there (§9, H1).
   - Its other waits are bounded.
 - **Serial.**
   - `1-boot/devices/legacy/Serial16550.cs` assumes COM1 and is never probed.
@@ -68,7 +68,7 @@ Verified in the source against this device's facts:
 - **Image.**
   - The ISO (about 59 MB) is a hybrid image (`common/build/image.targets`: xorriso with an EFI boot partition and a protective MBR), so it can be written to a USB stick as it is.
   - The boot image's code cache is trained on the development machine's CPU (Zen 5); a different CPU may refuse it whole (Tech-Debt E37).
-- **Scale tested.** Guests have 512 MiB and at most 8 CPUs. This machine has 24 GiB and 16 threads.
+- **Scale tested.** Guests have 512 MiB and at most 8 CPUs. This machine has 24 GiB and 16 threads. Since H1 the device-like machine has the same.
 
 ## 2. Goal and success criteria
 
@@ -344,7 +344,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 ## 8. Open decisions
 
 - **AML:** the narrow `_S5` reader and then a managed interpreter (recommended), or uACPI, which needs an explicit exception to the project's direction.
-- **Detecting QEMU,** for its test devices: CPUID's hypervisor leaves, fw_cfg, or a command-line flag set by the test runner.
+- ~~**Detecting QEMU,** for its test devices~~: settled in H1 as the implementation choice §4 allows. The CPUID hypervisor bit, then fw_cfg's signature ("QEMU" at port 0x510), touched only under a hypervisor. A command-line flag would need an image per machine (Tech-Debt B8), and the hypervisor bit alone also names other hypervisors.
 - **RTL8125 PHY patches:** ported from `rge(4)` (recommended), or taken from `linux-firmware`.
 - **The admin server and its security:** Remote-Diagnostics-Plan.md.
 - **Network boot:** Limine over PXE and TFTP, or UEFI HTTP boot; the server tool; and power control for a hung device.
@@ -374,3 +374,33 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - Windows uses the whole disk but leaves 896 GB free (H5 shrinks it).
 - No firmware setting has been changed. Secure Boot is already off and BitLocker is not in use.
 - The Linux part is still owed.
+
+**H1, QEMU part (2026-12-01).** The nucleus no longer assumes QEMU; the device part is owed (Tech-Debt S84, T23).
+
+- **What changed:**
+  - The i8042 is probed: a status port reading `0xFF`, output that does not drain within 64 reads, or no answer to Read Configuration within 50 ms means none, and nothing touches its ports again. The FADT's 8042 flag is only reported, since the device's is wrong (§1.1).
+  - The UART is probed by a loopback byte before the first log line; without one the log is the screen's alone.
+  - Reboot: the FADT's reset register, then `0xCF9`, then the 8042's line if one answered, then a triple fault; each attempt is logged.
+  - Power-off: `\_S5` read from the DSDT by a narrow reader (`1-boot/machine/acpi/SleepPackage.cs`: `Name (_S5, Package {…})` with constant elements, root-scoped or not, inside an If or not); ACPI mode through SMI_CMD if firmware left it off; WAK_STS cleared; SLP_TYPx, then SLP_EN, into PM1a and PM1b control. If that is not possible or does not take, it halts, after QEMU's exit port with the failure status.
+  - QEMU is detected by the CPUID hypervisor bit, then fw_cfg's signature (§8). Only then is the exit port written, and only for failure: a test run that passes powers off through S5, and the runners judge by QMP's shutdown reason.
+  - The framebuffer console starts at kernel entry, through Limine's mapping, and draws its early text again once the shadow buffer exists. The font is scaled by whole pixels (2× at 2560×1440: 160×45 cells), in the nucleus and in the host's terminal; the nucleus's console scrolls a quarter of the screen at a time.
+  - A failed run lists the failed tests again after the summary, and the test end repeats the machine, ACPI, boot and code-cache lines, so the verdict and H1's measurements are on the last screen.
+- **The USB stick:** `dotnet build -t:DeviceIso` makes `build/osnet-device.iso`, the hybrid ISO with a Limine menu (Tech-Debt B8: three more ISOs, on demand only, so the default build is unchanged). Entries, chosen with a USB keyboard, the first booted after 5 s:
+  1. `os.net`: the host, which stays up;
+  2. `os.net kernel suites, then power off`: the in-kernel suites without the tests that need what the device lacks (the data disk, the network and the host's echo server, virtio's devices, q35's PCI layout; `_DeviceExcludedTests` in `common/build/image.targets`). The verdict stays 20 s, then S5;
+  3. `os.net reboot test`: the four `time.` tests, then a reboot after 10 s.
+- **The device-like machine:** `dotnet run --project common/tools/qemu -- --device`, and `dotnet build -t:KernelDevice`, now in `Matrix`. It is q35 with `i8042=off`, no serial or parallel port, no NIC, disk or isa-debug-exit, OVMF, 16 CPUs, 24 GiB, the standard VGA at 2560×1440, and xHCI with a USB keyboard for the menu. The tier boots copies of the stick's image whose default entry differs, and reads the screen back through screendumps with the console font.
+- **Evidence:**
+  - Before: the device-like machine hung after `os.net: kernel entered`, with CPU 0 at the same instruction in `osnet_in8` on every sample: the unbounded flush in `Ps2Keyboard.Initialize` (S83).
+  - After: `KernelDevice` passes: 156 suites, then `guest-shutdown`; the reboot test, then `guest-reset` through the FADT's `0xCF9`; the host's prompt on the screen for 30 s.
+  - The existing machine, with its serial port and i8042, passes `dotnet build -t:Check` and the Venus tier, now ending in S5 under SeaBIOS and OVMF.
+  - Unit tests read the device's FADT values and QEMU's, and `\_S5` in each form the reader takes or refuses.
+- **Measured on the device-like machine** (KVM on the Zen 5 development machine, so not the device's numbers):
+  - Firmware and Limine: 0.9–2.0 s from reset to kernel entry (TSC), more with a serial port logging Limine's 220 module loads.
+  - Kernel entry to devices ready: 0.8–1.1 s, of which mapping the 15 GiB GC heap is 0.74–0.78 s (§6's untested scale: it works).
+  - Kernel entry to `boot ok`: 1.07 s; the host's shell 0.46 s later.
+  - The suites: 29 s from kernel entry to the verdict without a serial port; 184 s with one at 115200 baud, whose log was the bottleneck.
+  - 16 of 16 CPUs online; 26624 MiB managed, GC heap 15284 MiB, 9.1 GiB reserve beside it.
+  - The boot image's code cache was accepted (2154 methods), as expected on the CPU it was trained on; E37 decides on the device.
+  - One finding: `ee.unload_reclaims` exceeded its per-cycle bounds once in three full runs at this scale (Tech-Debt T26).
+- **Left for the device:** write the stick, boot each entry, and record what the screen shows (S84, T23).
