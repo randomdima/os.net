@@ -52,6 +52,8 @@ namespace OsNet.Host
         /// <summary>App images read but not yet written.</summary>
         private int _pending;
         private volatile bool _stopping;
+        /// <summary>False when <c>/disk/cache</c> cannot be made (no disk, or a read-only one): nothing is read or written.</summary>
+        private bool _persists;
         /// <summary>How long stopping waits for app images still being written.</summary>
         private static readonly TimeSpan PendingTimeout = TimeSpan.FromSeconds(60);
         private bool Training => configuration.GetValue<bool>("jitcache:train");
@@ -59,10 +61,10 @@ namespace OsNet.Host
         public Task StartAsync(CancellationToken cancellationToken)
         {
             s_instance = this;
-            Protect();
+            _persists = Protect();
             if (Training)
                 lifetime.ApplicationStarted.Register(() => _ = Task.Run(TrainAsync));
-            else
+            else if (_persists)
             {
                 Import(SharedContext, "shared", SharedFile);
                 _quietWrites = Task.Run(() => WriteWhenQuietAsync(_quietWritesEnd.Token));
@@ -97,8 +99,8 @@ namespace OsNet.Host
             }
         }
 
-        /// <summary>Creates the cache directory if need be, and makes it private to the host.</summary>
-        private void Protect()
+        /// <summary>Creates the cache directory if need be, and makes it private to the host; false when it cannot.</summary>
+        private bool Protect()
         {
             try
             {
@@ -107,12 +109,13 @@ namespace OsNet.Host
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                logger.LogWarning("Cannot create {Path}: {Message}", AppDirectory, e.Message);
-                return;
+                logger.LogInformation("Code compiled this boot is not kept: cannot create {Path} ({Message})", AppDirectory, e.Message);
+                return false;
             }
             files.MayEnterPrivate = static () => App.CurrentId == 0;
             if (files.Resolve(Directory, out _) is { } directory)
                 files.MakePrivate(directory);
+            return true;
         }
 
         /// <summary>The host is stopping, perhaps to power off: the shared code compiled since boot goes to the disk first.</summary>
@@ -123,7 +126,7 @@ namespace OsNet.Host
             await _quietWrites;
             for (var waited = TimeSpan.Zero; Volatile.Read(ref _pending) != 0 && waited < PendingTimeout; waited += TimeSpan.FromMilliseconds(50))
                 await Task.Delay(50);
-            if (!Training)
+            if (_persists && !Training)
                 Export(SharedContext, ScopeBeyondBootImage, ifChanged: true, SharedFile);
         }
 
@@ -131,7 +134,7 @@ namespace OsNet.Host
         /// <remarks>Read outside the caller, which may be an app starting another: the cache is the host's.</remarks>
         public static void BeforeApp(string name, int context)
         {
-            if (s_instance is not { } service)
+            if (s_instance is not { _persists: true } service)
                 return;
             using (ExecutionContext.SuppressFlow())
                 Task.Run(() => service.Import(context, name, AppFile(name))).GetAwaiter().GetResult();
@@ -143,7 +146,7 @@ namespace OsNet.Host
         /// </summary>
         public static void AfterApp(string name, int context)
         {
-            if (s_instance is not { Training: false, _stopping: false } service)
+            if (s_instance is not { _persists: true, Training: false, _stopping: false } service)
                 return;
             Interlocked.Increment(ref service._pending);           // from the read on: stopping waits for the write
             Nucleus.CodeImage image = Nucleus.ExportCode(context, ScopeAll, ifChanged: false);

@@ -117,7 +117,7 @@ namespace OsNet.Drivers.Usb
                 WritePort(port, status & PortPreserve | PortReset);
                 if (!WaitFor(() => (PortStatus(port) & PortResetChange) != 0, 500))
                 {
-                    _logger.LogWarning("{Name}: port {Port} did not finish its reset", Name, port);
+                    _logger.Log(FailureLevel(null, port), "{Name}: port {Port} did not finish its reset", Name, port);
                     return;
                 }
                 status = PortStatus(port);
@@ -125,18 +125,31 @@ namespace OsNet.Drivers.Usb
             }
             else if (!WaitFor(() => (PortStatus(port) & PortEnabled) != 0, 1000))
             {
-                _logger.LogWarning("{Name}: USB 3 port {Port} is connected but its link did not come up", Name, port);
+                _logger.Log(FailureLevel(null, port), "{Name}: USB 3 port {Port} is connected but its link did not come up", Name, port);
                 return;
             }
             status = PortStatus(port);
             if ((status & PortEnabled) == 0)
             {
-                _logger.LogWarning("{Name}: port {Port} is not enabled after its reset (PORTSC {Status:x8})", Name, port, status);
+                _logger.Log(FailureLevel(null, port), "{Name}: port {Port} is not enabled after its reset (PORTSC {Status:x8})", Name, port, status);
                 return;
             }
             Thread.Sleep(10);                                                   // reset recovery (USB 2.0 §7.1.7.5)
             var slot = new SlotInfo(0, (UsbSpeed)((status >> 10) & 0xF), port, 1);
             Attach(null, port, slot, port.ToString());
+        }
+
+        /// <summary>
+        /// The level of a failure to bring up the device on a port: a warning, or information once the port has lost its
+        /// device, since a plug pulled while its contacts bounce fails enumeration of a device already leaving (seen on the
+        /// device: Address Device ended in a USB Transaction Error just before the port reported the disconnect).
+        /// </summary>
+        private LogLevel FailureLevel(UsbDevice hub, int port)
+        {
+            bool connected = hub == null
+                ? (PortStatus(port) & PortConnected) != 0
+                : !hub.Detached && ReadHubPort(hub, port, out HubPortStatus status) && status.Connected;
+            return connected ? LogLevel.Warning : LogLevel.Information;
         }
 
         private UsbDevice Attached(UsbDevice hub, int port)
@@ -156,7 +169,7 @@ namespace OsNet.Drivers.Usb
             Trb enabled = Command(new Trb(0, 0, Trb.TypeBits(Trb.EnableSlot)));
             if (enabled.CompletionCode != Trb.Success)
             {
-                _logger.LogWarning("{Name}: no slot for the device on port {Path} (completion {Code})", Name, path, enabled.CompletionCode);
+                _logger.Log(FailureLevel(hub, port), "{Name}: no slot for the device on port {Path} (completion {Code})", Name, path, enabled.CompletionCode);
                 return;
             }
             var device = new UsbDevice(enabled.SlotId, slot, path, hub, port, _contextBytes);
@@ -173,13 +186,13 @@ namespace OsNet.Drivers.Usb
             Trb addressed = Command(new Trb(device.InputMemory.Physical, 0, Trb.TypeBits(Trb.AddressDevice) | (uint)device.Slot << 24));
             if (addressed.CompletionCode != Trb.Success)
             {
-                _logger.LogWarning("{Name}: port {Path}: Address Device failed (completion {Code})", Name, path, addressed.CompletionCode);
+                _logger.Log(FailureLevel(hub, port), "{Name}: port {Path}: Address Device failed (completion {Code})", Name, path, addressed.CompletionCode);
                 return;
             }
 
             if (!Descriptor(device, SetupPacket.DescriptorDevice, 8, out ReadOnlySpan<byte> head) || !DeviceDescriptor.TryParse(head, out DeviceDescriptor first))
             {
-                _logger.LogWarning("{Name}: port {Path}: no device descriptor (completion {Code})", Name, path, device.LastCompletion);
+                _logger.Log(FailureLevel(hub, port), "{Name}: port {Path}: no device descriptor (completion {Code})", Name, path, device.LastCompletion);
                 return;
             }
             int actualPacket = first.ControlPacketBytes(slot.Speed);
@@ -192,7 +205,7 @@ namespace OsNet.Drivers.Usb
             }
             if (!Descriptor(device, SetupPacket.DescriptorDevice, 18, out ReadOnlySpan<byte> full) || !DeviceDescriptor.TryParse(full, out DeviceDescriptor descriptor))
             {
-                _logger.LogWarning("{Name}: port {Path}: no device descriptor", Name, path);
+                _logger.Log(FailureLevel(hub, port), "{Name}: port {Path}: no device descriptor", Name, path);
                 return;
             }
             device.Descriptor = descriptor;
@@ -200,13 +213,13 @@ namespace OsNet.Drivers.Usb
                 || !Descriptor(device, SetupPacket.DescriptorConfiguration, (ushort)Math.Min(ConfigurationDescriptor.TotalLength(configHead), device.ControlBuffer.Length), out ReadOnlySpan<byte> config)
                 || !ConfigurationDescriptor.TryParse(config, out ConfigurationDescriptor configuration))
             {
-                _logger.LogWarning("{Name}: port {Path}: {Vendor:x4}:{Product:x4} has no readable configuration", Name, path, descriptor.VendorId, descriptor.ProductId);
+                _logger.Log(FailureLevel(hub, port), "{Name}: port {Path}: {Vendor:x4}:{Product:x4} has no readable configuration", Name, path, descriptor.VendorId, descriptor.ProductId);
                 return;
             }
             device.Configuration = configuration;
             if (!ControlOk(device, new SetupPacket(0, SetupPacket.SetConfiguration, configuration.Value, 0, 0)))
             {
-                _logger.LogWarning("{Name}: port {Path}: SET_CONFIGURATION failed", Name, path);
+                _logger.Log(FailureLevel(hub, port), "{Name}: port {Path}: SET_CONFIGURATION failed", Name, path);
                 return;
             }
 
@@ -420,13 +433,13 @@ namespace OsNet.Drivers.Usb
             HubPortStatus reset = default;
             if (!WaitFor(() => ReadHubPort(hub, port, out reset) && (reset.Change & 1 << 4) != 0, 500))
             {
-                _logger.LogWarning("{Name}: hub {Path} port {Port} did not finish its reset", Name, hub.Path, port);
+                _logger.Log(FailureLevel(hub, port), "{Name}: hub {Path} port {Port} did not finish its reset", Name, hub.Path, port);
                 return;
             }
             ControlOk(hub, HubPortRequest(SetupPacket.ClearFeature, HubPortStatus.ChangeReset, port));
             if (!reset.Enabled)
             {
-                _logger.LogWarning("{Name}: hub {Path} port {Port} is not enabled after its reset", Name, hub.Path, port);
+                _logger.Log(FailureLevel(hub, port), "{Name}: hub {Path} port {Port} is not enabled after its reset", Name, hub.Path, port);
                 return;
             }
             Thread.Sleep(10);
