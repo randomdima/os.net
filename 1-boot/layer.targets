@@ -5,10 +5,14 @@
     <ConsoleFont>common/third_party/fonts/terminus/ter-v16n.psf</ConsoleFont>
     <!-- Upstream's standalone GC and its glue, from the pinned dotnet/runtime sources (1-boot/memory/gc-native, OS-Plan.md §3.9). -->
     <GcLibrary>$(NativeOut)libosnet-gc.a</GcLibrary>
-    <LimineDir>$(BuildDir)deps/limine/</LimineDir>
+    <!-- The bootloader (BSD-2-Clause): its binary release, and its host tool built from the release's limine.c. -->
+    <LimineVersion>12.11.1</LimineVersion>
+    <LimineDir>$(BuildDir)deps/limine-$(LimineVersion)/</LimineDir>
   </PropertyGroup>
   <ItemGroup>
     <GcNativeSource Include="1-boot/memory/gc-native/*" />
+    <FetchArchive Include="limine" Dest="$(LimineDir)" Sha256="493312624a0a7a3afadcf8e9993f5418a87258d6b54f9d7ebb914037fe089220"
+                  Url="https://github.com/limine-bootloader/limine/releases/download/v$(LimineVersion)/limine-binary.tar.xz" />
   </ItemGroup>
 
   <!-- The console font is embedded by the shim (.incbin). -->
@@ -22,8 +26,7 @@
     <Exec Command="1-boot/memory/gc-native/build-native-gc.sh $(RuntimeSources) $(NativeOut)" />
   </Target>
 
-  <!-- The script keeps its own stamp and does nothing when the pinned release is in place. -->
-  <Target Name="FetchLimine">
-    <Exec Command="1-boot/machine/boot/fetch-limine.sh $(LimineDir)" />
+  <Target Name="FetchLimine" DependsOnTargets="FetchArchives" Inputs="$(LimineDir)limine.c" Outputs="$(LimineDir)limine">
+    <Exec Command="clang -O2 -std=c99 -o $(LimineDir)limine $(LimineDir)limine.c" />
   </Target>
 </Project>

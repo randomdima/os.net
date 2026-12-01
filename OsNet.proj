@@ -22,6 +22,7 @@
   </PropertyGroup>
 
   <Import Project="common/build/prerequisites.targets" />
+  <Import Project="common/build/fetch.targets" />
   <Import Project="common/build/tasks.targets" />
   <Import Project="1-boot/layer.targets" />
   <Import Project="2-runtime/layer.targets" />

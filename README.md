@@ -32,16 +32,18 @@ The repository is four layers, each depending only on the ones below it, plus `c
 - Fedora packages, for the build and the test tiers:
 
   ```
-  qemu-system-x86-core edk2-ovmf xorriso clang lld llvm mtools dosfstools glslc git curl tar xz
+  qemu-system-x86-core edk2-ovmf xorriso clang lld llvm mtools dosfstools glslc git tar xz
   ```
 
-  Optional: `gdb`, the kernel debugger; `python3`, only to regenerate the Venus encoder (`dotnet build -t:VenusProtocol`); `qemu-img`, for the Venus reference guest. Every program the build and the tiers run outside .NET, with its role and packages, is in [common/build/prerequisites.targets](common/build/prerequisites.targets); the build checks for them before it starts and names what is missing.
+  Optional: `gdb`, the kernel debugger; `python3`, only to regenerate the Venus encoder (`dotnet build -t:VenusProtocol`); `qemu-img` and `curl`, for the Venus reference guest. Every program the build and the tiers run outside .NET, with its role and packages, is in [common/build/prerequisites.targets](common/build/prerequisites.targets); the build checks for them before it starts and names what is missing.
 - Blazor Native's packages (the UI engine): a checkout of blazor-native beside this one, packed once with `make -C ../blazor-native pack` (needs `make`; version pinned in `Directory.Build.props`; source in `NuGet.config`; [4-apps/ui/README.md](4-apps/ui/README.md)).
 - Fetched automatically on first build:
   - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;
-  - dotnet/runtime sources `v11.0.0`, pinned by commit in `common/build/fetch-runtime-sources.sh`. RyuJIT, the type system and the metadata generator are built from them;
-  - musl 1.2.5 (libm), `2-runtime/code/jit-native/fetch-musl.sh`;
-  - Limine 12.11.1, pinned with SHA-256 in `1-boot/machine/boot/fetch-limine.sh`.
+  - dotnet/runtime sources `v11.0.0`, pinned by commit (`OsNetRuntimeCommit` in `2-runtime/layer.targets`). RyuJIT, the type system and the metadata generator are built from them;
+  - musl 1.2.5 (libm), pinned with SHA-256 in `2-runtime/layer.targets`;
+  - Limine 12.11.1, pinned with SHA-256 in `1-boot/layer.targets`.
+
+  The fetches are MSBuild targets ([common/build/fetch.targets](common/build/fetch.targets)), into `build/deps`.
 
 ## Build and run
 

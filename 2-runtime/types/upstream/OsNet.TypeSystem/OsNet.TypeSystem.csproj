@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     The execution engine's type system: upstream ILC's Internal.TypeSystem (ILCompiler.TypeSystem.csproj, MIT),
-    compiled unmodified from the pinned dotnet/runtime sources (common/build/fetch-runtime-sources.sh) into the kernel
+    compiled unmodified from the pinned dotnet/runtime sources (2-runtime/layer.targets, common/build/fetch.targets) into the kernel
     image (OS-Plan.md D3). Compiler-side pieces live in 2-runtime/types/upstream/OsNet.Compiler, a separate assembly as upstream.
   -->
   <PropertyGroup>

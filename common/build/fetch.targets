@@ -1,0 +1,52 @@
+<Project>
+  <!-- The pinned sources and tools the build fetches (Build-Plan.md M8). Imported by OsNet.proj before the layers. -->
+
+  <!-- Release archives (FetchArchive items in the layers' targets: Url, Sha256, Dest), each unpacked once into its Dest, a
+       folder named by its version, whose .complete file marks the unpack done: a version bump fetches into a new folder,
+       and a no-op build checks one file per archive. -->
+  <Target Name="FetchArchives" DependsOnTargets="BuildPrerequisites" Outputs="%(FetchArchive.Identity)">
+    <PropertyGroup>
+      <_ArchiveDest>%(FetchArchive.Dest)</_ArchiveDest>
+      <_ArchiveFile>$(BuildDir)deps/download/%(FetchArchive.Identity)-%(FetchArchive.Sha256)</_ArchiveFile>
+    </PropertyGroup>
+    <DownloadFile Condition="!Exists('$(_ArchiveDest).complete')" SourceUrl="%(FetchArchive.Url)" Retries="2"
+                  DestinationFolder="$([System.IO.Path]::GetDirectoryName('$(_ArchiveFile)'))"
+                  DestinationFileName="$([System.IO.Path]::GetFileName('$(_ArchiveFile)'))" />
+    <VerifyFileHash Condition="!Exists('$(_ArchiveDest).complete')" File="$(_ArchiveFile)" Hash="%(FetchArchive.Sha256)" Algorithm="SHA256" />
+    <RemoveDir Condition="!Exists('$(_ArchiveDest).complete')" Directories="$(_ArchiveDest)" />
+    <MakeDir Condition="!Exists('$(_ArchiveDest).complete')" Directories="$(_ArchiveDest)" />
+    <Exec Condition="!Exists('$(_ArchiveDest).complete')" Command="tar -xf $(_ArchiveFile) -C $(_ArchiveDest) --strip-components=1" />
+    <Delete Condition="!Exists('$(_ArchiveDest).complete')" Files="$(_ArchiveFile)" />
+    <Touch Condition="!Exists('$(_ArchiveDest).complete')" Files="$(_ArchiveDest).complete" AlwaysCreate="true" />
+  </Target>
+
+  <!-- The dotnet/runtime sources the JIT, the GC, the type system and the metadata generator are built from: a sparse,
+       shallow clone of the release tag, checked against the pinned commit (2-runtime/layer.targets: OsNetRuntimeCommit,
+       RuntimeSourcePath). The stamp holds the commit and the sparse paths' hash: another commit clones again, other
+       paths only change the sparse checkout, and the stamp is rewritten only when it changes, so the native libraries
+       that take it as an input are not rebuilt needlessly. -->
+  <Target Name="FetchRuntimeSources" BeforeTargets="Build" DependsOnTargets="BuildPrerequisites">
+    <PropertyGroup>
+      <_RuntimeStampFile>$(RuntimeSources).complete</_RuntimeStampFile>
+      <_RuntimePaths>@(RuntimeSourcePath, ' ')</_RuntimePaths>
+      <_RuntimeStamp>$(OsNetRuntimeCommit) $([MSBuild]::StableStringHash('$(_RuntimePaths)'))</_RuntimeStamp>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(_RuntimeStampFile)" Condition="Exists('$(_RuntimeStampFile)')">
+      <Output TaskParameter="Lines" PropertyName="_RuntimeCurrent" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_RuntimeFetch Condition="'$(_RuntimeCurrent)' != '$(_RuntimeStamp)'">true</_RuntimeFetch>
+      <_RuntimeClone Condition="!$([System.String]::Copy('$(_RuntimeCurrent)').StartsWith('$(OsNetRuntimeCommit) '))">true</_RuntimeClone>
+    </PropertyGroup>
+    <RemoveDir Condition="'$(_RuntimeClone)' == 'true'" Directories="$(RuntimeSources)" />
+    <Exec Condition="'$(_RuntimeClone)' == 'true'"
+          Command="git clone -q --depth 1 --filter=blob:none --sparse --branch v$(OsNetRuntimeVersion) https://github.com/dotnet/runtime.git $(RuntimeSources)" />
+    <Exec Condition="'$(_RuntimeFetch)' == 'true'" Command="git -C $(RuntimeSources) rev-parse HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_RuntimeHead" />
+    </Exec>
+    <Error Condition="'$(_RuntimeFetch)' == 'true' and '$(_RuntimeHead)' != '$(OsNetRuntimeCommit)'"
+           Text="dotnet/runtime v$(OsNetRuntimeVersion) is $(_RuntimeHead), expected $(OsNetRuntimeCommit)" />
+    <Exec Condition="'$(_RuntimeFetch)' == 'true'" Command="git -C $(RuntimeSources) sparse-checkout set $(_RuntimePaths)" />
+    <WriteLinesToFile Condition="'$(_RuntimeFetch)' == 'true'" File="$(_RuntimeStampFile)" Lines="$(_RuntimeStamp)" Overwrite="true" />
+  </Target>
+</Project>

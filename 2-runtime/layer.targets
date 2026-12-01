@@ -3,13 +3,16 @@
        app world's framework list, reflection metadata, and the engine's IL test fixtures. Imported by OsNet.proj. -->
   <PropertyGroup>
     <RuntimeSources>$(BuildDir)deps/runtime/</RuntimeSources>
+    <!-- The commit of dotnet/runtime's tag v$(OsNetRuntimeVersion) (Directory.Build.props): the fetch checks it. -->
+    <OsNetRuntimeCommit>deae2e32bf0e018e09d64597b7c59b62b73bb3ce</OsNetRuntimeCommit>
     <!-- The object file ILC writes for the kernel's static library, before archiving. -->
     <KernelObject>$(BuildDir)obj/OsNet.Kernel/$(BinTfm)/linux-x64/native/OsNet.Kernel.o</KernelObject>
     <KernelElf>$(KernelOut)osnet-kernel.elf</KernelElf>
     <!-- RyuJIT and its native support, from the pinned dotnet/runtime sources (2-runtime/code/jit-native/README.md). -->
     <JitLibrary>$(NativeOut)libosnet-jit.a</JitLibrary>
     <!-- musl's libm (MIT): the C math functions for RyuJIT's constant folding and app CoreLib's Math imports. -->
-    <MuslSources>$(BuildDir)deps/musl/</MuslSources>
+    <MuslVersion>1.2.5</MuslVersion>
+    <MuslSources>$(BuildDir)deps/musl-$(MuslVersion)/</MuslSources>
     <LibmLibrary>$(NativeOut)libosnet-m.a</LibmLibrary>
     <!-- The kernel's exported functions by name, for binding JIT-compiled app code to the kernel. -->
     <ExportsObject>$(KernelOut)exports.o</ExportsObject>
@@ -25,6 +28,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- What of dotnet/runtime the build reads (common/build/fetch.targets: FetchRuntimeSources). -->
+    <RuntimeSourcePath Include="src/coreclr/jit;src/coreclr/jitshared;src/coreclr/inc;src/coreclr/pal/inc;src/coreclr/pal/prebuilt/inc;
+                                src/coreclr/minipal;src/native/minipal;src/coreclr/gcinfo;src/coreclr/tools/aot/jitinterface;
+                                src/coreclr/tools/Common;src/coreclr/tools/aot/ILCompiler.TypeSystem;
+                                src/coreclr/tools/aot/ILCompiler.Compiler;src/coreclr/tools/aot/ILCompiler.MetadataTransform;
+                                src/libraries/Common/src/Internal;src/libraries/Common/src/System/Text;src/coreclr/gc" />
+    <FetchArchive Include="musl" Dest="$(MuslSources)" Sha256="a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+                  Url="https://musl.libc.org/releases/musl-$(MuslVersion).tar.gz" />
     <JitNativeSource Include="2-runtime/code/jit-native/*" />
     <!-- Framework assemblies for apps beyond the small ones (facades into CoreLib, about 3 MiB in all) and the
          Microsoft.Extensions ones (in the core framework since .NET 11; ASP.NET Core builds on them): larger
@@ -62,22 +73,12 @@
     <OsNetFramework Include="$(BuildDir)bin/System.Private.StackTraceMetadata/$(BinTfm)/System.Private.StackTraceMetadata.dll" />
   </ItemGroup>
 
-  <!-- Before the graph: the kernel's and MetadataGen's type system compile these sources. The script keeps its own stamp
-       (the commit and the paths) and does nothing when they are in place. -->
-  <Target Name="FetchRuntimeSources" BeforeTargets="Build">
-    <Exec Command="common/build/fetch-runtime-sources.sh $(RuntimeSources) $(OsNetRuntimeVersion)" />
-  </Target>
-
   <Target Name="JitLibrary" DependsOnTargets="FetchRuntimeSources"
           Inputs="$(RuntimeSources).complete;@(JitNativeSource)" Outputs="$(JitLibrary)">
     <Exec Command="2-runtime/code/jit-native/build-native-jit.sh $(RuntimeSources) $(NativeOut)" />
   </Target>
 
-  <Target Name="FetchMusl">
-    <Exec Command="2-runtime/code/jit-native/fetch-musl.sh $(MuslSources)" />
-  </Target>
-
-  <Target Name="LibmLibrary" DependsOnTargets="FetchMusl"
+  <Target Name="LibmLibrary" DependsOnTargets="FetchArchives"
           Inputs="$(MuslSources).complete;2-runtime/code/jit-native/build-libm.sh" Outputs="$(LibmLibrary)">
     <Exec Command="2-runtime/code/jit-native/build-libm.sh $(MuslSources) $(NativeOut)" />
   </Target>
