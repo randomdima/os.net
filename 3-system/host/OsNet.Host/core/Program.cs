@@ -44,7 +44,7 @@ namespace OsNet.Host
             builder.Services.AddSingleton<ShellSessions>();
             builder.Services.AddSingleton<OsNet.Apps.ISystemStatus, SystemStatusService>();
             builder.Services.AddSingleton<OsNet.Apps.IShell>(services => services.GetRequiredService<ShellSessions>());
-            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new VirtioGpuDriver(), new VirtioInputDriver());
+            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new VirtioGpuDriver(), new VirtioInputDriver(), new XhciDriver());
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));
             builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));

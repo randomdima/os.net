@@ -148,7 +148,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **A device-like QEMU machine.** Before each device run, the same image boots in QEMU configured as close to this machine as QEMU allows:
   - UEFI, 16 CPUs, 24 GiB;
   - no serial port, and no i8042 where QEMU's machine can drop it;
-  - NVMe, and `qemu-xhci` with a hub and USB keyboard and mouse as those stages arrive.
+  - `qemu-xhci` with a USB keyboard and mouse behind a hub (since H2), and NVMe when H7 arrives.
 
   It catches everything that doesn't need the real device, and it becomes a variant in the matrix tier.
 - **Probe, don't assume.** Each legacy device is probed, or declared by firmware, before the nucleus depends on it: the i8042, the UART and the PIT. QEMU's test devices are touched only when the machine is known to be QEMU. The test that decides this is an implementation choice (§8).
@@ -240,7 +240,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - HID: boot protocol first, then report protocol with a report-descriptor parser (wheels, consumer keys). Keys and pointer events go to the input service (Input-Plan).
 - USB mass storage as an option.
 - QEMU's `qemu-xhci` with a hub, a keyboard and a mouse tests it in a tier, and the device-like machine carries the same topology.
-- Sub-stages, each with its own commit: the controller and enumeration of root-port devices; hubs; HID into the input service.
+- Built in one step in QEMU (§9): the controller, hubs and boot HID depend on each other for a test that types.
 
 **H3: Ethernet.**
 
@@ -434,3 +434,12 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **The log on a machine without serial.** Everything logged now also goes into a 64 KiB history (`Log.ReadHistory`). When the host's terminal takes the screen and the nucleus says it has no serial port (`OsNetHost_LogScreenOnly`), the terminal shows the whole history and then every line logged after (its own output through the log, at once; the rest within 100 ms, `3-system/host/OsNet.Platform/Terminal.cs`). `KernelDevice`'s host run now also requires `os.net: boot ok` and the host's `Shell ready` beside the prompt.
 - **I/O APICs.** `Madt` kept the first I/O APIC listed and routed every ISA IRQ to it. On a machine whose first-listed I/O APIC serves GSIs from 24 (the device has two, order unknown), IRQ 1 would land on an input that does not exist. It now keeps every I/O APIC, masks all their inputs at boot and routes each IRQ to the one serving its GSI (`MadtLayout`, unit-tested with the GSI-24 one first).
 - **The 8042.** The driver now sends Enable Scanning, reads back the configuration it wrote, bounds its interrupt handler's reads (a vanished controller reads all ones), and also polls the controller every 10 ms under the same lock as the handler. It logs one `ps2:` line at boot (the configuration found, written and read back; IRQ 1's GSI and its I/O APIC entry) and, every 5 s while anything arrives, the IRQ 1 count, the bytes taken by interrupt and by polling, the last byte and the status port. Never run on the device (Tech-Debt S84).
+
+**H2, QEMU part (2026-12-01).** A managed xHCI driver (`3-system/common/OsNet.Drivers/Usb`), written from the xHCI 1.2 specification, never run on the device (Tech-Debt S88; its gaps S89).
+
+- **The controller:** matched by class (`0C 03 30`) as `usb0`…; USB Legacy Support's OS-owned semaphore set and firmware's dropped within 1 s (else taken), its SMIs turned off; halted, reset, one command ring, one event ring on interrupter 0 with its MSI-X vector (polled without one), scratchpad pages, 32- or 64-byte contexts; 64-bit addressing required. Ports are USB 2 or 3 by the Supported Protocol capabilities: a USB 2 port is reset, a USB 3 port's link comes up by itself.
+- **Devices:** a slot, Address Device, endpoint 0's packet size from the first 8 bytes of the device descriptor, the first configuration selected. Control transfers wait for their status stage's event; a stall is cleared by Reset Endpoint and Set TR Dequeue Pointer.
+- **Hubs:** USB 2 hubs get their slot marked a hub (ports, TT think time), their status change endpoint, their ports powered, debounced and reset; a low- or full-speed device behind a high-speed hub gets the TT hub's slot and port. SuperSpeed hubs are configured, their ports not served.
+- **HID:** boot keyboards and mice are set to the boot protocol with idle 0, and eight interrupt transfers stay queued on each; keyboard reports become key presses and releases by HID usage, mouse reports motion, buttons and the wheel, into the input service, which types into the shell.
+- **Evidence:** the device-like machine now has a full-speed hub on xHCI with a USB keyboard and mouse behind it (`port 5: 0409:55aa, Full speed, slot 1, hub, 8 ports`; `port 5.1: … keyboard`; `port 5.2: … mouse`). `KernelDevice` types `input` on that keyboard and passes when the shell's answer lists the hub, keyboard and mouse. Unit tests cover the rings' cycle bits and wrap, the contexts' fields, descriptors, hub status and boot reports.
+- **Left for the device:** the handover from firmware (QEMU's controller has no legacy support), 64-byte contexts and scratchpads, high-speed hubs with transaction translators, and the receivers themselves.

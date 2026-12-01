@@ -78,7 +78,7 @@ Verified in the tree, 2026-11-29.
 
 - **virtio-tablet** (absolute) and **virtio-mouse** (relative) first. The tablet tracks QEMU's window without grabbing the host pointer.
 - **PS/2 mouse:** deferred by default (UI-Plan §8's open decision), since virtio covers QEMU. It is an open decision here too.
-- **USB HID through xHCI** comes with bare metal (OS-Plan "Later").
+- **USB HID through xHCI** came with the first real machine (Hardware-Plan.md H2): boot keyboards and mice behind hubs, through `3-system/common/OsNet.Drivers/Usb`, into the same sink.
 
 ### 3.3 Where events go
 

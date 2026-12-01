@@ -73,8 +73,9 @@
   <!-- The device-like machine (Hardware-Plan.md §4 and H1), the rehearsal before every run on the Ryzen 7 255 mini PC:
        UEFI, 16 CPUs, 24 GiB, no serial port, no i8042, no NIC or disk, 2560x1440. It boots the USB stick's image
        (DeviceIso) three times, once per menu entry: the suites, which must power off through ACPI S5; the reboot test,
-       which must reset; and the host, whose prompt must show and stay. The runner reads the screen, since there is no
-       serial log; build/screen-device-*.log keep its last reading. -->
+       which must reset; and the host, whose prompt must show and stay beside the boot's log, and which must answer
+       "input" typed on the USB keyboard behind a hub (Hardware-Plan.md H2). The runner reads the screen, since there is
+       no serial log; build/screen-device-*.log keep its last reading. -->
   <PropertyGroup>
     <_DeviceRun>$(QemuRunner) --device --test</_DeviceRun>
   </PropertyGroup>

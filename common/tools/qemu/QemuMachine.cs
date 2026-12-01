@@ -68,9 +68,9 @@ namespace OsNet.Qemu
 
         /// <summary>
         /// The device-like machine (Hardware-Plan.md §4), the rehearsal before a run on the Ryzen 7 255 mini PC: UEFI,
-        /// no serial port, no i8042, no isa-debug-exit, no device os.net drives (no NIC, disk or virtio input), a USB
-        /// keyboard for the firmware and Limine's menu (xHCI, which os.net does not drive yet), the standard VGA at the
-        /// device's 2560×1440. <see cref="Memory"/> and <see cref="Smp"/> should be its 24 GiB and 16 CPUs.
+        /// no serial port, no i8042, no isa-debug-exit, no NIC, disk or virtio input, a USB keyboard and mouse behind a
+        /// hub on xHCI as the device's receivers are (for the firmware, Limine's menu and the host's xHCI driver,
+        /// Hardware-Plan.md H2), the standard VGA at the device's 2560×1440. <see cref="Memory"/> and <see cref="Smp"/> should be its 24 GiB and 16 CPUs.
         /// </summary>
         public bool Device { get; init; }
 
@@ -142,7 +142,8 @@ namespace OsNet.Qemu
             "-cdrom", Image, "-boot", "order=d", "-no-reboot",
             "-serial", "none", "-parallel", "none", "-nic", "none",
             "-vga", "none", "-device", "VGA,xres=2560,yres=1440",
-            "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
+            "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
+            "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",
             "-accel", !Tcg && KvmUsable() ? "kvm" : "tcg",
             "-bios", FindOvmf() ?? throw new InvalidOperationException("no OVMF firmware found; set OVMF=<path>"),
         ];

@@ -33,7 +33,7 @@ namespace OsNet.Qemu
                                    (test) poweroff (the default): the guest powers off through ACPI; reboot: it resets
                                    (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
                                    screen and the guest is still up 30 s later (with --device, beside the boot's
-                                   and the host's log lines)
+                                   and the host's log lines, and "input" typed on the USB keyboard answered)
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -63,6 +63,14 @@ namespace OsNet.Qemu
         /// (Hardware-Plan.md H1): a nucleus line from before it took the screen, and a host line logged after.
         /// </summary>
         private static readonly string[] ScreenOnlyLog = ["os.net: boot ok", "OsNet.Host.ShellService: Shell ready"];
+
+        /// <summary>
+        /// Typed on the device-like machine's USB keyboard once the prompt shows (Hardware-Plan.md H2), and what its answer
+        /// must show: the shell's answer to it (log lines may land between the prompt and the echo), and the hub, keyboard
+        /// and mouse it lists, found by the host's xHCI driver.
+        /// </summary>
+        private const string TypedCommand = "input";
+        private static readonly string[] TypedAnswer = ["input: ", "hub, ", ", keyboard, ", ", mouse, "];
 
         [GeneratedRegex(@"^\[test\] summary: [0-9]+ passed, 0 failed", RegexOptions.Multiline)]
         private static partial Regex TestsPassed();
@@ -210,7 +218,7 @@ namespace OsNet.Qemu
             var qmp = new Qmp(qmpPath);
             using var monitor = new HumanMonitor(monitorPath);
             string screenText = null, screenFailure = null, missingLog = null;
-            bool stayedUp = false;
+            bool stayedUp = false, typed = false;
 
             int status;
             using (Process qemu = Start(args))
@@ -250,9 +258,11 @@ namespace OsNet.Qemu
                         {
                             if (promptSeenAt < 0)
                                 promptSeenAt = clock.Elapsed.TotalSeconds;
+                            else if (machine.Device && !typed)
+                                typed = Type(monitor, TypedCommand);
                             else if (clock.Elapsed.TotalSeconds - promptSeenAt >= StayUpSeconds)
                             {
-                                missingLog = machine.Device ? ScreenOnlyLog.FirstOrDefault(line => !screenText.Contains(line, StringComparison.Ordinal)) : null;
+                                missingLog = machine.Device ? ScreenOnlyLog.Concat(TypedAnswer).FirstOrDefault(line => !screenText.Contains(line, StringComparison.Ordinal)) : null;
                                 stayedUp = missingLog == null;
                                 KillAndWait(qemu);
                                 status = 0;
@@ -299,7 +309,7 @@ namespace OsNet.Qemu
             }
             Console.WriteLine(passed ? $"qemu: PASS ({(stayedUp ? $"up {StayUpSeconds:F0} s with the prompt on screen" : reason)})"
                 : screenFailure != null ? $"qemu: FAIL (the screen shows \"{screenFailure}\")"
-                : missingLog != null ? $"qemu: FAIL (the prompt, but not the log: no \"{missingLog}\" on the screen)"
+                : missingLog != null ? $"qemu: FAIL (the prompt, but no \"{missingLog}\" on the screen)"
                 : status switch
                 {
                     GuestFailed => "qemu: FAIL (kernel reported failure)",
@@ -317,6 +327,22 @@ namespace OsNet.Qemu
                     Console.WriteLine(line);
             }
             return 1;
+        }
+
+        /// <summary>Types <paramref name="text"/> (lower-case letters) and Enter on the guest's keyboard; false if the monitor would not.</summary>
+        private static bool Type(HumanMonitor monitor, string text)
+        {
+            try
+            {
+                foreach (char c in text)
+                    monitor.Command($"sendkey {c}");
+                monitor.Command("sendkey ret");
+                return true;
+            }
+            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException)
+            {
+                return false;
+            }
         }
 
         /// <summary>The screen's text through a screendump; null if QEMU could not make one (it is exiting).</summary>

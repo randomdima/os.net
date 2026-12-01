@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using OsNet.Devices;
 using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Virtio;
@@ -87,6 +89,21 @@ namespace OsNet.Drivers.Pci
 
         public object Start(PciFunction function, IServiceProvider services)
             => new VirtioInput(function, services.GetRequiredService<Input.IInputSink>());
+    }
+
+    /// <summary>xHCI USB host controllers as <see cref="Usb.XhciController"/>s named <c>usb0</c>, …, their keyboards and mice delivering to the host's <see cref="Input.IInputSink"/>.</summary>
+    public sealed class XhciDriver : IPciDriver
+    {
+        public string Name => "xhci";
+        public string DevicePrefix => "usb";
+        public Type ServiceType => typeof(Usb.XhciController);
+
+        public bool Matches(PciFunctionInfo function)
+            => function.Class == Usb.XhciController.PciClass && function.Subclass == Usb.XhciController.PciSubclass && function.ProgIf == Usb.XhciController.PciProgIf;
+
+        public object Start(PciFunction function, IServiceProvider services)
+            => new Usb.XhciController(function, services.GetRequiredService<Input.IInputSink>(),
+                services.GetService<ILoggerFactory>()?.CreateLogger("OsNet.Drivers.Usb") ?? NullLogger.Instance);
     }
 
     public static class PciServiceCollectionExtensions
