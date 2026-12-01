@@ -35,8 +35,9 @@ namespace OsNet.Qemu
                                    (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
                                    screen and the guest is still up 30 s later (with --device, beside the boot's
                                    and the host's log lines, the DHCP lease and /disk mounted; "input" typed on the
-                                   USB keyboard answered; and "start web" typed, after which 4-apps/web/Web answers
-                                   HTTP through a port forwarded to the guest's 8080)
+                                   USB keyboard answered; "start web" typed, after which 4-apps/web/Web answers
+                                   HTTP through a port forwarded to the guest's 8080; and the admin service,
+                                   4-apps/web/Admin, answering every route through a port forwarded to its 8081)
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -46,7 +47,8 @@ namespace OsNet.Qemu
               --symbolize=LOG      boots nothing: names the raw frames (`in 0x…`, `at 0x…`) of LOG from --symbols=ELF
 
             With no image, build/osnet.iso, which `dotnet build` makes. An interactive run gives QEMU the terminal for the
-            serial console and forwards 127.0.0.1:$OSNET_HTTP_PORT (8080) to the guest's 8080, where `run httpd` listens.
+            serial console and forwards 127.0.0.1:$OSNET_HTTP_PORT (8080) to the guest's 8080, where `run httpd` listens,
+            and 127.0.0.1:$OSNET_ADMIN_PORT (8081) to the admin service's 8081.
             """;
 
         /// <summary>isa-debug-exit: QEMU's status is (value &lt;&lt; 1) | 1; the value is OsNet.Kernel.Platform.QemuDebugExit's.</summary>
@@ -86,6 +88,12 @@ namespace OsNet.Qemu
         private static readonly string[] WebLog = ["OsNet.Host.StorageService: /disk is the FAT32 file system on disk0", "web: listening on port 8080"];
         private const string WebPage = "Hello from ASP.NET Core on os.net";
         private const double WebSeconds = 180;
+
+        /// <summary>The admin service (Remote-Diagnostics-Plan.md A1), which the device image's host starts at boot: once it listens, <see cref="AdminCheck"/>.</summary>
+        private static readonly string AdminLog = $"admin: listening on port {QemuMachine.GuestAdminPort}";
+
+        [GeneratedRegex(@"admin: listening on port [0-9]+ \([^)]*\)")]
+        private static partial Regex AdminListening();
 
         [GeneratedRegex(@"^\[test\] summary: [0-9]+ passed, 0 failed", RegexOptions.Multiline)]
         private static partial Regex TestsPassed();
@@ -157,6 +165,8 @@ namespace OsNet.Qemu
             }
 
             Gpu gpu = gpuOption switch { "2d" => Gpu.TwoD, "venus" => Gpu.Venus, _ => Gpu.Standard };
+            bool forwards = test && device && expect == "prompt";
+            int[] freePorts = forwards ? FreePorts(2) : [];
             var machine = new QemuMachine
             {
                 Image = image,
@@ -169,7 +179,9 @@ namespace OsNet.Qemu
                 Disk = disk,
                 KeepDiskWrites = !test || options.ContainsKey("keep-disk-writes"),
                 HttpPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_HTTP_PORT") ?? "8080", CultureInfo.InvariantCulture)
-                    : device && expect == "prompt" ? FreePort() : 0,
+                    : forwards ? freePorts[0] : 0,
+                AdminPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_ADMIN_PORT") ?? $"{QemuMachine.GuestAdminPort}", CultureInfo.InvariantCulture)
+                    : forwards ? freePorts[1] : 0,
                 Tcg = options.ContainsKey("tcg"),
             };
             List<string> args;
@@ -234,8 +246,9 @@ namespace OsNet.Qemu
             var qmp = new Qmp(qmpPath);
             using var monitor = new HumanMonitor(monitorPath);
             string screenText = null, screenFailure = null, missingLog = null, webError = null, webBody = null, webFailure = null;
-            bool stayedUp = false, typed = false, webStarted = false;
-            string[] required = machine.Device ? [.. ScreenOnlyLog, .. TypedAnswer, .. WebLog] : [];
+            string adminListening = null, adminFailure = null;
+            bool stayedUp = false, typed = false, webStarted = false, adminChecked = false;
+            string[] required = machine.Device ? [.. ScreenOnlyLog, .. TypedAnswer, .. WebLog, AdminLog] : [];
             var seen = new HashSet<string>();        // across readings: the screen holds only its last 45 rows
 
             int status;
@@ -263,6 +276,7 @@ namespace OsNet.Qemu
                     {
                         screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
                         seen.UnionWith(required.Where(line => screenText?.Contains(line, StringComparison.Ordinal) == true));
+                        adminListening ??= AdminListening().Match(screenText ?? "") is { Success: true } listening ? listening.Value : null;
                         Match failure = ScreenFailure().Match(screenText ?? "");
                         if (failure.Success)
                         {
@@ -283,14 +297,22 @@ namespace OsNet.Qemu
                                 webStarted = Type(monitor, WebCommand);
                             else if (machine.Device && webBody == null && seen.Contains(WebLog[^1]))
                                 webBody = AskWeb(machine.HttpPort, out webError);
+                            else if (machine.Device && !adminChecked && webBody != null && seen.Contains(AdminLog))
+                            {
+                                using var admin = new AdminCheck(machine.AdminPort);
+                                adminFailure = admin.Run(command => Type(monitor, command), () => ReadScreen(monitor, screen, screenDump), Console.Out);
+                                adminChecked = true;
+                            }
                             double upSeconds = clock.Elapsed.TotalSeconds - promptSeenAt;
-                            bool webDone = !machine.Device || webBody != null || upSeconds >= WebSeconds;
+                            bool webDone = !machine.Device || adminChecked || upSeconds >= WebSeconds;
                             if (upSeconds >= StayUpSeconds && webDone)
                             {
                                 missingLog = required.FirstOrDefault(line => !seen.Contains(line));
                                 if (machine.Device && webBody?.Contains(WebPage, StringComparison.Ordinal) != true)
                                     webFailure = webError ?? Text(webBody);
-                                stayedUp = missingLog == null && webFailure == null;
+                                if (machine.Device && !adminChecked)
+                                    adminFailure ??= "not checked: it never listened, or the web page never came";
+                                stayedUp = missingLog == null && webFailure == null && adminFailure == null;
                                 KillAndWait(qemu);
                                 status = 0;
                                 break;
@@ -336,10 +358,13 @@ namespace OsNet.Qemu
             }
             if (webBody != null)
                 Console.WriteLine($"qemu: GET / on the guest's 8080: {Text(webBody)}");
+            if (adminListening != null)
+                Console.WriteLine($"qemu: the screen showed \"{adminListening}\"");
             Console.WriteLine(passed ? $"qemu: PASS ({(stayedUp ? $"up {StayUpSeconds:F0} s with the prompt on screen" : reason)})"
                 : screenFailure != null ? $"qemu: FAIL (the screen shows \"{screenFailure}\")"
                 : missingLog != null ? $"qemu: FAIL (the prompt, but no \"{missingLog}\" on the screen)"
                 : webFailure != null ? $"qemu: FAIL (GET / on the guest's 8080 did not show \"{WebPage}\": {webFailure})"
+                : adminFailure != null ? $"qemu: FAIL (the admin service: {adminFailure})"
                 : status switch
                 {
                     GuestFailed => "qemu: FAIL (kernel reported failure)",
@@ -393,12 +418,21 @@ namespace OsNet.Qemu
 
         private static string Text(string body) => body == null ? "no answer" : $"\"{body.Trim()}\"";
 
-        /// <summary>A TCP port on 127.0.0.1 that nothing listens on now.</summary>
-        private static int FreePort()
+        /// <summary><paramref name="count"/> different TCP ports on 127.0.0.1 that nothing listens on now.</summary>
+        private static int[] FreePorts(int count)
         {
-            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            listener.Start();
-            return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            var listeners = Enumerable.Range(0, count).Select(_ => new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)).ToArray();
+            try
+            {
+                foreach (var listener in listeners)
+                    listener.Start();
+                return listeners.Select(listener => ((System.Net.IPEndPoint)listener.LocalEndpoint).Port).ToArray();
+            }
+            finally
+            {
+                foreach (var listener in listeners)
+                    listener.Dispose();
+            }
         }
 
         /// <summary>The screen's text through a screendump; null if QEMU could not make one (it is exiting).</summary>

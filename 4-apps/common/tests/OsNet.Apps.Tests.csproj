@@ -8,6 +8,8 @@
     <ProjectReference Include="../../ipc/Greeting/Greeting.csproj" />
     <!-- The system UI on Blazor Native's packages, which put the fonts beside the tests. -->
     <ProjectReference Include="../../ui/apps/Desktop/Desktop.csproj" />
+    <!-- The admin service's framing of the live log and the shell's output (4-apps/web/tests/unit). -->
+    <ProjectReference Include="../../web/Admin/Admin.csproj" />
     <!-- The GPU harness's comparison, PNG codec and baseline rules (4-apps/graphics/tests/unit). -->
     <ProjectReference Include="../../graphics/tests/harness/OsNet.GpuHarness.csproj" />
   </ItemGroup>

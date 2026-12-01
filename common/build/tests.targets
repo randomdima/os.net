@@ -75,7 +75,8 @@
        RTL8125's place, 2560x1440. It boots the USB stick's image (DeviceIso) three times, once per menu entry: the
        suites, which must power off through ACPI S5; the reboot test, which must reset; and the host, whose prompt must
        show and stay beside the boot's log, which must answer "input" typed on the USB keyboard behind a hub
-       (Hardware-Plan.md H2), and whose "start web" must serve 4-apps/web/Web's page through a forwarded port (H4). The runner reads the screen, since there is
+       (Hardware-Plan.md H2), and whose "start web" must serve 4-apps/web/Web's page through a forwarded port (H4); the admin
+       service it starts at boot must answer every route through another (Remote-Diagnostics-Plan.md A1). The runner reads the screen, since there is
        no serial log; build/screen-device-*.log keep its last reading. -->
   <PropertyGroup>
     <_DeviceRun>$(QemuRunner) --device --test</_DeviceRun>

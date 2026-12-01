@@ -44,6 +44,7 @@ namespace OsNet.Host
             builder.Services.AddSingleton<GpuCommands>();
             builder.Services.AddSingleton<ShellSessions>();
             builder.Services.AddSingleton<OsNet.Apps.ISystemStatus, SystemStatusService>();
+            builder.Services.AddSingleton<OsNet.Apps.ILogHistory, LogHistoryService>();
             builder.Services.AddSingleton<OsNet.Apps.IShell>(services => services.GetRequiredService<ShellSessions>());
             builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new Rtl8125Driver(), new VirtioGpuDriver(), new VirtioInputDriver(), new XhciDriver());
             builder.Services.AddRamDisks();

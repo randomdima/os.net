@@ -57,6 +57,17 @@ namespace OsNet.Qemu
         /// <summary>The host's port on 127.0.0.1 forwarded to the guest's 8080, where `run httpd` listens; 0 for none.</summary>
         public int HttpPort { get; init; }
 
+        /// <summary>The admin service's port in the guest (4-apps/web/Admin, Remote-Diagnostics-Plan.md A1).</summary>
+        public const int GuestAdminPort = 8081;
+
+        /// <summary>The host's port on 127.0.0.1 forwarded to the guest's <see cref="GuestAdminPort"/>; 0 for none.</summary>
+        public int AdminPort { get; init; }
+
+        /// <summary>QEMU's user network with the forwards asked for: DHCP, the host as gateway 10.0.2.2.</summary>
+        private string UserNetwork()
+            => "user,id=net0" + (HttpPort != 0 ? $",hostfwd=tcp:127.0.0.1:{HttpPort}-:8080" : "")
+                + (AdminPort != 0 ? $",hostfwd=tcp:127.0.0.1:{AdminPort}-:{GuestAdminPort}" : "");
+
         /// <summary>
         /// The virtio keyboard; without it the guest's keys come from the PS/2 keyboard, since QEMU gives them to the last
         /// keyboard the guest enabled (Input-Plan.md I3).
@@ -117,8 +128,7 @@ namespace OsNet.Qemu
             };
             foreach (string device in InputDevices.Where(d => VirtioKeyboard || !d.Contains("keyboard", StringComparison.Ordinal)))
                 args.AddRange(["-device", device]);
-            // User-mode network: DHCP, the host as gateway 10.0.2.2.
-            args.AddRange(["-netdev", HttpPort != 0 ? $"user,id=net0,hostfwd=tcp:127.0.0.1:{HttpPort}-:8080" : "user,id=net0"]);
+            args.AddRange(["-netdev", UserNetwork()]);
             args.AddRange(["-accel", !Tcg && KvmUsable() ? "kvm" : "tcg"]);
             if (Disk != null)
             {
@@ -143,7 +153,7 @@ namespace OsNet.Qemu
             "-cdrom", Image, "-boot", "order=d", "-no-reboot",
             "-serial", "none", "-parallel", "none",
             "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
-            "-netdev", HttpPort != 0 ? $"user,id=net0,hostfwd=tcp:127.0.0.1:{HttpPort}-:8080" : "user,id=net0",
+            "-netdev", UserNetwork(),
             "-vga", "none", "-device", "VGA,xres=2560,yres=1440",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
             "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",

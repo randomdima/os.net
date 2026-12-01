@@ -15,7 +15,7 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - An XML comment cannot contain `--` (MSB4024): describe a command-line option in a targets file's comment in words.
 - Inline tasks (`RoslynCodeTaskFactory`) compile against .NET Standard, not the SDK's runtime: newer APIs such as `Convert.ToHexString` are missing (CS0117), and the build then also reports MSB4036, task not found.
 - Any edit under `3-system/graphics/tools/venus-protocol` or `gen-venus`, or to the generated Vulkan files, fails `HostTest` until `dotnet build -t:VenusProtocol` (Python) regenerates and re-records the hashes in `Generated/gen-venus.sha256`.
-- An MSBuild worker node that is reused across builds can be left broken: once, every node of a build started from make died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found.
+- An MSBuild worker node that is reused across builds can be left broken: once, every node of a build started from make died at once with `OutOfMemoryException` in `Thread.StartCore` (`MSB4166: Child node … exited prematurely`), and a following build hung. Killing the leftover `MSBuild … /nodemode:1` processes (or `dotnet build-server shutdown`) cleared it; the cause was not found. It came back on 2026-12-01 in `HostTest`'s test host (3-system's unit tests), the same `OutOfMemoryException` in `Thread.StartCore`, while builds of two other checkouts ran beside it with plenty of free memory; the build then waited forever for the dead test host and had to be killed by PID, and the tests passed when run again.
 
 ## The shell around QEMU
 
@@ -34,6 +34,25 @@ Gotchas, debugging switches, measuring recipes and environment facts that are ne
 - QEMU's `qemu-xhci` numbers its USB 3 ports 1-4 and USB 2 ports 5-8 (its Supported Protocol capabilities); `-device usb-hub,bus=xhci.0,port=1` puts a hub on the first USB 2 port, `port=1.1` a device behind it. `usb-hub` is a full-speed hub, so nothing in QEMU exercises a high-speed hub's transaction translator. It has no USB Legacy Support capability, and answers 0 to a 16-bit read of HCIVERSION: read the capability registers as dwords. The host's `input` command lists each controller's devices.
 - The device images carry the data disk gzip-compressed as the module `$boot():/disks/disk0.img`: Limine 12 decompresses a path that starts with `$` as it loads it (pdgzip), so the module in memory is the 128 MiB image, writable through the direct map. Modules under `/disks/` are the nucleus's RAM disks (`OsNetCap_RamDisk`) and never ramdisk files; the host's `RamDisk` is `disk0` when no PCI disk claims the name. Writes are lost at reset, and a rebuilt data disk reaches the stick only through `dotnet build -t:DeviceIso`.
 - A Limine menu needs the module lines in every entry; `OsNetLimineModules` puts them there. The build tasks' sources are not inputs of the targets that use them, except `LimineModules.cs` for the ISOs: after editing another task, touch what it makes.
+
+## The admin service
+
+[Remote-Diagnostics-Plan.md](Remote-Diagnostics-Plan.md) A1: `4-apps/web/Admin` (`admin`), an ASP.NET Core system app from `/disk`, which `Apps.Start=admin` starts at boot on the run ISO and the device ISO's default entry (not on the tiers' images). It listens on port 8081 with no authentication. The screen and log show `admin: listening on port 8081 (… ms after its start, … ms after boot; boot ID)`, then, once DHCP answered, `admin: http://ADDRESS:8081/`. An interactive QEMU run forwards 127.0.0.1:8081 to it (`OSNET_ADMIN_PORT` picks another host port). For an agent:
+
+| Route | What | curl |
+|---|---|---|
+| `GET /` | the routes | `curl http://ADDRESS:8081/` |
+| `GET /status` | JSON: `bootId`, `uptimeMs`, `cpu`, `memory`, `gc`, `jitCache`, `devices`, `network`, `apps`; the shell's `cpu`, `gc`, `jitcache`, `devices` and `net` as `lines` | `curl http://ADDRESS:8081/status` |
+| `GET /log?from=N` | the log's history from position N (default the oldest kept) as text; headers `X-Log-Start`, `X-Log-End` (the next `from`), `X-Log-Missed` | `curl -i 'http://ADDRESS:8081/log?from=0'` |
+| `GET /log/live?from=N` | the log as Server-Sent Events, whole lines, from N (default: only what comes next); each event's `id` is the position after it, and `Last-Event-ID` resumes there; events `missed` (characters the history no longer held) and `reset` (the position was another boot's) | `curl -N http://ADDRESS:8081/log/live`, `curl -N -H 'Last-Event-ID: N' …` |
+| `POST /shell` | the body's command line in a session of the host's shell (several lines run in one session); the output streams, without banner or prompts | `curl -N --data-binary 'status' http://ADDRESS:8081/shell` |
+
+Every answer carries `X-Boot-Id`, which changes with every start of the host. Gotchas:
+
+- A `-p:Cmdline=Apps.Start=…` replaces the image's `Apps.Start=admin`: list `admin` in it to keep the service.
+- A command's output goes to the request, not the log; the log gets one line per command run (`admin: shell: COMMAND`), so remote actions are on the screen. An app a command started (`start web`) keeps forwarding its output to the request's writer for as long as it runs: after the request it is dropped. A request cut short stops its session only between commands: `run APP` runs to its end.
+- Positions count from the boot, so a cursor is only good within one boot (check `X-Boot-Id`). A live event is sent when its line ends: the console's prompt shows once a command is typed after it.
+- Every boot from the stick is the admin service's cold start: the stick's RAM disk carries no code cache, so the persistent cache only helps across a reload (the times are in Remote-Diagnostics-Plan.md §9).
 
 ## Debugging switches
 

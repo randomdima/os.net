@@ -12,6 +12,10 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_Log")]
         private static extern void LogNative(char* text, int length);
 
+        /// <summary>The log's history from <paramref name="position"/> on (its oldest byte if that is gone, its end if past it), advancing it; bytes copied.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_LogRead")]
+        public static extern int LogRead(byte* buffer, int count, ulong* position);
+
         [DllImport("osnet", EntryPoint = "OsNetHost_PowerOff")]
         public static extern void PowerOff();
 

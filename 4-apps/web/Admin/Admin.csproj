@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- os.net's admin service (Remote-Diagnostics-Plan.md A1): the machine's state, its log and its shell over HTTP, on
+       ASP.NET Core from the data disk, started at boot by Apps:Start. An os.net system app (OS-Plan.md §3.14): it uses
+       the host's shell and log history. -->
+  <PropertyGroup>
+    <AssemblyName>admin</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseOsNetApi>true</UseOsNetApi>
+    <OsNetImage>DiskAspNetApp</OsNetImage>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OsNet.Apps.Tests" />
+  </ItemGroup>
+</Project>

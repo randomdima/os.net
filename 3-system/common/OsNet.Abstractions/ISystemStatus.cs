@@ -9,6 +9,12 @@ namespace OsNet.Apps
     /// <summary>One sample of <see cref="ISystemStatus"/>. Counters run from boot: a rate is the difference of two samples.</summary>
     public sealed class SystemStatus
     {
+        /// <summary>
+        /// Unique to this start of the host, 32 hexadecimal digits: a reboot or a reload of the nucleus gives a new one, and
+        /// so does the host started again from the recovery shell (Remote-Diagnostics-Plan.md §3.5).
+        /// </summary>
+        public string BootId { get; init; }
+
         public long UptimeNanoseconds { get; init; }
 
         public int Processors { get; init; }

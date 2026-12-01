@@ -27,6 +27,11 @@
     <_TestCmdline Condition="'$(Tests)' != ''">$(_TestCmdline) tests=$(Tests)</_TestCmdline>
     <_TestCmdline Condition="'$(Profile)' != ''">$(_TestCmdline) profile</_TestCmdline>
     <_TestCmdline Condition="'$(Cmdline)' != ''">$(_TestCmdline) $(Cmdline)</_TestCmdline>
+    <!-- The images people use start the admin service (Remote-Diagnostics-Plan.md A1, 4-apps/web/Admin) from /disk;
+         the tiers' own do not, so it adds nothing to their runs and timings. A Cmdline with an Apps.Start of its own
+         replaces this one: list admin in it to keep the service. -->
+    <_HostCmdline>Apps.Start=admin</_HostCmdline>
+    <_HostCmdline Condition="'$(Cmdline)' != ''">$(_HostCmdline) $(Cmdline)</_HostCmdline>
     <!-- The system test drives the normal image; its one option makes the shell give up after two failures, not three. -->
     <_SystemCmdline>Shell.MaxFailures=2</_SystemCmdline>
     <_SystemCmdline Condition="'$(Cmdline)' != ''">$(_SystemCmdline) $(Cmdline)</_SystemCmdline>
@@ -153,7 +158,7 @@
        an instance of its own (Iso=NAME), so BootImage's up-to-date check is per ISO. -->
   <ItemGroup>
     <BootIso Include="train" Path="$(TrainIso)" CommandLine="jitcache.train" Extra="" />
-    <BootIso Include="run" Path="$(RunIso)" CommandLine="$(Cmdline)" Extra="$(Jitcache)" />
+    <BootIso Include="run" Path="$(RunIso)" CommandLine="$(_HostCmdline)" Extra="$(Jitcache)" />
     <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
     <BootIso Include="test" Path="$(TestIso)" CommandLine="$(_TestCmdline)" Extra="$(Jitcache)" />
     <BootIso Include="system" Path="$(SystemIso)" CommandLine="$(_SystemCmdline)" Extra="$(Jitcache)" />
@@ -162,7 +167,7 @@
     <BootIso Include="device" Path="$(DeviceIso)" Menu="true" Timeout="5" DefaultEntry="1" Extra="$(Jitcache)" Disk="$(DataDisk)" />
     <BootIso Include="device-suites" Path="$(DeviceSuitesIso)" Menu="true" Timeout="0" DefaultEntry="2" Extra="$(Jitcache)" Disk="$(DataDisk)" />
     <BootIso Include="device-reboot" Path="$(DeviceRebootIso)" Menu="true" Timeout="0" DefaultEntry="3" Extra="$(Jitcache)" Disk="$(DataDisk)" />
-    <DeviceMenuEntry Include="os.net" CommandLine="$(Cmdline)" />
+    <DeviceMenuEntry Include="os.net" CommandLine="$(_HostCmdline)" />
     <DeviceMenuEntry Include="os.net kernel suites, then power off" CommandLine="$(_DeviceSuitesCmdline)" />
     <DeviceMenuEntry Include="os.net reboot test" CommandLine="$(_DeviceRebootCmdline)" />
   </ItemGroup>

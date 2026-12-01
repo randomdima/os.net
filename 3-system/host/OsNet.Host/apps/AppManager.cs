@@ -220,6 +220,7 @@ namespace OsNet.Host.Apps
             services.AddSingleton<IInput>(_ => new AppInput(_input));
             services.AddSingleton<IShell>(_ => _hostServices.GetRequiredService<ShellSessions>());     // late: the shell needs the app manager
             services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemStatus>());
+            services.AddSingleton(_ => _hostServices.GetRequiredService<ILogHistory>());
             return services;
         }
 

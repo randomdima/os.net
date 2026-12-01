@@ -4,9 +4,11 @@ using OsNet.Network;
 
 namespace OsNet.Host
 {
-    /// <summary>The host's <see cref="ISystemStatus"/>: the nucleus's CPU and memory counters, the managed heap's, the network stack's address.</summary>
+    /// <summary>The host's <see cref="ISystemStatus"/>: the nucleus's CPU and memory counters, the managed heap's, the network stack's address; the boot ID, drawn as it is made.</summary>
     internal sealed class SystemStatusService(NetworkStack network) : ISystemStatus
     {
+        private readonly string _bootId = Guid.NewGuid().ToString("N");
+
         public SystemStatus Sample()
         {
             Nucleus.CpuValues(out ulong up, out int processors, out ulong idle, out ulong switches);
@@ -14,6 +16,7 @@ namespace OsNet.Host
             bool networkUp = network.HasInterface && network.Address != 0;
             return new SystemStatus
             {
+                BootId = _bootId,
                 UptimeNanoseconds = (long)up,
                 Processors = processors,
                 BusyNanoseconds = (long)Math.Max(0, (double)up * processors - idle),

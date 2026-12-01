@@ -10,7 +10,9 @@ This layer's open items. The columns, the phases and the rules (remove an item w
 
 ## 4. Services: platform ABI, storage, network, drivers
 
-No open items.
+| ID | Where | Problem | Fix | Size | Phase |
+|---|---|---|---|---|---|
+| S93 | `4-apps/web/Admin`, `3-system/host/OsNet.Host/core/LogHistoryService.cs`, the device image's `Apps.Start=admin` | Never run on real hardware: [Remote-Diagnostics-Plan.md](../common/Remote-Diagnostics-Plan.md) A1's admin service. Its start from the stick's RAM disk at boot, its time to listening and its memory at the device's scale, and its routes over the RTL8125 from the development machine have never been seen on the Ryzen 7 255 mini PC. Checked instead: the device-like machine's host run (`dotnet build -t:KernelDevice`), which calls every route through a forwarded port, follows the live log across a reconnect and compares `status` run remotely with the console's; unit tests of the live log's events and of the shell output's framing. | Boot the stick's default entry: read `admin: listening on port 8081 (…)` and `admin: http://ADDRESS:8081/` on the screen; from the development machine `curl` `/status`, `/log`, `/log/live` and `POST /shell status`; record the time to listening, after its start and after boot, and `status`'s memory in the plan's §9. | S | Later |
 
 ## 6. Tests
 

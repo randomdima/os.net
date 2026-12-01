@@ -152,7 +152,7 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 - **Thin over what exists.** Every remote action is a shell command or a host service already, or becomes one: the local keyboard and the network can do the same things. Any new command (upload, reload, the previous boot's log) is added to the shell, and the HTTP side only carries it.
 - **The admin service is an app on `/disk`** (§3.1). It needs the app manager and `/disk` up, and nothing beyond what the host already offers apps plus the log export. A failure below that shows on the screen, and recovery is a reset into the stick (§3.6).
 - **The stick stays known-good.** Reloads live only in RAM, and nothing in this plan writes the stick or the NVMe. A bad nucleus costs a reset, never the device.
-- **One port, not 8080.** The web apps already use 8080. Which port is an open decision (§8).
+- **One port, not 8080.** The web apps already use 8080. The admin service listens on 8081 (§8, resolved in A1).
 - **No authentication (the user's decision, 2026-12-01).** The page says so in its header. The device belongs on a trusted LAN and is never forwarded from outside. Authentication is a later decision of its own, and nothing here should make adding it hard.
 - **Machine identifiers stay out of the repository.** The page and the client show the MAC, serials and the LAN address freely. Docs, tests and commits never hold them (Hardware-Plan.md §4).
 - **The reload rebuilds the Limine handover and nothing more.** The new nucleus cannot tell it was not started by Limine: it keeps the same requests, the same responses and the same memory types. Memory the old nucleus used is free in the new map, except the new image, its modules, the handover's page tables and structures, and what firmware reserved.
@@ -266,7 +266,7 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 ## 8. Open decisions
 
 - **D65 and the page:** a plain HTML page (recommended), or Blazor Native.
-- **The port.**
+- ~~**The port.**~~ Resolved by A1's implementation: **8081**. It is the next port after the web apps' 8080, so it is easy to remember and taken by no app; it is unprivileged on the development machine too, so an interactive QEMU run forwards the same number (127.0.0.1:8081) and the address reads the same in QEMU and on the device. Port 80 was considered, for a page at the bare address, but QEMU's forward on the development machine could not use it without privileges, so the number would differ between the two.
 - **The trial deadline's default,** set from A1's measurement of the slow case.
 - **The reload's image on the wire:** the ISO itself (parsed on the device), the files that `limine.conf` names (sent as an archive), or something the build emits for it.
 - **The log history's size,** and whether it stays text or gains structure (a level and a time per line).
@@ -276,4 +276,45 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 
 ## 9. Results
 
-None yet.
+### A1: the admin service (QEMU, 2026-12-01; owed on the device, Tech-Debt S93)
+
+**What was built.**
+- `4-apps/web/Admin` (`admin`), an ASP.NET Core app on the data disk, marked as an os.net system app (OS-Plan.md §3.14). `Apps.Start=admin` starts it at boot on the run ISO and the device ISO's default entry; the tiers' images leave it out, so their runs and timings are unchanged.
+- It listens on **8081** (§8). The screen and log show `admin: listening on port 8081 (… ms after its start, … ms after boot; boot ID)`, then `admin: http://ADDRESS:8081/` once DHCP answered.
+- The routes, all for `curl` (Engineering-Notes.md, "The admin service"):
+  - `GET /status`: JSON with the boot ID, uptime, CPUs, memory, GC, the code cache, devices, the network and the apps. It reuses `ISystemStatus`, the app manager's list, and the shell's own `cpu`, `gc`, `jitcache`, `devices` and `net`, run in a session and returned line by line.
+  - `GET /log?from=N`: the history as text, with `X-Log-Start`, `X-Log-End` and `X-Log-Missed`.
+  - `GET /log/live`: SSE, whole lines, each event's id the position after it; `Last-Event-ID` resumes there. The events `missed` and `reset` report a cursor the history no longer holds and one from another boot.
+  - `POST /shell`: the body's command line in a session of the host's shell, its output streamed without banner or prompts. Each command run is logged as `admin: shell: COMMAND`, so remote actions show on the screen.
+  - Every answer carries `X-Boot-Id`.
+- The host gained two things, on the pattern of the app-facing services the Desktop uses:
+  - `ILogHistory` (OsNet.Abstractions, served by `LogHistoryService` over `OsNetHost_LogRead`), which reads from a position, says where the text starts so a reader sees what it missed, and treats a position past the end as another boot's;
+  - `SystemStatus.BootId`, drawn when the host starts. A host restarted from the recovery shell gets a new one too. No nucleus change was needed.
+- The QEMU runner forwards a host port to the guest's 8081 (`QemuMachine.AdminPort`; interactive runs use 127.0.0.1:8081, or `OSNET_ADMIN_PORT`).
+
+**The tier.** `dotnet build -t:KernelDevice`'s host run, on the device-like machine, now also waits for `admin: listening on port 8081` and then (`common/tools/qemu/AdminCheck.cs`):
+- calls `/status` and checks the boot ID against `X-Boot-Id`, the CPUs, the address, the devices, the GC lines and the admin app running;
+- reads `/log` from 0 and from its end, checking the headers against the text;
+- subscribes to `/log/live`, logs a mark through `POST /shell echo …`, reads until it arrives, disconnects, logs a second mark, reconnects with the last event's id, logs a third and reads until it arrives. The two streams together must be exactly the history from where the first began, with each mark once. First run: 102 characters across the reconnect, the marks once each;
+- runs `status` through `POST /shell`, types `status` on the USB keyboard, and requires the same line once numbers are set aside. They matched (`up N ms, 16 CPUs, busy N ms; memory N MiB used, … ; network 10.0.2.15`).
+
+**Time to listening.** "After boot" counts from kernel entry (the nucleus's TSC); "after its start" from the app manager starting it, after its assemblies were read from the disk.
+
+| Machine | Start | After its start | After boot |
+|---|---|---|---|
+| Device-like (16 CPUs, 24 GiB, RAM disk) | cold: no code cache on the RAM disk, as on every boot from the stick | 338 ms | 928 ms |
+| Normal QEMU (4 CPUs, 512 MiB, virtio disk) | cold: a fresh data disk | 209 ms | 788 ms |
+| Normal QEMU | warm: the persistent cache the cold boot wrote (`shared.jitcache`, `apps/admin.jitcache`) | 64, 66 ms | 467, 466 ms |
+| Normal QEMU | coldest: `jitcache=off` and a fresh disk, as after a nucleus change whose boot image cache is refused | 170 ms | 903 ms |
+
+The boot image's own cache covers the host in the first three rows, so "cold" there means ASP.NET's closure compiled at its first start: 4007 methods compiled on the cold boot, 131 on the warm one, with 3449 of the shared cache's 5010 and all 10 of the admin's own linked. The app's own code is small; nearly all of its start is the shared framework's.
+
+**Memory** (normal QEMU, 40 s after boot, `status`): 317 MiB used and a heap of 40 MiB with the admin service started cold, 314 MiB and 30 MiB warm, against 302 MiB and 16 MiB on the system image without it.
+
+**For the trial deadline (§6, §8).** Every boot from the stick is a cold start, since the stick's RAM disk has no code cache; a reload keeps the RAM disk and so the warm cache. Even the coldest case, with nothing cached, listens under a second after kernel entry in QEMU (the app's own share varies by tens of milliseconds between runs, so the rows' order there is noise), so the admin service is not what sets the deadline. The device's numbers are still owed (S93).
+
+**For A2 and A3.**
+- The page can be served by the same app beside the routes: `/` is the routes as text today and becomes the page.
+- The live log and the history are the routes A2's log view needs; the errors filter is a client of the same text.
+- The shell over a WebSocket can reuse `ShellCommands`' session handling with a reader fed from the socket.
+- A3's client calls these routes. It keeps the last event's id to resume, and the boot ID to tell a new boot.
