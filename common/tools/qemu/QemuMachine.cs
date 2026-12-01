@@ -157,7 +157,7 @@ namespace OsNet.Qemu
         private List<string> DeviceArguments() =>
         [
             "-machine", "q35,i8042=off", "-cpu", "max,host-cache-info=on", "-m", Memory, "-smp", Smp,
-            "-cdrom", Image, "-boot", "order=d", "-no-reboot",
+            "-cdrom", Image, "-boot", "order=d", .. Reboots ? Array.Empty<string>() : ["-no-reboot"],
             "-serial", "none", "-parallel", "none",
             "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
             "-netdev", UserNetwork(),

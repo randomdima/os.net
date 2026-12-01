@@ -12,9 +12,16 @@ namespace OsNet.Kernel.Testing
         /// <summary>
         /// No shell; the network configured before the host reports started, its resolver asking the host-side test DNS
         /// server (common/tools/qemu (EchoServer) on the echo port + 1, reached as 10.0.2.2). The self-tests run on the kernel
-        /// command line's <c>test</c> flag and report through OsNetHost_TestResult.
+        /// command line's <c>test</c> flag and report through OsNetHost_TestResult. No apps from <see cref="NoStartApps"/>.
         /// </summary>
-        private const string Options = "Shell.Enabled=false Network.WaitForAddress=true Network.Dns.Server=10.0.2.2 Network.Dns.Port=5556";
+        private const string Options = "Shell.Enabled=false Network.WaitForAddress=true Network.Dns.Server=10.0.2.2 Network.Dns.Port=5556 " + NoStartApps;
+
+        /// <summary>
+        /// Empties the image's <c>Apps.Start</c> for a host the tests start (the host's configuration takes a key's last
+        /// value): a reloaded suites boot keeps its entry's <c>Apps.Start=admin</c> (Remote-Diagnostics-Plan.md A5), and the
+        /// admin service, with a client reading it, skewed the memory the tests measure (<c>ee.unload_reclaims</c>).
+        /// </summary>
+        public const string NoStartApps = "Apps.Start=";
 
         private static bool s_started;
         /// <summary>The host's self-tests ran in this boot: a host started again (after the scripted shell test) skips them.</summary>

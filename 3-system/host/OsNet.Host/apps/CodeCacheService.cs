@@ -58,6 +58,13 @@ namespace OsNet.Host
         private static readonly TimeSpan PendingTimeout = TimeSpan.FromSeconds(60);
         private bool Training => configuration.GetValue<bool>("jitcache:train");
 
+        /// <summary>
+        /// A boot running the kernel suites (<c>test</c>) does not read the shared context's file: the suites count what the
+        /// shared context compiles (<c>ee.devirt_*</c>, <c>ee.comparers_*</c>), and a reloaded suites boot finds the RAM disk
+        /// an earlier suites boot wrote that code to (Remote-Diagnostics-Plan.md A5).
+        /// </summary>
+        private bool TestBoot => configuration.GetValue<bool>("test");
+
         public Task StartAsync(CancellationToken cancellationToken)
         {
             s_instance = this;
@@ -66,7 +73,8 @@ namespace OsNet.Host
                 lifetime.ApplicationStarted.Register(() => _ = Task.Run(TrainAsync));
             else if (_persists)
             {
-                Import(SharedContext, "shared", SharedFile);
+                if (!TestBoot)
+                    Import(SharedContext, "shared", SharedFile);
                 _quietWrites = Task.Run(() => WriteWhenQuietAsync(_quietWritesEnd.Token));
             }
             return Task.CompletedTask;

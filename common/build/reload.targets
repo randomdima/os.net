@@ -70,4 +70,22 @@
     <Exec Command="$(SystemTestRunner) $(ReloadIso) --reload --remote=$(RemoteClient) --memory=3G --smp=4 --timeout=2400 $(EchoOption) --log=$(BuildDir)serial-reload.log"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
+
+  <!-- The device tier (Hardware-Plan.md H6, Remote-Diagnostics-Plan.md A5), opt-in: the agent's loop, unattended
+       (common/tools/qemu/DeviceLoop.cs). This build's reload image goes to the machine by `osnet-remote test`, which
+       reloads it with the kernel suites and reads their verdict over the network, Loops times (3), each passed and
+       confirmed; then a run that fails on purpose must be left on trial until the machine's own image is back. Device
+       (-p:Device=HOST[:PORT], or $OSNET_DEVICE) names the machine; without one the tier boots the device-like machine from
+       the device ISO itself, with resets that reboot it, and runs the same loop through a forwarded port. -->
+  <PropertyGroup>
+    <Device Condition="'$(Device)' == ''">$(OSNET_DEVICE)</Device>
+    <Loops Condition="'$(Loops)' == ''">3</Loops>
+    <_DeviceTestIso Condition="'$(Device)' == ''">DeviceIso</_DeviceTestIso>
+  </PropertyGroup>
+  <Target Name="DeviceTest" DependsOnTargets="TestPrerequisites;Images;ReloadImages;$(_DeviceTestIso)">
+    <Exec Condition="'$(Device)' != ''" Command="$(QemuRunner) --loop=$(RemoteClient) --loops=$(Loops) --target=$(Device)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+    <Exec Condition="'$(Device)' == ''" Command="$(_DeviceRun) --loop=$(RemoteClient) --loops=$(Loops) --timeout=3600 --log=$(BuildDir)screen-device-loop.log $(DeviceIso)"
+          StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
 </Project>

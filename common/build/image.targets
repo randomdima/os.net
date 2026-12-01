@@ -39,7 +39,8 @@
     <!-- The USB stick for the first real machine (Hardware-Plan.md H1), and the device-like machine's copies of it.
          They carry the data disk as a gzip-compressed Limine module, which the host mounts at /disk as a RAM disk
          (Hardware-Plan.md H4). Its suites leave out the tests that need what the device lacks or QEMU's own devices:
-         the host's echo server and DNS, virtio's devices and q35's PCI layout. -->
+         the host's echo server and DNS, virtio's devices and q35's PCI layout. osnet-remote test runs the same list
+         (common/tools/remote/SuitesRun.cs, DefaultWords): change both. -->
     <DeviceIso>$(BuildDir)osnet-device.iso</DeviceIso>
     <DeviceSuitesIso>$(BuildDir)osnet-device-suites.iso</DeviceSuitesIso>
     <DeviceRebootIso>$(BuildDir)osnet-device-reboot.iso</DeviceRebootIso>

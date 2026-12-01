@@ -150,9 +150,8 @@ namespace OsNet.Kernel
 
         /// <summary>
         /// The verdict and what Hardware-Plan.md H1 measures, on the screen as well as serial; then a run that passed powers
-        /// off (or reboots, <c>test.end=reboot</c>, or goes on to the host, <c>test.end=host</c>) after
-        /// <c>test.hold=SECONDS</c>, and one that failed ends QEMU or, on any other machine, stays halted with its failures on
-        /// the screen.
+        /// off (or reboots, <c>test.end=reboot</c>) after <c>test.hold=SECONDS</c>, and one that failed ends QEMU or, on any
+        /// other machine, stays halted with its failures on the screen. With <c>test.end=host</c> either goes on to the host.
         /// </summary>
         private static void EndTestRun(bool passed)
         {
@@ -176,14 +175,15 @@ namespace OsNet.Kernel
             Log.Write(statistics, System.Math.Min(length, 1024));
             Log.WriteChar('\n');
             Log.WriteLine(passed ? "os.net: kernel suites PASSED" : "os.net: kernel suites FAILED");
+            // Failed too: a remote client reads the verdict and the failures from the host (Remote-Diagnostics-Plan.md §8).
+            if (CommandLine.Option("test.end") == "host")
+                return;
             if (!passed)
             {
                 QemuDebugExit.Exit(QemuDebugExit.Failure);
                 Log.WriteLine("os.net: halted with the failures on the screen");
                 Cpu.HaltForever();
             }
-            if (CommandLine.Option("test.end") == "host")
-                return;                                 // on to the host, where a remote client reads the verdict (Remote-Diagnostics-Plan.md §4)
             ulong hold = CommandLine.Number("test.hold", 0);
             bool reboot = CommandLine.Option("test.end") == "reboot";
             if (hold != 0)

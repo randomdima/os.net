@@ -285,6 +285,7 @@ Remote-Diagnostics-Plan.md A3–A5.
   3. it collects their verdict over the network instead of serial.
 - The system test's shell steps can use the client's shell transport instead of serial.
 - A machine that is dead, as opposed to hung, still needs someone at the power button until power control is decided (that plan's A6).
+- **Status (2026-12-02): built and proven in QEMU, never run on the device.** That plan's A3–A5 are done on the device-like machine. The device tier is `dotnet build -t:DeviceTest`, with `-p:Device=ADDRESS` or `$OSNET_DEVICE`. It runs `osnet-remote test` three times: the build's image is reloaded, the kernel suites run, and their verdict comes back over the network. Then a run that fails on purpose must give way to the stick's image when its trial ends. Without a device, the tier boots the device-like machine itself. The steps for the device are in Engineering-Notes.md ("The device loop"); what is owed there is Tech-Debt S93 and S95.
 
 **H7: storage.**
 

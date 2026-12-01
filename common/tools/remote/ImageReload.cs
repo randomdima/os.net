@@ -54,6 +54,12 @@ namespace OsNet.Remote
         /// <summary>Words for the new boot's command line, after the ones the machine adds.</summary>
         public IReadOnlyList<string> Words { get; init; } = [];
 
+        /// <summary>
+        /// Judges the new boot once it answered with this reload's mark: an exit code (<see cref="ExitCodes"/>). Its trial
+        /// is confirmed only on <see cref="ExitCodes.Ok"/>; null judges nothing.
+        /// </summary>
+        public Func<AdminClient, CancellationToken, Task<int>> Judge { get; init; }
+
         /// <summary>build/reload/run of the build this client belongs to (build/host/OsNet.Remote/…); null when there is none.</summary>
         public static string DefaultImage()
         {
@@ -102,6 +108,24 @@ namespace OsNet.Remote
                 $"boot: {newBoot} answered {(answered - stopped).TotalSeconds:F2} s after the stop: the new kernel entered about {(entered - stopped).TotalSeconds:F2} s after it, ") +
                 FormattableString.Invariant($"and answered {(answered - entered).TotalSeconds:F2} s after its entry; reload.boot={settings.GetValueOrDefault("boot")}, ") +
                 (trialLeft != null ? $"trial {trialLeft} s" : "no trial"));
+
+            int verdict = ExitCodes.Ok;
+            if (Judge != null)
+            {
+                verdict = await Judge(newClient, cancellationToken);
+                newBoot = await newClient.BootIdAsync(cancellationToken);      // a host started again since has a boot ID of its own
+            }
+            if (verdict != ExitCodes.Ok)
+            {
+                if (trialLeft != null)
+                {
+                    int left = int.Parse(trialLeft, System.Globalization.CultureInfo.InvariantCulture) - (int)(clock.Elapsed - entered).TotalSeconds;
+                    output.WriteLine($"confirm: not asked: boot {newBoot} stays up for a look and resets into the machine's own image in about {Math.Max(left, 0)} s; " +
+                        "`osnet-remote exec confirm` keeps it, `osnet-remote exec reboot` resets now");
+                }
+                output.WriteLine(FormattableString.Invariant($"total: {clock.Elapsed.TotalSeconds:F2} s, boot {newBoot}"));
+                return verdict;
+            }
 
             if (trialLeft != null && Confirm)
             {

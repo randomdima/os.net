@@ -42,6 +42,12 @@ namespace OsNet.Qemu
                                    (test, --device --expect=prompt) after the admin service's check, the client
                                    (osnet-remote.dll) drives the machine: status, exec, put and get, log --follow,
                                    and the app swap, run APP1 then APP2 (two builds of one app) with no reboot
+              --loop=CLIENT [--loops=N] [--target=HOST[:PORT]]
+                                   the device tier's gate (Remote-Diagnostics-Plan.md A5): `osnet-remote test` N times
+                                   (3), each suites run passed and confirmed, then one that fails on purpose and must
+                                   be left on trial until the machine's own image is back. Against --target, the device,
+                                   with no QEMU; otherwise (--device --test) on the device-like machine booted here,
+                                   whose resets reboot the image, once its admin service listens
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -125,16 +131,22 @@ namespace OsNet.Qemu
                 Console.Write(Usage);
                 return 0;
             }
-            string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect", "remote", "swap"];
+            string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect", "remote", "swap",
+                "loop", "loops", "target"];
             string unknown = options.Keys.FirstOrDefault(k => !known.Contains(k));
             string gpuOption = options.GetValueOrDefault("gpu");
             string expect = options.GetValueOrDefault("expect", "poweroff");
             bool device = options.ContainsKey("device");
+            string loopClient = options.GetValueOrDefault("loop");
+            bool loopsValid = int.TryParse(options.GetValueOrDefault("loops", "3"), CultureInfo.InvariantCulture, out int loops) && loops >= 1;
             string invalid = unknown != null ? $"unknown option --{unknown}"
                 : gpuOption is not (null or "2d" or "venus") ? $"--gpu={gpuOption}: 2d or venus"
                 : expect is not ("poweroff" or "reboot" or "prompt") ? $"--expect={expect}: poweroff, reboot or prompt"
                 : device && (gpuOption != null || options.ContainsKey("disk") || options.ContainsKey("echo")) ? "--device takes no --gpu, --disk or --echo"
                 : options.ContainsKey("remote") && options.GetValueOrDefault("swap")?.Split(',').Length != 2 ? "--remote needs --swap=APP1,APP2"
+                : options.ContainsKey("target") && loopClient == null ? "--target is for --loop"
+                : loopClient != null && !options.ContainsKey("target") && !(device && options.ContainsKey("test")) ? "--loop needs --target=HOST, or --device --test"
+                : !loopsValid ? "--loops=N: a count"
                 : null;
             if (invalid != null)
             {
@@ -153,6 +165,8 @@ namespace OsNet.Qemu
                     Console.WriteLine(line);
                 return 0;
             }
+            if (options.TryGetValue("target", out string target))
+                return LoopVerdict(new DeviceLoop(new RemoteClient(loopClient, target), loops).Run(Console.Out));
 
             bool test = options.ContainsKey("test");
             string disk = options.GetValueOrDefault("disk");
@@ -170,7 +184,7 @@ namespace OsNet.Qemu
             }
 
             Gpu gpu = gpuOption switch { "2d" => Gpu.TwoD, "venus" => Gpu.Venus, _ => Gpu.Standard };
-            bool forwards = test && device && expect == "prompt";
+            bool forwards = test && device && (expect == "prompt" || loopClient != null);
             int[] freePorts = forwards ? FreePorts(2) : [];
             var machine = new QemuMachine
             {
@@ -188,6 +202,7 @@ namespace OsNet.Qemu
                 AdminPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_ADMIN_PORT") ?? $"{QemuMachine.GuestAdminPort}", CultureInfo.InvariantCulture)
                     : forwards ? freePorts[1] : 0,
                 Tcg = options.ContainsKey("tcg"),
+                Reboots = loopClient != null,         // a trial that ends resets into the image, as on the device
             };
             List<string> args;
             try
@@ -210,7 +225,70 @@ namespace OsNet.Qemu
                 args.AddRange(["-serial", "stdio"]);
 
             using EchoServer echo = options.TryGetValue("echo", out string port) ? EchoServer.Start(int.Parse(port, CultureInfo.InvariantCulture), Console.Out) : null;
-            return test ? RunTest(machine, args, options, log, expect) : RunInteractive(gpu, args);
+            return loopClient != null ? RunLoop(machine, args, options, log, new DeviceLoop(new RemoteClient(loopClient, machine.AdminPort), loops))
+                : test ? RunTest(machine, args, options, log, expect) : RunInteractive(gpu, args);
+        }
+
+        /// <summary>
+        /// The device tier's gate on the device-like machine: boots it, waits until its admin service listens (failing at
+        /// once on a panic or a failed verdict on the screen), runs <paramref name="loop"/> through the forwarded port, and
+        /// keeps the screen's last reading in <paramref name="log"/>.
+        /// </summary>
+        private static int RunLoop(QemuMachine machine, List<string> args, Dictionary<string, string> options, string log, DeviceLoop loop)
+        {
+            string stem = Path.ChangeExtension(machine.Image, null);
+            string monitorPath = stem + ".monitor", screenDump = stem + ".screen.ppm";
+            args.AddRange(["-display", "none", "-monitor", $"unix:{monitorPath},server=on,wait=off", "-d", "guest_errors,cpu_reset", "-D", stem + ".qemu.log"]);
+            double timeout = double.Parse(options.GetValueOrDefault("timeout", "3600"), CultureInfo.InvariantCulture);
+            var screen = new ScreenText(Path.Combine(RepositoryRoot(), "common/third_party/fonts/terminus/ter-v16n.psf"));
+            using var monitor = new HumanMonitor(monitorPath);
+            string screenText = null, failure = null;
+            using (Process qemu = Start(args))
+            {
+                var clock = Stopwatch.StartNew();
+                while (failure == null)
+                {
+                    if (qemu.WaitForExit(TimeSpan.FromSeconds(2)))
+                    {
+                        failure = $"QEMU exited ({qemu.ExitCode}) before the admin service listened";
+                        break;
+                    }
+                    screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
+                    if (ScreenFailure().Match(screenText ?? "") is { Success: true } shown)
+                        failure = $"the screen shows \"{shown.Value}\"";
+                    else if (screenText?.Contains(AdminLog, StringComparison.Ordinal) == true)
+                    {
+                        Console.WriteLine($"qemu: the device-like machine's admin service listens, {clock.Elapsed.TotalSeconds:F1} s after QEMU started");
+                        failure = loop.Run(Console.Out) ?? "";
+                    }
+                    else if (clock.Elapsed.TotalSeconds >= timeout)
+                        failure = $"no \"{AdminLog}\" on the screen within {timeout} s";
+                }
+                if (!qemu.HasExited)
+                {
+                    screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
+                    KillAndWait(qemu);
+                }
+            }
+            File.Delete(monitorPath);
+            if (screenText != null)
+                File.WriteAllText(log, screenText);
+            if (failure.Length == 0)
+            {
+                Console.WriteLine("qemu: PASS (the device loop)");
+                return 0;
+            }
+            Console.WriteLine($"qemu: FAIL (the device loop: {failure})");
+            if (screenText != null)
+                Console.Write($"qemu: the screen, last read (also {log}):\n{screenText}");
+            return 1;
+        }
+
+        /// <summary>The verdict of a loop against the device: <paramref name="failure"/> is null when it held.</summary>
+        private static int LoopVerdict(string failure)
+        {
+            Console.WriteLine(failure == null ? "device-loop: PASS" : $"device-loop: FAIL ({failure})");
+            return failure == null ? 0 : 1;
         }
 
         /// <summary>QEMU in this terminal: its serial console on stdio, its window (or VNC), its exit status.</summary>

@@ -46,6 +46,17 @@ namespace OsNet.Remote
                                            confirmed (--no-confirm: left on trial). One line per phase with its time;
                                            exit 1 when the image is refused, here or by the machine, or another boot came
                                            back; 3 when no new boot answered
+              test [--trial=S] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]
+                                           the kernel suites on the image (A5): `reload` as above with `test test.end=host`,
+                                           then WORDs, then the device's suites (app.OsNet.Tests.Answer=42 and the device
+                                           ISO's tests=, each left out when a WORD sets its name); the trial
+                                           defaults to 300 s, and the new boot may take until a minute past it
+                                           (--timeout) to answer, the suites included. The verdict is read from the
+                                           boot's log: counts,
+                                           time, and each failed test's lines. A boot that passed is confirmed; one that
+                                           failed is left up on trial, to be looked at, and resets into the machine's own
+                                           image when the trial ends. Exit 0 passed; 1 failed, refused, or another boot
+                                           came back; 3 no answer
 
             Exit codes: 0 done; 1 the machine answered with a failure; 2 usage; 3 no answer, a lost connection, or a
             checksum that did not match.
@@ -111,7 +122,8 @@ namespace OsNet.Remote
                 "rm" => await RemoveAsync(client, Positional(arguments, 1, 1, "rm REMOTE"), none),
                 "run" => await RunAppAsync(client, Allowed(options, "start").ContainsKey("start"), Positional(arguments, 1, int.MaxValue, "run [--start] APP [ARG...]"), none),
                 "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
-                "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout"), arguments, separated, none),
+                "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout"), arguments, separated, suites: false, none),
+                "test" => await ReloadAsync(client, Allowed(options, "trial", "no-confirm", "all", "timeout"), arguments, separated, suites: true, none),
                 _ => throw new RemoteFailure(ExitCodes.Usage, $"no command {command}"),
             };
         }
@@ -357,28 +369,42 @@ namespace OsNet.Remote
         }
 
         /// <param name="separated">The options ended with <c>--</c>: every argument is a word for the command line.</param>
-        private static async Task<int> ReloadAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, bool separated, CancellationToken cancellationToken)
+        /// <param name="suites"><c>test</c>: the boot runs the kernel suites, and is judged and confirmed by their verdict (<see cref="SuitesRun"/>).</param>
+        private static async Task<int> ReloadAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, bool separated, bool suites,
+            CancellationToken cancellationToken)
         {
-            const string Form = "reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]";
+            string form = suites ? "test [--trial=S] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]"
+                : "reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]";
             string image = separated || arguments.Length == 0 ? null : arguments[0];
             string[] words = separated ? arguments
                 : arguments.Length <= 1 ? []
                 : arguments[1] == "--" ? arguments[2..]
-                : throw new RemoteFailure(ExitCodes.Usage, $"usage: {Form}");
+                : throw new RemoteFailure(ExitCodes.Usage, $"usage: {form}");
             if (options.ContainsKey("trial") && options.ContainsKey("no-trial"))
                 throw new RemoteFailure(ExitCodes.Usage, "--trial and --no-trial together");
             image ??= ImageReload.DefaultImage()
                 ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -t:ReloadImages");
+            int? trialSeconds = options.ContainsKey("no-trial") ? 0
+                : Number(options, "trial") is { } trial ? checked((int)trial)
+                : suites ? SuitesRun.DefaultTrialSeconds : null;
+            var bootTimeout = TimeSpan.FromSeconds(Number(options, "timeout") ?? (suites ? SuitesBootTimeout(trialSeconds.Value) : 120));
             var reload = new ImageReload(client, Console.Out)
             {
-                TrialSeconds = options.ContainsKey("no-trial") ? 0 : Number(options, "trial") is { } trial ? checked((int)trial) : null,
+                TrialSeconds = trialSeconds,
                 Confirm = !options.ContainsKey("no-confirm"),
                 EveryFile = options.ContainsKey("all"),
-                BootTimeout = TimeSpan.FromSeconds(Number(options, "timeout") ?? 120),
-                Words = words,
+                BootTimeout = bootTimeout,
+                Words = suites ? SuitesRun.Words(words) : words,
+                Judge = suites ? (newClient, token) => SuitesRun.JudgeAsync(newClient, Console.Out, bootTimeout, token) : null,
             };
             return await reload.RunAsync(image, cancellationToken);
         }
+
+        /// <summary>
+        /// How long a suites boot may take to answer: past its trial by a minute, so that a boot the trial reset shows as
+        /// the machine's own image coming back (exit 1) rather than as no answer.
+        /// </summary>
+        private static long SuitesBootTimeout(int trialSeconds) => (trialSeconds > 0 ? trialSeconds : SuitesRun.DefaultTrialSeconds) + 60;
 
         private static void Write(string text)
         {

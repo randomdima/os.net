@@ -380,7 +380,7 @@ namespace OsNet.Kernel.Testing
             SystemHostTests.Stop();
             foreach (char c in "apps\necho from the host shell\nrun hello\nrun diskhello\nrun fault thread\nconfig app\ncrash\ntime\nrecovery\n")
                 Console.ConsoleInput.Push(c);
-            Assert.Equal(0, (ulong)SystemHost.Run(), "OsNet.Host exit code after 'recovery'");
+            Assert.Equal(0, (ulong)SystemHost.Run(SystemHostTests.NoStartApps), "OsNet.Host exit code after 'recovery'");
             Console.ConsoleInput.Claim(null);
         }
 

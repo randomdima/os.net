@@ -161,7 +161,7 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
   - MSI and MSI-X are masked, and so are the I/O APICs' and LAPICs' sources;
   - the APs go to the parking loop.
   Every driver must reset its controller at start rather than trust its state. Most already must, since firmware leaves controllers in unknown states; each is checked (§6).
-- **Remote test runs end in the host.** A suites run started remotely continues to the host after the verdict (a `test.end` value) so the client can read it. Whether the suites can instead run from a host that is already up is an open decision (§8).
+- **Remote test runs end in the host.** A suites run started remotely continues to the host after the verdict (`test.end=host`), passed or failed, so the client can read it. The suites run on a boot the client starts by a reload, never from a host that is already up (§8, decided in A5).
 - **The same path in QEMU and on the device.** The device-like machine (Hardware-Plan.md H1) reaches the admin service through a forwarded port. Every stage's gate runs there first.
 
 ## 5. Stages
@@ -270,7 +270,13 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 - **The trial deadline's default,** set from A1's measurement of the slow case. Until then `reload` uses 120 s (A4).
 - ~~The reload's image on the wire~~ **decided in A4 (2026-12-01): a directory per boot entry that the build emits** (§9, A4). The client sends it as files; the device reads them from a file system.
 - ~~**The log history's size,** and whether it stays text or gains structure (a level and a time per line).~~ Resolved by A2: **4 MiB** (1 MiB below 1 GiB of memory), and it stays text. The level is recognised from the text by the admin service, in one place (§9); a time per line is not needed yet.
-- **Remote test runs:** suites first and then the host (a `test.end` value), or the suites runnable from a host that is already up.
+- ~~**Remote test runs:** suites first and then the host (a `test.end` value), or the suites runnable from a host that is already up.~~ **Decided in A5 (2026-12-01): suites first, then the host, on a boot the client starts by a reload** (`osnet-remote test`: `reload` with `test test.end=host`). A host that is already up does not run them. Why:
+  - The suites test a fresh boot: the nucleus's paging, every CPU coming online, the memory map, the GC and unloading counts, the code cache's counters, isolated universes' teardown. Several start and stop the host themselves (`SystemHostTests`). Inside a running host, beside the admin service and its apps, they would share the machine with what they measure, and a second way to start them (a runner in the host's world) would have to be kept.
+  - A reload costs one to two seconds (§9, A4), so a boot of its own is no real cost. An unchanged image sends no files, so the same command also runs the suites on the image the machine already runs.
+  - The new boot is what U1 is about: the image just built runs only after a reload.
+  - The reload's trial covers a suites run that breaks the boot. A panic resets into the stick, and so does a boot that never answers.
+  - **A failed run goes on to the host too** (it used to halt), so the client reads the failures. The verdict comes from the boot's log history (`GET /log`), where the suites' `[test]` lines already are, so no new route was needed.
+  - **On failure the boot is left on trial, not rolled back at once.** It stays up so it can be looked at (`log`, `exec`), and the next reload can start from it. It resets into the machine's own image when the trial ends: `exec confirm` keeps it, `exec reboot` resets now. Only a boot that passed is confirmed.
 - **Hangs:** the watchdog, a switchable outlet, or a person (A6).
 - **Authentication:** none for now (the user, 2026-12-01). When and how is a later decision.
 
@@ -444,3 +450,44 @@ On the normal machine, variants of the route (`curl -T`, an experiment not kept)
 - The upload's 49.5 MiB/s is half of A3's single 16 MiB file into the device-like machine's RAM disk (109 MiB/s): 223 requests, most of them small, each with its own create, write and rename. Sending files in parallel is the obvious next step if the device's upload dominates; the skip makes it matter only when most of the image changed (a change to the nucleus sends the files that changed with it and `SHA256SUMS`).
 - From the stop, the new boot answers in 0.8 s; the serial transcript puts the admin service's `listening` 0.49 s after kernel entry, so polling adds under 0.1 s. Before the fix the same span measured 2.2 s.
 - The whole loop from a finished build, with an unchanged image, is under 2 s here, against 2.3–2.8 s for a cold boot from the ISO to the shell alone; with the whole image sent, 3 s. The device's numbers are A5's.
+
+### A5 (QEMU stand-in): remote test runs and the device loop (2026-12-02; owed on the device, Tech-Debt S93, S95)
+
+**What was built.**
+- **Remote test runs (§8, decided): suites first, then the host.** `osnet-remote test [--trial=S] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD…]` (`common/tools/remote/SuitesRun.cs`, `SuitesVerdict.cs`) is `reload` with `test test.end=host` before the caller's words. After them come the device's suites, `app.OsNet.Tests.Answer=42` and the device ISO's `tests=` list, each left out when a word sets its name. The nucleus takes a name's first value, while the engine's `app.*` and the host's configuration take its last, so order could not decide. Its steps:
+  - The trial defaults to 300 s. The new boot may answer up to a minute past it, so a boot the trial reset shows as the machine's own image coming back, not as silence.
+  - Once the new boot answers with this reload's mark, the client follows its live log until `os.net: boot ok` follows the verdict.
+  - It then reads the whole log from the host started for good, and prints `suites: PASSED|FAILED, N passed, N failed, S s from kernel entry to the verdict` and the machine line. For each failed test it prints the test's `[test]` lines, its indented lines (assertions, expected and actual values, measurements) and any errors.
+  - A boot that passed is confirmed. A failed one is left on trial (`confirm: not asked: …`): it stays up to be looked at, and resets into the machine's own image when the trial ends.
+  - Exit 0 passed; 1 failed, refused, or the machine came back as its own image (the client then says the failed boot's log went with the reset, until A6); 3 no answer.
+- **`test.end=host` goes on to the host after a failed run too** (`KernelMain.EndTestRun`). It used to halt, or end QEMU, which left nothing to read remotely.
+- **The tests' own hosts start no apps** (`SystemHostTests.NoStartApps`, appended to the background host's options and the scripted shell test's; the host's configuration takes a key's last value). A reloaded suites boot keeps its entry's `Apps.Start=admin`, so every host the suites started in the background also started the admin service. Its first device-like run answered the client in the middle of the suites. The client, following the live log, then made the admin service stream the log while `ee.unload_reclaims` measured: 190 KB of GC heap growth per cycle, against a limit of 160 KB. The admin service now answers only after the verdict.
+- **A suites boot does not read the persistent shared code cache** (`CodeCacheService.TestBoot`). The RAM disk survives a reload, and with it the `/disk/cache/shared.jitcache` that the previous suites boot's host wrote when the reload stopped it. That cache holds `objects.dll`'s optimized code, so the next suites boot compiled none of it, and 14 tests that count what the JIT resolves failed: `ee.devirt_*` and `ee.comparers_*` ("had calls resolved (0)"). The Kernel tiers never met this because they boot a fresh disk. A4's tier works around it with `jitcache=off` and `!ee.cache_` on its later reloads, which is no longer needed. A suites boot still writes the file, and app caches are unchanged.
+- **The device tier** (Hardware-Plan.md H6): `dotnet build -t:DeviceTest` (`common/build/reload.targets`) builds the reload image and runs the gate, `common/tools/qemu/DeviceLoop.cs`, through the QEMU runner (`--loop=CLIENT --loops=N`):
+  - `osnet-remote test` runs `Loops` times (3), and each run must pass and be confirmed;
+  - then `test --trial=60 -- tests=ee.app_context_data app.OsNet.Tests.Answer=41` must exit 1, name the test and its assertion, and leave the boot unconfirmed;
+  - then the machine's own image must answer again (`wait --new-boot`), with no `reload:` keys in `config reload`;
+  - a Markdown table of each run's phases is printed.
+  The target is `-p:Device=HOST[:PORT]` or `$OSNET_DEVICE`, and the runner then boots nothing (`--target=`). Without one, the tier builds the device ISO and boots the device-like machine with resets that reboot it (`QemuMachine.Reboots`, now honoured by `--device`, so an expired trial brings the ISO back as the stick would), waits for `admin: listening` on its screen, and drives it through a forwarded port. The tier is opt-in and in no gate (OS-Plan.md §7): five minutes in QEMU, and it needs the device-like machine's 24 GiB.
+
+**The loop's shape.** Build with `dotnet build -t:ReloadImages`, then run `osnet-remote test`: one command for the build and one for upload, reload with a mark, wait, suites, verdict, and confirm or leave on trial. The tier does both, unattended. Engineering-Notes.md, "The device loop", has the steps for QEMU and for the device.
+
+**Measured** (the tier, KVM on the development machine, the device-like machine: UEFI, 16 CPUs, 24 GiB, the RAM disk as `/disk`; 164 tests in each suites run, 16 of 16 CPUs online after every reload). The first run of each tier sends the whole image to a stick-fresh RAM disk, and the later ones send nothing:
+
+| Tier run | Run | Upload | Stage | Stop to new kernel entry | Entry to the verdict | Verdict read, confirm | Total |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | 1.85 s (223 files, 52.2 MiB) | 3.40 s | 0.94 s | 66.2 s | 0.02 s, 0.01 s | 72.6 s |
+| 1 | 2 | 0.02 s (0 files) | 3.36 s | 1.06 s | 62.6 s | 0.02 s, 0.01 s | 67.2 s |
+| 1 | 3 | 0.02 s (0 files) | 3.36 s | 0.99 s | 65.0 s | 0.02 s, 0.01 s | 69.5 s |
+| 2 | 1 | 1.99 s (224 files, 52.4 MiB) | 3.57 s | (75.0 s stop to answer) | 73.9 s | 0.02 s, 0.01 s | 80.7 s |
+| 2 | 2 | 0.02 s (0 files) | 3.52 s | (71.8 s stop to answer) | 70.4 s | 0.03 s, 0.01 s | 75.5 s |
+| 2 | 3 | 0.02 s (0 files) | 3.59 s | (81.5 s stop to answer) | 79.9 s | 0.03 s, 0.01 s | 85.4 s |
+| 3 | 1 | 2.14 s (224 files, 52.4 MiB) | 3.72 s | 1.22 s | 83.7 s | 0.04 s, 0.01 s | 91.4 s |
+| 3 | 2 | 0.03 s (0 files) | 4.18 s | 1.47 s | 76.8 s | 0.03 s, 0.01 s | 83.0 s |
+| 3 | 3 | 0.03 s (0 files) | 4.21 s | 1.49 s | 85.0 s | 0.02 s, 0.01 s | 90.8 s |
+
+- Tier runs 2 and 3 were consecutive, after a rebase that added a file to the image (E41). Each tier run took 5 to 6 minutes, build excluded. In every tier run, the failing run exited 1 with `ee.app_context_data`'s assertion (`expected 0x…2a, actual 0x…29`) in 5 to 6 s, reload included (that boot's suites take 0.8 s). The machine's own image answered again 70 to 76 s after the failing run ended: the rest of its 60 s trial, then OVMF, Limine's 5 s menu and the boot.
+- The loop is the suites' time plus about 5 s of reload: 63 to 85 s of suites, depending on the development machine's load (other agents' QEMU runs shared it). Upload, stage, the stop, the host's start after the verdict, the read and the confirm add 5 to 7 s together.
+- **Stage takes 3.4 to 4.2 s here, against 0.7 to 1.0 s on A4's normal machine.** It is the machine checking the sums of 224 files and 52 MiB on the RAM disk, and staging them. Not chased. On the device it is part of what is to be measured.
+- **The split at the new kernel's entry is approximate.** The client places the entry by `/status`'s `uptimeMs`. In tier run 2 that put the entry 5 s after the stop and the first answer 4 s before the verdict, which cannot be, while the verdict's own time counts from kernel entry by the TSC. The table therefore gives that run's stop-to-answer time instead. The suites' entry-to-verdict time is the one to trust.
+- From a finished build, an agent's change is judged on the device-like machine in 67 to 91 s, of which the suites are all but 5 to 7 s. On the device, the reload's share replaces a stick rewrite, a walk and 17 s of firmware and Limine (§2), and the suites' share is to be measured (Tech-Debt S95).
