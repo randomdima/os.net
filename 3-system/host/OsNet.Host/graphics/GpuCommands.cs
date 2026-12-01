@@ -57,7 +57,7 @@ namespace OsNet.Host
             var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
             if (gpu == null)
             {
-                Out.WriteLine("gpu: no virtio-gpu (boot with common/tools/qemu.sh --gpu=2d)");
+                Out.WriteLine("gpu: no virtio-gpu (boot with dotnet run --project common/tools/qemu -- --gpu=2d)");
                 return;
             }
             string[] words = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);

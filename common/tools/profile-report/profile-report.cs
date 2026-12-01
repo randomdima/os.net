@@ -2,7 +2,7 @@
 // Summarises a profile from a serial log (dotnet build -t:Kernel -p:Profile=1, -t:NetBench -p:Profile=1) by category and
 // function.
 //
-//   common/tools/profile-report.cs <serial.log> <osnet-kernel.elf> [--top=N]
+//   common/tools/profile-report/profile-report.cs <serial.log> <osnet-kernel.elf> [--top=N]
 //
 // Reads the sampled stacks ("profile-stack: COUNT | FRAME | FRAME | FRAME"; kernel addresses are resolved with
 // llvm-symbolizer, JIT-compiled methods arrive named), puts each sample's innermost frame in a category (Categories:

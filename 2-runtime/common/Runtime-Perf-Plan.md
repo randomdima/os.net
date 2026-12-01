@@ -55,7 +55,7 @@ The system is functionally complete through P8/P9, but optimised (tier-1) code i
 ## 4. Stages and key design decisions
 
 - **S0: measure** (done: results and the new order in §8). Build the microbenchmark app and its `bench` registration.
-  - Capture profiles of the four workloads with the existing sampling profiler (`1-boot/common/diagnostics/Profiler.cs`, the `profile` flag, `common/tools/profile-report.cs`).
+  - Capture profiles of the four workloads with the existing sampling profiler (`1-boot/common/diagnostics/Profiler.cs`, the `profile` flag, `common/tools/profile-report/profile-report.cs`).
   - Add a switch that measures the D40 tax, and record KVM numbers if a host allows it.
   - Output: a ranked list of where steady-state time goes. It may reorder S1–S6.
 - **S1: code-generation information (E13)** (done for the type-based answers: results in §9).
@@ -147,7 +147,7 @@ S0 is done. Where steady-state time goes, measured under KVM: calls, then the en
   - The host shell's `profile start|report` opens and reports a sampling window. `dotnet build -t:NetBench -p:Profile=1` uses it to profile 4-apps/web/Web's warmed-up load alone.
   - The tests' window now starts at the first test.
   - Ticks fall on a fixed 2 ms grid. Before, a CPU the scheduler re-armed more often than every 10 ms was never sampled: the first HTTP profile had 51 samples in 15 s.
-  - `common/tools/profile-report.cs` sums samples into categories by innermost frame.
+  - `common/tools/profile-report/profile-report.cs` sums samples into categories by innermost frame.
 - **Other knobs:**
   - `jit-code=TEXT` logs the code of matching methods in hex, for disassembly on the development machine.
   - `bench.alloc=MIB` sets the allocation benchmark's size: P4's 48 MiB takes milliseconds under KVM.
@@ -765,7 +765,7 @@ Item 3 of §8's order. HTTP against 4-apps/web/Web now serves 25% more requests 
 ### Diagnostics first: the NMI hang dump
 
 - Every CPU now has an NMI handler (`Diagnostics/ThreadDump.cs`). On QEMU's monitor `nmi` each CPU records its interrupted frame and its local APIC (in-service and requested vectors, timer count, TPR); the first to arrive prints them, the scheduler's state (idle mask, each CPU's run queues, timer and timed waits) and the pool's (parked workers, wake tokens, blocked count), then every thread's role, state, wait state and raw stack. It reads without locks while the other CPUs wait in their handlers, so it works when no thread can run. It flags timed waits missing from their CPU's list (`LOST`) and ones overdue by more than a second (`OVERDUE`), then asks for the usual dump by a self-IPI, which names JIT-compiled frames if threads still run.
-- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `common/tools/qemu.sh` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `common/tests/system` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
+- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `dotnet run --project common/tools/qemu` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `common/tests/system` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
 
 ### The lost wake-up (Tech-Debt T13, T20)
 
@@ -967,7 +967,7 @@ Medians across boots of each phase's p50. Ranges are in the scratch data.
 
     The benchmark's sequential runs therefore take as long as before (54 against 55 ms interleaved): the collections saved pay for the misses. Its parallel runs, where the serial collections hold every thread, are 12% faster (29 against 33 ms interleaved). This is the trade upstream avoids by sizing gen0 from the L3 cache; it is kept here for the shorter time stopped and the fewer collections, and is Tech-Debt R40.
   - 64 MiB took the benchmark to 14.5%. But 4-apps/web/Web's young collections became 28 ms gen1 collections (median 13 ms against 0.9 ms), and Roslyn's compile time rose 3% (4.11 against 4.00 s), so the bound stays at 32 MiB.
-  - **Follow-up: the budget is capped at the last-level cache** (R40), which the nucleus reads from CPUID and the boot log prints (`cache:`). The 8 MiB floor wins over the cap. On this host nothing changes: QEMU synthesizes a 16 MiB L3 unless asked for the host's (`host-cache-info=on`, now in common/tools/qemu.sh, which TCG honours too), so the guest sees the 32 MiB L3 and gen0 stays 32 MiB. Three boots matched the "after" column (95 collections, 18.4–19.3%, sequential 51–54 ms, parallel 26–30 ms), and boots interleaved with the previous image gave the same microbenchmarks (`alloc.list16` 18.07 against 17.96 ns medians). `gc.CacheSize=12582912` gives a 12 MiB budget.
+  - **Follow-up: the budget is capped at the last-level cache** (R40), which the nucleus reads from CPUID and the boot log prints (`cache:`). The 8 MiB floor wins over the cap. On this host nothing changes: QEMU synthesizes a 16 MiB L3 unless asked for the host's (`host-cache-info=on`, now in dotnet run --project common/tools/qemu --, which TCG honours too), so the guest sees the 32 MiB L3 and gen0 stays 32 MiB. Three boots matched the "after" column (95 collections, 18.4–19.3%, sequential 51–54 ms, parallel 26–30 ms), and boots interleaved with the previous image gave the same microbenchmarks (`alloc.list16` 18.07 against 17.96 ns medians). `gc.CacheSize=12582912` gives a 12 MiB budget.
 - **C36: barriers interrupted, and references copied or cleared, under a stop** (D62).
   - The four write barriers keep rdi and rsi and lie in one range. `isr_common` marks the card of the saved rdi when it interrupts code in that range. The slot left in rdi is an interior pointer that pins the parent.
   - `RhBulkMoveWithWriteBarrier` copies and marks each 16 KiB chunk with interrupts off. `RhpGcSafeZeroMemory` clears in such chunks: memmove's and memset's byte loops (overlapping moves, and anything under 32 bytes) wrote a reference a byte at a time, so a collection could have seen half of one.

@@ -464,7 +464,7 @@ namespace OsNet.Host
             return first && again && Network.Ping(IPv4.Loopback, 3, 2000) >= 0;
         }
 
-        /// <summary>A, multiple A, CNAME then A, NXDOMAIN, and the names resolved locally, from 3-system/io/network/tools/echo-server's zone.</summary>
+        /// <summary>A, multiple A, CNAME then A, NXDOMAIN, and the names resolved locally, from the zone of common/tools/qemu's EchoServer.</summary>
         private Task<bool> DnsResolves()
         {
             DnsResolver resolver = services.GetRequiredService<DnsResolver>();

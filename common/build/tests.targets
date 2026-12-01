@@ -12,10 +12,10 @@
     <OnlyOption Condition="'$(Only)' != ''">--only="$(Only)"</OnlyOption>
     <_ProfileOption Condition="'$(Profile)' != ''">--profile</_ProfileOption>
     <GcStress Condition="'$(GcStress)' == ''">2000</GcStress>
-    <!-- The network tests talk to a UDP and TCP echo server on the host, which the guest reaches as 10.0.2.2:5555 (DNS
-         on 5556). The port is fixed in the test image, so runs needing it take turns. -->
-    <WithEcho>3-system/io/network/tools/echo-server/with-echo-server.sh 5555</WithEcho>
-    <_Qemu>common/tools/qemu.sh --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
+    <!-- The network tests talk to an echo, DNS and HTTP server on the host (common/tools/qemu, EchoServer), which the
+         guest reaches as 10.0.2.2:5555-5557. The port is fixed in the test image, so runs needing it take turns. -->
+    <EchoOption>--echo=5555</EchoOption>
+    <_Qemu>$(QemuRunner) --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
     <!-- Runs a file-based C# tool (a .cs file with a dotnet run shebang line), compiled on its first run and cached. -->
     <_GpuHarness>&quot;$(Dotnet)&quot; $(BuildDir)bin/OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</_GpuHarness>
     <_RunFile>&quot;$(Dotnet)&quot; run --file</_RunFile>
@@ -61,14 +61,14 @@
        VGA, so the terminal on the firmware framebuffer stays covered. -->
   <Target Name="Kernel" DependsOnTargets="TestPrerequisites;Images;TestIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk.img" />
-    <Exec Command="$(WithEcho) $(_Qemu) --test --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
+    <Exec Command="$(_Qemu) --test $(EchoOption) --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
     <Exec Command="fsck.fat -n $(BuildDir)test-disk.img" />
   </Target>
 
   <Target Name="KernelUefi" DependsOnTargets="TestPrerequisites;Images;TestIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk-uefi.img" />
-    <Exec Command="$(WithEcho) $(_Qemu) --test --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk-uefi.img $(TestIso)"
+    <Exec Command="$(_Qemu) --test $(EchoOption) --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk-uefi.img $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -136,17 +136,17 @@
     <Error Condition="'$(_VenusStatus)' != '0' and '$(_VenusStatus)' != '77'" Text="Venus system test failed (exit $(_VenusStatus))." />
     <Copy Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''" SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)venus-test-disk.img" />
     <Exec Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''"
-          Command="$(WithEcho) $(_Qemu) --test --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)venus-test-disk.img $(TestIso)"
+          Command="$(_Qemu) --test $(EchoOption) --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)venus-test-disk.img $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <!-- Network and HTTP measurements on the normal image (the system test in its bench mode): boot time to the host's shell,
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
-       Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.cs build/serial-bench.log
+       Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report/profile-report.cs build/serial-bench.log
        build/kernel/osnet-kernel.elf). -->
   <Target Name="NetBench" DependsOnTargets="TestPrerequisites;Images;SystemIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)bench-disk.img" />
-    <Exec Command="$(WithEcho) $(_SystemTest) --bench $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(BuildDir)bench-disk.img"
+    <Exec Command="$(_SystemTest) --bench $(EchoOption) $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(BuildDir)bench-disk.img"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 

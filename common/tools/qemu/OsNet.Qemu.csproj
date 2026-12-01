@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The QEMU runner (Build-Plan.md M10): the machine every os.net run boots, interactive runs, test runs judged by the
+    guest's exit status, the symbolised stack after a failure, and the network tests' echo server. Runs on the
+    development machine's stock .NET; the system test (common/tests/system) builds its machine from it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>osnet-qemu</AssemblyName>
+    <RootNamespace>OsNet.Qemu</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

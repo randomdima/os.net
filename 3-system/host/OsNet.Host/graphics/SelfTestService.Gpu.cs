@@ -9,7 +9,7 @@ using OsNet.Drivers.Virtio;
 
 namespace OsNet.Host
 {
-    /// <summary>The virtio-gpu driver's checks (GPU-Plan.md §7), run when the machine has one (<c>common/tools/qemu.sh --gpu=2d</c>).</summary>
+    /// <summary>The virtio-gpu driver's checks (GPU-Plan.md §7), run when the machine has one (<c>dotnet run --project common/tools/qemu -- --gpu=2d</c>).</summary>
     internal sealed partial class SelfTestService
     {
         private VirtioGpu Gpu => services.GetService<VirtioGpu>();

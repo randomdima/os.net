@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Sockets;
 using System.Threading;
 using OsNet.GpuHarness;
+using OsNet.Qemu;
 
 namespace OsNet.SystemTest
 {

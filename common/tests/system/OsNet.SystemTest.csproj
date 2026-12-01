@@ -13,5 +13,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../4-apps/graphics/tests/harness/OsNet.GpuHarness.csproj" />
+    <ProjectReference Include="../../tools/qemu/OsNet.Qemu.csproj" />
   </ItemGroup>
 </Project>

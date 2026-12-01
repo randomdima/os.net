@@ -47,10 +47,6 @@ namespace OsNet.SystemTest
             }
         }
 
-        /// <summary>Input-Plan.md I0: the virtio keyboard, mouse and tablet every system test's machine has (common/tools/qemu.sh attaches the same).</summary>
-        public static readonly string[] InputDevices =
-            ["virtio-keyboard-pci,disable-legacy=on", "virtio-mouse-pci,disable-legacy=on", "virtio-tablet-pci,disable-legacy=on"];
-
         // virtio-gpu's default mode is 1280x800 (QEMU's xres/yres); SeaBIOS gives Limine's framebuffer (VGA) 1024x768.
         public static readonly Step[] Gpu =
         [

@@ -8,7 +8,7 @@
             "name": "os.net: boot",
             "type": "node-terminal",
             "request": "launch",
-            "command": "dotnet build && common/tools/qemu.sh ${input:firmware} ${input:gpu}",
+            "command": "dotnet build && dotnet run --project common/tools/qemu --no-build -- ${input:firmware} ${input:gpu}",
             "cwd": "${workspaceFolder}"
         },
         {

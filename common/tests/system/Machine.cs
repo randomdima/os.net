@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
 using OsNet.GpuHarness;
+using OsNet.Qemu;
 
 namespace OsNet.SystemTest
 {

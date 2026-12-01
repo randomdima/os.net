@@ -8,7 +8,7 @@ namespace OsNet.Kernel.Diagnostics
 {
     /// <summary>Fatal kernel errors: report over serial, signal failure to the host, halt this CPU.</summary>
     /// <remarks>
-    /// Stack traces print raw addresses; <c>common/tools/symbolize.sh</c> resolves them against the kernel ELF on
+    /// Stack traces print raw addresses; <c>common/tools/qemu</c> (Symbolizer) resolves them against the kernel ELF on
     /// the host. <c>in 0x...</c> is an exact instruction address, <c>at 0x...</c> a return address.
     /// </remarks>
     internal static unsafe class Panic

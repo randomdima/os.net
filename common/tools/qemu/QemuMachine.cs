@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace OsNet.Qemu
+{
+    /// <summary>The GPU QEMU gives the guest.</summary>
+    public enum Gpu
+    {
+        /// <summary>q35's standard VGA: the firmware framebuffer.</summary>
+        Standard,
+
+        /// <summary>virtio-vga: the host's virtio-gpu driver in 2D, no host GPU needed.</summary>
+        TwoD,
+
+        /// <summary>virtio-gpu-gl with blob resources, Venus and a host-visible region: needs KVM and a host GPU.</summary>
+        Venus,
+    }
+
+    /// <summary>
+    /// The machine every os.net run boots, as QEMU arguments: what the runner (<see cref="Program"/>) and the system test
+    /// (common/tests/system) share. Each adds its own display, serial and monitors.
+    /// </summary>
+    public sealed class QemuMachine
+    {
+        public const string Program = "qemu-system-x86_64";
+
+        public static readonly string[] OvmfCandidates = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"];
+
+        /// <summary>Input-Plan.md I0: a virtio keyboard, mouse and tablet beside q35's PS/2 keyboard.</summary>
+        public static readonly string[] InputDevices =
+        [
+            "virtio-keyboard-pci,disable-legacy=on", "virtio-mouse-pci,disable-legacy=on", "virtio-tablet-pci,disable-legacy=on",
+        ];
+
+        /// <summary>The ISO to boot.</summary>
+        public required string Image { get; init; }
+
+        public string Memory { get; init; } = "512M";
+
+        public string Smp { get; init; } = "4";
+
+        public bool Uefi { get; init; }
+
+        public Gpu Gpu { get; init; }
+
+        /// <summary>The host-visible region of the Venus GPU.</summary>
+        public string HostMem { get; init; } = "1G";
+
+        /// <summary>The data disk (virtio-blk), or null.</summary>
+        public string Disk { get; init; }
+
+        /// <summary>Whether the guest's writes reach the disk image; otherwise QEMU keeps them in a snapshot.</summary>
+        public bool KeepDiskWrites { get; init; } = true;
+
+        /// <summary>The host's port on 127.0.0.1 forwarded to the guest's 8080, where `run httpd` listens; 0 for none.</summary>
+        public int HttpPort { get; init; }
+
+        /// <summary>
+        /// The virtio keyboard; without it the guest's keys come from the PS/2 keyboard, since QEMU gives them to the last
+        /// keyboard the guest enabled (Input-Plan.md I3).
+        /// </summary>
+        public bool VirtioKeyboard { get; init; } = true;
+
+        /// <summary>QEMU's emulator even where KVM is available.</summary>
+        public bool Tcg { get; init; }
+
+        /// <summary>The UEFI firmware: $OVMF, else the first of <see cref="OvmfCandidates"/> that exists; null if none.</summary>
+        public static string FindOvmf()
+        {
+            string firmware = Environment.GetEnvironmentVariable("OVMF");
+            return string.IsNullOrEmpty(firmware) ? OvmfCandidates.FirstOrDefault(File.Exists) : firmware;
+        }
+
+        /// <summary>Whether this user may use KVM.</summary>
+        public static bool KvmUsable()
+        {
+            try
+            {
+                using var kvm = new FileStream("/dev/kvm", FileMode.Open, FileAccess.ReadWrite);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>The arguments after the program's name; throws InvalidOperationException without UEFI firmware.</summary>
+        public List<string> Arguments()
+        {
+            // x86-64-v2 is the kernel's ISA floor (1-boot/machine/boot/entry.S); TCG's default qemu64 model lacks it.
+            // host-cache-info shows the host's caches in CPUID instead of QEMU's made-up ones (a 16 MiB L3): the GC caps gen0
+            // at the L3 (Tech-Debt R40).
+            var args = new List<string>
+            {
+                "-machine", Gpu == Gpu.Venus ? "q35,memory-backend=ram" : "q35", "-cpu", "max,host-cache-info=on", "-m", Memory, "-smp", Smp,
+                "-cdrom", Image, "-boot", "order=d",            // the CD first: a data disk is not bootable
+                "-no-reboot",
+                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
+                "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
+            };
+            foreach (string device in InputDevices.Where(d => VirtioKeyboard || !d.Contains("keyboard", StringComparison.Ordinal)))
+                args.AddRange(["-device", device]);
+            // User-mode network: DHCP, the host as gateway 10.0.2.2.
+            args.AddRange(["-netdev", HttpPort != 0 ? $"user,id=net0,hostfwd=tcp:127.0.0.1:{HttpPort}-:8080" : "user,id=net0"]);
+            args.AddRange(["-accel", !Tcg && KvmUsable() ? "kvm" : "tcg"]);
+            if (Disk != null)
+            {
+                args.AddRange(["-drive", $"file={Disk},if=none,id=disk0,format=raw{(KeepDiskWrites ? "" : ",snapshot=on")}",
+                               "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]);
+            }
+            if (Gpu == Gpu.TwoD)
+                args.AddRange(["-vga", "none", "-device", "virtio-vga,disable-legacy=on"]);
+            else if (Gpu == Gpu.Venus)
+            {
+                args.AddRange(["-object", $"memory-backend-memfd,id=ram,size={Memory}", "-vga", "none",
+                               "-device", $"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={HostMem}"]);
+            }
+            if (Uefi)
+                args.AddRange(["-bios", FindOvmf() ?? throw new InvalidOperationException("no OVMF firmware found; set OVMF=<path>")]);
+            return args;
+        }
+    }
+}

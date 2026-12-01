@@ -4,7 +4,7 @@
 
        Kernel command-line words: Cmdline adds to every image's (`-p:Cmdline=eh-trace`); the test image takes Tests, a
        prefix filter of the in-kernel suites (`-p:Tests=ee.`), and Profile=1, which samples every CPU and reports at the
-       end (common/tools/profile-report.cs). Each Limine configuration is rewritten only when its command line changes,
+       end (common/tools/profile-report/profile-report.cs). Each Limine configuration is rewritten only when its command line changes,
        so an image is rebuilt only then. -->
   <PropertyGroup>
     <Metadata>$(BuildDir)osnet.metadata</Metadata>
@@ -121,7 +121,7 @@
     </PropertyGroup>
     <Delete Files="$(_TrainDisk)" />
     <Exec Command="mkfs.fat -C -F 16 -n TRAIN $(_TrainDisk) 32768 &gt;/dev/null" />
-    <Exec Command="common/tools/qemu.sh --test --smp=4 --timeout=$(QemuTimeout) --log=$(BuildDir)serial-train.log --symbols=$(KernelElf) --disk=$(_TrainDisk) --keep-disk-writes $(TrainIso)"
+    <Exec Command="$(QemuRunner) --test --smp=4 --timeout=$(QemuTimeout) --log=$(BuildDir)serial-train.log --symbols=$(KernelElf) --disk=$(_TrainDisk) --keep-disk-writes $(TrainIso)"
           StandardOutputImportance="low" />
     <Exec Command="mcopy -n -o -i $(_TrainDisk) ::/cache/boot.jitcache $(Jitcache)" />
     <Delete Files="$(_TrainDisk)" />

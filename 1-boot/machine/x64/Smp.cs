@@ -143,7 +143,7 @@ namespace OsNet.Kernel.Arch.X64
             s_lateReturn = *(ulong*)frame->Rsp;
         }
 
-        /// <summary>The late CPU of the stop just completed, as frames <c>common/tools/symbolize.sh</c> names.</summary>
+        /// <summary>The late CPU of the stop just completed, as frames <c>common/tools/qemu</c> (Symbolizer) names.</summary>
         private static void ReportLateStop()
         {
             ulong microseconds = Tsc.TicksToNanoseconds(s_lateTicks) / 1000;

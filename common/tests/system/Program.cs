@@ -8,6 +8,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using OsNet.GpuHarness;
+using OsNet.Qemu;
 
 namespace OsNet.SystemTest
 {
@@ -22,7 +23,7 @@ namespace OsNet.SystemTest
 
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                            [--pcap=FILE] [--capture=DIR]
+                            [--pcap=FILE] [--capture=DIR] [--echo=PORT]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -31,9 +32,9 @@ namespace OsNet.SystemTest
             through isa-debug-exit with the success status.
 
             --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
-            with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`dotnet build -t:NetBench`, with the echo server running): boot time to the host's shell, `net bench`
+            with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --echo runs the network tests' echo server (common/tools/qemu) on 127.0.0.1:PORT-PORT+2 while QEMU runs. --bench measures instead (`dotnet build -t:NetBench`, with --echo=5555): boot time to the host's shell, `net bench`
             against the echo server, and HTTP latency and throughput of 4-apps/web/Web through the port forward; with --profile, the nucleus's
-            sampling profiler covers 4-apps/web/Web's warmed-up load instead (`dotnet build -t:NetBench -p:Profile=1`; common/tools/profile-report.cs reads the log). --isolation-bench
+            sampling profiler covers 4-apps/web/Web's warmed-up load instead (`dotnet build -t:NetBench -p:Profile=1`; common/tools/profile-report/profile-report.cs reads the log). --isolation-bench
             measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
             copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
             virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
@@ -51,12 +52,8 @@ namespace OsNet.SystemTest
 
             """;
 
-        private const int HttpdGuestPort = 8080;
-
         /// <summary>QEMU's exit status after SIGSEGV, as .NET reports a death by signal N: 128 + N.</summary>
         private const int KilledBySegfault = 128 + 11;
-
-        private static readonly string[] OvmfCandidates = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"];
 
         /// <summary>The prefixes of output lines that carry measurements, echoed for the log reader.</summary>
         private static readonly string[] MeasuredPrefixes =
@@ -123,50 +120,42 @@ namespace OsNet.SystemTest
                 probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 hostPort = ((IPEndPoint)probe.LocalEndPoint).Port;
             }
-            var command = new List<string>
+            options.TryGetValue("disk", out string disk);
+            var qemuMachine = new QemuMachine
             {
-                "qemu-system-x86_64", "-machine", hostmem != null ? "q35,memory-backend=ram" : "q35", "-cpu", "max", "-m", "512M", "-smp", smp,
-                "-cdrom", args[0], "-boot", "order=d", "-display", hostmem != null ? "egl-headless" : "none",
-                "-monitor", $"unix:{monitorPath},server=on,wait=off", "-serial", "stdio", "-no-reboot",
-                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
-                "-netdev", $"user,id=net0,hostfwd=tcp:127.0.0.1:{hostPort}-:{HttpdGuestPort}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
+                Image = args[0],
+                Smp = smp,
+                Uefi = options.ContainsKey("uefi"),
+                Gpu = hostmem != null ? Gpu.Venus : gpu ? Gpu.TwoD : Gpu.Standard,
+                HostMem = hostmem ?? "1G",
+                Disk = disk,
+                KeepDiskWrites = options.ContainsKey("keep-disk-writes"),
+                HttpPort = hostPort,
+                // Without a GPU the suite tests the PS/2 keyboard: QEMU gives keys to the last keyboard the guest enabled,
+                // which a virtio keyboard would be (Input-Plan.md I3). The GPU suites test the virtio keyboard.
+                VirtioKeyboard = gpu || hostmem != null,
             };
-            string qmpPath = Path.Combine(work, "qmp.sock");
-            command.AddRange(["-qmp", $"unix:{qmpPath},server=on,wait=off"]);
-            // Without a GPU the suite tests the PS/2 keyboard: QEMU gives keys to the last keyboard the guest enabled, which a
-            // virtio keyboard would be (Input-Plan.md I3). The GPU suites test the virtio keyboard.
-            foreach (string device in Steps.InputDevices)
+            List<string> command;
+            try
             {
-                if (gpu || hostmem != null || !device.Contains("keyboard", StringComparison.Ordinal))
-                    command.AddRange(["-device", device]);
+                command = [QemuMachine.Program, .. qemuMachine.Arguments()];
             }
-            command.AddRange(Native.Access("/dev/kvm", Native.WriteOk) ? ["-accel", "kvm"] : ["-accel", "tcg"]);
+            catch (InvalidOperationException e)
+            {
+                Console.WriteLine($"system-test: {e.Message}");
+                return 2;
+            }
+            string qmpPath = Path.Combine(work, "qmp.sock");
+            command.AddRange(["-display", hostmem != null ? "egl-headless" : "none", "-serial", "stdio",
+                              "-monitor", $"unix:{monitorPath},server=on,wait=off", "-qmp", $"unix:{qmpPath},server=on,wait=off"]);
+            if (gpu || hostmem != null)
+                command.AddRange(["-vnc", $"unix:{vncPath}"]);
+            if (hostmem != null)
+                command.AddRange(["-d", "guest_errors"]);
             if (options.TryGetValue("pcap", out string pcap))
                 command.AddRange(["-object", $"filter-dump,id=dump0,netdev=net0,file={pcap}"]);
-            if (options.TryGetValue("disk", out string disk))
-            {
-                string snapshot = options.ContainsKey("keep-disk-writes") ? "" : ",snapshot=on";
-                command.AddRange(["-drive", $"file={disk},if=none,id=disk0,format=raw{snapshot}", "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]);
-            }
-            if (options.ContainsKey("uefi"))
-            {
-                string firmware = Environment.GetEnvironmentVariable("OVMF");
-                if (string.IsNullOrEmpty(firmware))
-                    firmware = OvmfCandidates.FirstOrDefault(File.Exists);
-                if (firmware == null)
-                {
-                    Console.WriteLine("system-test: no OVMF firmware found; set OVMF=<path>");
-                    return 2;
-                }
-                command.AddRange(["-bios", firmware]);
-            }
-            if (gpu)
-                command.AddRange(["-vga", "none", "-device", "virtio-vga,disable-legacy=on", "-vnc", $"unix:{vncPath}"]);
-            if (hostmem != null)
-            {
-                command.AddRange(["-object", "memory-backend-memfd,id=ram,size=512M", "-vga", "none", "-d", "guest_errors", "-vnc", $"unix:{vncPath}",
-                                  "-device", $"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={hostmem}"]);
-            }
+            using EchoServer echo = options.TryGetValue("echo", out string echoPort)
+                ? EchoServer.Start(int.Parse(echoPort, CultureInfo.InvariantCulture), Console.Out) : null;
 
             double started = Clock.Seconds;
             // QEMU's own messages (and the host's Mesa, through its render server) go to a file of their own: in the serial
