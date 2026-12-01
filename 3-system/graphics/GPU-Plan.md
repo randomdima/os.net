@@ -29,7 +29,7 @@ This plan's own scope is IL-only graphics with no UI toolkit: apps get Vulkan, a
 - Vulkan apps present through a swapchain over the presentation port (`IPresentationPort`, V4); with virtio-gpu-gl its images are scanned out in place.
 - BAR mappings are checked against the BAR's size, which the nucleus probes at enumeration, and are uncached, write-combining or write-back, with 2 MiB pages for large ranges (V2, OS-Plan D47). A 64-bit prefetchable BAR of 4 GiB maps under both firmwares with QEMU's default q35 window.
 - The JIT stops at x86-64-v2 (D10). The guest has 512 MiB of RAM (`common/tools/qemu.sh`).
-- QEMU runs under KVM wherever `/dev/kvm` is writable (`common/tools/qemu.sh`, `common/tests/system-test.py`), which the sandbox now grants.
+- QEMU runs under KVM wherever `/dev/kvm` is writable (`common/tools/qemu.sh`, `common/tests/system`), which the sandbox now grants.
 
 **On this machine** (read from `/sys/class/drm/card*/device/ip_discovery` on the host):
 
@@ -290,7 +290,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Shell.** `gpu` shows the device, the requested and EDID modes, and counters. `gpu pattern` shows colour bars in a resource of their own for a while; `gpu cursor [hide]` defines and moves an arrow cursor; `gpu wait-mode` waits for a mode change; `gpu bench` measures presents.
 - **Tests.**
   - `host.virtio_gpu_*` in `dotnet build -t:Kernel` and `dotnet build -t:KernelUefi`, which now boot with virtio-vga: display information against EDID; presents and fences; four error responses reported within 1 ms, with the device still working afterwards; cursor commands consumed.
-  - `dotnet build -t:GpuTest` (`common/tests/system-test.py --gpu`):
+  - `dotnet build -t:GpuTest` (`system-test --gpu` (`common/tests/system`)):
     - the console and the colour bars, checked through QEMU's `screendump`;
     - the cursor;
     - a mode change from 1280×800 to 1152×720, asked for through QEMU's VNC server (`SetDesktopSize`, the same `dpy_set_ui_info` path a resized GTK window takes);
@@ -328,7 +328,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Tests.**
   - `VirtioGpuTests` on stock .NET: the region allocator, the Venus encodings byte for byte, the capset parser, fence timelines (order, failure, cancellation, blocking), and that awaiting a fence allocates nothing.
   - `host.virtio_gpu_*` self-tests when the device has 3D: capsets (every capset read at its size, the Venus fields, the region in a 64-bit prefetchable BAR); two contexts with blocking and awaited fences, none left after disposal; the Venus round trip both ways; a blob written, unmapped, mapped elsewhere and read back, a guest blob attached and detached, the region and every blob free afterwards; 64 submissions from four threads on one ring among commands on the device's own timeline, completed in order; errors reported promptly (a blob in a context of an unknown capset: ERR_UNSPEC; mapping an unknown resource: ERR_INVALID_RESOURCE_ID; mapping past the region: ERR_INVALID_PARAMETER; a command buffer too large for a slot) or by timeout (a fence on a context the render server ended, after 5 s), and Venus working afterwards. V1's error test is skipped there: virgl answers those 2D mistakes differently.
-  - `dotnet build -t:VenusTest`: the in-kernel suites with these self-tests, then `common/tests/system-test.py --venus`: the shell commands, `gpu bench3d` with 0 B allocated, and a host restart that finds no context or blob left and Venus working again.
+  - `dotnet build -t:VenusTest`: the in-kernel suites with these self-tests, then `system-test --venus` (`common/tests/system`): the shell commands, `gpu bench3d` with 0 B allocated, and a host restart that finds no context or blob left and Venus working again.
 - **Baseline** (`gpu bench3d` in `dotnet build -t:VenusTest`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV):
 
   | Measurement (ring 0 of a Venus context) | Median | p90 | Allocated |
@@ -364,7 +364,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Tests.**
   - `VenusEncoderTests` and `VulkanFrontEndTests` on stock .NET: the streams against the C encoder; handles, enumeration, the loader's levels and library names, device validation, mapping rules, descriptor writes cleared and refused, the recording state machine and one-time submission, fences, and an app's instances released with their sessions aborted, over a fake backend.
   - Host self-tests in `dotnet build -t:VenusTest`: `host.vulkan_compute_samples`; `host.vulkan_app_stop_releases` (`vkcompute loop` keeps long dispatches in flight and ignores the stop: its context, blob and every front-end object are released, the host-visible region is whole again, the app gets VK_ERROR_DEVICE_LOST and unloads); `host.vulkan_malformed_stream_is_device_loss` and `host.vulkan_ended_context_is_device_loss` (both report VK_ERROR_DEVICE_LOST to vkCreateFence, vkQueueSubmit and vkWaitForFences within the driver's 5 s timeout, then the instance is destroyed cleanly).
-  - `common/tests/system-test.py --venus`: `run vkcompute all`, `run vkcompute bench 1000` (0 B allocated), `run mandelbrot 3 --check`, `run text3d 3 --check` (0 B allocated after the first 2 s of warm-up), and `gpu` showing no context, blob or Vulkan object left.
+  - `system-test --venus` (`common/tests/system`): `run vkcompute all`, `run vkcompute bench 1000` (0 B allocated), `run mandelbrot 3 --check`, `run text3d 3 --check` (0 B allocated after the first 2 s of warm-up), and `gpu` showing no context, blob or Vulkan object left.
 - **Baselines** (`vkcompute bench 1000` in `dotnet build -t:VenusTest`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV; allocations counted on the app's thread, which runs the front end):
 
   | Measurement | Median | p90 | Allocated |
@@ -390,7 +390,7 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 - **Tests.**
   - `VulkanFrontEndTests` on stock .NET: images and copies kept inside them, present layouts rewritten, pipelines with ignored state cleared, draws refused outside rendering, semaphore waits needing a signal and acquired ones dropped, the display, a swapchain showing its images in place at the port's pace, mode changes and retired swapchains, a screen in use, and an app stopped with a live swapchain, over a fake backend and port. `VenusEncoderTests`: 21 new streams.
   - Host self-test `host.vulkan_swapchain_app_stop` in `dotnet build -t:VenusTest`: `triangle 0 --hold` is stopped under its live swapchain; the screen goes back to the console and every context, blob and object is released; the app unloads.
-  - `common/tests/system-test.py --venus`: `run triangle 3 --check` (its first frame, 0 B allocated per frame, the screen read through VNC), the console back, off screen, the copy path, and a window resized to 1152×720 while the triangle runs (a swapchain of the new size), then back.
+  - `system-test --venus` (`common/tests/system`): `run triangle 3 --check` (its first frame, 0 B allocated per frame, the screen read through VNC), the console back, off screen, the copy path, and a window resized to 1152×720 while the triangle runs (a swapchain of the new size), then back.
 - **Baselines** (`dotnet build -t:VenusTest`: KVM, 4 CPUs, egl-headless, RX 9070 XT behind RADV, 1280×800, host GPU otherwise idle; V3's empty submission measured 0.117 ms in the same run):
 
   | Measurement | Blob scanout | Copy (the V3 way) |

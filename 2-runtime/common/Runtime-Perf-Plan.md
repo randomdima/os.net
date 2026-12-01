@@ -270,7 +270,7 @@ What the table says, os.net (default) against stock .NET:
 
 Notes on the table:
 - Primes is arithmetic in one method on both runtimes; os.net is 6% slower sequentially and equal in parallel.
-- The HTTP client is `common/tests/system-test.py`'s Python with 8 threads. During the run it used about 115% of one host core (its GIL), and QEMU 445% (the guest's 4 CPUs are busy, a quarter of it spinning, below). So requests per second measure the client and the slirp port forward at least as much as the guest.
+- The HTTP client is `common/tests/system`'s Python with 8 threads. During the run it used about 115% of one host core (its GIL), and QEMU 445% (the guest's 4 CPUs are busy, a quarter of it spinning, below). So requests per second measure the client and the slirp port forward at least as much as the guest.
 
 ### Startup and boot under KVM (Tech-Debt T12, now closed)
 
@@ -765,7 +765,7 @@ Item 3 of §8's order. HTTP against 4-apps/web/Web now serves 25% more requests 
 ### Diagnostics first: the NMI hang dump
 
 - Every CPU now has an NMI handler (`Diagnostics/ThreadDump.cs`). On QEMU's monitor `nmi` each CPU records its interrupted frame and its local APIC (in-service and requested vectors, timer count, TPR); the first to arrive prints them, the scheduler's state (idle mask, each CPU's run queues, timer and timed waits) and the pool's (parked workers, wake tokens, blocked count), then every thread's role, state, wait state and raw stack. It reads without locks while the other CPUs wait in their handlers, so it works when no thread can run. It flags timed waits missing from their CPU's list (`LOST`) and ones overdue by more than a second (`OVERDUE`), then asks for the usual dump by a self-IPI, which names JIT-compiled frames if threads still run.
-- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `common/tools/qemu.sh` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `common/tests/system-test.py` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
+- QEMU delivers its monitor NMI under KVM only through LINT1, now an unmasked NMI input on every CPU. `common/tools/qemu.sh` gives test runs a monitor socket and sends the NMI when a run times out (then waits 10 s for the dump); `common/tests/system` sends it after a failed or hung step, instead of the Ctrl+\\ that printed nothing in T20.
 
 ### The lost wake-up (Tech-Debt T13, T20)
 
@@ -907,7 +907,7 @@ A region-aware write barrier was measured and not shipped. The host's induced co
   - `dotnet build -t:NetBench`: 4-apps/web/Web under `3-system/io/network/tools/HttpLoad`; its GC window runs from `gc reset` before 4-apps/web/Web starts to `gc` after it stopped, so it includes the host's collections at its end;
   - `bench.alloc` with `bench.alloc=512`, three repetitions of sequential and parallel, alone with `bench.primes`;
   - Roslyn (`ee.csc_compiles_and_runs`) alone. Its window also holds the host's self-tests, whose stopped apps induce 4 full collections;
-  - churn run and stopped 6 times through the host's shell (`common/tests/system-test.py --commands`).
+  - churn run and stopped 6 times through the host's shell (`system-test --commands` (`common/tests/system`)).
 - **Host load:** 0.4–0.5% busy in the 3 s before each "before" run. Later in the day 0.6–2.2%, once 5.6% (the first 64 MiB boot).
 - **Drift:** that later window moved HTTP latency on an unchanged image too. So the budget's effect is judged against a baseline measured alongside ("baseline 2"), and Roslyn and allocation also in boots interleaved by configuration.
 

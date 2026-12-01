@@ -17,8 +17,9 @@
     <WithEcho>3-system/io/network/tools/echo-server/with-echo-server.sh 5555</WithEcho>
     <_Qemu>common/tools/qemu.sh --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
     <!-- Runs a file-based C# tool (a .cs file with a dotnet run shebang line), compiled on its first run and cached. -->
+    <_GpuHarness>&quot;$(Dotnet)&quot; $(BuildDir)bin/OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</_GpuHarness>
     <_RunFile>&quot;$(Dotnet)&quot; run --file</_RunFile>
-    <_SystemTest>python3 -I common/tests/system-test.py $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
+    <_SystemTest>&quot;$(Dotnet)&quot; $(BuildDir)bin/OsNet.SystemTest/$(BinTfm)/system-test.dll $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
   </PropertyGroup>
 
   <ItemGroup>
@@ -49,7 +50,7 @@
       <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
     </ItemGroup>
     <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" Check="true" Hint="regenerate with dotnet build -t:VenusProtocol (needs python3)" />
-    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py self-test" />
+    <Exec Command="$(_GpuHarness) self-test" />
     <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
   </Target>
 
@@ -102,7 +103,7 @@
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
-  <!-- The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, system-test.py in its gpu mode): the console and a
+  <!-- The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, the system test in its gpu mode): the console and a
        test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
        present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of Check. -->
   <Target Name="GpuTest" DependsOnTargets="Images;SystemIso">
@@ -112,14 +113,14 @@
   </Target>
 
   <!-- The Venus tier (GPU-Plan.md V2-V5), opt-in: it needs KVM, a host GPU's render node, and QEMU with Venus and
-       egl-headless, and skips, saying which is missing (gpu_harness.py preflight, exit 77; then the guest's capsets).
-       First the system test (system-test.py in its venus mode): the shell's `gpu` commands and timings, the Vulkan samples, each
+       egl-headless, and skips, saying which is missing (the GPU harness preflight, exit 77; then the guest's capsets).
+       First the system test in its venus mode: the shell's `gpu` commands and timings, the Vulkan samples, each
        harness scene compared with its reference image off screen, from the swapchain and from the scanout (mismatches
        and difference maps go to build/gpu-harness), and the run's measurements judged against
        4-apps/graphics/tests/harness/gpu-baseline.json. Then, unless Only is set, the in-kernel suites with the host's
        self-tests under virtio-gpu-gl. -->
   <Target Name="VenusTest">
-    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py preflight" IgnoreExitCode="true" StandardOutputImportance="high">
+    <Exec Command="$(_GpuHarness) preflight" IgnoreExitCode="true" StandardOutputImportance="high">
       <Output TaskParameter="ExitCode" PropertyName="_Preflight" />
     </Exec>
     <Error Condition="'$(_Preflight)' != '0' and '$(_Preflight)' != '77'" Text="Venus preflight failed (exit $(_Preflight))." />
@@ -139,7 +140,7 @@
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
-  <!-- Network and HTTP measurements on the normal image (system-test.py in its bench mode): boot time to the host's shell,
+  <!-- Network and HTTP measurements on the normal image (the system test in its bench mode): boot time to the host's shell,
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
        Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report.cs build/serial-bench.log
        build/kernel/osnet-kernel.elf). -->
@@ -160,13 +161,13 @@
        and the host's own Vulkan driver. Run on purpose when a scene changes (`-p:Scenes=cubes` for some), and look at the
        images before committing them. -->
   <Target Name="GpuReference" DependsOnTargets="Images">
-    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py references $(Scenes)" StandardOutputImportance="high" />
+    <Exec Command="$(_GpuHarness) references $(Scenes)" StandardOutputImportance="high" />
   </Target>
 
   <!-- Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline
        (4-apps/graphics/tests/harness/gpu-baseline.json); refuses a run measured while the host was busy, unless Force=1. -->
   <Target Name="GpuBaseline">
-    <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py baseline record" EnvironmentVariables="FORCE=$(Force)"
+    <Exec Command="$(_GpuHarness) baseline record" EnvironmentVariables="FORCE=$(Force)"
           StandardOutputImportance="high" />
   </Target>
 

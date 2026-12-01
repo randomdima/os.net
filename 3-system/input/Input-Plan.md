@@ -27,7 +27,7 @@ Verified in the tree, 2026-11-29.
   - `OsNetHost_ConsoleRead` feeds `Terminal.ReadLine`'s line editor, which the host shell and apps' stdin (`ConsoleDescriptor`) both use.
   - `Console.ReadKey` has no key mode: `IsATty` is 0 (Tech-Debt S27).
 - **No other input device.**
-  - QEMU gets no virtio-input or USB device (`common/tools/qemu.sh`, `common/tests/system-test.py`); only q35's i8042 is present.
+  - QEMU gets no virtio-input or USB device (`common/tools/qemu.sh`, `common/tests/system`); only q35's i8042 is present.
   - Tests inject keys with HMP `sendkey` only.
 - **Virtio drivers have a pattern.**
   - The parts: `VirtioPciTransport`, `Virtqueue`, a receive thread on an MSI-X `InterruptLine`, and an `IPciDriver` registered as a keyed singleton.
@@ -101,7 +101,7 @@ Verified in the tree, 2026-11-29.
 - **Modifiers and lock state** live in the input service, per seat (one seat in U2). LEDs are driven from them: a virtio-input status queue, or the PS/2 LED command through the nucleus.
 - **The cursor** is virtio-gpu's when the screen's device has one. The image and hotspot are set by the holder (default: an arrow), and the position follows the pointer. A display without a cursor leaves drawing to the engine (U3).
 - **The console's editor** keeps its behaviour and gains keys. `Console.ReadKey`'s key mode (Tech-Debt S27) comes with it: an app that asks for keys gets them, not lines.
-- **QEMU and tests:** the devices are attached in `common/tools/qemu.sh` and `system-test.py`. Injection moves from `sendkey` to QMP `input-send-event`, which can send keys by HID code, absolute and relative motion, buttons and the wheel. A test app records what it receives.
+- **QEMU and tests:** the devices are attached in `common/tools/qemu.sh` and the system test (`common/tests/system`). Injection moves from `sendkey` to QMP `input-send-event`, which can send keys by HID code, absolute and relative motion, buttons and the wheel. A test app records what it receives.
 
 ## 5. Stages
 
@@ -109,7 +109,7 @@ Each stage is a commit with its own tests, and results go into §9 as UI-Engine-
 
 | Stage | Content | Proof |
 |---|---|---|
-| I0 | QEMU devices (virtio keyboard, mouse, tablet) attached; QMP injection helpers in `system-test.py` | devices enumerate (`devices`), keys and pointer injected without effect yet |
+| I0 | QEMU devices (virtio keyboard, mouse, tablet) attached; QMP injection helpers in the system test (`common/tests/system`) | devices enumerate (`devices`), keys and pointer injected without effect yet |
 | I1 | The event model and the input port in `3-system/common/OsNet.Abstractions`; the host input service with lease-following routing | unit tests on routing and the ring; an app that holds the screen receives synthetic events |
 | I2 | virtio-input driver: config queries (name, supported event bits, absolute ranges), the event queue, the status queue for LEDs | injected keys, motion, buttons and wheel arrive at a recording app with the right codes and screen positions |
 | I3 | PS/2 through the nucleus as raw events (option b); its known gaps fixed; the console's editor over the port with the editing keys; `Console.ReadKey` key mode | every key of the 105-key set injected by `sendkey` arrives as press and release with the right physical code; the shell edits with arrows; the recovery shell unchanged |
@@ -152,7 +152,7 @@ The PS/2 mouse is not a stage unless the open decision adds it.
 
 **I0 result (done, 2026-11-29).** Every QEMU the tools start has a virtio keyboard, mouse and tablet beside the PS/2 keyboard. They enumerate as `1af4:1052` with classes 09.00.00, 09.02.00 and 09.80.00.
 
-- **Injection:** `system-test.py` talks QMP (`-qmp`) and injects key, relative, absolute, button and wheel events with `input-send-event`. The step `echo input` sends one of each.
+- **Injection:** the system test (`common/tests/system`) talks QMP (`-qmp`) and injects key, relative, absolute, button and wheel events with `input-send-event`. The step `echo input` sends one of each.
 - **QMP's `device` argument names a display console, not an input device.** Without a display, QEMU aborts on it (`qemu-fixed-text-console.device` not found). So injection gives no device, and QEMU routes each event kind to its most recently activated handler.
   - That handler is a virtio-input device once the guest enables it, else the PS/2 keyboard.
   - The PS/2 `keys:` step still reaches PS/2 today. Once I2's driver enables the virtio keyboard, keys go there; I3 decides how PS/2 is tested then.

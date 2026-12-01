@@ -1,0 +1,391 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using OsNet.GpuHarness;
+
+namespace OsNet.SystemTest
+{
+    /// <summary>
+    /// Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests). See
+    /// <see cref="Usage"/> for the options and what each mode checks.
+    /// </summary>
+    internal static class Program
+    {
+        private const string Usage = """
+            Boots the normal os.net image and drives its shells over serial (OS-Plan.md section 7, system tests).
+
+                system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
+                            [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
+                            [--pcap=FILE] [--capture=DIR]
+
+            Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
+            crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
+            there, and power off through the host. --only runs just the steps whose command starts with one of the given
+            prefixes (for iterating on one step). The run passes only if every check holds and `poweroff` makes QEMU exit
+            through isa-debug-exit with the success status.
+
+            --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
+            with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`dotnet build -t:NetBench`, with the echo server running): boot time to the host's shell, `net bench`
+            against the echo server, and HTTP latency and throughput of 4-apps/web/Web through the port forward; with --profile, the nucleus's
+            sampling profiler covers 4-apps/web/Web's warmed-up load instead (`dotnet build -t:NetBench -p:Profile=1`; common/tools/profile-report.py reads the log). --isolation-bench
+            measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
+            copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
+            virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
+            on its scanout through QEMU's screendump, the cursor, a mode change requested through QEMU's VNC server as a resized
+            client window would, and present timings (`dotnet build -t:GpuTest`). --venus boots with virtio-gpu-gl (blob resources, Venus,
+            a host-visible region of HOSTMEM, default 1G; egl-headless) and checks the 3D plumbing (GPU-Plan.md V2): capsets, a
+            Venus round trip, a blob written and read back through its mapping, submission timings, the Vulkan samples against the
+            CPU, the demos with their first frames checked, the Vulkan timings (GPU-Plan.md V3), a swapchain's frames on the screen
+            (V4), and that a restarted host finds no context or blob left (`dotnet build -t:VenusTest`; needs KVM and a host GPU). It also
+            runs the GPU harness (V5, 4-apps/graphics/tests/harness): each scene at the harness's screen size, compared with its reference
+            image as the app read it back off screen and from its swapchain (the apps write them to the data disk, so the run keeps
+            the disk's writes) and as the scanout shows it; and the run's measurements, written to build/gpu-harness/measured.json
+            with the host's load before each, judged against 4-apps/graphics/tests/harness/gpu-baseline.json. It exits 77 (skipped) when the device offers
+            no Venus capset.
+
+            """;
+
+        private const int HttpdGuestPort = 8080;
+
+        private static readonly string[] OvmfCandidates = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"];
+
+        /// <summary>The prefixes of output lines that carry measurements, echoed for the log reader.</summary>
+        private static readonly string[] MeasuredPrefixes =
+        [
+            "diskbench: ", "netbench: ", "gc: ", "greetclient: ", "gpu: bench: ", "vkcompute bench: ", "vkcompute memory: ", "mandelbrot: frame ",
+            "text3d: frame ", "triangle: frame ", "cubes: frame ", "textures: frame ", "vulkan: swapchain ",
+        ];
+
+        private static Machine machine;
+
+        private static int Main(string[] argv)
+        {
+            try
+            {
+                return Run(argv);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine($"Traceback: {e}");
+                return 1;
+            }
+            finally
+            {
+                machine?.Kill();
+            }
+        }
+
+        /// <summary>QEMU's size suffixes (M, G, T) as MiB; null stays null.</summary>
+        private static long? Mebibytes(string size)
+        {
+            if (size == null)
+                return null;
+            char unit = char.ToUpperInvariant(size[^1]);
+            long scale = unit switch { 'M' => 1, 'G' => 1024, 'T' => 1024 * 1024, _ => 0 };
+            return scale != 0 ? long.Parse(size[..^1], CultureInfo.InvariantCulture) * scale : long.Parse(size, CultureInfo.InvariantCulture) >> 20;
+        }
+
+        private static int Run(string[] argv)
+        {
+            List<string> args = argv.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
+            var options = new Dictionary<string, string>();
+            foreach (string a in argv.Where(a => a.StartsWith("--", StringComparison.Ordinal)))
+            {
+                int equals = a.IndexOf('=', StringComparison.Ordinal);
+                options[equals < 0 ? a[2..] : a[2..equals]] = equals < 0 ? "1" : a[(equals + 1)..];
+            }
+            if (args.Count != 1)
+            {
+                Console.WriteLine(Usage);
+                return 2;
+            }
+            double timeout = double.Parse(options.GetValueOrDefault("timeout", "120"), NumberStyles.Float, CultureInfo.InvariantCulture);
+            string smp = options.GetValueOrDefault("smp", "4");
+            string hostmem = options.TryGetValue("venus", out string venus) ? venus : null;
+            hostmem = hostmem == "1" ? "1G" : hostmem;
+            bool gpu = options.ContainsKey("gpu");
+
+            string work = Directory.CreateTempSubdirectory("osnet-system-test-").FullName;
+            string monitorPath = Path.Combine(work, "monitor.sock");
+            string vncPath = Path.Combine(work, "vnc.sock");
+            int hostPort;
+            using (var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                hostPort = ((IPEndPoint)probe.LocalEndPoint).Port;
+            }
+            var command = new List<string>
+            {
+                "qemu-system-x86_64", "-machine", hostmem != null ? "q35,memory-backend=ram" : "q35", "-cpu", "max", "-m", "512M", "-smp", smp,
+                "-cdrom", args[0], "-boot", "order=d", "-display", hostmem != null ? "egl-headless" : "none",
+                "-monitor", $"unix:{monitorPath},server=on,wait=off", "-serial", "stdio", "-no-reboot",
+                "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
+                "-netdev", $"user,id=net0,hostfwd=tcp:127.0.0.1:{hostPort}-:{HttpdGuestPort}", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
+            };
+            string qmpPath = Path.Combine(work, "qmp.sock");
+            command.AddRange(["-qmp", $"unix:{qmpPath},server=on,wait=off"]);
+            // Without a GPU the suite tests the PS/2 keyboard: QEMU gives keys to the last keyboard the guest enabled, which a
+            // virtio keyboard would be (Input-Plan.md I3). The GPU suites test the virtio keyboard.
+            foreach (string device in Steps.InputDevices)
+            {
+                if (gpu || hostmem != null || !device.Contains("keyboard", StringComparison.Ordinal))
+                    command.AddRange(["-device", device]);
+            }
+            command.AddRange(Native.Access("/dev/kvm", Native.WriteOk) ? ["-accel", "kvm"] : ["-accel", "tcg"]);
+            if (options.TryGetValue("pcap", out string pcap))
+                command.AddRange(["-object", $"filter-dump,id=dump0,netdev=net0,file={pcap}"]);
+            if (options.TryGetValue("disk", out string disk))
+            {
+                string snapshot = options.ContainsKey("keep-disk-writes") ? "" : ",snapshot=on";
+                command.AddRange(["-drive", $"file={disk},if=none,id=disk0,format=raw{snapshot}", "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]);
+            }
+            if (options.ContainsKey("uefi"))
+            {
+                string firmware = Environment.GetEnvironmentVariable("OVMF");
+                if (string.IsNullOrEmpty(firmware))
+                    firmware = OvmfCandidates.FirstOrDefault(File.Exists);
+                if (firmware == null)
+                {
+                    Console.WriteLine("system-test: no OVMF firmware found; set OVMF=<path>");
+                    return 2;
+                }
+                command.AddRange(["-bios", firmware]);
+            }
+            if (gpu)
+                command.AddRange(["-vga", "none", "-device", "virtio-vga,disable-legacy=on", "-vnc", $"unix:{vncPath}"]);
+            if (hostmem != null)
+            {
+                command.AddRange(["-object", "memory-backend-memfd,id=ram,size=512M", "-vga", "none", "-d", "guest_errors", "-vnc", $"unix:{vncPath}",
+                                  "-device", $"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={hostmem}"]);
+            }
+
+            double started = Py.Monotonic();
+            // QEMU's own messages (and the host's Mesa, through its render server) go to a file of their own: in the serial
+            // stream a host line can split a guest marker (Tech-Debt T22).
+            string stderrPath = options.TryGetValue("log", out string logPath) ? logPath + ".qemu-stderr" : Path.Combine(work, "qemu-stderr.log");
+            string captures = options.GetValueOrDefault("capture", Paths.OutputDir);
+            machine = new Machine(command, stderrPath, monitorPath, qmpPath)
+            {
+                HostPort = hostPort, Work = work, VncPath = vncPath, Disk = disk, Captures = captures, Deadline = started + timeout,
+            };
+            if (logPath != null)
+                machine.LogTo(logPath);
+
+            Step[] bench = options.ContainsKey("python-client") || !Web.HttpLoadBuilt ? Steps.Bench : Steps.HttpLoadBench;
+            IEnumerable<Step> steps = options.ContainsKey("bench") ? (options.ContainsKey("profile") ? Steps.ProfileBench : bench)
+                : options.ContainsKey("isolation-bench") ? Steps.IsolationBench
+                : gpu ? Steps.Gpu : hostmem != null ? Steps.Venus : Steps.System;
+            if (options.TryGetValue("commands", out string commands))       // ad hoc commands, ';'-separated, each only waiting for the prompt
+                steps = commands.Split(';').Select(c => new Step(c, []));
+            if (options.TryGetValue("only", out string only))
+            {
+                string[] prefixes = only.Split(',');
+                steps = steps.Where(s => prefixes.Any(p => s.Command.StartsWith(p, StringComparison.Ordinal)));
+            }
+            List<Step> plan = steps.ToList();
+            if (hostmem != null)
+            {
+                Directory.CreateDirectory(captures);
+                foreach (string pattern in new[] { "*.ppm", "*.pnm", "*.png" })
+                {
+                    foreach (string stale in Host.Glob(captures, pattern))
+                        File.Delete(stale);
+                }
+            }
+
+            var failures = new List<string>();
+            var results = new List<(string Command, string Output, JsonObject Load)>();      // of each step that finished
+            string skipped = null;
+            if (machine.ReadUntil(Machine.Prompt) == null)
+                failures.Add("no host shell prompt after boot");
+            else
+            {
+                Console.WriteLine($"system-test: host shell prompt {Py.Fixed(Py.Monotonic() - started, 1)} s after QEMU started");
+                if (hostmem != null)
+                {
+                    (string capsets, _) = machine.Shell("gpu caps");
+                    if (capsets != null && !capsets.Contains("venus", StringComparison.Ordinal))
+                    {
+                        skipped = "the virtio-gpu device offers no Venus capset (virglrenderer without Venus, or no render server)";
+                        plan = [];
+                    }
+                }
+                RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);
+            }
+
+            if (failures.Count == 0)
+                machine.Send("poweroff");
+            else
+            {
+                // An NMI makes every CPU print its state and every thread's stack from its NMI handler, which works when no
+                // thread can run (Tech-Debt T20); the kernel then dumps the threads again with JIT-compiled frames named, if threads run.
+                if (!machine.Exited)
+                {
+                    machine.Deadline = Py.Monotonic() + 20;         // first let the app report what failed
+                    machine.ReadUntil("\0never"u8.ToArray());
+                    try
+                    {
+                        machine.MonitorCommand("nmi");
+                    }
+                    catch (Exception e) when (Py.IsOSError(e))
+                    {
+                        Console.WriteLine($"system-test: nmi: {Py.Describe(e)}");
+                    }
+                    if (gpu || hostmem != null)
+                        machine.ReportVirtioGpuQueues();
+                    machine.Deadline = Py.Monotonic() + 15;
+                    machine.ReadUntil("\0never"u8.ToArray());
+                }
+                machine.Kill();                         // no clean shutdown to wait for after a failed step
+            }
+            int? status = machine.Wait(Math.Max(machine.Deadline - Py.Monotonic(), 1));
+            if (status == null)
+            {
+                machine.Kill();
+                failures.Add("QEMU did not exit");
+            }
+            byte[] rest = machine.ReadRest();
+            machine.Transcript.Append(rest);
+            if (failures.Count == 0 && status == -11 && hostmem != null && machine.Transcript.Span.IndexOf("os.net: powering off"u8) >= 0)
+            {
+                // Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (the restart
+                // step); the guest had powered off. GPU-Plan.md V2.
+                Console.WriteLine("system-test: QEMU crashed at exit (SIGSEGV) after the guest powered off: the known virgl teardown crash, not a failure");
+            }
+            else if (failures.Count == 0 && status != 33)
+                failures.Add($"QEMU exit status {(status is int s ? Py.Int(s) : "None")}, expected 33 (isa-debug-exit success)");
+
+            machine.Finish(rest);
+            if (skipped != null)
+            {
+                Console.WriteLine($"venus-test: SKIPPED: {skipped}");
+                return failures.Count == 0 ? OsNet.GpuHarness.Program.Skip : 1;
+            }
+            if (hostmem != null && results.Count > 0)
+                failures.AddRange(JudgeMeasurements(results, captures));
+            foreach (string failure in failures)
+                Console.WriteLine($"system-test: FAIL: {failure}");
+            if (failures.Count > 0 && new FileInfo(stderrPath).Length > 0)
+            {
+                IEnumerable<string> tail = Py.SplitLines(Encoding.UTF8.GetString(File.ReadAllBytes(stderrPath))).TakeLast(5);
+                Console.WriteLine($"system-test: QEMU's stderr ({stderrPath}), last lines:" + string.Concat(tail.Select(line => "\n  " + line)));
+            }
+            Console.WriteLine($"system-test: {(failures.Count == 0 ? "PASS" : "FAIL")}");
+            return failures.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>The steps in order, until one fails in a way that may leave the guest away from its prompt.</summary>
+        private static void RunSteps(List<Step> plan, Dictionary<string, string> options, string smp, long? hostmem,
+                                     List<string> failures, List<(string, string, JsonObject)> results)
+        {
+            bool echoExits = options.ContainsKey("isolation-bench") || options.ContainsKey("commands");
+            foreach (Step step in plan)
+            {
+                string command = step.Command;
+                byte[] prompt = step.Awaits;
+                List<string> expected = step.Expected.Select(e => e.Replace("{smp}", smp, StringComparison.Ordinal)
+                    .Replace("{hostmem}", hostmem is long m ? Py.Int(m) : "None", StringComparison.Ordinal)).ToList();
+                if (step.Before != null)
+                {
+                    List<string> beforeFailures = step.Before(machine).Select(f => $"{Py.Repr(command)}: before it: {f}").ToList();
+                    failures.AddRange(beforeFailures);
+                    if (beforeFailures.Count > 0)
+                        break;
+                }
+                machine.Send(command);
+                string output = "";
+                int? afterMarker = null;
+                if (step.Action != null)
+                {
+                    int started = machine.Transcript.Length;
+                    if (machine.ReadUntil(step.Marker, giveUpAt: prompt) == null)
+                    {
+                        failures.Add($"{Py.Repr(command)}: no {Py.Repr(step.Marker)}");
+                        break;
+                    }
+                    // The prompt may have arrived in the same read as the marker: look for it from the marker on.
+                    afterMarker = machine.Transcript.IndexOf(step.Marker, started) + step.Marker.Length;
+                    List<string> actionFailures = step.Action(machine).Select(f => $"{Py.Repr(command)}: {f}").ToList();
+                    failures.AddRange(actionFailures);
+                    if (actionFailures.Count > 0)
+                        break;                   // the app may never return to the prompt: dump threads now
+                    output = machine.Transcript.Ascii(started, afterMarker.Value);
+                }
+                string after = machine.ReadUntil(prompt, start: afterMarker);
+                if (after == null)
+                {
+                    failures.Add($"{Py.Repr(command)}: no prompt after the command");
+                    break;
+                }
+                output += after;
+                // "!text" must not appear.
+                List<string> missing = expected.Where(e => e.StartsWith('!') ? output.Contains(e[1..], StringComparison.Ordinal)
+                                                                             : !output.Contains(e, StringComparison.Ordinal)).ToList();
+                foreach (string line in Py.SplitLines(output))
+                {
+                    if (MeasuredPrefixes.Any(p => Py.Strip(line).StartsWith(p, StringComparison.Ordinal))
+                        || (echoExits && line.Contains(" exited with ", StringComparison.Ordinal)))
+                        Console.WriteLine($"system-test: {Py.Strip(line)}");
+                }
+                Console.WriteLine($"system-test: {Py.Repr(command)} {(missing.Count == 0 ? "ok" : "FAILED")}");
+                if (missing.Count > 0)
+                    failures.Add($"{Py.Repr(command)}: missing {Py.Repr(missing)}");
+                results.Add((command, output, machine.Load));
+                machine.Load = null;
+                if (step.After != null)
+                    failures.AddRange(step.After(machine).Select(f => $"{Py.Repr(command)}: {f}"));
+            }
+        }
+
+        /// <summary>
+        /// The run's measurements (the GPU harness's metrics), each with the host's load before its step, written to
+        /// measured.json in <paramref name="captures"/> and judged against the baseline. Returns the regressions.
+        /// </summary>
+        private static List<string> JudgeMeasurements(List<(string Command, string Output, JsonObject Load)> results, string captures)
+        {
+            var metrics = new JsonObject();
+            foreach (Metric metric in Baselines.Metrics)
+            {
+                foreach ((string command, string output, JsonObject load) in results)
+                {
+                    double? value = command.StartsWith(metric.Step, StringComparison.Ordinal) ? Baselines.Measure(metric, output) : null;
+                    if (value != null)
+                    {
+                        metrics[metric.Name] = new JsonObject
+                        {
+                            ["value"] = value.Value, ["unit"] = metric.Unit, ["host_load"] = load?.DeepClone(), ["quiet"] = Host.Quiet(load, metric.Quiet),
+                        };
+                        break;
+                    }
+                }
+            }
+            if (metrics.Count == 0)
+                return [];
+            var measured = new JsonObject
+            {
+                ["recorded"] = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture),
+                ["environment"] = Host.EnvironmentInfo(),
+                ["metrics"] = metrics,
+            };
+            File.WriteAllText(Path.Combine(captures, "measured.json"), Py.JsonDump(measured) + "\n");
+            if (!File.Exists(Paths.BaselineFile))
+            {
+                Console.WriteLine("system-test: no baseline yet (4-apps/graphics/tests/harness/gpu-baseline.json): `dotnet build -t:GpuBaseline` records this run's");
+                return [];
+            }
+            JsonNode baseline = JsonNode.Parse(File.ReadAllText(Paths.BaselineFile));
+            (List<string> regressions, List<string> notes) = Baselines.JudgeRun(measured, baseline);
+            foreach (string note in notes)
+                Console.WriteLine($"system-test: baseline: {note}");
+            foreach (string regression in regressions)
+                Console.WriteLine($"system-test: baseline: {regression}");
+            return regressions.Select(f => $"baseline: {f}").ToList();
+        }
+    }
+}

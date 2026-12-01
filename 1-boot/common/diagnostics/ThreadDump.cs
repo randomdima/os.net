@@ -10,7 +10,7 @@ namespace OsNet.Kernel.Diagnostics
     /// Prints every other thread's state and frame-pointer stack (from its saved context), in the format
     /// common/tools/symbolize.sh resolves: for diagnosing hangs. Two ways in: <see cref="Request"/> (Ctrl+\, the test watchdog)
     /// runs <see cref="All"/> on a thread of its own, which names JIT-compiled frames; an NMI (QEMU's monitor `nmi`, which
-    /// common/tools/qemu.sh and common/tests/system-test.py send when a run times out) prints raw frames and the scheduler's state from
+    /// common/tools/qemu.sh and common/tests/system send when a run times out) prints raw frames and the scheduler's state from
     /// every CPU's NMI handler at once, so it works when no thread can run.
     /// </summary>
     internal static unsafe class ThreadDump

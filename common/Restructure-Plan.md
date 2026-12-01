@@ -165,7 +165,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
   build/                   the image's and the tests' targets, layer and structure checks
                            ← qemu.sh, fetch-runtime-sources.sh
   tools/                   symbolize.sh, profile-report.cs, qemu-monitor.cs
-  tests/                   system-test runner; cases are registered per slice   ← framework part of system-test.py
+  tests/                   system-test runner; cases are registered per slice   ← system/ (OsNet.SystemTest, C# since Build-Plan M6)
   paths/                   feature-path walkthroughs across layers (input, storage, network, graphics, app lifecycle)
   third_party/             fonts/terminus (used by the 1-boot console and the 3-system display)
 
@@ -243,7 +243,7 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
     tests/  [5]            UiTests/, reference/ (ui-reference, page-*.png), motion/, tools/ (ui_reference,
                            text_reference, ui-test-images), spikes/ (u1-html)
   graphics/  [3]           compute/ (VulkanCompute, Mandelbrot, Text3D), raster/ (Triangle, Cubes, Textures),
-                           tests/ (gpu_harness.py, gpu-reference, gpu-baseline.json)   GPU-Plan.md V5 part
+                           tests/ (harness: OsNet.GpuHarness, gpu-reference, gpu-baseline.json)   GPU-Plan.md V5 part
   web/  [3]                Web, GenericHost, Httpd
   ipc/  [4]                Greeting, GreetServer, GreetClient, tests/ (app Hostile: it references Greeting)
   dev/  [3]                Csc, Csi, disk/ (data-disk sample sources demo.cs, greet.cs)

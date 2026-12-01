@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The GPU harness's host side (GPU-Plan.md V5): reference images, their comparison, performance baselines and the
+    Venus preflight. Runs on the development machine's stock .NET; the system test (common/tests/system) references it
+    for its scenes, image codec, comparison, host load and baseline rules.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>gpu-harness</AssemblyName>
+    <RootNamespace>OsNet.GpuHarness</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

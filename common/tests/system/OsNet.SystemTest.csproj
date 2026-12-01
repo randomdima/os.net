@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The system test (OS-Plan.md §7): boots the normal image in QEMU and drives its shells over serial, its screen through
+    QEMU's monitor, QMP and VNC, and its web apps through the port forward. Runs on the development machine's stock .NET;
+    the GPU harness gives it the scenes, the image comparison and the baseline rules.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>system-test</AssemblyName>
+    <RootNamespace>OsNet.SystemTest</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../4-apps/graphics/tests/harness/OsNet.GpuHarness.csproj" />
+  </ItemGroup>
+</Project>
