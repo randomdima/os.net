@@ -57,7 +57,7 @@
   </PropertyGroup>
   <Target Name="ImageItems">
     <MSBuild Projects="@(ProjectReference)" Targets="OsNetImageItems" BuildInParallel="true"
-             RemoveProperties="_ImagesBuilt;Smp;Tests;Cmdline;IsoPath;IsoConf;IsoStage;IsoExtra">
+             RemoveProperties="_ImagesBuilt;Smp;Tests;Cmdline;Iso">
       <Output TaskParameter="TargetOutputs" ItemName="_ProjectImageItem" />
     </MSBuild>
     <ItemGroup>
@@ -136,9 +136,35 @@
     <Exec Command="$(_Mcopy) $(BuildDir)bench.bin ::/bench.bin" />
   </Target>
 
-  <!-- One ISO (OsNet.proj's targets below call it with its properties): the kernel, the ramdisk's apps and /system, the
-       Limine configuration IsoConf with a module line for each, IsoExtra in /system. -->
-  <Target Name="BootImage" DependsOnTargets="ImageItems;FetchLimine"
+  <!-- The ISOs: one kernel, each with its own command line (CommandLine) and extra /system files (Extra). Each is built in
+       an instance of its own (Iso=NAME), so BootImage's up-to-date check is per ISO. -->
+  <ItemGroup>
+    <BootIso Include="train" Path="$(TrainIso)" CommandLine="jitcache.train" Extra="" />
+    <BootIso Include="run" Path="$(RunIso)" CommandLine="$(Cmdline)" Extra="$(Jitcache)" />
+    <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
+    <BootIso Include="test" Path="$(TestIso)" CommandLine="$(_TestCmdline)" Extra="$(Jitcache)" />
+    <BootIso Include="system" Path="$(SystemIso)" CommandLine="$(_SystemCmdline)" Extra="$(Jitcache)" />
+  </ItemGroup>
+
+  <!-- The ISO named Iso: its paths, and its Limine configuration, rewritten only when its command line changes, so the
+       ISO is rebuilt only then. -->
+  <Target Name="_BootIso">
+    <ItemGroup>
+      <_BootIso Include="@(BootIso)" Condition="'%(Identity)' == '$(Iso)'" />
+    </ItemGroup>
+    <Error Condition="'@(_BootIso)' == ''" Text="no ISO named '$(Iso)'" />
+    <PropertyGroup>
+      <IsoPath>@(_BootIso->'%(Path)')</IsoPath>
+      <IsoExtra>@(_BootIso->'%(Extra)')</IsoExtra>
+      <IsoConf>$(BuildDir)limine-$(Iso).conf</IsoConf>
+      <IsoStage>$(BuildDir)iso_root-$(Iso)</IsoStage>
+    </PropertyGroup>
+    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="@(_BootIso->'%(CommandLine)')" Output="$(IsoConf)" />
+  </Target>
+
+  <!-- One ISO: the kernel, the ramdisk's apps and /system, the Limine configuration with a module line for each, the
+       ISO's extra files in /system. -->
+  <Target Name="BootImage" DependsOnTargets="_BootIso;ImageItems;FetchLimine"
           Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(LimineDir)limine;$(MSBuildThisFileFullPath)"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
@@ -161,9 +187,7 @@
   </PropertyGroup>
 
   <Target Name="TrainIso" DependsOnTargets="$(_IsoInputsReady)">
-    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="jitcache.train" Output="$(BuildDir)limine-train.conf" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
-             Properties="IsoPath=$(TrainIso);IsoConf=$(BuildDir)limine-train.conf;IsoStage=$(BuildDir)iso_root-train;IsoExtra=" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=train" />
   </Target>
 
   <Target Name="Jitcache" DependsOnTargets="TrainIso" Inputs="$(TrainIso)" Outputs="$(Jitcache)">
@@ -179,21 +203,14 @@
   </Target>
 
   <Target Name="RunIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
-    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(Cmdline)" Output="$(BuildDir)limine-run.conf" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
-             Properties="IsoPath=$(RunIso);IsoConf=$(BuildDir)limine-run.conf;IsoStage=$(BuildDir)iso_root;IsoExtra=$(Jitcache)" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=run" />
   </Target>
 
-  <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
   <Target Name="TestIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
-    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(_TestCmdline)" Output="$(BuildDir)limine-test.conf" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
-             Properties="IsoPath=$(TestIso);IsoConf=$(BuildDir)limine-test.conf;IsoStage=$(BuildDir)iso_root-test;IsoExtra=$(Jitcache)" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=test" />
   </Target>
 
   <Target Name="SystemIso" DependsOnTargets="Images;$(_IsoInputsReady);Jitcache">
-    <OsNetLimineConf Template="$(LimineTemplate)" CommandLine="$(_SystemCmdline)" Output="$(BuildDir)limine-system.conf" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage"
-             Properties="IsoPath=$(SystemIso);IsoConf=$(BuildDir)limine-system.conf;IsoStage=$(BuildDir)iso_root-system;IsoExtra=$(Jitcache)" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=system" />
   </Target>
 </Project>

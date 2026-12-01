@@ -49,30 +49,33 @@
     <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
   </Target>
 
-  <!-- The in-kernel suites (`test` on the kernel command line), BIOS. Test runs boot from their own copies of the data
-       disk, so they do not contend for QEMU's image lock with a run of the normal image. This one keeps its writes, which
-       fsck.fat then checks: the FAT driver must leave a consistent file system behind. The suites run with virtio-vga, so
-       the host's virtio-gpu self-tests (host.virtio_gpu_*) run under both firmwares; the system test keeps the standard
-       VGA, so the terminal on the firmware framebuffer stays covered. -->
+  <!-- The in-kernel suites (`test` on the kernel command line). A run boots the data disk itself under QEMU's snapshot,
+       which leaves the file alone and takes no lock another run would wait for; a run that keeps its writes boots a copy
+       of its own. The suites run with virtio-vga, so the host's virtio-gpu self-tests (host.virtio_gpu_*) run under both
+       firmwares; the system test keeps the standard VGA, so the terminal on the firmware framebuffer stays covered. -->
+  <PropertyGroup>
+    <_KernelSuites>$(_Qemu) --test $(EchoOption) --symbols=$(KernelElf)</_KernelSuites>
+  </PropertyGroup>
+
+  <!-- BIOS. This run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind. -->
   <Target Name="Kernel" DependsOnTargets="TestPrerequisites;Images;TestIso">
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk.img" />
-    <Exec Command="$(_Qemu) --test $(EchoOption) --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
+    <Exec Command="$(_KernelSuites) --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
     <Exec Command="fsck.fat -n $(BuildDir)test-disk.img" />
   </Target>
 
   <Target Name="KernelUefi" DependsOnTargets="TestPrerequisites;Images;TestIso">
-    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk-uefi.img" />
-    <Exec Command="$(_Qemu) --test $(EchoOption) --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)test-disk-uefi.img $(TestIso)"
+    <Exec Command="$(_KernelSuites) --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --disk=$(DataDisk) $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <!-- The in-kernel suites on 1, 2, 4 and 8 CPUs (BIOS), one after another. -->
+  <ItemGroup>
+    <_SmpCount Include="1;2;4;8" />
+  </ItemGroup>
   <Target Name="KernelSmp" DependsOnTargets="Images">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=1" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=2" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=4" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=8" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Kernel" Properties="_ImagesBuilt=true;Smp=%(_SmpCount.Identity)" />
   </Target>
 
   <!-- GC stress (OS-Plan.md §7): a collection every GcStress allocations, generations 0, 1 and 2 in turn, each followed by
@@ -87,14 +90,12 @@
 
   <!-- The normal image, driven through the host's shell and the recovery shell over serial. -->
   <Target Name="SystemTest" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)system-disk.img" />
-    <Exec Command="$(_SystemTest) --log=$(BuildDir)serial-system.log $(OnlyOption) --disk=$(BuildDir)system-disk.img"
+    <Exec Command="$(_SystemTest) --log=$(BuildDir)serial-system.log $(OnlyOption) --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <Target Name="SystemTestUefi" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)system-disk-uefi.img" />
-    <Exec Command="$(_SystemTest) --uefi --log=$(BuildDir)serial-system-uefi.log $(OnlyOption) --disk=$(BuildDir)system-disk-uefi.img"
+    <Exec Command="$(_SystemTest) --uefi --log=$(BuildDir)serial-system-uefi.log $(OnlyOption) --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -102,8 +103,7 @@
        test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
        present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of Check. -->
   <Target Name="GpuTest" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)gpu-disk.img" />
-    <Exec Command="$(_SystemTest) --gpu --log=$(BuildDir)serial-gpu.log $(OnlyOption) --disk=$(BuildDir)gpu-disk.img"
+    <Exec Command="$(_SystemTest) --gpu --log=$(BuildDir)serial-gpu.log $(OnlyOption) --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -129,9 +129,8 @@
       <Output TaskParameter="ExitCode" PropertyName="_VenusStatus" />
     </Exec>
     <Error Condition="'$(_VenusStatus)' != '0' and '$(_VenusStatus)' != '77'" Text="Venus system test failed (exit $(_VenusStatus))." />
-    <Copy Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''" SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)venus-test-disk.img" />
     <Exec Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''"
-          Command="$(_Qemu) --test $(EchoOption) --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --symbols=$(KernelElf) --disk=$(BuildDir)venus-test-disk.img $(TestIso)"
+          Command="$(_KernelSuites) --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --disk=$(DataDisk) $(TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -140,8 +139,7 @@
        Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report/profile-report.cs build/serial-bench.log
        build/kernel/osnet-kernel.elf). -->
   <Target Name="NetBench" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)bench-disk.img" />
-    <Exec Command="$(_SystemTest) --bench $(EchoOption) $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(BuildDir)bench-disk.img"
+    <Exec Command="$(_SystemTest) --bench $(EchoOption) $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -191,6 +189,6 @@
       <_ImageFile Include="$(BuildDir)*.iso;$(Jitcache);$(BuildDir)limine-*.conf;$(BuildDir)*.log;$(BuildDir)*.img;$(Metadata);$(FrameworkList);$(DiskAspNetList);$(DiskAspNetList).stamp" />
     </ItemGroup>
     <Delete Files="@(_ImageFile)" />
-    <RemoveDir Directories="$(KernelOut);$(BuildDir)iso_root;$(BuildDir)iso_root-test;$(BuildDir)iso_root-system;$(BuildDir)iso_root-train" />
+    <RemoveDir Directories="$(KernelOut);@(BootIso->'$(BuildDir)iso_root-%(Identity)')" />
   </Target>
 </Project>
