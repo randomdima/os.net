@@ -44,7 +44,7 @@ What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); o
 - Under TCG on 4 CPUs, cold (`jitcache=off`) → warm (the disk cache a run of the same workload left): boot to the host's shell 8.9–9.1 → 5.3 s under BIOS and 8.9–10.1 → 6.0–6.4 s under UEFI (5.1–5.2 and 5.7–6.1 s with only the boot image's cache); 4-apps/web/Web's first request 4.3–4.6 → 1.4–2.0 s; Roslyn compiling and running `greet.cs` 38.0–38.7 → 20.2–20.8 s; 3-system/io/network/tests/apps/Net's first `HttpClient` exchange 1.4–1.5 → 0.4 s. KVM figures are owed: no KVM on the measuring machine.
 
 **Memory and GC (OS-Plan P7): done, with conservative stacks.**
-- The collector is dotnet/runtime's standalone GC (`src/coreclr/gc`, v11.0.0): generational, compacting, regions, workstation. `1-boot/memory/gc-native/build-native-gc.sh` builds it freestanding into the nucleus; `1-boot/memory/gc-native` is the glue (`GCToOSInterface`, `IGCToCLR`) over the kernel's C# (`Runtime/GcEnvironment.cs`). Any GC knob is `gc.<Key>=<number>` on the kernel command line; the host's shell prints pauses and fragmentation with `gc` (`gc reset` starts a new window).
+- The collector is dotnet/runtime's standalone GC (`src/coreclr/gc`, v11.0.0): generational, compacting, regions, workstation. the `GcLibrary` target of `1-boot/layer.targets` builds it freestanding into the nucleus; `1-boot/memory/gc-native` is the glue (`GCToOSInterface`, `IGCToCLR`) over the kernel's C# (`Runtime/GcEnvironment.cs`). Any GC knob is `gc.<Key>=<number>` on the kernel command line; the host's shell prints pauses and fragmentation with `gc` (`gc reset` starts a new window).
 - The heap is all memory but a fixed reserve (3/8 of what is free at boot, at least 128 MiB, `gc.Reserve` in MiB): mapped at boot into one range and handed to the GC once, never decommitted. The boot log prints both.
 - NativeAOT's card-marking write barriers; per-thread allocation contexts bumped with interrupts off; the GC's handle table and finalization queue. Stacks, registers and TLS are scanned conservatively and pin what they point at; precise roots are left for later (OS-Plan D38).
 - Unloading uses upstream's collectible types: each app context's statics hang off a pinned keeper object, which every live object of its types, delegate into its code and stack word in its code keeps alive.
@@ -197,7 +197,7 @@ What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); o
 - **Binding without IL.**
   - `[RuntimeImport]` binds to the app CoreLib's own `[RuntimeExport]`, else to a kernel export.
   - P/Invokes bind by entry point: to the host's `[AbiExport]` implementation, the engine's, a privileged nucleus entry point (system assemblies only), or a kernel export (the app ABI).
-  - The export table is generated at build time (`2-runtime/abi/exports/gen-export-table.sh`). It includes musl's libm, which the JIT also uses.
+  - The export table is generated at build time (`ExportsObject` in `2-runtime/layer.targets`). It includes musl's libm, which the JIT also uses.
 - **Threads.**
   - `System.Threading.Thread` runs on kernel scheduler threads. Thread creation, the entry point, the stack size and the exit callback bind per domain, so the app cannot replace the kernel's callbacks.
   - `[UnmanagedCallersOnly]` methods compile with reverse P/Invoke frames.

@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 namespace OsNet.Kernel.Execution
 {
     /// <summary>
-    /// The kernel's exported functions by name (the table 2-runtime/abi/exports/gen-export-table.sh generates at build time):
+    /// The kernel's exported functions by name (the table 2-runtime/layer.targets' ExportsObject generates at build time):
     /// what app code's RuntimeImport and P/Invoke declarations bind to when the app domain's own CoreLib does not
     /// provide the function.
     /// </summary>

@@ -31,7 +31,7 @@
 
   <!-- The repository's own rules (Restructure-Plan.md §4.1): folders, layer references, Markdown links. -->
   <Target Name="TreeCheck">
-    <Exec Command="$(_RunFile) common/build/tree-check.cs" />
+    <Exec Command="$(_RunFile) common/build/tools/tree-check.cs" />
   </Target>
 
   <!-- The Venus generator (gen-venus.py, Python over venus-protocol's own analysis; Build-Plan.md §3) and what it reads and

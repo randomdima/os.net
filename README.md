@@ -16,7 +16,7 @@ Boot hands over to the system host, a JIT-compiled Generic Host that runs the sh
 
 ## Layers
 
-The repository is four layers, each depending only on the ones below it, plus `common/` for what spans them ([Restructure-Plan.md](common/Restructure-Plan.md), OS-Plan.md §3.14). Each layer is split into vertical slices; a feature keeps its slice name in every layer it reaches, so its path can be followed down or up. Each folder holds at most six subfolders, and a folder with subfolders holds only its index (`README.md`, build manifests) and docs of its own level (`common/build/tree-check.cs`).
+The repository is four layers, each depending only on the ones below it, plus `common/` for what spans them ([Restructure-Plan.md](common/Restructure-Plan.md), OS-Plan.md §3.14). Each layer is split into vertical slices; a feature keeps its slice name in every layer it reaches, so its path can be followed down or up. Each folder holds at most six subfolders, and a folder with subfolders holds only its index (`README.md`, build manifests) and docs of its own level (`common/build/tools/tree-check.cs`).
 
 | Layer | Holds | Compiled |
 |---|---|---|

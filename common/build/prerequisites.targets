@@ -35,31 +35,6 @@
     <HostTool Include="curl" Role="dev" Fedora="curl" Ubuntu="curl" />
   </ItemGroup>
 
-  <!-- Fails naming every tool of Tools that is not on PATH (or, for one with Files, in none of them), with its packages. -->
-  <UsingTask TaskName="OsNetFindTools" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Tools ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var path = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(new[] { ':' }, StringSplitOptions.RemoveEmptyEntries);
-        var missing = new List<string>();
-        foreach (var tool in Tools)
-        {
-            string files = tool.GetMetadata("Files"), env = tool.GetMetadata("Env");
-            bool found = files.Length > 0
-                ? (env.Length > 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(env))) || files.Split('|').Any(File.Exists)
-                : path.Any(directory => File.Exists(Path.Combine(directory, tool.ItemSpec)));
-            if (!found)
-                missing.Add($"{tool.ItemSpec} (Fedora: {tool.GetMetadata("Fedora")}, Ubuntu: {tool.GetMetadata("Ubuntu")})");
-        }
-        if (missing.Count > 0)
-            Log.LogError("missing on this machine: " + string.Join("; ", missing) + ". README.md, Prerequisites; common/build/prerequisites.targets.");
-        return missing.Count == 0;
-      ]]></Code>
-    </Task>
-  </UsingTask>
-
   <Target Name="BuildPrerequisites" BeforeTargets="Build">
     <OsNetFindTools Tools="@(HostTool->WithMetadataValue('Role', 'build'))" />
   </Target>

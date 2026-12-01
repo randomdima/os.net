@@ -13,6 +13,8 @@
     <BuildDir>build/</BuildDir>
     <KernelOut>$(BuildDir)kernel/</KernelOut>
     <NativeOut>$(BuildDir)native/</NativeOut>
+    <!-- The pinned dotnet/runtime sources (common/build/fetch.targets), read by 1-boot's and 2-runtime's builds. -->
+    <RuntimeSources>$(BuildDir)deps/runtime/</RuntimeSources>
     <BinTfm>$(Configuration)/net11.0</BinTfm>
     <!-- The SDK MSBuild runs in, and the dotnet installation around it. -->
     <SdkDir>$([MSBuild]::NormalizeDirectory('$(MSBuildBinPath)'))</SdkDir>

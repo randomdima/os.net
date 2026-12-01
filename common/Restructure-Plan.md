@@ -352,7 +352,7 @@ Stages 1–4 are pure moves plus path fixes. All risk of changed behaviour sits 
 5. **Splitting UiTests.** Decided: one project, grouped by area inside (engine, interaction, components, hosting).
 6. **System-test case registration.** Decided: neither. The system test boots the whole stack and drives apps of every layer, so by rule 5 it is a cross-layer suite and stays whole in `common/tests`; its steps run in order in one boot, and each names the plan stage it checks.
 7. **Fixtures that reference upper layers.** Decided: rule 5; `Hostile` is in `4-apps/ipc/tests` beside `Greeting`, and `CrossCallTests` in `4-apps/ipc/tests/unit`.
-8. **Index files.** Decided: build manifests (`*.csproj`, `*.mk`, `Directory.Build.*`) count as index files; `common/build/check-structure.py` (since Build-Plan M4 `common/build/tree-check.cs`) allows them.
+8. **Index files.** Decided: build manifests (`*.csproj`, `*.mk`, `Directory.Build.*`) count as index files; `common/build/check-structure.py` (since Build-Plan M4 a C# program, since M9 `common/build/tools/tree-check.cs`) allows them.
 
 ## 12. Progress
 

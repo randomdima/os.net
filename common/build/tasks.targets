@@ -1,135 +1,40 @@
 <Project>
-  <!-- The image build's own small tasks, compiled by MSBuild from the source here (RoslynCodeTaskFactory). -->
+  <!-- The build's own tasks (Build-Plan.md M9): C# files in common/build/tasks, compiled by MSBuild (RoslynCodeTaskFactory,
+       against .NET Standard 2.0) on first use. Imported by OsNet.proj before the layers; 4-apps/common/Vulkan/Shaders.targets
+       declares its own. -->
+  <PropertyGroup>
+    <OsNetTasksDir>$(MSBuildThisFileDirectory)tasks/</OsNetTasksDir>
+    <OsNetTaskFactoryAssembly>$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll</OsNetTaskFactoryAssembly>
+  </PropertyGroup>
 
-  <!-- The app world's framework (2-runtime/layer.targets, FrameworkList): the private libraries first, then every assembly
-       of the pack's lib folder under SmallBytes, the Microsoft.Extensions ones and the named ones, ordinally sorted.
-       The list file is rewritten only when it changes. -->
-  <UsingTask TaskName="OsNetFrameworkList" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <PackDir Required="true" />
-      <PrivateNames ParameterType="System.String[]" Required="true" />
-      <Names ParameterType="System.String[]" Required="true" />
-      <SmallBytes ParameterType="System.Int64" Required="true" />
-      <Output Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var lib = System.IO.Path.Combine(PackDir, "lib", "net11.0");
-        var chosen = new System.Collections.Generic.SortedSet<string>(System.StringComparer.Ordinal);
-        foreach (var file in System.IO.Directory.GetFiles(lib, "*.dll"))
-        {
-            var name = System.IO.Path.GetFileName(file);
-            if (new System.IO.FileInfo(file).Length <= SmallBytes || name.StartsWith("Microsoft.Extensions."))
-                chosen.Add(file);
-        }
-        foreach (var name in Names)
-            chosen.Add(System.IO.Path.Combine(lib, name + ".dll"));
-        var lines = PrivateNames.Select(n => System.IO.Path.Combine(PackDir, "native", n + ".dll")).Concat(chosen);
-        var content = string.Join("\n", lines) + "\n";
-        if (!System.IO.File.Exists(Output) || System.IO.File.ReadAllText(Output) != content)
-            System.IO.File.WriteAllText(Output, content);
-      ]]></Code>
-    </Task>
+  <UsingTask TaskName="OsNetFindTools" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)FindTools.cs" /></Task>
   </UsingTask>
-
-  <!-- A Limine configuration from the template with a command line after its path line; rewritten only when it changes,
-       so the images that take it are not rebuilt needlessly. -->
-  <UsingTask TaskName="OsNetLimineConf" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Template Required="true" />
-      <CommandLine />
-      <Output Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var text = new System.Text.StringBuilder();
-        foreach (var line in System.IO.File.ReadAllLines(Template))
-        {
-            text.Append(line).Append('\n');
-            if (line.TrimStart().StartsWith("path:"))
-                text.Append("    cmdline: ").Append(CommandLine ?? "").Append('\n');
-        }
-        var content = text.ToString();
-        if (!System.IO.File.Exists(Output) || System.IO.File.ReadAllText(Output) != content)
-        {
-            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Output));
-            System.IO.File.WriteAllText(Output, content);
-        }
-      ]]></Code>
-    </Task>
+  <UsingTask TaskName="OsNetFrameworkList" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)FrameworkList.cs" /></Task>
   </UsingTask>
-
-  <!-- Appends a Limine module line for each file the boot image's ramdisk carries, staged under StageDir. -->
-  <UsingTask TaskName="OsNetLimineModules" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Conf Required="true" />
-      <StageDir Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var lines = new System.Collections.Generic.List<string>();
-        foreach (var (dir, pattern) in new[] { ("system", "*.dll"), ("system", "*.metadata"), ("system", "*.psf"),
-                                               ("system", "*.kbd"), ("system", "*.jitcache"), ("apps", "*.dll") })
-        {
-            var files = System.IO.Directory.GetFiles(System.IO.Path.Combine(StageDir, dir), pattern);
-            System.Array.Sort(files, System.StringComparer.Ordinal);
-            foreach (var file in files)
-                lines.Add("    module_path: boot():/" + dir + "/" + System.IO.Path.GetFileName(file));
-        }
-        System.IO.File.AppendAllLines(Conf, lines);
-      ]]></Code>
-    </Task>
+  <UsingTask TaskName="OsNetLimineConf" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)LimineConf.cs" /></Task>
   </UsingTask>
-
-  <!-- A file of Bytes bytes: Text repeated. -->
-  <UsingTask TaskName="OsNetRepeatedText" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Text Required="true" />
-      <Bytes ParameterType="System.Int32" Required="true" />
-      <File Required="true" />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var unit = System.Text.Encoding.ASCII.GetBytes(Text);
-        var data = new byte[Bytes];
-        for (int i = 0; i < data.Length; i++)
-            data[i] = unit[i % unit.Length];
-        System.IO.File.WriteAllBytes(File, data);
-      ]]></Code>
-    </Task>
+  <UsingTask TaskName="OsNetLimineModules" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)LimineModules.cs" /></Task>
   </UsingTask>
-
-  <!-- A SHA-256 stamp of Files (`HASH  PATH` lines, sorted by path, as sha256sum prints them): written, or with Check
-       compared, failing with the files whose hash changed and Hint. -->
-  <UsingTask TaskName="OsNetHashStamp" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-      <Stamp Required="true" />
-      <Check ParameterType="System.Boolean" />
-      <Hint />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        var lines = new System.Collections.Generic.SortedDictionary<string, string>(System.StringComparer.Ordinal);
-        using (var sha = System.Security.Cryptography.SHA256.Create())
-            foreach (var file in Files)
-                lines[file.ItemSpec.Replace('\\', '/')] = System.BitConverter.ToString(sha.ComputeHash(System.IO.File.ReadAllBytes(file.ItemSpec))).Replace("-", "").ToLowerInvariant();
-        var text = string.Concat(lines.Select(l => l.Value + "  " + l.Key + "\n"));
-        if (!Check)
-        {
-            System.IO.File.WriteAllText(Stamp, text);
-            return true;
-        }
-        var recorded = new System.Collections.Generic.Dictionary<string, string>();
-        if (System.IO.File.Exists(Stamp))
-            foreach (var line in System.IO.File.ReadAllLines(Stamp))
-                recorded[line.Substring(66)] = line.Substring(0, 64);
-        var changed = lines.Where(l => !recorded.TryGetValue(l.Key, out var hash) || hash != l.Value).Select(l => l.Key)
-            .Concat(recorded.Keys.Where(k => !lines.ContainsKey(k))).ToList();
-        if (changed.Count > 0)
-            Log.LogError("stale: " + string.Join(", ", changed) + (string.IsNullOrEmpty(Hint) ? "" : "; " + Hint));
-        return changed.Count == 0;
-      ]]></Code>
-    </Task>
+  <UsingTask TaskName="OsNetRepeatedText" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)RepeatedText.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="OsNetHashStamp" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)HashStamp.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="OsNetNativeLibrary" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)NativeLibrary.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="OsNetCMakeSources" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)CMakeSources.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="OsNetMuslSources" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)MuslSources.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="OsNetExportTable" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)ExportTable.cs" /></Task>
   </UsingTask>
 </Project>

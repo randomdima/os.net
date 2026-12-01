@@ -21,9 +21,37 @@
     <Exec Command="clang --target=x86_64-elf -ffreestanding -mno-red-zone -c 1-boot/machine/boot/entry.S -o $(EntryObject)" />
   </Target>
 
+  <!-- The kernel's code generation for native code linked into it (the GC here, RyuJIT in 2-runtime/layer.targets).
+       -fstack-clash-protection: frames larger than a page probe each page, so an overflow hits the stack's guard page
+       instead of skipping over it into neighbouring memory (RyuJIT has multi-KiB frames). -->
+  <PropertyGroup>
+    <KernelCodegen>-O2 -fno-pic -mcmodel=kernel -mno-red-zone -fno-stack-protector -fstack-clash-protection -fno-omit-frame-pointer -ffunction-sections</KernelCodegen>
+    <!-- Upstream's code, compiled as is. -->
+    <NativeUpstreamWarnings>-Wno-invalid-offsetof -Wno-unused-parameter -Wno-unknown-pragmas -Wno-unused-variable -Wno-unused-value
+      -Wno-unused-function -Wno-tautological-compare -Wno-unused-but-set-variable -Wno-unknown-warning-option -Wno-null-conversion -Wno-return-type</NativeUpstreamWarnings>
+    <_GcSrc>$(RuntimeSources)src/</_GcSrc>
+  </PropertyGroup>
+
+  <!-- dotnet/runtime's src/coreclr/gc (GC_SOURCES and GC_WKS_SVR_SOURCES of its CMakeLists.txt) as its standalone build
+       (clrgcexp: BUILD_AS_STANDALONE, regions, conservative mode) configures it, workstation only; and
+       1-boot/memory/gc-native (GCToOSInterface, IGCToCLR and the minipal pieces over the kernel's C# exports). -->
   <Target Name="GcLibrary" DependsOnTargets="FetchRuntimeSources"
-          Inputs="$(RuntimeSources).complete;@(GcNativeSource)" Outputs="$(GcLibrary)">
-    <Exec Command="1-boot/memory/gc-native/build-native-gc.sh $(RuntimeSources) $(NativeOut)" />
+          Inputs="$(RuntimeSources).complete;@(GcNativeSource);$(MSBuildThisFileFullPath);$(OsNetTasksDir)NativeLibrary.cs" Outputs="$(GcLibrary)">
+    <OsNetCMakeSources File="$(_GcSrc)coreclr/gc/CMakeLists.txt" Names="GC_SOURCES;GC_WKS_SVR_SOURCES" Prefix="$(_GcSrc)coreclr/gc/">
+      <Output TaskParameter="Sources" ItemName="_GcSource" />
+    </OsNetCMakeSources>
+    <ItemGroup>
+      <_GcSource Include="1-boot/memory/gc-native/*.cpp" />
+      <_GcJob Include="@(_GcSource)" Compiler="cxx" />
+      <_GcCompiler Include="cxx" Command="clang++ -std=c++17 -fno-rtti -fno-exceptions $(KernelCodegen) -fno-strict-aliasing
+        -DTARGET_AMD64 -DTARGET_64BIT -DTARGET_UNIX -DHOST_AMD64 -DHOST_64BIT -DHOST_UNIX -DUNIX_AMD64_ABI
+        -DBUILD_AS_STANDALONE -DFEATURE_CONSERVATIVE_GC -DUSE_REGIONS -DVERIFY_HEAP -DGC_CONFIG_DRIVEN
+        -DFEATURE_COLLECTIBLE_TYPES -DFEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP -DFEATURE_MANUALLY_MANAGED_CARD_BUNDLES -DNDEBUG -D_FILE_OFFSET_BITS=64
+        -I1-boot/memory/gc-native -I$(_GcSrc)coreclr/gc -I$(_GcSrc)coreclr/gc/env -I$(_GcSrc)native -I$(_GcSrc)coreclr/inc
+        $(NativeUpstreamWarnings) -Wno-switch -Wno-unused-private-field" />
+    </ItemGroup>
+    <OsNetNativeLibrary Sources="@(_GcJob)" Compilers="@(_GcCompiler)" SourceRoots="$(_GcSrc);$(MSBuildProjectDirectory)"
+                        ObjectDir="$(NativeOut)gc-obj" Archive="$(GcLibrary)" />
   </Target>
 
   <Target Name="FetchLimine" DependsOnTargets="FetchArchives" Inputs="$(LimineDir)limine.c" Outputs="$(LimineDir)limine">

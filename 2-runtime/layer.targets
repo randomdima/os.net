@@ -2,7 +2,6 @@
   <!-- 2-runtime's build: the image (OsNet.Kernel over OsNet.Nucleus, RyuJIT and libm, the export table, the link), the
        app world's framework list, reflection metadata, and the engine's IL test fixtures. Imported by OsNet.proj. -->
   <PropertyGroup>
-    <RuntimeSources>$(BuildDir)deps/runtime/</RuntimeSources>
     <!-- The commit of dotnet/runtime's tag v$(OsNetRuntimeVersion) (Directory.Build.props): the fetch checks it. -->
     <OsNetRuntimeCommit>deae2e32bf0e018e09d64597b7c59b62b73bb3ce</OsNetRuntimeCommit>
     <!-- The object file ILC writes for the kernel's static library, before archiving. -->
@@ -14,8 +13,12 @@
     <MuslVersion>1.2.5</MuslVersion>
     <MuslSources>$(BuildDir)deps/musl-$(MuslVersion)/</MuslSources>
     <LibmLibrary>$(NativeOut)libosnet-m.a</LibmLibrary>
-    <!-- The kernel's exported functions by name, for binding JIT-compiled app code to the kernel. -->
+    <!-- The kernel's exported functions by name, for binding JIT-compiled app code to the kernel: RuntimeImport and
+         P/Invoke targets (2-runtime/abi/exports/KernelExports.cs). Exported means a global text symbol with an unmangled
+         name: asm entry points, [RuntimeExport] methods and the C++ glue's C entry points; ILC's mangled method symbols
+         (Namespace_Type__Method) and C++ symbols are left out. -->
     <ExportsObject>$(KernelOut)exports.o</ExportsObject>
+    <KernelExportExclude>__|^_Z|^(OsNet|System|Internal|S_P|unbox|String|Char|Boolean|Bool|Byte|SByte|U?Int(8|16|32|64|Ptr)?|Single|Double|Object|Microsoft)_</KernelExportExclude>
 
     <!-- The app world's framework: NativeAOT's CoreLib and facades as IL, from the runtime pack the kernel's publish
          restores (OS-Plan.md D4: each app domain loads its own CoreLib). -->
@@ -73,19 +76,71 @@
     <OsNetFramework Include="$(BuildDir)bin/System.Private.StackTraceMetadata/$(BinTfm)/System.Private.StackTraceMetadata.dll" />
   </ItemGroup>
 
+  <!-- RyuJIT with the kernel's code generation (2-runtime/code/jit-native/S1-Spike.md): the x64 JIT (JIT_SOURCES,
+       JIT_NATIVE_TARGET_SOURCES and JIT_AMD64_SOURCES of jit/CMakeLists.txt) under the JIT's precompiled header, which
+       is implicit in every JIT translation unit; the GC-info encoder (its own library upstream, gcinfo/) and the JIT-EE
+       wrapper (built like upstream's jitinterface library: its own headers, no JIT PAL) without it; and
+       2-runtime/code/jit-native, os.net's C/C++ runtime, PAL and host glue. C++ uses the host's standard headers
+       (declarations only; nothing from libstdc++ is linked); C is freestanding. -->
+  <PropertyGroup>
+    <_JitSrc>$(RuntimeSources)src/</_JitSrc>
+    <_JitShim>clang++ -std=c++17 -fno-rtti -fexceptions $(KernelCodegen)
+      -DTARGET_AMD64 -DTARGET_64BIT -DTARGET_UNIX -DUNIX_AMD64_ABI -DHOST_AMD64 -DHOST_64BIT -DHOST_UNIX
+      -DFEATURE_NO_HOST -DSELF_NO_HOST -DFEATURE_SIMD -DFEATURE_HW_INTRINSICS -DFEATURE_MASKED_HW_INTRINSICS
+      -DFEATURE_READYTORUN -DFEATURE_CFI_SUPPORT -DJIT_BUILD -DNDEBUG -D_FILE_OFFSET_BITS=64 -D__STDC_FORMAT_MACROS -DPAL_STDCPP_COMPAT
+      -I$(_JitSrc)coreclr/jit -I$(_JitSrc)coreclr/jit/jitstd -I$(_JitSrc)coreclr/inc -I$(_JitSrc)coreclr/jitshared
+      -I$(_JitSrc)coreclr/pal/inc -I$(_JitSrc)coreclr/pal/inc/rt -I$(_JitSrc)native -I$(_JitSrc)coreclr
+      -I$(_JitSrc)coreclr/pal/prebuilt/inc -I$(_JitSrc)coreclr/minipal -I$(_JitSrc)coreclr/tools/aot/jitinterface
+      -I2-runtime/code/jit-native $(NativeUpstreamWarnings)</_JitShim>
+  </PropertyGroup>
   <Target Name="JitLibrary" DependsOnTargets="FetchRuntimeSources"
-          Inputs="$(RuntimeSources).complete;@(JitNativeSource)" Outputs="$(JitLibrary)">
-    <Exec Command="2-runtime/code/jit-native/build-native-jit.sh $(RuntimeSources) $(NativeOut)" />
+          Inputs="$(RuntimeSources).complete;@(JitNativeSource);$(MSBuildThisFileFullPath);$(OsNetTasksDir)NativeLibrary.cs" Outputs="$(JitLibrary)">
+    <OsNetCMakeSources File="$(_JitSrc)coreclr/jit/CMakeLists.txt" Names="JIT_SOURCES;JIT_NATIVE_TARGET_SOURCES;JIT_AMD64_SOURCES" Prefix="$(_JitSrc)coreclr/jit/">
+      <Output TaskParameter="Sources" ItemName="_JitSource" />
+    </OsNetCMakeSources>
+    <ItemGroup>
+      <_JitJob Include="@(_JitSource)" Compiler="cxx" />
+      <_JitJob Include="$(_JitSrc)coreclr/gcinfo/gcinfoencoder.cpp;$(_JitSrc)coreclr/gcinfo/arraylist.cpp;$(_JitSrc)coreclr/gcinfo/simplerhash.cpp" Compiler="shim" />
+      <_JitJob Include="$(_JitSrc)coreclr/tools/aot/jitinterface/jitwrapper.cpp;$(_JitSrc)coreclr/tools/aot/jitinterface/jitinterface.cpp;$(_JitSrc)coreclr/tools/aot/jitinterface/corinfoexception.cpp" Compiler="shim" />
+      <_JitJob Include="2-runtime/code/jit-native/*.cpp" Compiler="cxx" />
+      <_JitJob Include="2-runtime/code/jit-native/*.c" Compiler="cc" />
+      <_JitCompiler Include="shim" Command="$(_JitShim)" />
+      <_JitCompiler Include="cxx" Command="$(_JitShim) -include jitpch.h" />
+      <_JitCompiler Include="cc" Command="clang -std=c11 -ffreestanding $(KernelCodegen) -I2-runtime/code/jit-native -Wno-unused-parameter" />
+    </ItemGroup>
+    <OsNetNativeLibrary Sources="@(_JitJob)" Compilers="@(_JitCompiler)" SourceRoots="$(_JitSrc);$(MSBuildProjectDirectory)"
+                        ObjectDir="$(NativeOut)jit-obj" Archive="$(JitLibrary)" />
   </Target>
 
+  <!-- musl's src/math and src/fenv (fenv is x86_64 asm only) with the kernel's code generation: the C math functions
+       RyuJIT calls (constant folding) and app CoreLib's Math imports bind to, so both get the same results. The linker
+       pulls in only what is referenced. The generated headers are made as musl's Makefile makes them. -->
   <Target Name="LibmLibrary" DependsOnTargets="FetchArchives"
-          Inputs="$(MuslSources).complete;2-runtime/code/jit-native/build-libm.sh" Outputs="$(LibmLibrary)">
-    <Exec Command="2-runtime/code/jit-native/build-libm.sh $(MuslSources) $(NativeOut)" />
+          Inputs="$(MuslSources).complete;$(MSBuildThisFileFullPath);$(OsNetTasksDir)NativeLibrary.cs" Outputs="$(LibmLibrary)">
+    <PropertyGroup>
+      <_LibmInclude>$(NativeOut)libm-include/</_LibmInclude>
+    </PropertyGroup>
+    <MakeDir Directories="$(_LibmInclude)bits" />
+    <Exec Command="sed -f $(MuslSources)tools/mkalltypes.sed $(MuslSources)arch/x86_64/bits/alltypes.h.in $(MuslSources)include/alltypes.h.in &gt; $(_LibmInclude)bits/alltypes.h" />
+    <Exec Command="sed -n -e 's/__NR_/SYS_/p' &lt; $(MuslSources)arch/x86_64/bits/syscall.h.in | cat $(MuslSources)arch/x86_64/bits/syscall.h.in - &gt; $(_LibmInclude)bits/syscall.h" />
+    <OsNetMuslSources MuslDir="$(MuslSources)" Folders="math;fenv">
+      <Output TaskParameter="Sources" ItemName="_LibmSource" />
+    </OsNetMuslSources>
+    <ItemGroup>
+      <_LibmJob Include="@(_LibmSource)" Compiler="cc" />
+      <_LibmCompiler Include="cc" Command="clang --target=x86_64-elf -std=c99 -ffreestanding -nostdinc -fno-builtin -O2 -fno-pic -mcmodel=kernel -mno-red-zone
+        -fno-stack-protector -fno-omit-frame-pointer -ffunction-sections -D_XOPEN_SOURCE=700 -Wno-everything
+        -I$(MuslSources)arch/x86_64 -I$(MuslSources)arch/generic -I$(MuslSources)src/include -I$(MuslSources)src/internal
+        -I$(_LibmInclude) -I$(MuslSources)include" />
+    </ItemGroup>
+    <OsNetNativeLibrary Sources="@(_LibmJob)" Compilers="@(_LibmCompiler)" SourceRoots="$(MuslSources)"
+                        ObjectDir="$(NativeOut)libm-obj" Archive="$(LibmLibrary)" />
   </Target>
 
   <Target Name="ExportsObject" DependsOnTargets="EntryObject;LibmLibrary"
-          Inputs="$(EntryObject);$(KernelObject);$(LibmLibrary);2-runtime/abi/exports/gen-export-table.sh" Outputs="$(ExportsObject)">
-    <Exec Command="2-runtime/abi/exports/gen-export-table.sh $(KernelOut)exports.S $(EntryObject) $(KernelObject) $(LibmLibrary)" />
+          Inputs="$(EntryObject);$(KernelObject);$(LibmLibrary);$(MSBuildThisFileFullPath);$(OsNetTasksDir)ExportTable.cs" Outputs="$(ExportsObject)">
+    <Exec Command="llvm-nm --defined-only -g $(EntryObject) $(KernelObject) $(LibmLibrary) &gt; $(KernelOut)exports.nm 2&gt;/dev/null" />
+    <OsNetExportTable NmFile="$(KernelOut)exports.nm" Exclude="$(KernelExportExclude)" Output="$(KernelOut)exports.S" />
     <Exec Command="clang --target=x86_64-elf -c $(KernelOut)exports.S -o $(ExportsObject)" />
   </Target>
 

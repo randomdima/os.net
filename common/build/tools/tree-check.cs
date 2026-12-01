@@ -12,8 +12,8 @@
 //   packages:  the README's prerequisites name every Fedora package, and CI's workflow every Ubuntu package, of the build
 //              and test roles in common/build/prerequisites.targets.
 //
-//   common/build/tree-check.cs            fail on a violation (dotnet build -t:TreeCheck)
-//   common/build/tree-check.cs --report   list them, exit 0
+//   common/build/tools/tree-check.cs            fail on a violation (dotnet build -t:TreeCheck)
+//   common/build/tools/tree-check.cs --report   list them, exit 0
 
 using System;
 using System.Collections.Generic;
