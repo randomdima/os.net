@@ -443,3 +443,9 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **HID:** boot keyboards and mice are set to the boot protocol with idle 0, and eight interrupt transfers stay queued on each; keyboard reports become key presses and releases by HID usage, mouse reports motion, buttons and the wheel, into the input service, which types into the shell.
 - **Evidence:** the device-like machine now has a full-speed hub on xHCI with a USB keyboard and mouse behind it (`port 5: 0409:55aa, Full speed, slot 1, hub, 8 ports`; `port 5.1: … keyboard`; `port 5.2: … mouse`). `KernelDevice` types `input` on that keyboard and passes when the shell's answer lists the hub, keyboard and mouse. Unit tests cover the rings' cycle bits and wrap, the contexts' fields, descriptors, hub status and boot reports.
 - **Left for the device:** the handover from firmware (QEMU's controller has no legacy support), 64-byte contexts and scratchpads, high-speed hubs with transaction translators, and the receivers themselves.
+
+**H2, on the device (2026-12-01).** The user booted the stick's host entry: the USB keyboard types into the shell through the xHCI driver.
+
+- That is the device's own controller, its receiver behind a USB 2 hub, so a full-speed device through a high-speed hub's transaction translator, and HID boot reports into the input service. The 8042 emulation no longer matters for typing.
+- Not reported: the screen's `xhci` lines (which handover path ran, the context size, scratchpads) and `input`'s list, so the mouse and the other controllers are unconfirmed (Tech-Debt S88, narrowed).
+- The reboot entry (reset through port `0xB2`) is still not reported (Tech-Debt S84).
