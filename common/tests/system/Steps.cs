@@ -185,6 +185,9 @@ namespace OsNet.SystemTest
                                                           "vulkan: swapchain 1280x800 (blob scanout): ", "frames shown, interval 1", " 0 errors",
                                                           "htmlview: frame on the app thread (update to presented): median ", "htmlview exited with 0"],
                 Before: MeasureHostLoad),
+            // The UI engine's GPU time per frame, from its timestamps around each frame's commands (GPU-Perf-Plan.md F0).
+            new("run htmlview /disk/pages/08-states.html 1 --offscreen --frames 120", ["off screen over 120 frames", "GPU per frame: median ", "htmlview exited with 0"],
+                Before: MeasureHostLoad),
             // Components-Plan.md U4.1: a C# app on the UI host, driven by keyboard: its handlers switch the theme, resize, save.
             new("run settings 5", ["on the screen", "settings: theme dark", "settings: saved Ann, 18 px, dark, notifications on", "settings exited with 0"],
                 P, B("first frame presented"), DriveSettings()),

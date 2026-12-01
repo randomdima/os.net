@@ -69,8 +69,11 @@ namespace OsNet.GpuHarness
             // The GPU's own time per frame, from timestamps around each frame's commands (GPU-Perf-Plan.md F0).
             new("gpu_frame_cubes_ms", "run cubes 3 --check", @"cubes: frame \d+: .*?, gpu ([\d.]+) ms", "ms", "lower", 1.5, 0.05, "gpu"),
             new("gpu_frame_text3d_ms", "run text3d 3 --check", @"text3d: frame \d+: .*?, gpu ([\d.]+) ms", "ms", "lower", 1.5, 0.2, "gpu"),
+            new("gpu_frame_ui_ms", "run htmlview /disk/pages/08-states.html 1 --offscreen --frames 120", @"htmlview:   GPU per frame: median ([\d.]+) ms", "ms", "lower", 1.5, 0.05, "gpu"),
             // A continuous app that waits for each frame to be shown before drawing the next (GPU-Perf-Plan.md F3).
             new("present_to_shown_paced_ms", "run triangle 3 --paced", @"swapchain 1280x800 \(blob scanout\): .*?present to shown ([\d.]+) ms", "ms", "lower", 1.5, 1.0, "gpu"),
+            // The UI engine's continuous motion, paced the same way by its host (Blazor Native's Tech-Debt S64).
+            new("present_to_shown_ui_ms", "run htmlview /disk/pages/motion.html 4", @"swapchain 1280x800 \(blob scanout\): .*?present to shown ([\d.]+) ms", "ms", "lower", 1.5, 1.0, "gpu"),
             // Presents that say what changed (GPU-Perf-Plan.md F4): the triangle's square, about half the screen.
             new("show_damage_ms", "run triangle 3 --damage", @"swapchain 1280x800 \(blob scanout\): .*?show ([\d.]+) ms", "ms", "lower", 2.0, 0.5, "gpu"),
             new("copy_path_damage_rows_ms", "run triangle 3 --damage", @"swapchain 1280x800 \(copy\): .*?copying rows ([\d.]+) ms", "ms", "lower", 2.0, 0.2, "gpu"),

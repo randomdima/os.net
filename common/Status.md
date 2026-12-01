@@ -14,10 +14,10 @@ What each milestone and phase delivered. The plan is [OS-Plan.md](OS-Plan.md); o
 - V5: a harness for all of it. Five samples share their Vulkan glue (`4-apps/common/Vulkan`): `vkcompute`, and four scenes on a swapchain (`triangle`; `cubes`, new: depth, an indexed and instanced draw, blending; `mandelbrot` and `text3d`, which moved from copying into the screen to the swapchain), each with `--frame N` (a still), `--offscreen`, `--size` and `--dump`. `dotnet build -t:VenusTest` compares every scene with a reference image rendered by the host's own RADV from the same assemblies (`4-apps/graphics/tests/reference`), off screen, from the swapchain and as the scanout shows it, and judges nineteen measurements (thirteen at V5) against `4-apps/graphics/tests/harness/gpu-baseline.json` only when the host's GPU is quiet. It skips, saying why, without KVM, a render node or Venus.
 
 **The shared GPU parts' performance ([GPU-Perf-Plan.md](../3-system/graphics/GPU-Perf-Plan.md)): done.**
-- F0: timestamp query pools in the front end and Venus; the samples report the GPU's time per frame (text3d about 1 ms, cubes 0.07 ms), and the harness judges two of them.
+- F0: timestamp query pools in the front end and Venus; the samples report the GPU's time per frame (text3d about 1 ms, cubes 0.07 ms), and so does the UI engine (0.013 ms for a page of states); the harness judges three of them.
 - F1: each swapchain's presenter is a blocking thread of its own, so no frame waits for the thread pool; the presentation port's show blocks until the device has taken the frame.
 - F2: one refresh clock per display, at its EDID's rate (75 Hz under egl-headless); FIFO now paces there.
-- F3: `VK_KHR_present_id` and `VK_KHR_present_wait`; a sample that waits for each frame to be shown before drawing the next sees it 13 ms after presenting it at 75 Hz, against 26 ms with plain FIFO.
+- F3: `VK_KHR_present_id` and `VK_KHR_present_wait`; a sample that waits for each frame to be shown before drawing the next sees it 13 ms after presenting it at 75 Hz, against 26 ms with plain FIFO. The UI engine's continuous motion paces the same way since 2026-12-01.
 - F4: `VK_KHR_incremental_present`; the port copies and flushes only what changed. Under QEMU's egl-headless display neither the flush nor the copy got cheaper for the triangle's square (the display redraws whole, the copy costs per row).
 - F5, F6: measured and not built (a present's own submission is 0.03 ms of a 13 ms frame; the raster scenes' GPU time is under 0.1 ms per frame). F7: the free small items.
 

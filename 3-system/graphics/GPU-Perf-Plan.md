@@ -235,7 +235,7 @@ The order is measurement first (F0), so that every later stage reports GPU time 
   | triangle | 0.03 ms |
 
   The baseline gained `gpu_frame_cubes_ms` and `gpu_frame_text3d_ms`.
-- **UI engine: left for the next package.** Blazor Native's htmlview prints its GPU time per frame off screen (`--frames N`, since its commit 5df0417). The package os.net pins predates that, and the Blazor Native checkout had uncommitted work in progress, so it was not repacked. The step and its metric (`gpu_frame_ui_ms`, htmlview on `08-states.html`) come with the next pinned package (Tech-Debt T25).
+- **UI engine (2026-12-01, with the Blazor Native package of its commit c114cce).** `run htmlview /disk/pages/08-states.html 1 --offscreen --frames 120` prints the engine's GPU time per frame: median 0.013 ms (p90 0.017, of which the clear 0.004) at 640×400, fills 0.010, borders 0.009, glyphs 0.006 ms drawn alone; the app thread 0.227 ms per frame, 0 B allocated. The baseline gained `gpu_frame_ui_ms`.
 
 **F1 result (done, 2026-11-30).** A swapchain's presenter is a thread of its own that blocks; no frame waits for a thread-pool worker.
 
@@ -257,7 +257,7 @@ The order is measurement first (F0), so that every later stage reports GPU time 
 - **Not chosen yet:** `VK_EXT_present_mode_fifo_latest_ready` (§8). Present wait covers the apps measured here; MAILBOX covers the rest.
 - **Samples.** `--paced`: before each frame the presenter waits until the frame before it was shown, then acquires, records and presents. The samples' device enables both extensions where offered (on a device without them, `--paced` is plain FIFO).
 - **Measured** (`run triangle 3 --paced`, 75 Hz under egl-headless): present to shown 13.22 ms at the full 75 frames a second (interval 13.31 ms, sd 0.57), against 26.39 ms for plain FIFO with two frames queued and 1.78 ms for MAILBOX, which renders about 9,600 frames a second to show 75. The baseline gained `present_to_shown_paced_ms`.
-- **Left: the UI engine.** Blazor Native's loop (its glue's `Presentation.cs`) should present with ids and wait like the samples where the extension is offered; that is Blazor Native's work, under its own instructions (its Tech-Debt S64), and comes to os.net with its next package (T25).
+- **The UI engine (2026-12-01).** Blazor Native's host draws each frame once the one before it is shown where the device offers present wait and the platform has no signal of its own (its Tech-Debt S64), so on os.net with the package of its commit c114cce. The motion page (`run htmlview /disk/pages/motion.html 4`, FIFO) shows 302 frames in 4 s, interval 13.33 ms (sd 0.51), present to shown 13.15 ms against FIFO's 26.39 ms; the app thread's frame 0.097 ms (median). This is the first platform that ran S64's pacing. The baseline gained `present_to_shown_ui_ms`.
 - **Next on latency.** A paced frame is drawn right after the previous one is shown and then waits most of a refresh to be shown. Drawing it later, a few milliseconds before the refresh it is meant for, would bring present to shown down to about the draw plus the show (2–3 ms here); that needs the app to know when the next refresh is (`VK_GOOGLE_display_timing`'s or present timing's job), and is not started.
 
 **F4 result (done, 2026-11-30).** Presents can say what changed, and the port copies and flushes only that; on the virtual track it saves nothing measurable yet.
