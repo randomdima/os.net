@@ -64,6 +64,20 @@ namespace OsNet.Drivers.Pci
         public object Start(PciFunction function, IServiceProvider services) => new VirtioNet(function);
     }
 
+    /// <summary>Realtek RTL8125 2.5 GbE controllers as <see cref="INetworkInterface"/>s named <c>net0</c>, … (Hardware-Plan.md H3).</summary>
+    /// <remarks>A variant it does not know fails to start, logged; whoever resolves the interface carries on without it.</remarks>
+    public sealed class Rtl8125Driver : IPciDriver
+    {
+        public string Name => "rtl8125";
+        public string DevicePrefix => "net";
+        public Type ServiceType => typeof(INetworkInterface);
+
+        public bool Matches(PciFunctionInfo function) => Realtek.Rtl8125.Matches(function.VendorId, function.DeviceId);
+
+        public object Start(PciFunction function, IServiceProvider services)
+            => new Realtek.Rtl8125(function, services.GetService<ILoggerFactory>()?.CreateLogger("OsNet.Drivers.Realtek") ?? NullLogger.Instance);
+    }
+
     /// <summary>virtio-gpu displays (virtio-gpu-pci and virtio-vga) as <see cref="VirtioGpu"/>s named <c>gpu0</c>, <c>gpu1</c>, …</summary>
     public sealed class VirtioGpuDriver : IPciDriver
     {

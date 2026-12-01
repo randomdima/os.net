@@ -24,12 +24,16 @@ namespace OsNet.Host
 
         public int DhcpAttempts { get; set; } = 3;
 
+        /// <summary>How long DHCP waits for an interface's link to come up (a cable, autonegotiation) before trying anyway.</summary>
+        public int LinkWaitSeconds { get; set; } = 10;
+
         public DnsResolverOptions Dns { get; set; } = new DnsResolverOptions();
     }
 
     /// <summary>
     /// Attaches the configured interface to the system's network stack when the host starts and gets it an address by
-    /// DHCP, in the background unless asked to wait; detaches it when the host stops.
+    /// DHCP once its link is up, in the background unless asked to wait; detaches it when the host stops. An interface
+    /// whose driver fails to start is logged, and the network is then loopback only.
     /// </summary>
     internal sealed class NetworkService(IServiceProvider services, NetworkStack stack, DnsResolver resolver, IOptions<NetworkOptions> options,
         ILogger<NetworkService> logger) : IHostedService
@@ -44,7 +48,15 @@ namespace OsNet.Host
         {
             NetworkOptions settings = options.Value;
             resolver.Options = settings.Dns;
-            _interface = services.GetKeyedService<INetworkInterface>(settings.Interface);
+            try
+            {
+                _interface = services.GetKeyedService<INetworkInterface>(settings.Interface);
+            }
+            catch (Exception e)                                 // a driver that refused its device must not stop the host
+            {
+                logger.LogWarning("{Interface}: not started: {Type}: {Message}; only loopback works", settings.Interface, e.GetType().Name, e.Message);
+                return Task.CompletedTask;
+            }
             if (_interface == null)
             {
                 logger.LogWarning("No network interface {Interface}; only loopback works", settings.Interface);
@@ -61,6 +73,7 @@ namespace OsNet.Host
         private void Configure(NetworkOptions settings)
         {
             ThreadRoles.Set(ThreadRoles.Role.Service);
+            WaitForLink(settings);
             for (int attempt = 1; attempt <= settings.DhcpAttempts && !_stopping; attempt++)
             {
                 if (stack.ConfigureByDhcp(DhcpTimeoutMilliseconds))
@@ -73,6 +86,17 @@ namespace OsNet.Host
             }
             if (!_stopping)
                 logger.LogWarning("{Interface}: no DHCP answer after {Attempts} attempts", settings.Interface, settings.DhcpAttempts);
+        }
+
+        private void WaitForLink(NetworkOptions settings)
+        {
+            if (_interface is not INetworkLink link || link.LinkUp)
+                return;
+            long deadline = Environment.TickCount64 + settings.LinkWaitSeconds * 1000L;
+            while (!link.LinkUp && !_stopping && Environment.TickCount64 < deadline)
+                Thread.Sleep(100);
+            if (!link.LinkUp && !_stopping)
+                logger.LogWarning("{Interface}: no link after {Seconds} s; trying DHCP anyway", settings.Interface, settings.LinkWaitSeconds);
         }
 
         public Task StopAsync(CancellationToken cancellationToken)

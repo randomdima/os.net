@@ -25,7 +25,8 @@ namespace OsNet.Qemu
               --gdb                start paused, with the GDB stub on :1234
               --tcg                QEMU's emulator even where KVM is usable
               --device             the device-like machine (Hardware-Plan.md §4): UEFI, 16 CPUs, 24 GiB, no serial
-                                   port, no i8042, no NIC or disk, 2560x1440; --smp overrides the CPUs
+                                   port, no i8042, no disk, virtio-net for the device's NIC, 2560x1440; --smp
+                                   overrides the CPUs
               --test               headless; the run passes when the guest does what --expect says (exit 0), fails on
                                    its isa-debug-exit failure status or the timeout; the guest's disk writes are
                                    dropped unless --keep-disk-writes
@@ -33,7 +34,8 @@ namespace OsNet.Qemu
                                    (test) poweroff (the default): the guest powers off through ACPI; reboot: it resets
                                    (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
                                    screen and the guest is still up 30 s later (with --device, beside the boot's
-                                   and the host's log lines, and "input" typed on the USB keyboard answered)
+                                   and the host's log lines, the DHCP lease, and "input" typed on the USB keyboard
+                                   answered)
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -60,9 +62,11 @@ namespace OsNet.Qemu
 
         /// <summary>
         /// What the host's terminal must show beside the prompt on a machine without serial, where the screen is the log
-        /// (Hardware-Plan.md H1): a nucleus line from before it took the screen, and a host line logged after.
+        /// (Hardware-Plan.md H1): a nucleus line from before it took the screen, a host line logged after, and the DHCP
+        /// lease from QEMU's user network, the line the device's screen shows for its own (H3).
         /// </summary>
-        private static readonly string[] ScreenOnlyLog = ["os.net: boot ok", "OsNet.Host.ShellService: Shell ready"];
+        private static readonly string[] ScreenOnlyLog = ["os.net: boot ok", "OsNet.Host.ShellService: Shell ready",
+            "OsNet.Host.NetworkService: net0: 10.0.2.15/24 via DHCP, gateway 10.0.2.2"];
 
         /// <summary>
         /// Typed on the device-like machine's USB keyboard once the prompt shows (Hardware-Plan.md H2), and what its answer
@@ -106,7 +110,7 @@ namespace OsNet.Qemu
             string invalid = unknown != null ? $"unknown option --{unknown}"
                 : gpuOption is not (null or "2d" or "venus") ? $"--gpu={gpuOption}: 2d or venus"
                 : expect is not ("poweroff" or "reboot" or "prompt") ? $"--expect={expect}: poweroff, reboot or prompt"
-                : device && (gpuOption != null || options.ContainsKey("disk") || options.ContainsKey("echo")) ? "--device has no GPU, disk or network to give"
+                : device && (gpuOption != null || options.ContainsKey("disk") || options.ContainsKey("echo")) ? "--device takes no --gpu, --disk or --echo"
                 : null;
             if (invalid != null)
             {

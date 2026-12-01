@@ -68,9 +68,10 @@ namespace OsNet.Qemu
 
         /// <summary>
         /// The device-like machine (Hardware-Plan.md §4), the rehearsal before a run on the Ryzen 7 255 mini PC: UEFI,
-        /// no serial port, no i8042, no isa-debug-exit, no NIC, disk or virtio input, a USB keyboard and mouse behind a
-        /// hub on xHCI as the device's receivers are (for the firmware, Limine's menu and the host's xHCI driver,
-        /// Hardware-Plan.md H2), the standard VGA at the device's 2560×1440. <see cref="Memory"/> and <see cref="Smp"/> should be its 24 GiB and 16 CPUs.
+        /// no serial port, no i8042, no isa-debug-exit, no disk or virtio input, a USB keyboard and mouse behind a hub on
+        /// xHCI as the device's receivers are (for the firmware, Limine's menu and the host's xHCI driver,
+        /// Hardware-Plan.md H2), the standard VGA at the device's 2560×1440, and virtio-net on QEMU's user network in
+        /// place of the device's RTL8125, which QEMU does not model (H3), so the host's DHCP runs as it will there. <see cref="Memory"/> and <see cref="Smp"/> should be its 24 GiB and 16 CPUs.
         /// </summary>
         public bool Device { get; init; }
 
@@ -140,7 +141,9 @@ namespace OsNet.Qemu
         [
             "-machine", "q35,i8042=off", "-cpu", "max,host-cache-info=on", "-m", Memory, "-smp", Smp,
             "-cdrom", Image, "-boot", "order=d", "-no-reboot",
-            "-serial", "none", "-parallel", "none", "-nic", "none",
+            "-serial", "none", "-parallel", "none",
+            "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
+            "-netdev", HttpPort != 0 ? $"user,id=net0,hostfwd=tcp:127.0.0.1:{HttpPort}-:8080" : "user,id=net0",
             "-vga", "none", "-device", "VGA,xres=2560,yres=1440",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
             "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",

@@ -21,6 +21,12 @@ namespace OsNet.Devices
         bool Send(ReadOnlySpan<byte> frame);
     }
 
+    /// <summary>An interface with a physical link that can be down (no cable, negotiation not done); one without this is always up.</summary>
+    public interface INetworkLink
+    {
+        bool LinkUp { get; }
+    }
+
     /// <summary>What an <see cref="INetworkInterface"/> hands received frames to.</summary>
     public interface IFrameReceiver
     {

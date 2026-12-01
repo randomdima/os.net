@@ -60,7 +60,7 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
 - **Timers.** The TSC frequency comes from Limine, with the PIT as the fallback (`1-boot/machine/time/Tsc.cs`); both exist here.
 - **Interrupts.** Devices get MSI-X only (`1-boot/devices/pci/MsiX.cs`). Every device the basics need has it.
 - **Drivers.**
-  - The host matches virtio devices only (`3-system/common/OsNet.Drivers/Pci/PciDrivers.cs`).
+  - The host matched virtio devices only (`3-system/common/OsNet.Drivers/Hardware/PciDrivers.cs`). Since H2 it also drives xHCI, and since H3 the RTL8125.
   - It already carries on without a disk (`StorageService` logs and skips) and without a network interface (`NetworkService`: loopback only).
 - **Apps.**
   - `4-apps/web/Httpd` is a ramdisk app, and `Apps:Start` starts apps from the kernel command line (`AppManager`).
@@ -117,8 +117,9 @@ There's no serial port, so the log has to go somewhere else.
 
 The RTL8125 has no public datasheet.
 
-- **OpenBSD's `rge(4)` (ISC) as the reference. Recommended.** It supports the RTL8125 family, including its PHY setup tables, which can be ported with notices (OS-Plan §5.4). FreeBSD's port of it is a second reading.
-- **Linux `r8169`** (GPL) may be read for behaviour only. Its PHY patches come as `linux-firmware` blobs (`rtl_nic/`), which only a decision would add (§8).
+- **OpenBSD's `rge(4)` (ISC) as the reference. Chosen (H3).** It supports the RTL8125 family. Its code, PHY setup sequences and PCIe PHY tables are ISC and were ported with notices (OS-Plan §5.4). FreeBSD's port of it is a second reading.
+- **Its microcode is not ISC.** `rge`'s MAC and PHY patch tables are Realtek's, under a notice that permits redistribution only (`sys/dev/microcode/rge/rge-license`, since 2026-10-13; earlier the same tables sat in `if_rgereg.h`). Those are the same terms as `linux-firmware`'s `rtl_nic/` files. Either needs a decision (§8).
+- **Linux `r8169`** (GPL) may be read for behaviour only. It runs these chips without their firmware file when the file is missing.
 
 ### 3.5 The admin page
 
@@ -148,7 +149,8 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **A device-like QEMU machine.** Before each device run, the same image boots in QEMU configured as close to this machine as QEMU allows:
   - UEFI, 16 CPUs, 24 GiB;
   - no serial port, and no i8042 where QEMU's machine can drop it;
-  - `qemu-xhci` with a USB keyboard and mouse behind a hub (since H2), and NVMe when H7 arrives.
+  - `qemu-xhci` with a USB keyboard and mouse behind a hub (since H2), and NVMe when H7 arrives;
+  - virtio-net on QEMU's user network in place of the RTL8125, which QEMU does not model (since H3), so DHCP runs as on the device.
 
   It catches everything that doesn't need the real device, and it becomes a variant in the matrix tier.
 - **Probe, don't assume.** Each legacy device is probed, or declared by firmware, before the nucleus depends on it: the i8042, the UART and the PIT. QEMU's test devices are touched only when the machine is known to be QEMU. The test that decides this is an implementation choice (§8).
@@ -171,7 +173,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 
   Each stage that touches these handles them (§6).
 - **Device data in the repository.** The captured ACPI tables (FADT, MADT, MCFG, HPET, the DSDT and SSDTs), the PCI list and HID report descriptors may become unit-test data. These files never enter it: SMBIOS, MSDM (it holds the Windows product key), EDID, MAC addresses, and serial numbers of any kind.
-- **Firmware blobs.** None is needed through H7, except possibly the RTL8125's PHY patches (§3.4). The GPU's firmware follows GPU-Plan §4.1.
+- **Firmware blobs.** None is needed through H7, except possibly the RTL8125's MAC and PHY patches (§3.4, §8): the driver loads none until that decision. The GPU's firmware follows GPU-Plan §4.1.
 - **Licences** as OS-Plan §5.4: specifications and permissive sources may be ported; Linux is read for behaviour only.
 
 ## 5. Stages
@@ -253,6 +255,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - the MAC address read from the chip, and never written into docs.
 - It plugs into `INetworkInterface`. The existing stack, DHCP and DNS run unchanged.
 - QEMU has no model of this chip. The driver's ring and descriptor logic is unit-tested against a fake device; the rest is tested on the device.
+- Its microcode is the user's decision (§8): it was found not to be ISC, so the driver loads none.
 
 **H4: ASP.NET on the device.**
 
@@ -355,7 +358,9 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 
 - **AML:** the narrow `_S5` reader and then a managed interpreter (recommended), or uACPI, which needs an explicit exception to the project's direction.
 - ~~**Detecting QEMU,** for its test devices~~: settled in H1 as the implementation choice §4 allows. The CPUID hypervisor bit, then fw_cfg's signature ("QEMU" at port 0x510), touched only under a hypervisor. A command-line flag would need an image per machine (Tech-Debt B8), and the hypervisor bit alone also names other hypervisors.
-- **RTL8125 PHY patches:** ported from `rge(4)` (recommended), or taken from `linux-firmware`.
+- **RTL8125 microcode (the MAC and PHY patches), the user's decision.** H3 found that `rge(4)`'s tables are not ISC: they are Realtek's data under "permission is hereby granted for the distribution of this firmware data in hexadecimal or equivalent format, provided this copyright notice is accompanying it" (`sys/dev/microcode/rge/rge-license`; OpenBSD moved them out of `if_rgereg.h` on 2026-10-13 and has loaded them from `/etc/firmware` since 2026-10-27). `linux-firmware`'s `rtl_nic/` files carry the same terms. Neither is an open-source licence with no further conditions (OS-Plan §5.4). The options:
+  - **No microcode** (what H3 built): the chip runs its ROM code, or a patch that firmware or another OS loaded since power-on. `r8169` does the same when its firmware file is missing. Whether link and 2.5 Gb/s are reliable this way is what the device shows; the driver logs the PHY's code version beside the one `rge`'s patch leaves.
+  - **Realtek's data under Realtek's notice,** from `rge`'s `rgemcode.h` or from `linux-firmware`: an exception to OS-Plan §5.4 for firmware data, as GPU-Plan §4.1 will need for the GPU. It would be loaded as `rge` loads it, before the PHY setup.
 - **The admin server and its security:** Remote-Diagnostics-Plan.md.
 - **Network boot:** Limine over PXE and TFTP, or UEFI HTTP boot; the server tool; and power control for a hung device.
 - **The data partition:** a type of our own that Windows ignores, or a Windows-visible one with Fast Startup off; how files reach it (built on the development machine and copied over the network, or written from Windows); and whether os.net boots from the NVMe, and from which partition.
@@ -449,3 +454,13 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - That is the device's own controller, its receiver behind a USB 2 hub, so a full-speed device through a high-speed hub's transaction translator, and HID boot reports into the input service. The 8042 emulation no longer matters for typing.
 - Not reported: the screen's `xhci` lines (which handover path ran, the context size, scratchpads) and `input`'s list, so the mouse and the other controllers are unconfirmed (Tech-Debt S88, narrowed).
 - The reboot entry (reset through port `0xB2`) is still not reported (Tech-Debt S84).
+
+**H3, QEMU part (2026-12-01).** An RTL8125 driver (`3-system/common/OsNet.Drivers/Realtek`), ported from OpenBSD's `rge(4)` (`if_rge.c` 1.50, `if_rgereg.h` 1.22, ISC; the folder's README.md), never run on the device (Tech-Debt S90; its gaps S91).
+
+- **Matching and identification:** `10ec:8125` and the Killer E3000 (`10ec:3000`) as `net0`…. The variant comes from TxConfig's revision bits: RTL8125A (MAC version 0x609), B (0x641), D (0x688, 0x689). An RTL8126, an RTL8127 or an unknown version is logged with its TxConfig and refused; the network service logs that `net0` did not start and the host carries on with loopback.
+- **Setup, as `rge_init` for one queue:** D0; ASPM off; registers from BAR 2; leaving out-of-band mode; PHY power; the MAC MCU's breakpoints cleared; the PCIe PHY tables; the PHY setup sequence of each variant; the station address from the chip (the backup registers at 0x19e0 first, as `rge` reads it); autonegotiation of every speed to 2.5 Gb/s with pause.
+- **Rings and interrupts:** 256 receive and 256 transmit descriptors of 32 bytes with 2 KiB buffers, in DMA memory, one frame per transmit descriptor. Frames under 60 bytes are padded, and short PTP-port UDP frames on the A and B too (`rge`'s transmit-hang workaround). Frames that span receive descriptors are dropped. One MSI-X vector drives a service thread, which acknowledges the interrupt status, drains and refills the receive ring, reclaims the transmit ring, and reads the link on a change and every second. A system error, or a transmit ring stuck for 5 s, restarts the chip.
+- **On the screen:** one `rtl8125` line with the variant, MAC version, PCI revision, MSI-X or polled, and the PHY's code version beside the one `rge`'s patch would leave. Then `link up, 2500 Mb/s, full duplex` (or whatever was negotiated) on each change, and the network service's `net0: ADDRESS/PREFIX via DHCP, gateway …`. The network service now waits up to `Network.LinkWaitSeconds` (10 s) for an interface's link before DHCP (`INetworkLink`).
+- **Microcode:** none loaded. `rge`'s tables turned out to be Realtek's, redistribution-only (§8, the user's decision).
+- **Evidence in QEMU:** QEMU has no RTL8125. Unit tests (`3-system/io/network/tests/unit/Rtl8125Tests.cs`) run the setup and service rounds against a model of the chip's registers (the indirect registers' handshakes, PHY SRAM, reset, write-one-to-clear status) and of its side of the rings. They cover the variants, ownership bits and EOR, wrap-around, a full ring, refill, multi-descriptor, error and runt frames, transmit completion and errors, padding, link changes by interrupt and by poll, and restarts. The device-like machine has virtio-net in the RTL8125's place, and `KernelDevice`'s host run now requires `net0: 10.0.2.15/24 via DHCP, gateway 10.0.2.2` on its screen; the RTL8125 driver finds no device there and stays out of the way.
+- **Left for the device:** everything the chip does (S90). Boot the stick's host entry with a cable to a DHCP router, read the three lines, ping the address and fetch from `httpd`.

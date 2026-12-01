@@ -146,8 +146,19 @@ namespace OsNet.Drivers.Hardware
         public Span<byte> Span(ulong offset, int bytes) => new Span<byte>(At(offset, (ulong)bytes), bytes);
     }
 
+    /// <summary>A device's registers by offset, at the access's own width: MMIO, or a test's model of the device.</summary>
+    public interface IRegisterSpace
+    {
+        byte Read8(uint offset);
+        ushort Read16(uint offset);
+        uint Read32(uint offset);
+        void Write8(uint offset, byte value);
+        void Write16(uint offset, ushort value);
+        void Write32(uint offset, uint value);
+    }
+
     /// <summary>Device registers: volatile accesses of exactly the given width (OS-Plan.md §5.2), checked against the region.</summary>
-    public sealed unsafe class MmioRegion(byte* address, uint length)
+    public sealed unsafe class MmioRegion(byte* address, uint length) : IRegisterSpace
     {
         public uint Length => length;
 

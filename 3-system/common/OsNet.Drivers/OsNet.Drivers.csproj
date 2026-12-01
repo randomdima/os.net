@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Drivers in the host world (OS-Plan.md §3.4, §3.5): hardware capabilities from the nucleus, the PCI enumerator with
-       driver matching, virtio, virtio-blk, virtio-net, virtio-gpu, xHCI with hubs and HID boot keyboards and mice, and
+       driver matching, virtio, virtio-blk, virtio-net, virtio-gpu, xHCI with hubs and HID boot keyboards and mice, the Realtek RTL8125, and
        the text screen on the firmware framebuffer or a GPU scanout. A system assembly: it binds OsNetCap_*. -->
   <PropertyGroup>
     <AssemblyName>OsNet.Drivers</AssemblyName>
