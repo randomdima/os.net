@@ -14,7 +14,7 @@ namespace OsNet.GpuHarness
         public static readonly string BaselineFile = Path.Combine(Root, "4-apps/graphics/tests/harness/gpu-baseline.json");
         public static readonly string OutputDir = Path.Combine(Root, "build/gpu-harness");
 
-        /// <summary>os.path.relpath(path, ROOT).</summary>
+        /// <summary><paramref name="path"/> relative to the repository.</summary>
         public static string Relative(string path) => Path.GetRelativePath(Root, path);
 
         private static string FindRoot()

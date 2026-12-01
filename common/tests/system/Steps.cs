@@ -247,7 +247,7 @@ namespace OsNet.SystemTest
             new("gpu venus", ["vkEnumerateInstanceVersion 1."]),
         ];
 
-        /// <summary>--bench without 3-system/io/network/tools/HttpLoad built (or with --python-client): the built-in HTTP client.</summary>
+        /// <summary>--bench without 3-system/io/network/tools/HttpLoad built (or with --builtin-client): the built-in .NET HTTP client.</summary>
         public static readonly Step[] Bench =
         [
             new("run net bench", ["net exited with 0"]),

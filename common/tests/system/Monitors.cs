@@ -2,12 +2,13 @@ using System;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using OsNet.GpuHarness;
 
 namespace OsNet.SystemTest
 {
-    /// <summary>A Unix socket to one of QEMU's servers, with Python's socket.settimeout(10) on its reads and writes.</summary>
+    /// <summary>A Unix socket to one of QEMU's servers; reads and writes time out after 10 s.</summary>
     internal static class UnixSocket
     {
         public static Socket Connect(string path)
@@ -20,9 +21,9 @@ namespace OsNet.SystemTest
             catch (SocketException e)
             {
                 socket.Dispose();
-                // .NET reports a missing socket file as EADDRNOTAVAIL; Python as FileNotFoundError.
+                // .NET reports a missing socket file as EADDRNOTAVAIL: say what it is.
                 if (!File.Exists(path))
-                    throw new IOException("[Errno 2] No such file or directory", e);
+                    throw new IOException($"{path}: no such socket", e);
                 throw;
             }
             socket.ReceiveTimeout = 10_000;
@@ -30,12 +31,18 @@ namespace OsNet.SystemTest
             return socket;
         }
 
-        /// <summary>socket.sendall.</summary>
+        /// <summary>Sends all of <paramref name="data"/>.</summary>
         public static void SendAll(this Socket socket, ReadOnlySpan<byte> data)
         {
             while (data.Length > 0)
                 data = data[socket.Send(data)..];
         }
+    }
+
+    internal static class Channels
+    {
+        /// <summary>What an exchange with QEMU's monitor, QMP or VNC server throws: socket errors and timeouts, a closed stream, a malformed or error answer.</summary>
+        public static bool Failed(Exception e) => e is IOException or SocketException or JsonException or InvalidOperationException;
     }
 
     /// <summary>QEMU's human monitor (HMP), connected on first use.</summary>
@@ -54,7 +61,7 @@ namespace OsNet.SystemTest
                     throw new IOException("the QEMU monitor closed");
                 reply.Write(buffer, 0, n);
             }
-            return Py.Ascii(reply.ToArray());
+            return Encoding.ASCII.GetString(reply.ToArray());
         }
 
         public string Command(string line)
@@ -75,7 +82,7 @@ namespace OsNet.SystemTest
         private Socket socket;
         private readonly MemoryStream pending = new();
 
-        /// <summary>file.readline(): a line with its newline, or what is left (empty) at the end.</summary>
+        /// <summary>A line with its newline, or what is left (empty) at the end of the stream.</summary>
         private string ReadLine()
         {
             var buffer = new byte[4096];
@@ -100,7 +107,7 @@ namespace OsNet.SystemTest
             }
         }
 
-        /// <summary>A command's answer (the "return" object); an "error" answer throws InvalidOperationException (Python's RuntimeError).</summary>
+        /// <summary>A command's answer (the "return" object); an "error" answer throws InvalidOperationException.</summary>
         public JsonNode Execute(string command, JsonObject arguments = null)
         {
             if (socket == null)
@@ -121,7 +128,7 @@ namespace OsNet.SystemTest
                     if (answer.ContainsKey("return"))
                         return answer["return"];
                     if (answer.ContainsKey("error"))
-                        throw new InvalidOperationException($"QMP {command}: {Py.Repr(answer["error"])}");
+                        throw new InvalidOperationException($"QMP {command}: {answer["error"].ToJsonString()}");
                 }
                 // events ({"event": ...}) arrive in between and are skipped
             }

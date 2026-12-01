@@ -75,9 +75,9 @@ namespace OsNet.GpuHarness
             int pixels = width * height;
             bool passed = unexcused <= tolerance.Budget * pixels;
             double mean = total / (double)(pixels * 3);
-            string summary = $"{differing} pixels differ by more than {t} ({Py.Fixed(differing * 100 / (double)pixels, 3)}%), {unexcused} not excused by a"
+            string summary = $"{differing} pixels differ by more than {t} ({differing * 100.0 / pixels:F3}%), {unexcused} not excused by a"
                              + $" {radius}-pixel shift (budget {(int)(tolerance.Budget * pixels)}); max difference {maxDifference},"
-                             + $" mean {Py.Fixed(mean, 4)}";
+                             + $" mean {mean:F4}";
             return new Comparison(passed, summary, differing, unexcused, maxDifference, mean);
         }
 
@@ -113,9 +113,9 @@ namespace OsNet.GpuHarness
                 actual = Images.Read(actualPath);
                 reference = Images.ReadPng(Scenes.ReferencePath(scene));
             }
-            catch (Exception e) when (Py.IsOSError(e) || Py.IsValueError(e))
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
             {
-                return [$"{capture}: {Py.Describe(e)}"];
+                return [$"{capture}: {e.Message}"];
             }
             Comparison result = Compare(actual, reference, Scenes.All[scene].Tolerance, out byte[] verdict);
             Console.WriteLine($"gpu-harness: {capture} against {Paths.Relative(Scenes.ReferencePath(scene))}: {result.Summary}: "

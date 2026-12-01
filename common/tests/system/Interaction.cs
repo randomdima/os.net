@@ -42,9 +42,9 @@ namespace OsNet.SystemTest
             {
                 ClickAt(machine, x, y, width, height);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"QMP input: {Py.Describe(e)}"];
+                return [$"QMP input: {e.Message}"];
             }
             return [];
         };
@@ -80,9 +80,9 @@ namespace OsNet.SystemTest
                 found.Add(Screen.VncPixel(machine, 35, 62));
                 Move(40, 62, Button("left", false));
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"states: {Py.Describe(e)}"];
+                return [$"states: {e.Message}"];
             }
             return Screen.JudgePixels(checks, found);
         }
@@ -98,11 +98,11 @@ namespace OsNet.SystemTest
             void Loaded(string page, int count)
             {
                 byte[] marker = Encoding.UTF8.GetBytes($"htmlview: loaded /disk/pages/{page}");
-                double deadline = Py.Monotonic() + 20;
+                double deadline = Clock.Seconds + 20;
                 while (machine.Transcript.Count(marker, start) < count)
                 {
-                    if (Py.Monotonic() > deadline || machine.ReadUntil("\n"u8.ToArray(), start: machine.Transcript.Length) == null)
-                        throw new InvalidOperationException($"no {Py.Repr(Encoding.UTF8.GetString(marker))} ({count})");
+                    if (Clock.Seconds > deadline || machine.ReadUntil("\n"u8.ToArray(), start: machine.Transcript.Length) == null)
+                        throw new InvalidOperationException($"no {Text.Quote(marker)} ({count})");
                 }
             }
 
@@ -116,9 +116,9 @@ namespace OsNet.SystemTest
                 ClickAt(machine, 60, 188);
                 Loaded("01-boxes.html", 2);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"navigation: {Py.Describe(e)}"];
+                return [$"navigation: {e.Message}"];
             }
             return [];
         }
@@ -156,9 +156,9 @@ namespace OsNet.SystemTest
                 checks.Add(("the end after End", (600, 750), (0x16, 0xA3, 0x4A)));
                 found.Add(Screen.VncPixel(machine, 600, 750));
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"scroll: {Py.Describe(e)}"];
+                return [$"scroll: {e.Message}"];
             }
             return Screen.JudgePixels(checks, found);
         }
@@ -180,9 +180,9 @@ namespace OsNet.SystemTest
                 ClickAt(machine, 120, 202);
                 Sleep(0.5);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"forms: {Py.Describe(e)}"];
+                return [$"forms: {e.Message}"];
             }
             Console.WriteLine($"system-test: checkbox at (24, 174): {before}, then {after}");
             if (before != (0xFF, 0xFF, 0xFF) || Screen.MaxDifference(after, (0x2E, 0x6D, 0xA4)) > 2)
@@ -204,9 +204,9 @@ namespace OsNet.SystemTest
                     Press(machine, names);
                 Sleep(0.5);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"typing: {Py.Describe(e)}"];
+                return [$"typing: {e.Message}"];
             }
             return [];
         }
@@ -227,9 +227,9 @@ namespace OsNet.SystemTest
                 Sleep(0.5);
                 screen = Vnc.Framebuffer(machine);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"{app}: {Py.Describe(e)}"];
+                return [$"{app}: {e.Message}"];
             }
             (int, int, int) background = Screen.At(screen, 5, 5);
             Console.WriteLine($"system-test: {app} background at (5, 5): {background}");
@@ -257,9 +257,9 @@ namespace OsNet.SystemTest
                 }
                 Sleep(0.5);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"tasks: {Py.Describe(e)}"];
+                return [$"tasks: {e.Message}"];
             }
             return [];
         }
@@ -295,9 +295,9 @@ namespace OsNet.SystemTest
                 Keys("esc");
                 Sleep(0.4);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"uidemo: {Py.Describe(e)}"];
+                return [$"uidemo: {e.Message}"];
             }
             var failures = new List<string>();
             foreach ((string name, (int x, int y), (int, int, int) expected) in new[] { ("header", (5, 5), (0x11, 0x18, 0x27)), ("toast", (1280 - 30, 800 - 24), (0x11, 0x18, 0x27)) })
@@ -360,9 +360,9 @@ namespace OsNet.SystemTest
                     : [$"desktop: (5, 5) is {header} after the sample, not the light theme's header (226, 232, 240)"];
                 return [.. failures, .. Screen.CheckConsoleVnc(1280, 800)(machine)];
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"desktop: {Py.Describe(e)}"];
+                return [$"desktop: {e.Message}"];
             }
         }
 
@@ -370,7 +370,7 @@ namespace OsNet.SystemTest
         public static Hook WaitFor(string marker, string since) => machine =>
         {
             int start = machine.Transcript.LastIndexOf(Encoding.ASCII.GetBytes(since));
-            return machine.ReadUntil(Encoding.ASCII.GetBytes(marker), start: Math.Max(start, 0)) != null ? [] : [$"no {Py.Repr(marker)}"];
+            return machine.ReadUntil(Encoding.ASCII.GetBytes(marker), start: Math.Max(start, 0)) != null ? [] : [$"no {Text.Quote(marker)}"];
         };
 
         /// <summary>After a step: a background app's output from <paramref name="since"/> to <paramref name="until"/> holds each of <paramref name="lines"/>.</summary>
@@ -378,9 +378,9 @@ namespace OsNet.SystemTest
         {
             int start = Math.Max(machine.Transcript.LastIndexOf(Encoding.ASCII.GetBytes(since)), 0);
             if (machine.ReadUntil(Encoding.ASCII.GetBytes(until), start: start) == null)
-                return [$"no {Py.Repr(until)}"];
+                return [$"no {Text.Quote(until)}"];
             string output = machine.Transcript.Utf8(start);
-            return lines.Where(line => !output.Contains(line, StringComparison.Ordinal)).Select(line => $"no {Py.Repr(line)}").ToList();
+            return lines.Where(line => !output.Contains(line, StringComparison.Ordinal)).Select(line => $"no {Text.Quote(line)}").ToList();
         };
 
         /// <summary>Before a step: the tablet to (16384, 8192), the mouse by (5, -3), a click, the wheel down, a, then Shift+a.</summary>
@@ -391,7 +391,7 @@ namespace OsNet.SystemTest
             {
                 int start = Math.Max(machine.Transcript.LastIndexOf("started inputecho"u8.ToArray()), 0);
                 if (machine.ReadUntil(Encoding.ASCII.GetBytes(line), start: start) == null)
-                    throw new InvalidOperationException($"no {Py.Repr(line)}");
+                    throw new InvalidOperationException($"no {Text.Quote(line)}");
             }
 
             try
@@ -406,9 +406,9 @@ namespace OsNet.SystemTest
                 foreach (JsonObject single in new[] { Key("a", true), Key("a", false), Key("shift", true), Key("a", true), Key("a", false), Key("shift", false) })
                     machine.InputEvents(single);
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"QMP input: {Py.Describe(e)}"];
+                return [$"QMP input: {e.Message}"];
             }
             return [];
         }
@@ -426,9 +426,9 @@ namespace OsNet.SystemTest
                 machine.InputEvents(Abs("x", 16384), Abs("y", 8192), Button("left", true), Button("left", false),
                                     Button("wheel-down", true), Button("wheel-down", false));
             }
-            catch (Exception e) when (Screen.Caught(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"QMP input: {Py.Describe(e)}"];
+                return [$"QMP input: {e.Message}"];
             }
             return [];
         }
@@ -451,7 +451,7 @@ namespace OsNet.SystemTest
         public static List<string> MeasureHostLoad(Machine machine)
         {
             machine.Load = machine.HostLoad.Measure();
-            Console.WriteLine($"system-test: host load before the step: GPU {Py.Str(machine.Load["gpu_busy_percent"])}% busy, CPUs {Py.Str(machine.Load["cpu_percent"])}%");
+            Console.WriteLine($"system-test: host load before the step: GPU {machine.Load["gpu_busy_percent"]?.ToString() ?? "-"}% busy, CPUs {machine.Load["cpu_percent"]}%");
             return [];
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using OsNet.GpuHarness;
@@ -21,9 +22,6 @@ namespace OsNet.SystemTest
         private static readonly (int, int, int) TriangleBackground = (0x0D, 0x0D, 0x1A);
         private static readonly (int, int, int) TriangleCentre = (109, 73, 73);
 
-        /// <summary>What Python's hooks caught: OSError, RuntimeError (a QMP error) and ValueError.</summary>
-        public static bool Caught(Exception e) => Py.IsOSError(e) || e is InvalidOperationException || Py.IsValueError(e);
-
         public static (int, int, int) At(Image image, int x, int y)
         {
             int at = (y * image.Width + x) * 3;
@@ -41,7 +39,7 @@ namespace OsNet.SystemTest
                 File.Delete(path);
             string reply = machine.MonitorCommand($"screendump {path}");
             if (!File.Exists(path))
-                throw new IOException($"no screen dump: {Py.Repr(Py.SplitLines(Py.Strip(reply)).TakeLast(2))}");
+                throw new IOException($"no screen dump: {string.Join(" / ", reply.Trim().ReplaceLineEndings("\n").Split('\n').TakeLast(2))}");
             try
             {
                 return Images.ReadPpm(path);
@@ -72,7 +70,7 @@ namespace OsNet.SystemTest
         {
             (int sampled, int background, int foreground) = SampleConsole(screen.Pixels);
             Console.WriteLine($"system-test: screen {screen.Width}x{screen.Height}{through}: {background * 100 / sampled}% background, "
-                              + $"{Py.Float(foreground * 1000 / sampled / 10.0)}% text");
+                              + $"{100.0 * foreground / sampled:F1}% text");
             var failures = new List<string>();
             if (screen.Width != width || screen.Height != height)
                 failures.Add($"screen is {screen.Width}x{screen.Height}, expected {width}x{height}");
@@ -89,9 +87,9 @@ namespace OsNet.SystemTest
             {
                 screen = Screendump(machine);
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException or UnauthorizedAccessException)
             {
-                return [$"screendump: {Py.Describe(e)}"];
+                return [$"screendump: {e.Message}"];
             }
             return JudgeConsole(screen, width, height, "");
         };
@@ -104,9 +102,9 @@ namespace OsNet.SystemTest
             {
                 screen = Vnc.Framebuffer(machine);
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException)
             {
-                return [$"VNC: {Py.Describe(e)}"];
+                return [$"VNC: {e.Message}"];
             }
             return JudgeConsole(screen, width, height, " through VNC");
         };
@@ -119,9 +117,9 @@ namespace OsNet.SystemTest
             {
                 screen = Screendump(machine);
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException or UnauthorizedAccessException)
             {
-                return [$"screendump: {Py.Describe(e)}"];
+                return [$"screendump: {e.Message}"];
             }
             var failures = new List<string>();
             for (int i = 0; i < ColourBars.Length; i++)
@@ -143,9 +141,9 @@ namespace OsNet.SystemTest
             {
                 Vnc.Framebuffer(machine, cursor);
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException)
             {
-                return [$"VNC: {Py.Describe(e)}"];
+                return [$"VNC: {e.Message}"];
             }
             if (!cursor.Received)
                 return ["VNC: no cursor image"];
@@ -164,9 +162,9 @@ namespace OsNet.SystemTest
             {
                 screen = Vnc.Framebuffer(machine);
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException)
             {
-                return [$"VNC: {Py.Describe(e)}"];
+                return [$"VNC: {e.Message}"];
             }
             int w = screen.Width, h = screen.Height;
             var failures = new List<string>();
@@ -209,9 +207,9 @@ namespace OsNet.SystemTest
             {
                 screen = Vnc.Framebuffer(machine);
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException)
             {
-                return [$"VNC: {Py.Describe(e)}"];
+                return [$"VNC: {e.Message}"];
             }
             using FileStream file = File.Create(Path.Combine(machine.Captures, $"{scene}.scanout.ppm"));
             file.Write(Encoding.ASCII.GetBytes($"P6\n{screen.Width} {screen.Height}\n255\n"));
@@ -237,7 +235,7 @@ namespace OsNet.SystemTest
                     ProcessResult copy = Subprocess.Run(["mcopy", "-n", "-o", "-i", machine.Disk, $"::/harness/{capture}.ppm", path]);
                     if (copy.ExitCode != 0)
                     {
-                        failures.Add($"{capture}: not copied from the disk: {Py.Strip(copy.Stderr)}");
+                        failures.Add($"{capture}: not copied from the disk: {copy.Stderr.Trim()}");
                         continue;
                     }
                 }

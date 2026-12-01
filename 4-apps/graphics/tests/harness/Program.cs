@@ -60,7 +60,7 @@ namespace OsNet.GpuHarness
                     string[] unknown = names.Where(n => !Scenes.All.ContainsKey(n)).ToArray();
                     if (unknown.Length > 0)
                     {
-                        Console.WriteLine($"gpu-harness: no scene {Py.Repr(unknown)}; scenes: {string.Join(", ", Scenes.All.Keys)}");
+                        Console.WriteLine($"gpu-harness: no scene {string.Join(", ", unknown)}; scenes: {string.Join(", ", Scenes.All.Keys)}");
                         return 2;
                     }
                     return References.Render(names);

@@ -14,18 +14,24 @@ using System.Threading.Tasks;
 
 namespace OsNet.GpuHarness
 {
-    /// <summary>The C library's calls Python's os module made.</summary>
+    /// <summary>A monotonic clock in seconds, for deadlines and durations.</summary>
+    public static class Clock
+    {
+        public static double Seconds => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+    }
+
+    /// <summary>The C library's calls the host probes need.</summary>
     public static partial class Native
     {
         public const int ReadOk = 4, WriteOk = 2;
 
-        /// <summary>os.access: whether the real user may open <paramref name="path"/> so.</summary>
+        /// <summary>access(2): whether the real user may open <paramref name="path"/> so.</summary>
         public static bool Access(string path, int mode) => AccessCall(path, mode) == 0;
 
-        /// <summary>os.sysconf("SC_CLK_TCK"): the unit of /proc's CPU times.</summary>
+        /// <summary>The unit of /proc's CPU times (_SC_CLK_TCK).</summary>
         public static long ClockTicksPerSecond => Sysconf(2);
 
-        /// <summary>os.cpu_count(): the CPUs online, whatever this process may run on.</summary>
+        /// <summary>The CPUs online, whatever this process may run on (_SC_NPROCESSORS_ONLN).</summary>
         public static int CpuCount => (int)Sysconf(84);
 
         [LibraryImport("libc", EntryPoint = "access", StringMarshalling = StringMarshalling.Utf8)]
@@ -37,13 +43,13 @@ namespace OsNet.GpuHarness
 
     public sealed record ProcessResult(int ExitCode, string Stdout, string Stderr);
 
-    /// <summary>subprocess.run with capture_output and text: output read whole, in universal newlines.</summary>
+    /// <summary>Runs a program to its end with its output captured.</summary>
     public static class Subprocess
     {
         /// <summary>
-        /// Runs <paramref name="command"/> to its end; past <paramref name="timeoutSeconds"/> it is killed and
-        /// <see cref="TimeoutException"/> thrown (subprocess.TimeoutExpired), and a program that cannot start throws
-        /// IOException (Python's FileNotFoundError, an OSError).
+        /// Runs <paramref name="command"/>; its output comes back whole, line endings as "\n". Past
+        /// <paramref name="timeoutSeconds"/> it is killed and <see cref="TimeoutException"/> thrown; a program that cannot
+        /// start throws <see cref="IOException"/>.
         /// </summary>
         public static ProcessResult Run(IReadOnlyList<string> command, double? timeoutSeconds = null, string workingDirectory = null)
         {
@@ -66,7 +72,7 @@ namespace OsNet.GpuHarness
             }
             catch (Win32Exception e)
             {
-                throw new IOException(e.NativeErrorCode == 2 ? $"[Errno 2] No such file or directory: {Py.Repr(command[0])}" : e.Message, e);
+                throw new IOException($"{command[0]}: {e.Message}", e);
             }
             using (process)
             {
@@ -81,16 +87,12 @@ namespace OsNet.GpuHarness
                     {
                     }
                     process.WaitForExit();
-                    string shown = seconds == Math.Floor(seconds) ? Py.Int((long)seconds) : Py.Float(seconds);
-                    throw new TimeoutException($"Command '{Py.Repr(command)}' timed out after {shown} seconds");
+                    throw new TimeoutException($"'{string.Join(' ', command)}' did not finish in {seconds} s");
                 }
                 process.WaitForExit();
-                return new ProcessResult(ExitStatus(process.ExitCode), Py.UniversalNewlines(stdout.Result), Py.UniversalNewlines(stderr.Result));
+                return new ProcessResult(process.ExitCode, stdout.Result.ReplaceLineEndings("\n"), stderr.Result.ReplaceLineEndings("\n"));
             }
         }
-
-        /// <summary>Popen.returncode: .NET reports a child ended by signal N as 128 + N, Python as -N.</summary>
-        public static int ExitStatus(int code) => code > 128 && code < 128 + 65 ? -(code - 128) : code;
     }
 
     /// <summary>The host: whether it can run Venus, how busy it is, and what the measurements depend on.</summary>
@@ -101,8 +103,7 @@ namespace OsNet.GpuHarness
         {
             if (!Native.Access("/dev/kvm", Native.WriteOk))
                 return "no KVM (/dev/kvm is missing or not writable)";
-            string[] nodes = Glob("/dev/dri", "renderD*").Where(n => Native.Access(n, Native.ReadOk | Native.WriteOk)).ToArray();
-            if (nodes.Length == 0)
+            if (!Entries("/dev/dri", "renderD*").Any(n => Native.Access(n, Native.ReadOk | Native.WriteOk)))
                 return "no GPU render node (/dev/dri/renderD*) to open";
             string devices, displays;
             try
@@ -110,9 +111,9 @@ namespace OsNet.GpuHarness
                 devices = Subprocess.Run(["qemu-system-x86_64", "-device", "virtio-gpu-gl-pci,help"], 30).Stdout;
                 displays = Subprocess.Run(["qemu-system-x86_64", "-display", "help"], 30).Stdout;
             }
-            catch (Exception e) when (Py.IsOSError(e) || e is TimeoutException)
+            catch (Exception e) when (e is IOException or TimeoutException)
             {
-                return $"no usable qemu-system-x86_64 ({Py.Describe(e)})";
+                return $"no usable qemu-system-x86_64 ({e.Message})";
             }
             if (!devices.Contains("venus=", StringComparison.Ordinal))
                 return "QEMU's virtio-gpu-gl-pci has no Venus (its `venus` property is missing)";
@@ -121,8 +122,8 @@ namespace OsNet.GpuHarness
             return null;
         }
 
-        /// <summary>glob.glob(folder/pattern), sorted: no hidden names.</summary>
-        public static IEnumerable<string> Glob(string folder, string pattern)
+        /// <summary>The entries of <paramref name="folder"/> matching <paramref name="pattern"/>, hidden ones left out, sorted.</summary>
+        public static IEnumerable<string> Entries(string folder, string pattern)
         {
             if (!Directory.Exists(folder))
                 return [];
@@ -131,18 +132,24 @@ namespace OsNet.GpuHarness
                 .Order(StringComparer.Ordinal);
         }
 
-        /// <summary>The discrete GPU's name and driver as the host's Vulkan loader reports them (vulkaninfo), or null.</summary>
-        public static JsonObject VulkanDevice()
+        private static string Output(IReadOnlyList<string> command, double timeoutSeconds)
         {
-            string summary;
             try
             {
-                summary = Subprocess.Run(["vulkaninfo", "--summary"], 60).Stdout;
+                return Subprocess.Run(command, timeoutSeconds).Stdout;
             }
-            catch (Exception e) when (Py.IsOSError(e) || e is TimeoutException)
+            catch (Exception e) when (e is IOException or TimeoutException)
             {
                 return null;
             }
+        }
+
+        /// <summary>The discrete GPU's name and driver as the host's Vulkan loader reports them (vulkaninfo), or null.</summary>
+        public static JsonObject VulkanDevice()
+        {
+            string summary = Output(["vulkaninfo", "--summary"], 60);
+            if (summary == null)
+                return null;
             foreach (string block in Regex.Split(summary, @"^GPU\d+:$", RegexOptions.Multiline).Skip(1))
             {
                 var fields = new Dictionary<string, string>();
@@ -153,7 +160,7 @@ namespace OsNet.GpuHarness
                     return new JsonObject
                     {
                         ["device"] = fields.GetValueOrDefault("deviceName"),
-                        ["driver"] = $"{fields.GetValueOrDefault("driverName") ?? "None"} {fields.GetValueOrDefault("driverInfo") ?? "None"}",
+                        ["driver"] = $"{fields.GetValueOrDefault("driverName")} {fields.GetValueOrDefault("driverInfo")}",
                         ["vulkan"] = fields.GetValueOrDefault("apiVersion"),
                     };
                 }
@@ -161,18 +168,11 @@ namespace OsNet.GpuHarness
             return null;
         }
 
+        /// <summary>The first group of <paramref name="pattern"/> in a command's output, or null.</summary>
         private static string Version(IReadOnlyList<string> command, string pattern)
         {
-            string output;
-            try
-            {
-                output = Subprocess.Run(command, 30).Stdout;
-            }
-            catch (Exception e) when (Py.IsOSError(e) || e is TimeoutException)
-            {
-                return null;
-            }
-            Match match = Regex.Match(output, pattern);
+            string output = Output(command, 30);
+            Match match = output == null ? Match.Empty : Regex.Match(output, pattern);
             return match.Success ? match.Groups[1].Value : null;
         }
 
@@ -181,7 +181,7 @@ namespace OsNet.GpuHarness
         {
             JsonObject device = VulkanDevice() ?? new JsonObject();
             string cpu = File.ReadLines("/proc/cpuinfo").Where(line => line.StartsWith("model name", StringComparison.Ordinal))
-                .Select(line => Py.Strip(line.Split(':', 2)[1])).FirstOrDefault();
+                .Select(line => line.Split(':', 2)[1].Trim()).FirstOrDefault();
             return new JsonObject
             {
                 ["host_gpu"] = device["device"]?.DeepClone(),
@@ -207,7 +207,8 @@ namespace OsNet.GpuHarness
             if (load == null)
                 return false;
             JsonNode gpu = load["gpu_busy_percent"];
-            return Py.Number(load["cpu_percent"]) <= QuietCpuPercent && (needs != "gpu" || gpu == null || Py.Number(gpu) <= QuietGpuPercent);
+            return load["cpu_percent"].GetValue<double>() <= QuietCpuPercent
+                   && (needs != "gpu" || gpu == null || gpu.GetValue<double>() <= QuietGpuPercent);
         }
     }
 
@@ -220,7 +221,7 @@ namespace OsNet.GpuHarness
         public static List<string> AmdgpuBusyFiles()
         {
             var cards = new HashSet<(long Vram, string Busy)>();
-            foreach (string card in Host.Glob("/sys/class/drm", "card*").Where(c => Regex.IsMatch(Path.GetFileName(c), "^card[0-9]")))
+            foreach (string card in Host.Entries("/sys/class/drm", "card*").Where(c => Regex.IsMatch(Path.GetFileName(c), "^card[0-9]")))
             {
                 string busy = Path.Combine(card, "device/gpu_busy_percent");
                 if (!File.Exists(busy))
@@ -230,7 +231,7 @@ namespace OsNet.GpuHarness
                 {
                     vram = long.Parse(File.ReadAllText(Path.Combine(card, "device/mem_info_vram_total")), CultureInfo.InvariantCulture);
                 }
-                catch (Exception e) when (Py.IsOSError(e) || Py.IsValueError(e))
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or OverflowException)
                 {
                     vram = 0;
                 }
@@ -241,11 +242,13 @@ namespace OsNet.GpuHarness
 
         public int? GpuBusy()
         {
+            if (files.Count == 0)
+                return null;
             try
             {
-                return files.Count == 0 ? null : int.Parse(File.ReadAllText(files[0]), NumberStyles.Integer, CultureInfo.InvariantCulture);
+                return int.Parse(File.ReadAllText(files[0]), CultureInfo.InvariantCulture);
             }
-            catch (Exception e) when (Py.IsOSError(e) || Py.IsValueError(e))
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or OverflowException)
             {
                 return null;
             }
@@ -253,7 +256,8 @@ namespace OsNet.GpuHarness
 
         private static (long Total, long Idle) CpuTimes()
         {
-            long[] fields = Py.Split(File.ReadLines("/proc/stat").First()).Skip(1).Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+            long[] fields = File.ReadLines("/proc/stat").First().Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1)
+                .Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
             return (fields.Sum(), fields[3] + fields[4]);
         }
 
@@ -262,8 +266,8 @@ namespace OsNet.GpuHarness
         {
             var samples = new List<int>();
             (long total0, long idle0) = CpuTimes();
-            double end = Py.Monotonic() + seconds;
-            while (Py.Monotonic() < end)
+            double end = Clock.Seconds + seconds;
+            while (Clock.Seconds < end)
             {
                 if (GpuBusy() is int busy)
                     samples.Add(busy);
@@ -273,8 +277,8 @@ namespace OsNet.GpuHarness
             double cpu = 100.0 * (1 - (idle1 - idle0) / (double)Math.Max(total1 - total0, 1));
             return new JsonObject
             {
-                ["gpu_busy_percent"] = samples.Count > 0 ? JsonValue.Create(Py.Round(samples.Sum() / (double)samples.Count, 1)) : null,
-                ["cpu_percent"] = Py.Round(cpu, 1),
+                ["gpu_busy_percent"] = samples.Count > 0 ? JsonValue.Create(Math.Round(samples.Average(), 1)) : null,
+                ["cpu_percent"] = Math.Round(cpu, 1),
             };
         }
     }

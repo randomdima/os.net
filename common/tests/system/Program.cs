@@ -33,7 +33,7 @@ namespace OsNet.SystemTest
             --keep-disk-writes lets the guest change the disk image (by default its writes are discarded): a later run then starts
             with what this one left, such as the host's JIT code cache. --pcap records the guest's network traffic. --bench measures instead (`dotnet build -t:NetBench`, with the echo server running): boot time to the host's shell, `net bench`
             against the echo server, and HTTP latency and throughput of 4-apps/web/Web through the port forward; with --profile, the nucleus's
-            sampling profiler covers 4-apps/web/Web's warmed-up load instead (`dotnet build -t:NetBench -p:Profile=1`; common/tools/profile-report.py reads the log). --isolation-bench
+            sampling profiler covers 4-apps/web/Web's warmed-up load instead (`dotnet build -t:NetBench -p:Profile=1`; common/tools/profile-report.cs reads the log). --isolation-bench
             measures isolated apps (OS-Plan.md P9): start times of the same app trusted and isolated, and the per-call cost of a
             copying proxy against a forwarding one; the nucleus log has each universe's memory as it is unloaded. --gpu boots with
             virtio-vga instead of the standard VGA and checks the virtio-gpu driver (GPU-Plan.md V1): the console and a test image
@@ -52,6 +52,9 @@ namespace OsNet.SystemTest
             """;
 
         private const int HttpdGuestPort = 8080;
+
+        /// <summary>QEMU's exit status after SIGSEGV, as .NET reports a death by signal N: 128 + N.</summary>
+        private const int KilledBySegfault = 128 + 11;
 
         private static readonly string[] OvmfCandidates = ["/usr/share/edk2/ovmf/OVMF.stateless.fd", "/usr/share/ovmf/OVMF.fd", "/usr/share/qemu/OVMF.fd"];
 
@@ -72,7 +75,7 @@ namespace OsNet.SystemTest
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine($"Traceback: {e}");
+                Console.Error.WriteLine($"system-test: {e}");
                 return 1;
             }
             finally
@@ -165,7 +168,7 @@ namespace OsNet.SystemTest
                                   "-device", $"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={hostmem}"]);
             }
 
-            double started = Py.Monotonic();
+            double started = Clock.Seconds;
             // QEMU's own messages (and the host's Mesa, through its render server) go to a file of their own: in the serial
             // stream a host line can split a guest marker (Tech-Debt T22).
             string stderrPath = options.TryGetValue("log", out string logPath) ? logPath + ".qemu-stderr" : Path.Combine(work, "qemu-stderr.log");
@@ -177,7 +180,7 @@ namespace OsNet.SystemTest
             if (logPath != null)
                 machine.LogTo(logPath);
 
-            Step[] bench = options.ContainsKey("python-client") || !Web.HttpLoadBuilt ? Steps.Bench : Steps.HttpLoadBench;
+            Step[] bench = options.ContainsKey("builtin-client") || !Web.HttpLoadBuilt ? Steps.Bench : Steps.HttpLoadBench;
             IEnumerable<Step> steps = options.ContainsKey("bench") ? (options.ContainsKey("profile") ? Steps.ProfileBench : bench)
                 : options.ContainsKey("isolation-bench") ? Steps.IsolationBench
                 : gpu ? Steps.Gpu : hostmem != null ? Steps.Venus : Steps.System;
@@ -194,7 +197,7 @@ namespace OsNet.SystemTest
                 Directory.CreateDirectory(captures);
                 foreach (string pattern in new[] { "*.ppm", "*.pnm", "*.png" })
                 {
-                    foreach (string stale in Host.Glob(captures, pattern))
+                    foreach (string stale in Host.Entries(captures, pattern))
                         File.Delete(stale);
                 }
             }
@@ -206,7 +209,7 @@ namespace OsNet.SystemTest
                 failures.Add("no host shell prompt after boot");
             else
             {
-                Console.WriteLine($"system-test: host shell prompt {Py.Fixed(Py.Monotonic() - started, 1)} s after QEMU started");
+                Console.WriteLine($"system-test: host shell prompt {Clock.Seconds - started:F1} s after QEMU started");
                 if (hostmem != null)
                 {
                     (string capsets, _) = machine.Shell("gpu caps");
@@ -227,24 +230,24 @@ namespace OsNet.SystemTest
                 // thread can run (Tech-Debt T20); the kernel then dumps the threads again with JIT-compiled frames named, if threads run.
                 if (!machine.Exited)
                 {
-                    machine.Deadline = Py.Monotonic() + 20;         // first let the app report what failed
+                    machine.Deadline = Clock.Seconds + 20;         // first let the app report what failed
                     machine.ReadUntil("\0never"u8.ToArray());
                     try
                     {
                         machine.MonitorCommand("nmi");
                     }
-                    catch (Exception e) when (Py.IsOSError(e))
+                    catch (Exception e) when (e is IOException or SocketException)
                     {
-                        Console.WriteLine($"system-test: nmi: {Py.Describe(e)}");
+                        Console.WriteLine($"system-test: nmi: {e.Message}");
                     }
                     if (gpu || hostmem != null)
                         machine.ReportVirtioGpuQueues();
-                    machine.Deadline = Py.Monotonic() + 15;
+                    machine.Deadline = Clock.Seconds + 15;
                     machine.ReadUntil("\0never"u8.ToArray());
                 }
                 machine.Kill();                         // no clean shutdown to wait for after a failed step
             }
-            int? status = machine.Wait(Math.Max(machine.Deadline - Py.Monotonic(), 1));
+            int? status = machine.Wait(Math.Max(machine.Deadline - Clock.Seconds, 1));
             if (status == null)
             {
                 machine.Kill();
@@ -252,14 +255,14 @@ namespace OsNet.SystemTest
             }
             byte[] rest = machine.ReadRest();
             machine.Transcript.Append(rest);
-            if (failures.Count == 0 && status == -11 && hostmem != null && machine.Transcript.Span.IndexOf("os.net: powering off"u8) >= 0)
+            if (failures.Count == 0 && status == KilledBySegfault && hostmem != null && machine.Transcript.Span.IndexOf("os.net: powering off"u8) >= 0)
             {
                 // Host Mesa's GL driver crashes destroying QEMU's virgl context at exit once the device was reset (the restart
                 // step); the guest had powered off. GPU-Plan.md V2.
                 Console.WriteLine("system-test: QEMU crashed at exit (SIGSEGV) after the guest powered off: the known virgl teardown crash, not a failure");
             }
             else if (failures.Count == 0 && status != 33)
-                failures.Add($"QEMU exit status {(status is int s ? Py.Int(s) : "None")}, expected 33 (isa-debug-exit success)");
+                failures.Add($"QEMU exit status {status}, expected 33 (isa-debug-exit success)");
 
             machine.Finish(rest);
             if (skipped != null)
@@ -273,7 +276,7 @@ namespace OsNet.SystemTest
                 Console.WriteLine($"system-test: FAIL: {failure}");
             if (failures.Count > 0 && new FileInfo(stderrPath).Length > 0)
             {
-                IEnumerable<string> tail = Py.SplitLines(Encoding.UTF8.GetString(File.ReadAllBytes(stderrPath))).TakeLast(5);
+                IEnumerable<string> tail = File.ReadAllLines(stderrPath).TakeLast(5);
                 Console.WriteLine($"system-test: QEMU's stderr ({stderrPath}), last lines:" + string.Concat(tail.Select(line => "\n  " + line)));
             }
             Console.WriteLine($"system-test: {(failures.Count == 0 ? "PASS" : "FAIL")}");
@@ -290,10 +293,10 @@ namespace OsNet.SystemTest
                 string command = step.Command;
                 byte[] prompt = step.Awaits;
                 List<string> expected = step.Expected.Select(e => e.Replace("{smp}", smp, StringComparison.Ordinal)
-                    .Replace("{hostmem}", hostmem is long m ? Py.Int(m) : "None", StringComparison.Ordinal)).ToList();
+                    .Replace("{hostmem}", hostmem?.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)).ToList();
                 if (step.Before != null)
                 {
-                    List<string> beforeFailures = step.Before(machine).Select(f => $"{Py.Repr(command)}: before it: {f}").ToList();
+                    List<string> beforeFailures = step.Before(machine).Select(f => $"'{command}': before it: {f}").ToList();
                     failures.AddRange(beforeFailures);
                     if (beforeFailures.Count > 0)
                         break;
@@ -306,12 +309,12 @@ namespace OsNet.SystemTest
                     int started = machine.Transcript.Length;
                     if (machine.ReadUntil(step.Marker, giveUpAt: prompt) == null)
                     {
-                        failures.Add($"{Py.Repr(command)}: no {Py.Repr(step.Marker)}");
+                        failures.Add($"'{command}': no {Text.Quote(step.Marker)}");
                         break;
                     }
                     // The prompt may have arrived in the same read as the marker: look for it from the marker on.
                     afterMarker = machine.Transcript.IndexOf(step.Marker, started) + step.Marker.Length;
-                    List<string> actionFailures = step.Action(machine).Select(f => $"{Py.Repr(command)}: {f}").ToList();
+                    List<string> actionFailures = step.Action(machine).Select(f => $"'{command}': {f}").ToList();
                     failures.AddRange(actionFailures);
                     if (actionFailures.Count > 0)
                         break;                   // the app may never return to the prompt: dump threads now
@@ -320,26 +323,26 @@ namespace OsNet.SystemTest
                 string after = machine.ReadUntil(prompt, start: afterMarker);
                 if (after == null)
                 {
-                    failures.Add($"{Py.Repr(command)}: no prompt after the command");
+                    failures.Add($"'{command}': no prompt after the command");
                     break;
                 }
                 output += after;
                 // "!text" must not appear.
                 List<string> missing = expected.Where(e => e.StartsWith('!') ? output.Contains(e[1..], StringComparison.Ordinal)
                                                                              : !output.Contains(e, StringComparison.Ordinal)).ToList();
-                foreach (string line in Py.SplitLines(output))
+                foreach (string line in output.Split('\n'))
                 {
-                    if (MeasuredPrefixes.Any(p => Py.Strip(line).StartsWith(p, StringComparison.Ordinal))
+                    if (MeasuredPrefixes.Any(p => line.Trim().StartsWith(p, StringComparison.Ordinal))
                         || (echoExits && line.Contains(" exited with ", StringComparison.Ordinal)))
-                        Console.WriteLine($"system-test: {Py.Strip(line)}");
+                        Console.WriteLine($"system-test: {line.Trim()}");
                 }
-                Console.WriteLine($"system-test: {Py.Repr(command)} {(missing.Count == 0 ? "ok" : "FAILED")}");
+                Console.WriteLine($"system-test: '{command}' {(missing.Count == 0 ? "ok" : "FAILED")}");
                 if (missing.Count > 0)
-                    failures.Add($"{Py.Repr(command)}: missing {Py.Repr(missing)}");
+                    failures.Add($"'{command}': missing {string.Join(", ", missing.Select(Text.Quote))}");
                 results.Add((command, output, machine.Load));
                 machine.Load = null;
                 if (step.After != null)
-                    failures.AddRange(step.After(machine).Select(f => $"{Py.Repr(command)}: {f}"));
+                    failures.AddRange(step.After(machine).Select(f => $"'{command}': {f}"));
             }
         }
 
@@ -373,13 +376,13 @@ namespace OsNet.SystemTest
                 ["environment"] = Host.EnvironmentInfo(),
                 ["metrics"] = metrics,
             };
-            File.WriteAllText(Path.Combine(captures, "measured.json"), Py.JsonDump(measured) + "\n");
+            JsonFiles.Write(Path.Combine(captures, "measured.json"), measured);
             if (!File.Exists(Paths.BaselineFile))
             {
                 Console.WriteLine("system-test: no baseline yet (4-apps/graphics/tests/harness/gpu-baseline.json): `dotnet build -t:GpuBaseline` records this run's");
                 return [];
             }
-            JsonNode baseline = JsonNode.Parse(File.ReadAllText(Paths.BaselineFile));
+            JsonNode baseline = JsonFiles.Read(Paths.BaselineFile);
             (List<string> regressions, List<string> notes) = Baselines.JudgeRun(measured, baseline);
             foreach (string note in notes)
                 Console.WriteLine($"system-test: baseline: {note}");

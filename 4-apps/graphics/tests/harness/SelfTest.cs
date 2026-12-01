@@ -57,8 +57,8 @@ namespace OsNet.GpuHarness
                 work.Delete(recursive: true);
             }
 
-            var metric = new Metric("m", "s", @"m ([\d.]+)", "ms", "lower", 1.5m, 0.03m, "gpu");
-            var rate = new Metric("r", "s", @"r ([\d.]+)", "GiB/s", "higher", 1.5m, 0m, "cpu");
+            var metric = new Metric("m", "s", @"m ([\d.]+)", "ms", "lower", 1.5, 0.03, "gpu");
+            var rate = new Metric("r", "s", @"r ([\d.]+)", "GiB/s", "higher", 1.5, 0, "cpu");
             Metric[] metrics = [metric, rate];
             JsonObject Environment() => new(Host.MatchingEnvironment.Select(k => KeyValuePair.Create(k, (JsonNode)"x")));
             var baseline = new JsonObject
@@ -67,9 +67,9 @@ namespace OsNet.GpuHarness
                 ["metrics"] = new JsonObject { ["m"] = new JsonObject { ["value"] = 0.1 }, ["r"] = new JsonObject { ["value"] = 30.0 } },
             };
 
-            JsonObject RunOf(double m, double r, int gpuBusy, JsonObject environment = null)
+            JsonObject RunOf(double m, double r, double gpuBusy, JsonObject environment = null)
             {
-                JsonObject Load() => new() { ["gpu_busy_percent"] = gpuBusy, ["cpu_percent"] = 5 };
+                JsonObject Load() => new() { ["gpu_busy_percent"] = gpuBusy, ["cpu_percent"] = 5.0 };
                 return new JsonObject
                 {
                     ["environment"] = environment ?? Environment(),
@@ -92,7 +92,7 @@ namespace OsNet.GpuHarness
 
             List<string> failed = checks.Where(c => !c.Ok).Select(c => c.Name).ToList();
             Console.WriteLine($"gpu-harness: self-test: {checks.Count - failed.Count} of {checks.Count} checks pass"
-                              + (failed.Count > 0 ? $"; FAILED: {Py.Repr(failed)}" : ""));
+                              + (failed.Count > 0 ? $"; FAILED: {string.Join("; ", failed)}" : ""));
             return failed.Count > 0 ? 1 : 0;
         }
     }

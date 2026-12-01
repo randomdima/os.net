@@ -20,7 +20,7 @@ namespace OsNet.GpuHarness
             }
             string manifestPath = Path.Combine(Paths.ReferenceDir, "references.json");
             JsonObject manifest = File.Exists(manifestPath)
-                ? JsonNode.Parse(File.ReadAllText(manifestPath)).AsObject()
+                ? JsonFiles.Read(manifestPath).AsObject()
                 : new JsonObject { ["scenes"] = new JsonObject() };
             string work = Path.Combine(Paths.Root, "build/gpu-reference");
             Directory.CreateDirectory(Paths.ReferenceDir);
@@ -45,7 +45,7 @@ namespace OsNet.GpuHarness
                     {
                         Directory.Delete(appDir, recursive: true);
                     }
-                    catch (Exception e) when (Py.IsOSError(e))
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
                     }
                 }
@@ -59,7 +59,7 @@ namespace OsNet.GpuHarness
                 string dump = Path.Combine(work, name + ".ppm");
                 string arguments = $"1 --offscreen {Scenes.Arguments(name)} --size {Scenes.Width}x{Scenes.Height} --dump {dump}";
                 var command = new List<string> { "dotnet", scene.App + ".dll" };
-                command.AddRange(Py.Split(arguments.Replace(Scenes.GuestPages, Scenes.HostPages, StringComparison.Ordinal)));
+                command.AddRange(arguments.Replace(Scenes.GuestPages, Scenes.HostPages, StringComparison.Ordinal).Split(' ', StringSplitOptions.RemoveEmptyEntries));
                 ProcessResult run = Subprocess.Run(command, 300, appDir);
                 string output = run.Stdout + run.Stderr;
                 if (run.ExitCode != 0 || !File.Exists(dump))
@@ -78,22 +78,22 @@ namespace OsNet.GpuHarness
                     ["renderer"] = device.DeepClone(),
                 };
                 Console.WriteLine($"gpu-harness: {name}: {Paths.Relative(Scenes.ReferencePath(name))} ({new FileInfo(Scenes.ReferencePath(name)).Length / 1024} KiB) "
-                                  + $"by {Py.Str(device["device"])}, {Py.Str(device["driver"])}");
+                                  + $"by {device["device"]}, {device["driver"]}");
             }
             manifest["size"] = new JsonArray(Scenes.Width, Scenes.Height);
-            File.WriteAllText(manifestPath, Py.JsonDump(manifest) + "\n");
+            JsonFiles.Write(manifestPath, manifest);
             return failures > 0 ? 1 : 0;
         }
 
-        /// <summary>os.remove raises on a missing file; File.Delete does not.</summary>
+        /// <summary>A missing deps.json means the app's build is not what the harness expects: an error, not a no-op.</summary>
         private static string EnsureExists(string path) =>
             File.Exists(path) ? path : throw new FileNotFoundException($"Could not find file '{path}'.", path);
 
-        /// <summary>shutil.copytree: <paramref name="target"/> must not exist.</summary>
+        /// <summary>Copies a folder tree to <paramref name="target"/>, which must not exist.</summary>
         private static void CopyTree(string source, string target)
         {
             if (Directory.Exists(target))
-                throw new IOException($"[Errno 17] File exists: {Py.Repr(target)}");
+                throw new IOException($"{target} exists");
             Directory.CreateDirectory(target);
             foreach (string file in Directory.EnumerateFiles(source))
                 File.Copy(file, Path.Combine(target, Path.GetFileName(file)));

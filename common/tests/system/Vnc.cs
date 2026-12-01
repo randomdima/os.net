@@ -49,7 +49,7 @@ namespace OsNet.SystemTest
             vnc.SendAll("RFB 003.008\n"u8);
             byte[] types = Receive(vnc, Receive(vnc, 1)[0]);
             if (!types.Contains((byte)1))
-                throw fail($"no 'None' security type in {Py.Repr(types.Select(t => (int)t))}");
+                throw fail($"no 'None' security type in [{string.Join(", ", types)}]");
             vnc.SendAll([1]);
             if (BinaryPrimitives.ReadUInt32BigEndian(Receive(vnc, 4)) != 0)
                 throw fail("security handshake failed");
@@ -177,9 +177,9 @@ namespace OsNet.SystemTest
             {
                 return [$"VNC: {e.Message}"];
             }
-            catch (Exception e) when (Py.IsOSError(e))
+            catch (Exception e) when (e is IOException or SocketException)
             {
-                return [$"VNC: {Py.Describe(e)}"];
+                return [$"VNC: {e.Message}"];
             }
             Console.WriteLine($"system-test: asked for {width}x{height} through VNC");
             return [];

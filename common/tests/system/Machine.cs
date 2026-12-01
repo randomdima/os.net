@@ -15,7 +15,16 @@ namespace OsNet.SystemTest
     /// <summary>A host hook: an action while a step runs, or a check before or after it. Returns its failures.</summary>
     internal delegate List<string> Hook(Machine machine);
 
-    /// <summary>The guest's serial output so far, searched as Python's bytes were (a negative start counts from the end).</summary>
+    /// <summary>Text for the failure messages.</summary>
+    internal static class Text
+    {
+        /// <summary>Quoted, newlines shown as \n.</summary>
+        public static string Quote(string text) => "'" + text.ReplaceLineEndings("\\n") + "'";
+
+        public static string Quote(byte[] marker) => Quote(Encoding.ASCII.GetString(marker));
+    }
+
+    /// <summary>The guest's serial output so far. A negative start counts back from the end.</summary>
     internal sealed class Transcript
     {
         private byte[] data = new byte[1 << 16];
@@ -32,7 +41,7 @@ namespace OsNet.SystemTest
             Length += chunk.Length;
         }
 
-        /// <summary>A slice's start as Python takes it.</summary>
+        /// <summary>A start position within the output: negative counts back from the end.</summary>
         public int Clamp(int start) => start < 0 ? Math.Max(Length + start, 0) : Math.Min(start, Length);
 
         public int IndexOf(byte[] value, int start)
@@ -44,10 +53,9 @@ namespace OsNet.SystemTest
 
         public bool Contains(byte[] value, int start) => IndexOf(value, start) >= 0;
 
-        /// <summary>bytes.rfind.</summary>
         public int LastIndexOf(byte[] value) => Span.LastIndexOf(value);
 
-        /// <summary>bytes.count(value, start): non-overlapping.</summary>
+        /// <summary>Non-overlapping occurrences of <paramref name="value"/> from <paramref name="start"/>.</summary>
         public int Count(byte[] value, int start)
         {
             int count = 0;
@@ -56,17 +64,11 @@ namespace OsNet.SystemTest
             return count;
         }
 
-        /// <summary>decode("ascii", "replace") with the carriage returns dropped.</summary>
+        /// <summary>The output from <paramref name="start"/> to <paramref name="end"/> as text, carriage returns dropped.</summary>
         public string Ascii(int start, int end)
         {
             start = Clamp(start);
-            var text = new StringBuilder(Math.Max(end - start, 0));
-            foreach (byte b in data.AsSpan(start, Math.Max(end - start, 0)))
-            {
-                if (b != '\r')
-                    text.Append(b < 0x80 ? (char)b : '�');
-            }
-            return text.ToString();
+            return Encoding.ASCII.GetString(data, start, Math.Max(end - start, 0)).Replace("\r", "", StringComparison.Ordinal);
         }
 
         public string Utf8(int start) => Encoding.UTF8.GetString(Span[Clamp(start)..]);
@@ -170,13 +172,13 @@ namespace OsNet.SystemTest
         /// </summary>
         public string ReadUntil(byte[] marker, byte[] giveUpAt = null, int? start = null)
         {
-            // A negative start counts from the end on every look, as Python's slice did.
+            // A negative start counts back from the end on every look, as the output grows.
             int from = start ?? Transcript.Length;
             while (!Transcript.Contains(marker, from))
             {
                 if (giveUpAt != null && Transcript.Contains(giveUpAt, from))
                     return null;
-                double remaining = Deadline - Py.Monotonic();
+                double remaining = Deadline - Clock.Seconds;
                 if (remaining <= 0 || qemu.HasExited || outputEnded)
                     return null;
                 if (chunks.TryTake(out byte[] chunk, TimeSpan.FromSeconds(Math.Min(remaining, 0.5))))
@@ -218,7 +220,7 @@ namespace OsNet.SystemTest
             if (marker != null)
             {
                 if (ReadUntil(marker, giveUpAt: Prompt) == null)
-                    return (null, [$"{Py.Repr(line)}: no {Py.Repr(marker)}"]);
+                    return (null, [$"'{line}': no {Text.Quote(marker)}"]);
                 actionFailures = action(this);
             }
             return (ReadUntil(Prompt, start: started), actionFailures);
@@ -269,14 +271,14 @@ namespace OsNet.SystemTest
                     foreach ((int queue, string what) in new[] { (0, "control"), (1, "cursor") })
                     {
                         JsonNode state = Qmp("x-query-virtio-queue-status", new JsonObject { ["path"] = device["path"].DeepClone(), ["queue"] = queue });
-                        Console.WriteLine($"system-test: {Py.Str(device["name"])} {what} queue: avail {Py.Str(state["shadow-avail-idx"])}, taken "
-                                          + $"{Py.Str(state["last-avail-idx"])}, answered {Py.Str(state["used-idx"])}, in use {Py.Str(state["inuse"])}");
+                        Console.WriteLine($"system-test: {device["name"]} {what} queue: avail {state["shadow-avail-idx"]}, taken "
+                                          + $"{state["last-avail-idx"]}, answered {state["used-idx"]}, in use {state["inuse"]}");
                     }
                 }
             }
-            catch (Exception e) when (Py.IsOSError(e) || e is InvalidOperationException || Py.IsValueError(e))
+            catch (Exception e) when (Channels.Failed(e))
             {
-                Console.WriteLine($"system-test: virtio queue status: {Py.Describe(e)}");
+                Console.WriteLine($"system-test: virtio queue status: {e.Message}");
             }
         }
 
@@ -292,9 +294,9 @@ namespace OsNet.SystemTest
             }
         }
 
-        /// <summary>Popen.wait(timeout): the exit status as Python gives it (-N for signal N), or null if QEMU is still running.</summary>
+        /// <summary>QEMU's exit status (128 + N after signal N), or null if it is still running after <paramref name="seconds"/>.</summary>
         public int? Wait(double seconds) =>
-            qemu.WaitForExit(TimeSpan.FromSeconds(seconds)) ? Subprocess.ExitStatus(qemu.ExitCode) : null;
+            qemu.WaitForExit(TimeSpan.FromSeconds(seconds)) ? qemu.ExitCode : null;
 
         /// <summary>The rest of QEMU's output, to its end.</summary>
         public byte[] ReadRest()
