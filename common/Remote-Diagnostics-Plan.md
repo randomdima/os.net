@@ -2,7 +2,7 @@
 
 How the development machine, and an agent working on it, controls a running os.net through its admin service. It covers four needs: running and checking new code on the device, swapping in a new nucleus without the USB stick, an admin page with a shell and the logs, and live logs and errors.
 
-- Hardware-Plan.md needs this for H5, the admin page, and H6, the development loop. This plan replaces H6's "network boot of a fresh image" with an in-place reload of the nucleus (§3.4).
+- Hardware-Plan.md needs this for H5, the admin page, and H6, the development loop. This plan replaces H6's "network boot of a fresh image" with an in-place reload of the nucleus (§3.3).
 - It runs in QEMU as well. Every stage is proven in a tier on the device-like machine first, then on the device ("Verified on target", OS-Plan.md §7).
 - Stage IDs are **A0–A6** (§5).
 
@@ -30,7 +30,7 @@ There is no serial port, so the screen is the only output, and an agent on the d
 | **How test runs end** | The kernel suites run before the host starts, then power off, reboot (`test.end=reboot`) or halt on failure. Nothing remote can read the verdict. | `2-runtime/common/image/KernelMain.cs` (`EndTestRun`) |
 | **How tiers judge** | The QEMU runner and the system test read serial, or screendumps on the device-like machine, which has no serial. | `common/tools/qemu`, `common/tests/system` |
 
-A gotcha already recorded: `HttpListener` matches the request's Host header against its prefix. That is why the development machine's echo server uses plain sockets (`common/tools/qemu/EchoServer.cs`). On the device the admin service wants a wildcard prefix anyway.
+ASP.NET Core runs on os.net as a disk app (`4-apps/web/Web`: Kestrel, minimal APIs, stopped by the app manager through `App.Current.Stopping`). Hardware-Plan.md H4 brings it to the device: the stick carries the data disk as a RAM disk, served as `disk0`.
 
 ## 2. Goals and success criteria
 
@@ -48,25 +48,36 @@ Turnaround target: from a finished build to the new nucleus's shell answering, m
 
 ## 3. Options considered
 
-### 3.1 Where the admin service runs
+### 3.1 The admin service: an ASP.NET Core system app
 
-- **A host service. Recommended.** It starts with the network service, needs no disk, and survives the apps under test failing. Hardware-Plan.md §3.5 requires it to run without a disk driver. Its fate is tied to the host's, which is the most that anything managed can do.
-- **A Kestrel disk app.** It brings the full framework, but it depends on `/disk` (a RAM disk on the device since H4) and starts only after the app manager is up. It is also an app like the ones it is meant to diagnose.
-- **Kestrel inside the host.** Rejected: it puts ASP.NET's closure into the boot image and onto the boot path.
+**The user's decision (2026-12-01): ASP.NET Core, with no server of our own and no fallback.**
 
-### 3.2 The HTTP server
+- One HTTP stack in the system instead of two.
+- WebSockets, Server-Sent Events, static files and JSON come with it.
+- It is official dotnet/runtime source (OS-Plan.md §3.13), and H4 proves it on the device.
 
-- **`System.Net.HttpListener` from the BCL. Try first.** It is official dotnet/runtime source (OS-Plan.md §3.13), with a managed implementation over sockets, chunked responses and WebSockets. Check that its assembly is in the image's set, or add it, and that it runs on os.net's sockets.
-- **A small HTTP/1.1 server of the host's own,** like `Httpd` and the echo server. It is the fallback if `HttpListener` does not run or costs too much at boot.
+The admin service is an app (`4-apps/web/Admin`, or a name chosen at A1). It is started at boot through `Apps:Start` and marked as an os.net system app (OS-Plan.md §3.14), so it may use the host's services:
+- `IShell` for the shell, as the Desktop does;
+- power control, for reboot and reload;
+- the nucleus log's history, through an export it gains in A1.
 
-### 3.3 The protocol
+What this costs, and why it is accepted:
+- **It needs `/disk`.** That is the RAM disk on the device (H4), the virtio disk in QEMU, and the NVMe later. An image that cannot mount `/disk` has no admin page. A reset brings back the stick's known-good image and its admin page (§3.6), so this costs a reset, never the device.
+- **It starts after the app manager.** A host that breaks before apps start leaves only the screen. A service inside the host would be blind to most of those failures too.
+- **Its first start JIT-compiles ASP.NET's closure.** H4 measures how long that takes. The persistent code cache on `/disk` shortens every later start, and a reload keeps it (§3.5).
 
-- **Plain HTTP for everything an agent calls. Recommended.** Every action is a `curl` command. Machine state comes back as JSON, logs as text, and a long output streams as it is produced (chunked).
-- **Live logs** use Server-Sent Events. That is plain HTTP, read by a browser's `EventSource` and by `curl -N`. A cursor (the log history's position) lets a client resume without gaps or duplicates.
-- **The shell, for agents:** one request per command line, answered with that command's output, streamed. A session can be named so that state carries over between requests, if the shell has any.
-- **The shell, interactive in the page:** either the same requests, or a WebSocket that carries a session's input and output. That is an open decision (§8). The per-request form is needed for agents regardless, so the page can start on it.
+Rejected:
+- A server inside the host, on `HttpListener` or on sockets of its own: a second HTTP stack to keep.
+- Kestrel inside the host: ASP.NET's closure in the boot image and on the boot path.
 
-### 3.4 Swapping in a new core
+### 3.2 The protocol
+
+- **Plain HTTP for everything an agent calls.** Every action is a `curl` command. Machine state comes back as JSON, logs as text, and a long output streams as it is produced.
+- **Live logs use Server-Sent Events.** They are read by a browser's `EventSource` and by `curl -N`. A cursor (the log history's position) lets a client resume without gaps or duplicates.
+- **The shell for agents: one request per command line,** answered with that command's output, streamed.
+- **The shell in the page: a WebSocket** carrying one session's input and output, which ASP.NET provides at no cost.
+
+### 3.3 Swapping in a new core
 
 | Option | For | Against |
 |---|---|---|
@@ -77,7 +88,7 @@ Turnaround target: from a finished build to the new nucleus's shell answering, m
 Recommendation:
 - (b) for the nucleus, runtime, JIT and host.
 - (c) for apps.
-- (a) only later, as the way back from a hang, and only if the firmware offers it (§3.6).
+- (a) only later, and only if the firmware offers it. The way back from a failed reload is a reset into the stick (§3.6), not a network boot.
 
 The reload's contract is small and already written down: the ten Limine requests in §1.2. Reproducing them means:
 
@@ -88,26 +99,39 @@ The reload's contract is small and already written down: the ten Limine requests
 5. Pass on the memory map, framebuffer, RSDP and TSC frequency the old nucleus was given.
 6. Leave the APs in a parking loop that honours `GotoAddress`, as Limine's does.
 
-### 3.5 Logs and errors
+### 3.4 Logs and errors
 
 - **The history grows.** 64 KiB does not hold one kernel-suites run. The history becomes large enough for a whole boot plus a test run, measured in MiB; the size is open (§8). A client that falls behind is told how much it missed.
 - **Errors come from the stream itself.** The level prefixes the host already writes, plus the nucleus's own markers (`os.net: PANIC`, a failed `[test]`), are recognised in one place. The page and the client use that to filter and count. Unhandled exceptions in apps and services must reach the log with their stack traces; check where they do not.
 - **The previous boot survives a reload.** The old nucleus passes the tail of its history, and a panic record if there is one, to the new nucleus as a module. The new nucleus serves it as the previous boot. Whether RAM also survives a firmware warm reset on this device is something to measure, not assume (A6).
 
-### 3.6 When the machine hangs
+### 3.5 After a reload: how the admin service comes back
 
-A managed admin service goes down with the host. The options, from cheapest:
+The new nucleus boots the ordinary way: host, network, then `Apps:Start`, which starts the admin app from `/disk`. Nothing about the admin service is special to a reload. Four things make it come back fast and at a place the client can find:
 
-1. The panic stays on the screen, as it does today.
-2. A panic record is kept for the next boot (§3.5).
-3. A hardware watchdog resets the machine, and the stick boots its known-good image, so the device comes back to a state the client can reach. AMD's FCH has a watchdog, but whether this firmware leaves it usable is unknown; investigate it on the device.
-4. Power control for a machine that is dead: a switchable outlet, or the firmware's "power on after AC loss" setting.
+- **The RAM disk stays where it is.** A reload sends the nucleus and its ramdisk only. The data disk the old nucleus serves as `disk0`, the stick's RAM disk on the device, is handed to the new nucleus in place as a module. ASP.NET, the apps and the persistent code cache survive, and a reload moves about 60 MB instead of 190. A reload can also bring a new data disk when the disk apps themselves changed.
+- **The address stays the same.** The old nucleus puts its DHCP lease on the new command line as a hint. The new nucleus asks for that address (DHCP's INIT-REBOOT) instead of discovering from scratch, so it comes back at the same IP, and sooner.
+- **Every boot has an ID.** The status endpoint reports it along with whether the boot is on trial (§3.6). The client waits for a new ID at the old address, then confirms the boot.
+- **The code cache follows the nucleus.** A changed nucleus has a different fingerprint, so its boot image's cache is refused (Tech-Debt E37) and compiled again. The persistent cache on `/disk` keeps what still matches.
 
-The stick then always holds a known-good image, and reloads are only ever in RAM. A bad nucleus costs a reset, never the stick.
+### 3.6 Recovering from a failed reload
+
+Nothing is ever written to the stick or the NVMe: a reloaded nucleus lives only in RAM. Any reset, whatever causes it, brings back the stick's known-good image with its own admin service. Recovery is therefore about making a reset happen, and then learning what went wrong. In layers, cheapest first:
+
+1. **Refused before the jump.** The old nucleus checks the image before stopping anything: a checksum over what arrived, the ELF's form, and every module the boot entry names. A bad image is refused and the old nucleus keeps running.
+2. **A trial boot.** A reloaded nucleus starts on trial, with a deadline on its command line. Unless the client confirms it in time, it resets itself, which brings back the stick. This covers "boots, but the network or the admin service is broken", the case no watchdog sees. The default deadline is open (§8); about a minute fits today's boot.
+3. **A panic resets.** On a trial boot, a panic shows on the screen for a few seconds, is recorded for the next boot (§3.4), then resets instead of halting.
+4. **A hang resets.**
+   - A software watchdog catches most hangs: one CPU's timer checks that the others, and the host, still make progress.
+   - The FCH's hardware watchdog would catch all of them, including one with every CPU stuck, but only if this firmware leaves it usable. Investigate that on the device.
+   - Either one is armed before the jump and fed only by a healthy boot.
+5. **A dead machine.** When none of the above fires, a switchable outlet with the firmware's "power on after AC loss", or a person at the power button.
+
+After a reset, the stick's image boots with the stick's own Limine default and comes back up. It looks for the failed boot's panic record and log tail in memory that a warm reset may leave alone. Whether this device's firmware does is measured, not assumed (A6). When it does, the client reads them as the previous boot.
 
 ### 3.7 The admin page
 
-- **One static HTML file with a little JavaScript, embedded in the host and served by the admin service. Recommended.** It has no framework and no build step. It shows the live log with an errors filter, a shell, and panels filled from the shell's own commands and a status endpoint.
+- **One static HTML file with a little JavaScript, served by the admin app. Recommended.** It has no framework and no build step. It shows the live log with an errors filter, an interactive shell over a WebSocket, and panels filled from the shell's commands and the status endpoint.
 - **On Blazor Native.** OS-Plan.md D65 says every UI is built on Blazor Native, but that engine renders on os.net's screen, and this page is read in a browser on another machine. Whether D65 covers a page served to a remote browser is the user's decision (§8). The recommendation assumes it does not.
 
 ### 3.8 The client for the development machine
@@ -118,7 +142,7 @@ A C# tool under `common/tools`, a project because it spans files, and the only t
 - running a shell command;
 - copying a file to the device;
 - running an app;
-- reloading an image and waiting for it to come up;
+- reloading an image, waiting for the new boot ID and confirming the trial;
 - one command that does a whole remote test run and exits with its verdict.
 
 A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The system test's shell steps can use its shell transport instead of serial.
@@ -126,7 +150,8 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 ## 4. Key design decisions and constraints
 
 - **Thin over what exists.** Every remote action is a shell command or a host service already, or becomes one: the local keyboard and the network can do the same things. Any new command (upload, reload, the previous boot's log) is added to the shell, and the HTTP side only carries it.
-- **No disk, no apps.** The admin service and its page live in the host and the boot image. Nothing they need is on `/disk`.
+- **The admin service is an app on `/disk`** (§3.1). It needs the app manager and `/disk` up, and nothing beyond what the host already offers apps plus the log export. A failure below that shows on the screen, and recovery is a reset into the stick (§3.6).
+- **The stick stays known-good.** Reloads live only in RAM, and nothing in this plan writes the stick or the NVMe. A bad nucleus costs a reset, never the device.
 - **One port, not 8080.** The web apps already use 8080. Which port is an open decision (§8).
 - **No authentication (the user's decision, 2026-12-01).** The page says so in its header. The device belongs on a trusted LAN and is never forwarded from outside. Authentication is a later decision of its own, and nothing here should make adding it hard.
 - **Machine identifiers stay out of the repository.** The page and the client show the MAC, serials and the LAN address freely. Docs, tests and commits never hold them (Hardware-Plan.md §4).
@@ -144,27 +169,28 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 | | Stage | Shows | Gate |
 |---|---|---|---|
 | A0 | This plan | The approach, its options and the open decisions | The user's review |
-| A1 | The admin service | `GET` state as JSON, the log history with a cursor, the live log, and one shell command per request, all from `curl` | A tier on the device-like machine through a forwarded port; then the device (Hardware-Plan.md H5, first half) |
-| A2 | The admin page | The live log with an errors filter, an interactive shell, and the state panels; a larger log history | The page loads and works in a browser against the device-like machine, then the device (H5, second half) |
+| A1 | The admin service | The ASP.NET admin app: state as JSON, the log history with a cursor, the live log, and one shell command per request, all from `curl` | Hardware-Plan.md H4; a tier on the device-like machine through a forwarded port; then the device (H5, first half) |
+| A2 | The admin page | The live log with an errors filter, an interactive shell over a WebSocket, and the state panels; a larger log history | The page loads and works in a browser against the device-like machine, then the device (H5, second half) |
 | A3 | The client and app swap | The development machine's tool: state, log, exec, copy a file, run an app. An app built here runs on the device with no reboot | The tool drives the device-like machine in a tier; on the device, an agent runs an app it just built |
-| A4 | Reload in QEMU | The nucleus reloads a new image received over the network; the previous boot's log comes along | A tier: several reloads in a row, each new boot marked on its command line, suites passing after each, with network traffic during the reload |
+| A4 | Reload in QEMU | The nucleus reloads a new image received over the network, on trial. The RAM disk, the address and the previous boot's log carry over, and an unconfirmed or bad image falls back to the known-good boot | A tier: several reloads in a row, each new boot marked on its command line, suites passing after each, with network traffic during the reload; a bad image refused; an unconfirmed trial reset |
 | A5 | Reload on the device and remote test runs | The agent's whole loop: build, reload, suites, verdict. This is Hardware-Plan.md H6's opt-in device tier | The device: a changed nucleus is reloaded and its suites pass with no one at the machine; turnaround measured (§2) |
-| A6 | Surviving failures | A panic record kept for the next boot; whether RAM survives a warm reset; the watchdog; power control | Each item has a measured answer on the device, or a recorded decision not to |
+| A6 | Surviving failures | Panics and hangs reset into the stick; the failed boot's log read after a warm reset; power control | Each item has a measured answer on the device, or a recorded decision not to |
 
 **A1: the admin service.**
 
-- A host service started after `net0` has an address. It logs where it listens, on the screen as well.
+- The ASP.NET Core system app from §3.1, started at boot through `Apps:Start` on the images that carry `/disk`, the device's among them. It logs where it listens, on the screen as well.
+- The host gains what the app needs and does not have yet: an export over the nucleus log's history with its cursor, and a boot ID.
 - Endpoints for:
-  - state (CPUs, memory, GC, uptime, devices, the network, apps);
+  - state (the boot ID, CPUs, memory, GC, uptime, devices, the network, apps);
   - the log history from a cursor, and the live log as SSE;
   - running one shell command, with its output streamed.
-- `HttpListener` first (§3.2). The fallback decision is recorded either way.
+- Its first start and a warm start are measured on the device: the time to listening, and memory.
 - The tier boots the device-like machine and calls each endpoint from the runner. It checks that a line logged after subscribing arrives on the live log, and that `status` run remotely answers like the console's.
 
 **A2: the admin page.**
 
 - The page from §3.7: the live log, an errors view, the shell and the state panels.
-- The log history grows (§3.5). Errors are recognised in one place, shared with the client.
+- The log history grows (§3.4). Errors are recognised in one place, shared with the client.
 - Unhandled exceptions in apps and services reach the log with their stacks; find and close any gap.
 
 **A3: the client and app swap.**
@@ -176,14 +202,18 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 **A4: reload in QEMU.**
 
 - The nucleus side:
-  - receive and check the image;
+  - receive and check the image (§3.6, layer 1);
   - stop the host;
   - quiet the devices;
   - build the handover;
   - park the APs;
   - jump.
 - The image is what Limine would load for the same entry. Its form on the wire is an open decision (§8).
-- The previous boot's log and panic record are passed on as a module.
+- What carries over (§3.5):
+  - the RAM disk, in place, unless the image brings its own;
+  - the DHCP lease, as a hint on the command line;
+  - the previous boot's log and panic record, as a module.
+- The trial boot (§3.6, layer 2): a deadline on the command line, a confirm endpoint, and a reset when the deadline passes. A panic on trial resets too (layer 3). The client waits for the new boot ID and confirms.
 - Unit tests build the handover (page tables, responses, memory map) from synthetic inputs, as the ACPI tests do with synthetic tables.
 
 **A5: reload on the device and remote test runs.**
@@ -192,7 +222,12 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 - Remote suites end in the host, and the client returns the verdict.
 - An opt-in `dotnet build` tier drives it all: Hardware-Plan.md H6. Its unattended loop is the gate.
 
-**A6: surviving failures.** §3.6, in that order. Each item is either built or closed by a recorded decision.
+**A6: surviving failures.** §3.6's layers 4 and 5, plus reading the failed boot after a reset.
+
+- The software watchdog, armed before a reload's jump and fed by a healthy boot.
+- The FCH hardware watchdog: is it usable on this firmware? Built if it is; recorded if not.
+- Does RAM survive a warm reset on this device? If it does, the stick's image finds the failed boot's panic record and log tail, and serves them as the previous boot.
+- Power control for a dead machine: a decision, with the firmware's "power on after AC loss" setting recorded.
 
 ## 6. Risks and failure modes
 
@@ -203,11 +238,13 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 - **Interrupts after the reload.** An unmasked MSI or I/O APIC entry from the old nucleus can fire into the new one before it has set up its vectors. Everything is masked before the jump, and the new nucleus programs what it uses.
 - **The APs.** If the parking loop or its page tables are wrong, CPUs are lost. The suites check that every CPU comes online after each reload, as they do after boot.
 - **Firmware state used only once.** Anything firmware hands over and the nucleus consumes or overwrites can't be handed over twice. The reload must pass on the original values it was given, not what the old nucleus changed them to: the memory map, the ACPI tables in reclaimable memory, the framebuffer's mode.
-- **The admin service shares the host's fate.** A panic or a hang makes the device unreachable. The screen, the panic record (A6) and a person at the power button remain until the watchdog or power control is decided.
+- **The admin service shares the host's and the app manager's fate.** A panic, a hang, or a `/disk` that does not mount makes the device unreachable. After a reload, the trial boot and the resets of §3.6 bring back the stick. On the stick's own image, only the screen and a person remain until A6.
+- **The trial deadline.** Too short, and a slow but healthy boot is rolled back: ASP.NET's first start after a cache-refusing nucleus change is the slow case. Too long, and every failure costs that long. Measure the slow case in A1 and set the default from it.
+- **State that carries over.** The RAM disk survives a reload, and so does anything the old nucleus wrote into it, including damage. A reload can always bring a fresh data disk, and a reset into the stick always does.
 - **The log history.** A slow client misses lines that have been overwritten; it is told how many. A history large enough for a test run costs memory, which is cheap on this device and set smaller on small QEMU machines.
 - **No authentication.** Anyone on the LAN can run commands, reload the nucleus and read everything the machine holds. Accepted for now (U5). Never forward the port.
 - **Large uploads.** The image is about 60 MB, plus the RAM disk on the device. The managed TCP stack's throughput into the device is unmeasured; measure it in A3.
-- **`HttpListener` on os.net.** Untested here. Its cost at boot and its behaviour on os.net's sockets are unknown, and the fallback is ready (§3.2).
+- **ASP.NET's start.** Its closure is JIT-compiled at its first start, which delays the admin page after every boot. The persistent code cache carries over with the RAM disk (§3.5), and A1 measures both the cold and the warm start.
 - **The page in front of D65.** If the user decides D65 covers it, A2 changes engine (§3.7).
 
 ## 7. Test intentions
@@ -217,7 +254,10 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 - A reload in QEMU, repeated several times:
   - comes up with the new image (a marker on its command line), with every CPU online and all memory accounted for;
   - passes the suites;
-  - carries the previous boot's log.
+  - carries the previous boot's log;
+  - keeps the RAM disk, what was written to it, and the address.
+- A corrupt or incomplete image is refused, and the old nucleus keeps serving.
+- A trial left unconfirmed resets, and the known-good image comes back. In QEMU that is the ISO the machine started from. A panic on trial resets the same way.
 - A reload during network traffic corrupts nothing: the suites and a checksum of transferred data agree.
 - The handover's builders give the expected page tables, responses and memory map for synthetic inputs (unit tests).
 - On the device, the agent's loop of build, reload, suites and verdict completes unattended, and its time is recorded.
@@ -226,8 +266,8 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 ## 8. Open decisions
 
 - **D65 and the page:** a plain HTML page (recommended), or Blazor Native.
-- **The interactive shell in the page:** one request per command line, or a WebSocket session.
 - **The port.**
+- **The trial deadline's default,** set from A1's measurement of the slow case.
 - **The reload's image on the wire:** the ISO itself (parsed on the device), the files that `limine.conf` names (sent as an archive), or something the build emits for it.
 - **The log history's size,** and whether it stays text or gains structure (a level and a time per line).
 - **Remote test runs:** suites first and then the host (a `test.end` value), or the suites runnable from a host that is already up.
