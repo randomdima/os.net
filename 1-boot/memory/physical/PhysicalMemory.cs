@@ -32,18 +32,21 @@ namespace OsNet.Kernel.Memory
         public static ulong ManagedBytes => s_usableFrames * FrameSize;
         private static ulong s_usableFrames;
 
-        public static void Initialize(MemmapResponse* memmap, ulong hhdmOffset)
+        /// <param name="keptBase">Usable memory never handed out, page-aligned (the boot record's window); <paramref name="keptBytes"/> 0 for none.</param>
+        public static void Initialize(MemmapResponse* memmap, ulong hhdmOffset, ulong keptBase = 0, ulong keptBytes = 0)
         {
             s_hhdmOffset = hhdmOffset;
 
             ulong frameCount = UsableFrames.Span(memmap, FrameSize);
             ulong storageBytes = FrameBitmap.StorageBytes(frameCount);
-            ulong storagePhysical = FindStorage(memmap, storageBytes);
+            ulong storagePhysical = FindStorage(memmap, storageBytes, keptBase, keptBytes);
 
             s_frames.Initialize((ulong*)ToVirtual(storagePhysical), frameCount);
             s_usableFrames = UsableFrames.MarkFree(ref s_frames, memmap, FrameSize);
 
             s_frames.MarkUsed(storagePhysical / FrameSize, AlignUp(storageBytes, FrameSize) / FrameSize);
+            if (keptBytes != 0)
+                s_frames.MarkUsed(keptBase / FrameSize, AlignUp(keptBytes, FrameSize) / FrameSize);
             // Physical address 0 doubles as "no frame"; never hand it out.
             s_frames.MarkUsed(0, 1);
         }
@@ -144,7 +147,7 @@ namespace OsNet.Kernel.Memory
         public static ulong AlignUp(ulong value, ulong alignment) => (value + alignment - 1) & ~(alignment - 1);
         public static ulong AlignDown(ulong value, ulong alignment) => value & ~(alignment - 1);
 
-        private static ulong FindStorage(MemmapResponse* memmap, ulong bytes)
+        private static ulong FindStorage(MemmapResponse* memmap, ulong bytes, ulong keptBase, ulong keptBytes)
         {
             for (ulong i = 0; i < memmap->EntryCount; i++)
             {
@@ -152,6 +155,8 @@ namespace OsNet.Kernel.Memory
                 if (entry->Type != MemmapType.Usable || entry->Base == 0)
                     continue;
                 ulong start = AlignUp(entry->Base, FrameSize);
+                if (keptBytes != 0 && start < keptBase + keptBytes && keptBase < start + bytes)
+                    start = AlignUp(keptBase + keptBytes, FrameSize);
                 if (start + bytes <= entry->Base + entry->Length)
                     return start;
             }

@@ -49,6 +49,7 @@ namespace OsNet.Kernel.Time
                 if (deadline > nextSample)
                     deadline = nextSample;
             }
+            deadline = Diagnostics.Watchdog.Clamp(deadline, now);
             if (deadline == cpu->TimerDeadline)
                 return;
             cpu->TimerDeadline = deadline;
@@ -63,6 +64,7 @@ namespace OsNet.Kernel.Time
             Diagnostics.Profiler.Sample(frame);
             System.Threading.Interlocked.Increment(ref s_interrupts);
             LocalApic.EndOfInterrupt();             // before a possible switch: the next interrupt must not wait for this thread
+            Diagnostics.Watchdog.OnTimer(frame);
             Threading.Scheduler.OnTimer();
         }
     }

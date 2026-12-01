@@ -31,6 +31,7 @@ namespace OsNet.Kernel.Platform
         /// </summary>
         public static void PowerOff()
         {
+            BootRecord.End(BootCause.PowerOff);
             Log.WriteLine("os.net: powering off");
             Stop();
             if (AcpiPower.TryEnterS5())
@@ -46,8 +47,10 @@ namespace OsNet.Kernel.Platform
         }
 
         /// <summary>The FADT's reset register, then the chipset's 0xCF9, then the 8042's reset line where one answered, then a triple fault.</summary>
+        /// <remarks>A clean end in the boot record unless a failure sealed it first; the caches are written back before the first attempt, so the record survives.</remarks>
         public static void Reboot()
         {
+            BootRecord.End(BootCause.Reboot);
             Log.WriteLine("os.net: rebooting");
             Stop();
             if (AcpiPower.TryReset())
@@ -74,6 +77,7 @@ namespace OsNet.Kernel.Platform
         {
             Log.BeginDirect();
             Cpu.DisableInterrupts();
+            Cpu.WriteBackCaches();
         }
     }
 }

@@ -1,15 +1,44 @@
 namespace OsNet.Kernel.Boot
 {
-    /// <summary>The ramdisk: files Limine loaded from <c>module_path</c> entries.</summary>
+    /// <summary>The ramdisk: files Limine loaded from <c>module_path</c> entries, and files the nucleus adds (<see cref="AddFile"/>).</summary>
     internal static unsafe class BootModules
     {
+        private const int MaxAdded = 4;
+        /// <summary>Limine's file structure as revision 3 has it, which the reload's handover copies (<c>HandoverResponses.FileBytes</c>).</summary>
+        private const ulong FileBytes = 112;
+
         private static ModuleResponse* s_response;
+        private static LimineFile** s_added;
+        private static int s_addedCount;
 
         public static void Initialize(BootRequests* boot) => s_response = (ModuleResponse*)boot->Modules.Response;
 
-        public static int Count => s_response == null ? 0 : (int)s_response->ModuleCount;
+        private static int LimineCount => s_response == null ? 0 : (int)s_response->ModuleCount;
 
-        public static LimineFile* Get(int index) => s_response->Modules[index];
+        public static int Count => LimineCount + s_addedCount;
+
+        public static LimineFile* Get(int index) => index < LimineCount ? s_response->Modules[index] : s_added[index - LimineCount];
+
+        /// <summary>
+        /// A file of the nucleus's own among the modules, such as the previous boot's log recovered from memory
+        /// (<c>Diagnostics.BootRecord</c>); allocation-free, before the GC. <paramref name="data"/> stays the caller's.
+        /// </summary>
+        public static void AddFile(string path, byte* data, ulong size)
+        {
+            if (s_addedCount == MaxAdded)
+                return;
+            if (s_added == null)
+                s_added = (LimineFile**)Memory.NativeHeap.AllocateZeroed((ulong)(MaxAdded * sizeof(LimineFile*)));
+            var file = (LimineFile*)Memory.NativeHeap.AllocateZeroed(FileBytes);
+            var text = (byte*)Memory.NativeHeap.AllocateZeroed((ulong)path.Length + 1);
+            for (int i = 0; i < path.Length; i++)
+                text[i] = (byte)path[i];
+            file->Address = data;
+            file->Size = size;
+            file->Path = text;
+            file->String = text + path.Length;
+            s_added[s_addedCount++] = file;
+        }
 
         /// <summary>The module whose path ends in <c>/</c><paramref name="fileName"/>, or null.</summary>
         public static LimineFile* Find(string fileName)

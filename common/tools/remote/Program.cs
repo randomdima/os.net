@@ -21,8 +21,8 @@ namespace OsNet.Remote
                                            the live log from N (default: what is logged next), resumed at the last line
                                            across lost connections and from the start of a new boot; ends once a line
                                            holds TEXT (exit 0) or after S seconds (exit 1 when TEXT was awaited)
-              log --previous               the end of the log of the boot before a reload (/system/previous-boot.log);
-                                           exit 1 when this boot was not reloaded
+              log --previous               the end of the previous boot's log (/system/previous-boot.log): handed over
+                                           by a reload, or found in memory after a reset; exit 1 when there is none
               exec COMMAND...              each argument one command line of the machine's shell, all in one session;
                                            the output streams; exit 1 when a line says a command failed
               put LOCAL REMOTE             a file, or a folder's files, to REMOTE under /disk (REMOTE ending in / keeps
@@ -203,7 +203,7 @@ namespace OsNet.Remote
                 string previous = await client.ReadTextOrNullAsync(PreviousBootLog, cancellationToken);
                 if (previous == null)
                 {
-                    Console.Error.WriteLine($"log: no {PreviousBootLog}: this boot was not reloaded");
+                    Console.Error.WriteLine($"log: no {PreviousBootLog}: this boot was not reloaded, and found no record of the one before");
                     return ExitCodes.Failed;
                 }
                 Console.Write(previous);

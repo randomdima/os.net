@@ -284,6 +284,18 @@ namespace OsNet.Kernel.Diagnostics
             LocalApic.SendToSelf(RequestVector);
         }
 
+        /// <summary>
+        /// The NMI hang dump from a handler on this CPU (the watchdog): the others get an NMI, this one joins with the frame
+        /// it interrupted. Returns once the report is written.
+        /// </summary>
+        public static void DumpEveryCpu(InterruptFrame* frame)
+        {
+            if (s_cpus == null)
+                return;
+            LocalApic.SendNmiToOthers();
+            OnNmi(frame);
+        }
+
         private static void Report(int reporter, int generation)
         {
             Log.BeginDirect();                                      // never ended: the machine is about to be stopped or looked at

@@ -43,6 +43,7 @@ namespace OsNet.Kernel.Execution
             s_stopRequested.Reset();
             ConsoleInput.Claim(null);
             Log.WriteLine("os.net: starting " + AssemblyName);
+            Watchdog.HostStarting();
             int exitCode;
             try
             {
@@ -53,6 +54,7 @@ namespace OsNet.Kernel.Execution
                 Log.WriteLine("os.net: " + AssemblyName + " did not start: " + e.Message);
                 exitCode = FailedToStart;
             }
+            Watchdog.HostEnded();
             ReturnConsole();
             Log.WriteLine(exitCode == -1 ? "os.net: no " + AssemblyName + " in the ramdisk"
                 : "os.net: " + AssemblyName + " exited with " + exitCode.ToString() + "; recovery shell");

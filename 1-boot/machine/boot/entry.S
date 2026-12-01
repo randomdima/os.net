@@ -506,6 +506,12 @@ osnet_rdtsc:
     or rax, rdx
     ret
 
+/* void osnet_wbinvd(void): writes this CPU's caches back to memory, so a reset does not drop what they held (the boot record). */
+    .global osnet_wbinvd
+osnet_wbinvd:
+    wbinvd
+    ret
+
 /* int osnet_rdrand64(ulong* out): 1 if the DRNG delivered a value (CF), else 0. */
     .global osnet_rdrand64
 osnet_rdrand64:

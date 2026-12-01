@@ -52,7 +52,8 @@ namespace OsNet.Kernel
             Interrupts.Initialize();
 
             var hhdm = (HhdmResponse*)s_boot->Hhdm.Response;
-            PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset);
+            BootRecord.Initialize(s_boot);          // before anything takes frames: the previous boot's record may be there
+            PhysicalMemory.Initialize((MemmapResponse*)s_boot->Memmap.Response, hhdm->Offset, BootRecord.WindowBase, BootRecord.WindowBytes);
             KernelAddressSpace.Initialize(s_boot);
             KernelAddressSpace.RefillFrameReserve(PerCpu.This);
             TlbShootdown.Initialize();
@@ -62,6 +63,7 @@ namespace OsNet.Kernel
             PhysicalMemory.ResetLowestFree();
             PhysicalMemory.ReportExhausted = &ReserveReport.Write;
             NativeHeap.Initialize();
+            BootRecord.Recover();
             Console.FramebufferConsole.Initialize();
             ThreadLocalStorage.Initialize();
             Scheduler.Initialize();                 // before managed code can throw: exceptions need a current thread
@@ -88,6 +90,8 @@ namespace OsNet.Kernel
 
             Report();
             Reload.TrialBoot.Start();
+            Watchdog.Start();
+            Watchdog.StartTestHang();
 
             if (CommandLine.HasFlag("crash"))
                 CrashDiagnostics.PageFaultInNestedCalls();
@@ -323,6 +327,7 @@ namespace OsNet.Kernel
             }
 
             ReportMachine();
+            AmdFch.Report();
             Log.Write("  boot: kernel entered ");
             Log.WriteDecimal(Tsc.TicksToNanoseconds(s_entryTicks) / 1_000_000);
             Log.Write(" ms after reset (firmware and Limine), devices ready ");

@@ -15,6 +15,7 @@
     <Compile Include="../../machine/reload/HandoverResponses.cs" Link="Kernel/Reload/HandoverResponses.cs" />
     <Compile Include="../../runtime/exceptions/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
     <Compile Include="../security/Digests.cs" Link="Kernel/Security/Digests.cs" />
+    <Compile Include="../diagnostics/BootRecordFormat.cs" Link="Kernel/Diagnostics/BootRecordFormat.cs" />
     <Compile Include="../../machine/acpi/Fadt.cs" Link="Kernel/Platform/Acpi/Fadt.cs" />
     <Compile Include="../../machine/acpi/SleepPackage.cs" Link="Kernel/Platform/Acpi/SleepPackage.cs" />
     <Compile Include="../../machine/acpi/MadtLayout.cs" Link="Kernel/Platform/Acpi/MadtLayout.cs" />

@@ -50,6 +50,11 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_ReloadTrial")]
         public static extern int ReloadTrial();
 
+        /// <summary>Tells the nucleus's watchdog the host is alive (Remote-Diagnostics-Plan.md A6).</summary>
+        /// <returns>Milliseconds until the next feed is due; 0 when the watchdog is off.</returns>
+        [DllImport("osnet", EntryPoint = "OsNetHost_WatchdogFeed")]
+        public static extern int WatchdogFeed();
+
         /// <returns>Null when the handover is ready; otherwise why the image was refused.</returns>
         public static string ReloadPrepare(string commandLine)
         {

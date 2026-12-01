@@ -25,6 +25,8 @@ namespace OsNet.Kernel.Diagnostics
         private const ulong HigherHalfStart = 0xFFFF_8000_0000_0000;
 
         private static int s_owner;        // reporting CPU's index + 1
+        /// <summary>Where the report starts in the log, for the boot record.</summary>
+        private static ulong s_reportPosition;
 
         /// <summary>Whether a CPU has begun reporting a panic: an NMI then means "halt", not a hang dump.</summary>
         public static bool InProgress => System.Threading.Volatile.Read(ref s_owner) != 0;
@@ -91,6 +93,7 @@ namespace OsNet.Kernel.Diagnostics
             int owner = System.Threading.Interlocked.CompareExchange(ref s_owner, me, 0);
             if (owner == 0)
             {
+                s_reportPosition = Log.HistoryEnd;
                 Log.BeginDirect();
                 Console.FramebufferConsole.TakeBackForPanic();
                 return true;
@@ -100,7 +103,7 @@ namespace OsNet.Kernel.Diagnostics
             return false;
         }
 
-        /// <summary>Stops the other CPUs, then signals failure to the host and halts.</summary>
+        /// <summary>Stops the other CPUs, seals the boot record, then resets (<see cref="Reload.TrialBoot.ResetAfterPanic"/>) or signals failure to the host and halts.</summary>
         /// <remarks>
         /// The NMI reaches them even with interrupts off; their NMI handler sees the panic and panics too, which halts
         /// them in <see cref="Enter"/>. It is sent only after the report, which may need the kernel lock one of them
@@ -111,6 +114,7 @@ namespace OsNet.Kernel.Diagnostics
         {
             if (Smp.OnlineCount > 1)
                 LocalApic.SendNmiToOthers();
+            BootRecord.Fail(BootCause.Panic, s_reportPosition);
             Reload.TrialBoot.ResetAfterPanic();
             QemuDebugExit.Exit(QemuDebugExit.Failure);
             Cpu.HaltForever();

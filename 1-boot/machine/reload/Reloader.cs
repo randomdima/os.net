@@ -180,6 +180,7 @@ namespace OsNet.Kernel.Reload
                 return;
             Log.WriteLine("os.net: reloading: devices quiet, every CPU to the new nucleus");
             Log.BeginDirect();
+            BootRecord.End(BootCause.Reload);
             WritePreviousLog();
             QuiesceDevices();
             Cpu.DisableInterrupts();

@@ -116,6 +116,7 @@ namespace OsNet.Kernel.Execution
             "OsNetHost_Reload" => (delegate*<void>)&Reload.Reloader.Execute,
             "OsNetHost_ReloadConfirm" => (delegate*<int>)&Reload.TrialBoot.Confirm,
             "OsNetHost_ReloadTrial" => (delegate*<int>)&Reload.TrialBoot.SecondsLeft,
+            "OsNetHost_WatchdogFeed" => (delegate*<int>)&Diagnostics.Watchdog.Feed,
             "OsNetHost_ReturnConsole" => (delegate*<void>)&SystemHost.ReturnConsole,
             "OsNetHost_ConsoleRead" => (delegate*<int>)&SystemHost.ConsoleRead,
             "OsNetHost_ConsoleType" => (delegate*<char, void>)&SystemHost.ConsoleType,

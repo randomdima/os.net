@@ -49,28 +49,39 @@ namespace OsNet.Kernel.Reload
             return deadline == 0 ? -1 : deadline <= now ? 0 : (int)((deadline - now) / Tsc.Frequency);
         }
 
-        /// <summary>From a panic, once it is reported: on a trial, holds it on the screen a few seconds, then resets.</summary>
+        /// <summary>
+        /// From a panic, once it is reported and sealed in the boot record: on a trial, or with the watchdog on, holds it on
+        /// the screen a few seconds, then resets.
+        /// </summary>
         public static void ResetAfterPanic()
         {
-            if (!Active)
+            if (Active)
+                Log.WriteLine("reload: panic on trial: resetting in 5 s");
+            else if (Watchdog.On)
+                Log.WriteLine("watchdog: panic with the watchdog on: resetting in 5 s");
+            else
                 return;
-            Log.WriteLine("reload: panic on trial: resetting in 5 s");
             Tsc.SpinMicroseconds(PanicHoldMicroseconds);
+            Platform.Machine.Reboot();
+        }
+
+        /// <summary>Resets if the trial's deadline has passed: from its own thread, and from the watchdog's check, which needs no thread.</summary>
+        public static void ExpireIfDue()
+        {
+            ulong deadline = Volatile.Read(ref s_deadline);
+            if (deadline == 0 || Tsc.Now < deadline || Interlocked.CompareExchange(ref s_deadline, 0, deadline) != deadline)
+                return;
+            ulong position = Log.HistoryEnd;
+            Log.WriteLine("reload: trial expired; resetting");
+            BootRecord.Fail(BootCause.TrialExpired, position);
             Platform.Machine.Reboot();
         }
 
         private static void Watch(void* argument)
         {
-            while (true)
+            while (Volatile.Read(ref s_deadline) != 0)
             {
-                ulong deadline = Volatile.Read(ref s_deadline);
-                if (deadline == 0)
-                    return;
-                if (Tsc.Now >= deadline)
-                {
-                    Log.WriteLine("reload: trial expired; resetting");
-                    Platform.Machine.Reboot();
-                }
+                ExpireIfDue();
                 Scheduler.Sleep(500);
             }
         }

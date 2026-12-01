@@ -51,6 +51,10 @@ namespace OsNet.Kernel.Diagnostics
         private static ulong s_historyBytes;
         /// <summary>Bytes ever written to the history, under the lock: the next byte's position.</summary>
         private static ulong s_historyEnd;
+        /// <summary>The history's newest bytes again, in the boot record's memory (<see cref="KeepTailIn"/>); null without one.</summary>
+        private static byte* s_kept;
+        private static ulong s_keptBytes;
+        private static ulong* s_keptEnd;
 
         private static byte* s_ring;
         private static ulong s_head, s_tail;        // the writer's and the producers' positions, under the lock
@@ -356,7 +360,44 @@ namespace OsNet.Kernel.Diagnostics
             else
                 s_earlyHistory.Bytes[s_historyEnd % EarlyHistoryBytes] = ascii;
             s_historyEnd++;
+            if (s_kept != null)
+                s_kept[(*s_keptEnd)++ % s_keptBytes] = ascii;
             Console.FramebufferConsole.Write(c);
+        }
+
+        /// <summary>The history's end: the position the next logged byte gets.</summary>
+        public static ulong HistoryEnd
+        {
+            get
+            {
+                Section section = Section.Enter();
+                ulong end = s_historyEnd;
+                section.Exit();
+                return end;
+            }
+        }
+
+        /// <summary>
+        /// From now on the history's newest <paramref name="bytes"/> are also kept in <paramref name="text"/> (a ring, at
+        /// the same positions) and its end in <paramref name="end"/>: memory a reset may leave alone (<see cref="BootRecord"/>).
+        /// What the history holds of that tail is copied there first.
+        /// </summary>
+        public static void KeepTailIn(byte* text, ulong bytes, ulong* end)
+        {
+            Section section = Section.Enter();
+            ulong capacity = s_history != null ? s_historyBytes : EarlyHistoryBytes;
+            ulong oldest = s_historyEnd > System.Math.Min(capacity, bytes) ? s_historyEnd - System.Math.Min(capacity, bytes) : 0;
+            fixed (byte* early = s_earlyHistory.Bytes)
+            {
+                byte* history = s_history != null ? s_history : early;
+                for (ulong position = oldest; position < s_historyEnd; position++)
+                    text[position % bytes] = history[position % capacity];
+            }
+            *end = s_historyEnd;
+            s_keptBytes = bytes;
+            s_keptEnd = end;
+            s_kept = text;
+            section.Exit();
         }
     }
 }

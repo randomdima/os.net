@@ -17,7 +17,9 @@ namespace OsNet.SystemTest
     /// suites with every CPU online and the same RAM in its memory map, with HTTP traffic through the port forward in flight;
     /// the RAM disk's contents, the address and the previous boot's log carried over; corrupt images refused; an
     /// unconfirmed trial and a panic on trial resetting into the ISO; and reload against cold boot timed. One reload, two
-    /// refusals and the unconfirmed trial are driven by osnet-remote alone, as an agent drives the device (A3 and A4).
+    /// refusals and the unconfirmed trial are driven by osnet-remote alone, as an agent drives the device (A3 and A4). Then
+    /// A6: a CPU hung with interrupts off and a host that stops feeding the watchdog reset into the ISO, timed, and after
+    /// each reset, one from outside included, the ISO's boot serves the failed boot's log it found in memory.
     /// </summary>
     internal static partial class Reload
     {
@@ -49,7 +51,7 @@ namespace OsNet.SystemTest
 
         /// <param name="remote">osnet-remote against the admin service's forward.</param>
         /// <param name="images">The build's reload images (build/reload): run, and the corrupt-sum and corrupt-elf the tier's disk also holds.</param>
-        public static void Run(Machine machine, double coldBootSeconds, RemoteClient remote, string images, List<string> failures)
+        public static void Run(Machine machine, double coldBootSeconds, RemoteClient remote, string images, List<string> failures, bool survivalOnly = false)
         {
             if (remote == null)
             {
@@ -65,6 +67,19 @@ namespace OsNet.SystemTest
                 return;
             }
             Console.WriteLine($"reload-test: first boot: {ram} KiB of RAM, address {address}");
+            if (survivalOnly)
+            {
+                // The ISO's own boot starts no admin service; the full tier reaches the client's steps on a reloaded boot, which does.
+                int start = machine.Transcript.Length;
+                machine.Send("start admin");
+                if (machine.ReadUntil("admin: listening"u8.ToArray(), start: start) == null)
+                {
+                    failures.Add("the admin service did not start");
+                    return;
+                }
+                Survival(machine, remote, imageSent: false, failures);
+                return;
+            }
 
             // Something only this boot writes to the RAM disk: an app's code cache, written when the app exits.
             Check(machine, "run hello", ["hello exited with 0"], failures);
@@ -86,11 +101,8 @@ namespace OsNet.SystemTest
                 if (body == null || !Page().IsMatch(body))
                     failures.Add($"before reload {n}: httpd's page is {Text.Quote(body ?? "missing")}");
                 using var traffic = new Traffic(machine.HostPort);
-                // The persistent code cache a suites boot wrote to the RAM disk holds the code the devirtualization and comparer
-                // tests count compiling, and it carries over like everything on the disk: later suites boots run without the cache,
-                // and so without the cache's own tests, which ran in the first (Suites ends with its tests= list).
-                string cache = n == 1 ? "" : ",!ee.cache_ jitcache=off";
-                bootStart = ReloadInto(machine, $"reload {Image} --trial=900 {Suites}{cache} marker={n}", $"marker={n}", failures);
+                // A suites boot does not read the persistent shared cache (A5), so every reload runs the whole suites.
+                bootStart = ReloadInto(machine, $"reload {Image} --trial=900 {Suites} marker={n}", $"marker={n}", failures);
                 if (bootStart < 0)
                     return;
                 Console.WriteLine($"reload-test: reload {n}: {traffic.Answered} HTTP answers in flight, {traffic.Wrong} wrong");
@@ -109,7 +121,7 @@ namespace OsNet.SystemTest
                 Check(machine, "net", [$"address {address} "], failures);
                 Check(machine, "ls /disk/cache/apps", ["hello.jitcache"], failures);
                 // Its last 64 KiB: a suites boot's start has scrolled out, its last words are the reload that ended it.
-                PreviousLog(machine, n, ["os.net: the previous boot's log", $"reload: command line: Apps.Start=admin reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
+                PreviousLog(machine, n.ToString(CultureInfo.InvariantCulture), ["os.net: the previous boot's log", $"reload: command line: Apps.Start=admin reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
                 Check(machine, "confirm", ["reload: boot confirmed"], failures);
                 Check(machine, "start httpd", ["httpd"], failures);
                 string after = TryGet(machine.HostPort);
@@ -132,14 +144,24 @@ namespace OsNet.SystemTest
             double reloadSeconds = Clock.Seconds - sent;
             string jumpToPrompt = JumpToPrompt(machine, timed);
             Console.WriteLine(FormattableString.Invariant($"reload-test: reload to the shell {reloadSeconds:F1} s ({jumpToPrompt}); cold boot to the shell {coldBootSeconds:F1} s"));
+            Survival(machine, remote, imageSent: true, failures);
+        }
 
+        /// <summary>
+        /// A6 (and A4's resets): an unconfirmed trial, a panic on trial, a CPU hung with interrupts off and a host that stops
+        /// feeding the watchdog each reset into the ISO, whose boot then serves the failed boot's log it found in memory,
+        /// sealed with its cause; and after a reset from outside, unsealed. Alone with the system test's <c>--reload=a6</c>,
+        /// when the client has not sent the image before (<paramref name="imageSent"/> false).
+        /// </summary>
+        public static void Survival(Machine machine, RemoteClient remote, bool imageSent, List<string> failures)
+        {
             // An unconfirmed trial resets: the machine boots the ISO again, which knows nothing of the reload. Driven by the
             // client with its default image, which it sent before: nothing to send again.
             int beforeTrial = machine.Transcript.Length;
             RemoteClient.Result unconfirmed = remote.Run(ClientTimeout, "reload", "--trial=20", "--no-confirm", "--", "marker=unconfirmed");
             Report(unconfirmed);
             if (unconfirmed.ExitCode != 0 || !unconfirmed.Output.Contains("confirm: not asked", StringComparison.Ordinal)
-                || UploadLine().Match(unconfirmed.Output) is not { Success: true } upload || upload.Groups["sent"].Value != "0")
+                || imageSent && (UploadLine().Match(unconfirmed.Output) is not { Success: true } upload || upload.Groups["sent"].Value != "0"))
             {
                 failures.Add(unconfirmed.Describe("osnet-remote reload --trial=20 --no-confirm (the default image, nothing sent, not confirmed)"));
                 return;
@@ -149,11 +171,95 @@ namespace OsNet.SystemTest
                 return;
             if (!BackToTheIso(machine, "reload: trial expired", trial, failures))
                 return;
+            PreviousLog(machine, "trial", ["recovered from memory after a reset", "): failed: trial expired", "checksum ok", "marker=unconfirmed"], failures);
 
             // A panic on trial resets after a few seconds instead of halting.
             int panic = machine.Transcript.Length;
             machine.Send($"reload {Image} --trial=600 marker=panic crash");
-            BackToTheIso(machine, "reload: panic on trial", panic, failures);
+            if (!BackToTheIso(machine, "reload: panic on trial", panic, failures))
+                return;
+            // reload.boot counts from the firmware's start: the ISO's boot after a reset reloads into 1 again.
+            PreviousLog(machine, "panic", ["(reload 1): failed: panic", "checksum ok: os.net: PANIC: unhandled", "marker=panic"], failures);
+
+            // Hangs on a reloaded boot: the watchdog, on for every trial, resets them.
+            if (!HangResets(machine, "cpu", "has taken no timer interrupt for", failures))
+                return;
+            PreviousLog(machine, "hang-cpu", ["(reload 1): failed: watchdog", "checksum ok: watchdog: cpu", "os.net: NMI hang dump", "marker=hang-cpu"], failures);
+            if (!HangResets(machine, "host", "watchdog: the host has not fed the watchdog", failures))
+                return;
+            PreviousLog(machine, "hang-host", ["(reload 1): failed: watchdog", "checksum ok: watchdog: the host", "marker=hang-host"], failures);
+
+            // A reset from outside, which no code in the machine sees: the next boot still finds the log, unsealed.
+            int reset = machine.Transcript.Length;
+            machine.MonitorCommand("system_reset");
+            if (machine.ReadUntil("os.net: kernel entered"u8.ToArray(), start: reset) == null || machine.ReadUntil(Prompt, start: reset) == null)
+            {
+                failures.Add("after system_reset: the ISO did not boot to the shell");
+                return;
+            }
+            PreviousLog(machine, "reset", ["reset while running, with no record of why", "end of the previous log hang-host"], failures);
+        }
+
+        /// <summary>
+        /// Reloads with <c>hang=WHAT</c> on trial, whose deadline is far off: the watchdog must log <paramref name="stall"/>
+        /// and reset into the ISO. Prints the times from the hang to the reset and to the ISO's shell.
+        /// </summary>
+        private static bool HangResets(Machine machine, string what, string stall, List<string> failures)
+        {
+            double deadline = machine.Deadline;
+            machine.Deadline = Math.Min(deadline, Clock.Seconds + StepSeconds);
+            try
+            {
+                int from = machine.Transcript.Length;
+                machine.Send($"reload {Image} --trial=600 marker=hang-{what} hang={what}");
+                if (machine.ReadUntil("watchdog test: "u8.ToArray(), start: from) == null)
+                {
+                    failures.Add($"hang={what}: the hang did not start ({Tail(machine, from)})");
+                    return false;
+                }
+                double hung = Clock.Seconds;
+                int start = machine.Transcript.LastIndexOf("watchdog test: "u8.ToArray());
+                if (machine.ReadUntil(" resets the machine"u8.ToArray(), start: start) == null)
+                {
+                    failures.Add($"hang={what}: the watchdog did not reset ({Tail(machine, start)})");
+                    return false;
+                }
+                double fired = Clock.Seconds;
+                int resets = machine.Transcript.LastIndexOf(" resets the machine"u8.ToArray());
+                if (!machine.Transcript.Ascii(start, resets).Contains(stall, StringComparison.Ordinal))
+                    failures.Add($"hang={what}: the watchdog did not log '{stall}'");
+                if (machine.ReadUntil("os.net: kernel entered"u8.ToArray(), start: resets) == null)
+                {
+                    failures.Add($"hang={what}: no boot after the watchdog's reset");
+                    return false;
+                }
+                double entered = Clock.Seconds;
+                if (machine.ReadUntil(Prompt, start: resets) == null)
+                {
+                    failures.Add($"hang={what}: the ISO did not boot to the shell after the watchdog's reset");
+                    return false;
+                }
+                double prompt = Clock.Seconds;
+                string boot = machine.Transcript.Ascii(resets, machine.Transcript.Length);
+                if (boot.Contains("reload.boot=", StringComparison.Ordinal))
+                {
+                    failures.Add($"hang={what}: a reloaded image came back, not the ISO");
+                    return false;
+                }
+                string log = machine.Transcript.Ascii(start, machine.Transcript.Length);
+                Match hang = Regex.Match(log, @"^watchdog test: .*, (\d+) ms after boot", RegexOptions.Multiline);
+                Match reset = Regex.Match(log, @"resets the machine, (\d+) ms after boot");
+                string inGuest = hang.Success && reset.Success
+                    ? $"{long.Parse(reset.Groups[1].Value, CultureInfo.InvariantCulture) - long.Parse(hang.Groups[1].Value, CultureInfo.InvariantCulture)} ms by the guest's clock"
+                    : "no guest times";
+                Console.WriteLine(FormattableString.Invariant(
+                    $"reload-test: hang={what}: reset {fired - hung:F1} s after the hang began ({inGuest}), the ISO's kernel entered {entered - fired:F1} s later, its shell {prompt - fired:F1} s after the reset"));
+                return true;
+            }
+            finally
+            {
+                machine.Deadline = deadline;
+            }
         }
 
         /// <summary>Sends a reload and waits for the new boot's prompt; the transcript offset where the new boot began, or -1.</summary>
@@ -309,13 +415,13 @@ namespace OsNet.SystemTest
         /// <summary>
         /// The previous boot's log holds that boot's prompts, so its end is told by a line echoed after it, not by a prompt.
         /// </summary>
-        private static void PreviousLog(Machine machine, int reload, string[] expected, List<string> failures)
+        private static void PreviousLog(Machine machine, string label, string[] expected, List<string> failures)
         {
             int from = machine.Transcript.Length;
             machine.Send("cat /system/previous-boot.log");
-            // Numbered: the previous boot's own log holds the end line of the reload before.
-            byte[] end = Encoding.ASCII.GetBytes($"\nend of the previous log {reload}");
-            machine.Send($"echo end of the previous log {reload}");
+            // Labelled: the previous boot's own log holds the end line of the check before.
+            byte[] end = Encoding.ASCII.GetBytes($"\nend of the previous log {label}");
+            machine.Send($"echo end of the previous log {label}");
             if (machine.ReadUntil(end, start: from) == null || machine.ReadUntil(Prompt, start: machine.Transcript.LastIndexOf(end)) == null)
             {
                 failures.Add("'cat /system/previous-boot.log': no end");

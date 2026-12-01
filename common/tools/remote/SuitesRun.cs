@@ -65,7 +65,7 @@ namespace OsNet.Remote
                     string config = await client.ShellAsync(["config reload"], _ => { }, cancellationToken);
                     output.WriteLine(FormattableString.Invariant($"suites: no verdict within {timeout.TotalSeconds:F0} s of the boot's answer; ") +
                         (config.Contains("reload:", StringComparison.Ordinal) ? "the reloaded boot still answers"
-                            : "the machine was reset into its own image meanwhile (a panic, a hang the test watchdog caught, or the trial's end), and the failed boot's log went with it"));
+                            : "the machine was reset into its own image meanwhile (a panic, a hang, or the trial's end); `log --previous` reads the failed boot's log if the machine kept it across the reset"));
                     return ExitCodes.Failed;
                 }
             }

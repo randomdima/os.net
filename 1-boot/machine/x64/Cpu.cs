@@ -62,6 +62,10 @@ namespace OsNet.Kernel.Arch.X64
         [RuntimeImport("osnet_rdtsc"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern ulong ReadTimestampCounter();
 
+        /// <summary>WBINVD: a reset invalidates the caches without writing them back (AMD64 APM vol. 2, §14.2.2).</summary>
+        [RuntimeImport("osnet_wbinvd"), MethodImpl(MethodImplOptions.InternalCall)]
+        public static extern void WriteBackCaches();
+
         /// <summary>RDRAND; requires <see cref="CpuFeatures.Rdrand"/>.</summary>
         [RuntimeImport("osnet_rdrand64"), MethodImpl(MethodImplOptions.InternalCall)]
         public static extern int TryReadRandom(ulong* value);

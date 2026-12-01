@@ -23,7 +23,7 @@ namespace OsNet.SystemTest
 
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload --remote=CLIENT]
+                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload[=a6] --remote=CLIENT]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -51,7 +51,8 @@ namespace OsNet.SystemTest
             no Venus capset. --reload runs the reload tier instead of the steps (Remote-Diagnostics-Plan.md A4; Reload.cs) on an image
             whose data disk holds reload images, with resets rebooting the ISO (`dotnet build -t:ReloadTest`); part of it is driven
             by osnet-remote (CLIENT, its .dll) through a forward to the admin service, with the images the build left in the
-            ISO's folder under reload/. --memory sets the
+            ISO's folder under reload/; --reload=a6 runs only its resets and the previous boot's log after each
+            (Remote-Diagnostics-Plan.md A6), with --uefi under OVMF. --memory sets the
             guest's RAM (QEMU's size syntax, default 512M).
 
             """;
@@ -231,7 +232,7 @@ namespace OsNet.SystemTest
                 {
                     RemoteClient remote = options.TryGetValue("remote", out string client) ? new RemoteClient(client, adminPort) : null;
                     string images = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0])), "reload");
-                    Reload.Run(machine, Clock.Seconds - started, remote, images, failures);
+                    Reload.Run(machine, Clock.Seconds - started, remote, images, failures, survivalOnly: options["reload"] == "a6");
                 }
                 else
                     RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);

@@ -62,7 +62,9 @@ namespace OsNet.Qemu
         /// <summary>Started with standard output and error redirected, for the caller to read.</summary>
         public Process Start(params string[] arguments)
         {
-            var start = new ProcessStartInfo(Environment.ProcessPath)
+            // The host's dotnet; a tool started through its apphost (system-test) is not one.
+            string dotnet = System.IO.Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath : "dotnet";
+            var start = new ProcessStartInfo(dotnet)
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

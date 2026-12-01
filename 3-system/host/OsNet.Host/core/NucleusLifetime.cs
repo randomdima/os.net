@@ -6,8 +6,8 @@ using OsNet.Runtime;
 namespace OsNet.Host
 {
     /// <summary>
-    /// The host's start and stop as the nucleus sees them: it tells the nucleus when every service has started, and stops
-    /// the host when the nucleus asks (its tests stop a host they started).
+    /// The host's start and stop as the nucleus sees them: it tells the nucleus when every service has started, stops the
+    /// host when the nucleus asks (its tests stop a host they started), and feeds the nucleus's watchdog while it is on.
     /// </summary>
     internal sealed class NucleusLifetime(IHostApplicationLifetime lifetime) : IHostedService
     {
@@ -17,6 +17,9 @@ namespace OsNet.Host
         {
             lifetime.ApplicationStarted.Register(Nucleus.Started);
             new Thread(WaitForStopRequest) { IsBackground = true, Name = "stop requests" }.Start();
+            int feedMilliseconds = Nucleus.WatchdogFeed();
+            if (feedMilliseconds > 0)
+                new Thread(() => FeedWatchdog(feedMilliseconds)) { IsBackground = true, Name = "watchdog" }.Start();
             return Task.CompletedTask;
         }
 
@@ -33,6 +36,22 @@ namespace OsNet.Host
                     lifetime.StopApplication();
                     return;
                 }
+            }
+        }
+
+        /// <remarks>
+        /// A thread of its own that does nothing else: it proves that the host's threads are scheduled and its runtime
+        /// answers, through the services' stop too, and ends once the host has stopped.
+        /// </remarks>
+        private void FeedWatchdog(int milliseconds)
+        {
+            ThreadRoles.Set(ThreadRoles.Role.Service);
+            while (!lifetime.ApplicationStopped.IsCancellationRequested)
+            {
+                Thread.Sleep(milliseconds);
+                milliseconds = Nucleus.WatchdogFeed();
+                if (milliseconds == 0)
+                    return;
             }
         }
     }
