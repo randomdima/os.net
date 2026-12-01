@@ -30,7 +30,7 @@ namespace OsNet.GpuHarness
                 Scene scene = Scenes.All[name];
                 string build = scene.Page != null
                     ? Path.Combine(Scenes.BlazorNativeSamples, "apps", Scenes.AppDirs[scene.App])
-                    : Path.Combine(Paths.Root, "build/bin", Scenes.AppDirs[scene.App], "Release", "net11.0");
+                    : Paths.GuestOutput(Scenes.AppDirs[scene.App]);
                 if (!File.Exists(Path.Combine(build, scene.App + ".dll")))
                 {
                     Console.WriteLine($"gpu-harness: {name}: {scene.App}.dll is not built; run `dotnet build` first");
@@ -52,7 +52,7 @@ namespace OsNet.GpuHarness
                 CopyTree(build, appDir);
                 foreach (string framework in new[] { "OsNet.Runtime", "OsNet.Abstractions" })
                 {
-                    File.Copy(Path.Combine(Paths.Root, "build/bin", framework, "Release", "net11.0", framework + ".dll"),
+                    File.Copy(Path.Combine(Paths.GuestOutput(framework), framework + ".dll"),
                               Path.Combine(appDir, framework + ".dll"), overwrite: true);
                 }
                 File.Delete(EnsureExists(Path.Combine(appDir, scene.App + ".deps.json")));

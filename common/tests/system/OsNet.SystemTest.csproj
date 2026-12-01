@@ -14,5 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="../../../4-apps/graphics/tests/harness/OsNet.GpuHarness.csproj" />
     <ProjectReference Include="../../tools/qemu/OsNet.Qemu.csproj" />
+    <!-- The bench's HTTP load generator, built beside this program. -->
+    <ProjectReference Include="../../../3-system/io/network/tools/HttpLoad/HttpLoad.csproj" />
   </ItemGroup>
 </Project>

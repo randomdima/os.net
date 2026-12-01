@@ -7,6 +7,9 @@
        end (common/tools/profile-report/profile-report.cs). Each Limine configuration is rewritten only when its command line changes,
        so an image is rebuilt only then. -->
   <PropertyGroup>
+    <!-- Reflection metadata for every assembly in the image and the data disk's apps, built on the host as ILC builds it
+         into a NativeAOT app (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world
+         (2-runtime/types/reflection/AppReflection.cs). -->
     <Metadata>$(BuildDir)osnet.metadata</Metadata>
     <DiskAspNetList>$(BuildDir)disk-aspnet.list</DiskAspNetList>
     <DataDisk>$(BuildDir)osnet-disk.img</DataDisk>

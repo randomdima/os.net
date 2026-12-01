@@ -15,9 +15,8 @@ namespace OsNet.SystemTest
     /// <summary>The guest's web apps through QEMU's port forward: their pages, and their latency and throughput.</summary>
     internal static class Web
     {
-        private static readonly string HttpLoadPath = Path.Combine(Paths.Root, "build/host/HttpLoad/Release/net11.0/http-load.dll");
-
-        public static bool HttpLoadBuilt => File.Exists(HttpLoadPath);
+        /// <summary>3-system/io/network/tools/HttpLoad, built beside this program (a reference of its project).</summary>
+        private static readonly string HttpLoadPath = Path.Combine(AppContext.BaseDirectory, "http-load.dll");
 
         /// <summary>A client with connections of its own: no proxy (the forward is on loopback), 120 s to answer.</summary>
         private static HttpClient Client(int maxConnections = int.MaxValue) =>
@@ -326,11 +325,9 @@ namespace OsNet.SystemTest
             return [];
         }
 
-        /// <summary>The profiled window's load: 3-system/io/network/tools/HttpLoad's closed loop when built, else the built-in client.</summary>
+        /// <summary>The profiled window's load: 3-system/io/network/tools/HttpLoad's closed loop.</summary>
         public static List<string> WebProfileLoad(Machine machine)
         {
-            if (!HttpLoadBuilt)
-                return WebBench(machine, quit: false);
             try
             {
                 // e.g. 5000: an offered load instead of a closed loop

@@ -24,10 +24,6 @@
          restores (OS-Plan.md D4: each app domain loads its own CoreLib). -->
     <FrameworkPack>$([MSBuild]::ValueOrDefault('$(NuGetPackageRoot)', '$(HOME)/.nuget/packages/'))microsoft.netcore.app.runtime.nativeaot.linux-x64/$(OsNetRuntimeVersion)/runtimes/linux-x64</FrameworkPack>
     <FrameworkList>$(BuildDir)framework.list</FrameworkList>
-    <!-- Reflection metadata for every assembly in the image and the data disk's apps, built on the host as ILC builds it
-         into a NativeAOT app (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world
-         (2-runtime/types/reflection/AppReflection.cs). -->
-    <MetadataGen>$(HostBin)MetadataGen/$(BinTfm)/metadata-gen.dll</MetadataGen>
   </PropertyGroup>
 
   <ItemGroup>

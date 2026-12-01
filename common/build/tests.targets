@@ -16,10 +16,7 @@
          guest reaches as 10.0.2.2:5555-5557. The port is fixed in the test image, so runs needing it take turns. -->
     <EchoOption>--echo=5555</EchoOption>
     <_Qemu>$(QemuRunner) --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
-    <!-- Runs a file-based C# tool (a .cs file with a dotnet run shebang line), compiled on its first run and cached. -->
-    <_GpuHarness>&quot;$(Dotnet)&quot; $(HostBin)OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</_GpuHarness>
-    <_RunFile>&quot;$(Dotnet)&quot; run --file</_RunFile>
-    <_SystemTest>&quot;$(Dotnet)&quot; $(HostBin)OsNet.SystemTest/$(BinTfm)/system-test.dll $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
+    <_SystemTest>$(SystemTestRunner) $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,7 +28,7 @@
 
   <!-- The repository's own rules (Restructure-Plan.md §4.1): folders, layer references, Markdown links. -->
   <Target Name="TreeCheck">
-    <Exec Command="$(_RunFile) common/build/tools/tree-check.cs" />
+    <Exec Command="$(RunFile) common/build/tools/tree-check.cs" />
   </Target>
 
   <!-- The Venus generator (gen-venus.py, Python over venus-protocol's own analysis; Build-Plan.md §3) and what it reads and
@@ -43,14 +40,12 @@
   </PropertyGroup>
 
   <!-- Each layer's unit tests on stock .NET. The generated Vulkan types and Venus encoder
-       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated; the GPU harness's image
-       comparison and baseline rules are checked on synthetic data. -->
+       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated. -->
   <Target Name="HostTest">
     <ItemGroup>
       <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
     </ItemGroup>
     <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" Check="true" Hint="regenerate with dotnet build -t:VenusProtocol (needs python3)" />
-    <Exec Command="$(_GpuHarness) self-test" />
     <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
   </Target>
 
@@ -120,7 +115,7 @@
        4-apps/graphics/tests/harness/gpu-baseline.json. Then, unless Only is set, the in-kernel suites with the host's
        self-tests under virtio-gpu-gl. -->
   <Target Name="VenusTest">
-    <Exec Command="$(_GpuHarness) preflight" IgnoreExitCode="true" StandardOutputImportance="high">
+    <Exec Command="$(GpuHarnessRunner) preflight" IgnoreExitCode="true" StandardOutputImportance="high">
       <Output TaskParameter="ExitCode" PropertyName="_Preflight" />
     </Exec>
     <Error Condition="'$(_Preflight)' != '0' and '$(_Preflight)' != '77'" Text="Venus preflight failed (exit $(_Preflight))." />
@@ -161,13 +156,13 @@
        and the host's own Vulkan driver. Run on purpose when a scene changes (`-p:Scenes=cubes` for some), and look at the
        images before committing them. -->
   <Target Name="GpuReference" DependsOnTargets="Images">
-    <Exec Command="$(_GpuHarness) references $(Scenes)" StandardOutputImportance="high" />
+    <Exec Command="$(GpuHarnessRunner) references $(Scenes)" StandardOutputImportance="high" />
   </Target>
 
   <!-- Makes the last Venus run's measurements (build/gpu-harness/measured.json) the baseline
        (4-apps/graphics/tests/harness/gpu-baseline.json); refuses a run measured while the host was busy, unless Force=1. -->
   <Target Name="GpuBaseline">
-    <Exec Command="$(_GpuHarness) baseline record" EnvironmentVariables="FORCE=$(Force)"
+    <Exec Command="$(GpuHarnessRunner) baseline record" EnvironmentVariables="FORCE=$(Force)"
           StandardOutputImportance="high" />
   </Target>
 
@@ -175,8 +170,8 @@
        commit what changed. The JIT-EE callback table (its slot order is the JIT wrapper's ABI) and the type system's file
        list. -->
   <Target Name="Regen" DependsOnTargets="FetchRuntimeSources">
-    <Exec Command="$(_RunFile) 2-runtime/code/tools/gen-jit-callbacks.cs -- $(RuntimeSources)" />
-    <Exec Command="$(_RunFile) 2-runtime/types/tools/gen-typesystem-sources/gen-typesystem-sources.cs -- $(RuntimeSources)" />
+    <Exec Command="$(RunFile) 2-runtime/code/tools/gen-jit-callbacks.cs -- $(RuntimeSources)" />
+    <Exec Command="$(RunFile) 2-runtime/types/tools/gen-typesystem-sources/gen-typesystem-sources.cs -- $(RuntimeSources)" />
   </Target>
 
   <Target Name="VenusProtocol">

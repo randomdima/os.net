@@ -22,8 +22,13 @@
     <Dotnet>$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))</Dotnet>
     <!-- Host programs' outputs (Directory.Build.props: OsNetHost); the image takes nothing from here. -->
     <HostBin>$(BuildDir)host/</HostBin>
-    <!-- The QEMU runner (common/tools/qemu), from its build output. -->
+    <!-- The host programs the build and the tiers run, from their build output (build/host/PROJECT/CONFIGURATION/TFM), and
+         the command that runs a file-based program (compiled on its first run and cached). -->
+    <MetadataGen>$(HostBin)MetadataGen/$(BinTfm)/metadata-gen.dll</MetadataGen>
     <QemuRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.Qemu/$(BinTfm)/osnet-qemu.dll</QemuRunner>
+    <SystemTestRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.SystemTest/$(BinTfm)/system-test.dll</SystemTestRunner>
+    <GpuHarnessRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</GpuHarnessRunner>
+    <RunFile>&quot;$(Dotnet)&quot; run --file</RunFile>
     <QemuTimeout Condition="'$(QemuTimeout)' == ''">900</QemuTimeout>
   </PropertyGroup>
 

@@ -243,7 +243,7 @@ namespace OsNet.SystemTest
             new("gpu venus", ["vkEnumerateInstanceVersion 1."]),
         ];
 
-        /// <summary>--bench without 3-system/io/network/tools/HttpLoad built (or with --builtin-client): the built-in .NET HTTP client.</summary>
+        /// <summary>--bench --builtin-client: the built-in .NET HTTP client.</summary>
         public static readonly Step[] Bench =
         [
             new("run net bench", ["net exited with 0"]),
@@ -253,7 +253,7 @@ namespace OsNet.SystemTest
         ];
 
         /// <summary>
-        /// --bench with 3-system/io/network/tools/HttpLoad built (`dotnet build -t:NetBench`): 4-apps/web/Web in the
+        /// --bench: 3-system/io/network/tools/HttpLoad against 4-apps/web/Web in the
         /// background, so the shell can read the nucleus's CPU counters around each load (Runtime-Perf-Plan.md R35).
         /// </summary>
         public static readonly Step[] HttpLoadBench =

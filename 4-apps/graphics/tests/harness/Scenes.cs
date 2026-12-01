@@ -17,6 +17,15 @@ namespace OsNet.GpuHarness
         /// <summary><paramref name="path"/> relative to the repository.</summary>
         public static string Relative(string path) => Path.GetRelativePath(Root, path);
 
+        /// <summary>An image project's output folder (build/bin/PROJECT/CONFIGURATION/TFM), of the configuration this program was built in.</summary>
+        /// <remarks>Directory.Build.props gives host and image projects the same layout under build/host and build/bin, so this
+        /// program's own folder names the configuration and the framework.</remarks>
+        public static string GuestOutput(string project)
+        {
+            var own = new DirectoryInfo(AppContext.BaseDirectory);
+            return Path.Combine(Root, "build/bin", project, own.Parent.Name, own.Name);
+        }
+
         private static string FindRoot()
         {
             for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder != null; folder = folder.Parent)
@@ -77,7 +86,7 @@ namespace OsNet.GpuHarness
         public const string GuestPages = "/disk/pages/";
 
         /// <summary>Blazor Native's samples, as 4-apps/ui/samples unpacks them: htmlview with its fonts beside it, and the pages.</summary>
-        public static readonly string BlazorNativeSamples = Path.Combine(Paths.Root, "build/bin/Samples/Release/net11.0");
+        public static readonly string BlazorNativeSamples = Paths.GuestOutput("Samples");
 
         public static readonly string HostPages = Path.Combine(BlazorNativeSamples, "pages") + Path.DirectorySeparatorChar;
 

@@ -169,7 +169,7 @@ namespace OsNet.SystemTest
             if (logPath != null)
                 machine.LogTo(logPath);
 
-            Step[] bench = options.ContainsKey("builtin-client") || !Web.HttpLoadBuilt ? Steps.Bench : Steps.HttpLoadBench;
+            Step[] bench = options.ContainsKey("builtin-client") ? Steps.Bench : Steps.HttpLoadBench;
             IEnumerable<Step> steps = options.ContainsKey("bench") ? (options.ContainsKey("profile") ? Steps.ProfileBench : bench)
                 : options.ContainsKey("isolation-bench") ? Steps.IsolationBench
                 : gpu ? Steps.Gpu : hostmem != null ? Steps.Venus : Steps.System;

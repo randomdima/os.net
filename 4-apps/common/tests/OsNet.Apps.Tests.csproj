@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     App-level logic on stock .NET: a contract assembly with its generated proxies, whose copying calls are encoded and
-    dispatched without the kernel; the system UI's page over fake system services.
+    dispatched without the kernel; the system UI's page over fake system services; the GPU harness's rules on
+    synthetic images and numbers.
   -->
   <ItemGroup>
     <ProjectReference Include="../../ipc/Greeting/Greeting.csproj" />
     <!-- The system UI on Blazor Native's packages, which put the fonts beside the tests. -->
     <ProjectReference Include="../../ui/apps/Desktop/Desktop.csproj" />
+    <!-- The GPU harness's comparison, PNG codec and baseline rules (4-apps/graphics/tests/unit). -->
+    <ProjectReference Include="../../graphics/tests/harness/OsNet.GpuHarness.csproj" />
   </ItemGroup>
 </Project>

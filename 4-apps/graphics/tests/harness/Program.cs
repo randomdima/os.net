@@ -27,7 +27,6 @@ namespace OsNet.GpuHarness
                 gpu-harness references [SCENE...]     renders reference images on the host's own Vulkan driver (4-apps/graphics/tests/reference)
                 gpu-harness compare ACTUAL SCENE      compares an image (PPM or PNG) with a scene's reference
                 gpu-harness baseline record [FILE]    makes a run's measurements (build/gpu-harness/measured.json) the baseline
-                gpu-harness self-test                 checks the comparison, the PNG codec and the baseline rules (dotnet build -t:Unit)
 
             The system test (system-test --venus) uses it: it captures each scene off screen, from the swapchain and from the scanout,
             compares them as they arrive, and judges the run's measurements against 4-apps/graphics/tests/harness/gpu-baseline.json.
@@ -64,8 +63,6 @@ namespace OsNet.GpuHarness
                         return 2;
                     }
                     return References.Render(names);
-                case "self-test":
-                    return SelfTest.Run();
                 case "compare" when args.Length == 3:
                     return ImageComparison.CheckCapture(Path.GetFileName(args[1]).Split('.')[0], args[2], args[1]).Count > 0 ? 1 : 0;
                 case "baseline" when args.Length is 2 or 3 && args[1] == "record":
