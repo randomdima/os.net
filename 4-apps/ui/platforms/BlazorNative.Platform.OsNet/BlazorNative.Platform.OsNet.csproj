@@ -5,6 +5,7 @@
        (OS-Plan.md §3.14); the system provides the contracts and the runtime, so they are not copied. -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskUi</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" PrivateAssets="all" />

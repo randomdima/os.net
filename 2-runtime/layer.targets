@@ -50,26 +50,6 @@
                            System.Drawing.Primitives;System.Runtime.Serialization.Formatters" />
     <!-- NativeAOT's private libraries (CoreLib and the reflection stack), from the pack's native/ folder. -->
     <FrameworkPrivate Include="System.Private.CoreLib;System.Private.TypeLoader;System.Private.Reflection.Execution" />
-
-    <!-- IL apps for the ramdisk (Limine modules): plain IL assemblies, built by the stock SDK. -->
-    <RamdiskApp Include="$(BuildDir)bin/Smoke/$(BinTfm)/smoke.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Objects/$(BinTfm)/objects.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Hello/$(BinTfm)/hello.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Threads/$(BinTfm)/threads.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Tasks/$(BinTfm)/tasks.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Fault/$(BinTfm)/fault.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Primes/$(BinTfm)/primes.dll" />
-    <!-- Its dependency missinglib.dll is deliberately left out of the image. -->
-    <RamdiskApp Include="$(BuildDir)bin/Missing/$(BinTfm)/missing.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/SchedBench/$(BinTfm)/schedbench.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/RuntimeBench/$(BinTfm)/runtimebench.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Leaky/$(BinTfm)/leaky.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Churn/$(BinTfm)/churn.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Json/$(BinTfm)/json.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Derived/$(BinTfm)/derived.dll" />
-
-    <!-- os.net's replacement of the framework's stack-trace metadata, by name (OS-Plan.md D6). -->
-    <OsNetFramework Include="$(BuildDir)bin/System.Private.StackTraceMetadata/$(BinTfm)/System.Private.StackTraceMetadata.dll" />
   </ItemGroup>
 
   <!-- RyuJIT with the kernel's code generation (2-runtime/code/jit-native/S1-Spike.md): the x64 JIT (JIT_SOURCES,

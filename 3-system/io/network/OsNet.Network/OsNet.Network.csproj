@@ -5,6 +5,7 @@
     <AssemblyName>OsNet.Network</AssemblyName>
     <RootNamespace>OsNet.Network</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>SystemAssembly</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.System.Tests" />

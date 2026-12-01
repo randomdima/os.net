@@ -4,6 +4,7 @@
     <AssemblyName>web</AssemblyName>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskAspNetApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />

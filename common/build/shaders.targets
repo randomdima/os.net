@@ -9,6 +9,9 @@
     <!-- The oldest Vulkan the shaders load on. -->
     <ShadersTargetEnv Condition="'$(ShadersTargetEnv)' == ''">vulkan1.2</ShadersTargetEnv>
     <_ShaderWords>$(BaseIntermediateOutputPath)shaders/words/</_ShaderWords>
+    <!-- The step's output for its up-to-date check: the class is rewritten only when it changes, so its own time is older
+         than an edited project file's even when the step ran. -->
+    <_ShadersStamp>$(BaseIntermediateOutputPath)shaders/shaders.stamp</_ShadersStamp>
     <_SpirvClassTask>$(MSBuildThisFileDirectory)tasks/SpirvClass.cs</_SpirvClassTask>
   </PropertyGroup>
 
@@ -18,10 +21,11 @@
   </UsingTask>
 
   <Target Name="CompileShaders" BeforeTargets="CoreCompile" Condition="'@(Shader)' != ''"
-          Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileFullPath);$(_SpirvClassTask);$(MSBuildProjectFullPath)" Outputs="$(ShadersSource)">
+          Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileFullPath);$(_SpirvClassTask);$(MSBuildProjectFullPath)" Outputs="$(_ShadersStamp)">
     <MakeDir Directories="$(_ShaderWords)" />
     <Exec Command="glslc --target-env=$(ShadersTargetEnv) -O -mfmt=num -o &quot;$(_ShaderWords)%(Shader.Filename)%(Shader.Extension).txt&quot; &quot;%(Shader.FullPath)&quot;" />
     <OsNetSpirvClass Shaders="@(Shader)" WordsDir="$(_ShaderWords)" Class="$(ShadersClass)" Output="$(ShadersSource)" />
+    <Touch Files="$(_ShadersStamp)" AlwaysCreate="true" />
   </Target>
   <Target Name="AddShaders" BeforeTargets="CoreCompile" DependsOnTargets="CompileShaders" Condition="'@(Shader)' != ''">
     <ItemGroup>

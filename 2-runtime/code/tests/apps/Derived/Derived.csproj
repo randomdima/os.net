@@ -7,6 +7,7 @@
     <AssemblyName>derived</AssemblyName>
     <OutputType>Exe</OutputType>
     <DefineConstants>$(DefineConstants);DERIVED</DefineConstants>
+    <OsNetImage>RamdiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Objects/Binding.cs" Link="Binding.cs" />

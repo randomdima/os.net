@@ -3,5 +3,6 @@
        app references its types, so it is not loaded until reflection asks for it. -->
   <PropertyGroup>
     <AssemblyName>diskhellolib</AssemblyName>
+    <OsNetImage>DiskLib</OsNetImage>
   </PropertyGroup>
 </Project>

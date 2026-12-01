@@ -5,6 +5,7 @@
     <AssemblyName>diskhello</AssemblyName>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../DiskHelloLib/DiskHelloLib.csproj" />

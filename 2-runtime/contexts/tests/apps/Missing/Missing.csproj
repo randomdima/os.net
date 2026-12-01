@@ -4,6 +4,7 @@
     <AssemblyName>missing</AssemblyName>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>RamdiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MissingLib/MissingLib.csproj" />

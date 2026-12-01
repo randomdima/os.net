@@ -15,6 +15,7 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- NuGetPackageRoot lacks the trailing slash when it comes from a NUGET_PACKAGES without one. -->
     <NativeAotPack>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.netcore.app.runtime.nativeaot.linux-x64/$(OsNetRuntimeVersion)/runtimes/linux-x64</NativeAotPack>
+    <OsNetImage>OsNetFramework</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <!-- Restored here too, so this builds before (or without) the kernel publish that also restores it. -->

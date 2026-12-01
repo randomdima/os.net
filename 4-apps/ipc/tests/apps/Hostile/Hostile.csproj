@@ -5,6 +5,7 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseOsNetApi>true</UseOsNetApi>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Greeting/Greeting.csproj" Private="false" />

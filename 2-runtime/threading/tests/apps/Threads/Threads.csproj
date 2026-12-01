@@ -3,5 +3,6 @@
   <PropertyGroup>
     <AssemblyName>threads</AssemblyName>
     <OutputType>Exe</OutputType>
+    <OsNetImage>RamdiskApp</OsNetImage>
   </PropertyGroup>
 </Project>

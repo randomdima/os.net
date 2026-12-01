@@ -4,5 +4,6 @@
     <AssemblyName>json</AssemblyName>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>RamdiskApp</OsNetImage>
   </PropertyGroup>
 </Project>

@@ -6,6 +6,7 @@
     <AssemblyName>OsNet.Platform</AssemblyName>
     <RootNamespace>OsNet.Platform</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>SystemAssembly</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../common/OsNet.Abstractions/OsNet.Abstractions.csproj" />

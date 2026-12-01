@@ -6,6 +6,7 @@
     <AssemblyName>cubes</AssemblyName>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <Shader Include="cube.vert;cube.frag;band.vert;band.frag" />

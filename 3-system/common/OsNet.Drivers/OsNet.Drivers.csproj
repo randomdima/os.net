@@ -6,6 +6,7 @@
     <AssemblyName>OsNet.Drivers</AssemblyName>
     <RootNamespace>OsNet.Drivers</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>SystemAssembly</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.System.Tests" />

@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
     <UseOsNetApi>true</UseOsNetApi>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Greeting/Greeting.csproj" Private="false" />

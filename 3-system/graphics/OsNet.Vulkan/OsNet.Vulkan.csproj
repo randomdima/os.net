@@ -6,6 +6,7 @@
     <AssemblyName>OsNet.Vulkan</AssemblyName>
     <RootNamespace>OsNet.Vulkan</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>SystemAssembly</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.System.Tests" />

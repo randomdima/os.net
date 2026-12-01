@@ -5,6 +5,7 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <RoslynDir Condition="'$(RoslynDir)' == ''">$(NetCoreRoot)sdk/$(NETCoreSdkVersion)/Roslyn/bincore/</RoslynDir>
+    <OsNetImage>DiskCompilerApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Csc/CSharpCompiler.cs" />

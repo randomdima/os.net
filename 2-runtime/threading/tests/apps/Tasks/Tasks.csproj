@@ -4,5 +4,6 @@
     <AssemblyName>tasks</AssemblyName>
     <OutputType>Exe</OutputType>
     <Features>$(Features);runtime-async=on</Features>
+    <OsNetImage>RamdiskApp</OsNetImage>
   </PropertyGroup>
 </Project>

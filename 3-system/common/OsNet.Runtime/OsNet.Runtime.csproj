@@ -4,6 +4,7 @@
     <AssemblyName>OsNet.Runtime</AssemblyName>
     <RootNamespace>OsNet.Runtime</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>OsNetFramework</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../OsNet.Abstractions/OsNet.Abstractions.csproj" />

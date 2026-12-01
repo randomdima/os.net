@@ -10,6 +10,7 @@
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <!-- Microsoft.Extensions.DependencyModel ships with the SDK (3-system/layer.targets adds it to the ramdisk), not the shared frameworks. -->
     <SdkDir Condition="'$(SdkDir)' == ''">$(NetCoreRoot)sdk/$(NETCoreSdkVersion)/</SdkDir>
+    <OsNetImage>SystemAssembly</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

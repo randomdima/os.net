@@ -5,6 +5,7 @@
     <AssemblyName>OsNet.Samples.Greeting</AssemblyName>
     <RootNamespace>OsNet.Samples.Greeting</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>DiskShared</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />

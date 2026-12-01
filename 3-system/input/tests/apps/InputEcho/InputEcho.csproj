@@ -6,5 +6,6 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseOsNetApi>true</UseOsNetApi>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
 </Project>

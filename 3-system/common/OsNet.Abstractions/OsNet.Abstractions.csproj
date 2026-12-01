@@ -5,5 +5,6 @@
     <AssemblyName>OsNet.Abstractions</AssemblyName>
     <RootNamespace>OsNet</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>OsNetFramework</OsNetImage>
   </PropertyGroup>
 </Project>

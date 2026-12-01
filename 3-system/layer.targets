@@ -1,28 +1,12 @@
 <Project>
-  <!-- 3-system's build: os.net's framework assemblies, the system host and its assemblies, the slices' IL test fixtures.
-       Imported by OsNet.proj. -->
+  <!-- 3-system's build: os.net's framework assemblies, the system host and its assemblies, the slices' IL test fixtures;
+       each project names its place in the image (OsNetImage). Imported by OsNet.proj. -->
   <PropertyGroup>
     <!-- The SDK's ASP.NET Core shared framework. -->
     <AspNetDir>$(DotnetRoot)shared/Microsoft.AspNetCore.App/$(OsNetRuntimeVersion)/</AspNetDir>
   </PropertyGroup>
 
   <ItemGroup>
-    <RamdiskApp Include="$(BuildDir)bin/Bcl/$(BinTfm)/bcl.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/Net/$(BinTfm)/net.dll" />
-    <RamdiskApp Include="$(BuildDir)bin/DiskBench/$(BinTfm)/diskbench.dll" />
-
-    <!-- Apps on the data disk (/disk/apps), not in the ramdisk. -->
-    <DiskApp Include="$(BuildDir)bin/DiskHello/$(BinTfm)/diskhello.dll" />
-    <!-- Prints what the input port delivers (Input-Plan.md I4). -->
-    <DiskApp Include="$(BuildDir)bin/InputEcho/$(BinTfm)/inputecho.dll" />
-    <!-- diskhello's private library, reached only by name (Tech-Debt L9). -->
-    <DiskLib Include="$(BuildDir)bin/DiskHello/$(BinTfm)/diskhellolib.dll" />
-
-    <!-- os.net's own framework assemblies: the ports (OsNet.Abstractions), the app API, and replacements for the
-         framework's by name (OS-Plan.md D6). -->
-    <OsNetFramework Include="$(BuildDir)bin/OsNet.Abstractions/$(BinTfm)/OsNet.Abstractions.dll" />
-    <OsNetFramework Include="$(BuildDir)bin/OsNet.Runtime/$(BinTfm)/OsNet.Runtime.dll" />
-
     <!-- What the system host needs from the shared framework: the closure of Microsoft.Extensions.Hosting beyond the
          core framework, which has only the abstractions. It goes in the ramdisk. -->
     <HostAspNetLib Include="Microsoft.Extensions.Configuration;Microsoft.Extensions.Configuration.Binder;
@@ -35,18 +19,10 @@
                             Microsoft.Extensions.Logging.EventSource;Microsoft.Extensions.Options.ConfigurationExtensions;System.Diagnostics.EventLog" />
     <HostFramework Include="@(HostAspNetLib->'$(AspNetDir)%(Identity).dll')" />
 
-    <!-- The system host the nucleus starts at boot (OS-Plan.md §3.2), with what it needs, in the ramdisk's /system: its
-         drivers, file systems, network stack and the BCL ABI adapters (system assemblies, which bind the nucleus's
-         privileged entry points). The Vulkan front end with its Venus backend (GPU-Plan.md V3) binds no P/Invoke. -->
-    <SystemAssembly Include="@(OsNetFramework)" />
-    <SystemAssembly Include="$(BuildDir)bin/OsNet.Host/$(BinTfm)/OsNet.Host.dll" />
-    <SystemAssembly Include="$(BuildDir)bin/OsNet.Storage/$(BinTfm)/OsNet.Storage.dll" />
-    <SystemAssembly Include="$(BuildDir)bin/OsNet.Network/$(BinTfm)/OsNet.Network.dll" />
-    <SystemAssembly Include="$(BuildDir)bin/OsNet.Platform/$(BinTfm)/OsNet.Platform.dll" />
-    <SystemAssembly Include="$(BuildDir)bin/OsNet.Drivers/$(BinTfm)/OsNet.Drivers.dll" />
-    <SystemAssembly Include="$(BuildDir)bin/OsNet.Vulkan/$(BinTfm)/OsNet.Vulkan.dll" />
+    <!-- Beside the system assemblies in /system: what the host needs of the shared framework, and
+         Microsoft.Extensions.DependencyModel, with which it reads apps' deps.json; that one ships with the SDK, not a
+         shared framework. -->
     <SystemAssembly Include="@(HostFramework)" />
-    <!-- The host reads apps' deps.json with Microsoft.Extensions.DependencyModel, which ships with the SDK, not a shared framework. -->
     <SystemAssembly Include="$(SdkDir)Microsoft.Extensions.DependencyModel.dll" />
 
     <!-- Keyboard layouts (Input-Plan.md I4), read by the host's KeyboardLayout from /system. -->

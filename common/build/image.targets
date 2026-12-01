@@ -34,17 +34,56 @@
 
   <ItemGroup>
     <DiskFile Include="4-apps/dev/disk/*" />
-    <!-- What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs. -->
-    <DiskAppManifest Include="@(DiskApp->'%(RelativeDir)%(Filename).deps.json');@(DiskApp->'%(RelativeDir)%(Filename).runtimeconfig.json')" />
-    <DiskAppManifest Include="@(DiskCompilerApp->'%(RelativeDir)%(Filename).deps.json');@(DiskCompilerApp->'%(RelativeDir)%(Filename).runtimeconfig.json')" />
-    <DiskAppManifest Include="@(DiskAspNetApp->'%(RelativeDir)%(Filename).deps.json');@(DiskAspNetApp->'%(RelativeDir)%(Filename).runtimeconfig.json')" />
-    <ImageAssembly Include="@(SystemAssembly);@(RamdiskApp);@(DiskApp);@(DiskLib);@(DiskUi);@(DiskShared);@(DiskCompiler);@(DiskAspNetApp)" />
   </ItemGroup>
 
   <Target Name="Image" AfterTargets="Build" DependsOnTargets="HostApart;DataDisk;RunIso;TestIso" />
 
+  <!-- The image's assemblies (Build-Plan.md M14). A project names its assembly's place with OsNetImage
+       (Directory.Build.targets); the layers' targets add what no project of ours builds (Blazor Native's packaged apps,
+       Vortice.Vulkan, Roslyn, the shared framework's assemblies the host needs). The places:
+         RamdiskApp       an app in the boot ramdisk (/apps), a Limine module;
+         OsNetFramework   os.net's replacement or addition to the framework, by name (/system; OS-Plan.md D6);
+         SystemAssembly   the system host and its assemblies (/system; OS-Plan.md §3.2);
+         DiskApp          an app on the data disk (/disk/apps), with its deps.json and runtimeconfig.json;
+         DiskAspNetApp    an ASP.NET Core app there, whose shared-framework references go to /disk/shared (DiskAspNetList);
+         DiskCompilerApp  a host app of Roslyn there;
+         DiskLib          an app's private library there, reached only by name (Tech-Debt L9);
+         DiskUi           the UI engine's assemblies there, found by name beside the apps;
+         DiskShared       a library every app shares (/disk/shared), loaded once into the shared load context.
+       The image targets run under other global properties too (an ISO's, a tier's): the projects are asked under the
+       build's own, so their evaluations are the build's. -->
+  <PropertyGroup>
+    <_ImagePlaces>RamdiskApp;OsNetFramework;SystemAssembly;DiskApp;DiskAspNetApp;DiskCompilerApp;DiskLib;DiskUi;DiskShared</_ImagePlaces>
+  </PropertyGroup>
+  <Target Name="ImageItems">
+    <MSBuild Projects="@(ProjectReference)" Targets="OsNetImageItems" BuildInParallel="true"
+             RemoveProperties="_ImagesBuilt;Smp;Tests;Cmdline;IsoPath;IsoConf;IsoStage;IsoExtra">
+      <Output TaskParameter="TargetOutputs" ItemName="_ProjectImageItem" />
+    </MSBuild>
+    <ItemGroup>
+      <_ImagePlace Include="$(_ImagePlaces)" />
+      <_UnknownImagePlace Include="@(_ProjectImageItem->'%(Kind)')" Exclude="@(_ImagePlace)" />
+      <RamdiskApp Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'RamdiskApp'))" />
+      <OsNetFramework Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'OsNetFramework'))" />
+      <SystemAssembly Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'SystemAssembly'));@(OsNetFramework)" />
+      <DiskApp Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskApp'))" />
+      <DiskAspNetApp Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskAspNetApp'))" />
+      <DiskCompilerApp Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskCompilerApp'))" />
+      <DiskCompiler Include="@(DiskCompilerApp)" />
+      <DiskLib Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskLib'))" />
+      <DiskUi Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskUi'))" />
+      <DiskShared Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskShared'))" />
+      <!-- What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs. -->
+      <DiskAppManifest Include="@(DiskApp->'%(RootDir)%(Directory)%(Filename).deps.json');@(DiskApp->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
+      <DiskAppManifest Include="@(DiskCompilerApp->'%(RootDir)%(Directory)%(Filename).deps.json');@(DiskCompilerApp->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
+      <DiskAppManifest Include="@(DiskAspNetApp->'%(RootDir)%(Directory)%(Filename).deps.json');@(DiskAspNetApp->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
+      <ImageAssembly Include="@(SystemAssembly);@(RamdiskApp);@(DiskApp);@(DiskLib);@(DiskUi);@(DiskShared);@(DiskCompiler);@(DiskAspNetApp)" />
+    </ItemGroup>
+    <Error Condition="'@(_UnknownImagePlace)' != ''" Text="OsNetImage names no place of the image: @(_UnknownImagePlace->'%(Identity) (%(Project))')" />
+  </Target>
+
   <!-- The image never carries a host program (Build-Plan.md M11): nothing it takes may come from build/host. -->
-  <Target Name="HostApart">
+  <Target Name="HostApart" DependsOnTargets="ImageItems">
     <ItemGroup>
       <_HostInImage Include="@(ImageAssembly);@(DiskAppManifest);@(DiskFile);@(UiFont)"
                     Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(HostBin)'))'))" />
@@ -54,7 +93,7 @@
 
   <!-- What the disk's ASP.NET Core apps reference of the shared framework, directly or not, beyond the ramdisk's;
        rewritten only when it changes. Static references only: an assembly an app loads by name alone would need adding. -->
-  <Target Name="DiskAspNetList" Inputs="$(MetadataGen);@(DiskAspNetApp);$(MSBuildThisFileFullPath)" Outputs="$(DiskAspNetList).stamp">
+  <Target Name="DiskAspNetList" DependsOnTargets="ImageItems" Inputs="$(MetadataGen);@(DiskAspNetApp);$(MSBuildThisFileFullPath)" Outputs="$(DiskAspNetList).stamp">
     <Exec Command="&quot;$(Dotnet)&quot; $(MetadataGen) --closure-in=$(AspNetDir) @(DiskAspNetApp, ' ')"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_AspNetClosure" />
@@ -66,7 +105,7 @@
     <Touch Files="$(DiskAspNetList).stamp" AlwaysCreate="true" />
   </Target>
 
-  <Target Name="Metadata" DependsOnTargets="FrameworkList;DiskAspNetList"
+  <Target Name="Metadata" DependsOnTargets="ImageItems;FrameworkList;DiskAspNetList"
           Inputs="$(MetadataGen);$(FrameworkList);$(DiskAspNetList);@(ImageAssembly)" Outputs="$(Metadata)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
     <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DiskAspNet" /></ReadLinesFromFile>
@@ -74,7 +113,7 @@
   </Target>
 
   <!-- Data disk (virtio-blk): a FAT32 file system with the disk's apps and the files the storage tests read. -->
-  <Target Name="DataDisk" DependsOnTargets="DiskAspNetList"
+  <Target Name="DataDisk" DependsOnTargets="ImageItems;DiskAspNetList"
           Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
           Outputs="$(DataDisk)">
     <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DiskAspNet" /></ReadLinesFromFile>
@@ -99,7 +138,7 @@
 
   <!-- One ISO (OsNet.proj's targets below call it with its properties): the kernel, the ramdisk's apps and /system, the
        Limine configuration IsoConf with a module line for each, IsoExtra in /system. -->
-  <Target Name="BootImage" DependsOnTargets="FetchLimine"
+  <Target Name="BootImage" DependsOnTargets="ImageItems;FetchLimine"
           Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(LimineDir)limine;$(MSBuildThisFileFullPath)"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>

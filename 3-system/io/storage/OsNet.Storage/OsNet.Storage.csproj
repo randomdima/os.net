@@ -5,6 +5,7 @@
     <AssemblyName>OsNet.Storage</AssemblyName>
     <RootNamespace>OsNet.Storage</RootNamespace>
     <OutputType>Library</OutputType>
+    <OsNetImage>SystemAssembly</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../common/OsNet.Abstractions/OsNet.Abstractions.csproj" />

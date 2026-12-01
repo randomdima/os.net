@@ -6,6 +6,7 @@
     <AssemblyName>text3d</AssemblyName>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <Shader Include="text3d.comp" />

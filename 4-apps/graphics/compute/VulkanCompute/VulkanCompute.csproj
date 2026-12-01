@@ -6,6 +6,7 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <ShadersClass>OsNet.Samples.Vulkan.Shaders</ShadersClass>
+    <OsNetImage>DiskApp</OsNetImage>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" />

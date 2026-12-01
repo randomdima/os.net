@@ -8,6 +8,13 @@
     <ProjectReference Include="$(MSBuildThisFileDirectory)3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
   </ItemGroup>
 
+  <!-- OsNetImage: where the image takes this project's assembly (common/build/image.targets, ImageItems, names the places). -->
+  <Target Name="OsNetImageItems" Returns="@(_OsNetImageItem)">
+    <ItemGroup Condition="'$(OsNetImage)' != ''">
+      <_OsNetImageItem Include="$(TargetPath)" Kind="$(OsNetImage)" Project="$(MSBuildProjectFullPath)" />
+    </ItemGroup>
+  </Target>
+
   <!-- Shader items: GLSL compiled into the assembly as SPIR-V. -->
   <Import Project="common/build/shaders.targets" Condition="'$(MSBuildProjectExtension)' == '.csproj'" />
 </Project>
