@@ -11,6 +11,7 @@ namespace OsNet.Kernel.Drivers.Pci
     internal sealed unsafe class MsiX
     {
         private const byte CapabilityId = 0x11;
+        private const byte MsiCapabilityId = 0x05;
         private const ushort ControlEnable = 0x8000;
         private const ushort ControlFunctionMask = 0x4000;
         private const ulong MessageAddressBase = 0xFEE0_0000;
@@ -26,6 +27,9 @@ namespace OsNet.Kernel.Drivers.Pci
             _table = pci.MapBar((int)(tableLocation & 7), tableLocation & ~7u, (uint)(TableSize * EntryBytes));
             for (int entry = 0; entry < TableSize; entry++)
                 Volatile.Write(ref *(uint*)(_table + entry * EntryBytes + 12), 1);      // masked until routed
+            int msi = pci.NextCapability(MsiCapabilityId);                                // never both: PCI Local Bus 3.0, 6.8.2
+            if (msi != 0)
+                pci.WriteWord(msi + 2, (ushort)(pci.ReadWord(msi + 2) & ~1));
             pci.WriteWord(capability + 2, (ushort)((control | ControlEnable) & ~ControlFunctionMask));
         }
 

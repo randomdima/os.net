@@ -56,7 +56,7 @@ namespace OsNet.Drivers.Virtio
         public VirtioPciTransport(PciFunction pci)
         {
             _pci = pci;
-            pci.EnableMemoryAndBusMaster();
+            pci.EnableMemory();
             for (int capability = pci.NextCapability(CapabilityVendorSpecific); capability != 0;
                  capability = pci.NextCapability(CapabilityVendorSpecific, capability))
             {
@@ -113,6 +113,7 @@ namespace OsNet.Drivers.Virtio
         public ulong Negotiate(ulong wanted)
         {
             Reset();
+            _pci.EnableBusMaster();
             _common.Write8(DeviceStatus, StatusAcknowledge);
             _common.Write8(DeviceStatus, StatusAcknowledge | StatusDriver);
 
@@ -185,11 +186,17 @@ namespace OsNet.Drivers.Virtio
         public void Start() => _common.Write8(DeviceStatus, (byte)(_common.Read8(DeviceStatus) | StatusDriverOk));
 
         /// <summary>Resets the device: it stops using its queues, so their memory can be freed.</summary>
+        /// <exception cref="InvalidOperationException">The device did not finish its reset within a second.</exception>
         public void Reset()
         {
             _common.Write8(DeviceStatus, 0);
+            long deadline = Environment.TickCount64 + 1000;
             while (_common.Read8(DeviceStatus) != 0)
+            {
+                if (Environment.TickCount64 > deadline)
+                    throw new InvalidOperationException("virtio: the device did not reset");
                 System.Threading.Thread.SpinWait(16);
+            }
         }
 
         private void Fail(string reason)

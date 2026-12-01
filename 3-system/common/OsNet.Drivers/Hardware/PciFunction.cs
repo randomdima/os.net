@@ -66,9 +66,18 @@ namespace OsNet.Drivers.Hardware
             return 0;
         }
 
-        /// <summary>Lets the device decode its memory BARs and master DMA; legacy INTx stays masked (drivers use MSI-X or poll).</summary>
-        public void EnableMemoryAndBusMaster()
-            => Write16(CommandRegister, (ushort)(Read16(CommandRegister) | CommandMemorySpace | CommandBusMaster | CommandInterruptDisable));
+        /// <summary>Lets the device decode its memory BARs; legacy INTx stays masked (drivers use MSI-X or poll).</summary>
+        /// <remarks>
+        /// Bus mastering comes separately, once the driver has reset the device (<see cref="EnableBusMaster"/>): one a previous
+        /// nucleus left running (a reload, Remote-Diagnostics-Plan.md A4) would otherwise write to its old buffers, memory this
+        /// nucleus has reused.
+        /// </remarks>
+        public void EnableMemory()
+            => Write16(CommandRegister, (ushort)((Read16(CommandRegister) | CommandMemorySpace | CommandInterruptDisable) & ~CommandBusMaster));
+
+        /// <summary>Lets the device master DMA: after its reset, before its rings are handed to it.</summary>
+        public void EnableBusMaster()
+            => Write16(CommandRegister, (ushort)(Read16(CommandRegister) | CommandBusMaster));
 
         /// <summary>Registers: <paramref name="length"/> bytes at <paramref name="offset"/> into memory BAR <paramref name="bar"/>, uncached; null if it is not a memory BAR or the range is not inside it.</summary>
         public MmioRegion MapBar(int bar, uint offset, uint length)

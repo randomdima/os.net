@@ -46,7 +46,7 @@ namespace OsNet.Drivers.Realtek
             try
             {
                 SetPowerStateD0(pci);
-                pci.EnableMemoryAndBusMaster();
+                pci.EnableMemory();
                 DisableAspm(pci);
                 MmioRegion registers = MapRegisters(pci) ?? throw new InvalidOperationException($"{Name}: no memory BAR with its registers");
                 var chip = new Rtl8125Chip(registers, Delay);
@@ -58,6 +58,9 @@ namespace OsNet.Drivers.Realtek
                     _logger.LogWarning("{What}", what);
                     throw new NotSupportedException(what);
                 }
+                // Reset before mastering DMA: a chip a previous nucleus left receiving (a reload) would write to its old ring.
+                chip.Stop();
+                pci.EnableBusMaster();
                 byte[] mac = chip.ReadMacAddress();
                 _receiveDescriptors = DmaBuffer.Allocate(Descriptors * Rtl8125ReceiveRing.DescriptorBytes);
                 _transmitDescriptors = DmaBuffer.Allocate(Descriptors * Rtl8125TransmitRing.DescriptorBytes);

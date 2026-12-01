@@ -70,7 +70,7 @@ namespace OsNet.Drivers.Usb
             _sink = sink;
             _logger = logger;
             Name = "xhci " + pci.Address;
-            pci.EnableMemoryAndBusMaster();
+            pci.EnableMemory();
             PciBar bar = pci.Bar(0) ?? throw new InvalidOperationException($"{Name}: BAR 0 is not memory");
             _registers = pci.MapBar(0, 0, (uint)Math.Min(bar.Size, 1u << 20)) ?? throw new InvalidOperationException($"{Name}: BAR 0 cannot be mapped");
 
@@ -89,10 +89,12 @@ namespace OsNet.Drivers.Usb
             _portProtocols = new byte[Ports + 1];
             string handover = ReadExtendedCapabilities(capabilities1 >> 16);
 
-            Halt();
+            if (!Halt())
+                _logger.LogWarning("{Name}: did not halt within 100 ms; resetting it anyway", Name);
             Write(_operational + UsbCommand, CommandReset);
             if (!WaitFor(() => (Read(_operational + UsbCommand) & CommandReset) == 0 && (Read(_operational + UsbStatus) & StatusNotReady) == 0, 1000))
                 throw new InvalidOperationException($"{Name}: did not come out of reset");
+            pci.EnableBusMaster();                  // only now: a controller a previous nucleus left running has stopped
             Write(_operational + Configure, (uint)_maxSlots);
 
             _contextBaseArray = DmaBuffer.Allocate((_maxSlots + 1) * 8);
@@ -226,10 +228,10 @@ namespace OsNet.Drivers.Usb
             return string.Join(", ", parts);
         }
 
-        private void Halt()
+        private bool Halt()
         {
             Write(_operational + UsbCommand, Read(_operational + UsbCommand) & ~CommandRun);
-            WaitFor(() => (Read(_operational + UsbStatus) & StatusHalted) != 0, 100);
+            return WaitFor(() => (Read(_operational + UsbStatus) & StatusHalted) != 0, 100);
         }
 
         // ---- events ----
