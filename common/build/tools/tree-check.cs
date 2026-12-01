@@ -4,7 +4,7 @@
 //   structure: at most 6 subfolders per folder (dot-folders do not count); a folder with subfolders holds only index
 //              files (README.md, build manifests, NuGet.config) and docs (*.md) of its own level; LICENSE files and
 //              dotfiles are allowed anywhere, and the root also holds global.json;
-//   layers:    no project references a layer above its own (1-boot < 2-runtime < 3-system < 4-apps), an error; a slice
+//   layers:    no project or imported build file references a layer above its own (1-boot < 2-runtime < 3-system < 4-apps), an error; a slice
 //              references only its layer's common/, itself and lower layers, but the layer's root projects and its test
 //              runner (common/tests) may reference any slice; sibling-slice references are warnings until the assembly
 //              splits of Restructure-Plan.md stage 5 (OS-Plan.md §3.14);
@@ -79,7 +79,7 @@ static string Git(string directory, params string[] arguments)
 static class Structure
 {
     const int MaxSubfolders = 6;
-    static readonly HashSet<string> IndexNames = ["Directory.Build.props", "Directory.Build.targets", "NuGet.config"];
+    static readonly HashSet<string> IndexNames = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.config"];
     static readonly HashSet<string> IndexSuffixes = [".md", ".csproj", ".proj", ".targets", ".slnf"];
     static readonly HashSet<string> RootOnly = ["global.json"];
 
@@ -142,13 +142,13 @@ static partial class Layers
     {
         var errors = new List<string>();
         var warnings = new List<string>();
-        foreach (string name in files.Where(f => f.EndsWith(".csproj", StringComparison.Ordinal)))
+        foreach (string name in files.Where(f => Path.GetExtension(f) is ".csproj" or ".props" or ".targets"))
         {
             string project = Path.Combine(root, name);
             if (LayerAndSlice(root, project) is not { } own)
                 continue;
             bool runner = name.Split('/') is [_, "common", "tests", ..];
-            foreach (var (kind, item, target) in References(project))
+            foreach (var (kind, item, target) in References(root, project))
             {
                 if (LayerAndSlice(root, target) is not { } other)
                     continue;
@@ -176,9 +176,13 @@ static partial class Layers
         return (match.Groups[1].Value[0] - '0', parts.Length > 2 ? parts[1] : null);
     }
 
-    static IEnumerable<(string Kind, string Item, string Target)> References(string project)
+    /// <summary>A build file's project and source references; UseOsNetApi references 3-system's app API (Directory.Build.targets).</summary>
+    static IEnumerable<(string Kind, string Item, string Target)> References(string root, string project)
     {
-        foreach (Match match in Item().Matches(File.ReadAllText(project)))
+        string text = File.ReadAllText(project);
+        if (text.Contains("<UseOsNetApi>true</UseOsNetApi>", StringComparison.Ordinal))
+            yield return ("UseOsNetApi", "true", Path.Combine(root, "3-system/common/OsNet.Runtime/OsNet.Runtime.csproj"));
+        foreach (Match match in Item().Matches(text))
         {
             foreach (string raw in match.Groups[2].Value.Split(';'))
             {

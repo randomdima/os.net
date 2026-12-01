@@ -6,8 +6,6 @@
     <AssemblyName>OsNet.Platform</AssemblyName>
     <RootNamespace>OsNet.Platform</RootNamespace>
     <OutputType>Library</OutputType>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../common/OsNet.Abstractions/OsNet.Abstractions.csproj" />

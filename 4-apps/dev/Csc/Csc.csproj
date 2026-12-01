@@ -3,10 +3,7 @@
   <PropertyGroup>
     <AssemblyName>csc</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
     <!-- Roslyn's own directory in the SDK (4-apps/layer.targets: RoslynDir, the same). -->
     <RoslynDir Condition="'$(RoslynDir)' == ''">$(NetCoreRoot)sdk/$(NETCoreSdkVersion)/Roslyn/bincore/</RoslynDir>
   </PropertyGroup>

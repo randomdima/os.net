@@ -6,9 +6,6 @@
     <AssemblyName>OsNet.Host</AssemblyName>
     <RootNamespace>OsNet.Host</RootNamespace>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
     <!-- Options binding compiled ahead instead of by reflection: about 1.8 s less cold JIT at boot under TCG. -->
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <!-- Microsoft.Extensions.DependencyModel ships with the SDK (3-system/layer.targets adds it to the ramdisk), not the shared frameworks. -->

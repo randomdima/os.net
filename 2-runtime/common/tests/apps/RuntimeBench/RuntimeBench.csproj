@@ -4,9 +4,6 @@
   <PropertyGroup>
     <AssemblyName>runtimebench</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>

@@ -3,10 +3,9 @@
        project's output (apps/<name>/, pages/) for the data disk and the GPU harness: os.net's UI steps run them. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="BlazorNative.Samples" Version="$(BlazorNativeVersion)" GeneratePathProperty="true" />
+    <PackageReference Include="BlazorNative.Samples" GeneratePathProperty="true" />
   </ItemGroup>
   <Target Name="UnpackSamples" AfterTargets="Build">
     <ItemGroup>

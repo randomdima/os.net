@@ -4,10 +4,6 @@
   <PropertyGroup>
     <AssemblyName>schedbench</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
     <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 </Project>

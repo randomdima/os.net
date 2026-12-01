@@ -1,26 +1,29 @@
 <Project>
   <!-- Compiles the project's Shader items (GLSL: compute, vertex, fragment, the stage from the extension; ShaderInclude
-       items are files they include) to SPIR-V with glslc and compiles them in as uint arrays of a C# class
-       (GPU-Plan.md V3): the app's IL carries its shaders, the image no GLSL and no resource files. -->
+       items are files they include) to SPIR-V with glslc and compiles them in as uint arrays of a C# class, ShadersClass
+       (GPU-Plan.md V3): the app's IL carries its shaders, the image no GLSL and no resource files. Imported into every
+       project by Directory.Build.targets; a project without Shader items skips it. -->
   <PropertyGroup>
     <ShadersSource>$(BaseIntermediateOutputPath)shaders/Shaders.g.cs</ShadersSource>
-    <ShadersClass Condition="'$(ShadersClass)' == ''">OsNet.Samples.Vulkan.Shaders</ShadersClass>
+    <ShadersClass Condition="'$(ShadersClass)' == ''">$(RootNamespace).Shaders</ShadersClass>
     <!-- The oldest Vulkan the shaders load on. -->
     <ShadersTargetEnv Condition="'$(ShadersTargetEnv)' == ''">vulkan1.2</ShadersTargetEnv>
     <_ShaderWords>$(BaseIntermediateOutputPath)shaders/words/</_ShaderWords>
+    <_SpirvClassTask>$(MSBuildThisFileDirectory)tasks/SpirvClass.cs</_SpirvClassTask>
   </PropertyGroup>
 
-  <!-- glslc's SPIR-V words (-mfmt=num) of each shader as one C# field (common/build/tasks/SpirvClass.cs). -->
+  <!-- glslc's SPIR-V words (-mfmt=num) of each shader as one C# field. -->
   <UsingTask TaskName="OsNetSpirvClass" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <Task><Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)../../../common/build/tasks/SpirvClass.cs" /></Task>
+    <Task><Code Type="Class" Language="cs" Source="$(_SpirvClassTask)" /></Task>
   </UsingTask>
 
-  <Target Name="CompileShaders" BeforeTargets="CoreCompile" Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)../../../common/build/tasks/SpirvClass.cs;$(MSBuildProjectFullPath)" Outputs="$(ShadersSource)">
+  <Target Name="CompileShaders" BeforeTargets="CoreCompile" Condition="'@(Shader)' != ''"
+          Inputs="@(Shader);@(ShaderInclude);$(MSBuildThisFileFullPath);$(_SpirvClassTask);$(MSBuildProjectFullPath)" Outputs="$(ShadersSource)">
     <MakeDir Directories="$(_ShaderWords)" />
     <Exec Command="glslc --target-env=$(ShadersTargetEnv) -O -mfmt=num -o &quot;$(_ShaderWords)%(Shader.Filename)%(Shader.Extension).txt&quot; &quot;%(Shader.FullPath)&quot;" />
     <OsNetSpirvClass Shaders="@(Shader)" WordsDir="$(_ShaderWords)" Class="$(ShadersClass)" Output="$(ShadersSource)" />
   </Target>
-  <Target Name="AddShaders" BeforeTargets="CoreCompile" DependsOnTargets="CompileShaders">
+  <Target Name="AddShaders" BeforeTargets="CoreCompile" DependsOnTargets="CompileShaders" Condition="'@(Shader)' != ''">
     <ItemGroup>
       <Compile Include="$(ShadersSource)" />
     </ItemGroup>

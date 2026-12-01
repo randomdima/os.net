@@ -3,7 +3,5 @@
   <PropertyGroup>
     <AssemblyName>fault</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <DebugType>none</DebugType>
   </PropertyGroup>
 </Project>

@@ -3,8 +3,5 @@
   <PropertyGroup>
     <AssemblyName>threads</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
   </PropertyGroup>
 </Project>

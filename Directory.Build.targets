@@ -1,0 +1,13 @@
+<Project>
+  <!-- What a project asks for by property, after its own body (Directory.Build.props sets the path-derived roles). -->
+
+  <!-- UseOsNetApi: os.net's app API, OsNet.Abstractions and OsNet.Runtime. The system provides them, so they are not
+       copied beside the app. -->
+  <ItemGroup Condition="'$(UseOsNetApi)' == 'true'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+  </ItemGroup>
+
+  <!-- Shader items: GLSL compiled into the assembly as SPIR-V. -->
+  <Import Project="common/build/shaders.targets" Condition="'$(MSBuildProjectExtension)' == '.csproj'" />
+</Project>

@@ -3,10 +3,7 @@
   <PropertyGroup>
     <AssemblyName>web</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />

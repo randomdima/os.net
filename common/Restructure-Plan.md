@@ -159,7 +159,7 @@ Small slices leave out what they do not need. A slice with only code and no test
 The tree is abridged and shows where each piece comes from; `[n]` is the folder's number of subfolders. File-level placement inside a leaf is the implementer's call.
 
 ```text
-/  [5]                     README.md (index), LICENSE, THIRD_PARTY_NOTICES.md, global.json, Directory.Build.props/.targets,
+/  [5]                     README.md (index), LICENSE, THIRD_PARTY_NOTICES.md, global.json, Directory.Build.props/.targets, Directory.Packages.props,
                            OsNet.proj (the build's root: imports each layer's layer.targets and common/build/*.targets)
 common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's status log), OS-Research.md,
                            Tech-Debt.md (ID index once split), Restructure-Plan.md

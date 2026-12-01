@@ -5,8 +5,6 @@
     <AssemblyName>OsNet.Samples.Greeting</AssemblyName>
     <RootNamespace>OsNet.Samples.Greeting</RootNamespace>
     <OutputType>Library</OutputType>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />

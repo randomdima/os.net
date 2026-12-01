@@ -4,12 +4,7 @@
   <PropertyGroup>
     <AssemblyName>inputecho</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DebugType>none</DebugType>
+    <UseOsNetApi>true</UseOsNetApi>
   </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../../../common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../../../common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-  </ItemGroup>
 </Project>

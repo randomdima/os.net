@@ -6,8 +6,6 @@
     <AssemblyName>OsNet.Vulkan</AssemblyName>
     <RootNamespace>OsNet.Vulkan</RootNamespace>
     <OutputType>Library</OutputType>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.System.Tests" />

@@ -5,19 +5,11 @@
   <PropertyGroup>
     <AssemblyName>mandelbrot</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
-    <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <Compile Include="../../../common/Vulkan/*.cs" LinkBase="Vulkan" />
     <Compile Include="../VulkanCompute/MandelbrotMath.cs" Link="MandelbrotMath.cs" />
     <Shader Include="../VulkanCompute/mandelbrot.comp" />
   </ItemGroup>
-  <Import Project="../../../common/Vulkan/Shaders.targets" />
+  <Import Project="../../../common/Vulkan/Sample.targets" />
 </Project>

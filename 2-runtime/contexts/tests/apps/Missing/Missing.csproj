@@ -3,9 +3,7 @@
   <PropertyGroup>
     <AssemblyName>missing</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MissingLib/MissingLib.csproj" />

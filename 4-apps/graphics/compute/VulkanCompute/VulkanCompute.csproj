@@ -4,16 +4,12 @@
   <PropertyGroup>
     <AssemblyName>vkcompute</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ShadersClass>OsNet.Samples.Vulkan.Shaders</ShadersClass>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
+    <PackageReference Include="Vortice.Vulkan" />
     <Compile Include="../../../common/Vulkan/Gpu.cs" Link="Gpu.cs" />
     <Shader Include="*.comp" />
   </ItemGroup>
-  <Import Project="../../../common/Vulkan/Shaders.targets" />
 </Project>

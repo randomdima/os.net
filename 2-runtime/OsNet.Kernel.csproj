@@ -40,8 +40,14 @@
   <ItemGroup>
     <Compile Include="**/*.cs" Exclude="**/tests/unit/**;**/tests/apps/**;**/tools/**;types/upstream/**;common/System.Private.StackTraceMetadata/**" />
   </ItemGroup>
+  <PropertyGroup>
+    <!-- ILC is dotnet/runtime's release the JIT sources come from, not the SDK's bundled one, so the reference is explicit and
+         its warning expected. Its version is here, not in Directory.Packages.props: the implicit ILC reference of a
+         file-based program (PublishAot by default) must not get a central version. -->
+    <SuppressGenerateILCompilerExplicitPackageReferenceWarning>true</SuppressGenerateILCompilerExplicitPackageReferenceWarning>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="$(OsNetRuntimeVersion)" />
+    <PackageReference Include="Microsoft.DotNet.ILCompiler" VersionOverride="$(OsNetRuntimeVersion)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../1-boot/OsNet.Nucleus.csproj" />

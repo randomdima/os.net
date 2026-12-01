@@ -6,9 +6,6 @@
   <PropertyGroup>
     <AssemblyName>derived</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
     <DefineConstants>$(DefineConstants);DERIVED</DefineConstants>
   </PropertyGroup>
   <ItemGroup>

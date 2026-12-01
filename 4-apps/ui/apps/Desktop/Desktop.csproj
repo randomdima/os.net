@@ -3,15 +3,11 @@
   <PropertyGroup>
     <AssemblyName>desktop</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
+    <UseOsNetApi>true</UseOsNetApi>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <PackageReference Include="BlazorNative.Components" Version="$(BlazorNativeVersion)" />
+    <PackageReference Include="BlazorNative.Components" />
   </ItemGroup>
 </Project>

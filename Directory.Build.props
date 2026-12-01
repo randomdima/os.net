@@ -20,11 +20,36 @@
     <BaseOutputPath>$(MSBuildThisFileDirectory)build/bin/$(OsNetOutputName)/</BaseOutputPath>
     <BaseOutputPath Condition="'$(OsNetHost)' == 'true'">$(MSBuildThisFileDirectory)build/host/$(OsNetOutputName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(OsNetOutputName)/</BaseIntermediateOutputPath>
-    <!-- The Blazor Native packages the UI builds on (NuGet.config's blazor-native source; `make pack` there). -->
-    <BlazorNativeVersion>0.1.0-dev</BlazorNativeVersion>
+    <!-- An assembly the guest JIT-compiles: 3-system's and 4-apps' projects and the IL fixtures (tests/apps). Optimized
+         in every configuration, and with no apphost or PDB: the image has no use for them. The nucleus, the kernel and
+         the upstream projects ILC compiles keep the SDK's defaults. -->
+    <OsNetGuestAssembly Condition="'$(OsNetHost)' != 'true' and ($(_OsNetProjectPath.StartsWith('/3-system/')) or $(_OsNetProjectPath.StartsWith('/4-apps/')) or $(_OsNetProjectPath.Contains('/tests/apps/')))">true</OsNetGuestAssembly>
+    <!-- A layer's unit tests on stock .NET (<layer>/common/tests/*.Tests.csproj): xunit over each slice's tests/unit. -->
+    <OsNetUnitTests Condition="'$(OsNetHost)' == 'true' and $(MSBuildProjectName.EndsWith('.Tests'))">true</OsNetUnitTests>
     <!-- dotnet/runtime's release, the one source of it (the build's targets read it too): the kernel's runtime pack and ILCompiler,
          the app world's framework pack and the JIT and GC sources (2-runtime/layer.targets, common/build/fetch.targets) must all match,
          since the JIT-EE interface is checked exactly. After changing it, `dotnet build -t:Regen`. -->
     <OsNetRuntimeVersion>11.0.0</OsNetRuntimeVersion>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OsNetGuestAssembly)' == 'true'">
+    <UseAppHost>false</UseAppHost>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OsNetUnitTests)' == 'true'">
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>OsNet.Kernel.HostTests</RootNamespace>
+    <!-- The tests are the layer's slices' tests/unit; what sits beside the project is not compiled. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OsNetUnitTests)' == 'true'">
+    <Compile Include="$(MSBuildProjectDirectory)/../../**/tests/unit/*.cs" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 <Project>
   <!-- The build's own tasks (Build-Plan.md M9): C# files in common/build/tasks, compiled by MSBuild (RoslynCodeTaskFactory,
-       against .NET Standard 2.0) on first use. Imported by OsNet.proj before the layers; 4-apps/common/Vulkan/Shaders.targets
+       against .NET Standard 2.0) on first use. Imported by OsNet.proj before the layers; common/build/shaders.targets, which every project imports,
        declares its own. -->
   <PropertyGroup>
     <OsNetTasksDir>$(MSBuildThisFileDirectory)tasks/</OsNetTasksDir>

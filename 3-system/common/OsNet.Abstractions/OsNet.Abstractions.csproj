@@ -5,8 +5,5 @@
     <AssemblyName>OsNet.Abstractions</AssemblyName>
     <RootNamespace>OsNet</RootNamespace>
     <OutputType>Library</OutputType>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
-    <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 </Project>

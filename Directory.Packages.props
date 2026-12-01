@@ -1,0 +1,18 @@
+<Project>
+  <!-- Every package version, in one place (NuGet central package management): a project's PackageReference names the
+       package only. ILC is the exception, pinned to OsNetRuntimeVersion in 2-runtime/OsNet.Kernel.csproj. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- The Blazor Native packages the UI builds on (NuGet.config's blazor-native source; `make pack` there). -->
+    <BlazorNativeVersion>0.1.0-dev</BlazorNativeVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="BlazorNative.Components" Version="$(BlazorNativeVersion)" />
+    <PackageVersion Include="BlazorNative.Platform" Version="$(BlazorNativeVersion)" />
+    <PackageVersion Include="BlazorNative.Samples" Version="$(BlazorNativeVersion)" />
+    <PackageVersion Include="Vortice.Vulkan" Version="3.4.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+</Project>

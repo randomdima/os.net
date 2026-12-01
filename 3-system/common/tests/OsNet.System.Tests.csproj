@@ -3,16 +3,7 @@
     The system host's logic on stock .NET: service logic over ports, drivers over in-memory devices, the Vulkan front
     end over a fake backend (OS-Plan.md §7). A few host sources are compiled in; the assemblies are referenced as they are.
   -->
-  <PropertyGroup>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <IsPackable>false</IsPackable>
-    <RootNamespace>OsNet.Kernel.HostTests</RootNamespace>
-    <!-- The tests are each slice's tests/unit, globbed below; what sits beside this project is not compiled. -->
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-  </PropertyGroup>
-
   <ItemGroup>
-    <Compile Include="../../**/tests/unit/*.cs" />
     <Compile Include="../../host/OsNet.Host/core/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
     <Compile Include="../../host/OsNet.Host/core/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
     <Compile Include="../../host/OsNet.Host/input/InputService.cs" Link="Host/InputService.cs" />
@@ -27,15 +18,5 @@
     <ProjectReference Include="../../graphics/OsNet.Vulkan/OsNet.Vulkan.csproj" />
     <!-- The loader's library registry (NativeLibraries). -->
     <ProjectReference Include="../../host/OsNet.Platform/OsNet.Platform.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Using Include="Xunit" />
   </ItemGroup>
 </Project>

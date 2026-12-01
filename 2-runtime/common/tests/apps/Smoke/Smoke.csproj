@@ -3,9 +3,5 @@
   <PropertyGroup>
     <AssemblyName>smoke</AssemblyName>
     <OutputType>Exe</OutputType>
-    <UseAppHost>false</UseAppHost>
-    <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <Optimize>true</Optimize>
-    <DebugType>none</DebugType>
   </PropertyGroup>
 </Project>

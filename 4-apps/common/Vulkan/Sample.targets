@@ -1,0 +1,13 @@
+<Project>
+  <!-- A Vulkan sample (GPU-Plan.md V3-V5), imported by its project: Vortice.Vulkan, os.net's app API, and this folder's
+       Vulkan glue compiled in as source (the unsafe part; the apps themselves are safe code). Its Shader items become
+       SPIR-V in its IL (common/build/shaders.targets). -->
+  <PropertyGroup>
+    <UseOsNetApi>true</UseOsNetApi>
+    <ShadersClass>OsNet.Samples.Vulkan.Shaders</ShadersClass>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Vortice.Vulkan" />
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs" LinkBase="Vulkan" />
+  </ItemGroup>
+</Project>
