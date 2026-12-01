@@ -10,6 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <ProjectReference Include="../../common/OsNet.Generators/OsNet.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../common/tools/OsNet.Generators/OsNet.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

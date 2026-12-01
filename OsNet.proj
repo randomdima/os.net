@@ -20,8 +20,10 @@
     <SdkDir>$([MSBuild]::NormalizeDirectory('$(MSBuildBinPath)'))</SdkDir>
     <DotnetRoot>$([MSBuild]::NormalizeDirectory('$(SdkDir)', '..', '..'))</DotnetRoot>
     <Dotnet>$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))</Dotnet>
+    <!-- Host programs' outputs (Directory.Build.props: OsNetHost); the image takes nothing from here. -->
+    <HostBin>$(BuildDir)host/</HostBin>
     <!-- The QEMU runner (common/tools/qemu), from its build output. -->
-    <QemuRunner>&quot;$(Dotnet)&quot; $(BuildDir)bin/OsNet.Qemu/$(BinTfm)/osnet-qemu.dll</QemuRunner>
+    <QemuRunner>&quot;$(Dotnet)&quot; $(HostBin)OsNet.Qemu/$(BinTfm)/osnet-qemu.dll</QemuRunner>
     <QemuTimeout Condition="'$(QemuTimeout)' == ''">900</QemuTimeout>
   </PropertyGroup>
 

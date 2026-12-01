@@ -17,9 +17,9 @@
     <EchoOption>--echo=5555</EchoOption>
     <_Qemu>$(QemuRunner) --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
     <!-- Runs a file-based C# tool (a .cs file with a dotnet run shebang line), compiled on its first run and cached. -->
-    <_GpuHarness>&quot;$(Dotnet)&quot; $(BuildDir)bin/OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</_GpuHarness>
+    <_GpuHarness>&quot;$(Dotnet)&quot; $(HostBin)OsNet.GpuHarness/$(BinTfm)/gpu-harness.dll</_GpuHarness>
     <_RunFile>&quot;$(Dotnet)&quot; run --file</_RunFile>
-    <_SystemTest>&quot;$(Dotnet)&quot; $(BuildDir)bin/OsNet.SystemTest/$(BinTfm)/system-test.dll $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
+    <_SystemTest>&quot;$(Dotnet)&quot; $(HostBin)OsNet.SystemTest/$(BinTfm)/system-test.dll $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
   </PropertyGroup>
 
   <ItemGroup>

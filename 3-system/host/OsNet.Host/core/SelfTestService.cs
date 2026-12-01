@@ -275,7 +275,7 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// 4-apps/ipc/tests/Hostile, isolated, leaks descriptors, 32 MiB, threads, a timer and GC handles, hands the greeter a private
+        /// 4-apps/ipc/tests/apps/Hostile, isolated, leaks descriptors, 32 MiB, threads, a timer and GC handles, hands the greeter a private
         /// object and tries to write the code cache, then crashes. It ends with 255; its descriptors close, its port is free,
         /// its universe is reclaimed with its memory, the cache is as it was, and the host, a trusted app and the greeter work.
         /// </summary>

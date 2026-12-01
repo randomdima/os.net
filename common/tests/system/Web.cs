@@ -15,7 +15,7 @@ namespace OsNet.SystemTest
     /// <summary>The guest's web apps through QEMU's port forward: their pages, and their latency and throughput.</summary>
     internal static class Web
     {
-        private static readonly string HttpLoadPath = Path.Combine(Paths.Root, "build/bin/HttpLoad/Release/net11.0/http-load.dll");
+        private static readonly string HttpLoadPath = Path.Combine(Paths.Root, "build/host/HttpLoad/Release/net11.0/http-load.dll");
 
         public static bool HttpLoadBuilt => File.Exists(HttpLoadPath);
 

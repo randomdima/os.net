@@ -27,7 +27,7 @@
     <!-- Reflection metadata for every assembly in the image and the data disk's apps, built on the host as ILC builds it
          into a NativeAOT app (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world
          (2-runtime/types/reflection/AppReflection.cs). -->
-    <MetadataGen>$(BuildDir)bin/MetadataGen/$(BinTfm)/metadata-gen.dll</MetadataGen>
+    <MetadataGen>$(HostBin)MetadataGen/$(BinTfm)/metadata-gen.dll</MetadataGen>
   </PropertyGroup>
 
   <ItemGroup>

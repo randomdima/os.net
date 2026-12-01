@@ -10,7 +10,11 @@
 //              splits of Restructure-Plan.md stage 5 (OS-Plan.md §3.14);
 //   links:     every relative link in a Markdown file names a file or folder that exists;
 //   packages:  the README's prerequisites name every Fedora package, and CI's workflow every Ubuntu package, of the build
-//              and test roles in common/build/prerequisites.targets.
+//              and test roles in common/build/prerequisites.targets;
+//   host:      code that runs on the development machine is apart from code in the image (Build-Plan.md M11): a script
+//              or file-based program is under a tools/ or tests/ folder or common/build, and no image project references
+//              a host project but as an analyzer. Host code is what is under a tools/ folder or a tests/ folder other
+//              than tests/apps/ (the image's IL fixtures), as Directory.Build.props decides OsNetHost.
 //
 //   common/build/tools/tree-check.cs            fail on a violation (dotnet build -t:TreeCheck)
 //   common/build/tools/tree-check.cs --report   list them, exit 0
@@ -52,7 +56,12 @@ foreach (string line in unlisted)
     Console.WriteLine(line);
 Console.WriteLine($"check-packages: {unlisted.Count} unlisted package(s)");
 
-return report || (structure.Count == 0 && errors.Count == 0 && dangling.Count == 0 && unlisted.Count == 0) ? 0 : 1;
+var misplaced = Host.Violations(root, files);
+foreach (string line in misplaced)
+    Console.WriteLine(line);
+Console.WriteLine($"check-host: {misplaced.Count} violation(s)");
+
+return report || (structure.Count == 0 && errors.Count == 0 && dangling.Count == 0 && unlisted.Count == 0 && misplaced.Count == 0) ? 0 : 1;
 
 static string Git(string directory, params string[] arguments)
 {
@@ -218,6 +227,56 @@ static partial class Packages
             if (package.Length > 0 && !words.Contains(package))
                 found.Add($"{where}: no {distribution} package {package} ({Manifest}: {item.Attribute("Include")?.Value})");
         }
+    }
+}
+
+static class Host
+{
+    /// <summary>Under a tools/ folder, a tests/ folder other than tests/apps/, or common/build.</summary>
+    public static bool IsHost(string path)
+    {
+        if (path.StartsWith("common/build/", StringComparison.Ordinal))
+            return true;
+        string[] folders = path.Split('/')[..^1];
+        for (int i = 0; i < folders.Length; i++)
+        {
+            if (folders[i] == "tools" || (folders[i] == "tests" && (i + 1 == folders.Length || folders[i + 1] != "apps")))
+                return true;
+        }
+        return false;
+    }
+
+    public static List<string> Violations(string root, IEnumerable<string> files)
+    {
+        var found = new List<string>();
+        foreach (string file in files.Where(f => !IsHost(f) && IsProgram(Path.Combine(root, f))))
+            found.Add($"{file}: a script or tool program outside tools/, tests/ and common/build");
+        foreach (string project in files.Where(f => f.EndsWith(".csproj", StringComparison.Ordinal) && !IsHost(f)))
+        {
+            string full = Path.Combine(root, project);
+            foreach (XElement reference in XDocument.Load(full).Descendants("ProjectReference"))
+            {
+                string include = (string?)reference.Attribute("Include") ?? "";
+                if (include.Contains("$(", StringComparison.Ordinal) || (string?)reference.Attribute("OutputItemType") == "Analyzer")
+                    continue;
+                string target = Path.GetRelativePath(root, Path.GetFullPath(Path.Combine(Path.GetDirectoryName(full)!, include))).Replace('\\', '/');
+                if (IsHost(target))
+                    found.Add($"{project}: image project references host project {target}");
+            }
+        }
+        return found;
+    }
+
+    /// <summary>A shell or Python script, or a C# file-based program (a .cs file starting with #!).</summary>
+    static bool IsProgram(string path)
+    {
+        string extension = Path.GetExtension(path);
+        if (extension is ".sh" or ".py")
+            return true;
+        if (extension != ".cs" || !File.Exists(path))
+            return false;
+        using var file = File.OpenRead(path);
+        return file.ReadByte() == '#' && file.ReadByte() == '!';
     }
 }
 

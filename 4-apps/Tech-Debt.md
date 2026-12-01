@@ -6,7 +6,7 @@ This layer's open items. The columns, the phases and the rules (remove an item w
 
 | ID | Where | Problem | Fix | Size | Phase |
 |---|---|---|---|---|---|
-| E28 | `4-apps/common/OsNet.Generators/CopyingProxyGenerator.cs`, `3-system/common/OsNet.Runtime/Cross.cs` | Copying proxies (D44) are synchronous: a Task-returning member runs a blocking call on the caller's pool and blocks a host pool thread until the callee's task completes; a cancellation token does not cross (the callee gets none); a large buffer is copied twice through the kernel, never transferred. Members with types the generator cannot copy (dictionaries, ref parameters, generic methods) throw `NotSupportedException` when called isolated. | An asynchronous transport (a reply that completes a task), cancellation as a cross-universe call, buffers transferred by remapping, dictionaries in the codec. | M | Later |
+| E28 | `4-apps/common/tools/OsNet.Generators/CopyingProxyGenerator.cs`, `3-system/common/OsNet.Runtime/Cross.cs` | Copying proxies (D44) are synchronous: a Task-returning member runs a blocking call on the caller's pool and blocks a host pool thread until the callee's task completes; a cancellation token does not cross (the callee gets none); a large buffer is copied twice through the kernel, never transferred. Members with types the generator cannot copy (dictionaries, ref parameters, generic methods) throw `NotSupportedException` when called isolated. | An asynchronous transport (a reply that completes a task), cancellation as a cross-universe call, buffers transferred by remapping, dictionaries in the codec. | M | Later |
 
 ## 4. Services: platform ABI, storage, network, drivers
 

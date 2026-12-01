@@ -10,8 +10,8 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
-    <ProjectReference Include="../../Greeting/Greeting.csproj" Private="false" />
+    <ProjectReference Include="../../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
+    <ProjectReference Include="../../../Greeting/Greeting.csproj" Private="false" />
   </ItemGroup>
 </Project>

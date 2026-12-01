@@ -11,7 +11,14 @@
     <!-- The Android host packs the app OsNetApp names: each app gets outputs of its own. -->
     <OsNetOutputName>$(MSBuildProjectName)</OsNetOutputName>
     <OsNetOutputName Condition="'$(OsNetApp)' != ''">$(MSBuildProjectName)-$(OsNetApp)</OsNetOutputName>
+    <!-- Host code runs on the development machine and never goes into the image (Build-Plan.md M11): a project under a
+         tools/ folder (build tools, generators, development programs) or a tests/ folder other than tests/apps/ (runners,
+         harnesses; tests/apps/ holds the image's IL fixtures). It builds into build/host/, which the image targets never
+         take from; TreeCheck applies the same rule to scripts and references. -->
+    <_OsNetProjectPath>/$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)').Replace('\', '/'))/</_OsNetProjectPath>
+    <OsNetHost Condition="'$(OsNetHost)' == '' and ($(_OsNetProjectPath.Contains('/tools/')) or ($(_OsNetProjectPath.Contains('/tests/')) and !$(_OsNetProjectPath.Contains('/tests/apps/'))))">true</OsNetHost>
     <BaseOutputPath>$(MSBuildThisFileDirectory)build/bin/$(OsNetOutputName)/</BaseOutputPath>
+    <BaseOutputPath Condition="'$(OsNetHost)' == 'true'">$(MSBuildThisFileDirectory)build/host/$(OsNetOutputName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)build/obj/$(OsNetOutputName)/</BaseIntermediateOutputPath>
     <!-- The Blazor Native packages the UI builds on (NuGet.config's blazor-native source; `make pack` there). -->
     <BlazorNativeVersion>0.1.0-dev</BlazorNativeVersion>

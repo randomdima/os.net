@@ -38,7 +38,16 @@
     <ImageAssembly Include="@(SystemAssembly);@(RamdiskApp);@(DiskApp);@(DiskLib);@(DiskUi);@(DiskShared);@(DiskCompiler);@(DiskAspNetApp)" />
   </ItemGroup>
 
-  <Target Name="Image" AfterTargets="Build" DependsOnTargets="DataDisk;RunIso;TestIso" />
+  <Target Name="Image" AfterTargets="Build" DependsOnTargets="HostApart;DataDisk;RunIso;TestIso" />
+
+  <!-- The image never carries a host program (Build-Plan.md M11): nothing it takes may come from build/host. -->
+  <Target Name="HostApart">
+    <ItemGroup>
+      <_HostInImage Include="@(ImageAssembly);@(DiskAppManifest);@(DiskFile);@(UiFont)"
+                    Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(HostBin)'))'))" />
+    </ItemGroup>
+    <Error Condition="'@(_HostInImage)' != ''" Text="host programs in the image: @(_HostInImage)" />
+  </Target>
 
   <!-- What the disk's ASP.NET Core apps reference of the shared framework, directly or not, beyond the ramdisk's;
        rewritten only when it changes. Static references only: an assembly an app loads by name alone would need adding. -->

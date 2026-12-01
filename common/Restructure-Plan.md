@@ -112,6 +112,7 @@ These hold at every level, from the repo root to the inside of a project.
 5. **Tests live in the highest layer they depend on.** That way, building layer N never needs layer N+1.
    - **Exception:** IL fixtures that reference only the BCL are layer-neutral, so they live with the slice they verify.
 6. **Vendored data and tools live next to their single consumer.** When they have several, they go to the nearest common ancestor's `common/`.
+7. **Host code is apart from image code** (Build-Plan.md M11, OS-Plan D68). What runs on the development machine (build tools, generators, scripts, development programs, test runners and harnesses) is under a `tools/` or `tests/` folder; `tests/apps/` holds the image's IL fixtures and is image code. Host projects build into `build/host/`, which the image targets never take from; `common/build` is the build's own and counts as host. `TreeCheck` fails on a script or file-based program elsewhere, and on an image project that references a host project other than as an analyzer.
 
 Some consequences:
 
@@ -147,8 +148,8 @@ The same name is used in each layer that a feature touches. A blank cell means t
   README.md        what it is, entry points, links up and down the feature path
   *.md             plans, results, flows for this slice
   <code>/          one or more projects or AOT source folders, each named for what it is
-  tests/           unit/, image/ (in-kernel), apps/ (IL fixtures), reference data
-  tools/           generators, scripts, vendored generator input, spikes
+  tests/           unit/, image/ (in-kernel), apps/ (IL fixtures, image code), reference data, host harnesses
+  tools/           generators, scripts, vendored generator input, spikes (host code, rule 7)
 ```
 
 Small slices leave out what they do not need. A slice with only code and no tests may be a leaf, with its files at its root.

@@ -849,7 +849,7 @@ Three boots per configuration, interleaved; each cell is the median. The host wa
 - The client used 10–17% of a host core in the closed loop and 7–8% at 5,000/s.
 - Switches per request rose slightly in the closed loop: workers that no longer spin park and are woken more often; each wake is now cheap.
 - The allocation benchmark's sequential run is bimodal from boot to boot (§11, §12): one of the six "after" boots ran all three repetitions slow (70–73 ms), the other five matched "before". The parallel medians are equal.
-- `schedbench blocking`'s 17 ms was one boot's monitor case, while the host's self-tests stopped `4-apps/ipc/tests/Hostile` alongside; P4's bound is 250 ms.
+- `schedbench blocking`'s 17 ms was one boot's monitor case, while the host's self-tests stopped `4-apps/ipc/tests/apps/Hostile` alongside; P4's bound is 250 ms.
 - Primes, `schedbench`'s numbers and Roslyn were measured in one boot per configuration together (`bench.primes`, `bench.alloc`, `bench.pingpong`, `bench.blocking`, `ee.csc_compiles_and_runs`); the first two Primes repetitions run while Roslyn's tier-up still compiles and are slower in both configurations, so the third is reported. Alone, the image runs all three at 957–961 ms.
 
 ### Tests
