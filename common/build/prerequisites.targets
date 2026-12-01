@@ -28,11 +28,11 @@
     <HostTool Include="OVMF" Role="test" Fedora="edk2-ovmf" Ubuntu="ovmf" Env="OVMF"
               Files="/usr/share/edk2/ovmf/OVMF.stateless.fd|/usr/share/ovmf/OVMF.fd|/usr/share/qemu/OVMF.fd" />
 
-    <!-- Regenerating the Venus encoder (VenusProtocol), the kernel debugger, the Venus reference guest. -->
+    <!-- Regenerating the Venus encoder and its reference streams (VenusProtocol, VenusVectors), the kernel debugger, the
+         Venus reference guest's overlay. -->
     <HostTool Include="python3" Role="dev" Fedora="python3" Ubuntu="python3" />
     <HostTool Include="gdb" Role="dev" Fedora="gdb" Ubuntu="gdb" />
     <HostTool Include="qemu-img" Role="dev" Fedora="qemu-img" Ubuntu="qemu-utils" />
-    <HostTool Include="curl" Role="dev" Fedora="curl" Ubuntu="curl" />
   </ItemGroup>
 
   <Target Name="BuildPrerequisites" BeforeTargets="Build">

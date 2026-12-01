@@ -264,7 +264,7 @@ Each milestone is demonstrable and has its own decision record.
 
 The shader compiler (G5) can start on stock .NET during V3–V5, against recorded expectations and a managed RDNA wave interpreter (§7), since Venus doesn't need it.
 
-**V0 result (done, 2026-11-27).** The host side of Venus works under KVM. `3-system/graphics/tools/venus-guest/venus-guest.sh` boots a Fedora 45 Cloud guest with a NoCloud seed; the guest installs Mesa, runs `vulkaninfo --summary` and a host-visible memory check (`3-system/graphics/tools/venus-guest/hostvisible.c`), and powers off. Findings:
+**V0 result (done, 2026-11-27).** The host side of Venus works under KVM. `3-system/graphics/tools/venus-guest/venus-guest.sh` (a C# file-based program since Build-Plan M16, `venus-guest.cs`) boots a Fedora 45 Cloud guest with a NoCloud seed; the guest installs Mesa, runs `vulkaninfo --summary` and a host-visible memory check (`3-system/graphics/tools/venus-guest/hostvisible.c`), and powers off. Findings:
 
 - **Devices.** The guest sees "Virtio-GPU Venus (AMD Radeon RX 9070 XT (RADV GFX1201))", the iGPU ("RADV RAPHAEL_MENDOCINO") and llvmpipe, all as driver `venus` with Vulkan 1.4.334. Its kernel reports `features: +virgl +edid +resource_blob +host_visible`.
 - **Host-memory blobs.** A 4 MiB host-visible, coherent allocation maps and holds what `vkCmdFillBuffer` wrote: the KVM compound-page issue (§1) does not show.

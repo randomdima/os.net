@@ -35,7 +35,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
   qemu-system-x86-core edk2-ovmf xorriso clang lld llvm mtools dosfstools glslc git tar xz
   ```
 
-  Optional: `gdb`, the kernel debugger; `python3`, only to regenerate the Venus encoder (`dotnet build -t:VenusProtocol`); `qemu-img` and `curl`, for the Venus reference guest. Every program the build and the tiers run outside .NET, with its role and packages, is in [common/build/prerequisites.targets](common/build/prerequisites.targets); the build checks for them before it starts and names what is missing.
+  Optional: `gdb`, the kernel debugger; `python3`, only to regenerate the Venus encoder and its reference streams (`dotnet build -t:VenusProtocol`, `VenusVectors`); `qemu-img`, for the Venus reference guest. Every program the build and the tiers run outside .NET, with its role and packages, is in [common/build/prerequisites.targets](common/build/prerequisites.targets); the build checks for them before it starts and names what is missing.
 - Blazor Native's packages (the UI engine): a checkout of blazor-native beside this one, packed once with `make -C ../blazor-native pack` (needs `make`; version pinned in `Directory.Build.props`; source in `NuGet.config`; [4-apps/ui/README.md](4-apps/ui/README.md)).
 - Fetched automatically on first build:
   - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;
@@ -64,6 +64,7 @@ The build is MSBuild ([common/Build-Plan.md](common/Build-Plan.md)): `dotnet bui
 | `dotnet build -t:GpuReference` | Renders the harness's reference images (`4-apps/graphics/tests/reference`) with the sample apps on stock .NET and the host's own Vulkan driver; `-p:Scenes=cubes` for some. Run on purpose, and look at the images before committing them |
 | `dotnet build -t:GpuBaseline` | Makes the last Venus run's measurements (`build/gpu-harness/measured.json`) the baseline (`4-apps/graphics/tests/harness/gpu-baseline.json`); refuses an incomplete run or one measured on a busy host unless `-p:Force=1` |
 | `dotnet build -t:VenusProtocol` | Regenerates the Vulkan types and Venus encoder (`3-system/graphics/OsNet.Vulkan/Generated`) from `3-system/graphics/tools/venus-protocol` and `3-system/graphics/tools/gen-venus/venus-subset.txt` (`3-system/graphics/tools/gen-venus/gen-venus.py`); `dotnet build -t:HostTest` fails when they are stale |
+| `dotnet build -t:VenusVectors -p:VenusProtocolSrc=DIR` | Regenerates the encoder tests' reference streams (`3-system/graphics/tests/unit/VenusReferenceStreams.g.cs`) from venus-protocol's C encoder, given a venus-protocol checkout |
 | `dotnet build -t:Regen` | Regenerates the sources fed by the pinned dotnet/runtime (the JIT-EE callback table, the type system's file list); run it after `OsNetRuntimeVersion` moves |
 | `dotnet clean` | Deletes the projects' outputs, the images and the logs; the fetched sources and native libraries stay (delete `build/` for everything) |
 | `dotnet build -t:Kernel -p:Smp=8` / `dotnet build -t:KernelSmp` | The in-kernel suites on 8 CPUs; on 1, 2, 4 and 8 CPUs one after another (logs `build/serial-bios-smpN.log`). `Smp` applies to the system tests too. |
@@ -74,7 +75,7 @@ The build is MSBuild ([common/Build-Plan.md](common/Build-Plan.md)): `dotnet bui
 | `dotnet build -t:Kernel -p:Profile=1` | Also samples every CPU at each timer tick (instruction address and two callers) and reports at the end; `common/tools/profile-report/profile-report.cs build/serial-bios.log build/kernel/osnet-kernel.elf` sums the samples per function. |
 | `dotnet build -p:Cmdline=crash && dotnet run --project common/tools/qemu` | Boot with a kernel command line. `crash` triggers a deliberate page fault to show the panic path. |
 | `dotnet run --project common/tools/qemu -- --gdb` | Boot paused, with the GDB stub on `:1234` (`gdb build/kernel/osnet-kernel.elf -ex 'target remote :1234'`) |
-| `3-system/graphics/tools/venus-guest/venus-guest.sh` | The Venus reference (GPU-Plan.md V0): a Fedora Cloud guest (downloaded into `.tmp/venus/`) with QEMU's Venus device prints `vulkaninfo --summary` and checks host-visible memory, then powers off |
+| `3-system/graphics/tools/venus-guest/venus-guest.cs` | The Venus reference (GPU-Plan.md V0): a Fedora Cloud guest (downloaded into `.tmp/venus/`) with QEMU's Venus device prints `vulkaninfo --summary` and checks host-visible memory, then powers off |
 
 KVM is used when `/dev/kvm` is accessible; otherwise QEMU falls back to TCG.
 

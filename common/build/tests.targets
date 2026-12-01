@@ -182,6 +182,31 @@
     <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" />
   </Target>
 
+  <!-- The encoder tests' reference streams (3-system/graphics/tests/unit/VenusReferenceStreams.g.cs) from venus-protocol's
+       own C encoder: its generator (Python with mako, in a virtual environment in build/venus-vectors, installed from the
+       configured package index) writes the C headers, and 3-system/graphics/tools/venus-vectors/vectors.c prints the
+       streams. venus-protocol's templates and Vulkan headers are not vendored: VenusProtocolSrc (or VENUS_PROTOCOL_SRC)
+       names a checkout at the commit THIRD_PARTY_NOTICES.md names. Run on purpose; the output is checked in. -->
+  <PropertyGroup>
+    <VenusProtocolSrc Condition="'$(VenusProtocolSrc)' == ''">$(VENUS_PROTOCOL_SRC)</VenusProtocolSrc>
+  </PropertyGroup>
+  <Target Name="VenusVectors">
+    <Error Condition="'$(VenusProtocolSrc)' == ''" Text="set VenusProtocolSrc (-p:VenusProtocolSrc=DIR) to a venus-protocol checkout at the commit THIRD_PARTY_NOTICES.md names" />
+    <OsNetFindTools Tools="@(HostTool->WithMetadataValue('Identity', 'python3'));@(HostTool->WithMetadataValue('Identity', 'clang'))" />
+    <PropertyGroup>
+      <_VectorsWork>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BuildDir)', 'venus-vectors'))</_VectorsWork>
+      <_VectorsSource>3-system/graphics/tools/venus-vectors/</_VectorsSource>
+    </PropertyGroup>
+    <MakeDir Directories="$(_VectorsWork)include" />
+    <Exec Condition="!Exists('$(_VectorsWork)venv/bin/python')"
+          Command="python3 -m venv $(_VectorsWork)venv &amp;&amp; $(_VectorsWork)venv/bin/pip install -q mako" />
+    <WriteLinesToFile File="$(_VectorsWork)banner" Lines="/* reference */" Overwrite="true" />
+    <Exec WorkingDirectory="$(VenusProtocolSrc)"
+          Command="$(_VectorsWork)venv/bin/python vn_protocol.py --outdir $(_VectorsWork)include --banner $(_VectorsWork)banner" />
+    <Exec Command="clang -std=c11 -O1 -w -I $(_VectorsSource) -I $(_VectorsWork)include -I $(VenusProtocolSrc)/include $(_VectorsSource)vectors.c -o $(_VectorsWork)vectors" />
+    <Exec Command="$(_VectorsWork)vectors &gt; 3-system/graphics/tests/unit/VenusReferenceStreams.g.cs" />
+  </Target>
+
   <!-- `dotnet clean`: the projects' outputs (the Traversal SDK), then the images and logs. The fetched sources and the
        native libraries stay; deleting build/ removes everything. -->
   <Target Name="CleanImages" AfterTargets="Clean">
