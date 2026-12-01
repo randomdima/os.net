@@ -14,7 +14,7 @@ The user set this order on 2026-12-01, after H1's first run on the device: the k
 **Related documents:**
 
 - [OS-Plan.md](OS-Plan.md) §6 "Later" names real hardware as the step before GPU-Plan's hardware track.
-- The admin page and everything behind it is a plan of its own, Remote-Diagnostics-Plan.md (to be written). Here it is a single stage (H5), with the needs this plan has of it.
+- The admin page and everything behind it is a plan of its own, [Remote-Diagnostics-Plan.md](Remote-Diagnostics-Plan.md). Here it is two stages: H5 (its A1–A2) and H6 (its A3–A5).
 - Graphics on the device is [GPU-Plan.md](../3-system/graphics/GPU-Plan.md)'s hardware track (H9).
 - USB input feeds [Input-Plan.md](../3-system/input/Input-Plan.md)'s input service (H2).
 
@@ -95,7 +95,7 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
 ### 3.1 Boot medium
 
 - **A USB stick holding the hybrid ISO. Chosen for H1–H5.** It needs no new build output and leaves the internal disk alone. The cost is moving the stick between machines for every image.
-- **Network boot (H6).** The image comes from the development machine, so a new build is one reboot away. It needs a working NIC driver first, so it can't be the first medium.
+- **An in-place reload over the network (H6).** The image comes from the development machine, and the running nucleus starts it without a firmware reset (Remote-Diagnostics-Plan.md §3.3). The stick stays the known-good image that every reset returns to. Firmware network boot remains a later option.
 - **The internal NVMe (H7).** It needs a partition of our own, and a boot entry beside Windows Boot Manager.
 
 ### 3.2 The first diagnostic channel
@@ -123,10 +123,7 @@ The RTL8125 has no public datasheet.
 
 ### 3.5 The admin page
 
-Remote-Diagnostics-Plan.md decides its server, contents and security. This plan constrains it:
-
-- It must run without a disk driver (none before H7).
-- Kestrel is a disk app. Since H4 the stick's image carries the data disk as a RAM disk, so `/disk` and Kestrel's apps are there on the device too (§5, H4); a server in the host or a ramdisk app, like `4-apps/web/Httpd`, remains the alternative.
+Remote-Diagnostics-Plan.md decides its server, contents and security. **Decided (the user, 2026-12-01): an ASP.NET Core system app on `/disk`** (its §3.1). It needs no disk driver: since H4 the stick's image carries the data disk as a RAM disk, so `/disk` and Kestrel are there on the device before NVMe (H7).
 
 ### 3.6 Order
 
@@ -186,8 +183,8 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 | H2 | USB and input | xHCI, hubs, HID keyboard and mouse into the input service; the local shell takes typing | H1 |
 | H3 | Ethernet | RTL8125 driver as `net0`; DHCP lease; ping and TCP from the development machine | H1 |
 | H4 | ASP.NET on the device | a Kestrel app answers the development machine's browser | H3 |
-| H5 | Admin page | Remote-Diagnostics-Plan.md: the boot log, devices, threads and memory in a browser | H4; that plan |
-| H6 | Development loop | network boot of a fresh image; an opt-in device tier runs the suites unattended | H5 |
+| H5 | Admin page | Remote-Diagnostics-Plan.md A1–A2: the live log, a shell, devices, threads and memory in a browser | H4; that plan |
+| H6 | Development loop | Remote-Diagnostics-Plan.md A3–A5: an in-place reload of a fresh image; an opt-in device tier runs the suites unattended | H5 |
 | H7 | Storage | NVMe; GPT; a data partition as `/disk`; the persistent code cache and disk apps; optionally booting from it | H6 |
 | H8 | Platform services | AML; power button; `_S5` through AML; thermal readings; CPU idle; time (RTC, SNTP) | H7 |
 | H9 | Graphics | GPU-Plan's hardware track on the 780M; the desktop on the device | H7, GPU-Plan |
@@ -267,7 +264,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - Measured: the app's first start (JIT-compiling ASP.NET's closure), requests per second and latency, against QEMU's (OS-Plan §7's baselines).
 - NVMe (H7) replaces the RAM disk as `/disk` on the device when it comes.
 
-**H5: admin page.** A stage of Remote-Diagnostics-Plan.md. This plan needs from it:
+**H5: admin page.** Remote-Diagnostics-Plan.md A1–A2. This plan needs from it:
 
 - the nucleus and host log from boot, kept in memory rather than only drained to serial;
 - the device list, PCI functions and ACPI tables, viewable and downloadable;
@@ -278,14 +275,16 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 
 **H6: development loop.**
 
-- The device boots new images over the network from the development machine. Candidates are Limine over PXE and TFTP, or UEFI HTTP boot of the ISO; the server side is a C# tool under `common/tools` (§8).
-- An opt-in `dotnet build` tier, like the gpu tier, then runs on the device:
-  1. it asks the running os.net to reboot;
-  2. it serves the image;
-  3. it runs the kernel suites;
-  4. it collects their verdict over the network instead of serial.
-- The system test's shell steps need a network transport for the shell. That transport is shared with Remote-Diagnostics-Plan.md.
-- A hang still needs someone at the power button until power control is automated (§8).
+Remote-Diagnostics-Plan.md A3–A5.
+
+- **New images reach the device by an in-place reload, not a network boot.** The running nucleus receives the new image from the development machine's client and starts it as Limine would. That needs no firmware or LAN setup and skips the firmware's POST (that plan's §3.3). Firmware network boot (PXE, UEFI HTTP boot) stays a later option only.
+- **The stick stays known-good.** Reloads live in RAM. A failed reload resets into the stick's image: by a trial boot the client must confirm, by a panic on trial, or by a watchdog (that plan's §3.6).
+- **An opt-in `dotnet build` tier** then runs on the device:
+  1. it reloads the new image;
+  2. it runs the kernel suites;
+  3. it collects their verdict over the network instead of serial.
+- The system test's shell steps can use the client's shell transport instead of serial.
+- A machine that is dead, as opposed to hung, still needs someone at the power button until power control is decided (that plan's A6).
 
 **H7: storage.**
 
@@ -363,8 +362,8 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **AML:** the narrow `_S5` reader and then a managed interpreter (recommended), or uACPI, which needs an explicit exception to the project's direction.
 - ~~**Detecting QEMU,** for its test devices~~: settled in H1 as the implementation choice §4 allows. The CPUID hypervisor bit, then fw_cfg's signature ("QEMU" at port 0x510), touched only under a hypervisor. A command-line flag would need an image per machine (Tech-Debt B8), and the hypervisor bit alone also names other hypervisors.
 - ~~**RTL8125 microcode (the MAC and PHY patches)**~~: closed by the device (§9, H3) as **no microcode**, so no licence exception is needed. H3 had found that `rge(4)`'s tables are not ISC but Realtek's data under a redistribution-only notice (`sys/dev/microcode/rge/rge-license`, the same terms as `linux-firmware`'s `rtl_nic/`), which is not an open-source licence with no further conditions (OS-Plan §5.4). On the device the PHY already runs at `rge`'s patch level (code version `0x0b99`) before os.net touches it, and the link works. Reopened only if a link problem is traced to the MAC MCU or the PHY's code (Tech-Debt S90).
-- **The admin server and its security:** Remote-Diagnostics-Plan.md.
-- **Network boot:** Limine over PXE and TFTP, or UEFI HTTP boot; the server tool; and power control for a hung device.
+- ~~**The admin server and its security**~~: Remote-Diagnostics-Plan.md. An ASP.NET Core system app with no authentication for now (the user, 2026-12-01).
+- ~~**Network boot**~~: replaced by an in-place reload (Remote-Diagnostics-Plan.md §3.3). Power control for a dead machine is that plan's A6.
 - **The data partition:** a type of our own that Windows ignores, or a Windows-visible one with Fast Startup off; how files reach it (built on the development machine and copied over the network, or written from Windows); and whether os.net boots from the NVMe, and from which partition.
 - ~~**Order:** storage before USB input, or the reverse~~: the user's decision (2026-12-01) is USB input first, then Ethernet, ASP.NET on the device and the admin page (§3.6).
 - **The GPU's first hardware target:** this 780M on bare metal (recommended in §3.7), or the RX 9070 through passthrough (GPU-Plan §8).
