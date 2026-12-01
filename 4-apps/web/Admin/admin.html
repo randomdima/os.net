@@ -1,0 +1,355 @@
+<!doctype html>
+<!-- os.net's admin page (Remote-Diagnostics-Plan.md A2): served by the admin app at /, compiled into admin.dll as a string (Admin.csproj). No framework
+     and no build step. It uses /status, /log/live?errors=mark and the WebSocket /shell/ws. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>os.net admin</title>
+<style>
+  :root {
+    --bg: #fafafa; --panel: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --border: #d9d9de; --code: #f3f3f5;
+    --warn: #8a5a00; --warn-bg: #fff4d6; --fail: #b42318; --fail-bg: #fde8e6; --crit: #ffffff; --crit-bg: #b42318;
+    --accent: #0b62c4; --notice-bg: #e8f1fd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161618; --panel: #1f1f22; --text: #e6e6e9; --muted: #9a9aa2; --border: #34343a; --code: #19191c;
+      --warn: #f5c451; --warn-bg: #3a2f12; --fail: #ff8a80; --fail-bg: #3d1a17; --crit: #ffffff; --crit-bg: #a1261c;
+      --accent: #6aa9ff; --notice-bg: #1d2b40;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  pre, code, input.mono { font: 12.5px/1.35 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  header h1 { font-size: 17px; margin: 0; }
+  header .facts { color: var(--muted); }
+  header .facts b { color: var(--text); font-weight: 600; }
+  .noauth { width: 100%; color: var(--fail); font-weight: 600; }
+  #boot-notice { display: none; margin: 10px 16px 0; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--notice-bg); }
+  #boot-notice button { margin-left: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 12px; padding: 12px 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; min-width: 0; }
+  section + section { margin-top: 12px; }
+  h2 { font-size: 14px; margin: 0 0 6px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h2 .tools { margin-left: auto; font-weight: normal; color: var(--muted); display: flex; gap: 10px; align-items: center; }
+  button { font: inherit; padding: 2px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--code); color: var(--text); cursor: pointer; }
+  button.tab { border: none; background: none; padding: 2px 4px; color: var(--muted); font-weight: 600; }
+  button.tab.active { color: var(--text); border-bottom: 2px solid var(--accent); border-radius: 0; }
+  .view { height: 58vh; overflow: auto; margin: 0; padding: 6px 8px; background: var(--code); border: 1px solid var(--border); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .warn { color: var(--warn); background: var(--warn-bg); }
+  .fail { color: var(--fail); background: var(--fail-bg); }
+  .crit { color: var(--crit); background: var(--crit-bg); }
+  .marker { display: block; color: var(--muted); font-style: italic; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); margin: 2px 0; }
+  #errors-view { white-space: normal; }
+  .entry { margin: 0 0 6px; border-radius: 4px; padding: 2px 6px; }
+  .entry pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .badge { font-weight: 700; text-transform: uppercase; font-size: 11px; }
+  #shell-output { height: 32vh; }
+  .shell-line { display: flex; gap: 8px; margin-top: 6px; }
+  .shell-line input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--code); color: var(--text); }
+  .state dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+  .state dt { color: var(--muted); }
+  .state dd { margin: 0; overflow-wrap: anywhere; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details pre { margin: 4px 0 0; padding: 4px 6px; background: var(--code); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; margin-top: 4px; }
+  th, td { text-align: left; padding: 1px 6px 1px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .live { color: #2e7d32; }
+  .down { color: var(--fail); }
+</style>
+</head>
+<body>
+<header>
+  <h1>os.net admin</h1>
+  <span class="facts">device <b id="h-address"></b> · boot <b id="h-boot">…</b> · up <b id="h-uptime">…</b> · log <b id="h-log" class="muted">connecting</b> · state <b id="h-state" class="muted">…</b></span>
+  <span class="noauth">No authentication: anyone who can reach this port can run any command on the device. Use it on a trusted LAN only, and never forward the port.</span>
+</header>
+
+<div id="boot-notice" role="status"><span id="boot-notice-text"></span><button type="button" id="boot-notice-close">Dismiss</button></div>
+
+<main>
+  <div>
+    <section>
+      <h2>
+        <button type="button" class="tab active" id="tab-log">Log</button>
+        <button type="button" class="tab" id="tab-errors">Errors (<span id="error-count">0</span>)</button>
+        <span class="tools">
+          <label><input type="checkbox" id="follow" checked> follow</label>
+          <button type="button" id="jump" hidden>new lines below</button>
+          <button type="button" id="clear-log">clear</button>
+        </span>
+      </h2>
+      <pre class="view" id="log-view" aria-live="off"></pre>
+      <div class="view" id="errors-view" hidden></div>
+    </section>
+    <section>
+      <h2>Shell <span class="tools"><span id="shell-state" class="muted">not connected</span><button type="button" id="shell-connect">new session</button></span></h2>
+      <pre class="view" id="shell-output"></pre>
+      <form class="shell-line" id="shell-form" autocomplete="off">
+        <input class="mono" id="shell-input" placeholder="a command, e.g. help, status, ps, devices" spellcheck="false">
+        <button type="submit">run</button>
+      </form>
+    </section>
+  </div>
+  <div class="state">
+    <section>
+      <h2>State <span class="tools"><span id="state-time" class="muted"></span><button type="button" id="refresh">refresh</button></span></h2>
+      <dl>
+        <dt>Boot ID</dt><dd><code id="s-boot"></code></dd>
+        <dt>Uptime</dt><dd id="s-uptime"></dd>
+        <dt>CPUs</dt><dd id="s-cpus"></dd>
+        <dt>Memory</dt><dd id="s-memory"></dd>
+        <dt>GC heap</dt><dd id="s-gc"></dd>
+        <dt>Network</dt><dd id="s-network"></dd>
+        <dt>Log errors</dt><dd id="s-errors"></dd>
+      </dl>
+      <details open><summary>Apps</summary><table><thead><tr><th>ID</th><th>Name</th><th>State</th><th>Up</th><th>FDs</th></tr></thead><tbody id="s-apps"></tbody></table></details>
+      <details open><summary>Devices</summary><pre id="s-devices"></pre></details>
+      <details><summary>Network</summary><pre id="s-net"></pre></details>
+      <details><summary>CPU</summary><pre id="s-cpu"></pre></details>
+      <details><summary>GC</summary><pre id="s-gclines"></pre></details>
+      <details><summary>JIT cache</summary><pre id="s-jit"></pre></details>
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const STATUS_EVERY_MS = 5000;
+const MAX_LOG_LINES = 50000;
+const MAX_SHELL_CHARS = 400000;
+const LEVELS = ["warn", "fail", "crit"];
+
+let bootId = null;
+
+// A new boot ID: the device rebooted, or its nucleus was reloaded.
+function onBoot(id, from) {
+  if (bootId === id) return false;
+  const previous = bootId;
+  bootId = id;
+  $("h-boot").textContent = id.slice(0, 8);
+  if (previous === null) return false;
+  $("boot-notice-text").textContent = `The device started again (boot ${previous.slice(0, 8)} → ${id.slice(0, 8)}, seen ${new Date().toLocaleTimeString()} via ${from}): it rebooted or reloaded. The log starts over from the new boot.`;
+  $("boot-notice").style.display = "block";
+  clearLog();
+  clearErrors();
+  openLog();
+  if (shell && shell.readyState === WebSocket.OPEN) shell.close();
+  return true;
+}
+$("boot-notice-close").onclick = () => { $("boot-notice").style.display = "none"; };
+
+// The live log: one stream of every line, the errors' entries as events named warn, fail or crit.
+const logView = $("log-view");
+const lineCounts = [];
+let logLines = 0, unseen = 0, source = null, pending = document.createDocumentFragment(), pendingLines = 0, frame = 0;
+
+function openLog() {
+  if (source) source.close();
+  // From the oldest line kept; after that the browser resumes by itself at the last event's id (Last-Event-ID).
+  source = new EventSource(`/log/live?errors=mark&from=0${bootId ? "&boot=" + bootId : ""}`);
+  source.onopen = () => setLogState("live", "live");
+  source.onerror = () => setLogState("reconnecting…", "down");
+  source.addEventListener("boot", e => onBoot(e.data, "the log"));
+  source.onmessage = e => addLines(e.data, null);
+  for (const level of LEVELS)
+    source.addEventListener(level, e => { addLines(e.data, level); addError(e.data, level); });
+  source.addEventListener("missed", e => addMarker(`${e.data} characters missed: the history no longer held them`));
+  source.addEventListener("reset", () => addMarker("the position was another boot's: the log starts again at the oldest line kept"));
+}
+
+function setLogState(text, cls) { const el = $("h-log"); el.textContent = text; el.className = cls; }
+
+function addLines(text, level) {
+  const node = level ? document.createElement("span") : document.createTextNode(text + "\n");
+  if (level) { node.className = level; node.textContent = text + "\n"; }
+  queue(node, text.split("\n").length);
+}
+
+function addMarker(text) {
+  const node = document.createElement("span");
+  node.className = "marker";
+  node.textContent = text;
+  queue(node, 1);
+}
+
+// Appended once a frame: a history of MiB arrives as many events at once.
+function queue(node, lines) {
+  pending.appendChild(node);
+  lineCounts.push(lines);
+  pendingLines += lines;
+  if (!frame) frame = requestAnimationFrame(flush);
+}
+
+function flush() {
+  frame = 0;
+  logView.appendChild(pending);
+  logLines += pendingLines;
+  if (!follow.checked) { unseen += pendingLines; $("jump").hidden = false; $("jump").textContent = `${unseen} new lines below`; }
+  pendingLines = 0;
+  while (logLines > MAX_LOG_LINES && logView.firstChild) { logView.removeChild(logView.firstChild); logLines -= lineCounts.shift(); }
+  if (follow.checked) logView.scrollTop = logView.scrollHeight;
+}
+
+function clearLog() { logView.textContent = ""; lineCounts.length = 0; logLines = 0; unseen = 0; pending = document.createDocumentFragment(); pendingLines = 0; $("jump").hidden = true; }
+
+const follow = $("follow");
+logView.addEventListener("scroll", () => {
+  const atEnd = logView.scrollHeight - logView.scrollTop - logView.clientHeight < 8;
+  if (atEnd !== follow.checked) follow.checked = atEnd;
+  if (atEnd) { unseen = 0; $("jump").hidden = true; }
+});
+follow.onchange = () => { if (follow.checked) { logView.scrollTop = logView.scrollHeight; unseen = 0; $("jump").hidden = true; } };
+$("jump").onclick = () => { follow.checked = true; follow.onchange(); };
+$("clear-log").onclick = () => { clearLog(); clearErrors(); };
+
+// The errors view: those entries, as the server classified them.
+const errorsView = $("errors-view");
+let errorCount = 0;
+function addError(text, level) {
+  const entry = document.createElement("div");
+  entry.className = "entry " + level;
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = level;
+  const body = document.createElement("pre");
+  body.textContent = text;
+  entry.append(badge, body);
+  const atEnd = errorsView.scrollHeight - errorsView.scrollTop - errorsView.clientHeight < 8;
+  errorsView.appendChild(entry);
+  if (atEnd) errorsView.scrollTop = errorsView.scrollHeight;
+  $("error-count").textContent = ++errorCount;
+}
+function clearErrors() { errorsView.textContent = ""; errorCount = 0; $("error-count").textContent = "0"; }
+
+function showTab(errors) {
+  $("tab-log").classList.toggle("active", !errors);
+  $("tab-errors").classList.toggle("active", errors);
+  logView.hidden = errors;
+  errorsView.hidden = !errors;
+}
+$("tab-log").onclick = () => showTab(false);
+$("tab-errors").onclick = () => showTab(true);
+
+// The shell: one session per WebSocket; closing it ends the session. Where the session never starts (os.net's Kestrel
+// accepts the upgrade, then fails it: Tech-Debt E41), each line runs on its own through POST /shell instead.
+const shellOutput = $("shell-output"), shellInput = $("shell-input");
+let shell = null, typed = [], typedAt = 0, unsent = [], perLine = false;
+
+function connectShell() {
+  if (perLine) { setShellState("one session per line (POST /shell)", "muted"); for (const line of unsent.splice(0)) postLine(line); return; }
+  if (shell && shell.readyState <= WebSocket.OPEN) shell.close();
+  const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/shell/ws`);
+  let started = false;                  // the session's banner came
+  shell = socket;
+  setShellState("connecting…", "muted");
+  socket.onopen = () => setShellState("connected", "live");
+  socket.onmessage = e => {
+    if (!started) { started = true; for (const line of unsent.splice(0)) socket.send(line); }
+    shellWrite(e.data);
+  };
+  socket.onclose = e => {
+    if (shell !== socket) return;
+    shell = null;
+    if (!started) {
+      perLine = true;
+      shellWrite("[the WebSocket shell did not open: each line runs in a session of its own, through POST /shell]\n");
+      connectShell();
+      return;
+    }
+    shellWrite(`\n[session closed${e.reason ? ": " + e.reason : ""}; Enter starts a new one]\n`);
+    setShellState("not connected", "muted");
+  };
+}
+
+async function postLine(line) {
+  shellWrite(`os.net> ${line}\n`);
+  try {
+    const response = await fetch("/shell", { method: "POST", body: line });
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    for (let part; !(part = await reader.read()).done;) shellWrite(decoder.decode(part.value, { stream: true }));
+  } catch (error) {
+    shellWrite(`[${error.message}]\n`);
+  }
+}
+
+function setShellState(text, cls) { const el = $("shell-state"); el.textContent = text; el.className = cls; }
+
+function shellWrite(text) {
+  shellOutput.append(text);
+  if (shellOutput.textContent.length > MAX_SHELL_CHARS) shellOutput.textContent = shellOutput.textContent.slice(-MAX_SHELL_CHARS / 2);
+  shellOutput.scrollTop = shellOutput.scrollHeight;
+}
+
+$("shell-form").onsubmit = e => {
+  e.preventDefault();
+  const line = shellInput.value;
+  shellInput.value = "";
+  if (line.trim()) { typed.push(line); typedAt = typed.length; }
+  if (shell && shell.readyState === WebSocket.OPEN) { shellWrite(line + "\n"); shell.send(line); return; }
+  if (perLine) { if (line.trim()) postLine(line); return; }
+  if (line.trim()) unsent.push(line);
+  connectShell();
+};
+shellInput.addEventListener("keydown", e => {
+  if (e.key === "ArrowUp" && typedAt > 0) { shellInput.value = typed[--typedAt]; e.preventDefault(); }
+  else if (e.key === "ArrowDown") { typedAt = Math.min(typed.length, typedAt + 1); shellInput.value = typed[typedAt] ?? ""; e.preventDefault(); }
+  else if (e.key === "l" && e.ctrlKey) { shellOutput.textContent = ""; e.preventDefault(); }
+});
+$("shell-connect").onclick = () => { shellOutput.textContent = ""; connectShell(); shellInput.focus(); };
+
+
+const MiB = bytes => `${(bytes / 1048576).toFixed(0)} MiB`;
+function duration(ms) {
+  const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  return d ? `${d} d ${h} h ${m} min` : h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${(ms / 1000).toFixed(1)} s`;
+}
+const lines = list => (list || []).join("\n");
+
+async function refreshStatus() {
+  try {
+    const response = await fetch("/status", { cache: "no-store" });
+    if (!response.ok) throw new Error(`${response.status}`);
+    const s = await response.json();
+    onBoot(s.bootId, "the state");
+    $("h-uptime").textContent = duration(s.uptimeMs);
+    $("h-state").textContent = "reachable"; $("h-state").className = "live";
+    $("s-boot").textContent = s.bootId;
+    $("s-uptime").textContent = duration(s.uptimeMs);
+    $("s-cpus").textContent = `${s.cpu.count}, busy ${duration(s.cpu.busyMs)} in all, ${s.cpu.contextSwitches.toLocaleString()} context switches`;
+    $("s-memory").textContent = `${MiB(s.memory.usedBytes)} used of ${MiB(s.memory.totalBytes)}, ${MiB(s.memory.freeBytes)} free`;
+    $("s-gc").textContent = `${MiB(s.gc.heapBytes)}, ${s.gc.collections} collections`;
+    $("s-network").textContent = s.network.up ? (s.network.address || "up, no address yet") : "down";
+    const e = s.log.errors;
+    $("s-errors").innerHTML = `<span class="warn">&nbsp;${e.warn} warn&nbsp;</span> <span class="fail">&nbsp;${e.fail} fail&nbsp;</span> <span class="crit">&nbsp;${e.crit} crit&nbsp;</span> <span class="muted">since boot</span>`;
+    const appRows = s.apps.map(a => {
+      const row = document.createElement("tr");
+      for (const cell of [a.id, a.name + (a.isolated ? " (isolated)" : ""), a.state, duration(a.upMs), a.descriptors]) {
+        const td = document.createElement("td"); td.textContent = cell; row.appendChild(td);
+      }
+      return row;
+    });
+    $("s-apps").replaceChildren(...appRows);
+    $("s-devices").textContent = lines(s.devices);
+    $("s-net").textContent = lines(s.network.lines);
+    $("s-cpu").textContent = lines(s.cpu.lines);
+    $("s-gclines").textContent = lines(s.gc.lines);
+    $("s-jit").textContent = lines(s.jitCache);
+    $("state-time").textContent = new Date().toLocaleTimeString();
+  } catch (error) {
+    $("h-state").textContent = "unreachable"; $("h-state").className = "down";
+  }
+}
+$("refresh").onclick = refreshStatus;
+
+$("h-address").textContent = location.host;
+refreshStatus().finally(() => { openLog(); connectShell(); setInterval(refreshStatus, STATUS_EVERY_MS); });
+</script>
+</body>
+</html>

@@ -8,7 +8,7 @@ namespace OsNet.Kernel.Diagnostics
     /// <summary>
     /// Allocation-free kernel log over serial, and on the framebuffer while the host's terminal does not hold it; safe in
     /// any context, including panic. A machine without a UART (<see cref="Serial16550.IsPresent"/>) has the screen alone.
-    /// Everything logged is also kept in a history of the last 64 KiB, whatever the outputs (<see cref="ReadHistory"/>).
+    /// Everything logged is also kept in a history of its newest few MiB, whatever the outputs (<see cref="ReadHistory"/>).
     /// </summary>
     /// <remarks>
     /// <para>Each call's output stays together across CPUs: a recursive spinlock owned by a CPU, held with interrupts off
@@ -30,15 +30,25 @@ namespace OsNet.Kernel.Diagnostics
         private const int FifoBytes = 16;
         private const ulong InterruptFlag = 0x200;
 
-        /// <summary>What the history keeps: the whole boot to the host's shell, about 30 KB with QEMU's 220 module lines.</summary>
-        private const int HistoryBytes = 64 * 1024;
+        /// <summary>What the history keeps until <see cref="StartBuffering"/> moves it to the native heap: the boot that far, under 30 KB with QEMU's 220 module lines.</summary>
+        private const int EarlyHistoryBytes = 64 * 1024;
+
+        /// <summary>
+        /// What it keeps from then on (Remote-Diagnostics-Plan.md A2): a whole boot and a kernel-suites run, 100 to 280 KB,
+        /// many times over, for the admin service's log; a quarter of that on a machine with less than 1 GiB.
+        /// </summary>
+        private const ulong HistoryBytes = 4 * 1024 * 1024;
+        private const ulong SmallMachineBytes = 1024 * 1024 * 1024;
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        private struct HistoryText { public fixed byte Bytes[HistoryBytes]; }
+        private struct EarlyHistoryText { public fixed byte Bytes[EarlyHistoryBytes]; }
 
 #pragma warning disable CS0169, CS0649 // accessed through `fixed`
-        private static HistoryText s_history;
+        private static EarlyHistoryText s_earlyHistory;
 #pragma warning restore CS0169, CS0649
+        /// <summary>The history on the native heap, <see cref="s_historyBytes"/> long; null while it is the early one.</summary>
+        private static byte* s_history;
+        private static ulong s_historyBytes;
         /// <summary>Bytes ever written to the history, under the lock: the next byte's position.</summary>
         private static ulong s_historyEnd;
 
@@ -97,12 +107,24 @@ namespace OsNet.Kernel.Diagnostics
             }
         }
 
-        /// <summary>From now on serial output is buffered, and written by callers with interrupts on.</summary>
+        /// <summary>From now on serial output is buffered, and written by callers with interrupts on; the history grows to its full size.</summary>
         public static void StartBuffering()
         {
             s_ring = (byte*)Memory.NativeHeap.AllocateZeroed(RingBytes);
+            ulong historyBytes = Memory.PhysicalMemory.ManagedBytes < SmallMachineBytes ? HistoryBytes / 4 : HistoryBytes;
+            byte* history = (byte*)Memory.NativeHeap.Allocate(historyBytes);
             Section section = Section.Enter();
             s_direct--;
+            if (history != null)
+            {
+                fixed (byte* early = s_earlyHistory.Bytes)
+                {
+                    for (ulong position = s_historyEnd > EarlyHistoryBytes ? s_historyEnd - EarlyHistoryBytes : 0; position < s_historyEnd; position++)
+                        history[position % historyBytes] = early[position % EarlyHistoryBytes];
+                }
+                s_historyBytes = historyBytes;
+                s_history = history;
+            }
             section.Exit();
         }
 
@@ -304,13 +326,15 @@ namespace OsNet.Kernel.Diagnostics
         public static int ReadHistory(byte* buffer, int count, ulong* position)
         {
             Section section = Section.Enter();
-            ulong oldest = s_historyEnd > HistoryBytes ? s_historyEnd - HistoryBytes : 0;
+            ulong capacity = s_history != null ? s_historyBytes : EarlyHistoryBytes;
+            ulong oldest = s_historyEnd > capacity ? s_historyEnd - capacity : 0;
             ulong from = System.Math.Min(System.Math.Max(*position, oldest), s_historyEnd);
             int copied = (int)System.Math.Min((ulong)System.Math.Max(count, 0), s_historyEnd - from);
-            fixed (byte* history = s_history.Bytes)
+            fixed (byte* early = s_earlyHistory.Bytes)
             {
+                byte* history = s_history != null ? s_history : early;
                 for (int i = 0; i < copied; i++)
-                    buffer[i] = history[(from + (ulong)i) % HistoryBytes];
+                    buffer[i] = history[(from + (ulong)i) % capacity];
             }
             *position = from + (ulong)copied;
             section.Exit();
@@ -327,7 +351,11 @@ namespace OsNet.Kernel.Diagnostics
             if (c == '\n')
                 Emit((byte)'\r');
             Emit(ascii);
-            s_history.Bytes[s_historyEnd++ % HistoryBytes] = ascii;
+            if (s_history != null)
+                s_history[s_historyEnd % s_historyBytes] = ascii;
+            else
+                s_earlyHistory.Bytes[s_historyEnd % EarlyHistoryBytes] = ascii;
+            s_historyEnd++;
             Console.FramebufferConsole.Write(c);
         }
     }

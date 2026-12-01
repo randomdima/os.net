@@ -65,7 +65,7 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
 - **Apps.**
   - `4-apps/web/Httpd` is a ramdisk app, and `Apps:Start` starts apps from the kernel command line (`AppManager`).
   - Kestrel's apps are disk apps (`DiskAspNetApp`). Since H4 the stick's image brings `/disk` as a RAM disk (§5).
-- **Log.** The nucleus log is a 64 KiB ring drained to serial (`1-boot/common/diagnostics/Log.cs`). It is a transmit queue, not a record that a page could serve. Since H1 a second 64 KiB ring keeps the last of everything logged, which the host's terminal shows on a machine without serial (§9) and H5 can serve.
+- **Log.** The nucleus log is a 64 KiB ring drained to serial (`1-boot/common/diagnostics/Log.cs`). It is a transmit queue, not a record that a page could serve. Since H1 a second 64 KiB ring keeps the last of everything logged, which the host's terminal shows on a machine without serial (§9) and H5 can serve; since Remote-Diagnostics-Plan.md A2 it holds 4 MiB.
 - **Graphics.** The console draws on the firmware framebuffer when there is no virtio-gpu. Vulkan, and so the desktop, exists only through Venus, which only QEMU provides.
 - **Image.**
   - The ISO (about 59 MB; the stick's 79 MB since H4, with the data disk) is a hybrid image (`common/build/image.targets`: xorriso with an EFI boot partition and a protective MBR), so it can be written to a USB stick as it is.

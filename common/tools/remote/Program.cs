@@ -166,17 +166,14 @@ namespace OsNet.Remote
         private static async Task<int> LogAsync(AdminClient client, Dictionary<string, string> options, CancellationToken cancellationToken)
         {
             long? from = Number(options, "from");
-            LogErrors filter = options.ContainsKey("errors") ? new LogErrors() : null;
+            bool errorsOnly = options.ContainsKey("errors");
             if (!options.ContainsKey("follow"))
             {
                 if (options.ContainsKey("until") || options.ContainsKey("timeout"))
                     throw new RemoteFailure(ExitCodes.Usage, "--until and --timeout are for log --follow");
-                (string text, long start, long end) = await client.ReadLogAsync(from, cancellationToken);
+                (string text, long start, long end) = await client.ReadLogAsync(from, errorsOnly, cancellationToken);
                 foreach (string line in text.Replace("\r", "").Split('\n').SkipLast(1))
-                {
-                    if (filter?.Keep(line) != false)
-                        Console.WriteLine(line);
-                }
+                    Console.WriteLine(line);
                 if (from is { } asked && start > asked)
                     Console.Error.WriteLine($"log: {start - asked} characters were no longer kept");
                 Console.Error.WriteLine($"log: next --from={end}");
@@ -186,7 +183,7 @@ namespace OsNet.Remote
             long? seconds = Number(options, "timeout");
             using var timeout = seconds is { } limit ? new CancellationTokenSource(TimeSpan.FromSeconds(limit)) : new CancellationTokenSource();
             using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-            var live = new LiveLog(client, Console.Out, Console.Error) { Filter = filter, Until = until };
+            var live = new LiveLog(client, Console.Out, Console.Error) { ErrorsOnly = errorsOnly, Until = until };
             if (await live.FollowAsync(from, stopping.Token))
                 return ExitCodes.Ok;
             if (until == null)

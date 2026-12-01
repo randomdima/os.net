@@ -10,8 +10,8 @@ namespace OsNet.Remote
     {
         private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
-        /// <summary>Only problems and what continues them (<see cref="LogErrors"/>); null for every line.</summary>
-        public LogErrors Filter { get; init; }
+        /// <summary>Only the errors' entries, as the admin service recognises them (<c>errors</c>, 4-apps/web/Admin's <c>LogErrors</c>).</summary>
+        public bool ErrorsOnly { get; init; }
 
         /// <summary>A text that ends the follow once a line holds it; null to follow until cancelled.</summary>
         public string Until { get; init; }
@@ -27,7 +27,7 @@ namespace OsNet.Remote
             {
                 try
                 {
-                    using HttpResponseMessage response = await client.OpenLiveLogAsync(from, lastId, cancellationToken);
+                    using HttpResponseMessage response = await client.OpenLiveLogAsync(from, lastId, ErrorsOnly, cancellationToken);
                     string answered = AdminClient.BootId(response);
                     if (boot != null && answered != boot)
                     {
@@ -91,11 +91,12 @@ namespace OsNet.Remote
                     case "reset":
                         notes.WriteLine($"log: the position was another boot's; from {string.Concat(data)}");
                         break;
-                    default:
+                    case "boot":                    // the boot ID, which the response's X-Boot-Id already gave
+                        break;
+                    default:                        // lines: unnamed, or an error's entry (warn, fail, crit)
                         foreach (string text in data)
                         {
-                            if (Filter?.Keep(text) != false)
-                                output.WriteLine(text);
+                            output.WriteLine(text);
                             found |= Until != null && text.Contains(Until, StringComparison.Ordinal);
                         }
                         output.Flush();

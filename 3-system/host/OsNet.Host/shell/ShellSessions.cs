@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using OsNet.Apps;
 using OsNet.Drivers.Pci;
 using OsNet.Network;
@@ -15,7 +16,7 @@ namespace OsNet.Host
     /// <summary>Makes shell sessions: the console's (<see cref="ShellService"/>), and apps' over their own reader and writer (<see cref="IShell"/>).</summary>
     internal sealed class ShellSessions(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
         PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
-        ISystemStatus status) : IShell
+        ISystemStatus status, ILogger<ShellSessions> logger) : IShell
     {
         /// <summary>Apps run on the session's thread, and RyuJIT compiles on the calling thread's stack (deeply, for Roslyn).</summary>
         public const int StackBytes = 1024 * 1024;
@@ -41,6 +42,7 @@ namespace OsNet.Host
                 }
                 catch (Exception e)
                 {
+                    logger.LogError(e, "A shell session failed");      // the caller may only print the message, and not to the log
                     ended.TrySetException(e);
                 }
             }, StackBytes) { Name = "shell session", IsBackground = true };

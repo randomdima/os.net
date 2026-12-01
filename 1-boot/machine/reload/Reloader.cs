@@ -423,7 +423,7 @@ namespace OsNet.Kernel.Reload
             return true;
         }
 
-        /// <summary>The previous boot's log for the new nucleus: a header, then the history this boot kept (64 KiB).</summary>
+        /// <summary>The previous boot's log for the new nucleus: a header, then the newest of the history this boot kept, as much as fits.</summary>
         private static void WritePreviousLog()
         {
             if (s_previousLog == null || s_previousLogFile == null)
@@ -432,7 +432,10 @@ namespace OsNet.Kernel.Reload
             int at = 0;
             foreach (char c in Header)
                 s_previousLog[at++] = (byte)c;
-            ulong position = 0;
+            ulong position = ulong.MaxValue;
+            Log.ReadHistory(null, 0, &position);                // the end: the history holds MiB, the module its tail
+            ulong room = PreviousLogBytes - (ulong)at - 1;
+            position = position > room ? position - room : 0;
             int copied;
             while ((copied = Log.ReadHistory(s_previousLog + at, (int)PreviousLogBytes - at - 1, &position)) > 0)
                 at += copied;

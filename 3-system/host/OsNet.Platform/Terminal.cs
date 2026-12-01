@@ -23,6 +23,11 @@ namespace OsNet.Platform
         private const char EndOfText = '\x03';
         private const int LogPollMilliseconds = 100;
         private const int LogChunkBytes = 16 * 1024;
+        /// <summary>
+        /// How much of the past an attached screen shows: the boot so far, not a history of MiB (a host restarted after a
+        /// suites run), which would take the screen seconds to scroll through.
+        /// </summary>
+        private const ulong AttachLogBytes = 64 * 1024;
 
         private readonly Lock _outputLock = new Lock();
         private readonly Lock _inputLock = new Lock();
@@ -45,7 +50,9 @@ namespace OsNet.Platform
                     return;
                 _logBytes ??= new byte[LogChunkBytes];
                 _logChars ??= new char[LogChunkBytes];
-                _logPosition = 0;
+                ulong end = ulong.MaxValue;
+                Nucleus.LogRead(null, 0, &end);
+                _logPosition = end > AttachLogBytes ? end - AttachLogBytes : 0;
                 ShowNewLog();
                 if (_logPoller == null)
                 {

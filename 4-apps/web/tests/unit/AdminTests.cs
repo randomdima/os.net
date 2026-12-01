@@ -67,6 +67,29 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task AnInteractiveSessionHandsOnEverythingAndEndsWithItsLines()
+    {
+        var lines = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        var printed = new System.Text.StringBuilder();
+        var echoed = new TaskCompletionSource();
+        Task session = ShellCommands.RunInteractiveAsync(new FakeShell(), lines.Reader, text =>
+        {
+            lock (printed)
+            {
+                printed.Append(text);
+                if (printed.ToString().Contains("a\n"))
+                    echoed.TrySetResult();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+        lines.Writer.TryWrite("echo a");
+        await echoed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        lines.Writer.TryComplete();                                         // the socket closed
+        await session.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("os.net shell. Type 'help' for commands.\nos.net> a\nos.net> ", printed.ToString());
+    }
+
+    [Fact]
     public void StatusLinesLoseTheShellsIndent() => Assert.Equal(["gc: 3", "  gen0 1"], StatusReport.Lines("  gc: 3\n    gen0 1\n"));
 
     /// <summary>The host's session loop (3-system's ShellSession.Run) with <c>echo</c> and <c>exit</c>.</summary>

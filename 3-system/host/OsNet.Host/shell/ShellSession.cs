@@ -61,6 +61,7 @@ namespace OsNet.Host
                     _output.WriteLine("  ps          list the running apps");
                     _output.WriteLine("  stop ID     stop a running app (by id or name)");
                     _output.WriteLine("  echo TEXT   print TEXT");
+                    _output.WriteLine("  log L TEXT  write TEXT to the log at level L (info, warn, fail, crit): marks for scripts and remote checks");
                     _output.WriteLine("  ls [DIR]    list a directory (default /)");
                     _output.WriteLine("  cat FILE    print a text file");
                     _output.WriteLine("  time        UTC wall-clock time");
@@ -106,6 +107,9 @@ namespace OsNet.Host
                     return true;
                 case "echo":
                     _output.WriteLine(argument);
+                    return true;
+                case "log":
+                    LogLine(argument);
                     return true;
                 case "ls":
                     List(argument.Length == 0 ? "/" : argument);
@@ -236,6 +240,26 @@ namespace OsNet.Host
             _output.WriteLine("reload: stopping the host");
             power.Request(PowerAction.Reload);
             return true;
+        }
+
+        /// <summary>As the host's loggers write, under the category <c>shell</c>: <c>warn: shell: TEXT</c>.</summary>
+        private void LogLine(string argument)
+        {
+            string[] parts = argument.Split(' ', 2);
+            Microsoft.Extensions.Logging.LogLevel? level = parts[0] switch
+            {
+                "info" => Microsoft.Extensions.Logging.LogLevel.Information,
+                "warn" => Microsoft.Extensions.Logging.LogLevel.Warning,
+                "fail" => Microsoft.Extensions.Logging.LogLevel.Error,
+                "crit" => Microsoft.Extensions.Logging.LogLevel.Critical,
+                _ => null,
+            };
+            if (level == null || parts.Length < 2)
+            {
+                _output.WriteLine("usage: log info|warn|fail|crit TEXT");
+                return;
+            }
+            new NucleusLogger("shell").Log(level.Value, default, parts[1], null, (text, _) => text);
         }
 
         private void RunApp(string commandLine)

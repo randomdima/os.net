@@ -78,21 +78,28 @@ namespace OsNet.Remote
         public static string BootId(HttpResponseMessage response)
             => response.Headers.TryGetValues("X-Boot-Id", out IEnumerable<string> values) ? values.First() : null;
 
-        /// <summary><c>GET /log?from=N</c>: the history's text from <paramref name="from"/> (the oldest kept when null), where it started and ends.</summary>
-        public async Task<(string Text, long Start, long End)> ReadLogAsync(long? from, CancellationToken cancellationToken)
+        /// <summary>
+        /// <c>GET /log?from=N</c>: the history's text from <paramref name="from"/> (the oldest kept when null), where it
+        /// started and ends; with <paramref name="errorsOnly"/>, only the errors' entries as the service recognises them.
+        /// </summary>
+        public async Task<(string Text, long Start, long End)> ReadLogAsync(long? from, bool errorsOnly, CancellationToken cancellationToken)
         {
-            using HttpResponseMessage response = await SendAsync(new HttpRequestMessage(HttpMethod.Get, from is { } position ? $"log?from={position}" : "log"), cancellationToken);
+            string query = string.Join('&', new[] { from is { } position ? $"from={position}" : null, errorsOnly ? "errors" : null }.Where(part => part != null));
+            using HttpResponseMessage response = await SendAsync(new HttpRequestMessage(HttpMethod.Get, query.Length == 0 ? "log" : $"log?{query}"), cancellationToken);
             string text = await response.Content.ReadAsStringAsync(cancellationToken);
             return (text, Header(response, "X-Log-Start"), Header(response, "X-Log-End"));
         }
 
         /// <summary>
         /// <c>GET /log/live</c>, its headers read: from <paramref name="lastEventId"/> when given (as <c>Last-Event-ID</c>),
-        /// else from <paramref name="from"/>, else from what is logged next.
+        /// else from <paramref name="from"/>, else from what is logged next; with <paramref name="errorsOnly"/>, only the
+        /// errors' entries, as events named <c>warn</c>, <c>fail</c> or <c>crit</c>.
         /// </summary>
-        public Task<HttpResponseMessage> OpenLiveLogAsync(long? from, long? lastEventId, CancellationToken cancellationToken)
+        public Task<HttpResponseMessage> OpenLiveLogAsync(long? from, long? lastEventId, bool errorsOnly, CancellationToken cancellationToken)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, lastEventId == null && from is { } position ? $"log/live?from={position}" : "log/live");
+            string query = string.Join('&', new[] { lastEventId == null && from is { } position ? $"from={position}" : null, errorsOnly ? "errors" : null }
+                .Where(part => part != null));
+            var request = new HttpRequestMessage(HttpMethod.Get, query.Length == 0 ? "log/live" : $"log/live?{query}");
             if (lastEventId is { } id)
                 request.Headers.Add("Last-Event-ID", id.ToString(CultureInfo.InvariantCulture));
             return SendAsync(request, cancellationToken);

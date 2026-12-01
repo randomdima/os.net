@@ -12,13 +12,16 @@ using System.Threading.Tasks;
 namespace OsNet.Qemu
 {
     /// <summary>
-    /// The admin service's check on the device-like machine (Remote-Diagnostics-Plan.md A1, 4-apps/web/Admin): every
+    /// The admin service's check on the device-like machine (Remote-Diagnostics-Plan.md A1, A2, 4-apps/web/Admin): every
     /// route called through the forwarded port; a line logged after subscribing to the live log arrives, with neither a
-    /// gap nor a repeat across a reconnect at its cursor; and <c>status</c> run remotely answers in the console's form.
+    /// gap nor a repeat across a reconnect at its cursor; <c>status</c> run remotely answers in the console's form; the
+    /// page is served; the WebSocket shell answers; and the errors-only log holds a warning and three exceptions provoked
+    /// through the shell, with their stacks, and not an information line.
     /// </summary>
     public sealed partial class AdminCheck(int port) : IDisposable
     {
         private static readonly TimeSpan StreamTimeout = TimeSpan.FromSeconds(30);
+        private readonly int _port = port;
 
         private readonly HttpClient _client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
         {
@@ -41,9 +44,13 @@ namespace OsNet.Qemu
         {
             try
             {
-                return CheckStatus(report) ?? CheckLog() ?? CheckLiveLog(report) ?? CheckStatusForm(type, readScreen, report);
+                string failure = CheckStatus(report) ?? CheckLog() ?? CheckLiveLog(report) ?? CheckStatusForm(type, readScreen, report)
+                    ?? CheckPage(report) ?? CheckErrors(report) ?? CheckShellSocket(report);
+                type("echo admin checked");         // the stacks logged above scroll the console's prompt, which the run waits for, off the screen
+                return failure;
             }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException or IOException)
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException or IOException
+                or System.Net.WebSockets.WebSocketException)
             {
                 return $"{e.GetType().Name}: {e.Message}";
             }
@@ -73,7 +80,144 @@ namespace OsNet.Qemu
                 : devices == 0 ? "GET /status: no devices"
                 : !admin ? "GET /status: the admin app is not listed as running"
                 : root.GetProperty("gc").GetProperty("lines").GetArrayLength() == 0 ? "GET /status: no gc lines"
+                : root.GetProperty("log").GetProperty("end").GetInt64() <= 0 ? "GET /status: no log end"
                 : null;
+        }
+
+        /// <summary>The page for a browser, naming the routes it uses; the routes as text for curl, at <c>/</c> and <c>/api</c>.</summary>
+        private string CheckPage(TextWriter report)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "");
+            request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,*/*;q=0.8");
+            using HttpResponseMessage response = _client.Send(request);
+            string page = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            string type = response.Content.Headers.ContentType?.MediaType;
+            string[] routes = ["/status", "/log/live", "/shell/ws"];
+            report.WriteLine($"qemu: admin: GET / as a browser: {(int)response.StatusCode} {type}, {page.Length} characters");
+            if (!response.IsSuccessStatusCode || type != "text/html" || !page.Contains("<title>os.net admin</title>", StringComparison.Ordinal))
+                return $"GET / as a browser: {(int)response.StatusCode} {type}, not the admin page";
+            if (routes.FirstOrDefault(route => !page.Contains(route, StringComparison.Ordinal)) is { } missing)
+                return $"GET / as a browser: the page does not use {missing}";
+            if (!page.Contains("No authentication", StringComparison.Ordinal))
+                return "GET / as a browser: the page does not say it has no authentication";
+            foreach (string path in new[] { "", "api" })
+            {
+                string usage = _client.GetStringAsync(path).GetAwaiter().GetResult();
+                if (!usage.Contains("GET  /status", StringComparison.Ordinal) || !usage.Contains("/shell/ws", StringComparison.Ordinal))
+                    return $"GET /{path} with curl's Accept: not the routes";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// One session over the WebSocket: its banner and prompt, <c>status</c> answered in the console's form, the session
+        /// ended by closing the socket. Until Tech-Debt E41 is fixed, Kestrel's upgrade fails on os.net for want of its
+        /// string resources: that failure, and only that one, as its log entry shows it, is reported and let pass.
+        /// </summary>
+        private string CheckShellSocket(TextWriter report)
+        {
+            long from = ReadLog(0).End;
+            try
+            {
+                return CheckShellSession(report);
+            }
+            catch (System.Net.WebSockets.WebSocketException e)
+            {
+                using HttpResponseMessage response = _client.GetAsync($"log?errors&from={from}").GetAwaiter().GetResult();
+                string errors = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                if (!errors.Contains("MissingManifestResourceException", StringComparison.Ordinal)
+                    || !errors.Contains("Microsoft.AspNetCore.Server.Kestrel.Core.CoreStrings", StringComparison.Ordinal))
+                    return $"/shell/ws: {e.Message}";
+                report.WriteLine("qemu: admin: /shell/ws: the upgrade failed for want of Kestrel's string resources, as Tech-Debt E41 expects; " +
+                    "the log has Kestrel's report of it with its stack");
+                return null;
+            }
+        }
+
+        private string CheckShellSession(TextWriter report)
+        {
+            using var timeout = new CancellationTokenSource(StreamTimeout);
+            using var socket = new System.Net.WebSockets.ClientWebSocket();
+            socket.ConnectAsync(new Uri($"ws://127.0.0.1:{_port}/shell/ws"), timeout.Token).GetAwaiter().GetResult();
+            var output = new StringBuilder();
+            if (!Receive(socket, output, text => text.EndsWith("os.net> ", StringComparison.Ordinal), timeout.Token))
+                return $"/shell/ws: no prompt, only \"{output.ToString().Trim()}\"";
+            int answerAt = output.Length;
+            socket.SendAsync(Encoding.UTF8.GetBytes("status"), System.Net.WebSockets.WebSocketMessageType.Text, true, timeout.Token).GetAwaiter().GetResult();
+            if (!Receive(socket, output, text => text.Length > answerAt && text.EndsWith("os.net> ", StringComparison.Ordinal), timeout.Token))
+                return $"/shell/ws: no answer to status, only \"{output.ToString()[answerAt..].Trim()}\"";
+            string answer = output.ToString()[answerAt..^"os.net> ".Length].TrimEnd('\n');
+            report.WriteLine($"qemu: admin: /shell/ws status: {answer.Trim()}");
+            if (!StatusLine().IsMatch(answer))
+                return $"/shell/ws: status answered \"{answer}\"";
+            socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "done", timeout.Token).GetAwaiter().GetResult();
+            return null;
+        }
+
+        /// <summary>Reads the socket's messages into <paramref name="output"/> until <paramref name="done"/> holds for all read; false if the socket closed first.</summary>
+        private static bool Receive(System.Net.WebSockets.ClientWebSocket socket, StringBuilder output, Func<string, bool> done, CancellationToken cancellationToken)
+        {
+            byte[] buffer = new byte[16 * 1024];
+            while (!done(output.ToString()))
+            {
+                System.Net.WebSockets.WebSocketReceiveResult received = socket.ReceiveAsync(buffer, cancellationToken).GetAwaiter().GetResult();
+                if (received.MessageType == System.Net.WebSockets.WebSocketMessageType.Close)
+                    return false;
+                output.Append(Encoding.UTF8.GetString(buffer, 0, received.Count));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Through the shell: a line logged at <c>info</c> and one at <c>warn</c>, an app whose <c>Main</c> throws, one whose
+        /// thread throws, and a session that fails (<c>crash</c>). The errors-only log, read and live, holds the warning and
+        /// each exception with its stack, and not the information line; <c>/status</c> counts them.
+        /// </summary>
+        private string CheckErrors(TextWriter report)
+        {
+            string token = Guid.NewGuid().ToString("N")[..12];
+            long from = ReadLog(0).End;
+            foreach (string command in new[] { $"log info {token}-info\nlog warn {token}-warn", "run fault", "run fault thread", "crash" })
+            {
+                using var content = new StringContent(command);
+                using HttpResponseMessage response = _client.PostAsync("shell", content).GetAwaiter().GetResult();
+                string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                if (!response.IsSuccessStatusCode)
+                    return $"POST /shell {command}: {(int)response.StatusCode} \"{body.Trim()}\"";
+            }
+            string all = ReadLog(from).Text;
+            if (!all.Contains($"info: shell: {token}-info\n", StringComparison.Ordinal))
+                return $"GET /log: no \"info: shell: {token}-info\" after log info";
+            using HttpResponseMessage errorsResponse = _client.GetAsync($"log?errors&from={from}").GetAwaiter().GetResult();
+            string errors = errorsResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            string[] expected =
+            [
+                $"warn: shell: {token}-warn\n",
+                "Unhandled exception: System.InvalidOperationException: deliberate failure\n   at OsNet.Apps.Fault.Program.Fail(",
+                "of app fault: System.InvalidOperationException: deliberate failure\n   at OsNet.Apps.Fault.Program.Fail(",
+                "A shell session failed\nSystem.InvalidOperationException: shell crash requested\n   at OsNet.Host.ShellSession.",
+            ];
+            report.WriteLine($"qemu: admin: GET /log?errors from {from}: {errors.Length} characters of {all.Length}, " +
+                $"{expected.Count(entry => errors.Contains(entry, StringComparison.Ordinal))} of {expected.Length} entries expected");
+            if (!errorsResponse.IsSuccessStatusCode)
+                return $"GET /log?errors: {(int)errorsResponse.StatusCode} {errors.Trim()}";
+            if (expected.FirstOrDefault(entry => !errors.Contains(entry, StringComparison.Ordinal)) is { } missing)
+                return $"GET /log?errors: no \"{missing.Split('\n')[0]}\" with its stack";
+            if (errors.Contains($"{token}-info", StringComparison.Ordinal))
+                return "GET /log?errors: holds the info line";
+            using (var stream = new EventStream(_client, $"log/live?errors&from={from}", null))
+            {
+                if (!stream.ReadUntil($"warn: shell: {token}-warn", out string live, out _))
+                    return $"GET /log/live?errors: no \"warn: shell: {token}-warn\" within {StreamTimeout.TotalSeconds:F0} s";
+                if (live.Contains($"{token}-info", StringComparison.Ordinal))
+                    return "GET /log/live?errors: holds the info line";
+            }
+            using HttpResponseMessage statusResponse = _client.GetAsync("status").GetAwaiter().GetResult();
+            using JsonDocument status = JsonDocument.Parse(statusResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            JsonElement counts = status.RootElement.GetProperty("log").GetProperty("errors");
+            int warn = counts.GetProperty("warn").GetInt32(), fail = counts.GetProperty("fail").GetInt32();
+            report.WriteLine($"qemu: admin: GET /status: {warn} warn, {fail} fail, {counts.GetProperty("crit").GetInt32()} crit in the log");
+            return warn < 1 || fail < 3 ? $"GET /status: {warn} warn and {fail} fail counted, fewer than provoked" : null;
         }
 
         private string CheckLog()
@@ -206,9 +350,10 @@ namespace OsNet.Qemu
                     {
                         if (line.Length == 0)
                         {
-                            if (kind == null && data.Length > 0)
+                            bool lines = kind is null or "warn" or "fail" or "crit";        // the others: boot, missed, reset
+                            if (lines && data.Length > 0)
                                 all.Append(data);
-                            bool found = kind == null && data.ToString().Contains(mark + "\n", StringComparison.Ordinal);
+                            bool found = lines && data.ToString().Contains(mark + "\n", StringComparison.Ordinal);
                             data.Clear();
                             kind = null;
                             if (found)

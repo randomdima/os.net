@@ -5,8 +5,9 @@ using OsNet.Apps;
 namespace Admin;
 
 /// <summary>
-/// Runs command lines in a session of the host's shell (<see cref="IShell"/>) and hands on what each one printed, as it
-/// is printed: the session's banner and prompts are cut away.
+/// Sessions of the host's shell (<see cref="IShell"/>): given command lines, handing on what each one printed as it is
+/// printed, without the session's banner and prompts (<c>POST /shell</c>); or interactive, over lines as they are typed,
+/// handing on everything (<c>/shell/ws</c>).
 /// </summary>
 internal static class ShellCommands
 {
@@ -36,6 +37,78 @@ internal static class ShellCommands
         finally
         {
             writer.Close();
+        }
+    }
+
+    /// <summary>
+    /// Runs an interactive session over <paramref name="lines"/>, each one a command line as typed, and hands on all it
+    /// prints, banner and prompts included, as it is printed (several pieces at once when they pile up). Returns when the
+    /// session ended: <c>exit</c>, the end of <paramref name="lines"/>, or <paramref name="cancellationToken"/>.
+    /// </summary>
+    /// <remarks>As with <see cref="RunAsync"/>, a command still running when the session is told to end runs to its end.</remarks>
+    /// <exception cref="Exception">A command failed the session (<c>crash</c>).</exception>
+    public static async Task RunInteractiveAsync(IShell shell, ChannelReader<string> lines, Func<string, Task> output, CancellationToken cancellationToken)
+    {
+        var writer = new SessionOutput();
+        try
+        {
+            Task session = shell.RunSessionAsync(new LineReader(lines, cancellationToken), writer, cancellationToken);
+            _ = session.ContinueWith(_ => writer.Close(), TaskScheduler.Default);
+            var pending = new StringBuilder();
+            while (await writer.Reader.WaitToReadAsync(cancellationToken))
+            {
+                while (writer.Reader.TryRead(out string text))
+                    pending.Append(text);
+                await output(pending.ToString());
+                pending.Clear();
+            }
+            await session;
+        }
+        finally
+        {
+            writer.Close();
+        }
+    }
+
+    /// <summary>A session's input: blocks its thread for the next line; null once the lines end or the session is cancelled.</summary>
+    internal sealed class LineReader(ChannelReader<string> lines, CancellationToken cancellationToken) : TextReader
+    {
+        public override string ReadLine()
+        {
+            try
+            {
+                return lines.ReadAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception e) when (e is ChannelClosedException or OperationCanceledException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>An interactive session's writer: everything, from the session's thread and its apps'; dropped once closed.</summary>
+    internal sealed class SessionOutput : TextWriter
+    {
+        private readonly Channel<string> _pieces = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public ChannelReader<string> Reader => _pieces.Reader;
+
+        public override void Write(char value) => Add(value.ToString());
+
+        public override void Write(char[] buffer, int index, int count) => Add(new string(buffer, index, count));
+
+        public override void Write(string value) => Add(value);
+
+        public override void WriteLine(string value) => Add(value + "\n");
+
+        public override void Close() => _pieces.Writer.TryComplete();
+
+        private void Add(string text)
+        {
+            if (!string.IsNullOrEmpty(text))
+                _pieces.Writer.TryWrite(text);
         }
     }
 

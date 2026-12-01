@@ -3,14 +3,16 @@ using OsNet.Apps;
 namespace Admin;
 
 /// <summary>
-/// The machine's state for <c>GET /status</c>: the host's sample (<see cref="ISystemStatus"/>), the running apps, and what
-/// the shell's <c>cpu</c>, <c>gc</c>, <c>jitcache</c>, <c>devices</c> and <c>net</c> print, a line to an array entry.
+/// The machine's state for <c>GET /status</c>: the host's sample (<see cref="ISystemStatus"/>), the running apps, the
+/// log's errors so far (<see cref="LogErrorCounts"/>), and what the shell's <c>cpu</c>, <c>gc</c>, <c>jitcache</c>,
+/// <c>devices</c> and <c>net</c> print, a line to an array entry.
 /// </summary>
 internal static class StatusReport
 {
     private static readonly string[] Commands = ["cpu", "gc", "jitcache", "devices", "net"];
 
-    public static async Task<object> SampleAsync(ISystemStatus status, IAppManager apps, IShell shell, CancellationToken cancellationToken)
+    public static async Task<object> SampleAsync(ISystemStatus status, IAppManager apps, IShell shell, LogErrorCounts errors,
+        CancellationToken cancellationToken)
     {
         var printed = new string[Commands.Length];
         await ShellCommands.RunAsync(shell, Commands, (command, text) =>
@@ -20,6 +22,7 @@ internal static class StatusReport
         }, cancellationToken);
         string[][] lines = printed.Select(Lines).ToArray();
         SystemStatus sample = status.Sample();
+        (long logEnd, int warn, int fail, int crit) = errors.Update();
         long now = Environment.TickCount64;
         return new
         {
@@ -31,6 +34,7 @@ internal static class StatusReport
             jitCache = lines[2],
             devices = lines[3],
             network = new { up = sample.NetworkUp, address = sample.NetworkAddress, lines = lines[4] },
+            log = new { end = logEnd, errors = new { warn, fail, crit } },
             apps = apps.Running.Select(app => new
             {
                 id = app.Id,
