@@ -1,5 +1,6 @@
 using OsNet.Kernel.Arch.X64;
 using OsNet.Kernel.Console;
+using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Runtime;
 using OsNet.Kernel.Threading;
 
@@ -11,6 +12,13 @@ namespace OsNet.Kernel.Drivers
     /// as a USB HID usage, press and release, E0-extended keys and Pause included, fake shifts and the keyboard's own
     /// repeat left out. Otherwise (boot, the recovery shell) it types into <see cref="ConsoleInput"/>, US layout.
     /// </summary>
+    /// <remarks>
+    /// Bytes are taken on IRQ 1 and also by a thread that polls the controller every <see cref="PollMilliseconds"/>: on
+    /// the Ryzen 7 255 mini PC the 8042 that answers is USB legacy support's emulation in SMM, which answered the probe
+    /// but delivered no keys (Hardware-Plan.md §9, H1). Both take bytes under one lock, so they stay in order. The poller
+    /// reports what arrives which way (<see cref="Report"/>), and stops if the controller goes away, as an emulated one
+    /// does once a USB driver takes the controllers from firmware.
+    /// </remarks>
     internal static unsafe class Ps2Keyboard
     {
         public const byte Vector = 0x21;
@@ -31,6 +39,10 @@ namespace OsNet.Kernel.Drivers
         private const int MaxStaleBytes = 64;
         /// <summary>For an 8042 that USB legacy support emulates in SMM, each port access is a trap into firmware.</summary>
         private const ulong ProbeTimeoutMicroseconds = 50_000;
+        private const ulong PollMilliseconds = 10;
+        /// <summary>The poller logs the counts this often while they change, and once at the first report regardless.</summary>
+        private const ulong ReportMilliseconds = 5000;
+        private const byte KeyboardEnableScanning = 0xF4;
 
         private const byte ReleasedBit = 0x80;
         private const byte ExtendedPrefix = 0xE0;
@@ -78,6 +90,13 @@ namespace OsNet.Kernel.Drivers
         private static int s_pauseBytes;
         private static ulong* s_down;                               // a bit per HID usage: down now (repeats are dropped)
 
+#pragma warning disable CS0649 // accessed through `fixed`
+        private static SpinLock s_dataLock;
+#pragma warning restore CS0649
+        private static ulong s_interrupts, s_bytesByInterrupt, s_bytesByPolling;
+        private static byte s_lastByte;
+        private static bool s_gone;
+
         /// <summary>The HID usage of a set 1 make code, E0-extended or not; 0 for none (fake shifts, unknown codes).</summary>
         private static ushort Usage(byte code, bool extended)
         {
@@ -113,18 +132,102 @@ namespace OsNet.Kernel.Drivers
             WriteCommand(CommandReadConfig);
             if (!WaitOutputFull(ProbeTimeoutMicroseconds))
                 return;
-            byte config = Cpu.In8(DataPort);
+            byte found = Cpu.In8(DataPort);
 
             IsPresent = true;
             s_down = (ulong*)Memory.KernelAddressSpace.AllocateZeroed(4 * sizeof(ulong));
-            config |= ConfigPort1Interrupt | ConfigTranslation;
-            config &= unchecked((byte)~ConfigPort1ClockDisabled);
+            byte config = (byte)((found | ConfigPort1Interrupt | ConfigTranslation) & ~ConfigPort1ClockDisabled);
             WriteCommand(CommandWriteConfig);
             WriteData(config);
             WriteCommand(CommandEnablePort1);
+            WriteCommand(CommandReadConfig);
+            byte readBack = WaitOutputFull(ProbeTimeoutMicroseconds) ? Cpu.In8(DataPort) : (byte)0;
+            WriteData(KeyboardEnableScanning);                      // its acknowledgement is decoded as an answer no LED exchange waits for
 
             Interrupts.SetHandler(Vector, &OnInterrupt);
-            IoApic.RouteIsaIrq(IsaIrq, Vector);
+            bool routed = IoApic.RouteIsaIrq(IsaIrq, Vector);
+            Log.Write("ps2: configuration ");
+            Log.WriteHexShort(found);
+            Log.Write(", wrote ");
+            Log.WriteHexShort(config);
+            Log.Write(", reads back ");
+            Log.WriteHexShort(readBack);
+            Log.Write(routed ? "; IRQ 1 at GSI " : "; IRQ 1 not routed, GSI ");
+            Log.WriteDecimal(Platform.Acpi.Madt.Layout.IsaGsi(IsaIrq));
+            Log.Write(", I/O APIC entry ");
+            Log.WriteHexShort(IoApic.IsaEntry(IsaIrq));
+            Log.WriteLine("; polling too");
+            Scheduler.Create(&Poll, null, joinable: false);
+        }
+
+        private static void Poll(void* argument)
+        {
+            ulong reportedBytes = ulong.MaxValue, nextReport = ReportMilliseconds;
+            for (ulong elapsed = 0; ; elapsed += PollMilliseconds)
+            {
+                Scheduler.Sleep(PollMilliseconds);
+                TakeBytes(byInterrupt: false);
+                if (System.Threading.Volatile.Read(ref s_gone))
+                {
+                    Report();
+                    Log.WriteLine("ps2: the controller is gone (all ones); no longer polled");
+                    return;
+                }
+                if (elapsed < nextReport)
+                    continue;
+                nextReport += ReportMilliseconds;
+                ulong bytes = s_bytesByInterrupt + s_bytesByPolling + s_interrupts;
+                if (bytes != reportedBytes)
+                {
+                    reportedBytes = bytes;
+                    Report();
+                }
+            }
+        }
+
+        /// <summary>One line: IRQ 1's count, the bytes each way took, the last byte and the status port now.</summary>
+        public static void Report()
+        {
+            if (!IsPresent)
+                return;
+            Log.Write("ps2: ");
+            Log.WriteDecimal(System.Threading.Volatile.Read(ref s_interrupts));
+            Log.Write(" interrupts; bytes by interrupt ");
+            Log.WriteDecimal(System.Threading.Volatile.Read(ref s_bytesByInterrupt));
+            Log.Write(", by polling ");
+            Log.WriteDecimal(System.Threading.Volatile.Read(ref s_bytesByPolling));
+            Log.Write(", last ");
+            Log.WriteHexShort(s_lastByte);
+            Log.Write("; status ");
+            Log.WriteHexShort(s_gone ? 0xFFUL : Cpu.In8(StatusCommandPort));
+            Log.WriteChar('\n');
+        }
+
+        /// <summary>Decodes what the controller holds, under the data lock; at most <see cref="MaxStaleBytes"/>, so a controller that reads all ones cannot hold a CPU.</summary>
+        private static void TakeBytes(bool byInterrupt)
+        {
+            fixed (SpinLock* guard = &s_dataLock)
+            {
+                ulong flags = guard->Acquire();
+                for (int i = 0; i < MaxStaleBytes && !s_gone; i++)
+                {
+                    byte status = Cpu.In8(StatusCommandPort);
+                    if (status == 0xFF)
+                        s_gone = true;
+                    else if ((status & StatusOutputFull) == 0)
+                        break;
+                    else
+                    {
+                        s_lastByte = Cpu.In8(DataPort);
+                        if (byInterrupt)
+                            s_bytesByInterrupt++;
+                        else
+                            s_bytesByPolling++;
+                        Decode(s_lastByte);
+                    }
+                }
+                guard->Release(flags);
+            }
         }
 
         private static bool WaitOutputFull(ulong microseconds)
@@ -141,8 +244,8 @@ namespace OsNet.Kernel.Drivers
 
         private static void OnInterrupt(InterruptFrame* frame)
         {
-            while ((Cpu.In8(StatusCommandPort) & StatusOutputFull) != 0)
-                Decode(Cpu.In8(DataPort));
+            s_interrupts++;
+            TakeBytes(byInterrupt: true);
             LocalApic.EndOfInterrupt();
         }
 
@@ -152,7 +255,7 @@ namespace OsNet.Kernel.Drivers
         /// </summary>
         public static void SetLeds(byte mask)
         {
-            if (!IsPresent)
+            if (!IsPresent || s_gone)
                 return;
             fixed (SpinLock* guard = &s_ledLock)
             {

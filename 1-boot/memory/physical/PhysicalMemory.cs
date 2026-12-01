@@ -28,35 +28,20 @@ namespace OsNet.Kernel.Memory
         public static ulong FreeBytes => s_frames.FreeCount * FrameSize;
         /// <summary>The fewest frames free since <see cref="ResetLowestFree"/>: how much of the reserve beside the GC heap was used at most.</summary>
         public static ulong LowestFreeBytes => (s_lowestFreeFrames == ulong.MaxValue ? s_frames.FreeCount : s_lowestFreeFrames) * FrameSize;
-        public static ulong ManagedBytes => s_frames.FrameCount * FrameSize;
+        /// <summary>Usable RAM in the memory map, which the allocator manages; not the bitmap's span, which includes the holes between entries.</summary>
+        public static ulong ManagedBytes => s_usableFrames * FrameSize;
+        private static ulong s_usableFrames;
 
         public static void Initialize(MemmapResponse* memmap, ulong hhdmOffset)
         {
             s_hhdmOffset = hhdmOffset;
 
-            ulong highestUsableEnd = 0;
-            for (ulong i = 0; i < memmap->EntryCount; i++)
-            {
-                MemmapEntry* entry = memmap->Entries[i];
-                if (entry->Type == MemmapType.Usable && entry->Base + entry->Length > highestUsableEnd)
-                    highestUsableEnd = entry->Base + entry->Length;
-            }
-
-            ulong frameCount = highestUsableEnd / FrameSize;
+            ulong frameCount = UsableFrames.Span(memmap, FrameSize);
             ulong storageBytes = FrameBitmap.StorageBytes(frameCount);
             ulong storagePhysical = FindStorage(memmap, storageBytes);
 
             s_frames.Initialize((ulong*)ToVirtual(storagePhysical), frameCount);
-            for (ulong i = 0; i < memmap->EntryCount; i++)
-            {
-                MemmapEntry* entry = memmap->Entries[i];
-                if (entry->Type != MemmapType.Usable)
-                    continue;
-                ulong first = AlignUp(entry->Base, FrameSize) / FrameSize;
-                ulong end = AlignDown(entry->Base + entry->Length, FrameSize) / FrameSize;
-                if (end > first)
-                    s_frames.MarkFree(first, end - first);
-            }
+            s_usableFrames = UsableFrames.MarkFree(ref s_frames, memmap, FrameSize);
 
             s_frames.MarkUsed(storagePhysical / FrameSize, AlignUp(storageBytes, FrameSize) / FrameSize);
             // Physical address 0 doubles as "no frame"; never hand it out.

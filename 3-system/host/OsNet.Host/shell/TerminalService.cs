@@ -14,7 +14,8 @@ namespace OsNet.Host
 {
     /// <summary>
     /// Puts the console on a screen while the host runs (Tech-Debt R12): a virtio-gpu scanout when there is one, else
-    /// the firmware framebuffer. The framebuffer is claimed either way, so the nucleus log stays on serial; when the host
+    /// the firmware framebuffer. The framebuffer is claimed either way, so the nucleus log stays on serial, or without
+    /// serial the terminal shows it (<see cref="Terminal.Attach"/>); when the host
     /// stops, it goes back to the nucleus for its recovery shell, and the GPU driver's reset hands virtio-vga's screen
     /// back to its VGA side, where the nucleus draws.
     /// </summary>

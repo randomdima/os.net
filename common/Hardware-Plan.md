@@ -4,17 +4,19 @@ os.net has only ever booted in QEMU (Tech-Debt T23). This plan brings it up on o
 
 **The order is set by what makes the next step easier:**
 
-1. **The basics (H0–H3).** The machine boots os.net from a USB stick with no keyboard and no disk, gets an address on Ethernet by DHCP, and serves an admin page that a browser on the development machine opens for runtime diagnostics.
-2. **A development loop on the device (H4).** New images boot over the network, and the test suites run there unattended.
-3. **The machine as a workstation (H5–H8).** Storage, USB input, the platform's power and time services, and graphics.
-4. **The rest of the machine (H9–H11).** Audio, wireless, and the remaining devices; each is either supported or recorded as not supported.
+1. **The basics (H0–H5).** The machine boots os.net from a USB stick with no disk, takes typing at its local shell from its USB keyboard, gets an address on Ethernet by DHCP, runs an ASP.NET app, and serves an admin page that a browser on the development machine opens for runtime diagnostics.
+2. **A development loop on the device (H6).** New images boot over the network, and the test suites run there unattended.
+3. **The machine as a workstation (H7–H9).** Storage, the platform's power and time services, and graphics.
+4. **The rest of the machine (H10–H12).** Audio, wireless, and the remaining devices; each is either supported or recorded as not supported.
+
+The user set this order on 2026-12-01, after H1's first run on the device: the keyboard first (USB input, H2), then Ethernet (H3), then ASP.NET on the device (H4), then the admin page (H5).
 
 **Related documents:**
 
 - [OS-Plan.md](OS-Plan.md) §6 "Later" names real hardware as the step before GPU-Plan's hardware track.
-- The admin page and everything behind it is a plan of its own, Remote-Diagnostics-Plan.md (to be written). Here it is a single stage (H3), with the needs this plan has of it.
-- Graphics on the device is [GPU-Plan.md](../3-system/graphics/GPU-Plan.md)'s hardware track (H8).
-- USB input feeds [Input-Plan.md](../3-system/input/Input-Plan.md)'s input service (H6).
+- The admin page and everything behind it is a plan of its own, Remote-Diagnostics-Plan.md (to be written). Here it is a single stage (H5), with the needs this plan has of it.
+- Graphics on the device is [GPU-Plan.md](../3-system/graphics/GPU-Plan.md)'s hardware track (H9).
+- USB input feeds [Input-Plan.md](../3-system/input/Input-Plan.md)'s input service (H2).
 
 ## 1. Starting point
 
@@ -54,7 +56,7 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
   - Power-off writes QEMU's `isa-debug-exit` port (`0xF4`) and then halts. That port is written on real hardware too.
 - **APIC.**
   - `1-boot/machine/x64/LocalApic.cs` drives the xAPIC through memory-mapped registers only. That fits this MADT, unless firmware hands over in x2APIC mode (Linux, H0).
-  - `1-boot/machine/acpi/Madt.cs` keeps the first I/O APIC only. That is enough for ISA interrupts and for MSI-X devices.
+  - `1-boot/machine/acpi/Madt.cs` kept the first I/O APIC only, and routed an ISA IRQ there even if that one's inputs start above its GSI. Since H1 it keeps every I/O APIC and routes to the one that serves the GSI (§9).
 - **Timers.** The TSC frequency comes from Limine, with the PIT as the fallback (`1-boot/machine/time/Tsc.cs`); both exist here.
 - **Interrupts.** Devices get MSI-X only (`1-boot/devices/pci/MsiX.cs`). Every device the basics need has it.
 - **Drivers.**
@@ -63,7 +65,7 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
 - **Apps.**
   - `4-apps/web/Httpd` is a ramdisk app, and `Apps:Start` starts apps from the kernel command line (`AppManager`).
   - Kestrel's apps are disk apps (`DiskAspNetApp`).
-- **Log.** The nucleus log is a 64 KiB ring drained to serial (`1-boot/common/diagnostics/Log.cs`). It is a transmit queue, not a record that a page could serve.
+- **Log.** The nucleus log is a 64 KiB ring drained to serial (`1-boot/common/diagnostics/Log.cs`). It is a transmit queue, not a record that a page could serve. Since H1 a second 64 KiB ring keeps the last of everything logged, which the host's terminal shows on a machine without serial (§9) and H5 can serve.
 - **Graphics.** The console draws on the firmware framebuffer when there is no virtio-gpu. Vulkan, and so the desktop, exists only through Venus, which only QEMU provides.
 - **Image.**
   - The ISO (about 59 MB) is a hybrid image (`common/build/image.targets`: xorriso with an EFI boot partition and a protective MBR), so it can be written to a USB stick as it is.
@@ -72,11 +74,13 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
 
 ## 2. Goal and success criteria
 
-**Basics first (H0–H3):**
+**Basics first (H0–H5):**
 
-1. The machine boots os.net from a USB stick with only power and an Ethernet cable connected: no keyboard, no disk, no serial port.
-2. The host gets a DHCP lease from the LAN's router and answers ping and TCP from the development machine.
-3. A browser on the development machine opens the admin page at the device's address and sees the boot log, devices, threads and memory (Remote-Diagnostics-Plan.md).
+1. The machine boots os.net from a USB stick with power, its USB receivers and an Ethernet cable connected: no disk, no serial port.
+2. The local shell takes typing from the USB keyboard.
+3. The host gets a DHCP lease from the LAN's router and answers ping and TCP from the development machine.
+4. An ASP.NET app on the device answers the development machine's browser.
+5. A browser on the development machine opens the admin page at the device's address and sees the boot log, devices, threads and memory (Remote-Diagnostics-Plan.md).
 
 **Then completely:** every function on the machine either has a driver verified on it, or a recorded decision not to support it.
 
@@ -90,23 +94,23 @@ Verified in the source against this device's facts, before H1. H1 changed the fi
 
 ### 3.1 Boot medium
 
-- **A USB stick holding the hybrid ISO. Chosen for H1–H3.** It needs no new build output and leaves the internal disk alone. The cost is moving the stick between machines for every image.
-- **Network boot (H4).** The image comes from the development machine, so a new build is one reboot away. It needs a working NIC driver first, so it can't be the first medium.
-- **The internal NVMe (H5).** It needs a partition of our own, and a boot entry beside Windows Boot Manager.
+- **A USB stick holding the hybrid ISO. Chosen for H1–H5.** It needs no new build output and leaves the internal disk alone. The cost is moving the stick between machines for every image.
+- **Network boot (H6).** The image comes from the development machine, so a new build is one reboot away. It needs a working NIC driver first, so it can't be the first medium.
+- **The internal NVMe (H7).** It needs a partition of our own, and a boot entry beside Windows Boot Manager.
 
 ### 3.2 The first diagnostic channel
 
 There's no serial port, so the log has to go somewhere else.
 
-- **The framebuffer console, then Ethernet. Recommended.** The framebuffer shows the boot log and panics from the first instruction, as it does in QEMU today. Ethernet becomes the main channel at H2–H3.
-- **A USB serial adapter.** It needs xHCI and a USB serial driver, which comes later than the NIC (H6).
+- **The framebuffer console, then Ethernet. Recommended.** The framebuffer shows the boot log and panics from the first instruction, as it does in QEMU today. Ethernet becomes the main channel at H3–H5.
+- **A USB serial adapter.** It needs xHCI (H2) and a USB serial driver, which nothing plans.
 - **xHCI's debug capability (DbC).** It needs a special cable and an xHCI driver in the nucleus. Rejected.
 - **A PCIe serial card.** A mini PC has no slot for one.
 
 ### 3.3 ACPI: reset, power-off and device presence
 
 - **The FADT reset register, plus a narrow reader that finds `\_S5` in the DSDT. Recommended for H1.** Reboot and power-off then work without an AML interpreter. The `_S5` reader handles the common package forms and refuses anything else; refusing means power-off halts, as it does today.
-- **A managed AML interpreter in the host (H7).** It is needed for the power button, thermal zones, `_PRT`, and finding devices by `_HID`. It's a large piece of work, but it is IL, written from the ACPI specification, and tested against the device's own tables.
+- **A managed AML interpreter in the host (H8).** It is needed for the power button, thermal zones, `_PRT`, and finding devices by `_HID`. It's a large piece of work, but it is IL, written from the ACPI specification, and tested against the device's own tables.
 - **uACPI** (MIT, C; named in OS-Plan §5.6). It would be quick, but it is native code that dotnet/runtime doesn't provide, which the project's direction rules out without an explicit decision. Listed for that decision only (§8).
 
 ### 3.4 The Ethernet driver
@@ -120,19 +124,16 @@ The RTL8125 has no public datasheet.
 
 Remote-Diagnostics-Plan.md decides its server, contents and security. This plan constrains it:
 
-- It must run with the ramdisk only (no disk before H5) and no keyboard.
-- Kestrel is a disk app today. So either its closure moves into the ramdisk (a bigger image, and a longer first boot while it is JIT-compiled), or the first server is a small one in the host or a ramdisk app, like `4-apps/web/Httpd`.
+- It must run with the ramdisk only (no disk before H7).
+- Kestrel is a disk app today. So either its closure moves into the ramdisk (a bigger image, and a longer first boot while it is JIT-compiled), or the first server is a small one in the host or a ramdisk app, like `4-apps/web/Httpd`. H4 meets the same question first.
 
-### 3.6 Order after the basics
+### 3.6 Order
 
-- **The development loop (H4) first.** Every later stage is iterated on the device, and a reboot into a new network image is far cheaper than moving a USB stick.
-- **Storage (H5) before USB input (H6). Recommended.**
-  - **For:**
-    - QEMU models NVMe, so it can be tested in a tier;
-    - it is much smaller than xHCI with hubs and HID;
-    - it unlocks most of what already exists: the disk apps, Kestrel and the persistent code cache.
-  - **Against:** the local shell waits longer. The admin page covers that need.
-- **Platform services (H7), then graphics (H8).** Graphics follows GPU-Plan's own order.
+- **The keyboard (H2) before Ethernet (H3). The user's decision (2026-12-01).** On the first run the host's shell was up but took no typing, so the device could not be driven at all; storage was the recommendation until then.
+- **ASP.NET on the device (H4) before the admin page (H5).** It shows that the web stack runs at the device's scale before Remote-Diagnostics-Plan.md builds on it.
+- **The development loop (H6) after the basics.** Every later stage is iterated on the device, and a reboot into a new network image is far cheaper than moving a USB stick.
+- **Storage (H7):** QEMU models NVMe, so it can be tested in a tier, and it unlocks most of what already exists: the disk apps, Kestrel and the persistent code cache.
+- **Platform services (H8), then graphics (H9).** Graphics follows GPU-Plan's own order.
 
 ### 3.7 Display and the desktop
 
@@ -151,7 +152,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 
   It catches everything that doesn't need the real device, and it becomes a variant in the matrix tier.
 - **Probe, don't assume.** Each legacy device is probed, or declared by firmware, before the nucleus depends on it: the i8042, the UART and the PIT. QEMU's test devices are touched only when the machine is known to be QEMU. The test that decides this is an implementation choice (§8).
-- **ACPI says what exists.** Until H7, the FADT flags and the declared `_HID`s decide what is present. Where they disagree, as for the 8042 here, a probe with a timeout settles it.
+- **ACPI says what exists.** Until H8, the FADT flags and the declared `_HID`s decide what is present. Where they disagree, as for the 8042 here, a probe with a timeout settles it.
 - **Drivers follow the existing shape:**
   - a PCI driver matched by ID or class;
   - keyed services (`net0`, `disk0`);
@@ -170,7 +171,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 
   Each stage that touches these handles them (§6).
 - **Device data in the repository.** The captured ACPI tables (FADT, MADT, MCFG, HPET, the DSDT and SSDTs), the PCI list and HID report descriptors may become unit-test data. These files never enter it: SMBIOS, MSDM (it holds the Windows product key), EDID, MAC addresses, and serial numbers of any kind.
-- **Firmware blobs.** None is needed through H6, except possibly the RTL8125's PHY patches (§3.4). The GPU's firmware follows GPU-Plan §4.1.
+- **Firmware blobs.** None is needed through H7, except possibly the RTL8125's PHY patches (§3.4). The GPU's firmware follows GPU-Plan §4.1.
 - **Licences** as OS-Plan §5.4: specifications and permissive sources may be ported; Linux is read for behaviour only.
 
 ## 5. Stages
@@ -179,16 +180,17 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 |---|---|---|---|
 | H0 | Inventory | the device's facts in §1, complete; firmware settings recorded | Windows part done (§9); Linux live USB |
 | H1 | First boot | headless boot from USB to the host on the framebuffer; kernel suites pass on the device; reboot and power-off | the QEMU device-like machine; S83 fixed |
-| H2 | Ethernet | RTL8125 driver as `net0`; DHCP lease; ping and TCP from the development machine | H1 |
-| H3 | Admin page | Remote-Diagnostics-Plan.md: the boot log, devices, threads and memory in a browser | H2; that plan |
-| H4 | Development loop | network boot of a fresh image; an opt-in device tier runs the suites unattended | H3 |
-| H5 | Storage | NVMe; GPT; a data partition as `/disk`; the persistent code cache and disk apps; optionally booting from it | H4 |
-| H6 | USB and input | xHCI, hubs, HID keyboard and mouse into the input service; the local shell | H4 |
-| H7 | Platform services | AML; power button; `_S5` through AML; thermal readings; CPU idle; time (RTC, SNTP) | H5 |
-| H8 | Graphics | GPU-Plan's hardware track on the 780M; the desktop on the device | H5, GPU-Plan |
-| H9 | Audio | HD Audio controllers and codecs (own plan) | H7 |
-| H10 | Wireless | RTL8852BE Wi-Fi and Bluetooth (own plan, or a decision not to) | H6, managed crypto |
-| H11 | The rest | USB4 and USB-C display, TPM 2.0, the sensor hub, S0 idle sleep: support or a recorded decision not to | H7 |
+| H2 | USB and input | xHCI, hubs, HID keyboard and mouse into the input service; the local shell takes typing | H1 |
+| H3 | Ethernet | RTL8125 driver as `net0`; DHCP lease; ping and TCP from the development machine | H1 |
+| H4 | ASP.NET on the device | a Kestrel app answers the development machine's browser | H3 |
+| H5 | Admin page | Remote-Diagnostics-Plan.md: the boot log, devices, threads and memory in a browser | H4; that plan |
+| H6 | Development loop | network boot of a fresh image; an opt-in device tier runs the suites unattended | H5 |
+| H7 | Storage | NVMe; GPT; a data partition as `/disk`; the persistent code cache and disk apps; optionally booting from it | H6 |
+| H8 | Platform services | AML; power button; `_S5` through AML; thermal readings; CPU idle; time (RTC, SNTP) | H7 |
+| H9 | Graphics | GPU-Plan's hardware track on the 780M; the desktop on the device | H7, GPU-Plan |
+| H10 | Audio | HD Audio controllers and codecs (own plan) | H8 |
+| H11 | Wireless | RTL8852BE Wi-Fi and Bluetooth (own plan, or a decision not to) | H2, managed crypto |
+| H12 | The rest | USB4 and USB-C display, TPM 2.0, the sensor hub, S0 idle sleep: support or a recorded decision not to | H8 |
 
 **H0: inventory.**
 
@@ -226,7 +228,21 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - whether the boot image's code cache is accepted (E37);
   - memory and CPU counts as the nucleus sees them.
 
-**H2: Ethernet.**
+**H2: USB and input.** The keyboard first: on the first run the host's shell took no typing (§9).
+
+- The 8042 that answers on the device is USB legacy support's emulation in SMM. It answered the probe and delivered no keys. The nucleus now also polls it and reports which way bytes arrive (§9); it is a diagnostic, since the real fix is xHCI, and taking the controllers from firmware ends the emulation.
+- An xHCI driver in the host for all four controllers:
+  - taking ownership from firmware (USBLEGSUP), which also ends the legacy keyboard emulation;
+  - port reset and enumeration at USB 2 and USB 3 speeds;
+  - control and interrupt transfers first, bulk later;
+  - MSI-X, one vector per controller.
+- Hub support: this machine's receivers sit behind hubs.
+- HID: boot protocol first, then report protocol with a report-descriptor parser (wheels, consumer keys). Keys and pointer events go to the input service (Input-Plan).
+- USB mass storage as an option.
+- QEMU's `qemu-xhci` with a hub, a keyboard and a mouse tests it in a tier, and the device-like machine carries the same topology.
+- Sub-stages, each with its own commit: the controller and enumeration of root-port devices; hubs; HID into the input service.
+
+**H3: Ethernet.**
 
 - An RTL8125 driver in the host, following `rge(4)`:
   - reset and MAC setup;
@@ -238,7 +254,13 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - It plugs into `INetworkInterface`. The existing stack, DHCP and DNS run unchanged.
 - QEMU has no model of this chip. The driver's ring and descriptor logic is unit-tested against a fake device; the rest is tested on the device.
 
-**H3: admin page.** A stage of Remote-Diagnostics-Plan.md. This plan needs from it:
+**H4: ASP.NET on the device.**
+
+- A Kestrel app (`4-apps/web/Web`, or a smaller one) serves the development machine's browser over the RTL8125, at the device's scale.
+- Measured: the app's first start (JIT-compiling ASP.NET's closure), requests per second and latency, against QEMU's (OS-Plan §7's baselines).
+- **Open decision for this stage:** Kestrel and its apps are disk apps (§1.2) and the device has no storage driver before H7. Either the app and its closure go into the ramdisk image (a bigger image, as §3.5 weighs), or another route brings them (over the network, once H3 works).
+
+**H5: admin page.** A stage of Remote-Diagnostics-Plan.md. This plan needs from it:
 
 - the nucleus and host log from boot, kept in memory rather than only drained to serial;
 - the device list, PCI functions and ACPI tables, viewable and downloadable;
@@ -247,7 +269,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - a reboot command;
 - a decision on who may open the page.
 
-**H4: development loop.**
+**H6: development loop.**
 
 - The device boots new images over the network from the development machine. Candidates are Limine over PXE and TFTP, or UEFI HTTP boot of the ISO; the server side is a C# tool under `common/tools` (§8).
 - An opt-in `dotnet build` tier, like the gpu tier, then runs on the device:
@@ -258,7 +280,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - The system test's shell steps need a network transport for the shell. That transport is shared with Remote-Diagnostics-Plan.md.
 - A hang still needs someone at the power button until power control is automated (§8).
 
-**H5: storage.**
+**H7: storage.**
 
 - An NVMe driver: one I/O queue pair at first, MSI-X; QEMU's `nvme` device tests it in a tier.
 - GPT partitions exposed as bounded block devices.
@@ -269,19 +291,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - the disk suites run on the device.
 - Optional: booting from the NVMe instead of the stick (§8).
 
-**H6: USB and input.**
-
-- An xHCI driver for all four controllers:
-  - taking ownership from firmware (which also ends any legacy keyboard emulation);
-  - port reset and enumeration at USB 2 and USB 3 speeds;
-  - control, interrupt and bulk transfers;
-  - MSI-X.
-- Hub support: this machine's receivers sit behind hubs.
-- HID: boot protocol first, then report protocol with a report-descriptor parser (wheels, consumer keys). Keys and pointer events go to the input service (Input-Plan).
-- USB mass storage as an option.
-- QEMU's `qemu-xhci` with hubs, keyboards, mice and storage tests it in a tier.
-
-**H7: platform services.**
+**H8: platform services.**
 
 - The AML interpreter (§3.3).
 - Power-button and fixed events through the SCI, leading to an orderly shutdown.
@@ -291,39 +301,39 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - The real-time clock read with Windows' local-time convention in mind, and SNTP over the network.
 - A decision on the IOMMU (AMD-Vi): left as firmware leaves it, or used to confine device DMA.
 
-**H8: graphics.**
+**H9: graphics.**
 
 - GPU-Plan's hardware track on this iGPU, if §3.7's recommendation is taken. G0–G1 then run on bare metal with the admin page as the bring-up log.
 - Until then, the text console on the firmware framebuffer is the display, and the desktop doesn't run on the device.
 
-**H9–H11.**
+**H10–H12.**
 
 - Each becomes its own plan when it starts, or a recorded decision not to support it.
 - Wireless needs managed ciphers, the same gap as TLS (OS-Plan "Later"). It also needs Realtek firmware for the RTL8852BE.
-- S0 idle sleep needs most of H7.
+- S0 idle sleep needs most of H8.
 
 ## 6. Risks and failure modes
 
 - **Early hangs leave no trace without a serial port.** Mitigations:
   - the device-like QEMU machine first;
   - the framebuffer log from the first instruction;
-  - one change per device run until H4.
+  - one change per device run until H6.
 - **Firmware differences.** AMI's tables, SMM and timing are new to os.net. Mitigations: every assumption in §1.2 is fixed before the first boot, and the captured tables become unit tests.
-- **Pre-boot DMA protection.** If firmware leaves the IOMMU on, DMA fails (H2's receive ring would stay empty). H0 records the setting, and it is turned off if found.
+- **Pre-boot DMA protection.** If firmware leaves the IOMMU on, DMA fails (H3's receive ring would stay empty). H0 records the setting, and it is turned off if found.
 - **Untested scale.** 24 GiB means a GC heap of about 14 GiB, a large frame bitmap and a large direct map; 16 CPUs is twice the most ever tested. The device-like QEMU machine runs the matrix at this size before the device does.
 - **The RTL8125 is undocumented.** Link negotiation at 2.5 Gb/s, power saving (ASPM, EEE) and PHY patches follow `rge(4)`. A failure is compared against Linux on the same machine.
 - **Writing to the internal disk.** A bug in GPT handling or partition bounds could damage Windows. Mitigations:
   - GPT is read only;
   - bounds are enforced in the block device, not in its callers;
   - write tests run in QEMU first;
-  - nothing writes to the NVMe before H5's QEMU tests pass.
+  - nothing writes to the NVMe before H7's QEMU tests pass.
 - **Coexisting with Windows.**
   - A FAT partition that Windows has mounted under Fast Startup or hibernation can be corrupted by writes from os.net. Mitigation: a partition type Windows doesn't mount, or Fast Startup off (§8).
-  - The real-time clock is in local time, so log timestamps and `DateTime.UtcNow` are wrong until H7.
+  - The real-time clock is in local time, so log timestamps and `DateTime.UtcNow` are wrong until H8.
   - Windows updates may reorder the firmware's boot entries.
-- **Heat and power.** Until H7, idle is `HLT` only and frequency is firmware's choice. The SMU and the embedded controller keep thermal and fan control; os.net writes no power or clock settings.
+- **Heat and power.** Until H8, idle is `HLT` only and frequency is firmware's choice. The SMU and the embedded controller keep thermal and fan control; os.net writes no power or clock settings.
 - **The admin page on the LAN.** It is unauthenticated until Remote-Diagnostics-Plan.md decides otherwise: trusted LAN only, never forwarded from outside.
-- **A hung device needs someone present.** Power control (a switchable socket, Wake-on-LAN) is an H4 decision.
+- **A hung device needs someone present.** Power control (a switchable socket, Wake-on-LAN) is an H6 decision.
 
 ## 7. Test intentions
 
@@ -336,9 +346,9 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - xHCI ring logic.
 - **In QEMU:**
   - the device-like machine boots to the host with no i8042 and no serial port, and reboots and powers off through ACPI;
-  - NVMe (H5) and xHCI with hubs and HID (H6) in their tiers.
+  - xHCI with hubs and HID (H2) and NVMe (H7) in their tiers.
 - **On the device:**
-  - each stage's gate (§5), by hand until H4, then through the device tier;
+  - each stage's gate (§5), by hand until H6, then through the device tier;
   - measurements recorded against QEMU's: boot time to the shell, time to a DHCP lease, TCP throughput and round trips, NVMe throughput.
 
 ## 8. Open decisions
@@ -349,9 +359,9 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
 - **The admin server and its security:** Remote-Diagnostics-Plan.md.
 - **Network boot:** Limine over PXE and TFTP, or UEFI HTTP boot; the server tool; and power control for a hung device.
 - **The data partition:** a type of our own that Windows ignores, or a Windows-visible one with Fast Startup off; how files reach it (built on the development machine and copied over the network, or written from Windows); and whether os.net boots from the NVMe, and from which partition.
-- **Order:** storage before USB input (recommended), or the reverse.
+- ~~**Order:** storage before USB input, or the reverse~~: the user's decision (2026-12-01) is USB input first, then Ethernet, ASP.NET on the device and the admin page (§3.6).
 - **The GPU's first hardware target:** this 780M on bare metal (recommended in §3.7), or the RX 9070 through passthrough (GPU-Plan §8).
-- **H9–H11:** which of audio, wireless, USB4, the TPM and sleep are supported.
+- **H10–H12:** which of audio, wireless, USB4, the TPM and sleep are supported.
 - **Where the device's data lives in the repository,** next to the tests that read it.
 - **OS-Plan placement:** a track like GPU-Plan's (recommended), or phases after P9.
 
@@ -370,8 +380,8 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - there is no UART and no declared i8042 (H1 must not assume either);
   - the reset register is an SMI port;
   - two I/O APICs;
-  - the receivers sit behind hubs (H6 needs hubs);
-  - Windows uses the whole disk but leaves 896 GB free (H5 shrinks it).
+  - the receivers sit behind hubs (H2 needs hubs);
+  - Windows uses the whole disk but leaves 896 GB free (H7 shrinks it).
 - No firmware setting has been changed. Secure Boot is already off and BitLocker is not in use.
 - The Linux part is still owed.
 
@@ -400,7 +410,27 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. This plan 
   - Kernel entry to devices ready: 0.8–1.1 s, of which mapping the 15 GiB GC heap is 0.74–0.78 s (§6's untested scale: it works).
   - Kernel entry to `boot ok`: 1.07 s; the host's shell 0.46 s later.
   - The suites: 29 s from kernel entry to the verdict without a serial port; 184 s with one at 115200 baud, whose log was the bottleneck.
-  - 16 of 16 CPUs online; 26624 MiB managed, GC heap 15284 MiB, 9.1 GiB reserve beside it.
+  - 16 of 16 CPUs online; 26624 MiB "managed" (the frame bitmap's span, holes included; 24457 MiB of usable RAM since the fix below), GC heap 15284 MiB, 9.1 GiB reserve beside it.
   - The boot image's code cache was accepted (2154 methods), as expected on the CPU it was trained on; E37 decides on the device.
   - One finding: `ee.unload_reclaims` exceeded its per-cycle bounds once in three full runs at this scale (Tech-Debt T26).
 - **Left for the device:** write the stick, boot each entry, and record what the screen shows (S84, T23).
+
+**H1, on the device (2026-12-01).** The user booted the stick's first two entries; the third, the reboot test, is still owed (Tech-Debt S84). What the screen showed:
+
+- **The suites entry:** `[test] summary: 156 passed, 0 failed`, `os.net: kernel suites PASSED`, and after `powering off in 20 s` the machine switched itself off: power-off through the DSDT's `\_S5` (SLP_TYP 5, PM1a control port `0x804`) works without AML.
+  - `machine: not QEMU; no UART at COM1; an 8042 answered`: both probes decided as intended. The 8042 is USB legacy support's emulation (H2).
+  - `acpi: FADT revision 6, declares an 8042; reset register port 0xb2 value 0xbe; \_S5 SLP_TYP 5/0, PM1a control port 0x804`: the FADT and the narrow `\_S5` reader read the device's tables.
+  - `16 of 16 CPUs`; GC heap 14796 MiB, 15151104 KiB at its fullest with 16119 KiB in use; 9049596 KiB of the reserve free at its fullest.
+  - `jitcache: on; linked 767, compiled 21463, tier-0 freed 641 (90 KiB); boot (shared): 766 of 2161 linked`: the boot image's code cache, trained on the development machine's Zen 5, was accepted on the device's Zen 4 (Tech-Debt E37).
+  - `kernel entered 36589 ms after reset`, which includes the user choosing the menu entry: not a boot time.
+  - The log on the framebuffer alone, at 2560×1440 with the font at 2×, was readable from kernel entry to the verdict.
+- **The host entry:** the screen showed one shell line and took no typing.
+  - The host's terminal took the framebuffer and the log then went to serial only, which the device lacks: the boot log was wiped and later lines were invisible.
+  - The 8042 that answered delivered no keys.
+- **The "managed" memory figure, 25571 MiB on a machine with 24 GiB:** it was the frame bitmap's span, from address 0 to the end of the highest usable entry, so it counted the PCI window below 4 GiB and firmware's ranges. Only usable entries were ever handed out, so no frame was misused; the figure (and the host's `MemoryBytes`) was wrong. It now counts the usable entries' whole frames (`1-boot/memory/physical/UsableFrames.cs`), tested against a synthetic map shaped like the device's; the device-like machine with 24 GiB reports 24457 MiB instead of 26624.
+
+**H1 follow-ups (2026-12-01).**
+
+- **The log on a machine without serial.** Everything logged now also goes into a 64 KiB history (`Log.ReadHistory`). When the host's terminal takes the screen and the nucleus says it has no serial port (`OsNetHost_LogScreenOnly`), the terminal shows the whole history and then every line logged after (its own output through the log, at once; the rest within 100 ms, `3-system/host/OsNet.Platform/Terminal.cs`). `KernelDevice`'s host run now also requires `os.net: boot ok` and the host's `Shell ready` beside the prompt.
+- **I/O APICs.** `Madt` kept the first I/O APIC listed and routed every ISA IRQ to it. On a machine whose first-listed I/O APIC serves GSIs from 24 (the device has two, order unknown), IRQ 1 would land on an input that does not exist. It now keeps every I/O APIC, masks all their inputs at boot and routes each IRQ to the one serving its GSI (`MadtLayout`, unit-tested with the GSI-24 one first).
+- **The 8042.** The driver now sends Enable Scanning, reads back the configuration it wrote, bounds its interrupt handler's reads (a vanished controller reads all ones), and also polls the controller every 10 ms under the same lock as the handler. It logs one `ps2:` line at boot (the configuration found, written and read back; IRQ 1's GSI and its I/O APIC entry) and, every 5 s while anything arrives, the IRQ 1 count, the bytes taken by interrupt and by polling, the last byte and the status port. Never run on the device (Tech-Debt S84).

@@ -8,6 +8,7 @@ namespace OsNet.Kernel.Diagnostics
     /// <summary>
     /// Allocation-free kernel log over serial, and on the framebuffer while the host's terminal does not hold it; safe in
     /// any context, including panic. A machine without a UART (<see cref="Serial16550.IsPresent"/>) has the screen alone.
+    /// Everything logged is also kept in a history of the last 64 KiB, whatever the outputs (<see cref="ReadHistory"/>).
     /// </summary>
     /// <remarks>
     /// <para>Each call's output stays together across CPUs: a recursive spinlock owned by a CPU, held with interrupts off
@@ -28,6 +29,18 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>A 16550's transmit FIFO: written without polling once the UART reports it empty.</summary>
         private const int FifoBytes = 16;
         private const ulong InterruptFlag = 0x200;
+
+        /// <summary>What the history keeps: the whole boot to the host's shell, about 30 KB with QEMU's 220 module lines.</summary>
+        private const int HistoryBytes = 64 * 1024;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct HistoryText { public fixed byte Bytes[HistoryBytes]; }
+
+#pragma warning disable CS0169, CS0649 // accessed through `fixed`
+        private static HistoryText s_history;
+#pragma warning restore CS0169, CS0649
+        /// <summary>Bytes ever written to the history, under the lock: the next byte's position.</summary>
+        private static ulong s_historyEnd;
 
         private static byte* s_ring;
         private static ulong s_head, s_tail;        // the writer's and the producers' positions, under the lock
@@ -249,7 +262,10 @@ namespace OsNet.Kernel.Diagnostics
             section.Exit();
         }
 
-        /// <summary>Hands the framebuffer to the host's terminal; the log stays on serial until <see cref="ReleaseScreen"/>.</summary>
+        /// <summary>
+        /// Hands the framebuffer to the host's terminal; the log stays on serial until <see cref="ReleaseScreen"/>, and
+        /// without serial the terminal shows it from the history (<see cref="ReadHistory"/>).
+        /// </summary>
         public static bool ClaimScreen(Console.FramebufferInfo* info)
         {
             Section section = Section.Enter();
@@ -279,12 +295,39 @@ namespace OsNet.Kernel.Diagnostics
             section.Exit();
         }
 
+        /// <summary>
+        /// Copies the history from <paramref name="position"/> on, or from its oldest byte if that one is gone, and moves
+        /// <paramref name="position"/> past what was copied: for the host's terminal on a machine whose screen is the log's
+        /// only output (<see cref="ScreenOnly"/>).
+        /// </summary>
+        /// <returns>Bytes copied, at most <paramref name="count"/>; 0 when there is nothing newer.</returns>
+        public static int ReadHistory(byte* buffer, int count, ulong* position)
+        {
+            Section section = Section.Enter();
+            ulong oldest = s_historyEnd > HistoryBytes ? s_historyEnd - HistoryBytes : 0;
+            ulong from = System.Math.Min(System.Math.Max(*position, oldest), s_historyEnd);
+            int copied = (int)System.Math.Min((ulong)System.Math.Max(count, 0), s_historyEnd - from);
+            fixed (byte* history = s_history.Bytes)
+            {
+                for (int i = 0; i < copied; i++)
+                    buffer[i] = history[(from + (ulong)i) % HistoryBytes];
+            }
+            *position = from + (ulong)copied;
+            section.Exit();
+            return copied;
+        }
+
+        /// <summary>Whether the screen is the log's only output: no UART answered.</summary>
+        public static bool ScreenOnly => !Serial16550.IsPresent;
+
         /// <remarks>Non-ASCII is replaced by '?': the serial console is ASCII until M3 adds a text encoder.</remarks>
         private static void Put(char c)
         {
+            byte ascii = c < 0x80 ? (byte)c : (byte)'?';
             if (c == '\n')
                 Emit((byte)'\r');
-            Emit(c < 0x80 ? (byte)c : (byte)'?');
+            Emit(ascii);
+            s_history.Bytes[s_historyEnd++ % HistoryBytes] = ascii;
             Console.FramebufferConsole.Write(c);
         }
     }

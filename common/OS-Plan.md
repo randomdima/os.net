@@ -852,7 +852,7 @@ What to run before a commit:
   - a UI platform on its desktop or phone;
   - nucleus machine code on real firmware.
 
-  Until then, its Tech-Debt item says "never run" and what was checked instead. Today that is every boot (all of them QEMU's, T23) and the Win32, X11 and Android UI platforms (W1, W20, W22).
+  Until then, its Tech-Debt item says "never run" and what was checked instead. Today that is the nucleus's machine code beyond the kernel suites' run on the first real machine (T23, S84) and the Win32, X11 and Android UI platforms (W1, W20, W22).
 
   A track starts no new target while two of its own targets have never run. With three today, the next UI platform (macOS, W18) waits.
 - **CI.** One configuration today. Add `-smp 1`, a firmware smoke subset for UEFI instead of the full suite twice, and KVM where the runner has it.

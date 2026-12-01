@@ -164,4 +164,58 @@ public sealed class AcpiTests
         Assert.True(SleepPackage.TryReadS5(aml, out byte a, out _));
         Assert.Equal(1, a);
     }
+
+    /// <summary>
+    /// A MADT with two I/O APICs, the one serving GSIs 24 and up listed first (the device's MADT has two, Hardware-Plan.md
+    /// §1.1), and the usual overrides: IRQ 0 to GSI 2, IRQ 9 level-triggered and active low.
+    /// </summary>
+    private static byte[] TwoIoApicMadt()
+    {
+        var entries = new List<byte>();
+        void IoApic(byte id, uint address, uint gsiBase)
+        {
+            entries.AddRange([1, 12, id, 0]);
+            entries.AddRange(BitConverter.GetBytes(address));
+            entries.AddRange(BitConverter.GetBytes(gsiBase));
+        }
+        void Override(byte irq, uint gsi, ushort flags)
+        {
+            entries.AddRange([2, 10, 0, irq]);
+            entries.AddRange(BitConverter.GetBytes(gsi));
+            entries.AddRange(BitConverter.GetBytes(flags));
+        }
+        entries.AddRange([0, 8, 0, 0, 0, 0, 0, 0]);             // a local APIC
+        IoApic(34, 0xFEC0_1000, 24);
+        IoApic(33, 0xFEC0_0000, 0);
+        Override(0, 2, 0);
+        Override(9, 9, 0x000F);
+        var table = new byte[44 + entries.Count];
+        "APIC"u8.CopyTo(table);
+        BitConverter.TryWriteBytes(table.AsSpan(4), (uint)table.Length);
+        entries.CopyTo(table, 44);
+        return table;
+    }
+
+    [Fact]
+    public void RoutesIsaIrqsToTheIoApicThatServesTheirGsiNotTheFirstListed()
+    {
+        Assert.True(MadtLayout.TryParse(TwoIoApicMadt(), out MadtLayout madt));
+        Assert.Equal(2, madt.IoApicCount);
+        Assert.Equal(0xFEC0_1000u, madt.IoApicAddress(0));
+        Assert.Equal(24u, madt.IoApicGsiBase(0));
+        Assert.Equal(1u, madt.IsaGsi(1));
+        Assert.Equal(1, madt.IoApicFor(madt.IsaGsi(1)));
+        Assert.Equal(2u, madt.IsaGsi(0));
+        Assert.Equal(0x000F, madt.IsaFlags(9));
+        Assert.Equal(0, madt.IoApicFor(30));
+    }
+
+    [Fact]
+    public void RefusesATableThatIsNotAMadt()
+    {
+        byte[] table = TwoIoApicMadt();
+        table[0] = (byte)'X';
+        Assert.False(MadtLayout.TryParse(table, out _));
+        Assert.False(MadtLayout.TryParse(TwoIoApicMadt().AsSpan(0, 40), out _));
+    }
 }

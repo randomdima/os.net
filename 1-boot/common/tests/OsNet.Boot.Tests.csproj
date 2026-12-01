@@ -5,9 +5,12 @@
   -->
   <ItemGroup>
     <Compile Include="../../memory/physical/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
+    <Compile Include="../../memory/physical/UsableFrames.cs" Link="Kernel/Memory/UsableFrames.cs" />
+    <Compile Include="../../machine/boot/LimineMemoryMap.cs" Link="Kernel/Boot/LimineMemoryMap.cs" />
     <Compile Include="../../runtime/exceptions/CallFrameInfo.cs" Link="Kernel/Runtime/Unwinding/CallFrameInfo.cs" />
     <Compile Include="../security/Digests.cs" Link="Kernel/Security/Digests.cs" />
     <Compile Include="../../machine/acpi/Fadt.cs" Link="Kernel/Platform/Acpi/Fadt.cs" />
     <Compile Include="../../machine/acpi/SleepPackage.cs" Link="Kernel/Platform/Acpi/SleepPackage.cs" />
+    <Compile Include="../../machine/acpi/MadtLayout.cs" Link="Kernel/Platform/Acpi/MadtLayout.cs" />
   </ItemGroup>
 </Project>

@@ -75,35 +75,6 @@ namespace OsNet.Kernel.Boot
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal unsafe struct MemmapResponse
-    {
-        public ulong Revision;
-        public ulong EntryCount;
-        public MemmapEntry** Entries;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct MemmapEntry
-    {
-        public ulong Base;
-        public ulong Length;
-        public MemmapType Type;
-    }
-
-    internal enum MemmapType : ulong
-    {
-        Usable = 0,
-        Reserved = 1,
-        AcpiReclaimable = 2,
-        AcpiNvs = 3,
-        BadMemory = 4,
-        BootloaderReclaimable = 5,
-        ExecutableAndModules = 6,
-        Framebuffer = 7,
-        ReservedMapped = 8,
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     internal struct ExecutableAddressResponse
     {
         public ulong Revision;

@@ -9,24 +9,50 @@ namespace OsNet.Platform
     /// and output to serial (the nucleus log) and to a screen once the host attaches one (<see cref="Attach"/>).
     /// </summary>
     /// <remarks>
-    /// Without a screen, output still reaches the framebuffer: the nucleus draws its log there whenever no terminal holds
-    /// it (boot, the recovery shell). Input and output have separate locks, so a thread blocked reading a line never
-    /// holds up another thread's output.
+    /// <para>Without a screen, output still reaches the framebuffer: the nucleus draws its log there whenever no terminal
+    /// holds it (boot, the recovery shell). Input and output have separate locks, so a thread blocked reading a line never
+    /// holds up another thread's output.</para>
+    /// <para>On a machine without a serial port the screen is the log's only output, so an attached screen shows the whole
+    /// log instead of the terminal's output alone: the boot so far from the nucleus's history, then whatever anyone logs.
+    /// The terminal's own output reaches the screen through the log too, in order and at once; the rest within
+    /// <see cref="LogPollMilliseconds"/>.</para>
     /// </remarks>
     public sealed unsafe class Terminal
     {
         public const int MaxLineLength = 200;
         private const char EndOfText = '\x03';
+        private const int LogPollMilliseconds = 100;
+        private const int LogChunkBytes = 16 * 1024;
 
         private readonly Lock _outputLock = new Lock();
         private readonly Lock _inputLock = new Lock();
         private ITextScreen _screen;
+        /// <summary>Whether <see cref="_screen"/> shows the log (no serial port), under the output lock.</summary>
+        private bool _showsLog;
+        private ulong _logPosition;
+        private byte[] _logBytes;
+        private char[] _logChars;
+        private Thread _logPoller;
 
-        /// <summary>From now on output also goes to <paramref name="screen"/>.</summary>
+        /// <summary>From now on output also goes to <paramref name="screen"/>; on a machine without serial, the whole log does.</summary>
         public void Attach(ITextScreen screen)
         {
             lock (_outputLock)
+            {
                 _screen = screen;
+                _showsLog = Nucleus.LogScreenOnly() != 0;
+                if (!_showsLog)
+                    return;
+                _logBytes ??= new byte[LogChunkBytes];
+                _logChars ??= new char[LogChunkBytes];
+                _logPosition = 0;
+                ShowNewLog();
+                if (_logPoller == null)
+                {
+                    _logPoller = new Thread(PollLog) { IsBackground = true, Name = "terminal log" };
+                    _logPoller.Start();
+                }
+            }
         }
 
         /// <summary>Output goes to serial alone again (and the nucleus's framebuffer log, once the screen is released).</summary>
@@ -35,7 +61,44 @@ namespace OsNet.Platform
             lock (_outputLock)
             {
                 if (_screen == screen)
+                {
                     _screen = null;
+                    _showsLog = false;
+                }
+            }
+        }
+
+        /// <summary>Under the output lock: what was logged since the last call, onto the screen.</summary>
+        private void ShowNewLog()
+        {
+            int read;
+            ulong position = _logPosition;
+            do
+            {
+                fixed (byte* bytes = _logBytes)
+                    read = Nucleus.LogRead(bytes, _logBytes.Length, &position);
+                for (int i = 0; i < read; i++)
+                    _logChars[i] = (char)_logBytes[i];
+                _screen.Write(_logChars.AsSpan(0, read));
+            }
+            while (read == _logBytes.Length);
+            _logPosition = position;
+        }
+
+        private void PollLog()
+        {
+            while (true)
+            {
+                Thread.Sleep(LogPollMilliseconds);
+                lock (_outputLock)
+                {
+                    if (!_showsLog)
+                    {
+                        _logPoller = null;
+                        return;
+                    }
+                    ShowNewLog();
+                }
             }
         }
 
@@ -57,7 +120,10 @@ namespace OsNet.Platform
             {
                 fixed (char* chars = text)
                     Nucleus.Log(chars, text.Length);
-                _screen?.Write(text);
+                if (_showsLog)
+                    ShowNewLog();
+                else
+                    _screen?.Write(text);
             }
         }
 

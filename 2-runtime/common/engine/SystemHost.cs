@@ -121,6 +121,12 @@ namespace OsNet.Kernel.Execution
         /// <summary>OsNetHost_Log: one block of text into the nucleus log.</summary>
         public static void WriteLog(char* text, int length) => Log.Write(text, length);
 
+        /// <summary>OsNetHost_LogRead: the log's history from <paramref name="position"/> on, as <see cref="Log.ReadHistory"/>.</summary>
+        public static int ReadLog(byte* buffer, int count, ulong* position) => Log.ReadHistory(buffer, count, position);
+
+        /// <summary>OsNetHost_LogScreenOnly: 1 when the screen is the log's only output (no UART), so the host's terminal shows the log.</summary>
+        public static int LogScreenOnly() => Log.ScreenOnly ? 1 : 0;
+
         /// <summary>OsNetHost_PowerOff, once the host has stopped its services.</summary>
         public static void PowerOff() => Platform.Machine.PowerOff();
 

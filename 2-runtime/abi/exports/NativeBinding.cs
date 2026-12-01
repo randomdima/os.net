@@ -104,6 +104,8 @@ namespace OsNet.Kernel.Execution
         {
             "OsNetHost_CommandLine" => (delegate*<char*, int, int>)&SystemHost.CommandLine,
             "OsNetHost_Log" => (delegate*<char*, int, void>)&SystemHost.WriteLog,
+            "OsNetHost_LogRead" => (delegate*<byte*, int, ulong*, int>)&SystemHost.ReadLog,
+            "OsNetHost_LogScreenOnly" => (delegate*<int>)&SystemHost.LogScreenOnly,
             "OsNetHost_PowerOff" => (delegate*<void>)&SystemHost.PowerOff,
             "OsNetHost_Reboot" => (delegate*<void>)&SystemHost.Reboot,
             "OsNetHost_ReturnConsole" => (delegate*<void>)&SystemHost.ReturnConsole,

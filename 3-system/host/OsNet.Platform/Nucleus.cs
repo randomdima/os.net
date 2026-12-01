@@ -14,6 +14,14 @@ namespace OsNet.Platform
         [DllImport("osnet", EntryPoint = "OsNetHost_Log")]
         public static extern void Log(char* text, int length);
 
+        /// <summary>The log's history from <paramref name="position"/> on (its oldest byte if that is gone), advancing it; bytes copied, 0 if nothing is newer.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_LogRead")]
+        public static extern int LogRead(byte* buffer, int count, ulong* position);
+
+        /// <summary>1 when the screen is the log's only output (no serial port).</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_LogScreenOnly")]
+        public static extern int LogScreenOnly();
+
         /// <summary>The next typed character, waiting for it; -1 while the console belongs to another thread.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_ConsoleRead")]
         public static extern int ConsoleRead();

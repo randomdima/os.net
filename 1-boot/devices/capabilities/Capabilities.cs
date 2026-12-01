@@ -330,7 +330,7 @@ namespace OsNet.Kernel.Platform
 
         // ---- framebuffer ----
 
-        /// <summary>OsNetCap_FramebufferClaim: the boot framebuffer, for the host's terminal; from now on the nucleus log is serial-only.</summary>
+        /// <summary>OsNetCap_FramebufferClaim: the boot framebuffer, for the host's terminal; from now on the nucleus log is serial-only, or the terminal's to show.</summary>
         /// <returns>0, or -1 if there is no framebuffer or it is claimed already.</returns>
         public static int FramebufferClaim(Console.FramebufferInfo* info) => Diagnostics.Log.ClaimScreen(info) ? 0 : -1;
 

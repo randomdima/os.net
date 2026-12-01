@@ -32,7 +32,8 @@ namespace OsNet.Qemu
               --expect=poweroff|reboot|prompt
                                    (test) poweroff (the default): the guest powers off through ACPI; reboot: it resets
                                    (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
-                                   screen and the guest is still up 30 s later
+                                   screen and the guest is still up 30 s later (with --device, beside the boot's
+                                   and the host's log lines)
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -56,6 +57,12 @@ namespace OsNet.Qemu
 
         /// <summary>The host's shell prompt (3-system's ShellSession), as the screen reads back: trailing spaces cut.</summary>
         private const string Prompt = "os.net>";
+
+        /// <summary>
+        /// What the host's terminal must show beside the prompt on a machine without serial, where the screen is the log
+        /// (Hardware-Plan.md H1): a nucleus line from before it took the screen, and a host line logged after.
+        /// </summary>
+        private static readonly string[] ScreenOnlyLog = ["os.net: boot ok", "OsNet.Host.ShellService: Shell ready"];
 
         [GeneratedRegex(@"^\[test\] summary: [0-9]+ passed, 0 failed", RegexOptions.Multiline)]
         private static partial Regex TestsPassed();
@@ -202,7 +209,7 @@ namespace OsNet.Qemu
                 ? new ScreenText(Path.Combine(RepositoryRoot(), "common/third_party/fonts/terminus/ter-v16n.psf")) : null;
             var qmp = new Qmp(qmpPath);
             using var monitor = new HumanMonitor(monitorPath);
-            string screenText = null, screenFailure = null;
+            string screenText = null, screenFailure = null, missingLog = null;
             bool stayedUp = false;
 
             int status;
@@ -245,7 +252,8 @@ namespace OsNet.Qemu
                                 promptSeenAt = clock.Elapsed.TotalSeconds;
                             else if (clock.Elapsed.TotalSeconds - promptSeenAt >= StayUpSeconds)
                             {
-                                stayedUp = true;
+                                missingLog = machine.Device ? ScreenOnlyLog.FirstOrDefault(line => !screenText.Contains(line, StringComparison.Ordinal)) : null;
+                                stayedUp = missingLog == null;
                                 KillAndWait(qemu);
                                 status = 0;
                                 break;
@@ -291,6 +299,7 @@ namespace OsNet.Qemu
             }
             Console.WriteLine(passed ? $"qemu: PASS ({(stayedUp ? $"up {StayUpSeconds:F0} s with the prompt on screen" : reason)})"
                 : screenFailure != null ? $"qemu: FAIL (the screen shows \"{screenFailure}\")"
+                : missingLog != null ? $"qemu: FAIL (the prompt, but not the log: no \"{missingLog}\" on the screen)"
                 : status switch
                 {
                     GuestFailed => "qemu: FAIL (kernel reported failure)",

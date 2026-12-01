@@ -7,7 +7,8 @@ namespace OsNet.Kernel.Console
     /// <summary>
     /// The nucleus's minimal text console on the boot framebuffer, for boot, panics and the recovery shell: a grid of
     /// font cells with a cursor, scrolling, and a minimal control set (<c>\n</c>, <c>\r</c>, <c>\b</c>, <c>\t</c>).
-    /// While the host's terminal holds the framebuffer (<see cref="Claim"/>), the nucleus log is serial-only.
+    /// While the host's terminal holds the framebuffer (<see cref="Claim"/>), the nucleus log is serial-only, or, without
+    /// serial, the terminal's to show (<see cref="Diagnostics.Log.ReadHistory"/>).
     /// </summary>
     /// <remarks>
     /// <para>Pixels are drawn into a RAM shadow buffer and mirrored to the framebuffer, which is mapped
