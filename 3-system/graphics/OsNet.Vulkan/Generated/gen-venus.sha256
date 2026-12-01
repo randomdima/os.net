@@ -1,0 +1,9 @@
+7bf4708051060eedc59fd0dfa3383ad50ed2dd68b52189e7aa0eaec1f7e557bc  3-system/graphics/OsNet.Vulkan/Generated/VenusProtocol.g.cs
+dfb71f031a8da41f627b73f21e7f3cb20cfd9b1a75fe4b1b7a5f12eddf8af050  3-system/graphics/OsNet.Vulkan/Generated/Vulkan.g.cs
+377afbf46498c91909834c557b4adf38937344e0034316ee312ef7c97ad01059  3-system/graphics/tools/gen-venus/gen-venus.py
+e1e5ffede3e6bf181080607768bbc499feb61922330e2e82ecb0372b7f6eeb0c  3-system/graphics/tools/gen-venus/venus-subset.txt
+e07044156ac5c3463e7dd3cfb6d1ef8bf0618b3c65ce2b180facdabcca064fe3  3-system/graphics/tools/venus-protocol/scripts/vkxml.py
+8970452fc429ba0afde83eb4d9d725e9e4144ee82e203e64cfff5e421c0f4bb6  3-system/graphics/tools/venus-protocol/scripts/vn_protocol.py
+2451e5dcc5306f604c52da48a8cc883a24de708dd86f38bbb035d29a753a0474  3-system/graphics/tools/venus-protocol/xmls/VK_EXT_command_serialization.xml
+d92839bc728fa9ad9a7decdc6b91df6fa1a0fb26cffae4009865f18a789e0535  3-system/graphics/tools/venus-protocol/xmls/VK_MESA_venus_protocol.xml
+264d0d7350e37d70c82407fb430d085040fc01a9a961d43dec8c2d6ed1dfd183  3-system/graphics/tools/venus-protocol/xmls/vk.xml

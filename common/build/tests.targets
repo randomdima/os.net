@@ -33,11 +33,22 @@
     <Exec Command="$(_RunFile) common/build/tree-check.cs" />
   </Target>
 
+  <!-- The Venus generator (gen-venus.py, Python over venus-protocol's own analysis; Build-Plan.md §3) and what it reads and
+       writes: VenusProtocol records their hashes in the stamp, and HostTest fails when one changed, an input without
+       regenerating or an output by hand. -->
+  <PropertyGroup>
+    <_VenusGeneratorFiles>3-system/graphics/tools/venus-protocol/xmls/*.xml;3-system/graphics/tools/venus-protocol/scripts/*.py;3-system/graphics/tools/gen-venus/gen-venus.py;3-system/graphics/tools/gen-venus/venus-subset.txt;3-system/graphics/OsNet.Vulkan/Generated/*.g.cs</_VenusGeneratorFiles>
+    <VenusStamp>3-system/graphics/OsNet.Vulkan/Generated/gen-venus.sha256</VenusStamp>
+  </PropertyGroup>
+
   <!-- Each layer's unit tests on stock .NET. The generated Vulkan types and Venus encoder
-       (3-system/graphics/OsNet.Vulkan/Generated) must match what gen-venus.py makes from venus-protocol (VenusProtocol
-       regenerates them); the GPU harness's image comparison and baseline rules are checked on synthetic data. -->
+       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated; the GPU harness's image
+       comparison and baseline rules are checked on synthetic data. -->
   <Target Name="HostTest">
-    <Exec Command="python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py --check" />
+    <ItemGroup>
+      <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
+    </ItemGroup>
+    <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" Check="true" Hint="regenerate with dotnet build -t:VenusProtocol (needs python3)" />
     <Exec Command="python3 -I 4-apps/graphics/tests/harness/gpu_harness.py self-test" />
     <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
   </Target>
@@ -169,6 +180,11 @@
 
   <Target Name="VenusProtocol">
     <Exec Command="python3 -I 3-system/graphics/tools/gen-venus/gen-venus.py" />
+    <!-- Globbed after the generator ran, so a new output file is in the stamp. -->
+    <ItemGroup>
+      <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
+    </ItemGroup>
+    <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" />
   </Target>
 
   <!-- `dotnet clean`: the projects' outputs (the Traversal SDK), then the images and logs. The fetched sources and the

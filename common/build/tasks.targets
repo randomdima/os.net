@@ -98,4 +98,38 @@
       ]]></Code>
     </Task>
   </UsingTask>
+
+  <!-- A SHA-256 stamp of Files (`HASH  PATH` lines, sorted by path, as sha256sum prints them): written, or with Check
+       compared, failing with the files whose hash changed and Hint. -->
+  <UsingTask TaskName="OsNetHashStamp" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Stamp Required="true" />
+      <Check ParameterType="System.Boolean" />
+      <Hint />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var lines = new System.Collections.Generic.SortedDictionary<string, string>(System.StringComparer.Ordinal);
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            foreach (var file in Files)
+                lines[file.ItemSpec.Replace('\\', '/')] = System.BitConverter.ToString(sha.ComputeHash(System.IO.File.ReadAllBytes(file.ItemSpec))).Replace("-", "").ToLowerInvariant();
+        var text = string.Concat(lines.Select(l => l.Value + "  " + l.Key + "\n"));
+        if (!Check)
+        {
+            System.IO.File.WriteAllText(Stamp, text);
+            return true;
+        }
+        var recorded = new System.Collections.Generic.Dictionary<string, string>();
+        if (System.IO.File.Exists(Stamp))
+            foreach (var line in System.IO.File.ReadAllLines(Stamp))
+                recorded[line.Substring(66)] = line.Substring(0, 64);
+        var changed = lines.Where(l => !recorded.TryGetValue(l.Key, out var hash) || hash != l.Value).Select(l => l.Key)
+            .Concat(recorded.Keys.Where(k => !lines.ContainsKey(k))).ToList();
+        if (changed.Count > 0)
+            Log.LogError("stale: " + string.Join(", ", changed) + (string.IsNullOrEmpty(Hint) ? "" : "; " + Hint));
+        return changed.Count == 0;
+      ]]></Code>
+    </Task>
+  </UsingTask>
 </Project>

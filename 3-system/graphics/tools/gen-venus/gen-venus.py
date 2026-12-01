@@ -8,8 +8,9 @@
 # Its statement strings are C; `cs()` rewrites the few forms they take into C#. The C names (vn_encode_*) are kept,
 # so the output can be read side by side with venus-protocol's vn_protocol_driver_*.h.
 #
-#   3-system/graphics/tools/gen-venus/gen-venus.py            regenerate 3-system/graphics/OsNet.Vulkan/Generated/*.g.cs
-#   3-system/graphics/tools/gen-venus/gen-venus.py --check    fail if they differ from what would be generated (dotnet build -t:HostTest)
+#   3-system/graphics/tools/gen-venus/gen-venus.py            regenerate 3-system/graphics/OsNet.Vulkan/Generated/*.g.cs (dotnet build -t:VenusProtocol,
+#                                                             which also records the hashes dotnet build -t:HostTest checks)
+#   3-system/graphics/tools/gen-venus/gen-venus.py --check    fail if they differ from what would be generated
 
 import argparse
 import re

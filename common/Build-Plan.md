@@ -77,6 +77,7 @@ Each stage keeps the build working and is committed when its gate is green.
   - `qemu.sh`'s NMI goes through `common/tools/qemu-monitor.cs`.
 
   At the root, a bare `dotnet run tool.cs` takes `OsNet.proj` for the project to run, so the tools' shebang line is `dotnet run --file` (Engineering-Notes). Gate: `CheckFast` (unit tests; 168 kernel tests, the network ones against the new echo server) and `SystemTest` (61 steps) pass.
+- **M5 (done).** `VenusProtocol` runs `gen-venus.py`, then writes `3-system/graphics/OsNet.Vulkan/Generated/gen-venus.sha256`: the SHA-256 of venus-protocol's XML and scripts, the subset, the script and the two generated files, in `sha256sum`'s format. `HostTest` checks it with an inline task (`OsNetHashStamp`, `tasks.targets`) and names each file that changed. Regenerating rewrote neither generated file. `HostTest` passes, and fails on a line added to `VK_MESA_venus_protocol.xml` or to `Vulkan.g.cs`. A change to the script itself, even a comment, now needs a `VenusProtocol` run, as a change to its inputs always did.
 
 ## 7. Risks
 
