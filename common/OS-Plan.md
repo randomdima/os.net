@@ -797,10 +797,10 @@ Each phase ends with `dotnet build -t:Check` green on BIOS and UEFI. A phase als
 - **Exit criteria:** an isolated app talks to shared services through the same contracts; its crash or leaks cannot affect the other apps or the host.
 
 ### Later
-- **Real hardware:**
-  - **First:** one lab machine boots from USB to the host's shell, logging on serial where it has a port and on the framebuffer console otherwise (Tech-Debt T23).
+- **Real hardware** ([Hardware-Plan.md](Hardware-Plan.md); the first machine is a Ryzen 7 255 mini PC):
+  - **First:** it boots from USB to the host, logging on the framebuffer console since it has no serial port (Tech-Debt T23). It then gets an address on Ethernet by DHCP and serves an admin page for runtime diagnostics.
     - It tests the nucleus's assumptions about firmware, ACPI, APIC and SMP for far less than the GPU's hardware track, so it is worth doing before GPU-Plan G0.
-  - **Then:** uACPI, NVMe or AHCI, xHCI and HID.
+  - **Then:** the rest of that machine, stage by stage: storage (NVMe), USB and HID, ACPI's runtime (AML), graphics, audio, and the remaining devices.
 - **TLS:** managed ciphers and keys.
 - **Isolation beyond type universes:** ring 3 domains or per-universe page tables behind the same contracts; quotas per universe (Tech-Debt C33); refusing unverifiable IL in isolated apps, so `unsafe` code cannot forge references; an asynchronous copying transport with cancellation (E28).
 - **Self-hosting:** ILC running on os.net and rebuilding its own boot image.

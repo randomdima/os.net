@@ -8,6 +8,7 @@
 | [OS-Research.md](OS-Research.md) | Background research and measurements |
 | [Engineering-Notes.md](Engineering-Notes.md) | Gotchas, debugging switches, measuring recipes, this machine's facts |
 | [Restructure-Plan.md](Restructure-Plan.md) | The layer and slice layout, its rules and the move |
+| [Hardware-Plan.md](Hardware-Plan.md) | The first real machine (a Ryzen 7 255 mini PC): booting, Ethernet and the admin page first, then the whole device |
 
 | Folder | What |
 |---|---|
