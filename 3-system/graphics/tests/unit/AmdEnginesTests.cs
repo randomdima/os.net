@@ -27,7 +27,7 @@ namespace OsNet.Kernel.HostTests
         private static GpuFirmware Firmware() => GpuFirmware.Load(FirmwareStore.FromArchive("test.tar", AmdFirmwareTests.Archive()), Gc1101, Mp1304, Sdma601);
 
         private static AmdGpuOptions Engines(GpuHandOff previous = GpuHandOff.FirmwareState)
-            => new() { Engines = true, Firmware = Firmware(), Previous = previous, Timeouts = Fast };
+            => new() { Engines = true, Firmware = Firmware(), Previous = previous, Timeouts = Fast, SystemMemoryBytes = AmdGpuTests.SystemMemoryBytes };
 
         [Fact]
         public void StartsTheEnginesInAmdgpusOrder()
@@ -37,7 +37,7 @@ namespace OsNet.Kernel.HostTests
             GpuFirmware firmware = Firmware();
             try
             {
-                using (AmdGpu gpu = AmdGpu.Start(model, log.Add, new AmdGpuOptions { Engines = true, Firmware = firmware, Timeouts = Fast }))
+                using (AmdGpu gpu = AmdGpu.Start(model, log.Add, new AmdGpuOptions { Engines = true, Firmware = firmware, Timeouts = Fast, SystemMemoryBytes = AmdGpuTests.SystemMemoryBytes }))
                 {
                     // The PSP: one ring, LOAD_TOC, SETUP_TMR, every image in GpuFirmware's order, then AUTOLOAD_RLC (Bringup 19-25).
                     Assert.Equal(["mailbox 0x20000"], model.PspLog.Where(l => l.StartsWith("mailbox", StringComparison.Ordinal)));
@@ -103,7 +103,7 @@ namespace OsNet.Kernel.HostTests
                 Assert.NotEqual(0u, model.Get(g.CP_ME_CNTL) & GcRegisters.CP_ME_CNTL__ME_HALT_MASK);
                 Assert.NotEqual(0u, model.Get(g.CP_MEC_CNTL) & GcRegisters.CP_MEC_CNTL__MEC_ME1_HALT_MASK);
                 Assert.NotEqual(0u, model.Get(g.SDMA_F32_CNTL(0)) & GcRegisters.SDMA_F32_CNTL__HALT_MASK);
-                Assert.Equal(0, model.LiveDmaBlocks);
+                Assert.Equal(0, model.KeptBlocks);
                 AssertPutBack(model);
                 Assert.Contains(log, l => l == "amdgpu: engines: stopped, leaving EnginesStopped");
             }
@@ -127,7 +127,7 @@ namespace OsNet.Kernel.HostTests
             GpuFirmware firmware = FirmwareStore.Open(archive) is { } store ? GpuFirmware.Load(store, model.Discovery) : Firmware();
             try
             {
-                using (AmdGpu.Start(model, log.Add, new AmdGpuOptions { Engines = true, Firmware = firmware, Timeouts = Fast }))
+                using (AmdGpu.Start(model, log.Add, new AmdGpuOptions { Engines = true, Firmware = firmware, Timeouts = Fast, SystemMemoryBytes = AmdGpuTests.SystemMemoryBytes }))
                 {
                 }
                 string[] steps =
@@ -204,7 +204,7 @@ namespace OsNet.Kernel.HostTests
                 Assert.Equal(0, model.UnpoweredAccesses);
                 Assert.False(model.TmrRegistered && !model.PspSilent.Contains(PspCommand.DestroyTmr));
                 Assert.False(model.RingRegistered);
-                Assert.Equal(0, model.LiveDmaBlocks);
+                Assert.Equal(0, model.KeptBlocks);
                 AssertPutBack(model);
                 Assert.Contains(log, l => l.StartsWith("amdgpu: engines: stopped, leaving ", StringComparison.Ordinal));
             }
@@ -258,7 +258,7 @@ namespace OsNet.Kernel.HostTests
                 Assert.Contains(log, l => l == "amdgpu: engines: stopped, leaving Unclean (failed: the CP's halt)");
                 Assert.Contains(log, l => l.Contains("its system memory stays mapped and allocated", StringComparison.Ordinal));
                 Assert.False(model.RingRegistered);
-                Assert.NotEqual(0, model.LiveDmaBlocks);
+                Assert.Equal(1, model.KeptBlocks);
             }
             finally
             {
@@ -355,7 +355,7 @@ namespace OsNet.Kernel.HostTests
             var model = new AmdGpuModel();
             try
             {
-                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, new AmdGpuOptions { Engines = true, Timeouts = Fast }));
+                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, new AmdGpuOptions { Engines = true, Timeouts = Fast, SystemMemoryBytes = AmdGpuTests.SystemMemoryBytes }));
                 Assert.Contains("no firmware", stopped.Message);
                 Assert.Empty(model.PspLog);
                 Assert.Empty(model.SmuMessagesSent);

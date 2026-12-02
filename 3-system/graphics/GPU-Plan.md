@@ -231,7 +231,7 @@ The GPU does not run without AMD's firmware for the PSP, SMU, RLC, CP/MEC, MES, 
 
 The GPU work runs before Runtime-Perf-Plan.md. These rules let that plan land later without re-examining GPU code:
 
-- **Device-visible memory never lives on the GC heap.** Anything a GPU or virtio-gpu reads or writes comes from DMA buffers. That covers command rings, resources, staging, fences, blobs and the host-visible region. A future compacting collector with precise roots (Runtime-Perf-Plan S4) then cannot move memory under a device.
+- **Device memory is pinned and owned by its driver; it never moves and outlives the device's use of it** (OS-Plan D72). Anything a GPU or virtio-gpu reads or writes is either DMA memory, memory the device brings (a BAR, the carve-out), or a pinned GC array its driver holds and gives the device once by its frames (`OsNetCap_PhysicalRuns`). That covers command rings, resources, staging, fences, blobs and the host-visible region. A compacting collector (Runtime-Perf-Plan S4) never moves a pinned object, and the GC heap's pages stay mapped to the same frames for the whole boot, so nothing moves under a device; the driver lets go only after the device stops using the memory, and keeps it for the rest of the boot when it cannot prove that. The AMD driver's system memory is such an array (GPU-Device-Plan §3.5); virtio-gpu still uses DMA buffers. *(Until 2026-12-02 the rule was "device-visible memory never lives on the GC heap"; the user replaced it, since per-allocation DMA memory and GART updates were the workarounds it forced.)*
 - **No allocations per frame or per submission:**
   - command recording, submission, fence waits and presentation reuse pooled objects;
   - collection pauses then cost headroom, never stutter.

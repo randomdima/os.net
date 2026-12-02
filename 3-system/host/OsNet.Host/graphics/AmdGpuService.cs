@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using OsNet.Drivers.Amd;
 using OsNet.Drivers.Amd.Discovery;
 using OsNet.Drivers.Amd.Firmware;
+using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Probe;
 using OsNet.Drivers.Amd.Registers;
 using OsNet.Drivers.Hardware;
@@ -31,6 +32,9 @@ namespace OsNet.Host
     {
         /// <summary>The dry run's carve-out: room for the firmware framebuffer's reservation, the top's, the GART's table and a 4 MiB TMR.</summary>
         private const int DryRunCarveOutMiB = 32;
+
+        /// <summary>The dry run's system-memory block: the IH's ring, the PSP's private buffer and the firmware images, with room to spare.</summary>
+        private const ulong DryRunSystemMemoryBytes = 16UL << 20;
 
         private readonly Lock _lock = new Lock();
         private readonly ILogger _log = loggers.CreateLogger("OsNet.Drivers.Amd");
@@ -91,7 +95,7 @@ namespace OsNet.Host
                     output?.WriteLine($"gpu: amd: {_failure}");
                     return false;
                 }
-                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware, Previous = _handOff };
+                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes() };
                 try
                 {
                     _gpu = AmdGpu.Start(hardware, line =>
@@ -112,6 +116,10 @@ namespace OsNet.Host
             }
         }
 
+
+        /// <summary><c>Gpu.Amd.SystemMemoryMiB=N</c> on the command line, else <see cref="SystemMemoryHeap.DefaultBytes"/>.</summary>
+        private ulong SystemMemoryBytes()
+            => ulong.TryParse(configuration["Gpu:Amd:SystemMemoryMiB"], out ulong mib) && mib > 0 ? mib << 20 : SystemMemoryHeap.DefaultBytes;
 
         public void Stop(TextWriter output)
         {
@@ -165,7 +173,7 @@ namespace OsNet.Host
                     output.WriteLine($"gpu: amd dry-run: {refusal}");
                     return false;
                 }
-                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware };
+                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware, SystemMemoryBytes = DryRunSystemMemoryBytes };
                 AmdGpu gpu;
                 try
                 {
@@ -181,7 +189,7 @@ namespace OsNet.Host
                     output.WriteLine($"  {line}");
                 gpu.Dispose();
                 output.WriteLine($"gpu: amd dry-run: {(engines ? "engines running" : "running")}; {model.PspCommands.Count} PSP commands, {model.SmuMessagesSent.Count} SMU messages; " +
-                                 $"stopped, leaving {gpu.LeftBehind}, {model.LiveDmaBlocks} DMA blocks held; " +
+                                 $"stopped, leaving {gpu.LeftBehind}, {model.KeptBlocks} system-memory blocks kept; " +
                                  $"{(model.Violations.Count == 0 ? "no protocol error" : string.Join("; ", model.Violations))}");
                 return model.Violations.Count == 0;
             }

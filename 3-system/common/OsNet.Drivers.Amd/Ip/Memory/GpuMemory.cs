@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Threading;
 using OsNet.Drivers.Hardware;
 
@@ -9,22 +10,32 @@ namespace OsNet.Drivers.Amd.Memory
     {
         /// <summary>The carve-out: reached by the GPU through MMHUB's system aperture, untranslated and unsnooped; mapped write-combining by the CPU.</summary>
         CarveOut,
-        /// <summary>System memory the CPU maps write-back, reached by the GPU through VMID 0's GART, snooped.</summary>
+        /// <summary>The driver's pinned block of system memory (<see cref="SystemMemoryHeap"/>), reached by the GPU through VMID 0's GART, snooped; write-back for the CPU.</summary>
         System,
     }
 
     /// <summary>
-    /// A block of GPU-visible memory, owned until disposed: its address in VMID 0 and the CPU's view of it, never on the GC
-    /// heap (GPU-Plan.md §4.5a). Disposing unmaps it from the GPU before the memory is reused (§4.4).
+    /// A block of GPU-visible memory, owned until disposed: its address in VMID 0 and the CPU's view of it, as managed
+    /// memory (<see cref="Memory"/>) and as a pointer (<see cref="At"/>, for an ABI such as <c>vkMapMemory</c>). Both heaps
+    /// hand these out alike; disposing gives the range back to its heap, once nothing on the GPU uses it (§4.4).
     /// </summary>
+    /// <remarks>
+    /// <para>Device memory is pinned and owned by its driver: it never moves and outlives the device's use of it
+    /// (GPU-Plan.md §4.5a, OS-Plan.md D72). The carve-out is the firmware's; system memory is a slice of the driver's pinned
+    /// GC array, so <see cref="Memory"/> is that array's own memory.</para>
+    /// <para>CPU reads of the carve-out are slow: it is mapped write-combining, uncached, so plain loads ran at 126 MiB/s
+    /// on the 780M and streaming loads at 7.2 GiB/s, against 12 GiB/s for writes (GPU-Device-Plan.md R5). Write it, or
+    /// read it with streaming loads; what the CPU reads back belongs in system memory.</para>
+    /// </remarks>
     public sealed unsafe class GpuMemory : IDisposable
     {
         private readonly Action<GpuMemory> _release;
         private readonly byte* _cpu;
+        private readonly Memory<byte> _memory;
         private int _released;
 
         internal GpuMemory(GpuMemoryKind kind, ulong gpuAddress, ulong physical, ulong length, byte* cpu, MemoryCaching cpuCaching,
-            string owner, Action<GpuMemory> release)
+            string owner, Action<GpuMemory> release, Memory<byte> memory = default)
         {
             Kind = kind;
             GpuAddress = gpuAddress;
@@ -34,14 +45,18 @@ namespace OsNet.Drivers.Amd.Memory
             CpuCaching = cpuCaching;
             Owner = owner;
             _release = release;
+            _memory = memory.IsEmpty && length <= int.MaxValue ? new PointerMemory(cpu, (int)length).Memory : memory;
         }
 
         public GpuMemoryKind Kind { get; }
 
-        /// <summary>The first byte's address in VMID 0.</summary>
+        /// <summary>The first byte's address in VMID 0; the block is contiguous there.</summary>
         public ulong GpuAddress { get; }
 
-        /// <summary>The first byte's physical address; the block is contiguous in both address spaces.</summary>
+        /// <summary>
+        /// The first byte's physical address. Carve-out memory is physically contiguous; system memory only page by page
+        /// (the GART makes it contiguous for the GPU), so this is its first page's.
+        /// </summary>
         public ulong Physical { get; }
 
         public ulong Length { get; }
@@ -52,7 +67,17 @@ namespace OsNet.Drivers.Amd.Memory
 
         public bool IsReleased => Volatile.Read(ref _released) != 0;
 
-        /// <summary>The CPU's view of [<paramref name="offset"/>, + <paramref name="bytes"/>).</summary>
+        /// <summary>The CPU's view, as managed memory: valid until disposed.</summary>
+        public Memory<byte> Memory
+        {
+            get
+            {
+                ObjectDisposedException.ThrowIf(IsReleased, this);
+                return _memory;
+            }
+        }
+
+        /// <summary>The CPU's view of [<paramref name="offset"/>, + <paramref name="bytes"/>), as a pointer: stable, since the memory never moves.</summary>
         /// <exception cref="ArgumentOutOfRangeException">The range is not inside the block.</exception>
         public byte* At(ulong offset, ulong bytes)
         {
@@ -69,40 +94,21 @@ namespace OsNet.Drivers.Amd.Memory
             if (Interlocked.Exchange(ref _released, 1) == 0)
                 _release(this);
         }
-    }
 
-    /// <summary>
-    /// Physically contiguous system memory for the GPU, zeroed and mapped write-back: the nucleus's DMA memory
-    /// (<see cref="DmaBuffer"/>) on the machine, native memory in the unit tests.
-    /// </summary>
-    public interface IDmaAllocator
-    {
-        /// <exception cref="OutOfMemoryException">No contiguous run of that size is free.</exception>
-        DmaPages Allocate(int bytes);
-    }
-
-    /// <summary>A run of DMA memory from an <see cref="IDmaAllocator"/>: page-aligned in both address spaces.</summary>
-    public sealed unsafe class DmaPages(byte* pointer, ulong physical, int length, Action free) : IDisposable
-    {
-        private Action _free = free;
-
-        public byte* Pointer { get; } = pointer;
-        public ulong Physical { get; } = physical;
-        public int Length { get; } = length;
-
-        /// <summary>Gives the memory back: only once no device can touch it.</summary>
-        public void Dispose() => Interlocked.Exchange(ref _free, null)?.Invoke();
-    }
-
-    /// <summary>The nucleus's DMA memory (<c>OsNetCap_DmaAllocate</c>): zeroed, contiguous, write-back, frame-aligned.</summary>
-    public sealed unsafe class NucleusDma : IDmaAllocator
-    {
-        public static readonly NucleusDma Instance = new();
-
-        public DmaPages Allocate(int bytes)
+        /// <summary>Memory that never moves, by its pointer: the carve-out's mapping.</summary>
+        private sealed class PointerMemory(byte* pointer, int length) : MemoryManager<byte>
         {
-            DmaBuffer buffer = DmaBuffer.Allocate(bytes);
-            return new DmaPages(buffer.Pointer, buffer.Physical, buffer.Length, buffer.Dispose);
+            public override Span<byte> GetSpan() => new Span<byte>(pointer, length);
+
+            public override MemoryHandle Pin(int elementIndex = 0) => new MemoryHandle(pointer + elementIndex);
+
+            public override void Unpin()
+            {
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+            }
         }
     }
 }

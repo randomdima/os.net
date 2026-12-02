@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using OsNet.Drivers.Hardware;
 
@@ -73,18 +74,33 @@ namespace OsNet.Drivers.Amd.Memory
         /// <summary>Maps <paramref name="bytes"/> of contiguous memory at <paramref name="physical"/> and returns their GPU address, aligned to <paramref name="alignment"/>.</summary>
         /// <exception cref="OutOfMemoryException">No free range of the GART holds them.</exception>
         public ulong Map(ulong physical, ulong bytes, PteFlags flags, MemoryType type, ulong alignment = PageTableEntry.PageSize)
+            => Map([new PhysicalRun(physical, (bytes + PageTableEntry.PageSize - 1) & ~(PageTableEntry.PageSize - 1))], flags, type, alignment);
+
+        /// <summary>
+        /// Maps <paramref name="runs"/>, whole pages each, one after another at one GPU address, aligned to
+        /// <paramref name="alignment"/>, and returns it: memory contiguous for the GPU that is not physically. One flush.
+        /// </summary>
+        /// <exception cref="OutOfMemoryException">No free range of the GART holds them.</exception>
+        public ulong Map(IReadOnlyList<PhysicalRun> runs, PteFlags flags, MemoryType type, ulong alignment = PageTableEntry.PageSize)
         {
-            if (physical % PageTableEntry.PageSize != 0)
-                throw new ArgumentException("only whole pages are mapped", nameof(physical));
-            ulong pages = (bytes + PageTableEntry.PageSize - 1) / PageTableEntry.PageSize;
+            ulong bytes = 0;
+            foreach (PhysicalRun run in runs)
+            {
+                if (run.Physical % PageTableEntry.PageSize != 0 || run.Length % PageTableEntry.PageSize != 0 || run.Length == 0)
+                    throw new ArgumentException("only whole pages are mapped", nameof(runs));
+                bytes += run.Length;
+            }
             lock (_lock)
             {
-                ulong offset = _ranges.Allocate(pages * PageTableEntry.PageSize, Math.Max(alignment, PageTableEntry.PageSize), fromTop: false);
+                ulong offset = _ranges.Allocate(bytes, Math.Max(alignment, PageTableEntry.PageSize), fromTop: false);
                 if (offset == RangeAllocator.None)
                     throw new OutOfMemoryException($"no {bytes >> 10} KiB free in the {Size >> 20} MiB GART");
-                ulong* entries = (ulong*)_table.At(offset / PageTableEntry.PageSize * 8, pages * 8);
-                for (ulong i = 0; i < pages; i++)
-                    Volatile.Write(ref entries[i], PageTableEntry.Encode(physical + i * PageTableEntry.PageSize, flags, type));
+                ulong* entries = (ulong*)_table.At(offset / PageTableEntry.PageSize * 8, bytes / PageTableEntry.PageSize * 8);
+                foreach (PhysicalRun run in runs)
+                {
+                    for (ulong page = 0; page < run.Length; page += PageTableEntry.PageSize)
+                        Volatile.Write(ref *entries++, PageTableEntry.Encode(run.Physical + page, flags, type));
+                }
                 Interlocked.MemoryBarrier();
                 _flushTlb();
                 return Start + offset;
@@ -114,43 +130,6 @@ namespace OsNet.Drivers.Amd.Memory
             if (gpuAddress < Start || gpuAddress > End)
                 throw new ArgumentOutOfRangeException(nameof(gpuAddress));
             return Volatile.Read(ref *(ulong*)_table.At((gpuAddress - Start) / PageTableEntry.PageSize * 8, 8));
-        }
-    }
-
-    /// <summary>
-    /// System memory for the GPU (GPU-Device-Plan.md §3.5's host-visible heap): contiguous DMA memory the CPU maps
-    /// write-back, mapped into the <see cref="Gart"/> system and snooped, uncached in the GPU (amdgpu's GART entries:
-    /// <c>gmc_v11_0_gart_init()</c>'s <c>gart_pte_flags</c> with <c>amdgpu_ttm_tt_pte_flags()</c> for cached pages).
-    /// </summary>
-    public sealed class SystemMemoryHeap(Gart gart, IDmaAllocator dma)
-    {
-        public const PteFlags Flags = PteFlags.Valid | PteFlags.System | PteFlags.Snooped | PteFlags.Readable | PteFlags.Writeable | PteFlags.Executable;
-
-        public Gart Gart => gart;
-
-        /// <exception cref="OutOfMemoryException">No DMA memory, or no room in the GART.</exception>
-        /// <param name="alignment">The GPU address's, a power of two (amdgpu's <c>amdgpu_bo_create_kernel()</c> alignment).</param>
-        public unsafe GpuMemory Allocate(ulong bytes, string owner, ulong alignment = PageTableEntry.PageSize)
-        {
-            if (bytes == 0 || bytes > int.MaxValue)
-                throw new ArgumentOutOfRangeException(nameof(bytes));
-            DmaPages pages = dma.Allocate((int)((bytes + PageTableEntry.PageSize - 1) & ~(PageTableEntry.PageSize - 1)));
-            ulong gpu;
-            try
-            {
-                gpu = gart.Map(pages.Physical, (ulong)pages.Length, Flags, MemoryType.Uncached, alignment);
-            }
-            catch
-            {
-                pages.Dispose();
-                throw;
-            }
-            return new GpuMemory(GpuMemoryKind.System, gpu, pages.Physical, (ulong)pages.Length, pages.Pointer, MemoryCaching.WriteBack, owner,
-                memory =>
-                {
-                    gart.Unmap(memory.GpuAddress, memory.Length);
-                    pages.Dispose();
-                });
         }
     }
 }

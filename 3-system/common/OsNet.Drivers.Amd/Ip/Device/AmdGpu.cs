@@ -13,7 +13,7 @@ using OsNet.Drivers.Hardware;
 namespace OsNet.Drivers.Amd
 {
     /// <summary>What the driver needs from the machine: the PCI function's capabilities, or a model of them in the tests.</summary>
-    public interface IAmdGpuHardware : IDisposable
+    public interface IAmdGpuHardware : ISystemMemorySource, IDisposable
     {
         /// <summary>BAR 5, the registers.</summary>
         IRegisterSpace Registers { get; }
@@ -23,13 +23,11 @@ namespace OsNet.Drivers.Amd
         /// <summary>The carve-out at its physical address, write-combining (<c>OsNetCap_PciMapReserved</c>); null if refused.</summary>
         DeviceMemory MapCarveOut(ulong physical, ulong length);
 
-        IDmaAllocator Dma { get; }
-
         /// <summary>MSI-X entry 0, which the IH signals; null without one (the driver then polls).</summary>
         InterruptLine OpenInterrupt();
     }
 
-    /// <summary>The PCI function's own capabilities: BAR 5, the carve-out, DMA memory, MSI-X.</summary>
+    /// <summary>The PCI function's own capabilities: BAR 5, the carve-out, MSI-X, and the frames of the driver's pinned block.</summary>
     /// <remarks>
     /// The command register is never written: bus mastering and memory decoding stay as the firmware left them (on), so
     /// closing the function leaves the display's scanout running (<c>OsNetCap_PciClose</c>, GPU-Device-Plan.md R1).
@@ -39,7 +37,9 @@ namespace OsNet.Drivers.Amd
         public PciFunction Function => function;
         public IRegisterSpace Registers => registers;
         public uint RegistersLength => registers.Length;
-        public IDmaAllocator Dma => NucleusDma.Instance;
+
+        /// <summary>Blocks a GPU may still reach (<see cref="KeepForever"/>): referenced for the rest of the boot.</summary>
+        private static readonly List<byte[]> s_kept = [];
 
         /// <summary>BAR 5 mapped; null if the function has no such BAR.</summary>
         public static PciGpuHardware Open(PciFunction function)
@@ -53,6 +53,14 @@ namespace OsNet.Drivers.Amd
         public DeviceMemory MapCarveOut(ulong physical, ulong length) => function.MapReservedMemory(physical, length, MemoryCaching.WriteCombining);
 
         public InterruptLine OpenInterrupt() => function.OpenMsiX(0);
+
+        public unsafe PhysicalRun[] PhysicalRuns(byte* address, ulong bytes) => Hardware.PhysicalRuns.Of(address, bytes);
+
+        public void KeepForever(byte[] block)
+        {
+            lock (s_kept)
+                s_kept.Add(block);
+        }
 
         public void Dispose() => function.Dispose();
     }
@@ -70,7 +78,8 @@ namespace OsNet.Drivers.Amd
     /// (Bringup §3). amdgpu sends no <c>DisallowGfxOff</c> at init either: GFXOFF stays disallowed until something allows
     /// it, and os.net never sends <c>AllowGfxOff</c> before its power stage.</para>
     /// <para><b>Leaving:</b> <see cref="Dispose"/> stops the IH, unmaps what the GART maps, and writes every register the
-    /// driver changed back to the value it found (<see cref="RegisterLog.PutBack"/>), so a reload, or the next start,
+    /// driver changed back to the value it found (<see cref="RegisterLog.PutBack"/>), and only then lets its pinned
+    /// system memory go (<see cref="SystemMemoryHeap"/>, which it alone owns), so a reload, or the next start,
     /// finds the GPU as the firmware left it, with the display still scanning out. A start that stops on an unexpected
     /// answer leaves the same way.</para>
     /// </remarks>
@@ -100,7 +109,6 @@ namespace OsNet.Drivers.Amd
         private readonly AmdGpuOptions _options;
         private readonly List<IDisposable> _registrations = [];
         private InterruptLine _line;
-        private DmaPages _dummyPage;
         private GpuMemory _scratch;
         private GpuMemory _ring, _writePointer;
         private long _faults;
@@ -133,8 +141,8 @@ namespace OsNet.Drivers.Amd
         /// <summary>The page the system aperture answers for an address it cannot place (amdgpu's <c>mem_scratch</c>).</summary>
         internal ulong ScratchPhysical => _scratch.Physical;
 
-        /// <summary>The page faulting accesses land in (amdgpu's <c>dummy_page_addr</c>).</summary>
-        internal ulong DummyPhysical => _dummyPage.Physical;
+        /// <summary>The page faulting accesses land in (amdgpu's <c>dummy_page_addr</c>): the system-memory block's last.</summary>
+        internal ulong DummyPhysical => SystemMemory.DummyPhysical;
 
         /// <summary>The firmware framebuffer's reservation at the carve-out's start, in bytes.</summary>
         public ulong FirmwareFramebuffer { get; private set; }
@@ -211,21 +219,34 @@ namespace OsNet.Drivers.Amd
             NbioV7_7 nbio = Ip.Nbio(Exchanges);
             nbio.Init();
 
+            _log("amdgpu: system memory: one pinned block (GPU-Device-Plan §3.5, OS-Plan D72)");
+            if (_options.SystemMemoryBytes > GartSize)
+                throw new BringUpStoppedException($"system memory of {_options.SystemMemoryBytes >> 20} MiB does not fit the {GartSize >> 20} MiB GART");
+            try
+            {
+                SystemMemory = SystemMemoryHeap.Create(_options.SystemMemoryBytes, _hardware);
+            }
+            catch (Exception e) when (e is OutOfMemoryException or InvalidOperationException or ArgumentOutOfRangeException)
+            {
+                throw new BringUpStoppedException($"no system memory: {e.Message}");
+            }
+            _log($"  {SystemMemory.Size >> 20} MiB pinned in {SystemMemory.CreateMilliseconds:F1} ms, {SystemMemory.Runs} physical runs; dummy page at 0x{DummyPhysical:x}");
+
             _log("amdgpu: VMID 0 (gmc_v11_0_gart_init, gmc_v11_0_hw_init)");
-            _dummyPage = _hardware.Dma.Allocate((int)PageTableEntry.PageSize);
             GpuMemory scratch = _scratch = CarveOut.Allocate(PageTableEntry.PageSize, PageTableEntry.PageSize, "the system aperture's default page");
             GpuMemory pageTable = CarveOut.Allocate(GartSize / PageTableEntry.PageSize * 8, PageTableEntry.PageSize, "VMID 0's page table");
             // Every change reaches both hubs once the graphics core's is on (amdgpu_gart_invalidate_tlb() flushes every hub).
-            var gart = new Gart(pageTable, GartStart, GartSize, _dummyPage.Physical, () =>
+            var gart = new Gart(pageTable, GartStart, GartSize, DummyPhysical, () =>
             {
                 MemoryHub.FlushTlb();
                 Engines?.GfxHub?.FlushTlb();
             });
             gart.Clear();
             _log($"  GART: {GartSize >> 20} MiB at 0x{gart.Start:x}-0x{gart.End:x}, its table at carve-out 0x{pageTable.GpuAddress - FrameBuffer.Base:x} " +
-                 $"(physical 0x{pageTable.Physical:x}); dummy page at 0x{_dummyPage.Physical:x}, default page at 0x{scratch.Physical:x}");
-            MemoryHub.EnableGart(FrameBuffer, gart, scratch.Physical, _dummyPage.Physical);
-            SystemMemory = new SystemMemoryHeap(gart, _hardware.Dma);
+                 $"(physical 0x{pageTable.Physical:x}); dummy page at 0x{DummyPhysical:x}, default page at 0x{scratch.Physical:x}");
+            MemoryHub.EnableGart(FrameBuffer, gart, scratch.Physical, DummyPhysical);
+            SystemMemory.Map(gart);
+            _log($"  system memory mapped at GPU 0x{SystemMemory.GpuBase:x} in {SystemMemory.MapMilliseconds:F1} ms, one TLB flush");
 
             _log("amdgpu: the IH (ih_v6_0_irq_init)");
             _ring = SystemMemory.Allocate(IhV6_0.RingBytes, "the IH's ring");
@@ -234,7 +255,7 @@ namespace OsNet.Drivers.Amd
             _log(_line != null ? "  MSI-X entry 0 routed" : "  no MSI-X vector: the ring is polled");
             IhV6_0 ih = Ip.InterruptHandler(Exchanges);
             _log($"  ring at GPU 0x{_ring.GpuAddress:x} (physical 0x{_ring.Physical:x}), write pointer at GPU 0x{_writePointer.GpuAddress:x}");
-            ih.Enable(_ring.GpuAddress, IhV6_0.RingBytes, _writePointer.GpuAddress, nbio, _dummyPage.Physical);
+            ih.Enable(_ring.GpuAddress, IhV6_0.RingBytes, _writePointer.GpuAddress, nbio, DummyPhysical);
             Interrupts = new InterruptDispatcher(ih, _ring, _writePointer, _line);
             _registrations.Add(Interrupts.Register(IhClient.Vmc, VmcSources.VM_FAULT, OnFault));
             Interrupts.Start();
@@ -299,6 +320,8 @@ namespace OsNet.Drivers.Amd
                 yield return $"  reserved 0x{offset:x}+{length >> 10} KiB: {why}";
             Gart gart = SystemMemory.Gart;
             yield return $"gart: {gart.Size >> 20} MiB at 0x{gart.Start:x}, {gart.MappedBytes >> 10} KiB mapped; TLB flushes {MemoryHub.Flushes} (last {MemoryHub.LastFlushMicroseconds:F1} µs)";
+            yield return $"system memory: {SystemMemory.Size >> 20} MiB pinned at GPU 0x{SystemMemory.GpuBase:x}, {SystemMemory.Runs} physical runs, " +
+                         $"{SystemMemory.FreeBytes >> 10} KiB free, {SystemMemory.Live} allocations";
             yield return $"ih: ring {IhV6_0.RingBytes >> 10} KiB at 0x{_ring.GpuAddress:x}; MSI-X {(Interrupts.Delivered < 0 ? "none (polled)" : Interrupts.Delivered + " delivered")}, " +
                          $"entries {Interrupts.Entries} (DCN {Interrupts.CountFor(IhClient.Dcn)}, VMC {Interrupts.CountFor(IhClient.Vmc)}), unhandled {Interrupts.Unhandled}, overflows {Interrupts.Overflows}";
             if (Interrupts.LastUnhandled is { } unhandled)
@@ -306,11 +329,15 @@ namespace OsNet.Drivers.Amd
             yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}";
         }
 
-        /// <summary>Stops the IH, unmaps the GART's memory, and puts every register written back; then closes the function.</summary>
+        /// <summary>
+        /// Stops the engines and the IH, frees what they used, unmaps the system-memory block, puts every register written
+        /// back, and only then lets the block go (<see cref="SystemMemoryHeap"/>'s order); then closes the function.
+        /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
+            bool putBack = false;
             try
             {
                 Step(() => LeftBehind = Engines?.Stop() ?? GpuHandOff.FirmwareState);
@@ -322,13 +349,18 @@ namespace OsNet.Drivers.Amd
                     if (Ip?.Registers.Osssys is { } oss && Exchanges?.Touched > 0)
                         Mmio.Write(oss.IH_RB_CNTL, Mmio.Read(oss.IH_RB_CNTL) & ~(OsssysRegisters.IH_RB_CNTL__RB_ENABLE_MASK | OsssysRegisters.IH_RB_CNTL__ENABLE_INTR_MASK));
                 });
-                // Unmapped while VMID 0 is still on, so the flush that follows each unmap reaches a working hub.
                 Step(() =>
                 {
                     _ring?.Dispose();
                     _writePointer?.Dispose();
                 });
+                // Unmapped while VMID 0 is still on, so the flush reaches a working hub.
                 Step(() =>
+                {
+                    if (SystemMemory != null && !SystemMemory.Unmap())
+                        _log($"amdgpu: {SystemMemory.Live} system-memory allocations still live: the block stays mapped");
+                });
+                putBack = Step(() =>
                 {
                     if (Exchanges?.Touched > 0)
                     {
@@ -340,21 +372,24 @@ namespace OsNet.Drivers.Amd
             finally
             {
                 _line?.Dispose();
-                _dummyPage?.Dispose();
+                if (SystemMemory != null && !SystemMemory.Release(putBack))
+                    _log($"amdgpu: the {SystemMemory.Size >> 20} MiB system-memory block is kept for the rest of the boot: the GPU may still reach it");
                 _hardware.Dispose();
             }
         }
 
-        /// <summary>One part of stopping; a failure is logged and the next part still runs.</summary>
-        private void Step(Action step)
+        /// <summary>One part of stopping; a failure is logged and the next part still runs. False if it failed.</summary>
+        private bool Step(Action step)
         {
             try
             {
                 step();
+                return true;
             }
             catch (Exception e) when (e is BringUpStoppedException or InvalidOperationException)
             {
                 _log($"amdgpu: stopping: {e.Message}");
+                return false;
             }
         }
     }

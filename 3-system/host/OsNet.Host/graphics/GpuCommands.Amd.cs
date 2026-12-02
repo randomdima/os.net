@@ -83,9 +83,9 @@ namespace OsNet.Host
         }
 
         /// <summary>
-        /// R5's measurements: a register read in BAR 5 and through NBIO's index pair, a TLB flush, a GART map and unmap, and
-        /// the CPU's bandwidth to the carve-out (write-combining) and to system memory (write-back), for GPU-Device-Plan.md
-        /// §9's heap and caching choice.
+        /// R5's measurements: a register read in BAR 5 and through NBIO's index pair, a TLB flush, the pinned system-memory
+        /// block (its cost, its GART entries against its frames, an allocation's cost), and the CPU's bandwidth to the
+        /// carve-out (write-combining) and to system memory (write-back), for GPU-Device-Plan.md §9's heap and caching choice.
         /// </summary>
         private static unsafe void AmdBench(AmdGpu gpu)
         {
@@ -106,38 +106,28 @@ namespace OsNet.Host
             }
             Array.Sort(flushes);
             Out.WriteLine($"gpu: amd bench: TLB flush median {flushes[100]:F1} µs, p90 {flushes[180]:F1} µs");
-            foreach (int bytes in (int[])[4096, 2 << 20])
+            SystemMemoryHeap heap = gpu.SystemMemory;
+            Gart gart = heap.Gart;
+            ulong agreeing = 0;
+            for (ulong offset = 0; offset < heap.Size; offset += 4096)
             {
-                double dma = PerCall(bytes == 4096 ? 50 : 10, () => NucleusDma.Instance.Allocate(bytes).Dispose());
-                using DmaPages pages = NucleusDma.Instance.Allocate(bytes);
-                Gart gart = gpu.SystemMemory.Gart;
-                double map = PerCall(bytes == 4096 ? 200 : 20, () => gart.Unmap(gart.Map(pages.Physical, (ulong)bytes, SystemMemoryHeap.Flags, MemoryType.Uncached), (ulong)bytes));
-                Out.WriteLine($"gpu: amd bench: {bytes >> 10} KiB: DMA memory allocated and freed {dma:F1} µs; mapped and unmapped in the GART {map:F1} µs (two TLB flushes)");
+                if (PageTableEntry.AddressOf(gart.Entry(heap.GpuBase + offset)) == heap.PhysicalAt(offset))
+                    agreeing++;
             }
+            Out.WriteLine($"gpu: amd bench: system memory: {heap.Size >> 20} MiB pinned in {heap.CreateMilliseconds:F1} ms ({heap.Runs} physical runs), " +
+                          $"mapped in {heap.MapMilliseconds:F1} ms with one TLB flush; {agreeing} of {heap.Size / 4096} GART entries name the block's frames");
             foreach (ulong bytes in (ulong[])[4096, 2UL << 20])
             {
                 long allocated = GC.GetAllocatedBytesForCurrentThread();
-                double each = PerCall(bytes == 4096 ? 200 : 20, () => gpu.SystemMemory.Allocate(bytes, "bench").Dispose());
+                double each = PerCall(bytes == 4096 ? 200 : 20, () => heap.Allocate(bytes, "bench").Dispose());
                 allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-                Out.WriteLine($"gpu: amd bench: system memory of {bytes >> 10} KiB allocated, mapped, unmapped and freed: {each:F1} µs; {allocated} B allocated in all");
+                Out.WriteLine($"gpu: amd bench: system memory of {bytes >> 10} KiB allocated, zeroed and freed: {each:F1} µs; {allocated} B allocated in all");
             }
             const int size = 16 << 20;
             using (GpuMemory carveOut = gpu.CarveOut.Allocate(size, 4096, "bench"))
                 Bandwidth("carve-out (write-combining)", carveOut, size);
-            GpuMemory system = null;
-            try
-            {
-                system = gpu.SystemMemory.Allocate(size, "bench");
-            }
-            catch (OutOfMemoryException)
-            {
-                Out.WriteLine("gpu: amd bench: no 16 MiB of contiguous DMA memory; system memory not measured");
-            }
-            if (system != null)
-            {
-                using (system)
-                    Bandwidth("system memory (write-back)", system, size);
-            }
+            using (GpuMemory system = heap.Allocate(size, "bench"))
+                Bandwidth("system memory (write-back)", system, size);
         }
 
         private static unsafe void Bandwidth(string what, GpuMemory memory, int bytes)

@@ -426,5 +426,50 @@ namespace OsNet.Kernel.Platform
             2 => System.Threading.Volatile.Read(ref *(ushort*)address),
             _ => System.Threading.Volatile.Read(ref *(uint*)address),
         };
+
+        // ---- physical runs ----
+
+        /// <summary>
+        /// OsNetCap_PhysicalRuns: the physical memory behind the kernel mapping [<paramref name="address"/>, +
+        /// <paramref name="bytes"/>), as (physical, length) pairs in <paramref name="runs"/>, at most
+        /// <paramref name="capacity"/> of them (<see cref="Memory.PhysicalRuns.Collect"/>); how many runs there are, or -1 if
+        /// a page of it is unmapped or is not usable RAM (a device's memory, the kernel image).
+        /// </summary>
+        /// <remarks>
+        /// The answer holds as long as the mapping does: for the GC heap that is the whole boot, since its pages are mapped
+        /// once and never unmapped or moved, and a pinned object in it never moves (OS-Plan.md D37, D72). A driver gives a
+        /// device a pinned array this way. Page tables are read without a lock: the GC heap's never change after boot.
+        /// </remarks>
+        public static int PhysicalRuns(void* address, ulong bytes, ulong* runs, int capacity)
+        {
+            var translation = new KernelTranslation();
+            return Memory.PhysicalRuns.Collect(ref translation, (ulong)address, bytes, new System.Span<ulong>(runs, capacity < 0 ? 0 : 2 * capacity));
+        }
+
+        /// <summary>The kernel's page tables, and Limine's usable entries (the frames the allocator hands out) as RAM.</summary>
+        private struct KernelTranslation : IPageTranslation
+        {
+            private ulong _usableStart, _usableEnd;
+
+            public ulong Translate(ulong virtualAddress) => KernelAddressSpace.Tables->Translate(virtualAddress);
+
+            public bool IsRam(ulong physical)
+            {
+                if (physical >= _usableStart && physical < _usableEnd)
+                    return true;
+                var memmap = (Boot.MemmapResponse*)Boot.Limine.Requests()->Memmap.Response;
+                for (ulong i = 0; memmap != null && i < memmap->EntryCount; i++)
+                {
+                    Boot.MemmapEntry* entry = memmap->Entries[i];
+                    if (entry->Type == Boot.MemmapType.Usable && physical >= entry->Base && physical - entry->Base < entry->Length)
+                    {
+                        _usableStart = entry->Base;
+                        _usableEnd = entry->Base + entry->Length;
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
     }
 }

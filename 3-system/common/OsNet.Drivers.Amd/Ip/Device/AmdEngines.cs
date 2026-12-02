@@ -82,6 +82,9 @@ namespace OsNet.Drivers.Amd
         public GpuHandOff Previous { get; init; }
 
         public BringUpTimeouts Timeouts { get; init; } = BringUpTimeouts.Amdgpu;
+
+        /// <summary>The pinned system-memory block's size (<see cref="SystemMemoryHeap.DefaultBytes"/>; whole pages, at most the GART's).</summary>
+        public ulong SystemMemoryBytes { get; init; } = SystemMemoryHeap.DefaultBytes;
     }
 
     /// <summary>

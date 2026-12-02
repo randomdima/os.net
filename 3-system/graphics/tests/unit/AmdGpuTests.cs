@@ -21,11 +21,86 @@ namespace OsNet.Kernel.HostTests
         private const ulong RingGpu = AmdGpu.GartStart;
         private const ulong WritePointerGpu = AmdGpu.GartStart + IhV6_0.RingBytes;
 
+        /// <summary>The tests' system-memory block: room for the IH, the PSP's private buffer and the firmware images.</summary>
+        internal const ulong SystemMemoryBytes = 16UL << 20;
+
+        private static readonly AmdGpuOptions Small = new() { SystemMemoryBytes = SystemMemoryBytes };
+
         [Fact]
         public void TheGartSitsWhereAmdgpuPutsIt()
         {
             Assert.Equal(0x7FFF_0000_0000UL, AmdGpu.GartStart);
             Assert.Equal(0x7FFF_1FFF_FFFFUL, AmdGpu.GartStart + AmdGpu.GartSize - 1);
+            Assert.Equal(AmdGpu.GartSize, SystemMemoryHeap.DefaultBytes);
+        }
+
+        /// <summary>
+        /// The pinned block (OS-Plan.md D72): its runs, out of order in the model, written into the GART once and in order;
+        /// allocations aligned, zeroed, sliced from the array; the order of leaving enforced: nothing given back while an
+        /// allocation is live or before the registers are put back.
+        /// </summary>
+        [Fact]
+        public void TheSystemMemoryBlockIsMappedOnceAndSubAllocated()
+        {
+            var model = new AmdGpuModel();
+            void* tableMemory = NativeMemory.AllocZeroed(4096);
+            try
+            {
+                var carveOut = new CarveOut(new DeviceMemory((byte*)tableMemory, 4096, MemoryCaching.WriteCombining), 0x8000000000, 0x640000000);
+                int flushes = 0;
+                SystemMemoryHeap heap = SystemMemoryHeap.Create(1UL << 20, model);
+                Assert.Equal(16, heap.Runs);
+                var gart = new Gart(carveOut.Allocate(4096, 4096, "table"), AmdGpu.GartStart, 512 * 4096, heap.DummyPhysical, () => flushes++);
+                gart.Clear();
+                Assert.Throws<InvalidOperationException>(() => heap.Allocate(4096, "too early"));
+                heap.Map(gart);
+                Assert.Equal(1, flushes);
+                Assert.Equal(AmdGpu.GartStart, heap.GpuBase);
+                Assert.Equal(1UL << 20, gart.MappedBytes);
+                for (ulong offset = 0; offset < heap.Size; offset += 4096)
+                    Assert.Equal(heap.PhysicalAt(offset), PageTableEntry.AddressOf(gart.Entry(heap.GpuBase + offset)));
+                // The model's runs run backwards: the block's last 64 KiB has the lowest frame.
+                Assert.True(heap.PhysicalAt(0) > heap.PhysicalAt(heap.Size - 4096));
+                Assert.Equal(heap.PhysicalAt(heap.Size - 4096), heap.DummyPhysical);
+
+                GpuMemory first = heap.Allocate(4096, "first");
+                GpuMemory aligned = heap.Allocate(100, "aligned", 256 << 10);
+                Assert.Equal(heap.GpuBase, first.GpuAddress);
+                Assert.Equal(0UL, aligned.GpuAddress % (256 << 10));
+                Assert.Equal(4096UL, aligned.Length);
+                Assert.Equal(GpuMemoryKind.System, aligned.Kind);
+                aligned.Memory.Span[5] = 0x5A;
+                Assert.Equal(0x5A, *aligned.At(5, 1));
+                Assert.Equal(0x5A, *model.Pointer(aligned.Physical + 5));
+                Assert.Equal(1, flushes);
+                Assert.Throws<OutOfMemoryException>(() => heap.Allocate(1UL << 20, "too much"));
+                Assert.Equal(2, heap.Live);
+                aligned.Dispose();
+                GpuMemory again = heap.Allocate(4096, "again", 256 << 10);
+                Assert.Equal(0, again.Memory.Span[5]);
+
+                Assert.False(heap.Unmap());
+                again.Dispose();
+                first.Dispose();
+                Assert.True(heap.Unmap());
+                Assert.Equal(2, flushes);
+                Assert.Equal(0UL, gart.MappedBytes);
+                Assert.Equal(heap.DummyPhysical, gart.Entry(heap.GpuBase));
+                Assert.True(heap.Release(registersPutBack: true));
+                Assert.Equal(0, model.KeptBlocks);
+
+                SystemMemoryHeap unclean = SystemMemoryHeap.Create(1UL << 20, model);
+                unclean.Map(gart);
+                Assert.True(unclean.Unmap());
+                Assert.False(unclean.Release(registersPutBack: false));
+                Assert.True(unclean.Kept);
+                Assert.Equal(1, model.KeptBlocks);
+            }
+            finally
+            {
+                NativeMemory.Free(tableMemory);
+                model.Free();
+            }
         }
 
         [Fact]
@@ -35,7 +110,7 @@ namespace OsNet.Kernel.HostTests
             var log = new List<string>();
             try
             {
-                using (AmdGpu gpu = AmdGpu.Start(model, log.Add))
+                using (AmdGpu gpu = AmdGpu.Start(model, log.Add, Small))
                 {
                     HashSet<uint> written = model.Writes.Select(w => w.Address).ToHashSet();
                     MmhubRegisters mm = model.Regs.Mmhub;
@@ -107,7 +182,10 @@ namespace OsNet.Kernel.HostTests
                     ulong entry = gart.Entry(RingGpu);
                     Assert.Equal(SystemMemoryHeap.Flags, PageTableEntry.FlagsOf(entry));
                     Assert.Equal(MemoryType.Uncached, PageTableEntry.TypeOf(entry));
-                    Assert.Equal(IhV6_0.RingBytes + 4096UL, gart.MappedBytes);
+                    // The block mapped whole, once: the IH's ring and write pointer are its first allocations, the rest free.
+                    Assert.Equal(SystemMemoryBytes, gart.MappedBytes);
+                    Assert.Equal(SystemMemoryBytes - IhV6_0.RingBytes - 2 * 4096UL, gpu.SystemMemory.FreeBytes);
+                    Assert.Equal(gpu.SystemMemory.DummyPhysical, PageTableEntry.AddressOf(gart.Entry(gart.End)));
 
                     Assert.Contains(log, l => l.Contains("MMVM_INVALIDATE_ENG17_ACK: 0x00000001 after", StringComparison.Ordinal));
                     Assert.Contains(log, l => l.StartsWith("amdgpu: running:", StringComparison.Ordinal));
@@ -119,7 +197,7 @@ namespace OsNet.Kernel.HostTests
                 Assert.Equal(["BIF0_PCIE_MST_CTRL_3", "BIF_BX1_INTERRUPT_CNTL", "BIF_BX1_INTERRUPT_CNTL2", "GDC0_BIF_IH_DOORBELL_RANGE"],
                     model.Indirect.Select(a => names.GetValueOrDefault(a, $"0x{a:x}")).Order(StringComparer.Ordinal));
                 Assert.True(model.Disposed);
-                Assert.Equal(0, model.LiveDmaBlocks);
+                Assert.Equal(0, model.KeptBlocks);
                 AssertPutBack(model);
             }
             finally
@@ -135,11 +213,11 @@ namespace OsNet.Kernel.HostTests
             var log = new List<string>();
             try
             {
-                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, log.Add));
+                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, log.Add, Small));
                 Assert.Contains("MMVM_INVALIDATE_ENG17_ACK", stopped.Message);
                 Assert.DoesNotContain(model.Writes, w => w.Address == model.Regs.Osssys.IH_RB_BASE.Address);
                 Assert.True(model.Disposed);
-                Assert.Equal(0, model.LiveDmaBlocks);
+                Assert.Equal(0, model.KeptBlocks);
                 AssertPutBack(model);
             }
             finally
@@ -154,7 +232,7 @@ namespace OsNet.Kernel.HostTests
             var model = new AmdGpuModel();
             try
             {
-                using AmdGpu gpu = AmdGpu.Start(model, _ => { });
+                using AmdGpu gpu = AmdGpu.Start(model, _ => { }, Small);
                 Gart gart = gpu.SystemMemory.Gart;
                 uint* ring = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(RingGpu)));
                 uint* writeBack = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(WritePointerGpu)));
@@ -195,7 +273,7 @@ namespace OsNet.Kernel.HostTests
             var model = new AmdGpuModel();
             try
             {
-                using AmdGpu gpu = AmdGpu.Start(model, _ => { });
+                using AmdGpu gpu = AmdGpu.Start(model, _ => { }, Small);
                 Gart gart = gpu.SystemMemory.Gart;
                 uint* ring = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(RingGpu)));
                 uint* writeBack = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(WritePointerGpu)));
@@ -249,10 +327,14 @@ namespace OsNet.Kernel.HostTests
                 Assert.Throws<ArgumentException>(() => carveOut.Reserve(10 << 20, 4096, "overlap"));
                 Assert.Throws<OutOfMemoryException>(() => carveOut.Allocate(48UL << 20, 4096, "too much"));
                 ulong free = carveOut.FreeBytes;
+                table.Memory.Span[(1 << 20) - 1] = 7;
+                Assert.Equal(7, *table.At((1 << 20) - 1, 1));
+                Assert.Equal(1 << 20, table.Memory.Length);
                 table.Dispose();
                 table.Dispose();
                 Assert.Equal(free + (1UL << 20), carveOut.FreeBytes);
                 Assert.Throws<ObjectDisposedException>(() => table.At(0, 4));
+                Assert.Throws<ObjectDisposedException>(() => table.Memory);
             }
             finally
             {

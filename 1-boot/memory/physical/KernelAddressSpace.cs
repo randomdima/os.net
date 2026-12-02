@@ -182,8 +182,15 @@ namespace OsNet.Kernel.Memory
         /// Unmaps the page-aligned range [<paramref name="start"/>, <paramref name="end"/>), drops it from every CPU's TLB
         /// (Tech-Debt R7), then frees its frames; returns how many pages were mapped. The range is not reused.
         /// </summary>
+        /// <remarks>
+        /// Never inside the GC heap: its pages stay mapped to the same frames for the whole boot, which is what lets a
+        /// driver give a device a pinned array's frames (OS-Plan.md D37, D72). This is the only path that unmaps kernel
+        /// memory, so the check here keeps that promise.
+        /// </remarks>
         public static int Decommit(ulong start, ulong end)
         {
+            if (end > Runtime.GcHeap.Start && start < Runtime.GcHeap.Start + Runtime.GcHeap.Bytes)
+                Panic.Halt("decommit inside the GC heap, whose pages a device may hold");
             const int Batch = 64;
             ulong* frames = stackalloc ulong[Batch];
             int total = 0;

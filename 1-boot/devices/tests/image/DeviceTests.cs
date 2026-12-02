@@ -11,6 +11,7 @@ namespace OsNet.Kernel.Testing
             run.Run("pci.enumerates_q35", &EnumeratesQ35);
             run.Run("caps.refuse_what_is_taken", &CapabilitiesRefuseWhatIsTaken);
             run.Run("caps.dma", &CapabilitiesAllocateDma);
+            run.Run("caps.physical_runs", &CapabilitiesFindPhysicalRuns);
             run.Run("caps.interrupt_lines", &InterruptLinesWait);
         }
 
@@ -64,6 +65,37 @@ namespace OsNet.Kernel.Testing
             Assert.True(memory != null && (ulong)memory == Memory.PhysicalMemory.ToVirtual(physical), "in the direct map");
             Platform.Capabilities.DmaFree(memory);
             Assert.False(Memory.PhysicalMemory.IsAllocated(physical) || Memory.PhysicalMemory.IsAllocated(physical + 3 * 4096), "freed");
+        }
+
+        /// <summary>
+        /// A pinned GC array's physical runs (OsNet.Drivers' system-memory heaps give them to a device): they cover it, the
+        /// direct map reaches the same bytes through them, and they hold across a collection; the kernel image and an
+        /// unmapped address are refused.
+        /// </summary>
+        private static void CapabilitiesFindPhysicalRuns()
+        {
+            const int Bytes = 3 << 20;
+            byte[] block = System.GC.AllocateArray<byte>(Bytes, pinned: true);
+            const int Most = Bytes / 4096 + 1;
+            ulong[] pairs = new ulong[2 * Most];
+            fixed (byte* start = block)
+            fixed (ulong* runs = pairs)
+            {
+                int count = Platform.Capabilities.PhysicalRuns(start + 100, Bytes - 100, runs, Most);
+                Assert.InRange(1, Most, (ulong)count, "a run a page at most");
+                ulong total = 0;
+                for (int i = 0; i < count && i < Most; i++)
+                    total += runs[2 * i + 1];
+                Assert.Equal(Bytes - 100, total, "the runs cover the range");
+                Assert.Equal(Memory.KernelAddressSpace.Tables->Translate((ulong)start + 100), runs[0], "the first run starts at the range's byte");
+                *(byte*)Memory.PhysicalMemory.ToVirtual(runs[0]) = 0x5A;
+                Assert.Equal(0x5A, block[100], "the same memory through the direct map");
+                System.GC.Collect();
+                Assert.Equal(runs[0], Memory.KernelAddressSpace.Tables->Translate((ulong)start + 100), "unmoved by a collection");
+                Assert.Equal(unchecked((ulong)-1), (ulong)Platform.Capabilities.PhysicalRuns((void*)Memory.KernelImage.Current.Start, 4096, runs, Most), "the kernel image is not RAM to hand out");
+                Assert.Equal(unchecked((ulong)-1), (ulong)Platform.Capabilities.PhysicalRuns((void*)0x1000, 4096, runs, Most), "nothing is mapped at 4 KiB");
+            }
+            System.GC.KeepAlive(block);
         }
 
         /// <summary>

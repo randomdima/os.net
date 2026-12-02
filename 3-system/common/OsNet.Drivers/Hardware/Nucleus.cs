@@ -109,6 +109,9 @@ namespace OsNet.Drivers.Hardware
 
         [DllImport("osnet", EntryPoint = "OsNetCap_FramebufferRelease")]
         public static extern void FramebufferRelease();
+
+        [DllImport("osnet", EntryPoint = "OsNetCap_PhysicalRuns")]
+        public static extern int PhysicalRuns(void* address, ulong bytes, ulong* runs, int capacity);
     }
 
     /// <summary>The framebuffer as OsNetCap_FramebufferClaim describes it (the nucleus's <c>Console.FramebufferInfo</c>).</summary>

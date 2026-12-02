@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../../memory/physical/FrameBitmap.cs" Link="Kernel/Memory/FrameBitmap.cs" />
     <Compile Include="../../memory/physical/UsableFrames.cs" Link="Kernel/Memory/UsableFrames.cs" />
+    <Compile Include="../../memory/physical/PhysicalRuns.cs" Link="Kernel/Memory/PhysicalRuns.cs" />
     <Compile Include="../../machine/boot/LimineMemoryMap.cs" Link="Kernel/Boot/LimineMemoryMap.cs" />
     <Compile Include="../../machine/boot/LimineResponses.cs" Link="Kernel/Boot/LimineResponses.cs" />
     <Compile Include="../../machine/reload/ElfImage.cs" Link="Kernel/Reload/ElfImage.cs" />

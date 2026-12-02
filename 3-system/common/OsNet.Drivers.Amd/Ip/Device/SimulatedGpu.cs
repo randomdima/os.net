@@ -14,8 +14,8 @@ namespace OsNet.Drivers.Amd
     /// whole sequence against it and logs every exchange as it would on the device, which it never touches. Registers hold
     /// what is written; the model answers where the device would: <c>MM_INDEX</c>/<c>MM_DATA</c> over its discovery table,
     /// NBIO's index pair for registers beyond the 512 KiB BAR, both hubs' TLB flushes, and the PSP, the SMU and the
-    /// graphics core (<see cref="SimulatedGpu"/>'s other parts). The carve-out and DMA memory are native memory; a DMA
-    /// block's physical address is made up, and <see cref="Pointer"/> finds it.
+    /// graphics core (<see cref="SimulatedGpu"/>'s other parts). The carve-out is native memory; the driver's pinned
+    /// block gets made-up physical runs, and <see cref="Pointer"/> finds them.
     /// </summary>
     /// <remarks>
     /// <para>Its answers are what amdgpu's code expects, not recordings: what the device answers is the device run's to
@@ -96,12 +96,10 @@ namespace OsNet.Drivers.Amd
         /// <summary>The dword addresses reached through the index pair.</summary>
         public HashSet<uint> Indirect { get; } = [];
 
-        public int LiveDmaBlocks { get; private set; }
         public bool Disposed { get; private set; }
 
         public IRegisterSpace Registers => new Space(this);
         public uint RegistersLength => BarBytes;
-        public IDmaAllocator Dma => new ModelDma(this);
 
         public uint Initial(uint address) => _initial.TryGetValue(address, out uint value) ? value : 0;
 
@@ -130,6 +128,7 @@ namespace OsNet.Drivers.Amd
                 NativeMemory.Free((void*)block);
             _native.Clear();
             _carveOut = null;
+            _runs.Clear();
         }
 
         /// <summary>The CPU's view of a carve-out GPU address.</summary>
@@ -252,45 +251,52 @@ namespace OsNet.Drivers.Amd
         }
 
         /// <summary>
-        /// The CPU's view of a physical address the model handed out: the carve-out's, or a DMA block's. A block's address is
-        /// made up (from <see cref="DmaPhysicalBase"/>, below the 48 bits a page-table entry holds), since a native pointer
-        /// may lie in the kernel's upper half.
+        /// The CPU's view of a physical address the model handed out: the carve-out's, or a run of a pinned block's. A run's
+        /// address is made up (from <see cref="SystemPhysicalBase"/>, below the 48 bits a page-table entry holds), since a
+        /// pointer may lie in the kernel's upper half.
         /// </summary>
         public byte* Pointer(ulong physical)
         {
             if (_carveOut != null && physical >= CarveOutPhysical && physical < CarveOutPhysical + CarveOutBytes)
                 return _carveOut + (physical - CarveOutPhysical);
-            foreach ((ulong start, (nint pointer, int length)) in _dma)
-            {
-                if (physical >= start && physical < start + (ulong)length)
-                    return (byte*)pointer + (physical - start);
-            }
-            return null;
+            if (physical < SystemPhysicalBase || (physical - SystemPhysicalBase) / (2 * RunBytes) >= (ulong)_runs.Count)
+                return null;
+            (nint pointer, ulong length) = _runs[(int)((physical - SystemPhysicalBase) / (2 * RunBytes))];
+            ulong offset = (physical - SystemPhysicalBase) % (2 * RunBytes);
+            return offset < length ? (byte*)pointer + offset : null;
         }
 
-        /// <summary>Where the model's DMA blocks' made-up physical addresses start: 64 GiB, far from the carve-out's.</summary>
-        public const ulong DmaPhysicalBase = 0x10_0000_0000;
+        /// <summary>Where the made-up physical addresses of pinned blocks start: 64 GiB, far from the carve-out's.</summary>
+        public const ulong SystemPhysicalBase = 0x10_0000_0000;
 
-        private readonly Dictionary<ulong, (nint Pointer, int Length)> _dma = [];
-        private ulong _nextDma = DmaPhysicalBase;
+        /// <summary>
+        /// How the model splits a block into runs: 64 KiB each, a gap between them, the last first, so the GART's entries
+        /// are proven to follow the runs and not assume one contiguous range.
+        /// </summary>
+        public const ulong RunBytes = 64 << 10;
 
-        private sealed class ModelDma(SimulatedGpu model) : IDmaAllocator
+        /// <summary>Run <c>i</c> is at <see cref="SystemPhysicalBase"/> + 2i · <see cref="RunBytes"/>.</summary>
+        private readonly List<(nint Pointer, ulong Length)> _runs = [];
+        private readonly List<byte[]> _kept = [];
+
+        /// <summary>Blocks the driver handed to <see cref="KeepForever"/>: memory it could not prove the GPU done with.</summary>
+        public int KeptBlocks => _kept.Count;
+
+        public PhysicalRun[] PhysicalRuns(byte* address, ulong bytes)
         {
-            public DmaPages Allocate(int bytes)
+            if ((ulong)address % PageTableEntry.PageSize != 0 || bytes % PageTableEntry.PageSize != 0)
+                return null;
+            int count = (int)((bytes + RunBytes - 1) / RunBytes);
+            var runs = new PhysicalRun[count];
+            for (int i = count - 1; i >= 0; i--)
             {
-                byte* block = (byte*)NativeMemory.AlignedAlloc((nuint)bytes, 4096);
-                new Span<byte>(block, bytes).Clear();
-                ulong physical = model._nextDma;
-                model._nextDma += ((ulong)bytes + 0xFFFF) & ~0xFFFFUL;
-                model._dma.Add(physical, ((nint)block, bytes));
-                model.LiveDmaBlocks++;
-                return new DmaPages(block, physical, bytes, () =>
-                {
-                    model._dma.Remove(physical);
-                    model.LiveDmaBlocks--;
-                    NativeMemory.AlignedFree(block);
-                });
+                ulong offset = (ulong)i * RunBytes, length = Math.Min(RunBytes, bytes - offset);
+                runs[i] = new PhysicalRun(SystemPhysicalBase + (ulong)_runs.Count * 2 * RunBytes, length);
+                _runs.Add(((nint)(address + offset), length));
             }
+            return runs;
         }
+
+        public void KeepForever(byte[] block) => _kept.Add(block);
     }
 }
