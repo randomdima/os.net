@@ -605,3 +605,11 @@ INDIRECT
 TIMESTAMP_GET_GLOBAL
 GCR_REQ
 SRBM_WRITE
+
+[Gfx11Swizzle]
+# The XOR modes GFX11 has for single-sample 2D images but the 256 KiB ones, which ac_surface.c bans for them
+# (Gfx11Surfaces), and the pattern tables those use (Gfx11Lib::GetSwizzlePatternInfo(): Z and R share one).
+AddrSwizzleMode ADDR_SW_LINEAR ADDR_SW_4KB_D_X ADDR_SW_64KB_Z_X ADDR_SW_64KB_D_X ADDR_SW_64KB_R_X
+GFX11_SW_4K_D_X_PATINFO
+GFX11_SW_64K_D_X_PATINFO
+GFX11_SW_64K_ZR_X_1xaa_PATINFO

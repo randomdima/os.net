@@ -16,6 +16,7 @@
 #   pm4-opcodes PATH | pm4-packets PATH | sdma-packets PATH | mqds PATH
 #   isa CLASS PATH                   instruction encoders from AMD's machine-readable ISA XML (IsaGen)
 #   constants ... bits               also (1 << N) and NAME(x) ((x) << N) flags, the latter at x = 1
+#   swizzle CLASS ENUM PATTERNS      addrlib's swizzle modes and swizzle pattern tables (SwizzleGen)
 #
 # A repo whose template has no {path} is one zip archive at the pinned release; its files are members, each pinned
 # by its own SHA-256.
@@ -167,3 +168,9 @@ mqds drivers/gpu/drm/amd/include/v11_structs.h
 
 # The hand assembler's encoders (GPU-Device-Plan.md R7, §9): RDNA 3's encodings and the instructions selected.
 isa Rdna3 amdgpu_isa_rdna3.xml
+
+# GFX11's image layouts (GPU-Device-Plan.md R10): addrlib's swizzle-mode numbers and the swizzle patterns of the modes
+# the backend lays out, for the port of addrlib's surface computation (OsNet.Drivers.Amd/Ip/Gfx/Gfx11Surfaces.cs).
+file mesa src/amd/addrlib/inc/addrtypes.h d41c87ee27dc65a3ae9f3393e222af6bac25805632b92c0fd6e0b3811346b45b
+file mesa src/amd/addrlib/src/gfx11/gfx11SwizzlePattern.h 23fed3308e968fbed87e148d25dbced97c55decc07baaa7695e3f5febc67d927
+swizzle Gfx11Swizzle src/amd/addrlib/inc/addrtypes.h src/amd/addrlib/src/gfx11/gfx11SwizzlePattern.h

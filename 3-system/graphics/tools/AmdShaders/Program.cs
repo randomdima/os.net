@@ -21,6 +21,9 @@ internal static class Program
           amd-shaders descriptors --driver=INFO --device=NAME
               print RADV's storage-buffer descriptors for a few addresses and ranges, under the drm-shim (the reference
               table 3-system/graphics/tests/unit/AmdDescriptors.txt; its header has the recipe)
+          amd-shaders addrlib --mesa=BUILD [--out=FILE] [--work=DIR]
+              print the pinned Mesa's addrlib's GFX11 surface layouts and addresses (the reference table
+              3-system/graphics/tests/unit/AmdAddrlib.txt; its header has the recipe)
         """;
 
     public static int Main(string[] args)
@@ -61,6 +64,8 @@ internal static class Program
                     return Capture.Run(Option("manifest"), Option("out"), Option("driver"), Option("device"), assemblies);
                 case "descriptors":
                     return Capture.Descriptors(Option("driver"), Option("device"));
+                case "addrlib":
+                    return AddrlibOracle.Run(Option("mesa"), options.GetValueOrDefault("out"), options.GetValueOrDefault("work"));
                 default:
                     throw new UsageException($"no command {args[0]}");
             }

@@ -1,6 +1,7 @@
 7c345443dcfb20537ea1b47d05cf6fb50734ee822c5c664dea53efabe33c0f08  3-system/common/OsNet.Drivers.Amd/Generated/AmdRegisters.g.cs
 ed41fce33ba4ff780e7261d0ad7c6870dafeedf5d5717192a6637a8fb521373c  3-system/common/OsNet.Drivers.Amd/Generated/DcnRegisters.g.cs
 d55bb0e5974f1e9e6f3f90e92aefb2dd8ce089d88af65c0d8677ef7957ed1bef  3-system/common/OsNet.Drivers.Amd/Generated/GcRegisters.g.cs
+869a27c08a83a4a576e8b335e5dbcd3f2ef717be05b22c1c2a45c0e7d5c14db7  3-system/common/OsNet.Drivers.Amd/Generated/Gfx11Swizzle.g.cs
 742cd00e914b3e02ce73383e07816d55bc398ca01b15a75075bd71e9a64edfa4  3-system/common/OsNet.Drivers.Amd/Generated/GoldenSettings.g.cs
 0cfcb245127cb33b33529f32b22f9e6fdb5ff399c84815d5bea13cc36147f783  3-system/common/OsNet.Drivers.Amd/Generated/MmhubRegisters.g.cs
 17af215174acdcad0c4e2e1e4330897614cef2d9fc13d8f1469fb4dafc8f04ba  3-system/common/OsNet.Drivers.Amd/Generated/Mp0Registers.g.cs
@@ -15,7 +16,7 @@ e337be6e2b8c0fe8467c66e14c3711fc168c4b7bcde023c467830db2550220be  3-system/graph
 1c611479912e65353e7d885b9aeffb377ce7e7a0aa47c27e78ea1f6f7f2cac0f  3-system/graphics/tools/AmdGen/CDefines.cs
 016dcd26f8aedba7ee77888f43d0519f929ef0bf79811605fe818bb1bf5d7ad1  3-system/graphics/tools/AmdGen/CodeWriter.cs
 37a8498806789131369d688ee2085e759ffc88cbf85a65d92c3428bd59cd6631  3-system/graphics/tools/AmdGen/ConstantGen.cs
-ebb899341b8988bc0f4238b6785a90fd0e4b2075f5e787ecc2fcc971e7f958f1  3-system/graphics/tools/AmdGen/Generator.cs
+a7d19e8410bcbdecf65bf2161adf3d203e89a01f8d88b8f4a6a1a555a623e89d  3-system/graphics/tools/AmdGen/Generator.cs
 7d1ed9d61e3dd256642f5ce6d52a4703814c53fa13ffaeaee09d5baad6541a12  3-system/graphics/tools/AmdGen/GoldenGen.cs
 7f391a58ac5ee4b69af5c0bae0b1153402413de1f56cc0cb085658c4678221b1  3-system/graphics/tools/AmdGen/IsaGen.cs
 478c866f75ad37be8d095e8f2b3069a7d145770a9a57874f1918a8c007fbb893  3-system/graphics/tools/AmdGen/MqdGen.cs
@@ -24,6 +25,7 @@ fe49633e5f0ea03ce6c81f66e2b82b2eae9658d054960c4772426d7478c0c037  3-system/graph
 b2fabf653edcaeeaa37e7b4c73a55e67ddc3e426273d992edf5279072cf2a036  3-system/graphics/tools/AmdGen/RegisterGen.cs
 7d46bc74ac6617612815ae14c0befda0b07e6589d203fcb8948798b218a3f8ed  3-system/graphics/tools/AmdGen/Selection.cs
 cacc164ea4e108cce9574e15938e9db5e459bc65bf7129fc9660c6ee7179966b  3-system/graphics/tools/AmdGen/Sources.cs
-3e3566d9f3e8f3d0837de3a9230b2e9eae6793d82f6776235faf76d23ffd6f13  3-system/graphics/tools/AmdGen/Upstream.cs
-b82cd47a996059367b22849b152931b51c637bd47de1bc7f5a04a00294edd03d  3-system/graphics/tools/AmdGen/selection.txt
-2edc89969da2a8e4fd11b544d2ff2aa291d79d0b9f89d755b33fb1378b3f52f3  3-system/graphics/tools/AmdGen/upstream.txt
+f95f4ac400125287984cbec6934c121cab4f06f2c91dca30a6bb0d709ef02f0b  3-system/graphics/tools/AmdGen/SwizzleGen.cs
+7dacc59cf9cd7de423f3e8ab66c69dee8ac8f6c73897e4431150d966ab5b0080  3-system/graphics/tools/AmdGen/Upstream.cs
+a9597149658200141e4f28ea844d07f9eddbd227ab405314d21f89afe1dbe923  3-system/graphics/tools/AmdGen/selection.txt
+300d8432e064da93ee22f231089190013ee8f67625fdd35441ffdb54b81f96da  3-system/graphics/tools/AmdGen/upstream.txt

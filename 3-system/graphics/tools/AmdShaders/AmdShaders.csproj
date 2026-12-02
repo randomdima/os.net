@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="radv-layout.c" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="addrlib-probe.cpp" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="OsNet.System.Tests" />
     <PackageReference Include="Vortice.Vulkan" />
     <ProjectReference Include="../../../common/OsNet.Drivers.Amd/OsNet.Drivers.Amd.csproj" />

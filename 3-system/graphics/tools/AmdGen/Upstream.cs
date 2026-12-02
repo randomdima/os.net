@@ -64,6 +64,7 @@ namespace OsNet.Tools.AmdGen
         public string SdmaPackets { get; private init; }
         public string Mqds { get; private init; }
         public IReadOnlyList<IsaSet> Isa { get; private init; }
+        public IReadOnlyList<SwizzleSet> Swizzle { get; private init; }
 
         public SourceFile File(string path)
             => Files.FirstOrDefault(f => f.Path == path) ?? throw new FormatException($"upstream: {path} is used but has no file line");
@@ -76,6 +77,7 @@ namespace OsNet.Tools.AmdGen
             var constants = new List<ConstantSet>();
             var golden = new List<GoldenSet>();
             var isa = new List<IsaSet>();
+            var swizzle = new List<SwizzleSet>();
             string pm4Opcodes = null, pm4Packets = null, sdma = null, mqds = null;
             List<Layout> layouts = null;
             List<OffsetSource> offsets = null;
@@ -123,6 +125,9 @@ namespace OsNet.Tools.AmdGen
                     case "isa" when w.Length == 3:
                         isa.Add(new IsaSet(w[1], w[2]));
                         break;
+                    case "swizzle" when w.Length == 4:
+                        swizzle.Add(new SwizzleSet(w[1], w[2], w[3]));
+                        break;
                     case "golden" when w.Length == 4:
                         golden.Add(new GoldenSet(w[1], w[2], w[3]));
                         break;
@@ -145,7 +150,7 @@ namespace OsNet.Tools.AmdGen
             var upstream = new Upstream
             {
                 Repos = repos, Files = files, Blocks = blocks, Constants = constants, Golden = golden,
-                Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds, Isa = isa,
+                Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds, Isa = isa, Swizzle = swizzle,
             };
             foreach (string path in upstream.UsedPaths())
                 upstream.File(path);
@@ -158,6 +163,7 @@ namespace OsNet.Tools.AmdGen
                 .Concat(Constants.Select(c => c.Path))
                 .Concat(Golden.Select(g => g.Path))
                 .Concat(Isa.Select(i => i.Path))
+                .Concat(Swizzle.SelectMany(s => new[] { s.EnumPath, s.PatternPath }))
                 .Concat(new[] { Pm4Opcodes, Pm4Packets, SdmaPackets, Mqds }.Where(p => p != null))
                 .Distinct();
 

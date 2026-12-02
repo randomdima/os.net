@@ -120,7 +120,7 @@ internal static class Compiler
         Run(self, arguments, Directory.GetCurrentDirectory(), environment, null, dump);
     }
 
-    private static void Run(string program, IReadOnlyList<string> arguments, string directory, Dictionary<string, string> environment, List<string> output,
+    internal static void Run(string program, IReadOnlyList<string> arguments, string directory, Dictionary<string, string> environment, List<string> output,
         string errorFile = null)
     {
         var start = new ProcessStartInfo(program) { WorkingDirectory = directory, RedirectStandardOutput = output != null, RedirectStandardError = true };
