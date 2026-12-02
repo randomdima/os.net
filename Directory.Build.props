@@ -50,6 +50,8 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(OsNetUnitTests)' == 'true'">
     <Compile Include="$(MSBuildProjectDirectory)/../../**/tests/unit/*.cs" />
+    <!-- Test data captured from hardware sits beside its tests, read by file name (GetManifestResourceStream). -->
+    <EmbeddedResource Include="$(MSBuildProjectDirectory)/../../**/tests/unit/*.bin" LogicalName="%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />

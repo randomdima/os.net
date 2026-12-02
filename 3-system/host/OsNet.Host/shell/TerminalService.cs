@@ -29,6 +29,9 @@ namespace OsNet.Host
         private VirtioGpuScanout _scanout;
         private TextScreen _screen;
 
+        /// <summary>The firmware framebuffer while the terminal holds it; null otherwise.</summary>
+        public FirmwareFramebuffer Framebuffer => _framebuffer;
+
         public Task StartAsync(CancellationToken cancellationToken)
         {
             byte[] font;

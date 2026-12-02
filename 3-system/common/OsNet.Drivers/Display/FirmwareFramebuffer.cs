@@ -45,6 +45,12 @@ namespace OsNet.Drivers.Display
         public int Width { get; }
         public int Height { get; }
 
+        /// <summary>Where the firmware placed the pixels in physical memory: what the display engine scans out.</summary>
+        public ulong PhysicalAddress => _info.Physical;
+
+        /// <summary>Bytes from one row to the next.</summary>
+        public int Pitch => _pitch;
+
         public uint Pack(uint rgb)
         {
             uint r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;

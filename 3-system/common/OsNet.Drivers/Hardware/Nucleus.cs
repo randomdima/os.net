@@ -44,6 +44,9 @@ namespace OsNet.Drivers.Hardware
         [DllImport("osnet", EntryPoint = "OsNetCap_PciBar")]
         public static extern int PciBar(nint pci, int bar, ulong* address, ulong* size);
 
+        [DllImport("osnet", EntryPoint = "OsNetCap_PciMapReserved")]
+        public static extern byte* PciMapReserved(nint pci, ulong physical, ulong length, int caching);
+
         [DllImport("osnet", EntryPoint = "OsNetCap_PciMsiX")]
         public static extern nint PciMsiX(nint pci, int entry);
 
@@ -86,6 +89,9 @@ namespace OsNet.Drivers.Hardware
         [DllImport("osnet", EntryPoint = "OsNetCap_DmaFree")]
         public static extern void DmaFree(byte* address);
 
+        [DllImport("osnet", EntryPoint = "OsNetCap_MemoryMap")]
+        public static extern int MemoryMap(int index, ulong* start, ulong* length);
+
         [DllImport("osnet", EntryPoint = "OsNetCap_PortOpen")]
         public static extern nint PortOpen(int first, int count);
 
@@ -120,5 +126,6 @@ namespace OsNet.Drivers.Hardware
         public byte GreenShift;
         public byte BlueSize;
         public byte BlueShift;
+        public ulong Physical;
     }
 }

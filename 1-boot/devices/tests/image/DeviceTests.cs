@@ -30,11 +30,13 @@ namespace OsNet.Kernel.Testing
         private static void CapabilitiesRefuseWhatIsTaken()
         {
             PciDevice lpc = PciBus.Find(0x8086, 0x2918);
+            ushort command = lpc == null ? (ushort)0 : lpc.ReadWord(0x04);
             nint first = lpc == null ? 0 : Platform.Capabilities.PciOpen(lpc.Address);
             Assert.True(first != 0, "a free function opens");
             Assert.Equal(0, (ulong)Platform.Capabilities.PciOpen(lpc.Address), "once at a time");
             Assert.Equal(0x2918, Platform.Capabilities.PciConfigRead(first, 2, 2), "its configuration space");
             Platform.Capabilities.PciClose(first);
+            Assert.Equal(command, lpc.ReadWord(0x04), "closing what was only read leaves the command register as found");
             nint second = Platform.Capabilities.PciOpen(lpc.Address);
             Assert.True(second != 0, "closing frees it");
             Platform.Capabilities.PciClose(second);

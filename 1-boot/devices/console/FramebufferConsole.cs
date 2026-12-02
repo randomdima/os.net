@@ -145,6 +145,7 @@ namespace OsNet.Kernel.Console
             info->GreenShift = s_framebuffer->GreenMaskShift;
             info->BlueSize = s_framebuffer->BlueMaskSize;
             info->BlueShift = s_framebuffer->BlueMaskShift;
+            info->Physical = PhysicalMemory.FromVirtual((ulong)s_framebuffer->Address);
             return true;
         }
 
@@ -296,5 +297,7 @@ namespace OsNet.Kernel.Console
         public byte GreenShift;
         public byte BlueSize;
         public byte BlueShift;
+        /// <summary>Where the firmware placed it: the display engine's scanout memory, as the CPU addresses it.</summary>
+        public ulong Physical;
     }
 }

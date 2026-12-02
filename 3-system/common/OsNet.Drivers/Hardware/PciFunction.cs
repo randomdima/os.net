@@ -97,6 +97,17 @@ namespace OsNet.Drivers.Hardware
             return mapped == null ? null : new DeviceMemory(mapped, length, caching);
         }
 
+        /// <summary>
+        /// Memory the firmware set aside for the function outside its BARs (an integrated GPU's carve-out): <paramref name="length"/>
+        /// bytes at physical address <paramref name="physical"/> with <paramref name="caching"/>; null if any of it is RAM
+        /// the system hands out (<see cref="PhysicalMemoryMap"/>).
+        /// </summary>
+        public DeviceMemory MapReservedMemory(ulong physical, ulong length, MemoryCaching caching)
+        {
+            byte* mapped = Nucleus.PciMapReserved(Handle, physical, length, (int)caching);
+            return mapped == null ? null : new DeviceMemory(mapped, length, caching);
+        }
+
         /// <summary>Memory BAR <paramref name="bar"/>'s place and size, sized by the nucleus at enumeration; null if it is not a memory BAR.</summary>
         public PciBar? Bar(int bar)
         {
@@ -112,6 +123,11 @@ namespace OsNet.Drivers.Hardware
             return line == 0 ? null : new InterruptLine(line);
         }
 
+        /// <summary>
+        /// Closes the lines and frees the function for the next driver. If this driver wrote the command register
+        /// (<see cref="EnableMemory"/>, <see cref="EnableBusMaster"/>), bus mastering goes off with it; a function only
+        /// read and mapped keeps the DMA it was found with, such as the firmware's display scanning out.
+        /// </summary>
         public void Dispose()
         {
             nint handle = Interlocked.Exchange(ref _handle, 0);

@@ -21,5 +21,6 @@
     <ProjectReference Include="../OsNet.Platform/OsNet.Platform.csproj" />
     <ProjectReference Include="../../common/OsNet.Drivers/OsNet.Drivers.csproj" />
     <ProjectReference Include="../../graphics/OsNet.Vulkan/OsNet.Vulkan.csproj" />
+    <ProjectReference Include="../../common/OsNet.Drivers.Amd/OsNet.Drivers.Amd.csproj" />
   </ItemGroup>
 </Project>

@@ -24,6 +24,8 @@ namespace OsNet.Kernel.Platform
             public PciDevice Device;
             public MsiX MsiX;
             public readonly List<nint> Lines = new List<nint>();
+            /// <summary>The driver wrote the command register: it took the device's decoding and DMA over from whoever had them.</summary>
+            public bool CommandWritten;
         }
 
         /// <summary>A line and, for MSI-X, the table entry that signals it (masked when the line closes).</summary>
@@ -100,6 +102,8 @@ namespace OsNet.Kernel.Platform
             PciFunction function = s_pci.Get(pci);
             if (function == null || !ValidAccess(offset, width, 4096))
                 return -1;
+            if (offset < CommandRegister + 2 && offset + width > CommandRegister)
+                function.CommandWritten = true;
             switch (width)
             {
                 case 1: function.Device.WriteByte(offset, (byte)value); break;
@@ -127,6 +131,38 @@ namespace OsNet.Kernel.Platform
             if (physical == 0 || (int)cache < 0 || offset >= size || length > size - offset)
                 return null;
             return (void*)Map(physical + offset, length, cache);
+        }
+
+        /// <summary>
+        /// OsNetCap_PciMapReserved: <paramref name="length"/> bytes of physical memory at <paramref name="physical"/> that the
+        /// firmware set aside for the function outside its BARs (an integrated GPU's carve-out), with <paramref name="caching"/>
+        /// as for <see cref="PciMapBar"/>; null if any of it is RAM the boot loader or the nucleus hands out.
+        /// </summary>
+        /// <remarks>
+        /// The range may lie in reserved or framebuffer entries of the memory map, or in none: the firmware may leave the
+        /// carve-out out of the map altogether. RAM is refused because the direct map already maps it write-back, and a
+        /// second mapping with other caching would break coherence. What the device owns is the driver's to know.
+        /// </remarks>
+        public static void* PciMapReserved(nint pci, ulong physical, ulong length, int caching)
+        {
+            PciFunction function = s_pci.Get(pci);
+            CacheMode cache = caching switch { 0 => CacheMode.Uncached, 1 => CacheMode.WriteCombining, 2 => CacheMode.WriteBack, _ => (CacheMode)(-1) };
+            if (function == null || length == 0 || (int)cache < 0 || physical + length < physical || OverlapsRam(physical, length))
+                return null;
+            return (void*)Map(physical, length, cache);
+        }
+
+        private static bool OverlapsRam(ulong physical, ulong length)
+        {
+            var memmap = (Boot.MemmapResponse*)Boot.Limine.Requests()->Memmap.Response;
+            for (ulong i = 0; memmap != null && i < memmap->EntryCount; i++)
+            {
+                Boot.MemmapEntry* entry = memmap->Entries[i];
+                bool ram = entry->Type is not (Boot.MemmapType.Reserved or Boot.MemmapType.Framebuffer or Boot.MemmapType.ReservedMapped);
+                if (ram && physical < entry->Base + entry->Length && entry->Base < physical + length)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>OsNetCap_PciBar: memory BAR <paramref name="bar"/>'s address and size; its flags (1: 64-bit, 2: prefetchable), or -1 if it is not a memory BAR.</summary>
@@ -178,7 +214,14 @@ namespace OsNet.Kernel.Platform
             }
         }
 
-        /// <summary>OsNetCap_PciClose: closes the function's lines, stops its DMA (bus mastering off) and frees it for another driver.</summary>
+        /// <summary>
+        /// OsNetCap_PciClose: closes the function's lines, stops its DMA (bus mastering off) if the driver wrote its command
+        /// register, and frees it for another driver.
+        /// </summary>
+        /// <remarks>
+        /// A driver that never wrote the command register only looked (GPU-Device-Plan.md R1's probe): the DMA running is
+        /// not its own, and may be the firmware's display scanning out, so the function is left as it was found.
+        /// </remarks>
         public static void PciClose(nint pci)
         {
             PciFunction function = s_pci.Remove(pci);
@@ -186,7 +229,8 @@ namespace OsNet.Kernel.Platform
                 return;
             foreach (nint line in function.Lines)
                 InterruptClose(line);
-            function.Device.WriteWord(CommandRegister, (ushort)(function.Device.ReadWord(CommandRegister) & ~CommandBusMaster));
+            if (function.CommandWritten)
+                function.Device.WriteWord(CommandRegister, (ushort)(function.Device.ReadWord(CommandRegister) & ~CommandBusMaster));
             function.Device.Release();
         }
 
@@ -283,6 +327,21 @@ namespace OsNet.Kernel.Platform
             ulong physical = PhysicalMemory.FromVirtual((ulong)address);
             for (ulong i = 0; i < frames; i++)
                 PhysicalMemory.FreeFrame(physical + i * PhysicalMemory.FrameSize);
+        }
+
+        /// <summary>
+        /// OsNetCap_MemoryMap: entry <paramref name="index"/> of the physical memory map this boot was given (Limine's, from
+        /// the firmware's; after a reload the handover's), sorted by base: its Limine type, or -1 past the last.
+        /// </summary>
+        public static int MemoryMap(int index, ulong* start, ulong* length)
+        {
+            var memmap = (Boot.MemmapResponse*)Boot.Limine.Requests()->Memmap.Response;
+            if (memmap == null || index < 0 || (ulong)index >= memmap->EntryCount)
+                return -1;
+            Boot.MemmapEntry* entry = memmap->Entries[index];
+            *start = entry->Base;
+            *length = entry->Length;
+            return (int)entry->Type;
         }
 
         // ---- port I/O ----

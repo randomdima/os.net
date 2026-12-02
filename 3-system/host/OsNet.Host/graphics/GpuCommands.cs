@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
+using OsNet.Drivers.Amd.Probe;
 using OsNet.Drivers.Display;
 using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Virtio;
@@ -36,6 +37,7 @@ namespace OsNet.Host
             Out.WriteLine("              wait-mode [S]: wait for the window to change size; bench: present timings;");
             Out.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d;");
             Out.WriteLine("              present [blob|copy]: how new swapchains present (scan out in place, or copy)");
+            Out.WriteLine("              probe [--gc] [--save=PATH]: an AMD GPU's state as the firmware left it, read only");
             t_out = null;
         }
 
@@ -54,6 +56,11 @@ namespace OsNet.Host
 
         private void Run(string argument)
         {
+            if (argument == "probe" || argument.StartsWith("probe ", StringComparison.Ordinal))
+            {
+                Probe(argument.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1..]);
+                return;
+            }
             var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
             if (gpu == null)
             {
@@ -108,6 +115,43 @@ namespace OsNet.Host
             catch (Exception e) when (e is VirtioGpuException or NotSupportedException or OutOfMemoryException or TimeoutException)
             {
                 Out.WriteLine($"gpu: {e.Message}");
+            }
+        }
+
+        /// <summary>
+        /// <c>gpu probe [--gc] [--save=PATH]</c>: GPU-Device-Plan.md R1's read-only probe of an AMD GPU, with the discovery
+        /// table saved to PATH (under <c>/disk</c>) to fetch with <c>osnet-remote get</c>.
+        /// </summary>
+        private void Probe(string[] options)
+        {
+            bool readGc = Array.IndexOf(options, "--gc") >= 0;
+            string save = Array.Find(options, o => o.StartsWith("--save=", StringComparison.Ordinal))?["--save=".Length..];
+            if (Array.Exists(options, o => o != "--gc" && !o.StartsWith("--save=", StringComparison.Ordinal)))
+            {
+                Out.WriteLine("usage: gpu probe [--gc] [--save=PATH]");
+                return;
+            }
+            OsNet.Drivers.Pci.PciFunctionInfo function = AmdGpuProbe.Find();
+            if (function == null)
+            {
+                Out.WriteLine("gpu: no AMD display controller");
+                return;
+            }
+            FirmwareFramebuffer framebuffer = ((TerminalService)services.GetService(typeof(TerminalService)))?.Framebuffer;
+            FramebufferPlacement? placement = framebuffer == null ? null
+                : new FramebufferPlacement(framebuffer.PhysicalAddress, framebuffer.Width, framebuffer.Height, framebuffer.Pitch);
+            try
+            {
+                ProbeResult result = AmdGpuProbe.Run(function, placement, readGc, Out);
+                if (save != null && result.DiscoveryTable != null)
+                {
+                    System.IO.File.WriteAllBytes(save, result.DiscoveryTable);
+                    Out.WriteLine($"gpu: the discovery table's {result.DiscoveryTable.Length} bytes saved to {save}");
+                }
+            }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
+            {
+                Out.WriteLine($"gpu: probe: {e.Message}");
             }
         }
 
