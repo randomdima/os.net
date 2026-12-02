@@ -1,0 +1,115 @@
+# The upstream files the AMD driver's definitions are generated from (GPU-Device-Plan.md §4.1, AmdGen), pinned by commit
+# and SHA-256. They are fetched into build/deps/amd, never committed: 35 MB, nearly all of it registers the driver never
+# names. Every file is checked for its MIT permission notice before use. To move a pin, change the commit and run
+# `dotnet build -t:AmdDefinitions`: each changed file is refused with the hash it has, to be copied here after reading
+# the change.
+#
+#   repo NAME URL-TEMPLATE COMMIT TAG
+#   file REPO PATH SHA-256
+#   block CLASS HARDWARE-ID          a register class for a discovery block (HardwareId's member)
+#     layout VERSION...              the IP versions amdgpu drives with the same definitions
+#       offsets PATH [suffix=S]      offsets and base indices; the first file defining a name wins; with suffix=, only
+#                                    names ending S count, S removed (amdgpu's per-version overrides in its .c files)
+#       fields PATH                  shift and mask definitions
+#   constants CLASS PATH [strip=P]   numeric defines named P+NAME, as CLASS.NAME
+#   pm4-opcodes PATH | pm4-packets PATH | sdma-packets PATH | mqds PATH
+
+repo linux https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/{path}?id={commit} c03c1a14507dfaf8b856c2608f9ac216021fc222 v7.3
+repo mesa https://gitlab.freedesktop.org/mesa/mesa/-/raw/{commit}/{path} 8e87a503ebd91408c88596d1b9eeb5f4c0b2088d mesa-26.2.6
+
+file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_offset.h a2394677509a3415a9e6307d876cae9cd654a99275ab40b3027d983da26801f2
+file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_sh_mask.h 83dd0060886da2927e3f722b992af208e4d41999b0740123a770a6561f060c94
+file linux drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c 2bd46049b5cd45931da1e92b6cce29ad36eebb741f850812413e218bb6aacb12
+file linux drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_3_0_offset.h 774bcf82d1e431d0b9e8b569c00e4422310ded35b746bfb68782c373854e1163
+file linux drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_3_0_sh_mask.h 66a54a6d29c38520d0653720373c4484440479667b92635972805bf584f342e1
+file linux drivers/gpu/drm/amd/include/asic_reg/nbio/nbio_7_7_0_offset.h 288486768cfd3155fc0f48734f40f20fffeefb958b71219ce9f060432e34a274
+file linux drivers/gpu/drm/amd/include/asic_reg/nbio/nbio_7_7_0_sh_mask.h 3edf24742c095b76d5a504347e15431fc9ef285683d5876c4545c8d2764ece64
+file linux drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_0_0_offset.h f10bdeaba9c30c062b96e34cd0af04d9e234b3822e2f175153a70e2bd2503307
+file linux drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_0_0_sh_mask.h 68167e52369e0a00b30dd3bae62f7ffcf6bd1bd859aadc84b30c21b6b1ce7a16
+file linux drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_1_0_offset.h 5e15bfd31c620e5377b6467821bb9988dec510f7f92bf5b4e20b6b8b7b631d69
+file linux drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_1_0_sh_mask.h e7e98fefce2e059c04cd6370776bc8b14628857fc96ef5dc77ae5d9a99a7668d
+file linux drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_4_offset.h 83605dd3a520cfd64f919509230e1e27d275f0921ca730460fa188e0c50bad9a
+file linux drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_4_sh_mask.h 232c2baf24c14b5da5f46a8c6682ac02f967cb5708b1bbec52b28f255e87e5f0
+file linux drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_2_offset.h 125a2b4d33e97b8a4a8bd1d9d3622582544d03285b733b5e5a1ca3fbf91e2f38
+file linux drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_2_sh_mask.h f8dd23d812a6c34b55c39e6668ea5869e4c20f18ff1e81e2e40bec405a8a7cb0
+file linux drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0_4_ppt.c 73cef457125c8f2880ffd7fb406875cc26733d19a71c6007f13dfe897a829817
+file linux drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c a7f07d1948146d60f3df68d9f2c6154912a018292bb38a8bca753775017a670e
+file linux drivers/gpu/drm/amd/include/asic_reg/dcn/dcn_3_1_4_offset.h f885c9a23c919daa909b7c5ffcc427cb61d77fe486a0b9b33970e438947c6075
+file linux drivers/gpu/drm/amd/include/asic_reg/dcn/dcn_3_1_4_sh_mask.h 670abe60d9b5e16e4909552ae4f9bf3e5db31dcec38cd5a4e4d4cb058556da37
+file linux drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c 453490aaca40862b021102a19deab78c3647fbac09828713470170b4798763f9
+file linux drivers/gpu/drm/amd/pm/swsmu/inc/smu_v13_0.h b370c9de04505158ada5a8737d250c0b8f02c948e0e11787ee61ea1715b8e259
+file linux drivers/gpu/drm/amd/amdgpu/nvd.h 0a4de0b61f8be33d83e7dc1af4b96370898af36d211f296daf018e72820ea0eb
+file linux drivers/gpu/drm/amd/amdgpu/sdma_v6_0_0_pkt_open.h d01f73f53b8bf9f287880f07b6287b4d9522494b0fa57fb33ea92c93a8623dbe
+file linux drivers/gpu/drm/amd/include/v11_structs.h 03ea40b254f02f054166b028b500c8b9e618daad24bb19ea85eaa8956ba2a38d
+file mesa src/amd/packets/cp_pm4_table_data_gfx11.json 4ebfbd418d5dea27af1f21fce03e8737a43117fd9645300f67b90781f751ca7d
+
+# GC 11.0.1 and 11.0.4, the two candidates (GPU-Device-Bringup.md §1). gfx_v11_0.c, gfxhub_v3_0.c, imu_v11_0.c and
+# sdma_v6_0.c all include gc_11_0_0 (SDMA 6's registers are GC's, on GC's bases: sdma_v6_0_get_reg_offset());
+# gfx_v11_0.c's _gc_11_0_1 definitions replace the header's for 11.0.1, 11.0.4, 11.5.x and 11.7.x
+# (gfx_v11_0_wait_for_rlc_autoload_complete()).
+block GcRegisters Gc
+  layout 11.0.1 11.0.4
+    offsets drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c suffix=_gc_11_0_1
+    offsets drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_offset.h
+    offsets drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
+    fields drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_sh_mask.h
+
+# MMHUB 3.3.x and 3.4.x: mmhub_v3_3.c (gmc_v11_0.c gmc_v11_0_set_mmhub_funcs()), which includes mmhub_3_3_0.
+block MmhubRegisters Mmhub
+  layout 3.3.0 3.3.1 3.3.2 3.4.0 3.4.2
+    offsets drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_3_0_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_3_0_sh_mask.h
+
+# NBIO 7.7.0 and 7.7.1: nbio_v7_7.c (amdgpu_discovery.c amdgpu_discovery_set_ip_blocks()), which includes nbio_7_7_0.
+block NbioRegisters Nbif
+  layout 7.7.0 7.7.1
+    offsets drivers/gpu/drm/amd/include/asic_reg/nbio/nbio_7_7_0_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/nbio/nbio_7_7_0_sh_mask.h
+
+# OSSSYS 6.0.x: ih_v6_0.c (osssys_6_0_0); 6.1.x: ih_v6_1.c (osssys_6_1_0) (amdgpu_discovery_set_ih_ip_blocks()).
+block OsssysRegisters Osssys
+  layout 6.0.0 6.0.1 6.0.2
+    offsets drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_0_0_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_0_0_sh_mask.h
+  layout 6.1.0 6.1.1
+    offsets drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_1_0_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/oss/osssys_6_1_0_sh_mask.h
+
+# MP0 (the PSP) 13.0.4: psp_v13_0_4.c (mp_13_0_4, base index 1); 13.0.11: psp_v13_0.c (mp_13_0_2, base index 0)
+# (amdgpu_discovery_set_psp_ip_blocks()).
+block Mp0Registers Mp0
+  layout 13.0.4
+    offsets drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_4_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_4_sh_mask.h
+  layout 13.0.11
+    offsets drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_2_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_2_sh_mask.h
+
+# MP1 (the SMU) 13.0.4: smu_v13_0_4_init_msg_ctl() with smu_v13_0_4_ppt.c's mailbox (base index 1); 13.0.11:
+# smu_v13_0_init_msg_ctl() with smu_v13_0.c's (base index 0) (smu_v13_0_4_set_ppt_funcs()).
+block Mp1Registers Mp1
+  layout 13.0.4
+    offsets drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0_4_ppt.c
+    offsets drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_4_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_4_sh_mask.h
+  layout 13.0.11
+    offsets drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c
+    offsets drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_2_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/mp/mp_13_0_2_sh_mask.h
+
+# DCN 3.1.4, the Phoenix family's display engine (amdgpu_discovery_set_display_ip_blocks(); DC's dcn314 includes
+# dcn_3_1_4). DCN 3.1.5 and 3.1.6 belong to other APUs.
+block DcnRegisters Dmu
+  layout 3.1.4
+    offsets drivers/gpu/drm/amd/include/asic_reg/dcn/dcn_3_1_4_offset.h
+    fields drivers/gpu/drm/amd/include/asic_reg/dcn/dcn_3_1_4_sh_mask.h
+
+# Read before any base is known: "consistent across all the SOCs" (amdgpu_discovery.c).
+constants FixedRegisters drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c strip=mm
+# The SMN addresses of MP0's and MP1's public windows and the PMFW's flags (smu_v13_0_check_fw_status()).
+constants SmnAddresses drivers/gpu/drm/amd/pm/swsmu/inc/smu_v13_0.h
+
+pm4-opcodes drivers/gpu/drm/amd/amdgpu/nvd.h
+pm4-packets src/amd/packets/cp_pm4_table_data_gfx11.json
+sdma-packets drivers/gpu/drm/amd/amdgpu/sdma_v6_0_0_pkt_open.h
+mqds drivers/gpu/drm/amd/include/v11_structs.h

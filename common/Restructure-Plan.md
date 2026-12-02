@@ -227,8 +227,8 @@ common/  [5]               README.md, OS-Plan.md (whole), Status.md (README's st
   graphics/  [5]           display/ (Edid, FirmwareFramebuffer, TextScreen, PsfFont, ScreenService), virtio-gpu/
                            (VirtioGpu*, Venus.cs), vulkan/ (OsNet.Vulkan, VulkanService, GpuCommands,
                            SelfTestService.Gpu*/Vulkan), tools/ (gen-venus.py, venus-subset.txt, venus-vectors,
-                           venus-guest*, venus-protocol), tests/ (DisplayTests, VirtioGpuTests,
-                           VenusEncoderTests, VenusReferenceStreams, VulkanFrontEndTests)   GPU-Plan.md (V0–V4)
+                           venus-guest*, venus-protocol, AmdGen), tests/ (DisplayTests, VirtioGpuTests,
+                           VenusEncoderTests, VenusReferenceStreams, VulkanFrontEndTests, Amd*Tests)   GPU-Plan.md (V0–V4)
 
 4-apps/  [6]               README.md, Tech-Debt.md (its layer's rows), layer.targets
   common/  [3]             app/ (portable OsNet.Runtime: App, AppHost, Cross, Revocable, Isolated), generators/

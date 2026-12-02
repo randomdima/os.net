@@ -16,8 +16,10 @@
     <ProjectReference Include="../OsNet.Drivers/OsNet.Drivers.csproj" />
     <!-- The Vulkan front end over a fake backend, and the generated Venus encoder against venus-protocol's C encoder. -->
     <ProjectReference Include="../../graphics/OsNet.Vulkan/OsNet.Vulkan.csproj" />
-    <!-- The AMD driver's discovery parser over the device's captured table (GPU-Device-Plan.md R1). -->
+    <!-- The AMD driver's discovery parser over the device's captured table (GPU-Device-Plan.md R1), its generated
+         definitions against the headers' values, and their generator on text of its own (R5). -->
     <ProjectReference Include="../OsNet.Drivers.Amd/OsNet.Drivers.Amd.csproj" />
+    <ProjectReference Include="../../graphics/tools/AmdGen/AmdGen.csproj" />
     <!-- The loader's library registry (NativeLibraries). -->
     <ProjectReference Include="../../host/OsNet.Platform/OsNet.Platform.csproj" />
   </ItemGroup>

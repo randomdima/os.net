@@ -11,6 +11,8 @@ os.net builds on the components below. Each is used under its own license, repro
 | Blazor Native (`../blazor-native`) | 0.1.0-dev (packages) | MIT | The UI engine, its Razor renderer and sample apps on the data disk (`/disk/apps`), from its packages; its own notices (its `THIRD_PARTY_NOTICES.md`) cover what it carries: the Liberation fonts (SIL OFL 1.1, `/disk/apps/fonts` with their `LICENSE`), the WHATWG named character references (CC BY 4.0), Unicode data (Unicode License v3) and Vortice.Vulkan (MIT). |
 | [venus-protocol](https://gitlab.freedesktop.org/virgl/venus-protocol) | commit `4dadbf46` (2026-11-18) | MIT; its XML files Apache-2.0 OR MIT | `3-system/graphics/tools/venus-protocol`: its XML parser and protocol analysis (`vkxml.py`, `vn_protocol.py`, unmodified) and its protocol XMLs drive `3-system/graphics/tools/gen-venus/gen-venus.py`, which writes the Venus encoder in `3-system/graphics/OsNet.Vulkan/Generated`. Its C generator, run at development time only, makes the reference streams the tests compare against. |
 | [Vulkan registry](https://github.com/KhronosGroup/Vulkan-Docs) (`vk.xml`) | 1.4.357, as venus-protocol carries it | Apache-2.0 OR MIT (MIT chosen) | `3-system/graphics/tools/venus-protocol/xmls/vk.xml`: the Vulkan types and enumerations in `3-system/graphics/OsNet.Vulkan/Generated` are generated from it. |
+| [Linux](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git): AMD's amdgpu files | v7.3 (`c03c1a14507d`) | MIT (AMD's permission notice in each file used; none GPL) | The AMD driver's register offsets and fields, PM4 opcodes, SDMA packets and queue descriptors in `3-system/common/OsNet.Drivers.Amd/Generated` are generated from `drivers/gpu/drm/amd` headers and sources pinned in `3-system/graphics/tools/AmdGen/upstream.txt`, which are fetched at generation time and not in the tree; each generated file names its sources and their copyright lines. The discovery table's layout and hardware IDs (`OsNet.Drivers.Amd/Discovery`) follow `include/discovery.h` and `include/soc15_hw_ip.h`. |
+| [Mesa](https://gitlab.freedesktop.org/mesa/mesa) | 26.2.6 (`8e87a503ebd9`) | MIT | `src/amd/packets/cp_pm4_table_data_gfx11.json` (Copyright 2026 Advanced Micro Devices, Inc.) gives the GFX11 PM4 packets' layouts in `3-system/common/OsNet.Drivers.Amd/Generated/Pm4.g.cs`; fetched at generation time, not in the tree. |
 | [Vortice.Vulkan](https://github.com/amerkoleci/Vortice.Vulkan) | 3.4.0 (NuGet) | MIT | The .NET Vulkan binding the Vulkan samples use unmodified (`4-apps/graphics/compute/VulkanCompute`, `4-apps/graphics/compute/Mandelbrot`, `4-apps/graphics/compute/Text3D`, `4-apps/graphics/raster/Triangle`); the data disk carries it in `/disk/shared`. |
 
 dotnet/runtime's own third-party notices ([THIRD-PARTY-NOTICES.TXT](https://github.com/dotnet/runtime/blob/v11.0.0/THIRD-PARTY-NOTICES.TXT)) also apply to the parts of it that are compiled in.
@@ -160,6 +162,60 @@ SOFTWARE.
 MIT License
 
 Copyright (c) Amer Koleci and Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Linux: AMD's amdgpu files
+
+Each file os.net generates from carries this notice with its own copyright line (Advanced Micro Devices, Inc., years 2018 to 2024; the generated files list each); the text is that of `drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_offset.h`:
+
+```
+Copyright 2021 Advanced Micro Devices, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## Mesa: the GFX11 PM4 packet table
+
+`src/amd/packets/cp_pm4_table_data_gfx11.json` states `Copyright 2026 Advanced Micro Devices, Inc. SPDX-License-Identifier: MIT`:
+
+```
+MIT License
+
+Copyright 2026 Advanced Micro Devices, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

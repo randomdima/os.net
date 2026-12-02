@@ -155,6 +155,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
   - A driver assembly beside `OsNet.Drivers`, built only on ports and capabilities.
   - IP discovery selects one implementation per IP block and version.
   - Registers and packets are generated: registers from the kernel's `asic_reg` headers, PM4 packets from Mesa's packet tables, SDMA packets and MQDs from the kernel (R2's recommendation, §9). Hand-written offsets are not allowed.
+  - The generator is `3-system/graphics/tools/AmdGen` (R5, §10): upstream files pinned by commit and SHA-256, never committed; a checked-in list of the names the driver uses; one register class per IP block, built once from its discovery entry, so driver code reads a field and never switches on a version.
   - The nucleus learns nothing about GPUs.
 - **The AMD backend implements the existing backend interface.** The front end, swapchains and samples stay unchanged. Where the interface turns out Venus-shaped, it is fixed in the interface, not worked around in the backend (GPU-Plan §4.0). The host picks the backend by the device present: Venus with virtio-gpu-gl, AMD with the 780M.
 - **GPU-Plan §4.5a holds.** Device-visible memory never lives on the GC heap, and nothing is allocated per frame or per submission. The baselines get device entries.
@@ -201,6 +202,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 | R12 | build | The UI | `uidemo` and `desktop` on the device with its USB mouse and keyboard (Tech-Debt S88 first); what R3 found the engine needs beyond R10; frame times against QEMU's | R11 |
 | R13 | build | Robustness | hang and fault attribution and recovery, app stop with GPU work in flight, GPU memory per app, temperatures under sustained load; GPU suites in `dotnet build -t:DeviceTest` | R9 |
 
+- **R5 is done in two parts.** Its desk part, the definitions generator, is done (2026-12-02, §10): registers, PM4 and SDMA packets and MQDs for every candidate IP version, and R1's probe on them. The driver part (IP selection, GFXOFF, IH, GMC, `gpu`) follows R1's device run, which picks the versions.
 - **What can run in parallel.**
   - R0 and R3 need nothing from each other.
   - R2 can start on the candidate versions while R1 runs.
@@ -264,7 +266,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 
 - **Firmware as the one non-IL input** (GPU-Plan §8). Assumed yes, since the GPU does not run without it. The user confirms before R6.
 - **The compiler route** (§3.3). R3 has measured it (§10). It recommends B as the interim and A after it, with RADV's ABI. The decision now awaits the user, before R8.
-- ~~**Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.~~ R2 recommends a split ([GPU-Device-Bringup.md](GPU-Device-Bringup.md) §6): registers from the kernel's `asic_reg` headers, chosen per block by the discovery version and emitted as offset and base index; PM4 packets from Mesa's `cp_pm4_table_data_gfx11.json` plus the four KIQ packets from the kernel's `nvd.h`; SDMA packets from `sdma_v6_0_0_pkt_open.h`; MQDs from `v11_structs.h`; the PSP, discovery and SMU interfaces ported by hand. All MIT. `gfx11.json` covers only the GC registers a user-mode driver writes, so it is a cross-check, not a source. R5 builds the generator on this unless the user decides otherwise.
+- ~~**Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.~~ R2 recommends a split ([GPU-Device-Bringup.md](GPU-Device-Bringup.md) §6): registers from the kernel's `asic_reg` headers, chosen per block by the discovery version and emitted as offset and base index; PM4 packets from Mesa's `cp_pm4_table_data_gfx11.json` plus the four KIQ packets from the kernel's `nvd.h`; SDMA packets from `sdma_v6_0_0_pkt_open.h`; MQDs from `v11_structs.h`; the PSP, discovery and SMU interfaces ported by hand. All MIT. `gfx11.json` covers only the GC registers a user-mode driver writes, so it is a cross-check, not a source. R5 built the generator on this (§10), without the KIQ packets: kernel queues are bound directly (Bringup step 39), so nothing sends them.
 - **ASD and MES** (R2's open questions): whether the PSP needs the ASD trusted application loaded, and whether the RLC and CP run without MES firmware. R6 tries without both first; each joins the firmware manifest only if the device needs it.
 - **Device-local versus host-visible heaps and their caching** (§3.5). R5 decides by measurement.
 - **The device lock's form,** and whether GPU suites join `DeviceTest` or form a tier of their own.
@@ -306,7 +308,7 @@ The device's own numbers are owed (below): its framebuffer sits in the carve-out
 
 - **Where the probe lives:** `gpu probe [--gc] [--save=PATH]` in the shell, so `osnet-remote exec` drives it on any boot of this image; its code is the AMD driver assembly R5 grows from, `3-system/common/OsNet.Drivers.Amd`, beside `OsNet.Drivers` (GPU-Plan §4.2), built only on `OsNet.Drivers`' capabilities.
   - `Discovery/`: the IP discovery table, parsed and checked as amdgpu does (binary header v0–v2, IP list v1–v4 with v3's variant and sub-revision and v4's 64-bit bases, the GC, harvest and VCN tables, every checksum). R5 selects its IP blocks from it.
-  - `Registers/`: `Register` (offset and base index, resolved against the table's bases as `SOC15_REG_OFFSET` does) and `RegisterReader`, which only reads. The probe's fifty-odd offsets are copied by hand from the kernel's headers, each cited to its line, in one file: the generator is R5's, and a spike should not decide its form (Tech-Debt S101).
+  - `Registers/`: `Register` (offset and base index, resolved against the table's bases as `SOC15_REG_OFFSET` does) and `RegisterReader`, which only reads. The probe's fifty-odd offsets are copied by hand from the kernel's headers, each cited to its line, in one file: the generator is R5's, and a spike should not decide its form (Tech-Debt S101). R5's generator has since replaced them, and `Register` is now a resolved address (below).
   - `Probe/`: `AmdGpuProbe`, the readings below, and `SmnWindow`.
   - Why not an in-image test: the readings are a record, not a verdict, and later stages (R4–R6) want the same view of a running GPU from the development machine.
 - **Reads only.** Nothing is written to the GPU:
@@ -465,3 +467,67 @@ The device's own numbers are owed (below): its framebuffer sits in the carve-out
 
     With RADV's ABI kept, the driver, the descriptor writer, the register emission and the front end are untouched. A later, simpler ABI of our own changes the backend's ABI module only.
 - **Built and kept:** nothing. The shim, the census programs and the probe were throwaway, in `.tmp/`. The route awaits the user's decision (§9).
+
+**R5, the generator (build, desk part; 2026-12-02).** The driver's registers, PM4 and SDMA packets and queue descriptors are generated for every candidate IP version, and R1's probe reads only generated definitions (its hand-copied `ProbeRegisters.cs` is gone, Tech-Debt S101 closed). Nothing ran on the device; R5's driver part waits for R1's run.
+
+- **Inputs** (`3-system/graphics/tools/AmdGen/upstream.txt`). 24 files of Linux v7.3 (`c03c1a14507d`, as R2 read) and Mesa 26.2.6's `cp_pm4_table_data_gfx11.json` (`8e87a503ebd9`, the Mesa R3 used), each pinned by SHA-256.
+  - **Fetched, not committed.** They are 35 MB (NBIO's mask header alone 16.7 MB, DCN's 8 MB) of which the driver names a few hundred definitions. `dotnet build -t:AmdDefinitions` fetches them once into `build/deps/amd` from git.kernel.org and Mesa's GitLab at the pinned commits, and the generator refuses any file whose bytes differ.
+  - **Licence checked per file.** Every file must carry the MIT permission notice before its first preprocessor line (Mesa's JSON: its SPDX MIT tag), and naming the GPL fails it. All 25 pass. Each generated file names its sources with their copyright lines; THIRD_PARTY_NOTICES.md has the notices.
+- **Selection** (`AmdGen/selection.txt`): a checked-in list of names per class, grouped and commented by Bringup's steps. `NAME` emits the offset, `NAME *` or `NAME F G` the fields too, `PREFIX#SUFFIX` a family of numbered units.
+  - **Why a list.** The headers define about 26,000 registers for these blocks (GC 5,494, DCN 6,515, NBIO 12,903), and emitting them all would put megabytes of metadata in every image for a driver that names a few hundred.
+  - **Why not derived from amdgpu's sources.** The registers amdgpu's files name would be an automatic rule, but it pulls in their debug dumps, RAS and performance counters (460 in GC's files alone), and ties the image to code os.net does not port.
+  - **What it holds.** The list was seeded from the registers the functions Bringup cites use (extracted from those functions, then curated), plus R1's probe. A register joins when driver code first needs it.
+  - **What the generator refuses.** A name no version defines, a field missing or different between versions or between a family's units, and an entry beyond 24 bits.
+- **Output shape** (`3-system/common/OsNet.Drivers.Amd/Generated`, namespace `OsNet.Drivers.Amd.Registers`). One sealed class per IP block: `GcRegisters`, `MmhubRegisters`, `NbioRegisters`, `OsssysRegisters`, `Mp0Registers`, `Mp1Registers`, `DcnRegisters`.
+  - **Members.** A `Register` field per register, holding the resolved dword address (its block's discovery base plus the offset). A family is a method over a private array (`OTG_OTG_CONTROL(int)`, `..._Count`), since unit strides are not always even (DCN's power domains run 0–3, then 16–19). Fields are constants by the kernel's names (`OTG_OTG_CONTROL__OTG_MASTER_EN_MASK`, `__SHIFT`), with `Field.Get`/`Set` as `REG_GET_FIELD`/`REG_SET_FIELD`.
+  - **Built once per block.** `XRegisters.For(IpBlock)` maps the block's version to a layout, a table of `base index << 24 | offset` entries per version, through one generated switch, and resolves every entry against the block's bases. It returns null for a version without definitions. `AmdRegisters.From(table)` does this for every block.
+  - **Why this shape.** Driver code holds the instance and reads a field: no version switch, and no per-access cost beyond a field load (a family adds a bounds check). Fixed per-version classes behind an interface would cost a call per access. Generic specialisation over static abstract members would put every IP-block implementation's code under type parameters, on features os.net's JIT path has not been tested with.
+  - **Absent registers.** A register a version lacks, or whose base index the table does not give, is `Register.Absent` (`IsPresent` false), never a wrong address. `RegisterReader` says why it cannot read one.
+  - **Constants.** `FixedRegisters` holds the offsets amdgpu reads before any base is known (`amdgpu_discovery.c`), and `SmnAddresses` the SMN windows and the PMFW flags (`smu_v13_0.h`). Each constant is cited to its line.
+  - **Packets** (namespace `OsNet.Drivers.Amd.Packets`). `Pm4.Opcode` holds all 120 type-3 opcodes and `Pm4.RegisterWindow` the `SET_*_REG` windows (`nvd.h`). `Pm4.Pfp`, `Pm4.Me` and `Pm4.Mec` hold each engine's type-3 header and the 26 selected packets: every field as `X_Dword`, `X_Shift`, `X_Mask` (in place), and its enumerated values. `Sdma.Op` and `Sdma.SubOp` hold the opcodes, and 11 SDMA packets follow the same form.
+  - **Queue descriptors** (namespace `OsNet.Drivers.Amd.Queues`). `V11GfxMqd`, `V11SdmaMqd` and `V11ComputeMqd` are sequential structs of one `uint` per dword, each checked against the offset its comment states. They are laid over DMA memory, never the GC heap.
+- **IP versions with definitions:**
+
+  | Block (discovery ID) | Versions | From |
+  |---|---|---|
+  | GC, with SDMA 6's registers (`Gc`) | 11.0.1, 11.0.4 | `gc_11_0_0`, with `gfx_v11_0.c`'s `_gc_11_0_1` overrides and its two registers the header lacks |
+  | MMHUB (`Mmhub`) | 3.3.0, 3.3.1, 3.3.2, 3.4.0, 3.4.2 | `mmhub_3_3_0` |
+  | NBIO (`Nbif`) | 7.7.0, 7.7.1 | `nbio_7_7_0` |
+  | OSSSYS, the IH (`Osssys`) | 6.0.0–6.0.2; 6.1.0, 6.1.1 | `osssys_6_0_0`; `osssys_6_1_0` (`IH_RB_BASE` 0x81 against 0x83) |
+  | MP0, the PSP (`Mp0`) | 13.0.4; 13.0.11 | `mp_13_0_4` (base index 1); `mp_13_0_2` (base index 0) |
+  | MP1, the SMU (`Mp1`) | 13.0.4; 13.0.11 | `smu_v13_0_4_ppt.c`'s mailbox (base 1); `smu_v13_0.c`'s (base 0) |
+  | DCN (`Dmu`) | 3.1.4 | `dcn_3_1_4` |
+
+  - **SDMA's own version selects nothing.** SDMA 6's registers are GC's, on GC's bases (`sdma_v6_0_get_reg_offset()`), and its packets are `sdma_v6_0_0_pkt_open.h`'s for 6.0 and 6.1 alike.
+  - **No HDP class.** The sequence touches no HDP register: flushes are skipped on an x86-64 APU, and gating stays off.
+  - **DCN 3.1.5 and 3.1.6 are not candidates.** They are other APUs' display engines.
+  - **Each version list cites the amdgpu function that chooses those files**, so R1's reading selects a layout with no code change. A version outside the lists gives null, and the probe says so.
+- **Found on the way:**
+  - `regRLC_RLCS_BOOTLOAD_STATUS` is 0x4e82 in the header but 0x4e7e for GC 11.0.1 and 11.0.4, which `gfx_v11_0.c` overrides by version. A generator reading headers alone would have been wrong, and the `offsets FILE suffix=` rule exists for this case.
+  - The MEC's type-3 header has no predicate, shader or filter bits, so each engine gets its own `Header`.
+  - `v11_sdma_mqd`'s decimal offsets restart at 0 from `reserved_71`, while its hex offsets go on, so the hex is what is checked.
+  - git.kernel.org answers 403 to a request without a user agent.
+- **Build integration: not generated in the build.** Generating needs the network and 35 MB of inputs, while `Unit` stays offline and takes seconds.
+  - **The stamp.** `AmdDefinitions` writes the SHA-256 of the generator's sources, its two lists and every output to `Generated/amd-gen.sha256`. `HostTest` checks it (`stale: …; regenerate with dotnet build -t:AmdDefinitions`), as for Venus.
+  - **The inputs.** They are covered through `upstream.txt`, which carries their hashes and is in the stamp.
+  - **Checked.** A second run rewrote nothing, and a line appended to `selection.txt` failed `HostTest`.
+- **Sizes:**
+  - generated source: 11 files, 7,323 lines, 452 KB;
+  - the generator: 1,191 lines;
+  - `OsNet.Drivers.Amd.dll` grew from 56 KB to 268 KB, of which PM4 is 46 KB, the MQDs 27 KB, SDMA 10 KB and the registers' classes the rest;
+  - selected: 184 registers and 68 families, 817 fields, 26 PM4 packets on three engines, 11 SDMA packets, 3 MQDs.
+- **Tests** (stock .NET, `dotnet build -t:Unit`):
+  - **`AmdDefinitionTests`: the generated values against values read in the files by hand, each cited.**
+    - GC and SDMA addresses for both GC versions, including the RLC override, the registers only `gfx_v11_0.c` defines, and SDMA1's offset.
+    - MP0's and MP1's base index by version, and an absent base.
+    - MMHUB's window, OSSSYS 6.0 against 6.1, and NBIO's `RCC_CONFIG_MEMSIZE` landing on the fixed 0xde3.
+    - DCN's families and the gap in its power domains.
+    - The SMN address 0x03B10028.
+    - The PM4 opcodes, headers and `RELEASE_MEM` against `nvd.h`'s macros, the SDMA packets, and the MQDs' sizes and field offsets.
+  - **`AmdGenTests`: the generator on inputs of its own.** The first defining file wins, suffixes select versions, families and absent entries are laid out, the same inputs (and shuffled headers) give the same bytes, and it refuses an unknown name, a field that differs, an unlicensed file and a stray section.
+  - **`AmdDiscoveryTests`** resolves through the generated classes.
+  - **In the image, `host.amd_definitions`** (`dotnet build -t:Kernel`): the same kind of values under the kernel's JIT, since no QEMU machine has an AMD GPU to bring the probe's code to it. `dotnet build -t:CheckFast` passes.
+- **Left for R5's driver part and later:**
+  - registers are added to the selection as code needs them;
+  - the golden settings' and/or values (Bringup step 35) are still to be taken from `gfx_v11_0.c`'s tables, by the generator rather than by hand;
+  - R1's device run picks the versions, and its table becomes test data (S102).

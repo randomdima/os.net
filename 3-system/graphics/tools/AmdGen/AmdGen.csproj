@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The AMD driver's register, packet and queue-descriptor definitions (GPU-Device-Plan.md §4.1), generated from the
+    upstream files pinned in upstream.txt with the names in selection.txt. Run by `dotnet build -t:AmdDefinitions`; the
+    unit tests drive its generator on text of their own.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>amd-gen</AssemblyName>
+    <RootNamespace>OsNet.Tools.AmdGen</RootNamespace>
+  </PropertyGroup>
+</Project>

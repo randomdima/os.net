@@ -89,7 +89,7 @@ The platform PSP is already running its secure OS (sOS) on an APU. amdgpu loads 
 
 Mailbox: message `C2PMSG_66`, argument `C2PMSG_82`, response `C2PMSG_90`. Protocol: wait for a non-zero response (the previous message done), write 0 to the response, the argument, then the message; poll for non-zero; `1` is OK, `0xFE` unknown, `0xFD` bad prerequisite, `0xFC` busy (`pm/swsmu/smu_cmn.c` `__smu_msg_v1_send()`, `smu_msg_v1_decode_response()`). Message numbers are `pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h`.
 
-28. Check the PMFW is up: SMN `0x3010028` (`MP1_Public | smnMP1_V13_0_4_FIRMWARE_FLAGS`), read through NBIO's PCIe index/data pair, bit `INTERRUPTS_ENABLED`. — `smu_v13_0.c` `smu_v13_0_check_fw_status()`
+28. Check the PMFW is up: SMN `0x03B10028` (`MP1_Public` `0x03b00000` OR `smnMP1_V13_0_4_FIRMWARE_FLAGS` `0x3010028`, `pm/swsmu/inc/smu_v13_0.h`; R1 found the address first written here without `MP1_Public`), read through NBIO's PCIe index/data pair, bit `INTERRUPTS_ENABLED`. — `smu_v13_0.c` `smu_v13_0_check_fw_status()`
 29. `GetSmuVersion` (`0x02`) and `GetDriverIfVersion` (`0x03`), expecting `SMU13_0_4_DRIVER_IF_VERSION` 8 for both MP1 versions. — `smu_cmn_check_fw_version()`
 30. **`EnableGfxImu` (`0x16`, argument 1).** The PMFW powers the graphics core up through the IMU, which then lets the RLC boot from what the PSP placed in the TMR. Sent in SMU `hw_init`, after the PSP's autoload command and before GFX waits for it. — `pm/swsmu/amdgpu_smu.c` `smu_hw_init()` → `smu_set_gfx_imu_enable()` → `smu_v13_0_set_gfx_power_up_by_imu()`
 31. `SetDriverDramAddrHigh/Low` (`0x0D`/`0x0E`): the GPU address of a driver table in the carve-out. Temperatures: `TransferTableSmu2Dram` (`0x0F`, table 7, `SMU_METRICS`), then `GfxTemperature` and `SocTemperature` in centi-°C from `SmuMetrics_t`. — `smu_v13_0_set_driver_table_location()`, `smu_v13_0_4_get_smu_metrics_data()`
@@ -180,6 +180,8 @@ From `amd-gpu-firmware` 20261124 on the development host, `/lib/firmware/amdgpu/
 
 **Recommendation (a split):** registers from the kernel's `asic_reg` headers, picked per block by the discovery version and emitted as (offset, base index) pairs; PM4 packets from Mesa's `cp_pm4_table_data_gfx11.json` plus the four KIQ packets from `nvd.h`; SDMA packets from `sdma_v6_0_0_pkt_open.h`; MQDs from `v11_structs.h`; PSP, discovery and SMU interfaces ported by hand with their notices. `gfx11.json` serves only as a cross-check of the generated GC offsets (Mesa's `parse_kernel_headers.py` hard-codes GC's bases as `0x1260, 0xA000, 0x1C000, 0x2402C00` dwords).
 
+**Built in R5** (GPU-Device-Plan §10, "R5, the generator"): `3-system/graphics/tools/AmdGen` emits all of these except the KIQ packets, which the direct queue route (step 39) never sends.
+
 ## 7. What tinygrad's AM adds, and what it doesn't
 
 AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MIT) brings up discrete GFX11 and GFX12 parts without amdgpu.
@@ -230,7 +232,7 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 2. `RCC_CONFIG_MEMSIZE` (512?), the discovery signature at `memsize − 64 KiB`, `MP0_SMN_C2PMSG_33` bit 31.
 3. `MMMC_VM_FB_LOCATION_BASE/TOP`, `MMMC_VM_FB_OFFSET`, and the carve-out's physical range in the UEFI memory map (reserved, not usable RAM).
 4. PSP: `C2PMSG_81` (sOS alive, non-zero), `C2PMSG_64` (bit 31 ready), `C2PMSG_71` (0 at a cold boot).
-5. SMU: the firmware-flags word at SMN `0x3010028`, `C2PMSG_90`; `GetSmuVersion` is a write, so it waits for R6.
+5. SMU: the firmware-flags word at SMN `0x03B10028`, `C2PMSG_90`; `GetSmuVersion` is a write, so it waits for R6.
 6. Whether GC answers at boot: `GRBM_STATUS`, `CP_STAT`, `RLC_RLCS_BOOTLOAD_STATUS` (all-ones or zero means the core is off, as §3 infers).
 7. The scanout: `HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS` (is it the FB base, offset 0?), pitch, viewport (already in R1's list).
 8. BAR 0/2/5 sizes; the video BIOS's firmware-reserved size (from VFCT's image).

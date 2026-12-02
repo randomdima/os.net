@@ -39,13 +39,26 @@
     <VenusStamp>3-system/graphics/OsNet.Vulkan/Generated/gen-venus.sha256</VenusStamp>
   </PropertyGroup>
 
+  <!-- The AMD driver's definitions generator (AmdGen, GPU-Device-Plan.md §4.1) and what it reads and writes. Its upstream
+       inputs are not in the tree: upstream.txt pins each by commit and SHA-256 and the generator refuses any other bytes,
+       so the stamp covers them through it. AmdDefinitions records the stamp, and HostTest fails when one changed. -->
+  <PropertyGroup>
+    <_AmdGenDir>3-system/graphics/tools/AmdGen/</_AmdGenDir>
+    <_AmdGenOut>3-system/common/OsNet.Drivers.Amd/Generated/</_AmdGenOut>
+    <_AmdGeneratorFiles>$(_AmdGenDir)*.cs;$(_AmdGenDir)*.csproj;$(_AmdGenDir)*.txt;$(_AmdGenOut)*.g.cs</_AmdGeneratorFiles>
+    <AmdGenStamp>$(_AmdGenOut)amd-gen.sha256</AmdGenStamp>
+  </PropertyGroup>
+
   <!-- Each layer's unit tests on stock .NET. The generated Vulkan types and Venus encoder
-       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated. -->
+       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated, and the AMD driver's
+       definitions what AmdDefinitions last generated. -->
   <Target Name="HostTest">
     <ItemGroup>
       <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
+      <_AmdGenerator Include="$(_AmdGeneratorFiles)" />
     </ItemGroup>
     <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" Check="true" Hint="regenerate with dotnet build -t:VenusProtocol (needs python3)" />
+    <OsNetHashStamp Files="@(_AmdGenerator)" Stamp="$(AmdGenStamp)" Check="true" Hint="regenerate with dotnet build -t:AmdDefinitions" />
     <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
   </Target>
 
@@ -202,6 +215,19 @@
       <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
     </ItemGroup>
     <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" />
+  </Target>
+
+  <!-- The AMD driver's register, packet and queue-descriptor definitions from the pinned upstream files (fetched into
+       build/deps/amd once, about 35 MB) and the selection, then the stamp HostTest checks. Run on purpose, when the
+       selection, a pin or the generator changes; the output is checked in. -->
+  <Target Name="AmdDefinitions">
+    <MSBuild Projects="$(_AmdGenDir)AmdGen.csproj" Targets="Build" Properties="Configuration=$(Configuration)" />
+    <Exec Command="&quot;$(Dotnet)&quot; $(HostBin)AmdGen/$(BinTfm)/amd-gen.dll $(_AmdGenDir) $(BuildDir)deps/amd $(_AmdGenOut)" />
+    <!-- Globbed after the generator ran, so a new output file is in the stamp. -->
+    <ItemGroup>
+      <_AmdGenerator Include="$(_AmdGeneratorFiles)" />
+    </ItemGroup>
+    <OsNetHashStamp Files="@(_AmdGenerator)" Stamp="$(AmdGenStamp)" />
   </Target>
 
   <!-- The encoder tests' reference streams (3-system/graphics/tests/unit/VenusReferenceStreams.g.cs) from venus-protocol's

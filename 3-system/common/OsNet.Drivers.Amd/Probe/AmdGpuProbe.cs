@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using OsNet.Drivers.Amd.Discovery;
 using OsNet.Drivers.Amd.Registers;
 using OsNet.Drivers.Display;
 using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Pci;
-using R = OsNet.Drivers.Amd.Registers.ProbeRegisters;
 
 namespace OsNet.Drivers.Amd.Probe
 {
@@ -31,8 +31,8 @@ namespace OsNet.Drivers.Amd.Probe
     /// <remarks>
     /// <para>Reads only. Nothing is written to the GPU: not its command register (so closing the function leaves its bus
     /// mastering on, and the display scanning out), not an index register; the one write is the root complex's SMN index
-    /// (<see cref="SmnWindow"/>). Register sets are chosen by the discovery versions and skipped, with the reason, for a
-    /// version they were not copied for.</para>
+    /// (<see cref="SmnWindow"/>). Registers are the generated ones for each block's discovery version (<see cref="AmdRegisters"/>);
+    /// a block whose version has no definitions is skipped, with the reason.</para>
     /// <para>The graphics core is read only with <c>readGc</c>: before the SMU's <c>EnableGfxImu</c> it may be unpowered,
     /// and amdgpu touches none of its registers until the RLC's autoload is done (GPU-Device-Bringup.md §3).</para>
     /// </remarks>
@@ -64,6 +64,7 @@ namespace OsNet.Drivers.Amd.Probe
             private PciFunction _pci;
             private MmioRegion _mmio;
             private RegisterReader _registers;
+            private AmdRegisters _regs;
             private IpDiscoveryTable _discovery;
             private byte[] _table;
             private ulong _memSizeBytes;
@@ -187,12 +188,12 @@ namespace OsNet.Drivers.Amd.Probe
 
             private void Discovery(FramebufferPlacement? framebuffer)
             {
-                var fixedRegisters = new RegisterReader(_mmio, null);
-                uint c2pmsg33 = fixedRegisters.ReadFixed(R.Fixed.MP0_SMN_C2PMSG_33);
-                uint memSize = fixedRegisters.ReadFixed(R.Fixed.RCC_CONFIG_MEMSIZE);
+                _registers = new RegisterReader(_mmio);
+                uint c2pmsg33 = _registers.ReadFixed(FixedRegisters.MP0_SMN_C2PMSG_33);
+                uint memSize = _registers.ReadFixed(FixedRegisters.RCC_CONFIG_MEMSIZE);
                 output.WriteLine($"early: MP0_SMN_C2PMSG_33 0x{c2pmsg33:x8} (firmware init {(c2pmsg33 >> 31 != 0 ? "done" : "NOT done")}), RCC_CONFIG_MEMSIZE {memSize} MiB, " +
-                                 $"IP_DISCOVERY_VERSION 0x{fixedRegisters.ReadFixed(R.Fixed.IP_DISCOVERY_VERSION):x}, DRIVER_SCRATCH_0..2 0x{fixedRegisters.ReadFixed(R.Fixed.DRIVER_SCRATCH_0):x} " +
-                                 $"0x{fixedRegisters.ReadFixed(R.Fixed.DRIVER_SCRATCH_1):x} 0x{fixedRegisters.ReadFixed(R.Fixed.DRIVER_SCRATCH_2):x}");
+                                 $"IP_DISCOVERY_VERSION 0x{_registers.ReadFixed(FixedRegisters.IP_DISCOVERY_VERSION):x}, DRIVER_SCRATCH_0..2 0x{_registers.ReadFixed(FixedRegisters.DRIVER_SCRATCH_0):x} " +
+                                 $"0x{_registers.ReadFixed(FixedRegisters.DRIVER_SCRATCH_1):x} 0x{_registers.ReadFixed(FixedRegisters.DRIVER_SCRATCH_2):x}");
                 if (memSize == 0 || memSize == uint.MaxValue)
                 {
                     output.WriteLine("discovery: no carve-out size; the table's place is unknown, not read");
@@ -233,7 +234,7 @@ namespace OsNet.Drivers.Amd.Probe
                     return;
                 }
                 _table = bytes.AsSpan(0, _discovery.Length).ToArray();
-                _registers = new RegisterReader(_mmio, _discovery);
+                _regs = AmdRegisters.From(_discovery);
                 output.WriteLine($"discovery: read through {path}: binary v{_discovery.VersionMajor}.{_discovery.VersionMinor}, {_discovery.Length} bytes, IP list v{_discovery.IpListVersion}, checksums good");
                 foreach (IpBlock block in _discovery.Blocks)
                 {
@@ -265,27 +266,30 @@ namespace OsNet.Drivers.Amd.Probe
 
             private void MemoryHub(FramebufferPlacement? framebuffer)
             {
-                IpBlock mmhub = _discovery.Find(HardwareId.Mmhub);
-                if (mmhub is not { Version.Major: 3, Version.Minor: 3 })
+                MmhubRegisters mm = _regs.Mmhub;
+                if (mm == null)
                 {
-                    output.WriteLine($"mmhub: {mmhub?.Version.ToString() ?? "absent"}, not the 3.3 the definitions are for; not read");
+                    output.WriteLine($"mmhub: {_discovery.Find(HardwareId.Mmhub)?.Version.ToString() ?? "absent"}, not one of {MmhubRegisters.Versions} there are definitions for; not read");
                     return;
                 }
-                uint? location = Read(R.Mmhub.MMMC_VM_FB_LOCATION_BASE), top = Read(R.Mmhub.MMMC_VM_FB_LOCATION_TOP), offset = Read(R.Mmhub.MMMC_VM_FB_OFFSET);
+                uint? location = Read(mm.MMMC_VM_FB_LOCATION_BASE), top = Read(mm.MMMC_VM_FB_LOCATION_TOP), offset = Read(mm.MMMC_VM_FB_OFFSET);
                 if (location == null || top == null || offset == null)
                     return;
-                _fbBase = Address24(location);
-                ulong fbTop = Address24(top) | 0xFFFFFF;
-                _fbOffset = Address24(offset);
+                _fbBase = Address24(location, MmhubRegisters.MMMC_VM_FB_LOCATION_BASE__FB_BASE_MASK);
+                ulong fbTop = Address24(top, MmhubRegisters.MMMC_VM_FB_LOCATION_TOP__FB_TOP_MASK) | 0xFFFFFF;
+                _fbOffset = Address24(offset, MmhubRegisters.MMMC_VM_FB_OFFSET__FB_OFFSET_MASK);
                 _haveFbWindow = true;
                 ulong windowBytes = fbTop + 1 - _fbBase;
-                output.WriteLine($"mmhub {mmhub.Version}: frame buffer at GPU 0x{_fbBase:x}..0x{fbTop:x} ({Size(windowBytes)}), at CPU physical 0x{_fbOffset:x} (FB_OFFSET); " +
+                output.WriteLine($"mmhub {mm.Version}: frame buffer at GPU 0x{_fbBase:x}..0x{fbTop:x} ({Size(windowBytes)}), at CPU physical 0x{_fbOffset:x} (FB_OFFSET); " +
                                  $"RCC_CONFIG_MEMSIZE says {Size(_memSizeBytes)}");
-                uint? agpBot = Read(R.Mmhub.MMMC_VM_AGP_BOT), agpTop = Read(R.Mmhub.MMMC_VM_AGP_TOP), agpBase = Read(R.Mmhub.MMMC_VM_AGP_BASE);
-                uint? low = Read(R.Mmhub.MMMC_VM_SYSTEM_APERTURE_LOW_ADDR), high = Read(R.Mmhub.MMMC_VM_SYSTEM_APERTURE_HIGH_ADDR);
-                ulong apertureLow = (ulong)((low ?? 0) & R.Mmhub.ApertureMask) << 18, apertureHigh = (ulong)((high ?? 0) & R.Mmhub.ApertureMask) << 18 | 0x3FFFF;
-                output.WriteLine($"  AGP 0x{Address24(agpBot):x}..0x{Address24(agpTop) | 0xFFFFFF:x} base 0x{Address24(agpBase):x}; system aperture 0x{apertureLow:x}..0x{apertureHigh:x}");
-                output.WriteLine($"  MX_L1_TLB_CNTL 0x{Read(R.Mmhub.MMMC_VM_MX_L1_TLB_CNTL):x8}, VM_L2_CNTL 0x{Read(R.Mmhub.MMVM_L2_CNTL):x8}, VM_CONTEXT0_CNTL 0x{Read(R.Mmhub.MMVM_CONTEXT0_CNTL):x8}");
+                uint? agpBot = Read(mm.MMMC_VM_AGP_BOT), agpTop = Read(mm.MMMC_VM_AGP_TOP), agpBase = Read(mm.MMMC_VM_AGP_BASE);
+                uint? low = Read(mm.MMMC_VM_SYSTEM_APERTURE_LOW_ADDR), high = Read(mm.MMMC_VM_SYSTEM_APERTURE_HIGH_ADDR);
+                // The system aperture's ends are in 256 KiB units (mmhub_v3_3_init_system_aperture_regs()).
+                ulong apertureLow = (ulong)((low ?? 0) & MmhubRegisters.MMMC_VM_SYSTEM_APERTURE_LOW_ADDR__LOGICAL_ADDR_MASK) << 18;
+                ulong apertureHigh = (ulong)((high ?? 0) & MmhubRegisters.MMMC_VM_SYSTEM_APERTURE_HIGH_ADDR__LOGICAL_ADDR_MASK) << 18 | 0x3FFFF;
+                output.WriteLine($"  AGP 0x{Address24(agpBot, MmhubRegisters.MMMC_VM_AGP_BOT__AGP_BOT_MASK):x}..0x{Address24(agpTop, MmhubRegisters.MMMC_VM_AGP_TOP__AGP_TOP_MASK) | 0xFFFFFF:x} " +
+                                 $"base 0x{Address24(agpBase, MmhubRegisters.MMMC_VM_AGP_BASE__AGP_BASE_MASK):x}; system aperture 0x{apertureLow:x}..0x{apertureHigh:x}");
+                output.WriteLine($"  MX_L1_TLB_CNTL 0x{Read(mm.MMMC_VM_MX_L1_TLB_CNTL):x8}, VM_L2_CNTL 0x{Read(mm.MMVM_L2_CNTL):x8}, VM_CONTEXT0_CNTL 0x{Read(mm.MMVM_CONTEXT_CNTL(0)):x8}");
 
                 IReadOnlyList<MemoryRegion> map = PhysicalMemoryMap.Read();
                 ulong start = _fbOffset, end = _fbOffset + windowBytes;
@@ -313,95 +317,99 @@ namespace OsNet.Drivers.Amd.Probe
 
             private void SecurityProcessor()
             {
-                IpBlock mp0 = _discovery.Find(HardwareId.Mp0);
-                (Register c33, Register c64, Register c71, Register c81) = mp0?.Version switch
+                Mp0Registers mp0 = _regs.Mp0;
+                if (mp0 == null)
                 {
-                    { Major: 13, Minor: 0, Revision: 4 } => (R.Mp0V13_0_4.MP0_SMN_C2PMSG_33, R.Mp0V13_0_4.MP0_SMN_C2PMSG_64, R.Mp0V13_0_4.MP0_SMN_C2PMSG_71, R.Mp0V13_0_4.MP0_SMN_C2PMSG_81),
-                    { Major: 13, Minor: 0, Revision: 11 } => (R.Mp0V13_0_2.MP0_SMN_C2PMSG_33, R.Mp0V13_0_2.MP0_SMN_C2PMSG_64, R.Mp0V13_0_2.MP0_SMN_C2PMSG_71, R.Mp0V13_0_2.MP0_SMN_C2PMSG_81),
-                    _ => default,
-                };
-                if (c33.Name == null)
-                {
-                    output.WriteLine($"psp: MP0 {mp0?.Version.ToString() ?? "absent"}, not 13.0.4 or 13.0.11; not read");
+                    output.WriteLine($"psp: MP0 {_discovery.Find(HardwareId.Mp0)?.Version.ToString() ?? "absent"}, not one of {Mp0Registers.Versions}; not read");
                     return;
                 }
-                uint? v33 = Read(c33), v64 = Read(c64), v71 = Read(c71), v81 = Read(c81);
+                uint? v33 = Read(mp0.MP0_SMN_C2PMSG_33), v64 = Read(mp0.MP0_SMN_C2PMSG_64), v71 = Read(mp0.MP0_SMN_C2PMSG_71), v81 = Read(mp0.MP0_SMN_C2PMSG_81);
                 output.WriteLine($"psp (MP0 {mp0.Version}): C2PMSG_81 0x{v81:x8} (sOS {(v81 is not (0 or null) ? "alive" : "NOT alive")}), C2PMSG_64 0x{v64:x8} (ready {(v64 >> 31 == 1 ? "yes" : "no")}), " +
                                  $"C2PMSG_71 0x{v71:x8} ({(v71 == 0 ? "no ring" : "a ring exists")}), C2PMSG_33 0x{v33:x8}");
             }
 
             private void PowerFirmware()
             {
-                IpBlock mp1 = _discovery.Find(HardwareId.Mp1);
-                int baseIndex = mp1?.Version switch
+                Mp1Registers mp1 = _regs.Mp1;
+                if (mp1 == null)
                 {
-                    { Major: 13, Minor: 0, Revision: 4 } => 1,
-                    { Major: 13, Minor: 0, Revision: 11 } => 0,
-                    _ => -1,
-                };
-                if (baseIndex < 0)
-                {
-                    output.WriteLine($"smu: MP1 {mp1?.Version.ToString() ?? "absent"}, not 13.0.4 or 13.0.11; not read");
+                    output.WriteLine($"smu: MP1 {_discovery.Find(HardwareId.Mp1)?.Version.ToString() ?? "absent"}, not one of {Mp1Registers.Versions}; not read");
                     return;
                 }
-                uint? message = Read(R.MP1_SMN_C2PMSG_66(baseIndex)), argument = Read(R.MP1_SMN_C2PMSG_82(baseIndex)), response = Read(R.MP1_SMN_C2PMSG_90(baseIndex));
+                uint? message = Read(mp1.MP1_SMN_C2PMSG_66), argument = Read(mp1.MP1_SMN_C2PMSG_82), response = Read(mp1.MP1_SMN_C2PMSG_90);
+                // MP1 13.0.4 and 13.0.11 alike (smu_v13_0_check_fw_status()).
+                const uint firmwareFlags = SmnAddresses.MP1_Public | SmnAddresses.smnMP1_V13_0_4_FIRMWARE_FLAGS;
                 string flags;
                 using (SmnWindow smn = SmnWindow.Open(out string why))
                 {
-                    uint? value = smn?.Read(R.SmnMp1FirmwareFlags);
-                    flags = value is { } f ? $"0x{f:x8} (interrupts enabled {(f & 1) != 0}: the PMFW is {((f & 1) != 0 ? "up" : "NOT up")})" : $"not read: {why}";
+                    uint? value = smn?.Read(firmwareFlags);
+                    bool up = value is { } v && Field.Get(v, Mp1Registers.MP1_FIRMWARE_FLAGS__INTERRUPTS_ENABLED_MASK, Mp1Registers.MP1_FIRMWARE_FLAGS__INTERRUPTS_ENABLED__SHIFT) != 0;
+                    flags = value is { } f ? $"0x{f:x8} (interrupts enabled {up}: the PMFW is {(up ? "up" : "NOT up")})" : $"not read: {why}";
                 }
                 output.WriteLine($"smu (MP1 {mp1.Version}): last message 0x{message:x} argument 0x{argument:x} response 0x{response:x} " +
-                                 $"({(response == 1 ? "OK" : response == 0 ? "busy or none yet" : "not OK")}); FIRMWARE_FLAGS (SMN 0x{R.SmnMp1FirmwareFlags:x}) {flags}");
+                                 $"({(response == 1 ? "OK" : response == 0 ? "busy or none yet" : "not OK")}); FIRMWARE_FLAGS (SMN 0x{firmwareFlags:x}) {flags}");
             }
 
             private void Display(FramebufferPlacement? framebuffer)
             {
-                IpBlock dcn = _discovery.Find(HardwareId.Dmu);
-                if (dcn is not { Version: { Major: 3, Minor: 1, Revision: 4 } })
+                DcnRegisters d = _regs.Dcn;
+                if (d == null)
                 {
-                    output.WriteLine($"dcn: {dcn?.Version.ToString() ?? "absent"}, not the 3.1.4 the definitions are for; not read");
+                    output.WriteLine($"dcn: {_discovery.Find(HardwareId.Dmu)?.Version.ToString() ?? "absent"}, not one of {DcnRegisters.Versions}; not read");
                     return;
                 }
-                uint? dcnBase = Read(R.Dcn.DCN_VM_FB_LOCATION_BASE), dcnTop = Read(R.Dcn.DCN_VM_FB_LOCATION_TOP), dcnOffset = Read(R.Dcn.DCN_VM_FB_OFFSET);
-                output.WriteLine($"dcn {dcn.Version}: DCN_VM_FB_LOCATION 0x{Address24(dcnBase):x}..0x{Address24(dcnTop) | 0xFFFFFF:x}, DCN_VM_FB_OFFSET 0x{Address24(dcnOffset):x}");
-                for (int otg = 0; otg < R.Dcn.Pipes; otg++)
+                uint? dcnBase = Read(d.DCN_VM_FB_LOCATION_BASE), dcnTop = Read(d.DCN_VM_FB_LOCATION_TOP), dcnOffset = Read(d.DCN_VM_FB_OFFSET);
+                output.WriteLine($"dcn {d.Version}: DCN_VM_FB_LOCATION 0x{Address24(dcnBase, DcnRegisters.DCN_VM_FB_LOCATION_BASE__FB_BASE_MASK):x}.." +
+                                 $"0x{Address24(dcnTop, DcnRegisters.DCN_VM_FB_LOCATION_TOP__FB_TOP_MASK) | 0xFFFFFF:x}, DCN_VM_FB_OFFSET 0x{Address24(dcnOffset, DcnRegisters.DCN_VM_FB_OFFSET__FB_OFFSET_MASK):x}");
+                for (int otg = 0; otg < d.OTG_OTG_CONTROL_Count; otg++)
                 {
-                    uint? control = Read(R.Dcn.OTG0_OTG_CONTROL.ForUnit("OTG", otg, R.Dcn.OtgStride));
-                    if (control is not { } c || (c & 1) == 0)
+                    uint? control = Read(d.OTG_OTG_CONTROL(otg));
+                    if (control is not { } c || Get(c, DcnRegisters.OTG_OTG_CONTROL__OTG_MASTER_EN_MASK, DcnRegisters.OTG_OTG_CONTROL__OTG_MASTER_EN__SHIFT) == 0)
                     {
                         output.WriteLine($"  OTG{otg}: control 0x{control:x8}, not running");
                         continue;
                     }
-                    Register Otg(Register register) => register.ForUnit("OTG", otg, R.Dcn.OtgStride);
-                    uint hTotal = (Read(Otg(R.Dcn.OTG0_OTG_H_TOTAL)) ?? 0) & 0x7FFF, vTotal = (Read(Otg(R.Dcn.OTG0_OTG_V_TOTAL)) ?? 0) & 0x7FFF;
-                    uint hBlank = Read(Otg(R.Dcn.OTG0_OTG_H_BLANK_START_END)) ?? 0, vBlank = Read(Otg(R.Dcn.OTG0_OTG_V_BLANK_START_END)) ?? 0;
-                    uint frames0 = (Read(Otg(R.Dcn.OTG0_OTG_STATUS_FRAME_COUNT)) ?? 0) & 0xFFFFFF;
+                    uint hTotal = Get(Read(d.OTG_OTG_H_TOTAL(otg)), DcnRegisters.OTG_OTG_H_TOTAL__OTG_H_TOTAL_MASK, DcnRegisters.OTG_OTG_H_TOTAL__OTG_H_TOTAL__SHIFT);
+                    uint vTotal = Get(Read(d.OTG_OTG_V_TOTAL(otg)), DcnRegisters.OTG_OTG_V_TOTAL__OTG_V_TOTAL_MASK, DcnRegisters.OTG_OTG_V_TOTAL__OTG_V_TOTAL__SHIFT);
+                    uint? hBlank = Read(d.OTG_OTG_H_BLANK_START_END(otg)), vBlank = Read(d.OTG_OTG_V_BLANK_START_END(otg));
+                    uint frames0 = FrameCount(Read(d.OTG_OTG_STATUS_FRAME_COUNT(otg)));
                     var watch = Stopwatch.StartNew();
                     Thread.Sleep(500);
-                    uint frames1 = (Read(Otg(R.Dcn.OTG0_OTG_STATUS_FRAME_COUNT)) ?? 0) & 0xFFFFFF;
-                    double hz = ((frames1 - frames0) & 0xFFFFFF) / watch.Elapsed.TotalSeconds;
-                    uint position = Read(Otg(R.Dcn.OTG0_OTG_STATUS_POSITION)) ?? 0;
-                    output.WriteLine($"  OTG{otg}: running (control 0x{c:x8}), total {hTotal + 1}x{vTotal + 1}, h blank {hBlank & 0x7FFF}..{hBlank >> 16 & 0x7FFF}, v blank {vBlank & 0x7FFF}..{vBlank >> 16 & 0x7FFF}, " +
-                                     $"frame {frames1}, {hz:F2} frames/s measured, at line {position & 0x7FFF}, status 0x{Read(Otg(R.Dcn.OTG0_OTG_STATUS)):x8}");
+                    uint frames1 = FrameCount(Read(d.OTG_OTG_STATUS_FRAME_COUNT(otg)));
+                    double hz = ((frames1 - frames0) & DcnRegisters.OTG_OTG_STATUS_FRAME_COUNT__OTG_FRAME_COUNT_MASK) / watch.Elapsed.TotalSeconds;
+                    uint line = Get(Read(d.OTG_OTG_STATUS_POSITION(otg)), DcnRegisters.OTG_OTG_STATUS_POSITION__OTG_VERT_COUNT_MASK, DcnRegisters.OTG_OTG_STATUS_POSITION__OTG_VERT_COUNT__SHIFT);
+                    output.WriteLine($"  OTG{otg}: running (control 0x{c:x8}), total {hTotal + 1}x{vTotal + 1}, " +
+                                     $"h blank {Get(hBlank, DcnRegisters.OTG_OTG_H_BLANK_START_END__OTG_H_BLANK_START_MASK, DcnRegisters.OTG_OTG_H_BLANK_START_END__OTG_H_BLANK_START__SHIFT)}.." +
+                                     $"{Get(hBlank, DcnRegisters.OTG_OTG_H_BLANK_START_END__OTG_H_BLANK_END_MASK, DcnRegisters.OTG_OTG_H_BLANK_START_END__OTG_H_BLANK_END__SHIFT)}, " +
+                                     $"v blank {Get(vBlank, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_START_MASK, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_START__SHIFT)}.." +
+                                     $"{Get(vBlank, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_END_MASK, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_END__SHIFT)}, " +
+                                     $"frame {frames1}, {hz:F2} frames/s measured, at line {line}, status 0x{Read(d.OTG_OTG_STATUS(otg)):x8}");
                 }
-                for (int pipe = 0; pipe < R.Dcn.Pipes; pipe++)
+                // Power domains 0-3 are the four pipes' (dcn31_enable_power_gating_plane()).
+                for (int pipe = 0; pipe < d.HUBP_DCHUBP_CNTL_Count; pipe++)
                 {
-                    uint? pg = Read(R.Dcn.DOMAIN_PG_STATUS(pipe));
-                    if (pg is not { } power || power >> R.Dcn.PgStatusShift != 0)
+                    uint? pg = Read(d.DOMAIN_PG_STATUS(pipe));
+                    if (pg is not { } power || Get(power, DcnRegisters.DOMAIN_PG_STATUS__DOMAIN_PGFSM_PWR_STATUS_MASK, DcnRegisters.DOMAIN_PG_STATUS__DOMAIN_PGFSM_PWR_STATUS__SHIFT) != 0)
                     {
                         output.WriteLine($"  HUBP{pipe}: power domain status 0x{pg:x8}, gated: not read");
                         continue;
                     }
-                    Register Hubp(Register register) => register.ForUnit(register.Name.StartsWith("HUBPREQ", StringComparison.Ordinal) ? "HUBPREQ" : "HUBP", pipe, R.Dcn.HubpStride);
-                    uint control = Read(Hubp(R.Dcn.HUBP0_DCHUBP_CNTL)) ?? 0;
-                    ulong address = (ulong)((Read(Hubp(R.Dcn.HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH)) ?? 0) & 0xFFFF) << 32 | (Read(Hubp(R.Dcn.HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS)) ?? 0);
-                    uint pitch = (Read(Hubp(R.Dcn.HUBPREQ0_DCSURF_SURFACE_PITCH)) ?? 0) & 0x3FFF;
-                    uint config = Read(Hubp(R.Dcn.HUBP0_DCSURF_SURFACE_CONFIG)) ?? 0, tiling = Read(Hubp(R.Dcn.HUBP0_DCSURF_TILING_CONFIG)) ?? 0;
-                    uint start = Read(Hubp(R.Dcn.HUBP0_DCSURF_PRI_VIEWPORT_START)) ?? 0, size = Read(Hubp(R.Dcn.HUBP0_DCSURF_PRI_VIEWPORT_DIMENSION)) ?? 0;
-                    output.WriteLine($"  HUBP{pipe}: powered, blank {On(control, 0)}, follows OTG{control >> 4 & 0xF}; surface at GPU 0x{address:x}, pitch {pitch} pixels, format {config & 0x7F} " +
-                                     $"(8 is ARGB8888), tiling SW_MODE {tiling & 0x1F} (0 linear), viewport {size & 0x3FFF}x{size >> 16 & 0x3FFF} at {start & 0x3FFF},{start >> 16 & 0x3FFF}; " +
-                                     $"SURFACE_CONTROL 0x{Read(Hubp(R.Dcn.HUBPREQ0_DCSURF_SURFACE_CONTROL)):x8}, FLIP_CONTROL 0x{Read(Hubp(R.Dcn.HUBPREQ0_DCSURF_FLIP_CONTROL)):x8}");
+                    uint? control = Read(d.HUBP_DCHUBP_CNTL(pipe));
+                    ulong address = (ulong)Get(Read(d.HUBPREQ_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH(pipe)), DcnRegisters.HUBPREQ_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH__PRIMARY_SURFACE_ADDRESS_HIGH_MASK,
+                                        DcnRegisters.HUBPREQ_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH__PRIMARY_SURFACE_ADDRESS_HIGH__SHIFT) << 32
+                                    | (Read(d.HUBPREQ_DCSURF_PRIMARY_SURFACE_ADDRESS(pipe)) ?? 0);
+                    uint pitch = Get(Read(d.HUBPREQ_DCSURF_SURFACE_PITCH(pipe)), DcnRegisters.HUBPREQ_DCSURF_SURFACE_PITCH__PITCH_MASK, DcnRegisters.HUBPREQ_DCSURF_SURFACE_PITCH__PITCH__SHIFT);
+                    uint format = Get(Read(d.HUBP_DCSURF_SURFACE_CONFIG(pipe)), DcnRegisters.HUBP_DCSURF_SURFACE_CONFIG__SURFACE_PIXEL_FORMAT_MASK, DcnRegisters.HUBP_DCSURF_SURFACE_CONFIG__SURFACE_PIXEL_FORMAT__SHIFT);
+                    uint swMode = Get(Read(d.HUBP_DCSURF_TILING_CONFIG(pipe)), DcnRegisters.HUBP_DCSURF_TILING_CONFIG__SW_MODE_MASK, DcnRegisters.HUBP_DCSURF_TILING_CONFIG__SW_MODE__SHIFT);
+                    uint? start = Read(d.HUBP_DCSURF_PRI_VIEWPORT_START(pipe)), size = Read(d.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION(pipe));
+                    output.WriteLine($"  HUBP{pipe}: powered, blank {On(Get(control, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_BLANK_EN_MASK, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_BLANK_EN__SHIFT))}, " +
+                                     $"follows OTG{Get(control, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_VTG_SEL_MASK, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_VTG_SEL__SHIFT)}; " +
+                                     $"surface at GPU 0x{address:x}, pitch {pitch} pixels, format {format} (8 is ARGB8888), tiling SW_MODE {swMode} (0 linear), " +
+                                     $"viewport {Get(size, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_WIDTH_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_WIDTH__SHIFT)}x" +
+                                     $"{Get(size, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_HEIGHT_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_HEIGHT__SHIFT)} " +
+                                     $"at {Get(start, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_START__PRI_VIEWPORT_X_START_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_START__PRI_VIEWPORT_X_START__SHIFT)}," +
+                                     $"{Get(start, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_START__PRI_VIEWPORT_Y_START_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_START__PRI_VIEWPORT_Y_START__SHIFT)}; " +
+                                     $"SURFACE_CONTROL 0x{Read(d.HUBPREQ_DCSURF_SURFACE_CONTROL(pipe)):x8}, FLIP_CONTROL 0x{Read(d.HUBPREQ_DCSURF_FLIP_CONTROL(pipe)):x8}");
                     if (_haveFbWindow && address >= _fbBase && address - _fbBase < _memSizeBytes)
                     {
                         ulong carveOffset = address - _fbBase, cpu = _fbOffset + carveOffset;
@@ -419,7 +427,13 @@ namespace OsNet.Drivers.Amd.Probe
 
             private void GraphicsCore()
             {
-                output.WriteLine($"gc {_discovery.Find(HardwareId.Gc)?.Version}: GRBM_STATUS 0x{Read(R.Gc.GRBM_STATUS):x8}, CP_STAT 0x{Read(R.Gc.CP_STAT):x8}, RLC_RLCS_BOOTLOAD_STATUS 0x{Read(R.Gc.RLC_RLCS_BOOTLOAD_STATUS):x8}");
+                GcRegisters gc = _regs.Gc;
+                if (gc == null)
+                {
+                    output.WriteLine($"gc: {_discovery.Find(HardwareId.Gc)?.Version.ToString() ?? "absent"}, not one of {GcRegisters.Versions}; not read");
+                    return;
+                }
+                output.WriteLine($"gc {gc.Version}: GRBM_STATUS 0x{Read(gc.GRBM_STATUS):x8}, CP_STAT 0x{Read(gc.CP_STAT):x8}, RLC_RLCS_BOOTLOAD_STATUS 0x{Read(gc.RLC_RLCS_BOOTLOAD_STATUS):x8}");
             }
 
             /// <summary>
@@ -472,11 +486,11 @@ namespace OsNet.Drivers.Amd.Probe
                 }
             }
 
-            private uint? Read(Register register)
+            private uint? Read(Register register, [CallerArgumentExpression(nameof(register))] string name = null)
             {
                 uint? value = _registers.Read(register, out string why);
                 if (value == null)
-                    output.WriteLine($"  ({why})");
+                    output.WriteLine($"  ({name}: {why})");
                 return value;
             }
 
@@ -496,10 +510,17 @@ namespace OsNet.Drivers.Amd.Probe
                 return function?.Read16(offset) ?? 0xFFFF;
             }
 
-            /// <summary>A frame-buffer window register's address field (bits 23:0) as a byte address.</summary>
-            private static ulong Address24(uint? value) => (ulong)((value ?? 0) & R.Mmhub.Address24Mask) << 24;
+            /// <summary>A frame-buffer window register's address field (in 16 MiB units, at bit 0) as a byte address.</summary>
+            private static ulong Address24(uint? value, uint mask) => (ulong)((value ?? 0) & mask) << 24;
 
-            private static string On(uint value, int bit) => ((value >> bit) & 1) != 0 ? "on" : "off";
+            private static uint Get(uint? value, uint mask, int shift) => Field.Get(value ?? 0, mask, shift);
+
+            private static uint FrameCount(uint? value)
+                => Get(value, DcnRegisters.OTG_OTG_STATUS_FRAME_COUNT__OTG_FRAME_COUNT_MASK, DcnRegisters.OTG_OTG_STATUS_FRAME_COUNT__OTG_FRAME_COUNT__SHIFT);
+
+            private static string On(uint value, int bit) => On((value >> bit) & 1);
+
+            private static string On(uint bit) => bit != 0 ? "on" : "off";
 
             private static string Size(ulong bytes)
                 => bytes >= 1UL << 30 && bytes % (1UL << 30) == 0 ? $"{bytes >> 30} GiB" : bytes >= 1UL << 20 && bytes % (1UL << 20) == 0 ? $"{bytes >> 20} MiB" : bytes >= 1024 && bytes % 1024 == 0 ? $"{bytes >> 10} KiB" : $"{bytes} B";

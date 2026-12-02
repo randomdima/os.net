@@ -91,16 +91,21 @@ namespace OsNet.Kernel.HostTests
             Assert.Throws<InvalidDataException>(() => IpDiscoveryTable.Parse(cut.AsSpan(0, 100)));
         }
 
+        /// <summary>The table above, parsed: GC 11.0.1, MP1 13.0.4 and DCN 3.1.4.</summary>
+        public IpDiscoveryTable TableWithGcMp1AndDcn() => IpDiscoveryTable.Parse(BuildTable());
+
         [Fact]
         public void RegistersResolveAgainstTheirBlocksBases()
         {
-            IpDiscoveryTable table = IpDiscoveryTable.Parse(BuildTable());
-            // base 2 of DMU (0x34C0) + OTG1_OTG_CONTROL (0x1b41 + 0x80), in bytes
-            Register otg1 = ProbeRegisters.Dcn.OTG0_OTG_CONTROL.ForUnit("OTG", 1, ProbeRegisters.Dcn.OtgStride);
-            Assert.Equal("OTG1_OTG_CONTROL", otg1.Name);
-            Assert.Equal((0x34C0u + 0x1bc1u) * 4, RegisterReader.Locate(otg1, 0, table, 512 << 10, out _));
-            Assert.Null(RegisterReader.Locate(ProbeRegisters.Mp0V13_0_4.MP0_SMN_C2PMSG_81, 0, table, 512 << 10, out string why));
-            Assert.Contains("no Mp0", why);
+            IpDiscoveryTable table = TableWithGcMp1AndDcn();
+            // base 2 of DMU (0x34C0) + OTG1_OTG_CONTROL (0x1bc1), in bytes
+            Register otg1 = DcnRegisters.For(table.Find(HardwareId.Dmu)).OTG_OTG_CONTROL(1);
+            Assert.Equal((0x34C0u + 0x1bc1u) * 4, otg1.ByteOffset);
+            Assert.Null(RegisterReader.Unreachable(otg1, 512 << 10));
+            // GC's base 1 (0xA000) + RLC_RLCS_BOOTLOAD_STATUS (0x4e7e) lies beyond a 128 KiB BAR.
+            Register bootload = GcRegisters.For(table.Find(HardwareId.Gc)).RLC_RLCS_BOOTLOAD_STATUS;
+            Assert.Contains("beyond the 128 KiB", RegisterReader.Unreachable(bootload, 128 << 10));
+            Assert.Contains("absent", RegisterReader.Unreachable(Register.Absent, 512 << 10));
         }
     }
 }

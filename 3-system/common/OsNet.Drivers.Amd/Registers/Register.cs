@@ -1,59 +1,74 @@
 using System;
-using OsNet.Drivers.Amd.Discovery;
+using System.Collections.Generic;
 using OsNet.Drivers.Hardware;
 
 namespace OsNet.Drivers.Amd.Registers
 {
     /// <summary>
-    /// A register as the kernel's <c>asic_reg</c> headers define it on SOC15 and later: an offset in dwords from one of its
-    /// block's register bases, which only the discovery table knows (<c>soc15_common.h</c> <c>SOC15_REG_OFFSET</c>).
+    /// A register's place in the MMIO space, in dwords: its block's base from the discovery table plus the offset the
+    /// kernel's <c>asic_reg</c> headers give (<c>soc15_common.h</c> <c>SOC15_REG_OFFSET</c>), resolved once by a generated
+    /// register class (<c>Generated/</c>, GPU-Device-Plan.md §4.1).
     /// </summary>
-    public readonly record struct Register(string Name, HardwareId Block, int BaseIndex, uint Offset)
+    public readonly struct Register(uint address)
     {
-        /// <summary>
-        /// Unit 0's register (<c>HUBP0_…</c>, <c>OTG0_…</c>) for unit <paramref name="index"/>, whose copy lies
-        /// <paramref name="stride"/> dwords on per unit.
-        /// </summary>
-        public Register ForUnit(string unit, int index, uint stride)
-            => this with { Name = Name.Replace(unit + "0", unit + index), Offset = Offset + (uint)index * stride };
+        /// <summary>A generated layout's entry for a register its version's headers lack.</summary>
+        public const uint AbsentEntry = uint.MaxValue;
+
+        public static readonly Register Absent = new(uint.MaxValue);
+
+        /// <summary>The dword address; amdgpu's <c>RREG32</c> argument.</summary>
+        public uint Address { get; } = address;
+
+        /// <summary>False for a register the block's version lacks, or whose base the discovery table does not give.</summary>
+        public bool IsPresent => Address != uint.MaxValue;
+
+        /// <summary>The byte offset into BAR 5, which covers it only when it is below the BAR's size.</summary>
+        public ulong ByteOffset => (ulong)Address * 4;
+
+        /// <summary>A layout entry (base index &lt;&lt; 24 | dword offset) against a block's bases.</summary>
+        public static Register Resolve(uint entry, IReadOnlyList<uint> bases)
+        {
+            int baseIndex = (int)(entry >> 24);
+            return entry == AbsentEntry || baseIndex >= bases.Count ? Absent : new Register(bases[baseIndex] + (entry & 0xFFFFFF));
+        }
+
+        /// <summary>A family's <paramref name="count"/> units from <paramref name="start"/> in a layout.</summary>
+        public static Register[] Resolve(uint[] layout, int start, int count, IReadOnlyList<uint> bases)
+        {
+            var units = new Register[count];
+            for (int i = 0; i < count; i++)
+                units[i] = Resolve(layout[start + i], bases);
+            return units;
+        }
+
+        public override string ToString() => IsPresent ? $"0x{Address:x}" : "absent";
+    }
+
+    /// <summary>A field of a register value by the generated <c>X__F_MASK</c> (in place) and <c>X__F__SHIFT</c> (amdgpu's <c>REG_GET_FIELD</c>, <c>REG_SET_FIELD</c>).</summary>
+    public static class Field
+    {
+        public static uint Get(uint value, uint mask, int shift) => (value & mask) >> shift;
+
+        public static uint Set(uint value, uint mask, int shift, uint field) => (value & ~mask) | ((field << shift) & mask);
     }
 
     /// <summary>
-    /// Reads registers through the MMIO BAR (BAR 5) at the addresses the discovery table gives. Only reads: nothing here
-    /// can write the GPU.
+    /// Reads registers through the MMIO BAR (BAR 5). Only reads: nothing here can write the GPU.
     /// </summary>
-    public sealed class RegisterReader(MmioRegion mmio, IpDiscoveryTable discovery)
+    public sealed class RegisterReader(MmioRegion mmio)
     {
-        public IpDiscoveryTable Discovery => discovery;
-
-        /// <summary>
-        /// The register's byte offset into a BAR of <paramref name="mmioLength"/> bytes, or null with <paramref name="why"/>
-        /// when the table gives its block no such base or it lies beyond the BAR.
-        /// </summary>
-        public static uint? Locate(Register register, int instance, IpDiscoveryTable discovery, uint mmioLength, out string why)
+        /// <summary>The register's value, or null with <paramref name="why"/> when it is absent or beyond the BAR.</summary>
+        public uint? Read(Register register, out string why)
         {
-            why = null;
-            IpBlock block = discovery?.Find(register.Block, instance);
-            if (block == null || register.BaseIndex >= block.Bases.Count)
-            {
-                why = $"{register.Name}: no {register.Block} {instance} base {register.BaseIndex} in the discovery table";
-                return null;
-            }
-            ulong address = ((ulong)block.Bases[register.BaseIndex] + register.Offset) * 4;
-            if (address + 4 > mmioLength)
-            {
-                why = $"{register.Name}: at 0x{address:x}, beyond the {mmioLength >> 10} KiB MMIO BAR (only an index register would reach it)";
-                return null;
-            }
-            return (uint)address;
+            why = Unreachable(register, mmio.Length);
+            return why == null ? mmio.Read32((uint)register.ByteOffset) : null;
         }
 
-        /// <summary>The register's value, or null with <paramref name="why"/> when it cannot be reached by a plain read.</summary>
-        public uint? Read(Register register, out string why, int instance = 0)
-        {
-            uint? address = Locate(register, instance, discovery, mmio.Length, out why);
-            return address is { } at ? mmio.Read32(at) : null;
-        }
+        /// <summary>Why a plain read cannot reach the register in a BAR of <paramref name="mmioLength"/> bytes, or null.</summary>
+        public static string Unreachable(Register register, uint mmioLength)
+            => !register.IsPresent ? "absent in this version, or its base is not in the discovery table"
+             : register.ByteOffset + 4 > mmioLength ? $"at 0x{register.ByteOffset:x}, beyond the {mmioLength >> 10} KiB MMIO BAR (only an index register would reach it)"
+             : null;
 
         /// <summary>A register amdgpu reads at a fixed offset before the bases are known (<see cref="FixedRegisters"/>).</summary>
         public uint ReadFixed(uint dwordOffset)
