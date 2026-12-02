@@ -216,7 +216,7 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 **The firmware's scanout:**
 
 - Step 13 reprograms MMHUB's system aperture, TLBs and L2 while the GOP's scanout is being read through MMHUB. amdgpu does the same between GMC init and DC init with the firmware's picture still up, which suggests it is safe if the system aperture still covers the frame-buffer window (*inference*). R4 runs again after R5.
-- The carve-out allocator must keep the firmware framebuffer at offset 0 (step 11) and the top reservation.
+- The carve-out allocator must keep the firmware framebuffer at offset 0 (step 11) and the top reservation: on the device the top 2 MiB, where the firmware's DMCUB has its mailbox, trace, state and data windows (R4). Loading DMCUB again or resetting it would overwrite them; R4 only reads its registers.
 - Loading DMCUB through the PSP or initialising DC would restart the display engine: both are skipped.
 - `AllowZstates`, `PrepareMp1ForUnload` and display-clock messages could let the PMFW power down or reclock the display: never sent.
 - A mode-2 reset: DCN survival unknown (§4).
@@ -235,6 +235,6 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 5. **Answered:** the firmware-flags word at SMN `0x03B10028` is `0x1` (the PMFW is up); the mailbox reads message 0, argument 0, `C2PMSG_90` 1: no driver message since power-on, and ready. `GetSmuVersion` is a write, so it waits for R6.
 6. Whether GC answers at boot: `GRBM_STATUS`, `CP_STAT`, `RLC_RLCS_BOOTLOAD_STATUS`. **Not read, on the evidence:** no SMU message (so no `EnableGfxImu`) and no PSP ring (so no RLC firmware) since power-on, so the core is unpowered by every sign outside it (§3), and a read could hang the fabric. R6 reads it after step 30.
 7. **Answered:** pipe 0 scans out `0x8000000000`, carve-out offset 0 (the GOP framebuffer, BAR 0 + 0), linear ARGB8888, `PITCH` 2559 (2560 pixels: DC writes the pitch less one), viewport 2560×1440, on OTG0 (2720×1481 total, 59.99 Hz); pipes 1–3 blank. Step 11's framebuffer reservation is therefore `1440 × 2560 × 4` bytes at offset 0.
-8. **Answered:** BAR 0 256 MiB, BAR 2 2 MiB, BAR 5 512 KiB. Still owed: the video BIOS's firmware-reserved size (from VFCT's image); until then step 11 keeps the 64 KiB default at the top.
+8. **Answered:** BAR 0 256 MiB, BAR 2 2 MiB, BAR 5 512 KiB. Still owed: the video BIOS's firmware-reserved size (from VFCT's image, which no capability reaches yet). **R4 found more at the top than the 64 KiB default** (GPU-Device-Plan §10): the firmware started the display microcontroller (DMCUB), whose windows lie at carve-out offsets `0x1fe00000`–`0x1fe70000`, so step 11 reserves the carve-out's top 2 MiB (`0x1fe00000` up) until the video BIOS's own figure is read.
 
 **R6 settles on the device:** whether the RLC boots and the CP runs without MES firmware; whether ASD must be loaded before anything later works; `SETUP_TMR` after a crash (with or without `DESTROY_TMR`); the display across a mode-2 reset.

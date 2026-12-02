@@ -41,6 +41,8 @@ namespace OsNet.Host
             Out.WriteLine("              present [blob|copy]: how new swapchains present (scan out in place, or copy)");
             Out.WriteLine("              probe [--gc] [--save=PATH]: an AMD GPU's state as the firmware left it, read only");
             Out.WriteLine("              firmware: the image's AMD GPU firmware, each file checked and read");
+            Out.WriteLine("              flip [--rounds=N] [--frames=N] [--hold=S] | status | restore: an AMD GPU's scanout flipped");
+            Out.WriteLine("              to a second buffer and back, the vertical blank timed; status: what it shows; restore: the console again");
             t_out = null;
         }
 
@@ -67,6 +69,11 @@ namespace OsNet.Host
             if (argument.Trim() == "firmware")
             {
                 Firmware();
+                return;
+            }
+            if (argument == "flip" || argument.StartsWith("flip ", StringComparison.Ordinal))
+            {
+                Flip(argument.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1..]);
                 return;
             }
             var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
@@ -213,6 +220,55 @@ namespace OsNet.Host
             Out.WriteLine(refused == 0
                 ? $"gpu: firmware: {store.Names.Count} files, {bytes} bytes, each as its manifest says"
                 : $"gpu: firmware: {refused} of {store.Names.Count} files refused");
+        }
+
+        /// <summary>
+        /// <c>gpu flip [--rounds=N] [--frames=N] [--hold=S] | status | restore</c>: GPU-Device-Plan.md R4 on an AMD GPU whose firmware
+        /// lit the display (<see cref="FlipProbe"/>): the carve-out's census, the vertical blank, N flips to a second
+        /// buffer and back per flip type, then the second buffer held S seconds; <c>restore</c> shows the console's
+        /// framebuffer again if the pipe was left on another.
+        /// </summary>
+        private void Flip(string[] options)
+        {
+            int rounds = 10, frames = 300, holdSeconds = 0;
+            FlipProbeMode mode = FlipProbeMode.Measure;
+            foreach (string option in options)
+            {
+                bool ok = true;
+                if (option == "restore")
+                    mode = FlipProbeMode.Restore;
+                else if (option == "status")
+                    mode = FlipProbeMode.Status;
+                else if (option.StartsWith("--rounds=", StringComparison.Ordinal))
+                    ok = int.TryParse(option.AsSpan(9), out rounds) && rounds is > 0 and <= 1000;
+                else if (option.StartsWith("--frames=", StringComparison.Ordinal))
+                    ok = int.TryParse(option.AsSpan(9), out frames) && frames is > 1 and <= 100_000;
+                else
+                    ok = option.StartsWith("--hold=", StringComparison.Ordinal) && int.TryParse(option.AsSpan(7), out holdSeconds) && holdSeconds is >= 0 and <= 600;
+                if (!ok)
+                {
+                    Out.WriteLine("usage: gpu flip [--rounds=N] [--frames=N] [--hold=S] | gpu flip status | gpu flip restore");
+                    return;
+                }
+            }
+            OsNet.Drivers.Pci.PciFunctionInfo function = AmdGpuProbe.Find();
+            FirmwareFramebuffer framebuffer = ((TerminalService)services.GetService(typeof(TerminalService)))?.Framebuffer;
+            if (function == null || framebuffer == null)
+            {
+                Out.WriteLine(function == null ? "gpu: no AMD display controller" : "gpu: no firmware framebuffer: the console is not on the GPU's scanout");
+                return;
+            }
+            var lifetime = (Microsoft.Extensions.Hosting.IHostApplicationLifetime)services.GetService(typeof(Microsoft.Extensions.Hosting.IHostApplicationLifetime));
+            var placement = new FramebufferPlacement(framebuffer.PhysicalAddress, framebuffer.Width, framebuffer.Height, framebuffer.Pitch, framebuffer);
+            try
+            {
+                FlipProbe.Run(function, placement, mode, rounds, frames, TimeSpan.FromSeconds(holdSeconds),
+                              lifetime?.ApplicationStopping ?? CancellationToken.None, Out);
+            }
+            catch (Exception e) when (e is TimeoutException or ArgumentException or System.IO.IOException)
+            {
+                Out.WriteLine($"gpu: flip: {e.Message}");
+            }
         }
 
         private static void Info(VirtioGpu gpu)
