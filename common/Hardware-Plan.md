@@ -132,6 +132,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. **Decided 
 - **The development loop (H6) after the basics.** Every later stage is iterated on the device, and a reboot into a new network image is far cheaper than moving a USB stick.
 - **Storage (H7):** QEMU models NVMe, so it can be tested in a tier, and it unlocks most of what already exists: the disk apps, Kestrel and the persistent code cache.
 - **Platform services (H8), then graphics (H9).** Graphics follows GPU-Plan's own order.
+- **Graphics (H9) next, before storage (H7) and platform services (H8). The user's decision (2026-12-02),** once H6's open items and Remote-Diagnostics-Plan A6 are done: Vulkan and Blazor Native's `uidemo` on the device's display ([GPU-Device-Plan.md](../3-system/graphics/GPU-Device-Plan.md)). It needs no storage: the firmware rides in the device image.
 
 ### 3.7 Display and the desktop
 
@@ -187,7 +188,7 @@ Remote-Diagnostics-Plan.md decides its server, contents and security. **Decided 
 | H6 | Development loop | Remote-Diagnostics-Plan.md A3–A5: an in-place reload of a fresh image; an opt-in device tier runs the suites unattended | H5 |
 | H7 | Storage | NVMe; GPT; a data partition as `/disk`; the persistent code cache and disk apps; optionally booting from it | H6 |
 | H8 | Platform services | AML; power button; `_S5` through AML; thermal readings; CPU idle; time (RTC, SNTP) | H7 |
-| H9 | Graphics | GPU-Plan's hardware track on the 780M; the desktop on the device | H7, GPU-Plan |
+| H9 | Graphics | GPU-Device-Plan.md on the 780M: Vulkan, `uidemo` and the desktop on the device; next, before H7 (the user, 2026-12-02) | H6; Remote-Diagnostics-Plan A6 |
 | H10 | Audio | HD Audio controllers and codecs (own plan) | H8 |
 | H11 | Wireless | RTL8852BE Wi-Fi and Bluetooth (own plan, or a decision not to) | H2, managed crypto |
 | H12 | The rest | USB4 and USB-C display, TPM 2.0, the sensor hub, S0 idle sleep: support or a recorded decision not to | H8 |
@@ -310,7 +311,7 @@ Remote-Diagnostics-Plan.md A3–A5.
 
 **H9: graphics.**
 
-- GPU-Plan's hardware track on this iGPU, if §3.7's recommendation is taken. G0–G1 then run on bare metal with the admin page as the bring-up log.
+- GPU-Plan's hardware track on this iGPU, as §3.7 recommended and the user decided (2026-12-02): [GPU-Device-Plan.md](../3-system/graphics/GPU-Device-Plan.md), R0–R13, with the admin service as the bring-up log and `/screen` as the remote view.
 - Until then, the text console on the firmware framebuffer is the display, and the desktop doesn't run on the device.
 
 **H10–H12.**
@@ -367,7 +368,7 @@ Remote-Diagnostics-Plan.md A3–A5.
 - ~~**Network boot**~~: replaced by an in-place reload (Remote-Diagnostics-Plan.md §3.3). Power control for a dead machine is that plan's A6.
 - **The data partition:** a type of our own that Windows ignores, or a Windows-visible one with Fast Startup off; how files reach it (built on the development machine and copied over the network, or written from Windows); and whether os.net boots from the NVMe, and from which partition.
 - ~~**Order:** storage before USB input, or the reverse~~: the user's decision (2026-12-01) is USB input first, then Ethernet, ASP.NET on the device and the admin page (§3.6).
-- **The GPU's first hardware target:** this 780M on bare metal (recommended in §3.7), or the RX 9070 through passthrough (GPU-Plan §8).
+- ~~**The GPU's first hardware target:** this 780M on bare metal (recommended in §3.7), or the RX 9070 through passthrough (GPU-Plan §8).~~ Decided (the user, 2026-12-02): this 780M, in [GPU-Device-Plan.md](../3-system/graphics/GPU-Device-Plan.md), and graphics (H9) next, before H7 and H8 (§3.6).
 - **H10–H12:** which of audio, wireless, USB4, the TPM and sleep are supported.
 - **Where the device's data lives in the repository,** next to the tests that read it.
 - **OS-Plan placement:** a track like GPU-Plan's (recommended), or phases after P9.

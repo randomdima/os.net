@@ -454,6 +454,8 @@ The shader compiler (G5) can start on stock .NET during V3–V5, against recorde
 
 ### 5.2 Hardware track (second)
 
+**Retargeted (the user, 2026-12-02):** the first hardware target is the Ryzen 7 255 mini PC's Radeon 780M (GFX11) on bare metal, in [GPU-Device-Plan.md](GPU-Device-Plan.md) (stages R0–R13). The table below stays as the RX 9070's outline, now the second target; none of it was started.
+
 | | Milestone | Shows | Gate |
 |---|---|---|---|
 | G0 | Environment | the GPU passed through; firmware in the image; serial bring-up log | V5; firmware package; host VFIO setup; the sandbox's VFIO and locked-memory grants |
@@ -532,7 +534,7 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 
 ## 8. Open decisions
 
-- **First target:** RX 9070 with the monitors moved to the iGPU (recommended), or the iGPU, or bare metal.
+- ~~**First target:** RX 9070 with the monitors moved to the iGPU (recommended), or the iGPU, or bare metal.~~ Decided (the user, 2026-12-02): the mini PC's Radeon 780M on bare metal ([GPU-Device-Plan.md](GPU-Device-Plan.md)); the RX 9070 second.
 - **Firmware:** confirm that GPU firmware is acceptable as the one non-IL input, loaded from `linux-firmware` at build time and never committed.
 - **App surface:** the C ABI only, or the C ABI plus a managed contract, and when. Since V3 the C ABI is served through NativeLibrary (D48); a managed contract is still open.
 - **Queues:** when to move from fixed hardware queue slots to MES user queues.

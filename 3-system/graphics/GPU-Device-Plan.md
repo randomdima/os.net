@@ -1,0 +1,268 @@
+# GPU device plan: the Radeon 780M on the mini PC
+
+[GPU-Plan.md](GPU-Plan.md)'s hardware track, retargeted to the integrated GPU of the device in [Hardware-Plan.md](../../common/Hardware-Plan.md), the Ryzen 7 255 mini PC. The goal is unmodified Vulkan apps, then Blazor Native's `uidemo` and the desktop, on the device's own display. Like GPU-Plan, it is all IL on the CPU side: no Mesa, no LLVM, no native libraries. The GPU's firmware, which runs on the GPU's own microcontrollers, is the one exception (§4.2).
+
+**The user's decisions (2026-12-02).**
+
+- **The first hardware target is this device's 780M on bare metal.** This settles GPU-Plan §8's "first target" and Hardware-Plan §8's matching decision. The RX 9070 through passthrough becomes a second target, later (§3.1).
+- **Graphics (Hardware-Plan H9) is the next goal on the device.** It comes before storage (H7) and the platform services (H8), once the work under way is done: Remote-Diagnostics-Plan A6, the 512 MiB code-heap panic, and Tech-Debt S97.
+- **The plan is iterated on the live device.** It starts with spikes, and each stage runs in a new context, as before.
+
+This plan's stages are R0–R13. GPU-Plan's G0–G10 stay as the RX 9070's outline; none of them was started.
+
+## 1. Starting point
+
+### 1.1 The device's GPU
+
+Facts come from Hardware-Plan §1 (Windows inventory, 2026-12-01) and the device's own `devices` listing (2026-12-02).
+
+| | |
+|---|---|
+| Device | Radeon 780M, `1002:1900` rev `BA`, at PCI 64:00.0. Same function block: HD Audio `1002:1640` (64:00.1) and the platform security processor's crypto function `1022:15c7` (64:00.2) |
+| Interrupts | INTx, MSI, MSI-X (4 vectors, as Windows reports) |
+| Memory | 512 MiB carved out of the 24 GiB of LPDDR5X; Windows reports it as the adapter's RAM. No dedicated VRAM |
+| Display | The firmware (GOP) drives one monitor at 2560×1440, 60 Hz. The console draws on that framebuffer today |
+| Video BIOS | `113-PHXGENERIC`, in ACPI's VFCT |
+| IP versions | **Unknown.** It is the Phoenix family (RDNA 3, gfx1103). Public sources disagree on whether Hawk Point's graphics core is GC 11.0.1 or 11.0.4, and the PSP, SMU, SDMA, DCN, MMHUB and IH versions follow from that. The device's discovery table settles it (R1). The Linux part of H0, which would read it too, is still owed |
+
+**What being an APU changes from GPU-Plan's RDNA 4 discrete-GPU assumptions:**
+
+- **No VRAM BAR.** Instead there is the carve-out plus system memory through the GPU's page tables, so GPU-Plan §4.4 changes.
+- **The SMU's firmware comes with the system BIOS.** It is always running and keeps thermal and fan control whatever the driver does. The driver only sends it messages.
+- **The PSP is the platform's own security processor,** already running before os.net starts. The driver talks to it through the GPU's MP0 registers to load the graphics microcode.
+- **The reset method differs.** amdgpu uses mode-2 resets on SOC21 APUs (R2 confirms). A mode-1 reset, AM's tool for discrete GPUs, does not apply here.
+- **The display engine (DCN) is already running,** set up by the firmware. Nothing has to be reset or passed through to get a picture.
+
+### 1.2 What exists
+
+- **The Vulkan front end and its backend interface** (`3-system/graphics/OsNet.Vulkan`, OS-Plan D48–D52). The interface is shaped for a native backend: memory types, command recording, queue submission with fences, pipelines from SPIR-V, and dynamic rendering. It has one backend today, Venus.
+- **The presentation port** (`IPresentationPort`) with its two paths: show a buffer in place, or copy rows into a surface.
+- **Swapchains through `VK_KHR_display`,** over the screen the host lends.
+- **The samples** (`vkcompute`, `triangle`, `cubes`, `mandelbrot`, `text3d`, `textures`) and the reference images. The harness compares captures against those images with a tolerance meant for a second GPU or driver (D53).
+- **The UI engine (Blazor Native) and `desktop`.** On QEMU they draw through the same front end.
+- **The capability API.** It covers BAR mapping with a chosen caching mode (D47), DMA memory and MSI-X. Several vectors per device is GPU-Plan §4.2's open item.
+- **On the device:**
+  - the admin service, `osnet-remote` and in-place reload with a trial that falls back to the stick;
+  - an unattended device test tier (`dotnet build -t:DeviceTest`);
+  - after Remote-Diagnostics-Plan A6, a watchdog and a crash record that survives a reset.
+- **No screen capture.** Nothing can see the device's screen from the development machine: S95's screen half and S93 still need a person at the machine.
+
+### 1.3 References
+
+GPU-Plan §1 holds the general list: the ISA guides, the machine-readable ISA, amdgpu, Mesa, and tinygrad's AM. For this target, add:
+
+- **The RDNA 3 ISA guide** (GFX11), and the RDNA 3 entries of AMD's machine-readable ISA XML.
+- **amdgpu's code for this target:**
+  - the SOC21 path, `gfx_v11_0`, `gmc_v11_0`, `sdma_v6_0` and `ih_v6_*`;
+  - `psp_v13_0` with its APU variants, and `smu_v13_0_4` or `smu_v13_0_5`, whichever R1's versions name;
+  - the DCN 3.1.x display code, for flips and the vertical blank only.
+- **Mesa:**
+  - the register database `src/amd/registers/gfx11.json`;
+  - ACO's GFX11 support and addrlib's GFX11 swizzle modes;
+  - RADV's forced-family, null-winsys mode, which compiles for a GPU that isn't present (R3).
+- **tinygrad's AM.** It supports GFX11 discrete parts. Its order of steps and its use of kernel queues still apply, but its PSP and reset paths are for discrete GPUs.
+
+## 2. Goal and success criteria
+
+- **Vulkan compute on the device.** `vkcompute all` runs on the device through the AMD backend, with results equal to the CPU's, and the benchmarks are recorded.
+- **Vulkan graphics on the device's monitor.** `triangle`, `cubes`, `textures`, `mandelbrot` and `text3d` show on the monitor through a swapchain. Captures read back on the device match the references within D53's tolerance.
+- **The UI.** `uidemo` and `desktop` run on the device's display, driven by its USB mouse and keyboard.
+- **Remote verification.** Every stage is checked from the development machine through the admin service: the log, `/screen`, and captures fetched with `osnet-remote get`. Bring-up handshakes are logged one exchange at a time.
+- **Safety.**
+  - A GPU hang or fault from an app ends that app's GPU work without taking down the host.
+  - A wedged machine comes back on its own (A6's watchdog and the trial reset).
+  - The driver never writes voltages, clocks or fan settings.
+- **Tests run without the device too.** Host-independent logic is tested on stock .NET: discovery parsing, generated registers, packet encoding, the compiler, and addrlib. QEMU tiers stay green: the driver is absent there and every GPU suite skips.
+
+Not goals here: GPU-Plan §2's non-goals, plus display mode setting, hotplug and more than the one monitor the firmware lit (later, §3.4).
+
+## 3. Options considered
+
+### 3.1 The first target
+
+- **The device's 780M on bare metal. Chosen (the user, 2026-12-02).**
+  - **For:**
+    - no passthrough and none of its reset problems;
+    - the device already has the remote loop: reload, trial, admin page and device tier;
+    - the display is already lit;
+    - thermal safety is in firmware.
+  - **Against:**
+    - GFX11 instead of GFX12;
+    - APU memory and PSP paths that AM doesn't cover;
+    - a GPU hang can wedge the whole SoC. A6's hardware watchdog and the stick answer that (§5).
+- **The RX 9070 through passthrough (GPU-Plan §3.1 A).** Second target. GPU-Plan §4.3's per-generation interfaces keep the way open; nothing here may assume GFX11 outside its own IP-block implementations.
+
+### 3.2 Bring-up reference
+
+- **Follow amdgpu's SOC21 APU path step by step. Recommended.** It is the only complete implementation for this hardware. Its files are MIT-style licensed (confirm per file, GPU-Plan §4.3). R2 turns it into a written sequence with citations.
+- **Follow AM.** Simpler and closer in spirit: one page table, kernel queues, no MES. But it does not cover APUs: there are no PSP-on-platform or mode-2 paths. Use it for the queue setup (R7), not for bring-up.
+
+### 3.3 The shader compiler route
+
+This is the plan's largest open choice, and R3 measures it before anyone chooses.
+
+- **A. The managed compiler of GPU-Plan §3.5,** an ACO-style port to C# targeting GFX11 first.
+  - **For:** it is the goal; shaders compiled on the device work, including apps built there with `csc`; no build-time tool.
+  - **Against:** it sits on the critical path. Vulkan compute waits for compiler v1, and graphics waits for NGG vertex and fragment shaders, so bring-up bugs and compiler bugs get debugged together.
+- **B. Interim: shader binaries compiled on the development machine at build time,** the way glslc produces SPIR-V today. The host's RADV in its forced-family, null-winsys mode compiles each pipeline of the image's apps for gfx1103. The AMD backend then uses RADV's shader ABI (user SGPRs, descriptor memory layout, push constants, vertex input) and loads the binaries keyed by SPIR-V and pipeline state. Compiler A then replaces them and is checked against them instruction for instruction.
+  - **For:**
+    - Vulkan on the device months earlier;
+    - driver and compiler bugs separated;
+    - a reference for A's output;
+    - like firmware, it is GPU code, not CPU code, so "everything in the image is IL" still holds for the CPU.
+  - **Against:**
+    - only shaders known at build time run. Every pipeline variant an app makes must be enumerated, and RADV's prologs and epilogs keyed by dynamic state multiply them;
+    - RADV's ABI is tied to one Mesa version, which must be pinned;
+    - a native tool joins `prerequisites.targets`;
+    - it is temporary work that A removes.
+- **C. A mechanical translation of ACO to C#.** ACO is roughly 100k lines of C++ built around NIR, which would have to come too. It is the size of A without A's design freedom. Not recommended.
+
+**Recommendation: decide after R3.** If R3 finds the image's pipelines few and their RADV variants enumerable, B is the interim and A follows from R8 against it. If not, A goes straight to the critical path, with compute (R8) before graphics (R10). Either way the backend keeps its own shader ABI explicit in one place, so switching between A and B touches neither the driver nor the front end.
+
+### 3.4 Display
+
+- **Inherit the firmware's scanout, and flip by writing its surface address. Recommended.**
+  - The display engine keeps the mode the firmware set: no mode setting, no link training, no DMUB firmware.
+  - A swapchain image in the carve-out is shown by writing the display pipe's surface-address registers under its update lock, as amdgpu's DC does for a flip.
+  - Pacing comes from the timing generator's vertical blank, polled at first and then by interrupt through the IH.
+  - R4 tests whether this works and survives the GPU's bring-up.
+- **Copy each frame into the firmware framebuffer.** The GPU copies with SDMA or a compute blit, which needs no display registers at all. This is the fallback if R4 fails, and R11's first step either way. It is the port's copy path, as on V3.
+- **Full DCN 3.1.x with DMUB:** mode setting, hotplug, the other outputs. Later, own stage; not needed for the goal.
+
+### 3.5 GPU memory
+
+- **System memory through the GPU's page tables for app allocations; the carve-out for what must sit there. Recommended.**
+  - The carve-out holds the PSP's trusted memory region, firmware, scanout buffers and the firmware framebuffer.
+  - On an APU both are the same DRAM, and 512 MiB is small next to 24 GiB, which is why amdgpu also puts most APU allocations in system memory.
+  - Vulkan's memory types then report a small device-local heap (the carve-out) and a large host-visible one. Snooped or uncached mappings per type are an implementation decision.
+- **Everything in the carve-out.** Simpler page tables, but 512 MiB caps every app and the desktop together.
+
+### 3.6 Queues
+
+- **Kernel queues bound to hardware queue slots,** as GPU-Plan §3.2 recommends and AM does: one compute queue on the MEC, one graphics queue, one SDMA queue. MES and per-app queues come later (§7).
+
+## 4. Key design decisions and constraints
+
+### 4.1 Code layout and generation
+
+- **Code layout follows GPU-Plan §4.2–§4.3.**
+  - A driver assembly beside `OsNet.Drivers`, built only on ports and capabilities.
+  - IP discovery selects one implementation per IP block and version.
+  - Registers and packets are generated from the kernel's headers or Mesa's `gfx11.json`; R2 picks which. Hand-written offsets are not allowed.
+  - The nucleus learns nothing about GPUs.
+- **The AMD backend implements the existing backend interface.** The front end, swapchains and samples stay unchanged. Where the interface turns out Venus-shaped, it is fixed in the interface, not worked around in the backend (GPU-Plan §4.0). The host picks the backend by the device present: Venus with virtio-gpu-gl, AMD with the 780M.
+- **GPU-Plan §4.5a holds.** Device-visible memory never lives on the GC heap, and nothing is allocated per frame or per submission. The baselines get device entries.
+
+### 4.2 Firmware
+
+- **Firmware is GPU-Plan §4.1's: taken from `linux-firmware` at build time,** selected by R1's IP versions, checked against a hash manifest in the repo, and never committed.
+- **Only the device images carry it** (`dotnet build -t:DeviceIso`), in their `/system` firmware directory. QEMU images don't need it.
+- **The device stick holds firmware that is redistributable but not open source.** The image is local and never published.
+- **GPU-Plan §8 still asks the user to confirm firmware as the one non-IL input** (§8 here).
+
+### 4.3 The device
+
+- **Hard stops come back on their own.** Before any stage that starts GPU engines (R6 on), A6's hardware watchdog must be in place: a GPU that wedges the memory fabric stops the CPU too, and only a hardware watchdog brings that back. Until then, every risky run uses `reload --trial`, and the user is told that a power cycle may be needed.
+- **One agent drives the device at a time.** Device runs take a host-side lock, as the QEMU tiers do (`.tmp/qemu-tiers.lock`). The lock's name is an implementation decision recorded in Engineering-Notes.
+- **Bring-up is logged exchange by exchange.** That covers each register handshake, each PSP command and its status, and each SMU message and its response. A step stops at the first unexpected answer instead of guessing (GPU-Plan §6). The log reaches the development machine through the admin service, and across a reset through A6's crash record.
+- **The GPU's state at start is known.** A driver that finds the GPU initialised (after an in-place reload) resets it, with the APU's reset method from R2, or knows it is safe to reuse. A scratch-register marker says "initialised by os.net" (GPU-Plan §4.5). R6 proves the cycle start → reload → start, and the trial reset back to the stick.
+- **GFXOFF and power gating.** On an APU the RLC may power the graphics core down when idle, and registers then read garbage. The driver tells the SMU to keep it on before touching the graphics core. Re-enabling it is a later power stage.
+
+### 4.4 Isolation
+
+- **GPU-Plan §4.4's isolation rules hold.** VMID 0 only, so only trusted apps use the GPU until per-app address spaces exist. Every GPU mapping is owned and revocable, and released memory is unmapped before reuse.
+- **The IOMMU stays as the firmware leaves it** (Hardware-Plan H8 decides the rest). The RTL8125's DMA already works under that setting.
+
+## 5. Stages
+
+"Spike" stages answer a question and record the answer. They build only what the answer needs, and what they build stays only if a later stage uses it. Each stage ends with its results in §10, Tech-Debt items for what it leaves, and a commit.
+
+| ID | Kind | Stage | Shows | Needs |
+|---|---|---|---|---|
+| R0 | build | Remote eyes | the admin service serves the screen (`/screen`, the scanned-out buffer as PNG) and `osnet-remote screen` saves it; S95's screen half checked remotely | the current work done |
+| R1 | spike, device | Probe | BARs with sizes and kinds, MSI-X vectors, the IP discovery table read from the carve-out and parsed, the IP versions, the carve-out's place in the GPU's and the CPU's address spaces, the firmware's scanout (surface address, pitch, format, timing) read from DCN; reads only; recorded in Hardware-Plan §1, the discovery table kept as test data | R0 |
+| R2 | spike, desk | Bring-up sequence | for R1's versions, from amdgpu: the ordered sequence with citations (NBIO, GMC, IH, PSP ring and TMR, firmware loads and their order, SMU messages, RLC, CP, SDMA); which firmware files, and whether PSP or RLC loads each; GFXOFF; the reset method and how amdgpu recovers a used GPU; register sources (headers or `gfx11.json`) and each file's licence; the firmware manifest | R1's versions (can start on the candidates) |
+| R3 | spike, host | Shader census and compiler route | every SPIR-V module and pipeline the image's Vulkan apps make (samples, the UI engine, `desktop`): capabilities, instructions, Vulkan features, pipeline variants; the host's RADV compiling them for gfx1103 with no GPU present; the work in a managed compiler for that set; a recommendation for §3.3 | none |
+| R4 | spike, device | Display flip and vertical blank | a second buffer in the carve-out shown by writing the surface address, and the firmware's buffer back; the vertical blank seen through the timing generator; tested again after R5 and R6 | R1 |
+| R5 | build | Driver, interrupts and memory | the driver assembly, discovery-driven IP selection, generated registers; GFXOFF held off; the IH ring on MSI-X; GMC: VMID 0 page tables over carve-out and system memory, allocators for both; `gpu` in the shell and the admin service's status show it | R2 |
+| R6 | build | Firmware and engines | firmware in the device image with its manifest; PSP ring and TMR; microcode loaded; RLC, CP (PFP, ME, MEC) and SDMA running; SMU messages and temperatures; reset and re-initialisation across `reload` and the trial reset | R5; A6's watchdog |
+| R7 | build | First work | an SDMA ring (fill, copy, fence, trap interrupt); a compute queue in a hardware slot with its doorbell; end-of-pipe fences and their interrupt; a hand-assembled kernel (an assembler generated from the ISA XML) checked against the CPU; a deliberately hung queue detected and recovered | R6 |
+| R8 | build | Shader compiler v1 | §3.3's route: compute shaders of the samples' set compiled (A) or loaded (B), results equal to the CPU | R3's decision; R7 |
+| R9 | build | Vulkan compute | the AMD backend under the unchanged front end: memory, buffers, descriptors, compute pipelines, command buffers, fences, barriers; `vkcompute all` on the device; benchmarks against Venus's; an app stopped with work in flight releases everything | R8 |
+| R10 | build | Graphics | the graphics queue; NGG vertex and fragment shaders; images (linear first, then addrlib's tiled modes), views, samplers, blending, depth; `triangle`, `cubes` and `textures` off screen, captures fetched and compared with the references | R9 |
+| R11 | build | Presentation | a presentation port on the inherited scanout: copy into the firmware framebuffer first, then R4's flips paced by the vertical blank; every scene on the monitor; `/screen` captures compared | R4, R10 |
+| R12 | build | The UI | `uidemo` and `desktop` on the device with its USB mouse and keyboard (Tech-Debt S88 first); what R3 found the engine needs beyond R10; frame times against QEMU's | R11 |
+| R13 | build | Robustness | hang and fault attribution and recovery, app stop with GPU work in flight, GPU memory per app, temperatures under sustained load; GPU suites in `dotnet build -t:DeviceTest` | R9 |
+
+- **What can run in parallel.**
+  - R0 and R3 need nothing from each other.
+  - R2 can start on the candidate versions while R1 runs.
+  - R4 runs beside R2.
+  - R13 can start once R9 is in, beside R10–R12.
+  - Device stages take turns (§4.3).
+- **Later (§7):** full display, MES and per-app VMIDs, GFX12.
+
+## 6. Risks and failure modes
+
+- **Undocumented handshakes.** PSP and SMU behaviour is known only from amdgpu's source. Mitigation: R2's written sequence, exchange-by-exchange logs (§4.3), and stopping at the first unexpected answer.
+- **The PSP is the platform's.** A malformed command reaches the security processor that also serves the CPU's firmware. Mitigation:
+  - only commands amdgpu sends for this APU, in its order;
+  - firmware only from the hash manifest;
+  - never a TA or command outside R2's list.
+- **A wedged SoC.** A bad page-table entry or a hung engine can stall the memory fabric, and with it the CPU, and the log is lost.
+  - Mitigation: A6's hardware watchdog before R6, with the crash record carrying the log tail across the reset; the trial reload until then.
+  - If neither catches it, a person power-cycles the machine. Budget for a few during R5–R7.
+- **The display goes dark.** Touching GMC, power gating or a reset may stop the inherited scanout, and with it the only local view. R4 runs again after R5 and R6 to catch that early. The admin service and `/screen` remain the remote view. If the scanout does not survive, R11's copy path and an earlier display stage are the answer, and the plan is reordered.
+- **DMA corruption.** As in GPU-Plan §6: map only owned memory, poison freed GPU memory in debug builds, and run each bring-up from a fresh boot.
+- **GFX11 versus the RDNA 4 material.** GPU-Plan's notes are RDNA 4's. GFX11 differs in counters and wait states, encodings, and cache rules. Mitigation: the RDNA 3 ISA guide, Mesa's GFX11 paths, and the host RADV's output for gfx1103 (R3) as the reference.
+- **The compiler is the long pole (§3.3).** R3 sizes it before the plan commits to a route.
+- **The UI needs more than the samples.** R3's census includes the UI engine, so R10's scope is known before R12.
+- **A wrong IP version guess.** Nothing past R1 assumes a version until R1 has read the table.
+
+## 7. Later
+
+- **Full display:** DCN with DMUB, mode setting, hotplug, more monitors; display audio stays out.
+- **Many apps:**
+  - per-app VMIDs and page tables;
+  - MES-managed user queues;
+  - GPU memory accounting and limits per app;
+  - lifting the "trusted apps only" rule (GPU-Plan G10).
+- **Power:** GFXOFF and clock gating re-enabled, so the iGPU idles.
+- **The RX 9070 (GFX12)** as the second target, through passthrough on the development machine, reusing everything above the IP blocks.
+- **Video decode** stays a non-goal.
+
+## 8. Test intentions
+
+- **Stock .NET** (`dotnet build -t:Unit` or `HostTest`):
+  - the discovery parser on the device's captured table;
+  - generated registers spot-checked against the headers;
+  - PM4 and SDMA packet encodings against streams captured from the host's RADV;
+  - the bring-up sequence replayed against a recorded transcript of the device's exchanges, so a refactor that reorders a handshake fails without the device;
+  - the compiler (A) against RADV's gfx1103 output and the managed wave interpreter (GPU-Plan §7);
+  - addrlib layouts against the native addrlib's tables;
+  - the backend over a fake device.
+- **QEMU tiers:** unchanged and green. The AMD driver finds no device and every GPU suite says it skipped.
+- **On the device** (`dotnet build -t:DeviceTest`, its GPU suites skipping without the 780M):
+  - each bring-up step's handshake;
+  - fence round trip, SDMA throughput, dispatch results against the CPU;
+  - every sample's capture against its reference, within D53's tolerance;
+  - `/screen` against the frame the app drew;
+  - a hung queue recovered without a reboot;
+  - an app stopped with work in flight releases its memory and queues;
+  - temperatures in range under a sustained load;
+  - `reload` and the trial reset leaving a GPU the next boot brings up.
+- **Baselines:** device entries beside Venus's in `gpu-baseline.json`: submission overhead, fence round trip, copy throughput, frame pacing.
+
+## 9. Open decisions
+
+- **Firmware as the one non-IL input** (GPU-Plan §8). Assumed yes, since the GPU does not run without it. The user confirms before R6.
+- **The compiler route** (§3.3). The user decides on R3's numbers.
+- **Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.
+- **Device-local versus host-visible heaps and their caching** (§3.5). R5 decides by measurement.
+- **The device lock's form,** and whether GPU suites join `DeviceTest` or form a tier of their own.
+- **Where the hand assembler lives,** and whether the managed compiler's encoder later replaces it.
+- **OS-Plan decision records** for each stage, as GPU-Plan's milestones had.
+
+## 10. Results
+
+None yet.
