@@ -152,7 +152,8 @@ namespace OsNet.Drivers.Amd
         private SmuV13_0_4 _smu;
         private GfxV11_0 _gfx;
         private SdmaV6_0 _sdma;
-        private GpuMemory _ring, _fence, _command, _private, _images, _tmr, _driverTable;
+        private GpuMemory _ring, _fence, _command, _private, _images, _tmr, _driverTable, _clearState;
+        private Registers.GcRegisters _gc;
         private bool _changed, _ringCreated, _tmrRegistered, _cpStarted, _sdmaStarted, _stopped;
         private SmuTemperatures? _temperatures;
         private long _temperaturesAt;
@@ -166,6 +167,9 @@ namespace OsNet.Drivers.Amd
         }
 
         public GfxhubV3_0 GfxHub { get; private set; }
+
+        /// <summary><c>GB_ADDR_CONFIG</c> as the graphics core reported it: what images are laid out by (<see cref="Gfx11Surfaces"/>).</summary>
+        public uint AddressConfig { get; private set; }
 
         /// <summary>R7's kernel queues, when started with <see cref="AmdGpuOptions.Queues"/>; else null.</summary>
         public AmdQueues Queues { get; private set; }
@@ -210,6 +214,7 @@ namespace OsNet.Drivers.Amd
             _psp = new PspV13_0_4(regs.Mp0, _log, _timeouts);
             _smu = new SmuV13_0_4(regs.Mp1, _log, _timeouts);
             _gfx = new GfxV11_0(regs.Gc, _log, _timeouts);
+            _gc = regs.Gc;
             int sdmaInstances = ip.Table.Find(HardwareId.Sdma1) != null ? 2 : 1;
             _sdma = new SdmaV6_0(regs.Gc, _log, sdmaInstances);
 
@@ -311,11 +316,12 @@ namespace OsNet.Drivers.Amd
                 _log.Line("amdgpu: GFXOFF held off before the core is touched again (GPU-Device-Bringup §3: an earlier instance may have allowed it)");
                 _smu.DisallowGfxOff();
             }
-            _gfx.ReadAddressConfig();
+            AddressConfig = _gfx.ReadAddressConfig();
             GfxHub = new GfxhubV3_0(ip.Registers.Gc, _log, _timeouts);
             GfxHub.EnableGart(_gpu.FrameBuffer, _gpu.SystemMemory.Gart, _gpu.ScratchPhysical, _gpu.DummyPhysical);
             _gfx.ApplyGoldenSettings(ip.Table.Find(HardwareId.Gc).Version);
             _gfx.InitConstants();
+            StartClearState();
             _gfx.EnableSaveRestoreMachine();
             _cpStarted = true;
             _gfx.StartMicroEngines();
@@ -324,8 +330,22 @@ namespace OsNet.Drivers.Amd
         }
 
         /// <summary>
-        /// R7's queues, in <c>gfx_v11_0_cp_resume()</c>'s and <c>sdma_v6_0_start()</c>'s order: the CP's doorbell ranges, SDMA's
-        /// context-empty interrupt, then SDMA0's ring and the compute queue, each ring-tested.
+        /// <c>gfx_v11_0_rlc_resume()</c>'s clear-state buffer under PSP loading (<c>gfx_v11_0_init_csb()</c>), before the
+        /// save/restore machine: amdgpu's <c>clear_state_obj</c>, here in system memory, filled by
+        /// <c>gfx_v11_0_get_csb_buffer()</c>.
+        /// </summary>
+        private void StartClearState()
+        {
+            int dwords = ClearStateBuffer.Dwords;
+            _clearState ??= _gpu.SystemMemory.Allocate((ulong)dwords * 4, "the RLC's clear-state buffer");
+            ClearStateBuffer.Write(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(_clearState.Span(0, dwords * 4)), _gc.PA_SC_TILE_STEERING_OVERRIDE);
+            _gfx.InitClearStateBuffer(_clearState.GpuAddress, (uint)dwords * 4);
+        }
+
+        /// <summary>
+        /// R7's and R10's queues, in <c>gfx_v11_0_cp_resume()</c>'s and <c>sdma_v6_0_start()</c>'s order: the CP's doorbell
+        /// ranges, SDMA's context-empty interrupt, then SDMA0's ring, the compute queue and the graphics ring (the legacy
+        /// ring after the compute queues, as <c>gfx_v11_0_cp_resume()</c> resumes it), each ring-tested.
         /// </summary>
         private void StartQueues()
         {
@@ -343,7 +363,18 @@ namespace OsNet.Drivers.Amd
                 sdma.Dispose();
                 throw;
             }
-            Queues = new AmdQueues(_log, _gpu.Nbio, sdma, compute);
+            GraphicsQueue graphics;
+            try
+            {
+                graphics = GraphicsQueue.Create(_gpu.SystemMemory, _gfx, doorbells, _log, _gc.PA_SC_TILE_STEERING_OVERRIDE);
+            }
+            catch
+            {
+                sdma.Dispose();
+                compute.Dispose();
+                throw;
+            }
+            Queues = new AmdQueues(_log, _gpu.Nbio, sdma, compute, graphics);
             Queues.Start(_gpu.Interrupts);
         }
 
@@ -417,6 +448,7 @@ namespace OsNet.Drivers.Amd
                 {
                     _images?.Dispose();
                     _private?.Dispose();
+                    _clearState?.Dispose();
                     Queues?.Dispose();
                 }
                 else

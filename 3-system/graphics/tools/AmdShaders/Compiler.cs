@@ -30,7 +30,8 @@ internal static class Compiler
         RadvLayout layout = ProbeLayout(mesaBuild, work);
         string mesa = "Mesa " + layout.MesaVersion;
         string dump = Path.Combine(work, "ibs.txt");
-        RunWorker(mesaBuild, manifest, Path.Combine(work, "capture"), mesa, dump, assemblies);
+        RunWorker(mesaBuild, "capture", ["--manifest=" + Path.GetFullPath(manifest), "--out=" + Path.Combine(work, "capture"), "--driver=" + mesa, "--device=" + RadvGpu],
+            assemblies, dump);
 
         List<ManifestPipeline> pipelines = Manifest.Read(manifest, new SpirvSource(assemblies));
         var submissions = IbDump.Read(dump).GroupBy(s => s.Index).ToDictionary(g => g.Key, g => g.OrderBy(s => s.Variant).ToArray());
@@ -58,6 +59,14 @@ internal static class Compiler
     }
 
     /// <summary>radv-layout.c compiled as Mesa's build compiled radv_pipeline_cache.c (the same headers and flags), and run.</summary>
+    /// <summary>The Mesa version a RADV build is (its <c>radv-layout.c</c> probe's), compiled in a scratch folder of <paramref name="work"/>.</summary>
+    internal static string MesaVersionOf(string mesaBuild, string work)
+    {
+        string probe = Path.Combine(work, "layout");
+        Directory.CreateDirectory(probe);
+        return ProbeLayout(mesaBuild, probe).MesaVersion;
+    }
+
     private static RadvLayout ProbeLayout(string mesaBuild, string work)
     {
         using JsonDocument commands = JsonDocument.Parse(File.ReadAllText(Path.Combine(mesaBuild, "compile_commands.json")));
@@ -86,7 +95,12 @@ internal static class Compiler
     }
 
     /// <summary>The worker (this tool's <c>capture</c>) with the drm-shim preloaded, its standard error, RADV's dump, into <paramref name="dump"/>.</summary>
-    private static void RunWorker(string mesaBuild, string manifest, string captureDir, string mesa, string dump, IReadOnlyList<string> assemblies)
+    /// <summary>
+    /// This program again as a worker running <paramref name="command"/> with RADV on the drm-shim preloaded and
+    /// <c>RADV_DEBUG</c> set to <paramref name="radvDebug"/>; its standard error (RADV's IB dumps) goes to <paramref name="dump"/>.
+    /// </summary>
+    internal static void RunWorker(string mesaBuild, string command, IEnumerable<string> options, IReadOnlyList<string> assemblies, string dump,
+        string radvDebug = "dumpibs,allbos,nocache")
     {
         string shim = Path.Combine(mesaBuild, "src/amd/drm-shim/libamdgpu_noop_drm_shim.so");
         string icd = Environment.GetEnvironmentVariable("AMD_SHADERS_ICD") ?? Path.Combine(mesaBuild, "src/amd/vulkan/radeon_devenv_icd.x86_64.json");
@@ -99,7 +113,8 @@ internal static class Compiler
         var arguments = new List<string>();
         if (Path.GetFileNameWithoutExtension(self) == "dotnet")
             arguments.Add(typeof(Compiler).Assembly.Location);
-        arguments.AddRange(["capture", "--manifest=" + Path.GetFullPath(manifest), "--out=" + captureDir, "--driver=" + mesa, "--device=" + RadvGpu]);
+        arguments.Add(command);
+        arguments.AddRange(options);
         arguments.AddRange(assemblies.Select(Path.GetFullPath));
         var environment = new Dictionary<string, string>
         {
@@ -109,7 +124,7 @@ internal static class Compiler
             // The host's own layers (validation, device select) stay out of the capture.
             ["VK_LOADER_LAYERS_DISABLE"] = "~all~",
             // dumpibs prints each submission; allbos lets it follow the preamble's IB into RADV's own buffer.
-            ["RADV_DEBUG"] = "dumpibs,allbos,nocache",
+            ["RADV_DEBUG"] = radvDebug,
             ["MESA_SHADER_CACHE_DISABLE"] = "true",
             ["VK_ICD_FILENAMES"] = null,
             ["VK_ADD_DRIVER_FILES"] = null,

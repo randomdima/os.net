@@ -49,6 +49,49 @@ namespace OsNet.Drivers.Amd.Shaders
                        | Format32Float << Word3FormatShift | OobSelectRaw << Word3OobSelectShift;
         }
 
+        public const int Word1SwizzleEnableShift = 30;
+        public const int Word3IndexStrideShift = 21;
+
+        /// <summary><c>GFX11_FORMAT_32_UINT</c>, a vertex buffer's; <c>GFX11_FORMAT_32_32_32_32_FLOAT</c>, the attribute ring's.</summary>
+        public const uint Format32Uint = 20, Format32x4Float = 63;
+
+        /// <summary><c>OOB_SELECT_STRUCTURED</c> (index ≥ NUM_RECORDS), <c>OOB_SELECT_STRUCTURED_WITH_OFFSET</c>.</summary>
+        public const uint OobSelectStructured = 1, OobSelectStructuredWithOffset = 0;
+
+        /// <summary>
+        /// <c>radv_write_vertex_descriptor()</c> for static vertex input on GFX11: the binding's buffer from its offset,
+        /// <paramref name="stride"/>, its size in whole vertices (bytes when the stride is 0), <c>32_UINT</c> with the
+        /// identity swizzle (the shader formats the data itself), structured bounds, raw without a stride.
+        /// </summary>
+        public static void Vertex(Span<uint> words, ulong address, ulong size, uint stride)
+        {
+            if (address == 0)
+            {
+                words[..Dwords].Clear();
+                return;
+            }
+            uint records = stride != 0 ? (uint)Math.Min((size + stride - 1) / stride, uint.MaxValue) : (uint)Math.Min(size, uint.MaxValue);
+            words[0] = (uint)address;
+            words[1] = (uint)(address >> 32) & Word1BaseAddressHiMask | stride << Word1StrideShift & Word1StrideMask;
+            words[2] = records;
+            words[3] = SqSelX << Word3DstSelXShift | SqSelY << Word3DstSelYShift | SqSelZ << Word3DstSelZShift | SqSelW << Word3DstSelWShift
+                       | Format32Uint << Word3FormatShift | (stride != 0 ? OobSelectStructured : OobSelectRaw) << Word3OobSelectShift;
+        }
+
+        /// <summary>
+        /// <c>ac_build_attr_ring_descriptor()</c>: GFX11's attribute ring of <paramref name="bytes"/>, <c>32_32_32_32_FLOAT</c>,
+        /// structured with offset, 16-byte swizzle (<c>SWIZZLE_ENABLE</c> 3), index stride 32 elements (2), no stride.
+        /// </summary>
+        public static void AttributeRing(Span<uint> words, ulong address, uint bytes)
+        {
+            const uint swizzle16Bytes = 3, indexStride32 = 2;
+            words[0] = (uint)address;
+            words[1] = (uint)(address >> 32) & Word1BaseAddressHiMask | swizzle16Bytes << Word1SwizzleEnableShift;
+            words[2] = bytes;
+            words[3] = SqSelX << Word3DstSelXShift | SqSelY << Word3DstSelYShift | SqSelZ << Word3DstSelZShift | SqSelW << Word3DstSelWShift
+                       | Format32x4Float << Word3FormatShift | indexStride32 << Word3IndexStrideShift | OobSelectStructuredWithOffset << Word3OobSelectShift;
+        }
+
         /// <summary>The 48-bit base address, sign-extended from bit 47 as shaders form addresses.</summary>
         public static ulong Base(ReadOnlySpan<uint> words)
         {

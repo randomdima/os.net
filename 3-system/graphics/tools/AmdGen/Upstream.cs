@@ -45,6 +45,9 @@ namespace OsNet.Tools.AmdGen
     /// </summary>
     public sealed record ConstantSet(string Class, string Path, string Strip, bool Bits = false);
 
+    /// <summary>A file's clear-state tables (<c>cs_extent_def</c> arrays of <c>SECT_CONTEXT</c>), emitted as <see cref="Class"/> (<see cref="ClearStateGen"/>).</summary>
+    public sealed record ClearStateSet(string Class, string Path);
+
     /// <summary>An ISA's encodings and the selected instructions from AMD's machine-readable ISA XML (<see cref="IsaGen"/>).</summary>
     public sealed record IsaSet(string Class, string Path);
 
@@ -65,6 +68,7 @@ namespace OsNet.Tools.AmdGen
         public string Mqds { get; private init; }
         public IReadOnlyList<IsaSet> Isa { get; private init; }
         public IReadOnlyList<SwizzleSet> Swizzle { get; private init; }
+        public IReadOnlyList<ClearStateSet> ClearState { get; private init; }
 
         public SourceFile File(string path)
             => Files.FirstOrDefault(f => f.Path == path) ?? throw new FormatException($"upstream: {path} is used but has no file line");
@@ -78,6 +82,7 @@ namespace OsNet.Tools.AmdGen
             var golden = new List<GoldenSet>();
             var isa = new List<IsaSet>();
             var swizzle = new List<SwizzleSet>();
+            var clearState = new List<ClearStateSet>();
             string pm4Opcodes = null, pm4Packets = null, sdma = null, mqds = null;
             List<Layout> layouts = null;
             List<OffsetSource> offsets = null;
@@ -128,6 +133,9 @@ namespace OsNet.Tools.AmdGen
                     case "swizzle" when w.Length == 4:
                         swizzle.Add(new SwizzleSet(w[1], w[2], w[3]));
                         break;
+                    case "clearstate" when w.Length == 3:
+                        clearState.Add(new ClearStateSet(w[1], w[2]));
+                        break;
                     case "golden" when w.Length == 4:
                         golden.Add(new GoldenSet(w[1], w[2], w[3]));
                         break;
@@ -150,7 +158,7 @@ namespace OsNet.Tools.AmdGen
             var upstream = new Upstream
             {
                 Repos = repos, Files = files, Blocks = blocks, Constants = constants, Golden = golden,
-                Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds, Isa = isa, Swizzle = swizzle,
+                Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds, Isa = isa, Swizzle = swizzle, ClearState = clearState,
             };
             foreach (string path in upstream.UsedPaths())
                 upstream.File(path);
@@ -164,6 +172,7 @@ namespace OsNet.Tools.AmdGen
                 .Concat(Golden.Select(g => g.Path))
                 .Concat(Isa.Select(i => i.Path))
                 .Concat(Swizzle.SelectMany(s => new[] { s.EnumPath, s.PatternPath }))
+                .Concat(ClearState.Select(c => c.Path))
                 .Concat(new[] { Pm4Opcodes, Pm4Packets, SdmaPackets, Mqds }.Where(p => p != null))
                 .Distinct();
 

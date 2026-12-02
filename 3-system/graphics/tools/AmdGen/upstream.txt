@@ -13,6 +13,7 @@
 #       fields PATH                  shift and mask definitions
 #   constants CLASS PATH [strip=P]   numeric defines named P+NAME, as CLASS.NAME
 #   golden CLASS BLOCK PATH          soc15_reg_golden tables of PATH as methods over BLOCK's registers
+#   clearstate CLASS PATH            a clear-state header's SECT_CONTEXT extents (ClearStateGen)
 #   pm4-opcodes PATH | pm4-packets PATH | sdma-packets PATH | mqds PATH
 #   isa CLASS PATH                   instruction encoders from AMD's machine-readable ISA XML (IsaGen)
 #   constants ... bits               also (1 << N) and NAME(x) ((x) << N) flags, the latter at x = 1
@@ -30,6 +31,7 @@ repo gpuopen https://gpuopen.com/download/{commit}.zip AMD_GPU_MR_ISA_XML_2026_0
 file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_offset.h a2394677509a3415a9e6307d876cae9cd654a99275ab40b3027d983da26801f2
 file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_sh_mask.h 83dd0060886da2927e3f722b992af208e4d41999b0740123a770a6561f060c94
 file linux drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c 2bd46049b5cd45931da1e92b6cce29ad36eebb741f850812413e218bb6aacb12
+file linux drivers/gpu/drm/amd/amdgpu/clearstate_gfx11.h 8eee769a26ed99373c54255c436c6f3003124e09d604752f080a4b1777a531af
 file linux drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_0_1_offset.h 4789eae398f91beb7a59c3a23b1938dd1423ffb78e6bcf6ae84d35dc961a9cb2
 file linux drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_0_1_sh_mask.h 55e179a3a3f2d96210ef1555020aa7f40f41eda224841c0d408e0dd461457833
 file linux drivers/gpu/drm/amd/include/asic_reg/mmhub/mmhub_3_3_0_offset.h 774bcf82d1e431d0b9e8b569c00e4422310ded35b746bfb68782c373854e1163
@@ -145,6 +147,7 @@ constants GfxSources drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.
 # The cache controls RELEASE_MEM and ACQUIRE_MEM carry (gfx_v11_0_ring_emit_fence(), gfx_v11_0_emit_mem_sync()); the
 # packets' other fields are Pm4's.
 constants Pm4Gcr drivers/gpu/drm/amd/amdgpu/nvd.h strip=PACKET3_ bits
+constants Pm4Frame drivers/gpu/drm/amd/amdgpu/nvd.h bits
 # The GC hub's L2 starting values (gfxhub_v3_0_init_cache_regs(); gfxhub_v3_0.c includes gc_11_0_0_default.h).
 constants Gc1100Defaults drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h strip=reg
 # The PSP's command buffer and mailbox (psp_gfx_if.h) and amdgpu's buffer sizes for it (amdgpu_psp.h); the command IDs
@@ -160,6 +163,9 @@ constants Smu13Arguments drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c
 
 # GC 11.0.1's and 11.0's golden settings (gfx_v11_0_init_golden_registers()).
 golden GcGoldenSettings GcRegisters drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
+
+# GC 11's clear state, which the graphics ring's start and the RLC's clear-state buffer write (gfx_v11_0_cp_gfx_start(), gfx_v11_0_init_csb()).
+clearstate GcClearState drivers/gpu/drm/amd/amdgpu/clearstate_gfx11.h
 
 pm4-opcodes drivers/gpu/drm/amd/amdgpu/nvd.h
 pm4-packets src/amd/packets/cp_pm4_table_data_gfx11.json

@@ -8,7 +8,7 @@ namespace OsNet.Drivers.Amd.Gfx
 {
     /// <summary>
     /// GPU-Device-Plan.md R7's kernel queues (§3.6): SDMA0's ring and one compute queue bound directly to MEC 1 pipe 0
-    /// queue 0, their fences and interrupts, and the recovery of a hung one. Started by <see cref="AmdEngines"/> after the
+    /// queue 0, their fences and interrupts, and the recovery of a hung one; R10's graphics ring beside them. Started by <see cref="AmdEngines"/> after the
     /// engines when <see cref="AmdGpuOptions.Queues"/> is set; stopped before them.
     /// </summary>
     /// <remarks>
@@ -28,16 +28,20 @@ namespace OsNet.Drivers.Amd.Gfx
         private readonly List<IDisposable> _registrations = [];
         private long _sdmaHangs, _cpFaults, _strayEop;
 
-        internal AmdQueues(RegisterLog log, NbioV7_7 nbio, SdmaRing sdma, ComputeQueue compute)
+        internal AmdQueues(RegisterLog log, NbioV7_7 nbio, SdmaRing sdma, ComputeQueue compute, GraphicsQueue graphics)
         {
             _log = log;
             _nbio = nbio;
             Sdma = sdma;
             Compute = compute;
+            Graphics = graphics;
         }
 
         public SdmaRing Sdma { get; }
         public ComputeQueue Compute { get; }
+
+        /// <summary>R10's graphics ring: ME 0, pipe 0, ring 0.</summary>
+        public GraphicsQueue Graphics { get; }
 
         /// <summary>SDMA watchdog interrupts (<c>SDMA_QUEUE_HANG</c>) seen.</summary>
         public long SdmaHangInterrupts => System.Threading.Interlocked.Read(ref _sdmaHangs);
@@ -55,19 +59,26 @@ namespace OsNet.Drivers.Amd.Gfx
             _registrations.Add(interrupts.Register(IhClient.GrbmCp, GfxSources.CP_EOP_INTERRUPT, OnEndOfPipe));
             foreach (uint fault in (uint[])[GfxSources.CP_BAD_OPCODE_ERROR, GfxSources.CP_PRIV_REG_FAULT, GfxSources.CP_PRIV_INSTR_FAULT])
                 _registrations.Add(interrupts.Register(IhClient.GrbmCp, fault, OnCpFault));
-            _log.Line("amdgpu: queues (GPU-Device-Plan R7): SDMA0's ring, a compute queue in MEC 1 pipe 0 queue 0");
+            _log.Line("amdgpu: queues (GPU-Device-Plan R7, R10): SDMA0's ring, a compute queue in MEC 1 pipe 0 queue 0, graphics ring 0");
             Sdma.Start(_nbio);
             Compute.Start();
+            Graphics.Start();
             _log.Line($"amdgpu: queues running: SDMA0 ring at 0x{Sdma.Ring.GpuAddress:x}, doorbell {Sdma.DoorbellDword}; " +
-                      $"compute {Compute.Slot} ring at 0x{Compute.Ring.GpuAddress:x}, MQD 0x{Compute.MqdGpu:x}, EOP 0x{Compute.EopGpu:x}, doorbell {Compute.DoorbellDword}");
+                      $"compute {Compute.Slot} ring at 0x{Compute.Ring.GpuAddress:x}, MQD 0x{Compute.MqdGpu:x}, EOP 0x{Compute.EopGpu:x}, doorbell {Compute.DoorbellDword}; " +
+                      $"graphics ring at 0x{Graphics.Ring.GpuAddress:x}, doorbell {Graphics.DoorbellDword}");
         }
 
         /// <summary>
         /// A hung queue brought back alone; false when its reset did not bring it back, and only the graphics core's reset
-        /// is left (<see cref="AmdGpu.ResetEngines"/>).
+        /// is left (<see cref="AmdGpu.ResetEngines"/>). The graphics ring has no reset of its own (<see cref="GraphicsQueue"/>).
         /// </summary>
         public bool Recover(KernelRing queue, TimeSpan timeout)
         {
+            if (queue == Graphics)
+            {
+                _log.Line($"amdgpu: queues: the graphics ring hung (fence {Graphics.Timeline.Completed} of {Graphics.Timeline.Emitted}): no queue reset for the legacy ring; the graphics core must be reset");
+                return false;
+            }
             _log.Line($"amdgpu: queues: recovering {(queue == Sdma ? "SDMA0's ring" : "the compute queue")}: fence {queue.Timeline.Completed} of {queue.Timeline.Emitted}");
             bool back = queue == Sdma ? Sdma.Recover(timeout, _nbio) : Compute.Recover(timeout);
             _log.Line($"amdgpu: queues: {(back ? "recovered" : "not recovered: the graphics core must be reset")}");
@@ -95,6 +106,7 @@ namespace OsNet.Drivers.Amd.Gfx
         {
             Sdma.Dispose();
             Compute.Dispose();
+            Graphics.Dispose();
         }
 
         public IEnumerable<string> Describe()
@@ -103,6 +115,7 @@ namespace OsNet.Drivers.Amd.Gfx
                          $"{Sdma.Resets} resets ({Sdma.SoftResets} soft), watchdog {SdmaHangInterrupts}";
             yield return $"compute {Compute.Slot}: {Compute.Submissions} submissions, fence {Compute.Timeline.Completed}/{Compute.Timeline.Emitted}, " +
                          $"{Compute.Timeline.Signals} end-of-pipe interrupts, {Compute.Resets} resets ({Compute.PipeResets} pipe), CP faults {CpFaults}";
+            yield return $"graphics ring 0: {Graphics.Submissions} submissions, fence {Graphics.Timeline.Completed}/{Graphics.Timeline.Emitted}, {Graphics.Timeline.Signals} end-of-pipe interrupts";
         }
 
         private void OnSdmaTrap(in IvEntry entry)
@@ -118,6 +131,8 @@ namespace OsNet.Drivers.Amd.Gfx
             var slot = new QueueSlot((int)(entry.RingId >> 2 & 0x3), (int)(entry.RingId & 0x3), (int)(entry.RingId >> 4 & 0x7));
             if (slot == Compute.Slot)
                 Compute.Timeline.Signal();
+            else if (slot == GraphicsQueue.Slot)
+                Graphics.Timeline.Signal();
             else
                 System.Threading.Interlocked.Increment(ref _strayEop);
         }

@@ -18,6 +18,11 @@ internal static class Program
               list a bundle
           amd-shaders capture --manifest=FILE --out=DIR --driver=INFO --device=NAME ASSEMBLY...
               (the worker compile starts under the drm-shim)
+          amd-shaders draws --mesa=BUILD --manifest=FILE --out=FILE [--work=DIR] ASSEMBLY...
+              record the samples' frames with RADV on the drm-shim and write each draw's register state (the reference
+              table 3-system/graphics/tests/unit/AmdDraws.txt; its header has the recipe)
+          amd-shaders frames --manifest=FILE --driver=INFO --device=NAME ASSEMBLY...
+              (the worker draws starts under the drm-shim)
           amd-shaders descriptors --driver=INFO --device=NAME
               print RADV's descriptors of storage buffers, images, samplers and combined image samplers, under the
               drm-shim (the reference table 3-system/graphics/tests/unit/AmdDescriptors.txt; its header has the recipe)
@@ -62,6 +67,10 @@ internal static class Program
                     return 0;
                 case "capture":
                     return Capture.Run(Option("manifest"), Option("out"), Option("driver"), Option("device"), assemblies);
+                case "draws":
+                    return DrawOracle.Run(Option("mesa"), Option("manifest"), Option("out"), options.GetValueOrDefault("work"), assemblies);
+                case "frames":
+                    return DrawOracle.Frames(Option("manifest"), Option("driver"), Option("device"), assemblies);
                 case "descriptors":
                     return Capture.Descriptors(Option("driver"), Option("device"));
                 case "addrlib":

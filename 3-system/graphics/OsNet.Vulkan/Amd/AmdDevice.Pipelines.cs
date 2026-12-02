@@ -19,9 +19,8 @@ namespace OsNet.Vulkan.Amd
         public IGpuObject CreateComputePipeline(VkComputePipelineCreateInfo* info, ulong handle)
         {
             ThrowIfLost();
-            var module = Find<AmdShaderModule>(info->stage.module);
             var layout = Find<AmdPipelineLayout>(info->layout);
-            PipelineDescription description = Describe(info, module, layout);
+            PipelineDescription description = Describe(info, layout);
             PipelineKey key = description.Key;
             AmdPipeline record = Backend.Bundle.Find(key)
                 ?? throw Refused(
@@ -63,10 +62,26 @@ namespace OsNet.Vulkan.Amd
             return new VulkanException(VkResult.VK_ERROR_INITIALIZATION_FAILED, message);
         }
 
-        private static PipelineDescription Describe(VkComputePipelineCreateInfo* info, AmdShaderModule module, AmdPipelineLayout layout)
+        private PipelineDescription Describe(VkComputePipelineCreateInfo* info, AmdPipelineLayout layout)
         {
+            var sets = new DescriptorSetLayoutDescription[layout.Sets.Length];
+            for (int i = 0; i < sets.Length; i++)
+                sets[i] = layout.Sets[i].Description;
+            return new PipelineDescription
+            {
+                Kind = PipelineKind.Compute,
+                Stages = [Stage(&info->stage)],
+                SetLayouts = sets,
+                PushConstantRanges = layout.Push,
+            };
+        }
+
+        /// <summary>A stage as the key names it: the module's SPIR-V hash and size, the entry point, the specialization constants.</summary>
+        private ShaderStageDescription Stage(VkPipelineShaderStageCreateInfo* stage)
+        {
+            var module = Find<AmdShaderModule>(stage->module);
             var specialization = new List<SpecializationConstant>();
-            VkSpecializationInfo* spec = info->stage.pSpecializationInfo;
+            VkSpecializationInfo* spec = stage->pSpecializationInfo;
             if (spec != null)
             {
                 for (uint i = 0; i < spec->mapEntryCount; i++)
@@ -76,25 +91,13 @@ namespace OsNet.Vulkan.Amd
                         new ReadOnlySpan<byte>((byte*)spec->pData + entry->offset, (int)entry->size).ToArray()));
                 }
             }
-            var sets = new DescriptorSetLayoutDescription[layout.Sets.Length];
-            for (int i = 0; i < sets.Length; i++)
-                sets[i] = layout.Sets[i].Description;
-            return new PipelineDescription
+            return new ShaderStageDescription
             {
-                Kind = PipelineKind.Compute,
-                Stages =
-                [
-                    new ShaderStageDescription
-                    {
-                        Stage = (uint)info->stage.stage,
-                        SpirvSha256 = module.Sha256,
-                        SpirvWords = module.Words,
-                        EntryPoint = AmdBackend.Utf8(info->stage.pName),
-                        Specialization = specialization,
-                    },
-                ],
-                SetLayouts = sets,
-                PushConstantRanges = layout.Push,
+                Stage = (uint)stage->stage,
+                SpirvSha256 = module.Sha256,
+                SpirvWords = module.Words,
+                EntryPoint = AmdBackend.Utf8(stage->pName),
+                Specialization = specialization,
             };
         }
 

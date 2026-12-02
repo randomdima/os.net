@@ -5,13 +5,18 @@ using OsNet.Drivers.Amd.Registers;
 namespace OsNet.Drivers.Amd.Gfx
 {
     /// <summary>
-    /// <c>VGT_EVENT_TYPE</c> values the compute path sends (<c>soc21_enum.h</c>; an enum, ported by hand as R7's
+    /// <c>VGT_EVENT_TYPE</c> values the compute and graphics paths send (<c>soc21_enum.h</c>; an enum, ported by hand as R7's
     /// <see cref="ComputeQueue.CacheFlushAndInvTsEvent"/> was).
     /// </summary>
     public static class VgtEvent
     {
         public const uint CsPartialFlush = 0x07;
+        public const uint VsPartialFlush = 0x0F;
+        public const uint PsPartialFlush = 0x10;
+        public const uint CacheFlushAndInvTsEvent = 0x14;
         public const uint BottomOfPipeTs = 0x28;
+        public const uint FlushAndInvCbDataTs = 0x2D;
+        public const uint FlushAndInvCbMeta = 0x2E;
     }
 
     /// <summary>
@@ -92,6 +97,46 @@ namespace OsNet.Drivers.Amd.Gfx
 
         public bool SetShRegister(uint offset, uint value) => SetShRegisters(offset, [value]);
 
+        /// <summary><c>SET_CONTEXT_REG</c> of consecutive registers from <paramref name="offset"/> in the context window (the graphics queue's).</summary>
+        public bool SetContextRegisters(uint offset, scoped ReadOnlySpan<uint> values)
+        {
+            if (!Fits(values.Length + 2))
+                return false;
+            Emit(Header(Pm4.Opcode.SET_CONTEXT_REG, (uint)values.Length));
+            Emit(offset & Pm4.Pfp.SET_CONTEXT_REG.reg_offset_Mask);
+            foreach (uint value in values)
+                Emit(value);
+            return true;
+        }
+
+        public bool SetContextRegister(uint offset, uint value) => SetContextRegisters(offset, [value]);
+
+        /// <summary>A packet of the graphics queue with its body as given: the draw and state packets the backend builds itself.</summary>
+        public bool Packet(uint opcode, scoped ReadOnlySpan<uint> body)
+        {
+            if (body.Length == 0 || !Fits(body.Length + 1))
+                return false;
+            Emit(Header(opcode, (uint)body.Length - 1));
+            foreach (uint value in body)
+                Emit(value);
+            return true;
+        }
+
+        /// <summary>
+        /// A NOP carrying <paramref name="dwords"/> of data the CP skips (RADV's upload buffer kept in the command stream):
+        /// returns the data's first dword's index in the buffer, or -1 when it does not fit.
+        /// </summary>
+        public int Embed(int dwords)
+        {
+            if (dwords <= 0 || !Fits(dwords + 1))
+                return -1;
+            Emit(Header(Pm4.Opcode.NOP, (uint)dwords - 1));
+            int at = Position;
+            for (int i = 0; i < dwords; i++)
+                Emit(0);
+            return at;
+        }
+
         /// <summary><c>SET_UCONFIG_REG</c> of one register at <paramref name="offset"/> in the UCONFIG window.</summary>
         public bool SetUconfigRegister(uint offset, uint value)
         {
@@ -99,6 +144,20 @@ namespace OsNet.Drivers.Amd.Gfx
                 return false;
             Emit(Header(Pm4.Opcode.SET_UCONFIG_REG, 1));
             Emit(offset & Pm4.Mec.SET_UCONFIG_REG.reg_offset_Mask);
+            Emit(value);
+            return true;
+        }
+
+        /// <summary>
+        /// <c>SET_UCONFIG_REG_INDEX</c> of one register with an index (<c>ac_cmdbuf_set_ucfg_reg_idx()</c>: 1 for
+        /// <c>VGT_PRIMITIVE_TYPE</c>, 2 for <c>VGT_INDEX_TYPE</c>), as the graphics queue takes them on GFX9 and later.
+        /// </summary>
+        public bool SetUconfigRegisterIndex(uint offset, uint index, uint value)
+        {
+            if (!Fits(3))
+                return false;
+            Emit(Header(Pm4.Opcode.SET_UCONFIG_REG_INDEX, 1));
+            Emit(offset & Pm4.Mec.SET_UCONFIG_REG.reg_offset_Mask | index << 28);
             Emit(value);
             return true;
         }
@@ -115,21 +174,88 @@ namespace OsNet.Drivers.Amd.Gfx
         }
 
         /// <summary>
-        /// <c>ac_emit_cp_acquire_mem()</c> on the compute queue (GFX10+): the caches <paramref name="gcrCntl"/> names written
-        /// back and invalidated over all memory, engine 0, <c>CP_COHER_SIZE_HI</c> 0xff; it does not wait for idle.
+        /// <c>ac_emit_cp_acquire_mem()</c> (GFX10+): the caches <paramref name="gcrCntl"/> names written back and invalidated
+        /// over all memory, by engine 0 (the prefetch parser on the graphics queue); <c>CP_COHER_SIZE_HI</c> 0xff on the
+        /// compute queue, 0xffffff on GFX11's graphics queue (<paramref name="graphics"/>). It does not wait for idle.
         /// </summary>
-        public bool AcquireMemory(uint gcrCntl)
+        public bool AcquireMemory(uint gcrCntl, bool graphics = false)
         {
             if (!Fits(Pm4.Mec.ACQUIRE_MEM.Dwords))
                 return false;
             Emit(Header(Pm4.Opcode.ACQUIRE_MEM, Pm4.Mec.ACQUIRE_MEM.Dwords - 2));
             Emit(0);
             Emit(0xFFFFFFFF);
-            Emit(0xFF);
+            Emit(graphics ? 0xFFFFFFu : 0xFFu);
             Emit(0);
             Emit(0);
             Emit(0x0000000A);
             Emit(gcrCntl & Pm4.Mec.ACQUIRE_MEM.gcr_cntl_Mask);
+            return true;
+        }
+
+        /// <summary>
+        /// <c>ac_emit_cp_release_mem_pws()</c> on GFX11: <paramref name="eventType"/> at the end of the pipe with the cache
+        /// actions of <paramref name="gcrCntl"/> (an <c>ACQUIRE_MEM</c> <c>GCR_CNTL</c>, re-encoded for <c>RELEASE_MEM</c>) and
+        /// the pixel wait sync counter, writing nothing; <see cref="AcquireMemPixelWaitSync"/> waits for it.
+        /// </summary>
+        public bool ReleaseMemPixelWaitSync(uint eventType, uint gcrCntl)
+        {
+            if (!Fits(Pm4.Pfp.RELEASE_MEM.Dwords))
+                return false;
+            uint gcr = 0;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GLM_WB) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_GLM_WB;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GLM_INV) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_GLM_INV;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GLV_INV) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_GLV_INV;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GL1_INV) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_GL1_INV;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GL2_INV) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_GL2_INV;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GL2_WB) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_GL2_WB;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_SEQ) != 0)
+                gcr |= Pm4Gcr.RELEASE_MEM_GCR_SEQ;
+            if ((gcrCntl & Pm4Gcr.ACQUIRE_MEM_GCR_CNTL_GLK_INV) != 0)
+                gcr |= Pm4.Pfp.RELEASE_MEM.glk_inv_Mask;
+            Emit(Header(Pm4.Opcode.RELEASE_MEM, Pm4.Pfp.RELEASE_MEM.Dwords - 2));
+            Emit((eventType << Pm4.Pfp.RELEASE_MEM.event_type_Shift & Pm4.Pfp.RELEASE_MEM.event_type_Mask)
+                 | (Pm4.Pfp.RELEASE_MEM.event_index_Values.end_of_pipe << Pm4.Pfp.RELEASE_MEM.event_index_Shift & Pm4.Pfp.RELEASE_MEM.event_index_Mask)
+                 | gcr | Pm4.Pfp.RELEASE_MEM.pws_enable_Mask);
+            for (int i = 0; i < 6; i++)
+                Emit(0);
+            return true;
+        }
+
+        /// <summary>
+        /// <c>ac_emit_cp_acquire_mem_pws()</c> at the PFP: wait for the last end-of-pipe event's pixel wait sync, then the
+        /// caches <paramref name="gcrCntl"/> names over all memory.
+        /// </summary>
+        public bool AcquireMemPixelWaitSync(uint gcrCntl)
+        {
+            if (!Fits(Pm4.Pfp.ACQUIRE_MEM.Dwords))
+                return false;
+            Emit(Header(Pm4.Opcode.ACQUIRE_MEM, Pm4.Pfp.ACQUIRE_MEM.Dwords - 2));
+            Emit((Pm4.Pfp.ACQUIRE_MEM.pws_stage_sel_Values.cp_pfp << Pm4.Pfp.ACQUIRE_MEM.pws_stage_sel_Shift & Pm4.Pfp.ACQUIRE_MEM.pws_stage_sel_Mask)
+                 | (Pm4.Pfp.ACQUIRE_MEM.pws_counter_sel_Values.ts_select << Pm4.Pfp.ACQUIRE_MEM.pws_counter_sel_Shift & Pm4.Pfp.ACQUIRE_MEM.pws_counter_sel_Mask)
+                 | Pm4.Pfp.ACQUIRE_MEM.pws_ena2_Mask);
+            Emit(0xFFFFFFFF);
+            Emit(0x01FFFFFF);
+            Emit(0);
+            Emit(0);
+            Emit(Pm4.Pfp.ACQUIRE_MEM.pws_ena_Mask);
+            Emit(gcrCntl & Pm4.Pfp.ACQUIRE_MEM.gcr_cntl_Mask);
+            return true;
+        }
+
+        /// <summary><c>ac_emit_cp_pfp_sync_me()</c>: the PFP waits for the ME, so a wait the ME did holds for what the PFP fetches.</summary>
+        public bool PfpSyncMe()
+        {
+            if (!Fits(Pm4.Pfp.PFP_SYNC_ME.Dwords))
+                return false;
+            Emit(Header(Pm4.Opcode.PFP_SYNC_ME, 0));
+            Emit(0);
             return true;
         }
 
@@ -149,9 +275,10 @@ namespace OsNet.Drivers.Amd.Gfx
         /// <summary>
         /// <c>radv_cs_emit_cp_dma()</c> on GFX11's compute queue: up to <see cref="MaxDmaBytes"/> copied through L2 (or, with
         /// <paramref name="fill"/>, <paramref name="source"/>'s low half written as data), <c>RAW_WAIT</c> when an earlier
-        /// DMA wrote the source. The MEC always waits for its DMA (RADV's "MEC always sync"), so no <c>CP_SYNC</c>.
+        /// DMA wrote the source. The MEC always waits for its DMA (RADV's "MEC always sync"); on the graphics queue the last
+        /// packet of a copy or fill sets <c>CP_SYNC</c> (<paramref name="sync"/>, <c>radv_cp_dma_prepare()</c>).
         /// </summary>
-        public bool DmaData(ulong destination, ulong source, uint bytes, bool fill, bool rawWait)
+        public bool DmaData(ulong destination, ulong source, uint bytes, bool fill, bool rawWait, bool sync = false)
         {
             if (bytes > MaxDmaBytes)
                 throw new ArgumentOutOfRangeException(nameof(bytes));
@@ -160,7 +287,7 @@ namespace OsNet.Drivers.Amd.Gfx
             uint sourceSelect = fill ? Pm4.Mec.DMA_DATA.src_sel_Values.data : Pm4.Mec.DMA_DATA.src_sel_Values.src_addr_using_l2;
             Emit(Header(Pm4.Opcode.DMA_DATA, Pm4.Mec.DMA_DATA.Dwords - 2));
             Emit((Pm4.Mec.DMA_DATA.dst_sel_Values.dst_addr_using_l2 << Pm4.Mec.DMA_DATA.dst_sel_Shift & Pm4.Mec.DMA_DATA.dst_sel_Mask)
-                 | (sourceSelect << Pm4.Mec.DMA_DATA.src_sel_Shift & Pm4.Mec.DMA_DATA.src_sel_Mask));
+                 | (sourceSelect << Pm4.Mec.DMA_DATA.src_sel_Shift & Pm4.Mec.DMA_DATA.src_sel_Mask) | (sync ? Pm4.Pfp.DMA_DATA.cp_sync_Mask : 0));
             Emit((uint)source);
             Emit((uint)(source >> 32));
             Emit((uint)destination);

@@ -50,7 +50,7 @@ namespace OsNet.Kernel.HostTests
 
         private static uint[] Spirv(string field) => new OsNet.Tools.AmdShaders.SpirvSource([s_vkcompute.Value]).Get("vkcompute", field);
 
-        private sealed class TestApp(int id) : IAppEnvironment
+        internal sealed class TestApp(int id) : IAppEnvironment
         {
             public int Id => id;
             public string Name => "amd-test";
@@ -60,7 +60,7 @@ namespace OsNet.Kernel.HostTests
         }
 
         /// <summary>A started model with its queues, the backend attached to a front end of its own; everything checked as left clean afterwards.</summary>
-        private static void WithBackend(Action<AmdGpuModel, AmdGpu, AmdBackend, VulkanDriver> test, AmdBackendOptions options = null)
+        internal static void WithBackend(Action<AmdGpuModel, AmdGpu, AmdBackend, VulkanDriver> test, AmdBackendOptions options = null)
         {
             var model = new AmdGpuModel();
             var log = new List<string>();
@@ -104,7 +104,7 @@ namespace OsNet.Kernel.HostTests
 
         // ---- a small Vulkan client over the C ABI, as vkcompute's Gpu.cs uses it ----
 
-        private sealed class Client
+        internal sealed class Client
         {
             public nint Instance, Device, Queue;
             public VkPhysicalDeviceMemoryProperties Memory;
@@ -469,9 +469,10 @@ namespace OsNet.Kernel.HostTests
                 Assert.Equal(("ACQUIRE_MEM", expectedGcr), model.Synchronisation[^1]);
                 vk.Destroy();
             });
-            Assert.Equal(FlushBits.CsPartialFlush, AmdBarriers.StageFlush((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_COPY_BIT));
+            // A copy also waits for the pixel stage; the compute queue drops that, and the L2 metadata, at emission.
+            Assert.Equal(FlushBits.CsPartialFlush | FlushBits.PsPartialFlush, AmdBarriers.StageFlush((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_COPY_BIT));
             Assert.False(AmdBarriers.WaitsForSource((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT));
-            Assert.Equal(FlushBits.InvVcache | FlushBits.InvL2, AmdBarriers.Destination((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            Assert.Equal(FlushBits.InvVcache | FlushBits.InvL2 | FlushBits.InvL2Metadata, AmdBarriers.Destination((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                 (ulong)VkAccessFlagBits2.VK_ACCESS_2_TRANSFER_READ_BIT, l2Coherent: false));
             Assert.Equal(FlushBits.InvL2, AmdBarriers.Source((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, (ulong)VkAccessFlagBits2.VK_ACCESS_2_MEMORY_WRITE_BIT));
             Assert.Equal(FlushBits.None, AmdBarriers.Source((ulong)VkPipelineStageFlagBits2.VK_PIPELINE_STAGE_2_HOST_BIT, (ulong)VkAccessFlagBits2.VK_ACCESS_2_HOST_WRITE_BIT));

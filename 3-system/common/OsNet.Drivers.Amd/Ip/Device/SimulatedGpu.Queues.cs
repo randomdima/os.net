@@ -120,6 +120,8 @@ namespace OsNet.Drivers.Amd
                 RunCompute(key, bank, value);
                 return;
             }
+            if (RingGraphics(dword, value))
+                return;
             Violations.Add($"doorbell {dword} (0x{value:x}) reaches no enabled queue");
         }
 
@@ -456,6 +458,8 @@ namespace OsNet.Drivers.Amd
                 _sdmaRptr = _sdmaRptr & ~0xFFFF_FFFFUL | value;
             else if (address == gc.SDMA_QUEUE0_RB_RPTR_HI(0).Address)
                 _sdmaRptr = (uint)_sdmaRptr | (ulong)value << 32;
+            else if (address == gc.CP_RB0_BASE.Address)
+                _gfxRptr = 0;
             else if (address == gc.RLC_SAFE_MODE.Address)
                 Set(address, value & ~GcRegisters.RLC_SAFE_MODE__CMD_MASK);
             else if (address == gc.SPI_COMPUTE_QUEUE_RESET.Address)
@@ -506,6 +510,7 @@ namespace OsNet.Drivers.Amd
             _sdmaRptr = 0;
             _sdmaStalled = false;
             _pipeDead = false;
+            ResetGraphics();
         }
 
         private bool IsBanked(uint address)

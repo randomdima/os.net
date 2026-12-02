@@ -325,6 +325,16 @@
     <OsNetHashStamp Files="@(_AmdPipelines)" Stamp="$(AmdPipelineStamp)" />
   </Target>
 
+  <!-- The AMD backend's draws oracle (GPU-Device-Plan.md R10): RADV on the drm-shim records the samples' frames and
+       amd-shaders writes each draw's register state into 3-system/graphics/tests/unit/AmdDraws.txt, which the backend's
+       unit tests compare their own draws with. Checked in; run when the Mesa pin, a sample's pipeline or the frames
+       (amd-shaders' FrameScenario) change. -->
+  <Target Name="AmdDraws" DependsOnTargets="AmdMesa">
+    <MSBuild Projects="@(AmdPipelineSource);$(_AmdShadersProject)" Targets="Build" BuildInParallel="true" Properties="Configuration=$(Configuration)" />
+    <Exec Command="$(_AmdShaders) draws --mesa=$(MesaBuild) --manifest=$(_AmdShadersDir)pipelines.txt --out=3-system/graphics/tests/unit/AmdDraws.txt --work=$(BuildDir)amd-draws @(AmdPipelineSource->'%(Assembly)', ' ')"
+          StandardOutputImportance="high" />
+  </Target>
+
   <!-- The encoder tests' reference streams (3-system/graphics/tests/unit/VenusReferenceStreams.g.cs) from venus-protocol's
        own C encoder: its generator (Python with mako, in a virtual environment in build/venus-vectors, installed from the
        configured package index) writes the C headers, and 3-system/graphics/tools/venus-vectors/vectors.c prints the

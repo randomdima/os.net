@@ -68,9 +68,10 @@ namespace OsNet.Kernel.HostTests
                 SdmaRing sdma = queues.Sdma;
                 ComputeQueue compute = queues.Compute;
 
-                // gfx_v11_0_cp_set_doorbell_range(): byte offsets of the 64-bit doorbells' dword indices.
+                // gfx_v11_0_cp_set_doorbell_range(): byte offsets of the 64-bit doorbells' dword indices; the graphics ring's
+                // gfx_v11_0_cp_gfx_set_doorbell() then sets its own range, from its doorbell to the field's top.
                 Assert.Equal(0x8Bu * 2 << 2, model.Get(gc.CP_RB_DOORBELL_RANGE_LOWER));
-                Assert.Equal(0xFFu * 2 << 2, model.Get(gc.CP_RB_DOORBELL_RANGE_UPPER));
+                Assert.Equal(GcRegisters.CP_RB_DOORBELL_RANGE_UPPER__DOORBELL_RANGE_UPPER_MASK, model.Get(gc.CP_RB_DOORBELL_RANGE_UPPER));
                 Assert.Equal(0u, model.Get(gc.CP_MEC_DOORBELL_RANGE_LOWER));
                 Assert.Equal(0x8Au * 2 << 2, model.Get(gc.CP_MEC_DOORBELL_RANGE_UPPER));
 
@@ -117,7 +118,9 @@ namespace OsNet.Kernel.HostTests
                 // Both ring tests went through their doorbells: SDMA's in bytes at 0x200, the compute queue's in dwords at 6.
                 Assert.Contains(log, l => l.StartsWith("sdma: SDMA0's ring test passed", StringComparison.Ordinal));
                 Assert.Contains(log, l => l.StartsWith("gfx: compute queue 1.0.0's ring test passed", StringComparison.Ordinal));
-                Assert.Equal([(0x200u, 16UL * 4), (6u, 256UL)], model.DoorbellsRung);
+                Assert.Contains(log, l => l.StartsWith("gfx: graphics ring 0's ring test passed", StringComparison.Ordinal));
+                // The graphics ring's: the clear state's packets padded to 256 dwords, then the test's 256.
+                Assert.Equal([(0x200u, 16UL * 4), (6u, 256UL), (0x116u, 1024UL), (0x116u, 1280UL)], model.DoorbellsRung);
                 int First(Register r) => model.Writes.FindIndex(w => w.Address == r.Address);
                 Assert.True(First(gc.CP_RB_DOORBELL_RANGE_LOWER) < First(gc.SDMA_QUEUE0_RB_BASE(0)) && First(gc.SDMA_QUEUE0_RB_BASE(0)) < First(gc.CP_HQD_PQ_BASE));
             });

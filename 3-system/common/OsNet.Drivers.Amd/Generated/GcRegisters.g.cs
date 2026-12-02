@@ -151,6 +151,44 @@ namespace OsNet.Drivers.Amd.Registers
         public readonly Register CP_RB_VMID;    // 11.0.1, 11.0.4: base 0 0x1DF1
         public readonly Register CP_RB_DOORBELL_CONTROL;    // 11.0.1, 11.0.4: base 0 0x1E8D
         public readonly Register CP_RB_ACTIVE;    // 11.0.1, 11.0.4: base 0 0x1F40
+        public readonly Register PA_SC_TILE_STEERING_OVERRIDE;    // 11.0.1, 11.0.4: base 1 0x00D7
+        public readonly Register SPI_SHADER_PGM_LO_ES;    // 11.0.1, 11.0.4: base 0 0x1A68
+        public readonly Register SPI_SHADER_PGM_HI_ES;    // 11.0.1, 11.0.4: base 0 0x1A69
+        public readonly Register SPI_SHADER_PGM_LO_PS;    // 11.0.1, 11.0.4: base 0 0x19A8
+        public readonly Register SPI_SHADER_PGM_HI_PS;    // 11.0.1, 11.0.4: base 0 0x19A9
+        public readonly Register CB_COLOR0_BASE;    // 11.0.1, 11.0.4: base 1 0x0318
+        public readonly Register CB_COLOR0_BASE_EXT;    // 11.0.1, 11.0.4: base 1 0x0390
+        public readonly Register CB_COLOR0_VIEW;    // 11.0.1, 11.0.4: base 1 0x031B
+        public readonly Register CB_COLOR0_INFO;    // 11.0.1, 11.0.4: base 1 0x031C
+        public readonly Register CB_COLOR0_ATTRIB;    // 11.0.1, 11.0.4: base 1 0x031D
+        public readonly Register CB_COLOR0_FDCC_CONTROL;    // 11.0.1, 11.0.4: base 1 0x031E
+        public readonly Register CB_COLOR0_ATTRIB2;    // 11.0.1, 11.0.4: base 1 0x03B0
+        public readonly Register CB_COLOR0_ATTRIB3;    // 11.0.1, 11.0.4: base 1 0x03B8
+        public readonly Register DB_RENDER_CONTROL;    // 11.0.1, 11.0.4: base 1 0x0000
+        public readonly Register DB_DEPTH_VIEW;    // 11.0.1, 11.0.4: base 1 0x0002
+        public readonly Register DB_RENDER_OVERRIDE2;    // 11.0.1, 11.0.4: base 1 0x0004
+        public readonly Register DB_DEPTH_SIZE_XY;    // 11.0.1, 11.0.4: base 1 0x0007
+        public readonly Register DB_Z_INFO;    // 11.0.1, 11.0.4: base 1 0x0010
+        public readonly Register DB_STENCIL_INFO;    // 11.0.1, 11.0.4: base 1 0x0011
+        public readonly Register DB_Z_READ_BASE;    // 11.0.1, 11.0.4: base 1 0x0012
+        public readonly Register DB_Z_WRITE_BASE;    // 11.0.1, 11.0.4: base 1 0x0014
+        public readonly Register DB_Z_READ_BASE_HI;    // 11.0.1, 11.0.4: base 1 0x001A
+        public readonly Register DB_Z_WRITE_BASE_HI;    // 11.0.1, 11.0.4: base 1 0x001C
+        public readonly Register PA_SC_WINDOW_SCISSOR_TL;    // 11.0.1, 11.0.4: base 1 0x0081
+        public readonly Register PA_SC_WINDOW_SCISSOR_BR;    // 11.0.1, 11.0.4: base 1 0x0082
+        public readonly Register PA_SC_SCREEN_SCISSOR_TL;    // 11.0.1, 11.0.4: base 1 0x000C
+        public readonly Register PA_SC_SCREEN_SCISSOR_BR;    // 11.0.1, 11.0.4: base 1 0x000D
+        public readonly Register PA_SC_GENERIC_SCISSOR_TL;    // 11.0.1, 11.0.4: base 1 0x0090
+        public readonly Register PA_SC_GENERIC_SCISSOR_BR;    // 11.0.1, 11.0.4: base 1 0x0091
+        public readonly Register PA_SC_CLIPRECT_RULE;    // 11.0.1, 11.0.4: base 1 0x0083
+        public readonly Register PA_SU_HARDWARE_SCREEN_OFFSET;    // 11.0.1, 11.0.4: base 1 0x008D
+        public readonly Register PA_SC_VPORT_SCISSOR_0_TL;    // 11.0.1, 11.0.4: base 1 0x0094
+        public readonly Register PA_SC_VPORT_SCISSOR_0_BR;    // 11.0.1, 11.0.4: base 1 0x0095
+        public readonly Register SPI_ATTRIBUTE_RING_BASE;    // 11.0.1, 11.0.4: base 1 0x2446
+        public readonly Register SPI_ATTRIBUTE_RING_SIZE;    // 11.0.1, 11.0.4: base 1 0x2447
+        public readonly Register VGT_DRAW_INITIATOR;    // 11.0.1, 11.0.4: base 1 0x01FC
+        public readonly Register VGT_PRIMITIVE_TYPE;    // 11.0.1, 11.0.4: base 1 0x2242
+        public readonly Register VGT_INDEX_TYPE;    // 11.0.1, 11.0.4: base 1 0x2243
         public readonly Register CP_MQD_BASE_ADDR;    // 11.0.1, 11.0.4: base 0 0x1FA9
         public readonly Register CP_MQD_BASE_ADDR_HI;    // 11.0.1, 11.0.4: base 0 0x1FAA
         public readonly Register CP_MQD_CONTROL;    // 11.0.1, 11.0.4: base 0 0x1FCB
@@ -898,6 +936,8 @@ namespace OsNet.Drivers.Amd.Registers
         public const int CP_RB0_CNTL__KMD_QUEUE__SHIFT = 29;
         public const uint CP_RB0_CNTL__RB_RPTR_WR_ENA_MASK = 0x80000000;
         public const int CP_RB0_CNTL__RB_RPTR_WR_ENA__SHIFT = 31;
+        public const uint CP_RB0_RPTR_ADDR_HI__RB_RPTR_ADDR_HI_MASK = 0x0000FFFF;
+        public const int CP_RB0_RPTR_ADDR_HI__RB_RPTR_ADDR_HI__SHIFT = 0;
         public const uint CP_RB_VMID__RB0_VMID_MASK = 0x0000000F;
         public const int CP_RB_VMID__RB0_VMID__SHIFT = 0;
         public const uint CP_RB_VMID__RB1_VMID_MASK = 0x00000F00;
@@ -912,6 +952,288 @@ namespace OsNet.Drivers.Amd.Registers
         public const int CP_RB_DOORBELL_CONTROL__DOORBELL_EN__SHIFT = 30;
         public const uint CP_RB_DOORBELL_CONTROL__DOORBELL_HIT_MASK = 0x80000000;
         public const int CP_RB_DOORBELL_CONTROL__DOORBELL_HIT__SHIFT = 31;
+        public const uint CB_COLOR0_VIEW__SLICE_START_MASK = 0x00001FFF;
+        public const int CB_COLOR0_VIEW__SLICE_START__SHIFT = 0;
+        public const uint CB_COLOR0_VIEW__SLICE_MAX_MASK = 0x03FFE000;
+        public const int CB_COLOR0_VIEW__SLICE_MAX__SHIFT = 13;
+        public const uint CB_COLOR0_VIEW__MIP_LEVEL_MASK = 0x3C000000;
+        public const int CB_COLOR0_VIEW__MIP_LEVEL__SHIFT = 26;
+        public const uint CB_COLOR0_INFO__FORMAT_MASK = 0x0000001F;
+        public const int CB_COLOR0_INFO__FORMAT__SHIFT = 0;
+        public const uint CB_COLOR0_INFO__LINEAR_GENERAL_MASK = 0x00000080;
+        public const int CB_COLOR0_INFO__LINEAR_GENERAL__SHIFT = 7;
+        public const uint CB_COLOR0_INFO__NUMBER_TYPE_MASK = 0x00000700;
+        public const int CB_COLOR0_INFO__NUMBER_TYPE__SHIFT = 8;
+        public const uint CB_COLOR0_INFO__COMP_SWAP_MASK = 0x00001800;
+        public const int CB_COLOR0_INFO__COMP_SWAP__SHIFT = 11;
+        public const uint CB_COLOR0_INFO__BLEND_CLAMP_MASK = 0x00008000;
+        public const int CB_COLOR0_INFO__BLEND_CLAMP__SHIFT = 15;
+        public const uint CB_COLOR0_INFO__BLEND_BYPASS_MASK = 0x00010000;
+        public const int CB_COLOR0_INFO__BLEND_BYPASS__SHIFT = 16;
+        public const uint CB_COLOR0_INFO__SIMPLE_FLOAT_MASK = 0x00020000;
+        public const int CB_COLOR0_INFO__SIMPLE_FLOAT__SHIFT = 17;
+        public const uint CB_COLOR0_INFO__ROUND_MODE_MASK = 0x00040000;
+        public const int CB_COLOR0_INFO__ROUND_MODE__SHIFT = 18;
+        public const uint CB_COLOR0_INFO__BLEND_OPT_DONT_RD_DST_MASK = 0x00700000;
+        public const int CB_COLOR0_INFO__BLEND_OPT_DONT_RD_DST__SHIFT = 20;
+        public const uint CB_COLOR0_INFO__BLEND_OPT_DISCARD_PIXEL_MASK = 0x03800000;
+        public const int CB_COLOR0_INFO__BLEND_OPT_DISCARD_PIXEL__SHIFT = 23;
+        public const uint CB_COLOR0_ATTRIB__NUM_FRAGMENTS_MASK = 0x00000003;
+        public const int CB_COLOR0_ATTRIB__NUM_FRAGMENTS__SHIFT = 0;
+        public const uint CB_COLOR0_ATTRIB__FORCE_DST_ALPHA_1_MASK = 0x00000004;
+        public const int CB_COLOR0_ATTRIB__FORCE_DST_ALPHA_1__SHIFT = 2;
+        public const uint CB_COLOR0_ATTRIB__DISABLE_FMASK_NOALLOC_OPT_MASK = 0x00000008;
+        public const int CB_COLOR0_ATTRIB__DISABLE_FMASK_NOALLOC_OPT__SHIFT = 3;
+        public const uint CB_COLOR0_ATTRIB__LIMIT_COLOR_FETCH_TO_256B_MAX_MASK = 0x00000010;
+        public const int CB_COLOR0_ATTRIB__LIMIT_COLOR_FETCH_TO_256B_MAX__SHIFT = 4;
+        public const uint CB_COLOR0_ATTRIB__FORCE_LIMIT_COLOR_SECTOR_TO_256B_MAX_MASK = 0x00000020;
+        public const int CB_COLOR0_ATTRIB__FORCE_LIMIT_COLOR_SECTOR_TO_256B_MAX__SHIFT = 5;
+        public const uint CB_COLOR0_FDCC_CONTROL__SAMPLE_MASK_TRACKER_DISABLE_MASK = 0x00000001;
+        public const int CB_COLOR0_FDCC_CONTROL__SAMPLE_MASK_TRACKER_DISABLE__SHIFT = 0;
+        public const uint CB_COLOR0_FDCC_CONTROL__SAMPLE_MASK_TRACKER_FEA_FORCE_MASK = 0x00000002;
+        public const int CB_COLOR0_FDCC_CONTROL__SAMPLE_MASK_TRACKER_FEA_FORCE__SHIFT = 1;
+        public const uint CB_COLOR0_FDCC_CONTROL__MAX_UNCOMPRESSED_BLOCK_SIZE_MASK = 0x0000000C;
+        public const int CB_COLOR0_FDCC_CONTROL__MAX_UNCOMPRESSED_BLOCK_SIZE__SHIFT = 2;
+        public const uint CB_COLOR0_FDCC_CONTROL__MIN_COMPRESSED_BLOCK_SIZE_MASK = 0x00000010;
+        public const int CB_COLOR0_FDCC_CONTROL__MIN_COMPRESSED_BLOCK_SIZE__SHIFT = 4;
+        public const uint CB_COLOR0_FDCC_CONTROL__MAX_COMPRESSED_BLOCK_SIZE_MASK = 0x00000060;
+        public const int CB_COLOR0_FDCC_CONTROL__MAX_COMPRESSED_BLOCK_SIZE__SHIFT = 5;
+        public const uint CB_COLOR0_FDCC_CONTROL__COLOR_TRANSFORM_MASK = 0x00000180;
+        public const int CB_COLOR0_FDCC_CONTROL__COLOR_TRANSFORM__SHIFT = 7;
+        public const uint CB_COLOR0_FDCC_CONTROL__INDEPENDENT_64B_BLOCKS_MASK = 0x00000200;
+        public const int CB_COLOR0_FDCC_CONTROL__INDEPENDENT_64B_BLOCKS__SHIFT = 9;
+        public const uint CB_COLOR0_FDCC_CONTROL__INDEPENDENT_128B_BLOCKS_MASK = 0x00000400;
+        public const int CB_COLOR0_FDCC_CONTROL__INDEPENDENT_128B_BLOCKS__SHIFT = 10;
+        public const uint CB_COLOR0_FDCC_CONTROL__DISABLE_CONSTANT_ENCODE_REG_MASK = 0x00040000;
+        public const int CB_COLOR0_FDCC_CONTROL__DISABLE_CONSTANT_ENCODE_REG__SHIFT = 18;
+        public const uint CB_COLOR0_FDCC_CONTROL__ENABLE_CONSTANT_ENCODE_REG_WRITE_MASK = 0x00080000;
+        public const int CB_COLOR0_FDCC_CONTROL__ENABLE_CONSTANT_ENCODE_REG_WRITE__SHIFT = 19;
+        public const uint CB_COLOR0_FDCC_CONTROL__SKIP_LOW_COMP_RATIO_MASK = 0x00200000;
+        public const int CB_COLOR0_FDCC_CONTROL__SKIP_LOW_COMP_RATIO__SHIFT = 21;
+        public const uint CB_COLOR0_FDCC_CONTROL__FDCC_ENABLE_MASK = 0x00400000;
+        public const int CB_COLOR0_FDCC_CONTROL__FDCC_ENABLE__SHIFT = 22;
+        public const uint CB_COLOR0_FDCC_CONTROL__DCC_COMPRESS_DISABLE_MASK = 0x00800000;
+        public const int CB_COLOR0_FDCC_CONTROL__DCC_COMPRESS_DISABLE__SHIFT = 23;
+        public const uint CB_COLOR0_FDCC_CONTROL__FRAGMENT_COMPRESS_DISABLE_MASK = 0x01000000;
+        public const int CB_COLOR0_FDCC_CONTROL__FRAGMENT_COMPRESS_DISABLE__SHIFT = 24;
+        public const uint CB_COLOR0_ATTRIB2__MIP0_HEIGHT_MASK = 0x00003FFF;
+        public const int CB_COLOR0_ATTRIB2__MIP0_HEIGHT__SHIFT = 0;
+        public const uint CB_COLOR0_ATTRIB2__MIP0_WIDTH_MASK = 0x0FFFC000;
+        public const int CB_COLOR0_ATTRIB2__MIP0_WIDTH__SHIFT = 14;
+        public const uint CB_COLOR0_ATTRIB2__MAX_MIP_MASK = 0xF0000000;
+        public const int CB_COLOR0_ATTRIB2__MAX_MIP__SHIFT = 28;
+        public const uint CB_COLOR0_ATTRIB3__MIP0_DEPTH_MASK = 0x00001FFF;
+        public const int CB_COLOR0_ATTRIB3__MIP0_DEPTH__SHIFT = 0;
+        public const uint CB_COLOR0_ATTRIB3__META_LINEAR_MASK = 0x00002000;
+        public const int CB_COLOR0_ATTRIB3__META_LINEAR__SHIFT = 13;
+        public const uint CB_COLOR0_ATTRIB3__COLOR_SW_MODE_MASK = 0x0007C000;
+        public const int CB_COLOR0_ATTRIB3__COLOR_SW_MODE__SHIFT = 14;
+        public const uint CB_COLOR0_ATTRIB3__RESOURCE_TYPE_MASK = 0x03000000;
+        public const int CB_COLOR0_ATTRIB3__RESOURCE_TYPE__SHIFT = 24;
+        public const uint CB_COLOR0_ATTRIB3__DCC_PIPE_ALIGNED_MASK = 0x40000000;
+        public const int CB_COLOR0_ATTRIB3__DCC_PIPE_ALIGNED__SHIFT = 30;
+        public const uint DB_RENDER_CONTROL__DEPTH_CLEAR_ENABLE_MASK = 0x00000001;
+        public const int DB_RENDER_CONTROL__DEPTH_CLEAR_ENABLE__SHIFT = 0;
+        public const uint DB_RENDER_CONTROL__STENCIL_CLEAR_ENABLE_MASK = 0x00000002;
+        public const int DB_RENDER_CONTROL__STENCIL_CLEAR_ENABLE__SHIFT = 1;
+        public const uint DB_RENDER_CONTROL__DEPTH_COPY_MASK = 0x00000004;
+        public const int DB_RENDER_CONTROL__DEPTH_COPY__SHIFT = 2;
+        public const uint DB_RENDER_CONTROL__STENCIL_COPY_MASK = 0x00000008;
+        public const int DB_RENDER_CONTROL__STENCIL_COPY__SHIFT = 3;
+        public const uint DB_RENDER_CONTROL__RESUMMARIZE_ENABLE_MASK = 0x00000010;
+        public const int DB_RENDER_CONTROL__RESUMMARIZE_ENABLE__SHIFT = 4;
+        public const uint DB_RENDER_CONTROL__STENCIL_COMPRESS_DISABLE_MASK = 0x00000020;
+        public const int DB_RENDER_CONTROL__STENCIL_COMPRESS_DISABLE__SHIFT = 5;
+        public const uint DB_RENDER_CONTROL__DEPTH_COMPRESS_DISABLE_MASK = 0x00000040;
+        public const int DB_RENDER_CONTROL__DEPTH_COMPRESS_DISABLE__SHIFT = 6;
+        public const uint DB_RENDER_CONTROL__COPY_CENTROID_MASK = 0x00000080;
+        public const int DB_RENDER_CONTROL__COPY_CENTROID__SHIFT = 7;
+        public const uint DB_RENDER_CONTROL__COPY_SAMPLE_MASK = 0x00000F00;
+        public const int DB_RENDER_CONTROL__COPY_SAMPLE__SHIFT = 8;
+        public const uint DB_RENDER_CONTROL__DECOMPRESS_ENABLE_MASK = 0x00001000;
+        public const int DB_RENDER_CONTROL__DECOMPRESS_ENABLE__SHIFT = 12;
+        public const uint DB_RENDER_CONTROL__PS_INVOKE_DISABLE_MASK = 0x00004000;
+        public const int DB_RENDER_CONTROL__PS_INVOKE_DISABLE__SHIFT = 14;
+        public const uint DB_RENDER_CONTROL__OREO_MODE_MASK = 0x00030000;
+        public const int DB_RENDER_CONTROL__OREO_MODE__SHIFT = 16;
+        public const uint DB_RENDER_CONTROL__FORCE_OREO_MODE_MASK = 0x00040000;
+        public const int DB_RENDER_CONTROL__FORCE_OREO_MODE__SHIFT = 18;
+        public const uint DB_RENDER_CONTROL__FORCE_EXPORT_ORDER_MASK = 0x00080000;
+        public const int DB_RENDER_CONTROL__FORCE_EXPORT_ORDER__SHIFT = 19;
+        public const uint DB_RENDER_CONTROL__MAX_ALLOWED_TILES_IN_WAVE_MASK = 0x00F00000;
+        public const int DB_RENDER_CONTROL__MAX_ALLOWED_TILES_IN_WAVE__SHIFT = 20;
+        public const uint DB_DEPTH_VIEW__SLICE_START_MASK = 0x000007FF;
+        public const int DB_DEPTH_VIEW__SLICE_START__SHIFT = 0;
+        public const uint DB_DEPTH_VIEW__SLICE_START_HI_MASK = 0x00001800;
+        public const int DB_DEPTH_VIEW__SLICE_START_HI__SHIFT = 11;
+        public const uint DB_DEPTH_VIEW__SLICE_MAX_MASK = 0x00FFE000;
+        public const int DB_DEPTH_VIEW__SLICE_MAX__SHIFT = 13;
+        public const uint DB_DEPTH_VIEW__Z_READ_ONLY_MASK = 0x01000000;
+        public const int DB_DEPTH_VIEW__Z_READ_ONLY__SHIFT = 24;
+        public const uint DB_DEPTH_VIEW__STENCIL_READ_ONLY_MASK = 0x02000000;
+        public const int DB_DEPTH_VIEW__STENCIL_READ_ONLY__SHIFT = 25;
+        public const uint DB_DEPTH_VIEW__MIPID_MASK = 0x3C000000;
+        public const int DB_DEPTH_VIEW__MIPID__SHIFT = 26;
+        public const uint DB_DEPTH_VIEW__SLICE_MAX_HI_MASK = 0xC0000000;
+        public const int DB_DEPTH_VIEW__SLICE_MAX_HI__SHIFT = 30;
+        public const uint DB_RENDER_OVERRIDE2__PARTIAL_SQUAD_LAUNCH_CONTROL_MASK = 0x00000003;
+        public const int DB_RENDER_OVERRIDE2__PARTIAL_SQUAD_LAUNCH_CONTROL__SHIFT = 0;
+        public const uint DB_RENDER_OVERRIDE2__PARTIAL_SQUAD_LAUNCH_COUNTDOWN_MASK = 0x0000001C;
+        public const int DB_RENDER_OVERRIDE2__PARTIAL_SQUAD_LAUNCH_COUNTDOWN__SHIFT = 2;
+        public const uint DB_RENDER_OVERRIDE2__DISABLE_ZMASK_EXPCLEAR_OPTIMIZATION_MASK = 0x00000020;
+        public const int DB_RENDER_OVERRIDE2__DISABLE_ZMASK_EXPCLEAR_OPTIMIZATION__SHIFT = 5;
+        public const uint DB_RENDER_OVERRIDE2__DISABLE_SMEM_EXPCLEAR_OPTIMIZATION_MASK = 0x00000040;
+        public const int DB_RENDER_OVERRIDE2__DISABLE_SMEM_EXPCLEAR_OPTIMIZATION__SHIFT = 6;
+        public const uint DB_RENDER_OVERRIDE2__DISABLE_COLOR_ON_VALIDATION_MASK = 0x00000080;
+        public const int DB_RENDER_OVERRIDE2__DISABLE_COLOR_ON_VALIDATION__SHIFT = 7;
+        public const uint DB_RENDER_OVERRIDE2__DECOMPRESS_Z_ON_FLUSH_MASK = 0x00000100;
+        public const int DB_RENDER_OVERRIDE2__DECOMPRESS_Z_ON_FLUSH__SHIFT = 8;
+        public const uint DB_RENDER_OVERRIDE2__DISABLE_REG_SNOOP_MASK = 0x00000200;
+        public const int DB_RENDER_OVERRIDE2__DISABLE_REG_SNOOP__SHIFT = 9;
+        public const uint DB_RENDER_OVERRIDE2__DEPTH_BOUNDS_HIER_DEPTH_DISABLE_MASK = 0x00000400;
+        public const int DB_RENDER_OVERRIDE2__DEPTH_BOUNDS_HIER_DEPTH_DISABLE__SHIFT = 10;
+        public const uint DB_RENDER_OVERRIDE2__SEPARATE_HIZS_FUNC_ENABLE_MASK = 0x00000800;
+        public const int DB_RENDER_OVERRIDE2__SEPARATE_HIZS_FUNC_ENABLE__SHIFT = 11;
+        public const uint DB_RENDER_OVERRIDE2__HIZ_ZFUNC_MASK = 0x00007000;
+        public const int DB_RENDER_OVERRIDE2__HIZ_ZFUNC__SHIFT = 12;
+        public const uint DB_RENDER_OVERRIDE2__HIS_SFUNC_FF_MASK = 0x00038000;
+        public const int DB_RENDER_OVERRIDE2__HIS_SFUNC_FF__SHIFT = 15;
+        public const uint DB_RENDER_OVERRIDE2__HIS_SFUNC_BF_MASK = 0x001C0000;
+        public const int DB_RENDER_OVERRIDE2__HIS_SFUNC_BF__SHIFT = 18;
+        public const uint DB_RENDER_OVERRIDE2__PRESERVE_ZRANGE_MASK = 0x00200000;
+        public const int DB_RENDER_OVERRIDE2__PRESERVE_ZRANGE__SHIFT = 21;
+        public const uint DB_RENDER_OVERRIDE2__PRESERVE_SRESULTS_MASK = 0x00400000;
+        public const int DB_RENDER_OVERRIDE2__PRESERVE_SRESULTS__SHIFT = 22;
+        public const uint DB_RENDER_OVERRIDE2__DISABLE_FAST_PASS_MASK = 0x00800000;
+        public const int DB_RENDER_OVERRIDE2__DISABLE_FAST_PASS__SHIFT = 23;
+        public const uint DB_RENDER_OVERRIDE2__ALLOW_PARTIAL_RES_HIER_KILL_MASK = 0x02000000;
+        public const int DB_RENDER_OVERRIDE2__ALLOW_PARTIAL_RES_HIER_KILL__SHIFT = 25;
+        public const uint DB_RENDER_OVERRIDE2__CENTROID_COMPUTATION_MODE_MASK = 0x18000000;
+        public const int DB_RENDER_OVERRIDE2__CENTROID_COMPUTATION_MODE__SHIFT = 27;
+        public const uint DB_RENDER_OVERRIDE2__DISABLE_NOZ_MASK = 0x20000000;
+        public const int DB_RENDER_OVERRIDE2__DISABLE_NOZ__SHIFT = 29;
+        public const uint DB_DEPTH_SIZE_XY__X_MAX_MASK = 0x00003FFF;
+        public const int DB_DEPTH_SIZE_XY__X_MAX__SHIFT = 0;
+        public const uint DB_DEPTH_SIZE_XY__Y_MAX_MASK = 0x3FFF0000;
+        public const int DB_DEPTH_SIZE_XY__Y_MAX__SHIFT = 16;
+        public const uint DB_Z_INFO__FORMAT_MASK = 0x00000003;
+        public const int DB_Z_INFO__FORMAT__SHIFT = 0;
+        public const uint DB_Z_INFO__NUM_SAMPLES_MASK = 0x0000000C;
+        public const int DB_Z_INFO__NUM_SAMPLES__SHIFT = 2;
+        public const uint DB_Z_INFO__SW_MODE_MASK = 0x000001F0;
+        public const int DB_Z_INFO__SW_MODE__SHIFT = 4;
+        public const uint DB_Z_INFO__FAULT_BEHAVIOR_MASK = 0x00000600;
+        public const int DB_Z_INFO__FAULT_BEHAVIOR__SHIFT = 9;
+        public const uint DB_Z_INFO__ITERATE_FLUSH_MASK = 0x00000800;
+        public const int DB_Z_INFO__ITERATE_FLUSH__SHIFT = 11;
+        public const uint DB_Z_INFO__PARTIALLY_RESIDENT_MASK = 0x00001000;
+        public const int DB_Z_INFO__PARTIALLY_RESIDENT__SHIFT = 12;
+        public const uint DB_Z_INFO__RESERVED_FIELD_1_MASK = 0x0000E000;
+        public const int DB_Z_INFO__RESERVED_FIELD_1__SHIFT = 13;
+        public const uint DB_Z_INFO__MAXMIP_MASK = 0x000F0000;
+        public const int DB_Z_INFO__MAXMIP__SHIFT = 16;
+        public const uint DB_Z_INFO__ITERATE_256_MASK = 0x00100000;
+        public const int DB_Z_INFO__ITERATE_256__SHIFT = 20;
+        public const uint DB_Z_INFO__DECOMPRESS_ON_N_ZPLANES_MASK = 0x07800000;
+        public const int DB_Z_INFO__DECOMPRESS_ON_N_ZPLANES__SHIFT = 23;
+        public const uint DB_Z_INFO__ALLOW_EXPCLEAR_MASK = 0x08000000;
+        public const int DB_Z_INFO__ALLOW_EXPCLEAR__SHIFT = 27;
+        public const uint DB_Z_INFO__READ_SIZE_MASK = 0x10000000;
+        public const int DB_Z_INFO__READ_SIZE__SHIFT = 28;
+        public const uint DB_Z_INFO__TILE_SURFACE_ENABLE_MASK = 0x20000000;
+        public const int DB_Z_INFO__TILE_SURFACE_ENABLE__SHIFT = 29;
+        public const uint DB_Z_INFO__ZRANGE_PRECISION_MASK = 0x80000000;
+        public const int DB_Z_INFO__ZRANGE_PRECISION__SHIFT = 31;
+        public const uint DB_STENCIL_INFO__FORMAT_MASK = 0x00000001;
+        public const int DB_STENCIL_INFO__FORMAT__SHIFT = 0;
+        public const uint DB_STENCIL_INFO__SW_MODE_MASK = 0x000001F0;
+        public const int DB_STENCIL_INFO__SW_MODE__SHIFT = 4;
+        public const uint DB_STENCIL_INFO__FAULT_BEHAVIOR_MASK = 0x00000600;
+        public const int DB_STENCIL_INFO__FAULT_BEHAVIOR__SHIFT = 9;
+        public const uint DB_STENCIL_INFO__ITERATE_FLUSH_MASK = 0x00000800;
+        public const int DB_STENCIL_INFO__ITERATE_FLUSH__SHIFT = 11;
+        public const uint DB_STENCIL_INFO__PARTIALLY_RESIDENT_MASK = 0x00001000;
+        public const int DB_STENCIL_INFO__PARTIALLY_RESIDENT__SHIFT = 12;
+        public const uint DB_STENCIL_INFO__RESERVED_FIELD_1_MASK = 0x0000E000;
+        public const int DB_STENCIL_INFO__RESERVED_FIELD_1__SHIFT = 13;
+        public const uint DB_STENCIL_INFO__ITERATE_256_MASK = 0x00100000;
+        public const int DB_STENCIL_INFO__ITERATE_256__SHIFT = 20;
+        public const uint DB_STENCIL_INFO__ALLOW_EXPCLEAR_MASK = 0x08000000;
+        public const int DB_STENCIL_INFO__ALLOW_EXPCLEAR__SHIFT = 27;
+        public const uint DB_STENCIL_INFO__TILE_STENCIL_DISABLE_MASK = 0x20000000;
+        public const int DB_STENCIL_INFO__TILE_STENCIL_DISABLE__SHIFT = 29;
+        public const uint PA_SC_WINDOW_SCISSOR_TL__TL_X_MASK = 0x00007FFF;
+        public const int PA_SC_WINDOW_SCISSOR_TL__TL_X__SHIFT = 0;
+        public const uint PA_SC_WINDOW_SCISSOR_TL__TL_Y_MASK = 0x7FFF0000;
+        public const int PA_SC_WINDOW_SCISSOR_TL__TL_Y__SHIFT = 16;
+        public const uint PA_SC_WINDOW_SCISSOR_TL__WINDOW_OFFSET_DISABLE_MASK = 0x80000000;
+        public const int PA_SC_WINDOW_SCISSOR_TL__WINDOW_OFFSET_DISABLE__SHIFT = 31;
+        public const uint PA_SC_WINDOW_SCISSOR_BR__BR_X_MASK = 0x00007FFF;
+        public const int PA_SC_WINDOW_SCISSOR_BR__BR_X__SHIFT = 0;
+        public const uint PA_SC_WINDOW_SCISSOR_BR__BR_Y_MASK = 0x7FFF0000;
+        public const int PA_SC_WINDOW_SCISSOR_BR__BR_Y__SHIFT = 16;
+        public const uint PA_SC_SCREEN_SCISSOR_TL__TL_X_MASK = 0x0000FFFF;
+        public const int PA_SC_SCREEN_SCISSOR_TL__TL_X__SHIFT = 0;
+        public const uint PA_SC_SCREEN_SCISSOR_TL__TL_Y_MASK = 0xFFFF0000;
+        public const int PA_SC_SCREEN_SCISSOR_TL__TL_Y__SHIFT = 16;
+        public const uint PA_SC_SCREEN_SCISSOR_BR__BR_X_MASK = 0x0000FFFF;
+        public const int PA_SC_SCREEN_SCISSOR_BR__BR_X__SHIFT = 0;
+        public const uint PA_SC_SCREEN_SCISSOR_BR__BR_Y_MASK = 0xFFFF0000;
+        public const int PA_SC_SCREEN_SCISSOR_BR__BR_Y__SHIFT = 16;
+        public const uint PA_SC_GENERIC_SCISSOR_TL__TL_X_MASK = 0x00007FFF;
+        public const int PA_SC_GENERIC_SCISSOR_TL__TL_X__SHIFT = 0;
+        public const uint PA_SC_GENERIC_SCISSOR_TL__TL_Y_MASK = 0x7FFF0000;
+        public const int PA_SC_GENERIC_SCISSOR_TL__TL_Y__SHIFT = 16;
+        public const uint PA_SC_GENERIC_SCISSOR_TL__WINDOW_OFFSET_DISABLE_MASK = 0x80000000;
+        public const int PA_SC_GENERIC_SCISSOR_TL__WINDOW_OFFSET_DISABLE__SHIFT = 31;
+        public const uint PA_SC_GENERIC_SCISSOR_BR__BR_X_MASK = 0x00007FFF;
+        public const int PA_SC_GENERIC_SCISSOR_BR__BR_X__SHIFT = 0;
+        public const uint PA_SC_GENERIC_SCISSOR_BR__BR_Y_MASK = 0x7FFF0000;
+        public const int PA_SC_GENERIC_SCISSOR_BR__BR_Y__SHIFT = 16;
+        public const uint PA_SC_CLIPRECT_RULE__CLIP_RULE_MASK = 0x0000FFFF;
+        public const int PA_SC_CLIPRECT_RULE__CLIP_RULE__SHIFT = 0;
+        public const uint PA_SU_HARDWARE_SCREEN_OFFSET__HW_SCREEN_OFFSET_X_MASK = 0x000001FF;
+        public const int PA_SU_HARDWARE_SCREEN_OFFSET__HW_SCREEN_OFFSET_X__SHIFT = 0;
+        public const uint PA_SU_HARDWARE_SCREEN_OFFSET__HW_SCREEN_OFFSET_Y_MASK = 0x01FF0000;
+        public const int PA_SU_HARDWARE_SCREEN_OFFSET__HW_SCREEN_OFFSET_Y__SHIFT = 16;
+        public const uint PA_SC_VPORT_SCISSOR_0_TL__TL_X_MASK = 0x00007FFF;
+        public const int PA_SC_VPORT_SCISSOR_0_TL__TL_X__SHIFT = 0;
+        public const uint PA_SC_VPORT_SCISSOR_0_TL__TL_Y_MASK = 0x7FFF0000;
+        public const int PA_SC_VPORT_SCISSOR_0_TL__TL_Y__SHIFT = 16;
+        public const uint PA_SC_VPORT_SCISSOR_0_TL__WINDOW_OFFSET_DISABLE_MASK = 0x80000000;
+        public const int PA_SC_VPORT_SCISSOR_0_TL__WINDOW_OFFSET_DISABLE__SHIFT = 31;
+        public const uint PA_SC_VPORT_SCISSOR_0_BR__BR_X_MASK = 0x00007FFF;
+        public const int PA_SC_VPORT_SCISSOR_0_BR__BR_X__SHIFT = 0;
+        public const uint PA_SC_VPORT_SCISSOR_0_BR__BR_Y_MASK = 0x7FFF0000;
+        public const int PA_SC_VPORT_SCISSOR_0_BR__BR_Y__SHIFT = 16;
+        public const uint SPI_ATTRIBUTE_RING_SIZE__MEM_SIZE_MASK = 0x000000FF;
+        public const int SPI_ATTRIBUTE_RING_SIZE__MEM_SIZE__SHIFT = 0;
+        public const uint SPI_ATTRIBUTE_RING_SIZE__BIG_PAGE_MASK = 0x00010000;
+        public const int SPI_ATTRIBUTE_RING_SIZE__BIG_PAGE__SHIFT = 16;
+        public const uint SPI_ATTRIBUTE_RING_SIZE__L1_POLICY_MASK = 0x00060000;
+        public const int SPI_ATTRIBUTE_RING_SIZE__L1_POLICY__SHIFT = 17;
+        public const uint SPI_ATTRIBUTE_RING_SIZE__L2_POLICY_MASK = 0x00180000;
+        public const int SPI_ATTRIBUTE_RING_SIZE__L2_POLICY__SHIFT = 19;
+        public const uint SPI_ATTRIBUTE_RING_SIZE__LLC_NOALLOC_MASK = 0x00200000;
+        public const int SPI_ATTRIBUTE_RING_SIZE__LLC_NOALLOC__SHIFT = 21;
+        public const uint SPI_ATTRIBUTE_RING_SIZE__GL1_PERF_COUNTER_DISABLE_MASK = 0x00400000;
+        public const int SPI_ATTRIBUTE_RING_SIZE__GL1_PERF_COUNTER_DISABLE__SHIFT = 22;
+        public const uint VGT_DRAW_INITIATOR__SOURCE_SELECT_MASK = 0x00000003;
+        public const int VGT_DRAW_INITIATOR__SOURCE_SELECT__SHIFT = 0;
+        public const uint VGT_DRAW_INITIATOR__MAJOR_MODE_MASK = 0x0000000C;
+        public const int VGT_DRAW_INITIATOR__MAJOR_MODE__SHIFT = 2;
+        public const uint VGT_DRAW_INITIATOR__SPRITE_EN_R6XX_MASK = 0x00000010;
+        public const int VGT_DRAW_INITIATOR__SPRITE_EN_R6XX__SHIFT = 4;
+        public const uint VGT_DRAW_INITIATOR__NOT_EOP_MASK = 0x00000020;
+        public const int VGT_DRAW_INITIATOR__NOT_EOP__SHIFT = 5;
+        public const uint VGT_DRAW_INITIATOR__USE_OPAQUE_MASK = 0x00000040;
+        public const int VGT_DRAW_INITIATOR__USE_OPAQUE__SHIFT = 6;
+        public const uint VGT_DRAW_INITIATOR__REG_RT_INDEX_MASK = 0xE0000000;
+        public const int VGT_DRAW_INITIATOR__REG_RT_INDEX__SHIFT = 29;
+        public const uint VGT_INDEX_TYPE__INDEX_TYPE_MASK = 0x00000003;
+        public const int VGT_INDEX_TYPE__INDEX_TYPE__SHIFT = 0;
+        public const uint VGT_INDEX_TYPE__DISABLE_INSTANCE_PACKING_MASK = 0x00004000;
+        public const int VGT_INDEX_TYPE__DISABLE_INSTANCE_PACKING__SHIFT = 14;
         public const uint CP_MQD_CONTROL__VMID_MASK = 0x0000000F;
         public const int CP_MQD_CONTROL__VMID__SHIFT = 0;
         public const uint CP_MQD_CONTROL__PRIV_STATE_MASK = 0x00000100;
@@ -1605,80 +1927,118 @@ namespace OsNet.Drivers.Amd.Registers
             CP_RB_VMID = Register.Resolve(layout[289], bases);
             CP_RB_DOORBELL_CONTROL = Register.Resolve(layout[290], bases);
             CP_RB_ACTIVE = Register.Resolve(layout[291], bases);
-            CP_MQD_BASE_ADDR = Register.Resolve(layout[292], bases);
-            CP_MQD_BASE_ADDR_HI = Register.Resolve(layout[293], bases);
-            CP_MQD_CONTROL = Register.Resolve(layout[294], bases);
-            CP_HQD_ACTIVE = Register.Resolve(layout[295], bases);
-            CP_HQD_VMID = Register.Resolve(layout[296], bases);
-            CP_HQD_PERSISTENT_STATE = Register.Resolve(layout[297], bases);
-            CP_HQD_QUANTUM = Register.Resolve(layout[298], bases);
-            CP_HQD_PIPE_PRIORITY = Register.Resolve(layout[299], bases);
-            CP_HQD_QUEUE_PRIORITY = Register.Resolve(layout[300], bases);
-            CP_HQD_PQ_BASE = Register.Resolve(layout[301], bases);
-            CP_HQD_PQ_BASE_HI = Register.Resolve(layout[302], bases);
-            CP_HQD_PQ_RPTR = Register.Resolve(layout[303], bases);
-            CP_HQD_PQ_RPTR_REPORT_ADDR = Register.Resolve(layout[304], bases);
-            CP_HQD_PQ_RPTR_REPORT_ADDR_HI = Register.Resolve(layout[305], bases);
-            CP_HQD_PQ_WPTR_POLL_ADDR = Register.Resolve(layout[306], bases);
-            CP_HQD_PQ_WPTR_POLL_ADDR_HI = Register.Resolve(layout[307], bases);
-            CP_HQD_PQ_WPTR_LO = Register.Resolve(layout[308], bases);
-            CP_HQD_PQ_WPTR_HI = Register.Resolve(layout[309], bases);
-            CP_HQD_PQ_DOORBELL_CONTROL = Register.Resolve(layout[310], bases);
-            CP_HQD_PQ_CONTROL = Register.Resolve(layout[311], bases);
-            CP_HQD_IB_CONTROL = Register.Resolve(layout[312], bases);
-            CP_HQD_EOP_BASE_ADDR = Register.Resolve(layout[313], bases);
-            CP_HQD_EOP_BASE_ADDR_HI = Register.Resolve(layout[314], bases);
-            CP_HQD_EOP_CONTROL = Register.Resolve(layout[315], bases);
-            CP_HQD_DEQUEUE_REQUEST = Register.Resolve(layout[316], bases);
-            CP_PQ_WPTR_POLL_CNTL = Register.Resolve(layout[317], bases);
-            CP_PQ_STATUS = Register.Resolve(layout[318], bases);
-            _CP_ME1_PIPE_INT_CNTL = Register.Resolve(layout, 319, 4, bases);
-            SPI_COMPUTE_QUEUE_RESET = Register.Resolve(layout[323], bases);
-            RLC_SAFE_MODE = Register.Resolve(layout[324], bases);
-            RLC_CNTL = Register.Resolve(layout[325], bases);
-            CP_MEC1_INSTR_PNTR = Register.Resolve(layout[326], bases);
-            COMPUTE_PGM_LO = Register.Resolve(layout[327], bases);
-            COMPUTE_PGM_HI = Register.Resolve(layout[328], bases);
-            COMPUTE_PGM_RSRC1 = Register.Resolve(layout[329], bases);
-            COMPUTE_PGM_RSRC2 = Register.Resolve(layout[330], bases);
-            COMPUTE_PGM_RSRC3 = Register.Resolve(layout[331], bases);
-            COMPUTE_NUM_THREAD_X = Register.Resolve(layout[332], bases);
-            COMPUTE_NUM_THREAD_Y = Register.Resolve(layout[333], bases);
-            COMPUTE_NUM_THREAD_Z = Register.Resolve(layout[334], bases);
-            COMPUTE_START_X = Register.Resolve(layout[335], bases);
-            COMPUTE_START_Y = Register.Resolve(layout[336], bases);
-            COMPUTE_START_Z = Register.Resolve(layout[337], bases);
-            COMPUTE_RESOURCE_LIMITS = Register.Resolve(layout[338], bases);
-            COMPUTE_TMPRING_SIZE = Register.Resolve(layout[339], bases);
-            _COMPUTE_STATIC_THREAD_MGMT_SE = Register.Resolve(layout, 340, 8, bases);
-            _COMPUTE_USER_DATA_ = Register.Resolve(layout, 348, 16, bases);
-            COMPUTE_DISPATCH_INITIATOR = Register.Resolve(layout[364], bases);
-            _SDMA_F32_CNTL = Register.Resolve(layout, 365, 2, bases);
-            _SDMA_CNTL = Register.Resolve(layout, 367, 2, bases);
-            _SDMA_STATUS_REG = Register.Resolve(layout, 369, 2, bases);
-            _SDMA_SEM_WAIT_FAIL_TIMER_CNTL = Register.Resolve(layout, 371, 2, bases);
-            _SDMA_UTCL1_CNTL = Register.Resolve(layout, 373, 2, bases);
-            _SDMA_UTCL1_PAGE = Register.Resolve(layout, 375, 2, bases);
-            _SDMA_WATCHDOG_CNTL = Register.Resolve(layout, 377, 2, bases);
-            _SDMA_QUEUE0_RB_CNTL = Register.Resolve(layout, 379, 2, bases);
-            _SDMA_QUEUE0_RB_BASE = Register.Resolve(layout, 381, 2, bases);
-            _SDMA_QUEUE0_RB_BASE_HI = Register.Resolve(layout, 383, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR = Register.Resolve(layout, 385, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_HI = Register.Resolve(layout, 387, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR = Register.Resolve(layout, 389, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_HI = Register.Resolve(layout, 391, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_ADDR_LO = Register.Resolve(layout, 393, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_ADDR_HI = Register.Resolve(layout, 395, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout, 397, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout, 399, 2, bases);
-            _SDMA_QUEUE0_MINOR_PTR_UPDATE = Register.Resolve(layout, 401, 2, bases);
-            _SDMA_QUEUE0_DOORBELL = Register.Resolve(layout, 403, 2, bases);
-            _SDMA_QUEUE0_DOORBELL_OFFSET = Register.Resolve(layout, 405, 2, bases);
-            _SDMA_QUEUE0_IB_CNTL = Register.Resolve(layout, 407, 2, bases);
-            _SDMA_QUEUE0_PREEMPT = Register.Resolve(layout, 409, 2, bases);
-            _SDMA_QUEUE_RESET_REQ = Register.Resolve(layout, 411, 2, bases);
-            _SDMA_FREEZE = Register.Resolve(layout, 413, 2, bases);
-            _SDMA_QUEUE0_CONTEXT_STATUS = Register.Resolve(layout, 415, 2, bases);
+            PA_SC_TILE_STEERING_OVERRIDE = Register.Resolve(layout[292], bases);
+            SPI_SHADER_PGM_LO_ES = Register.Resolve(layout[293], bases);
+            SPI_SHADER_PGM_HI_ES = Register.Resolve(layout[294], bases);
+            SPI_SHADER_PGM_LO_PS = Register.Resolve(layout[295], bases);
+            SPI_SHADER_PGM_HI_PS = Register.Resolve(layout[296], bases);
+            CB_COLOR0_BASE = Register.Resolve(layout[297], bases);
+            CB_COLOR0_BASE_EXT = Register.Resolve(layout[298], bases);
+            CB_COLOR0_VIEW = Register.Resolve(layout[299], bases);
+            CB_COLOR0_INFO = Register.Resolve(layout[300], bases);
+            CB_COLOR0_ATTRIB = Register.Resolve(layout[301], bases);
+            CB_COLOR0_FDCC_CONTROL = Register.Resolve(layout[302], bases);
+            CB_COLOR0_ATTRIB2 = Register.Resolve(layout[303], bases);
+            CB_COLOR0_ATTRIB3 = Register.Resolve(layout[304], bases);
+            DB_RENDER_CONTROL = Register.Resolve(layout[305], bases);
+            DB_DEPTH_VIEW = Register.Resolve(layout[306], bases);
+            DB_RENDER_OVERRIDE2 = Register.Resolve(layout[307], bases);
+            DB_DEPTH_SIZE_XY = Register.Resolve(layout[308], bases);
+            DB_Z_INFO = Register.Resolve(layout[309], bases);
+            DB_STENCIL_INFO = Register.Resolve(layout[310], bases);
+            DB_Z_READ_BASE = Register.Resolve(layout[311], bases);
+            DB_Z_WRITE_BASE = Register.Resolve(layout[312], bases);
+            DB_Z_READ_BASE_HI = Register.Resolve(layout[313], bases);
+            DB_Z_WRITE_BASE_HI = Register.Resolve(layout[314], bases);
+            PA_SC_WINDOW_SCISSOR_TL = Register.Resolve(layout[315], bases);
+            PA_SC_WINDOW_SCISSOR_BR = Register.Resolve(layout[316], bases);
+            PA_SC_SCREEN_SCISSOR_TL = Register.Resolve(layout[317], bases);
+            PA_SC_SCREEN_SCISSOR_BR = Register.Resolve(layout[318], bases);
+            PA_SC_GENERIC_SCISSOR_TL = Register.Resolve(layout[319], bases);
+            PA_SC_GENERIC_SCISSOR_BR = Register.Resolve(layout[320], bases);
+            PA_SC_CLIPRECT_RULE = Register.Resolve(layout[321], bases);
+            PA_SU_HARDWARE_SCREEN_OFFSET = Register.Resolve(layout[322], bases);
+            PA_SC_VPORT_SCISSOR_0_TL = Register.Resolve(layout[323], bases);
+            PA_SC_VPORT_SCISSOR_0_BR = Register.Resolve(layout[324], bases);
+            SPI_ATTRIBUTE_RING_BASE = Register.Resolve(layout[325], bases);
+            SPI_ATTRIBUTE_RING_SIZE = Register.Resolve(layout[326], bases);
+            VGT_DRAW_INITIATOR = Register.Resolve(layout[327], bases);
+            VGT_PRIMITIVE_TYPE = Register.Resolve(layout[328], bases);
+            VGT_INDEX_TYPE = Register.Resolve(layout[329], bases);
+            CP_MQD_BASE_ADDR = Register.Resolve(layout[330], bases);
+            CP_MQD_BASE_ADDR_HI = Register.Resolve(layout[331], bases);
+            CP_MQD_CONTROL = Register.Resolve(layout[332], bases);
+            CP_HQD_ACTIVE = Register.Resolve(layout[333], bases);
+            CP_HQD_VMID = Register.Resolve(layout[334], bases);
+            CP_HQD_PERSISTENT_STATE = Register.Resolve(layout[335], bases);
+            CP_HQD_QUANTUM = Register.Resolve(layout[336], bases);
+            CP_HQD_PIPE_PRIORITY = Register.Resolve(layout[337], bases);
+            CP_HQD_QUEUE_PRIORITY = Register.Resolve(layout[338], bases);
+            CP_HQD_PQ_BASE = Register.Resolve(layout[339], bases);
+            CP_HQD_PQ_BASE_HI = Register.Resolve(layout[340], bases);
+            CP_HQD_PQ_RPTR = Register.Resolve(layout[341], bases);
+            CP_HQD_PQ_RPTR_REPORT_ADDR = Register.Resolve(layout[342], bases);
+            CP_HQD_PQ_RPTR_REPORT_ADDR_HI = Register.Resolve(layout[343], bases);
+            CP_HQD_PQ_WPTR_POLL_ADDR = Register.Resolve(layout[344], bases);
+            CP_HQD_PQ_WPTR_POLL_ADDR_HI = Register.Resolve(layout[345], bases);
+            CP_HQD_PQ_WPTR_LO = Register.Resolve(layout[346], bases);
+            CP_HQD_PQ_WPTR_HI = Register.Resolve(layout[347], bases);
+            CP_HQD_PQ_DOORBELL_CONTROL = Register.Resolve(layout[348], bases);
+            CP_HQD_PQ_CONTROL = Register.Resolve(layout[349], bases);
+            CP_HQD_IB_CONTROL = Register.Resolve(layout[350], bases);
+            CP_HQD_EOP_BASE_ADDR = Register.Resolve(layout[351], bases);
+            CP_HQD_EOP_BASE_ADDR_HI = Register.Resolve(layout[352], bases);
+            CP_HQD_EOP_CONTROL = Register.Resolve(layout[353], bases);
+            CP_HQD_DEQUEUE_REQUEST = Register.Resolve(layout[354], bases);
+            CP_PQ_WPTR_POLL_CNTL = Register.Resolve(layout[355], bases);
+            CP_PQ_STATUS = Register.Resolve(layout[356], bases);
+            _CP_ME1_PIPE_INT_CNTL = Register.Resolve(layout, 357, 4, bases);
+            SPI_COMPUTE_QUEUE_RESET = Register.Resolve(layout[361], bases);
+            RLC_SAFE_MODE = Register.Resolve(layout[362], bases);
+            RLC_CNTL = Register.Resolve(layout[363], bases);
+            CP_MEC1_INSTR_PNTR = Register.Resolve(layout[364], bases);
+            COMPUTE_PGM_LO = Register.Resolve(layout[365], bases);
+            COMPUTE_PGM_HI = Register.Resolve(layout[366], bases);
+            COMPUTE_PGM_RSRC1 = Register.Resolve(layout[367], bases);
+            COMPUTE_PGM_RSRC2 = Register.Resolve(layout[368], bases);
+            COMPUTE_PGM_RSRC3 = Register.Resolve(layout[369], bases);
+            COMPUTE_NUM_THREAD_X = Register.Resolve(layout[370], bases);
+            COMPUTE_NUM_THREAD_Y = Register.Resolve(layout[371], bases);
+            COMPUTE_NUM_THREAD_Z = Register.Resolve(layout[372], bases);
+            COMPUTE_START_X = Register.Resolve(layout[373], bases);
+            COMPUTE_START_Y = Register.Resolve(layout[374], bases);
+            COMPUTE_START_Z = Register.Resolve(layout[375], bases);
+            COMPUTE_RESOURCE_LIMITS = Register.Resolve(layout[376], bases);
+            COMPUTE_TMPRING_SIZE = Register.Resolve(layout[377], bases);
+            _COMPUTE_STATIC_THREAD_MGMT_SE = Register.Resolve(layout, 378, 8, bases);
+            _COMPUTE_USER_DATA_ = Register.Resolve(layout, 386, 16, bases);
+            COMPUTE_DISPATCH_INITIATOR = Register.Resolve(layout[402], bases);
+            _SDMA_F32_CNTL = Register.Resolve(layout, 403, 2, bases);
+            _SDMA_CNTL = Register.Resolve(layout, 405, 2, bases);
+            _SDMA_STATUS_REG = Register.Resolve(layout, 407, 2, bases);
+            _SDMA_SEM_WAIT_FAIL_TIMER_CNTL = Register.Resolve(layout, 409, 2, bases);
+            _SDMA_UTCL1_CNTL = Register.Resolve(layout, 411, 2, bases);
+            _SDMA_UTCL1_PAGE = Register.Resolve(layout, 413, 2, bases);
+            _SDMA_WATCHDOG_CNTL = Register.Resolve(layout, 415, 2, bases);
+            _SDMA_QUEUE0_RB_CNTL = Register.Resolve(layout, 417, 2, bases);
+            _SDMA_QUEUE0_RB_BASE = Register.Resolve(layout, 419, 2, bases);
+            _SDMA_QUEUE0_RB_BASE_HI = Register.Resolve(layout, 421, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR = Register.Resolve(layout, 423, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_HI = Register.Resolve(layout, 425, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR = Register.Resolve(layout, 427, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_HI = Register.Resolve(layout, 429, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_ADDR_LO = Register.Resolve(layout, 431, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_ADDR_HI = Register.Resolve(layout, 433, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout, 435, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout, 437, 2, bases);
+            _SDMA_QUEUE0_MINOR_PTR_UPDATE = Register.Resolve(layout, 439, 2, bases);
+            _SDMA_QUEUE0_DOORBELL = Register.Resolve(layout, 441, 2, bases);
+            _SDMA_QUEUE0_DOORBELL_OFFSET = Register.Resolve(layout, 443, 2, bases);
+            _SDMA_QUEUE0_IB_CNTL = Register.Resolve(layout, 445, 2, bases);
+            _SDMA_QUEUE0_PREEMPT = Register.Resolve(layout, 447, 2, bases);
+            _SDMA_QUEUE_RESET_REQ = Register.Resolve(layout, 449, 2, bases);
+            _SDMA_FREEZE = Register.Resolve(layout, 451, 2, bases);
+            _SDMA_QUEUE0_CONTEXT_STATUS = Register.Resolve(layout, 453, 2, bases);
         }
 
         // 11.0.1, 11.0.4: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
@@ -1720,23 +2080,27 @@ namespace OsNet.Drivers.Amd.Registers
             0x010009E3, 0x01000987, 0x01000988, 0x01000989, 0x01004C80, 0x00001DFA, 0x00001DFB, 0x00001DFC,
             0x00001DFD, 0x01000803, 0x01000802, 0x00001E0A, 0x00001E4E, 0x00001DEB, 0x00001DE1, 0x00001DE0,
             0x00001E51, 0x00000F60, 0x00001DE3, 0x00001DE4, 0x00001DF4, 0x00001DF5, 0x00000F61, 0x00001E8B,
-            0x00001E8C, 0x00001DF1, 0x00001E8D, 0x00001F40, 0x00001FA9, 0x00001FAA, 0x00001FCB, 0x00001FAB,
-            0x00001FAC, 0x00001FAD, 0x00001FB0, 0x00001FAE, 0x00001FAF, 0x00001FB1, 0x00001FB2, 0x00001FB3,
-            0x00001FB4, 0x00001FB5, 0x00001FB6, 0x00001FB7, 0x00001FDF, 0x00001FE0, 0x00001FB8, 0x00001FBA,
-            0x00001FBE, 0x00001FCE, 0x00001FCF, 0x00001FD0, 0x00001FC1, 0x00001E23, 0x00001E58, 0x00001E25,
-            0x00001E26, 0x00001E27, 0x00001E28, 0x00001F73, 0x01000980, 0x01004C00, 0x00000F48, 0x00001BAC,
-            0x00001BAD, 0x00001BB2, 0x00001BB3, 0x00001BC8, 0x00001BA7, 0x00001BA8, 0x00001BA9, 0x00001BA4,
-            0x00001BA5, 0x00001BA6, 0x00001BB5, 0x00001BB8, 0x00001BB6, 0x00001BB7, 0x00001BB9, 0x00001BBA,
-            0x00001BCB, 0x00001BCC, 0x00001BCD, 0x00001BCE, 0x00001BE0, 0x00001BE1, 0x00001BE2, 0x00001BE3,
-            0x00001BE4, 0x00001BE5, 0x00001BE6, 0x00001BE7, 0x00001BE8, 0x00001BE9, 0x00001BEA, 0x00001BEB,
-            0x00001BEC, 0x00001BED, 0x00001BEE, 0x00001BEF, 0x00001BA0, 0x0100589A, 0x010058BA, 0x0000001C,
-            0x0000061C, 0x00000025, 0x00000625, 0x00000022, 0x00000622, 0x0000003C, 0x0000063C, 0x0000003F,
-            0x0000063F, 0x0000002E, 0x0000062E, 0x00000080, 0x00000680, 0x00000081, 0x00000681, 0x00000082,
-            0x00000682, 0x00000083, 0x00000683, 0x00000084, 0x00000684, 0x00000085, 0x00000685, 0x00000086,
-            0x00000686, 0x00000089, 0x00000689, 0x00000088, 0x00000688, 0x000000B3, 0x000006B3, 0x000000B2,
-            0x000006B2, 0x000000B5, 0x000006B5, 0x00000092, 0x00000692, 0x000000AB, 0x000006AB, 0x0000008A,
-            0x0000068A, 0x000000B0, 0x000006B0, 0x0000007B, 0x0000067B, 0x0000002B, 0x0000062B, 0x00000091,
-            0x00000691,
+            0x00001E8C, 0x00001DF1, 0x00001E8D, 0x00001F40, 0x010000D7, 0x00001A68, 0x00001A69, 0x000019A8,
+            0x000019A9, 0x01000318, 0x01000390, 0x0100031B, 0x0100031C, 0x0100031D, 0x0100031E, 0x010003B0,
+            0x010003B8, 0x01000000, 0x01000002, 0x01000004, 0x01000007, 0x01000010, 0x01000011, 0x01000012,
+            0x01000014, 0x0100001A, 0x0100001C, 0x01000081, 0x01000082, 0x0100000C, 0x0100000D, 0x01000090,
+            0x01000091, 0x01000083, 0x0100008D, 0x01000094, 0x01000095, 0x01002446, 0x01002447, 0x010001FC,
+            0x01002242, 0x01002243, 0x00001FA9, 0x00001FAA, 0x00001FCB, 0x00001FAB, 0x00001FAC, 0x00001FAD,
+            0x00001FB0, 0x00001FAE, 0x00001FAF, 0x00001FB1, 0x00001FB2, 0x00001FB3, 0x00001FB4, 0x00001FB5,
+            0x00001FB6, 0x00001FB7, 0x00001FDF, 0x00001FE0, 0x00001FB8, 0x00001FBA, 0x00001FBE, 0x00001FCE,
+            0x00001FCF, 0x00001FD0, 0x00001FC1, 0x00001E23, 0x00001E58, 0x00001E25, 0x00001E26, 0x00001E27,
+            0x00001E28, 0x00001F73, 0x01000980, 0x01004C00, 0x00000F48, 0x00001BAC, 0x00001BAD, 0x00001BB2,
+            0x00001BB3, 0x00001BC8, 0x00001BA7, 0x00001BA8, 0x00001BA9, 0x00001BA4, 0x00001BA5, 0x00001BA6,
+            0x00001BB5, 0x00001BB8, 0x00001BB6, 0x00001BB7, 0x00001BB9, 0x00001BBA, 0x00001BCB, 0x00001BCC,
+            0x00001BCD, 0x00001BCE, 0x00001BE0, 0x00001BE1, 0x00001BE2, 0x00001BE3, 0x00001BE4, 0x00001BE5,
+            0x00001BE6, 0x00001BE7, 0x00001BE8, 0x00001BE9, 0x00001BEA, 0x00001BEB, 0x00001BEC, 0x00001BED,
+            0x00001BEE, 0x00001BEF, 0x00001BA0, 0x0100589A, 0x010058BA, 0x0000001C, 0x0000061C, 0x00000025,
+            0x00000625, 0x00000022, 0x00000622, 0x0000003C, 0x0000063C, 0x0000003F, 0x0000063F, 0x0000002E,
+            0x0000062E, 0x00000080, 0x00000680, 0x00000081, 0x00000681, 0x00000082, 0x00000682, 0x00000083,
+            0x00000683, 0x00000084, 0x00000684, 0x00000085, 0x00000685, 0x00000086, 0x00000686, 0x00000089,
+            0x00000689, 0x00000088, 0x00000688, 0x000000B3, 0x000006B3, 0x000000B2, 0x000006B2, 0x000000B5,
+            0x000006B5, 0x00000092, 0x00000692, 0x000000AB, 0x000006AB, 0x0000008A, 0x0000068A, 0x000000B0,
+            0x000006B0, 0x0000007B, 0x0000067B, 0x0000002B, 0x0000062B, 0x00000091, 0x00000691,
         };
     }
 }

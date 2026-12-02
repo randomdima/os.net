@@ -38,6 +38,11 @@ namespace OsNet.Tools.AmdGen
                 files.Add($"{set.Class}.g.cs", SwizzleGen.Generate(set, selection, sources));
                 known.Add(set.Class);
             }
+            foreach (ClearStateSet set in upstream.ClearState)
+            {
+                files.Add($"{set.Class}.g.cs", ClearStateGen.Generate(set, sources));
+                known.Add(set.Class);
+            }
             string stray = selection.Sections.FirstOrDefault(s => !known.Contains(s));
             if (stray != null)
                 throw new FormatException($"selection.txt: [{stray}] is no block, constant set or packet table of upstream.txt");

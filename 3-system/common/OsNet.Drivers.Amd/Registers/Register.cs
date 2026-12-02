@@ -44,6 +44,9 @@ namespace OsNet.Drivers.Amd.Registers
         public override string ToString() => IsPresent ? $"0x{Address:x}" : "absent";
     }
 
+    /// <summary>One extent of a generated clear-state table: consecutive context registers from <see cref="Register"/> (a dword address).</summary>
+    public sealed record ClearStateExtent(uint Register, uint[] Values);
+
     /// <summary>One entry of a generated golden table (<c>SOC15_REG_GOLDEN_VALUE</c>): the bits of <see cref="AndMask"/> take <see cref="OrMask"/>'s.</summary>
     public readonly record struct GoldenSetting(Register Register, uint AndMask, uint OrMask, string Name)
     {

@@ -20,9 +20,8 @@ namespace OsNet.Vulkan.Amd
     {
         private readonly Lock _lock = new Lock();
         private readonly HashSet<GpuMemory> _owned = [];
-        private readonly List<(GpuMemory Block, FenceTimeline Timeline, uint Sequence)> _pending = new(16);
-        private FenceTimeline _lastTimeline;
-        private uint _lastSequence;
+        private readonly List<(GpuMemory Block, LastWork Work)> _pending = new(16);
+        private LastWork _last;
         private int _torn;
 
         public AmdDevice(AmdSession session, ulong handle) : base(handle)
@@ -100,10 +99,10 @@ namespace OsNet.Vulkan.Amd
             {
                 if (!_owned.Remove(block))
                     return;
-                if (IsDone(_lastTimeline, _lastSequence))
+                if (IsDone(_last))
                     block.Dispose();
                 else
-                    _pending.Add((block, _lastTimeline, _lastSequence));
+                    _pending.Add((block, _last));
             }
         }
 
@@ -114,7 +113,7 @@ namespace OsNet.Vulkan.Amd
             {
                 for (int i = _pending.Count - 1; i >= 0; i--)
                 {
-                    if (IsDone(_pending[i].Timeline, _pending[i].Sequence))
+                    if (IsDone(_pending[i].Work))
                     {
                         _pending[i].Block.Dispose();
                         _pending.RemoveAt(i);
@@ -124,25 +123,38 @@ namespace OsNet.Vulkan.Amd
         }
 
         /// <summary>Done when it completed, or when its queue is gone (a reset of the graphics core ended all its work).</summary>
-        private bool IsDone(FenceTimeline timeline, uint sequence)
-            => timeline == null || timeline != Backend.Gpu.Engines?.Queues?.Compute?.Timeline || timeline.IsCompleted(sequence);
+        private bool IsDone(FenceTimeline timeline, uint sequence) => timeline == null || !Backend.IsCurrent(timeline) || timeline.IsCompleted(sequence);
 
-        internal void Submitted(FenceTimeline timeline, uint sequence)
+        private bool IsDone(in LastWork work) => IsDone(work.Compute, work.ComputeSequence) && IsDone(work.Graphics, work.GraphicsSequence);
+
+        internal void Submitted(FenceTimeline timeline, uint sequence, bool graphics)
         {
             lock (_lock)
             {
-                _lastTimeline = timeline;
-                _lastSequence = sequence;
+                if (graphics)
+                    (_last.Graphics, _last.GraphicsSequence) = (timeline, sequence);
+                else
+                    (_last.Compute, _last.ComputeSequence) = (timeline, sequence);
             }
         }
 
-        internal (FenceTimeline Timeline, uint Sequence) Last
+        /// <summary>The last submission on each queue.</summary>
+        internal LastWork Last
         {
             get
             {
                 lock (_lock)
-                    return (_lastTimeline, _lastSequence);
+                    return _last;
             }
+        }
+
+        /// <summary>Waits for the device's last submission on both queues; false when the device was lost meanwhile.</summary>
+        private bool WaitLast()
+        {
+            LastWork last = Last;
+            long now = Stopwatch.GetTimestamp();
+            return (last.Compute == null || WaitFor(last.Compute, last.ComputeSequence, now, ulong.MaxValue) != GpuWait.Lost)
+                   && (last.Graphics == null || WaitFor(last.Graphics, last.GraphicsSequence, now, ulong.MaxValue) != GpuWait.Lost);
         }
 
         /// <summary>
@@ -157,7 +169,7 @@ namespace OsNet.Vulkan.Amd
             TimeSpan hang = Backend.Options.HangTimeout, step = TimeSpan.FromMilliseconds(50);
             while (true)
             {
-                if (timeline != Backend.Gpu.Engines?.Queues?.Compute?.Timeline)
+                if (!Backend.IsCurrent(timeline))
                     return GpuWait.Lost;
                 FenceResult result = timeline.Wait(sequence, TimeSpan.Zero, FenceWaitMode.Poll);
                 if (result == FenceResult.Signaled)
@@ -174,7 +186,7 @@ namespace OsNet.Vulkan.Amd
                     return GpuWait.Timeout;
                 if (Stopwatch.GetElapsedTime(submitted) >= hang)
                 {
-                    Backend.Recover($"a submission ran {hang.TotalSeconds:F0} s without its fence");
+                    Backend.Recover($"a submission ran {hang.TotalSeconds:F0} s without its fence", timeline);
                     return GpuWait.Lost;
                 }
                 TimeSpan left = limit - waited;
@@ -184,7 +196,7 @@ namespace OsNet.Vulkan.Amd
 
         // ---- the interface ----
 
-        public IGpuQueue OpenQueue(uint family, uint index, uint flags, ulong handle) => new AmdQueue(this, handle);
+        public IGpuQueue OpenQueue(uint family, uint index, uint flags, ulong handle) => new AmdQueue(this, handle, family == AmdAdapter.GraphicsFamily);
 
         public IGpuMemory AllocateMemory(VkMemoryAllocateInfo* info, bool hostVisible, ulong handle)
         {
@@ -207,34 +219,6 @@ namespace OsNet.Vulkan.Amd
             b.Memory = (AmdMemory)memory;
             b.Offset = offset;
         }
-
-        private static VulkanException ImagesAreR10() => new VulkanException(VkResult.VK_ERROR_FEATURE_NOT_PRESENT, "amd: images are GPU-Device-Plan R10's");
-
-        public IGpuObject CreateImage(VkImageCreateInfo* info, ulong handle) => throw ImagesAreR10();
-        public void GetImageMemoryRequirements(IGpuObject image, VkMemoryRequirements* requirements) => throw ImagesAreR10();
-        public void BindImageMemory(IGpuObject image, IGpuMemory memory, ulong offset) => throw ImagesAreR10();
-        public void GetImageSubresourceLayout(IGpuObject image, VkImageSubresource* subresource, VkSubresourceLayout* layout) => throw ImagesAreR10();
-        public IGpuObject CreateImageView(VkImageViewCreateInfo* info, ulong handle) => throw ImagesAreR10();
-
-        public IGpuObject CreateSampler(VkSamplerCreateInfo* info, ulong handle) => new AmdSampler(handle, new SamplerDescription
-        {
-            Flags = info->flags,
-            MagFilter = (uint)info->magFilter,
-            MinFilter = (uint)info->minFilter,
-            MipmapMode = (uint)info->mipmapMode,
-            AddressModeU = (uint)info->addressModeU,
-            AddressModeV = (uint)info->addressModeV,
-            AddressModeW = (uint)info->addressModeW,
-            MipLodBias = info->mipLodBias,
-            AnisotropyEnable = info->anisotropyEnable != 0,
-            MaxAnisotropy = info->maxAnisotropy,
-            CompareEnable = info->compareEnable != 0,
-            CompareOp = (uint)info->compareOp,
-            MinLod = info->minLod,
-            MaxLod = info->maxLod,
-            BorderColor = (uint)info->borderColor,
-            UnnormalizedCoordinates = info->unnormalizedCoordinates != 0,
-        });
 
         /// <summary>
         /// A set layout the bundle has a pipeline with: its memory layout is RADV's (GPU-Pipeline-Format.md §5.3), which
@@ -349,9 +333,9 @@ namespace OsNet.Vulkan.Amd
         }
 
         /// <summary>
-        /// Buffer descriptors as RADV writes them (<see cref="BufferDescriptor.Raw"/>, <c>radv_write_buffer_descriptor()</c>),
-        /// at RADV's offsets; copies byte for byte. Image and sampler descriptors are R10's; dynamic buffers are not in the
-        /// census and refused.
+        /// Descriptors as RADV writes them at RADV's offsets: buffers' V# (<see cref="BufferDescriptor.Raw"/>,
+        /// <c>radv_write_buffer_descriptor()</c>), images' T# and samplers' S# (<see cref="WriteImages"/>); copies byte for
+        /// byte. Dynamic buffers are not in the census and refused.
         /// </summary>
         public void UpdateDescriptorSets(ReadOnlySpan<VkWriteDescriptorSet> writes, ReadOnlySpan<VkCopyDescriptorSet> copies)
         {
@@ -359,8 +343,14 @@ namespace OsNet.Vulkan.Amd
             {
                 var set = Find<AmdDescriptorSet>(write.dstSet);
                 DescriptorBindingLayout binding = set.Layout.Binding(write.dstBinding);
+                if (write.descriptorType is VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER or VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                    or VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE or VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                {
+                    WriteImages(set, binding, write);
+                    continue;
+                }
                 if (write.descriptorType is not (VkDescriptorType.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER or VkDescriptorType.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER))
-                    throw new VulkanException(VkResult.VK_ERROR_FEATURE_NOT_PRESENT, $"amd: {write.descriptorType} descriptors are not written yet (R10, or not in the census)");
+                    throw new VulkanException(VkResult.VK_ERROR_FEATURE_NOT_PRESENT, $"amd: {write.descriptorType} descriptors (not in the census)");
                 for (uint i = 0; i < write.descriptorCount; i++)
                 {
                     VkDescriptorBufferInfo* info = &write.pBufferInfo[i];
@@ -379,6 +369,35 @@ namespace OsNet.Vulkan.Amd
                 {
                     new ReadOnlySpan<byte>(source.At(from.Offset + (copy.srcArrayElement + i) * from.Stride), (int)from.Stride)
                         .CopyTo(new Span<byte>(destination.At(to.Offset + (copy.dstArrayElement + i) * to.Stride), (int)to.Stride));
+                }
+            }
+        }
+
+        /// <summary>
+        /// <c>radv_update_descriptor_sets_impl()</c> for images and samplers: a view's T# at the binding's image offset, a
+        /// sampler's S# at its sampler offset (a combined image sampler's at byte 48), immutable samplers left as allocation
+        /// wrote them (<see cref="WriteImmutableSamplers"/>).
+        /// </summary>
+        private void WriteImages(AmdDescriptorSet set, DescriptorBindingLayout binding, in VkWriteDescriptorSet write)
+        {
+            bool sampler = write.descriptorType is VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER or VkDescriptorType.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            bool image = write.descriptorType != VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER;
+            bool immutable = binding.ImmutableSamplerWords.Length != 0;
+            for (uint i = 0; i < write.descriptorCount; i++)
+            {
+                VkDescriptorImageInfo* info = &write.pImageInfo[i];
+                ulong element = binding.Offset + (write.dstArrayElement + i) * binding.Stride;
+                if (image)
+                {
+                    uint[] words = Find<AmdImageView>(info->imageView).Descriptor;
+                    ulong at = element + (binding.ImageOffset == DescriptorBindingLayout.None ? 0 : binding.ImageOffset);
+                    words.CopyTo(new Span<uint>(set.At(at), ImageDescriptor.Dwords));
+                }
+                if (sampler && !immutable)
+                {
+                    uint[] words = Find<AmdSampler>(info->sampler).Descriptor;
+                    ulong at = element + (binding.SamplerOffset == DescriptorBindingLayout.None ? 0 : binding.SamplerOffset);
+                    words.CopyTo(new Span<uint>(set.At(at), SamplerDescriptor.Dwords));
                 }
             }
         }
@@ -403,10 +422,8 @@ namespace OsNet.Vulkan.Amd
             return new AmdShaderModule(handle, ShaderStageDescription.HashSpirv(words), (uint)words.Length);
         }
 
-        public IGpuObject CreateGraphicsPipeline(VkGraphicsPipelineCreateInfo* info, ulong handle)
-            => throw new VulkanException(VkResult.VK_ERROR_FEATURE_NOT_PRESENT, "amd: graphics pipelines are GPU-Device-Plan R10's");
-
-        public IGpuObject CreateCommandPool(VkCommandPoolCreateInfo* info, ulong handle) => new AmdCommandPool(this, handle);
+        public IGpuObject CreateCommandPool(VkCommandPoolCreateInfo* info, ulong handle)
+            => new AmdCommandPool(this, handle, info->queueFamilyIndex == AmdAdapter.GraphicsFamily);
 
         public void ResetCommandPool(IGpuObject pool, uint flags) => ((AmdCommandPool)pool).Reset();
 
@@ -463,8 +480,7 @@ namespace OsNet.Vulkan.Amd
                 ulong value = Volatile.Read(ref slot);
                 if (value == AmdQueryPool.NotReady && wait)
                 {
-                    (FenceTimeline timeline, uint sequence) = Last;
-                    if (timeline != null && WaitFor(timeline, sequence, Stopwatch.GetTimestamp(), ulong.MaxValue) == GpuWait.Lost)
+                    if (!WaitLast())
                         return VkResult.VK_ERROR_DEVICE_LOST;
                     value = Volatile.Read(ref slot);
                 }
@@ -500,6 +516,9 @@ namespace OsNet.Vulkan.Amd
                 case AmdComputePipeline pipeline:
                     Release(pipeline.Code);
                     break;
+                case AmdGraphicsPipeline pipeline:
+                    Release(pipeline.Code);
+                    break;
                 case AmdDescriptorPool pool:
                     Release(pool.Block);
                     break;
@@ -515,8 +534,7 @@ namespace OsNet.Vulkan.Amd
 
         public void WaitIdle()
         {
-            (FenceTimeline timeline, uint sequence) = Last;
-            if (timeline != null && WaitFor(timeline, sequence, Stopwatch.GetTimestamp(), ulong.MaxValue) == GpuWait.Lost)
+            if (!WaitLast())
                 throw VulkanException.DeviceLost("amd: " + (Session.LostReason ?? "the device was lost"));
             Reclaim();
         }
@@ -532,15 +550,22 @@ namespace OsNet.Vulkan.Amd
         {
             if (Interlocked.Exchange(ref _torn, 1) != 0)
                 return;
-            (FenceTimeline timeline, uint sequence) = Last;
+            LastWork last = Last;
             string how = "idle";
-            if (!IsDone(timeline, sequence))
+            if (!IsDone(last))
             {
-                timeline.Wait(sequence, Backend.Options.DrainTimeout, Backend.Options.WaitMode);
-                if (!IsDone(timeline, sequence))
+                long started = Stopwatch.GetTimestamp();
+                foreach ((FenceTimeline timeline, uint sequence) in (ReadOnlySpan<(FenceTimeline, uint)>)[(last.Compute, last.ComputeSequence), (last.Graphics, last.GraphicsSequence)])
+                {
+                    TimeSpan left = Backend.Options.DrainTimeout - Stopwatch.GetElapsedTime(started);
+                    if (!IsDone(timeline, sequence) && left > TimeSpan.Zero)
+                        timeline.Wait(sequence, left, Backend.Options.WaitMode);
+                }
+                if (!IsDone(last))
                 {
                     how = "its work in flight stopped by a queue reset";
-                    if (!Backend.Recover($"device 0x{Handle:x} was destroyed with work in flight past {Backend.Options.DrainTimeout.TotalMilliseconds:F0} ms"))
+                    FenceTimeline hung = !IsDone(last.Graphics, last.GraphicsSequence) ? last.Graphics : last.Compute;
+                    if (!Backend.Recover($"device 0x{Handle:x} was destroyed with work in flight past {Backend.Options.DrainTimeout.TotalMilliseconds:F0} ms", hung))
                     {
                         lock (_lock)
                         {
@@ -582,45 +607,96 @@ namespace OsNet.Vulkan.Amd
         }
     }
 
-    /// <summary>
-    /// A VkQueue: the driver's one compute queue. A submission is one job as amdgpu schedules it: the cache sync, the
-    /// backend's queue state, each command buffer's segments as indirect buffers, the end-of-pipe fence. Allocates nothing.
-    /// </summary>
-    internal sealed class AmdQueue(AmdDevice device, ulong handle) : AmdObject(handle), IGpuQueue
+    /// <summary>A device's last submission on each queue: what its freed memory and its teardown wait for.</summary>
+    internal struct LastWork
     {
+        public FenceTimeline Compute, Graphics;
+        public uint ComputeSequence, GraphicsSequence;
+    }
+
+    /// <summary>
+    /// A VkQueue: the driver's compute queue (family 0) or graphics ring (family 1). A submission is one job as amdgpu
+    /// schedules it on that ring: the cache sync, on the graphics ring its context control and frame markers, the backend's
+    /// queue state, each command buffer's segments as indirect buffers, the end-of-pipe fence. Allocates nothing.
+    /// </summary>
+    internal sealed class AmdQueue(AmdDevice device, ulong handle, bool graphics) : AmdObject(handle), IGpuQueue
+    {
+        /// <summary>
+        /// Waits on the CPU for the semaphores whose signal is on the other ring (each ring runs in order, so a wait on its
+        /// own needs nothing), then submits.
+        /// </summary>
         public void Submit(in GpuSubmission submission, IGpuFence fence)
         {
             device.ThrowIfLost();
             AmdBackend backend = device.Backend;
-            ComputeQueue queue = backend.Queue;
+            foreach (IGpuObject wait in submission.Waits)
+            {
+                if (wait is AmdSemaphore { Timeline: { } timeline } semaphore && semaphore.Graphics != graphics
+                    && device.WaitFor(timeline, semaphore.Sequence, semaphore.Submitted, ulong.MaxValue) == GpuWait.Lost)
+                    throw VulkanException.DeviceLost("amd: " + (device.Session.LostReason ?? "the device was lost"));
+            }
+            FenceTimeline queueTimeline;
             uint sequence;
             try
             {
-                using ComputeSubmission s = queue.Begin();
-                s.AcquireMemory();
-                s.IndirectBuffer(backend.PreambleAddress, backend.PreambleDwords);
-                foreach (IGpuCommandBuffer buffer in submission.CommandBuffers)
+                if (graphics)
                 {
-                    var commands = (AmdCommandBuffer)buffer;
-                    for (int i = 0; i < commands.SegmentCount; i++)
+                    GraphicsQueue queue = backend.GraphicsQueue;
+                    queueTimeline = queue.Timeline;
+                    using GraphicsSubmission s = queue.Begin();
+                    s.AcquireMemory();
+                    // amdgpu_ib_schedule(): AMDGPU_HAVE_CTX_SWITCH when the job is another context's than the ring's last.
+                    s.ContextControl(backend.LastGraphicsContext != device);
+                    s.FrameControl(start: true);
+                    s.IndirectBuffer(backend.GraphicsPreambleAddress, backend.GraphicsPreambleDwords);
+                    foreach (IGpuCommandBuffer buffer in submission.CommandBuffers)
                     {
-                        (ulong address, uint dwords) = commands.Segment(i);
-                        s.IndirectBuffer(address, dwords);
+                        var commands = (AmdCommandBuffer)buffer;
+                        for (int i = 0; i < commands.SegmentCount; i++)
+                        {
+                            (ulong address, uint dwords) = commands.Segment(i);
+                            s.IndirectBuffer(address, dwords);
+                        }
                     }
+                    s.FrameControl(start: false);
+                    sequence = s.Commit();
+                    backend.LastGraphicsContext = device;
                 }
-                sequence = s.Commit();
+                else
+                {
+                    ComputeQueue queue = backend.Queue;
+                    queueTimeline = queue.Timeline;
+                    using ComputeSubmission s = queue.Begin();
+                    s.AcquireMemory();
+                    s.IndirectBuffer(backend.PreambleAddress, backend.PreambleDwords);
+                    foreach (IGpuCommandBuffer buffer in submission.CommandBuffers)
+                    {
+                        var commands = (AmdCommandBuffer)buffer;
+                        for (int i = 0; i < commands.SegmentCount; i++)
+                        {
+                            (ulong address, uint dwords) = commands.Segment(i);
+                            s.IndirectBuffer(address, dwords);
+                        }
+                    }
+                    sequence = s.Commit();
+                }
             }
             catch (TimeoutException e)
             {
                 // The ring stayed full: the CP stopped reading it, which a fence's wait would find as a hang too.
-                backend.Recover(e.Message);
-                throw VulkanException.DeviceLost("amd: the compute queue hung: " + e.Message);
+                backend.Recover(e.Message, graphics ? backend.GraphicsQueue.Timeline : null);
+                throw VulkanException.DeviceLost($"amd: the {(graphics ? "graphics ring" : "compute queue")} hung: " + e.Message);
             }
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            device.Submitted(queue.Timeline, sequence);
+            device.Submitted(queueTimeline, sequence, graphics);
             foreach (IGpuCommandBuffer buffer in submission.CommandBuffers)
-                ((AmdCommandBuffer)buffer).Submitted(queue.Timeline, sequence);
-            ((AmdFence)fence)?.Arm(queue.Timeline, sequence, now);
+                ((AmdCommandBuffer)buffer).Submitted(queueTimeline, sequence);
+            foreach (IGpuObject signal in submission.Signals)
+            {
+                if (signal is AmdSemaphore semaphore)
+                    semaphore.Signalled(queueTimeline, sequence, now, graphics);
+            }
+            ((AmdFence)fence)?.Arm(queueTimeline, sequence, now);
             device.Reclaim();
         }
 

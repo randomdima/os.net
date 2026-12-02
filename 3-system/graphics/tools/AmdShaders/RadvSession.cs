@@ -23,7 +23,7 @@ internal sealed record RadvPipeline(IReadOnlyList<RadvBlob> Blobs, IReadOnlyList
 /// command stream RADV emits to bind and use it, which RADV_DEBUG=dumpibs prints at submission (<see cref="IbDump"/>).
 /// Runs in the worker process that the drm-shim is preloaded into (Program's capture).
 /// </summary>
-internal sealed unsafe class RadvSession : IDisposable
+internal sealed unsafe partial class RadvSession : IDisposable
 {
     /// <summary>The capture's push constants: dword i holds this plus i, so the user SGPRs that carry them are recognised in the stream.</summary>
     public const uint PushMarker = 0x5EED0000;

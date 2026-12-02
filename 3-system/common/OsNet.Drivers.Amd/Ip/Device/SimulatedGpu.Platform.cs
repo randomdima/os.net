@@ -260,7 +260,8 @@ namespace OsNet.Drivers.Amd
             Set(gc.CP_ME_CNTL.Address, GcRegisters.CP_ME_CNTL__ME_HALT_MASK | GcRegisters.CP_ME_CNTL__PFP_HALT_MASK | GcRegisters.CP_ME_CNTL__CE_HALT_MASK);
             Set(gc.CP_MEC_CNTL.Address, GcRegisters.CP_MEC_CNTL__MEC_ME1_HALT_MASK | GcRegisters.CP_MEC_CNTL__MEC_ME2_HALT_MASK);
             Set(gc.CP_STAT.Address, 0);
-            Set(gc.GB_ADDR_CONFIG.Address, 0x00000044);
+            // Phoenix's, as Mesa's amdgpu_devices.c recorded it from the hardware (4 pipes, 4 packers).
+            Set(gc.GB_ADDR_CONFIG.Address, 0x00000242);
             for (int i = 0; i < gc.SDMA_F32_CNTL_Count; i++)
             {
                 Set(gc.SDMA_F32_CNTL(i).Address, GcRegisters.SDMA_F32_CNTL__HALT_MASK);

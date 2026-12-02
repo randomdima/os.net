@@ -112,6 +112,10 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint RELEASE_MEM_GCR_GL2_WB = 0x00200000;    // :365
         public const uint RELEASE_MEM_GCR_GLM_INV = 0x00002000;    // :358
         public const uint RELEASE_MEM_GCR_GLM_WB = 0x00001000;    // :357
+        public const uint RELEASE_MEM_GCR_GLV_INV = 0x00004000;    // :359
+        public const uint RELEASE_MEM_GCR_GL1_INV = 0x00008000;    // :360
+        public const uint RELEASE_MEM_GCR_GL2_INV = 0x00100000;    // :364
+        public const uint ACQUIRE_MEM_GCR_CNTL_SEQ = 0x00010000;    // :489
         public const uint ACQUIRE_MEM_GCR_CNTL_GL2_INV = 0x00004000;    // :487
         public const uint ACQUIRE_MEM_GCR_CNTL_GL2_WB = 0x00008000;    // :488
         public const uint ACQUIRE_MEM_GCR_CNTL_GLM_INV = 0x00000020;    // :473
@@ -120,6 +124,12 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint ACQUIRE_MEM_GCR_CNTL_GLV_INV = 0x00000100;    // :476
         public const uint ACQUIRE_MEM_GCR_CNTL_GLK_INV = 0x00000080;    // :475
         public const uint ACQUIRE_MEM_GCR_CNTL_GLI_INV = 0x00000001;    // :458
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/amdgpu/nvd.h.</summary>
+    public static class Pm4Frame
+    {
+        public const uint FRAME_CMD = 0x10000000;    // :559
     }
 
     /// <summary>Constants from drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h.</summary>

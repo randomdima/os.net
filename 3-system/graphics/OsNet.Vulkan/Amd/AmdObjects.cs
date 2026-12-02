@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Shaders;
 using OsNet.Drivers.Hardware;
@@ -39,12 +40,6 @@ namespace OsNet.Vulkan.Amd
     {
         public byte[] Sha256 => sha256;
         public uint Words => words;
-    }
-
-    /// <summary>A sampler, kept as its description: immutable samplers enter a pipeline's key; its hardware state is R10's.</summary>
-    internal sealed class AmdSampler(ulong handle, SamplerDescription description) : AmdObject(handle)
-    {
-        public SamplerDescription Description => description;
     }
 
     /// <summary>A set layout: its description (for keys) and RADV's memory layout for it, from a pipeline of the bundle that uses it.</summary>
@@ -113,7 +108,22 @@ namespace OsNet.Vulkan.Amd
         public uint* At(ulong byteOffset) => (uint*)pool.Block.At(offset + byteOffset, 4);
     }
 
-    internal sealed class AmdSemaphore(ulong handle) : AmdObject(handle);
+    /// <summary>A binary semaphore: the submission that last signalled it, which a submission on the other ring waits for.</summary>
+    internal sealed class AmdSemaphore(ulong handle) : AmdObject(handle)
+    {
+        public FenceTimeline Timeline { get; private set; }
+        public uint Sequence { get; private set; }
+        public long Submitted { get; private set; }
+        public bool Graphics { get; private set; }
+
+        internal void Signalled(FenceTimeline timeline, uint sequence, long submitted, bool graphics)
+        {
+            Timeline = timeline;
+            Sequence = sequence;
+            Submitted = submitted;
+            Graphics = graphics;
+        }
+    }
 
     /// <summary>Timestamps, 64 bits each, in host-cached memory; all ones until written (RADV's <c>TIMESTAMP_NOT_READY</c>).</summary>
     internal sealed class AmdQueryPool(ulong handle, GpuMemory block, uint count) : AmdObject(handle)

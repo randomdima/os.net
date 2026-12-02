@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Threading;
 using OsNet.Drivers.Amd.Discovery;
 using OsNet.Drivers.Amd.Registers;
@@ -10,13 +11,13 @@ namespace OsNet.Drivers.Amd.Gfx
     /// queue (GPU-Device-Bringup.md steps 33-38): the RLC's autoload awaited, golden settings, VMID 0's shader memory
     /// configuration, the save/restore machine, and the CP's micro engines unhalted. The GC hub (step 34) is
     /// <see cref="Memory.GfxhubV3_0"/>'s. R7 adds what its compute queue needs: the doorbell ranges, a queue bound
-    /// directly to its slot, its EOP interrupt, and the resets of a hung queue or pipe (<see cref="ComputeQueue"/>).
+    /// directly to its slot, its EOP interrupt, and the resets of a hung queue or pipe (<see cref="ComputeQueue"/>). R10 adds
+    /// the graphics ring's: the RLC's clear-state buffer, ring 0 bound by registers, its EOP interrupt
+    /// (<see cref="GraphicsQueue"/>).
     /// </summary>
     /// <remarks>
-    /// <para>Left for the graphics ring (R10), with the reason each is not needed by the compute queue: the RLC's
-    /// clear-state buffer (<c>gfx_v11_0_init_csb()</c>: the context state a graphics ring's <c>CLEAR_STATE</c> and the RLC's
-    /// power-gating restore use; gating stays off, §3); and <c>gfx_v11_0_constants_init()</c>'s reads of the render
-    /// backends and CUs, <c>DB_RING_CONTROL</c>, and the compute and GDS VMIDs 8-15, which os.net does not use (§4.4).</para>
+    /// <para>Left, as not needed by the queues: <c>gfx_v11_0_constants_init()</c>'s reads of the render backends and CUs,
+    /// <c>DB_RING_CONTROL</c>, and the compute and GDS VMIDs 8-15, which os.net does not use (§4.4).</para>
     /// <para>The CP is F32 (Bringup §2.7). MEC's second micro engine stays halted, as amdgpu leaves it when MES owns it
     /// (<c>gfx_v11_0_cp_compute_enable()</c>): os.net binds kernel queues on the first (Bringup step 39), with no KIQ.</para>
     /// </remarks>
@@ -315,6 +316,88 @@ namespace OsNet.Drivers.Amd.Gfx
             {
                 ExitSafeMode();
             }
+        }
+
+        /// <summary>
+        /// <c>gfx_v11_0_init_csb()</c>, which <c>gfx_v11_0_rlc_resume()</c> runs under PSP loading before the save/restore
+        /// machine: the RLC's clear-state buffer (<see cref="ClearStateBuffer.Write"/>'s packets in <paramref name="buffer"/>)
+        /// named in <c>RLC_CSIB_ADDR_HI/LO</c> and <c>RLC_CSIB_LENGTH</c>.
+        /// </summary>
+        public void InitClearStateBuffer(ulong address, uint bytes)
+        {
+            log.Line("gfx: the RLC's clear-state buffer (gfx_v11_0_init_csb)");
+            log.Write(gc.RLC_CSIB_ADDR_HI, (uint)(address >> 32));
+            log.Write(gc.RLC_CSIB_ADDR_LO, (uint)address & 0xFFFFFFFC);
+            log.Write(gc.RLC_CSIB_LENGTH, bytes);
+        }
+
+        /// <summary><c>gfx_v11_0_cp_gfx_enable()</c>: ME and PFP halted or run, <c>CP_STAT</c> awaited at 0.</summary>
+        public void EnableGraphicsMicroEngines(bool enable)
+        {
+            const uint halts = GcRegisters.CP_ME_CNTL__ME_HALT_MASK | GcRegisters.CP_ME_CNTL__PFP_HALT_MASK;
+            log.Request(gc.CP_ME_CNTL, log.Mmio.Read(gc.CP_ME_CNTL) & ~halts | (enable ? 0 : halts));
+            log.Await(gc.CP_STAT, uint.MaxValue, 0, timeouts.EnginePoll);
+        }
+
+        /// <summary>
+        /// <c>gfx_v11_0_cp_gfx_resume()</c> for ring 0, the one ring amdgpu binds by registers (<c>amdgpu_async_gfx_ring=0</c>:
+        /// no KIQ or MES maps it): the write-pointer delay, VMID 0, then under <c>GRBM_GFX_CNTL</c>'s selection of pipe 0
+        /// (<c>gfx_v11_0_cp_gfx_switch_pipe()</c>) the ring's size, pointers and their memory, its base, <c>CP_RB_ACTIVE</c>,
+        /// and its doorbell (<c>gfx_v11_0_cp_gfx_set_doorbell()</c>). The ring registers are banked by pipe; pipe 0 is the
+        /// selection's resting value, so their put-back at the stop reaches the same bank. The write pointer is not read back:
+        /// the CP may already have moved it.
+        /// </summary>
+        public void BindGraphicsRing(ulong ring, uint ringBytes, ulong readPointer, ulong writePointer, uint doorbellDword)
+        {
+            log.Line("gfx: graphics ring 0 bound directly (gfx_v11_0_cp_gfx_resume, legacy ring)");
+            log.Write(gc.CP_RB_WPTR_DELAY, 0);
+            log.Write(gc.CP_RB_VMID, 0);
+            lock (_selection)
+            {
+                Select(default);
+                uint size = (uint)BitOperations.Log2(ringBytes / 8);
+                uint control = Field.Set(0, GcRegisters.CP_RB0_CNTL__RB_BUFSZ_MASK, GcRegisters.CP_RB0_CNTL__RB_BUFSZ__SHIFT, size);
+                control = Field.Set(control, GcRegisters.CP_RB0_CNTL__RB_BLKSZ_MASK, GcRegisters.CP_RB0_CNTL__RB_BLKSZ__SHIFT, size - 2);
+                control = Field.Set(control, GcRegisters.CP_RB0_CNTL__KMD_QUEUE_MASK, GcRegisters.CP_RB0_CNTL__KMD_QUEUE__SHIFT, 1);
+                log.Write(gc.CP_RB0_CNTL, control);
+                log.Write(gc.CP_RB0_WPTR, 0, 0);
+                log.Write(gc.CP_RB0_WPTR_HI, 0, 0);
+                log.Write(gc.CP_RB0_RPTR_ADDR, (uint)readPointer);
+                log.Write(gc.CP_RB0_RPTR_ADDR_HI, (uint)(readPointer >> 32) & GcRegisters.CP_RB0_RPTR_ADDR_HI__RB_RPTR_ADDR_HI_MASK);
+                log.Write(gc.CP_RB_WPTR_POLL_ADDR_LO, (uint)writePointer);
+                log.Write(gc.CP_RB_WPTR_POLL_ADDR_HI, (uint)(writePointer >> 32));
+                RegisterLog.Delay(TimeSpan.FromMilliseconds(1));
+                log.Write(gc.CP_RB0_CNTL, control);
+                ulong rb = ring >> 8;
+                log.Write(gc.CP_RB0_BASE, (uint)rb);
+                log.Write(gc.CP_RB0_BASE_HI, (uint)(rb >> 32));
+                log.Write(gc.CP_RB_ACTIVE, 1);
+                uint doorbell = log.Mmio.Read(gc.CP_RB_DOORBELL_CONTROL);
+                doorbell = Field.Set(doorbell, GcRegisters.CP_RB_DOORBELL_CONTROL__DOORBELL_OFFSET_MASK, GcRegisters.CP_RB_DOORBELL_CONTROL__DOORBELL_OFFSET__SHIFT, doorbellDword);
+                doorbell = Field.Set(doorbell, GcRegisters.CP_RB_DOORBELL_CONTROL__DOORBELL_EN_MASK, GcRegisters.CP_RB_DOORBELL_CONTROL__DOORBELL_EN__SHIFT, 1);
+                log.Write(gc.CP_RB_DOORBELL_CONTROL, doorbell);
+                log.Write(gc.CP_RB_DOORBELL_RANGE_LOWER,
+                    Field.Set(0, GcRegisters.CP_RB_DOORBELL_RANGE_LOWER__DOORBELL_RANGE_LOWER_MASK, GcRegisters.CP_RB_DOORBELL_RANGE_LOWER__DOORBELL_RANGE_LOWER__SHIFT, doorbellDword));
+                log.Write(gc.CP_RB_DOORBELL_RANGE_UPPER, GcRegisters.CP_RB_DOORBELL_RANGE_UPPER__DOORBELL_RANGE_UPPER_MASK);
+            }
+        }
+
+        /// <summary><c>gfx_v11_0_cp_gfx_start()</c>'s register writes: <c>CP_MAX_CONTEXT</c> (<c>max_hw_contexts</c> 8, less one) and <c>CP_DEVICE_ID</c>.</summary>
+        public void InitGraphicsContexts()
+        {
+            const uint maxHwContexts = 8;
+            log.Write(gc.CP_MAX_CONTEXT, maxHwContexts - 1);
+            log.Write(gc.CP_DEVICE_ID, 1);
+        }
+
+        /// <summary>
+        /// <c>gfx_v11_0_set_gfx_eop_interrupt_state(adev, 0, 0, ENABLE)</c>: ring 0's end-of-pipe interrupt
+        /// (<c>CP_INT_CNTL_RING0</c>'s time-stamp and generic-0 enables).
+        /// </summary>
+        public void EnableGraphicsEopInterrupt()
+        {
+            const uint bits = GcRegisters.CP_INT_CNTL_RING0__TIME_STAMP_INT_ENABLE_MASK | GcRegisters.CP_INT_CNTL_RING0__GENERIC0_INT_ENABLE_MASK;
+            log.Modify(gc.CP_INT_CNTL_RING0, bits, bits);
         }
 
         /// <summary>Whether the slot's queue is active, under its selection.</summary>
