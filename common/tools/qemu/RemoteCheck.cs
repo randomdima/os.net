@@ -15,7 +15,8 @@ namespace OsNet.Qemu
     /// run as an agent runs it, through the forwarded admin port. <c>status</c>; <c>exec</c> of a command and of one that
     /// fails; a file <c>put</c>, read back with <c>get</c> and removed, and one refused outside <c>/disk</c>; <c>log --follow</c>
     /// seeing a line that an <c>exec</c> logs; and the app swap: two builds of an app, uploaded and run one after the other
-    /// on one boot, each answering with its own code, each instance unloaded after; and <c>screen</c> saving a PNG.
+    /// on one boot, each answering with its own code, each instance unloaded after; <c>screen</c> saving a PNG; and
+    /// <c>exec "gpu firmware"</c> reading the device image's GPU firmware.
     /// </summary>
     /// <param name="client">osnet-remote.dll, run with this process's dotnet.</param>
     /// <param name="swapApps">The app's two builds (4-apps/web/tests/apps/SwapApp, SwapAppChanged): one assembly name, other code.</param>
@@ -41,7 +42,8 @@ namespace OsNet.Qemu
             string token = Guid.NewGuid().ToString("N")[..12];
             try
             {
-                return CheckStatus(report) ?? CheckExec(token) ?? CheckFiles(report) ?? CheckFollow(token) ?? CheckSwap(report) ?? CheckScreen(report);
+                return CheckStatus(report) ?? CheckExec(token) ?? CheckFiles(report) ?? CheckFollow(token) ?? CheckSwap(report) ?? CheckScreen(report)
+                       ?? CheckFirmware(report);
             }
             finally
             {
@@ -59,6 +61,22 @@ namespace OsNet.Qemu
             report.WriteLine($"qemu: osnet-remote: {screen.Output.Trim()}");
             PngImage image = PngImage.DecodePng(File.ReadAllBytes(scratch));
             return (image.Width, image.Height) == (1280, 720) ? null : $"screen --scale=2: a PNG of {image.Width}x{image.Height}";
+        }
+
+        /// <summary>
+        /// <c>exec "gpu firmware"</c>: the device image carries the GPU's firmware (OS-Plan.md D70,
+        /// <c>/system/amdgpu-firmware.tar</c>), and the AMD driver's loader, under the kernel's JIT, finds every file as its
+        /// manifest says and reads its header.
+        /// </summary>
+        private string CheckFirmware(TextWriter report)
+        {
+            RemoteClient.Result firmware = Client("exec", "gpu firmware");
+            string last = firmware.Output.TrimEnd('\n').Split('\n')[^1];
+            if (firmware.ExitCode != 0 || !last.StartsWith("gpu: firmware: ", StringComparison.Ordinal)
+                || !last.EndsWith(" each as its manifest says", StringComparison.Ordinal))
+                return firmware.Describe("exec gpu firmware");
+            report.WriteLine($"qemu: osnet-remote: {last}");
+            return null;
         }
 
         private string CheckStatus(TextWriter report)

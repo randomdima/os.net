@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The AMD GPU driver (GPU-Device-Plan.md): the IP discovery table, register definitions, and since R1 the read-only
-       probe of the device's Radeon 780M. Built only on OsNet.Drivers' capabilities; it binds no P/Invoke itself. -->
+  <!-- The AMD GPU driver (GPU-Device-Plan.md): the IP discovery table, register definitions, since R1 the read-only
+       probe of the device's Radeon 780M, and since R6 the firmware loader. Built only on OsNet.Drivers' capabilities; it
+       binds no P/Invoke itself. -->
   <PropertyGroup>
     <AssemblyName>OsNet.Drivers.Amd</AssemblyName>
     <RootNamespace>OsNet.Drivers.Amd</RootNamespace>

@@ -193,9 +193,8 @@ Not goals: Vulkan conformance certification, video decode (VCN), ray tracing, me
 The GPU does not run without AMD's firmware for the PSP, SMU, RLC, CP/MEC, MES, SDMA and DMUB. That firmware executes on the GPU's own microcontrollers, not on the CPU, so it is outside "all code is IL".
 
 - **Licence:** binary-only redistribution with no modification ([Debian's classification](https://metadata.ftp-master.debian.org/changelogs/non-free/f/firmware-nonfree/stable_firmware-amd-graphics.copyright)). So it is never committed to the public repo.
-- **The build takes it from `linux-firmware`.** Fedora ships it compressed, and the build decompresses it into the image's `/system` firmware directory.
-  - The sandbox has the `amd-gpu-firmware` package (§1).
-- **Integrity:** firmware is selected by IP version (§1 table) and checked against a manifest of hashes kept in the repo.
+- **The build takes it from `linux-firmware`,** fetched at a pinned commit from linux-firmware's own repository, uncompressed, into the image's `/system/amdgpu-firmware.tar` (OS-Plan D70). Since GPU-Device-Plan R6 this is built for the 780M (GPU-Device-Plan §4.2): the distribution's compressed copy (`amd-gpu-firmware`, §1) is not read, so the pin alone decides the bytes.
+- **Integrity:** firmware is selected by IP version (§1 table) and checked against a manifest of hashes kept in the repo, by the build and again by the driver.
 
 ### 4.2 Where things run
 

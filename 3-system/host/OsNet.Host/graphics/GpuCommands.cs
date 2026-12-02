@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
+using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Firmware;
 using OsNet.Drivers.Amd.Probe;
 using OsNet.Drivers.Display;
 using OsNet.Drivers.Hardware;
@@ -38,6 +40,7 @@ namespace OsNet.Host
             Out.WriteLine("              3D: caps; venus: a Venus round trip; blob: map, write, read back; bench3d;");
             Out.WriteLine("              present [blob|copy]: how new swapchains present (scan out in place, or copy)");
             Out.WriteLine("              probe [--gc] [--save=PATH]: an AMD GPU's state as the firmware left it, read only");
+            Out.WriteLine("              firmware: the image's AMD GPU firmware, each file checked and read");
             t_out = null;
         }
 
@@ -59,6 +62,11 @@ namespace OsNet.Host
             if (argument == "probe" || argument.StartsWith("probe ", StringComparison.Ordinal))
             {
                 Probe(argument.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1..]);
+                return;
+            }
+            if (argument.Trim() == "firmware")
+            {
+                Firmware();
                 return;
             }
             var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
@@ -153,6 +161,58 @@ namespace OsNet.Host
             {
                 Out.WriteLine($"gpu: probe: {e.Message}");
             }
+        }
+
+        /// <summary>
+        /// <c>gpu firmware</c>: the image's AMD GPU firmware (OS-Plan.md D70, GPU-Device-Plan.md R6), every file its
+        /// manifest lists, checked against its SHA-256 and read as the driver reads it, with the images the PSP is sent.
+        /// </summary>
+        private static void Firmware()
+        {
+            FirmwareStore store;
+            try
+            {
+                store = FirmwareStore.Open();
+            }
+            catch (System.IO.InvalidDataException e)
+            {
+                Out.WriteLine($"gpu: firmware: {e.Message}");
+                return;
+            }
+            if (store == null)
+            {
+                Out.WriteLine($"gpu: firmware: none here (no {FirmwareStore.ImagePath}); device images carry it");
+                return;
+            }
+            int refused = 0;
+            long bytes = 0;
+            foreach (string name in store.Names)
+            {
+                if (!FirmwareNames.TryParse(name, out FirmwareKind kind, out IpVersion version))
+                {
+                    Out.WriteLine($"  {name}: not a file the driver loads");
+                    refused++;
+                    continue;
+                }
+                try
+                {
+                    FirmwareImage image = store.Load(name, kind);
+                    bytes += image.Bytes.Length;
+                    string images = image.Regions.Count == 0
+                        ? $"payload {image.Header.ucode_size_bytes} at {image.Header.ucode_array_offset_bytes}"
+                        : string.Join(", ", image.Regions.Select(r => $"{r.Type} {r.Length} at {r.Offset}"));
+                    Out.WriteLine($"  {name}: {kind} for {FirmwareNames.Block(kind)} {version}, header {image.HeaderVersion}, " +
+                                  $"ucode {image.Header.ucode_version}, feature {image.FeatureVersion}: {images}");
+                }
+                catch (Exception e) when (e is System.IO.InvalidDataException or System.IO.IOException)
+                {
+                    Out.WriteLine($"  {name}: {e.Message}");
+                    refused++;
+                }
+            }
+            Out.WriteLine(refused == 0
+                ? $"gpu: firmware: {store.Names.Count} files, {bytes} bytes, each as its manifest says"
+                : $"gpu: firmware: {refused} of {store.Names.Count} files refused");
         }
 
         private static void Info(VirtioGpu gpu)

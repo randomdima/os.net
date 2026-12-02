@@ -20,6 +20,21 @@
     <Touch Condition="!Exists('$(_ArchiveDest).complete')" Files="$(_ArchiveDest).complete" AlwaysCreate="true" />
   </Target>
 
+  <!-- Single files (FetchFile items: the path to keep it at, under a folder named by its pin; Url, Sha256), each checked
+       against its hash on every run, not only when fetched, so a file damaged in the cache is refused too (MSB3952 names
+       the hash found). A fetch goes to FILE.part and is moved into place only once it matches. -->
+  <Target Name="FetchFiles" Outputs="%(FetchFile.Identity)">
+    <PropertyGroup>
+      <_FetchPart>%(FetchFile.FullPath).part</_FetchPart>
+    </PropertyGroup>
+    <DownloadFile Condition="!Exists('%(FetchFile.FullPath)')" SourceUrl="%(FetchFile.Url)" Retries="2" SkipUnchangedFiles="false"
+                  DestinationFolder="$([System.IO.Path]::GetDirectoryName('$(_FetchPart)'))"
+                  DestinationFileName="$([System.IO.Path]::GetFileName('$(_FetchPart)'))" />
+    <VerifyFileHash Condition="!Exists('%(FetchFile.FullPath)')" File="$(_FetchPart)" Hash="%(FetchFile.Sha256)" Algorithm="SHA256" />
+    <Move Condition="!Exists('%(FetchFile.FullPath)')" SourceFiles="$(_FetchPart)" DestinationFiles="%(FetchFile.FullPath)" />
+    <VerifyFileHash File="%(FetchFile.FullPath)" Hash="%(FetchFile.Sha256)" Algorithm="SHA256" />
+  </Target>
+
   <!-- The dotnet/runtime sources the JIT, the GC, the type system and the metadata generator are built from: a sparse,
        shallow clone of the release tag, checked against the pinned commit (2-runtime/layer.targets: OsNetRuntimeCommit,
        RuntimeSourcePath). The stamp holds the commit and the sparse paths' hash: another commit clones again, other

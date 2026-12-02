@@ -24,6 +24,12 @@
     <OsNetReloadImage StageDir="$(BuildDir)iso_root-run" Output="$(ReloadDir)run" />
   </Target>
 
+  <!-- On demand: build/reload/device, the device ISO's default entry: the run image's files plus the GPU's firmware,
+       /system/amdgpu-firmware.tar, which only device images carry (OS-Plan.md D70). A GPU bring-up is reloaded with it. -->
+  <Target Name="DeviceReloadImage" DependsOnTargets="DeviceIso" Inputs="$(DeviceIso);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)device/SHA256SUMS">
+    <OsNetReloadImage StageDir="$(BuildDir)iso_root-device" Output="$(ReloadDir)device" />
+  </Target>
+
   <!-- The tier's data disk, 256 MiB: the data disk's files, the run image at /reload/os.net, and two images the reload
        must refuse: /reload/corrupt-sum, whose nucleus does not match its sum, and /reload/corrupt-elf, whose "nucleus" is a
        text file with a correct sum. Both stay in build/reload too, for the tier's osnet-remote to send. -->

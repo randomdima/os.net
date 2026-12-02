@@ -40,4 +40,7 @@
   <UsingTask TaskName="OsNetExportTable" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
     <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)ExportTable.cs" /></Task>
   </UsingTask>
+  <UsingTask TaskName="OsNetWhenceExcerpt" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)WhenceExcerpt.cs" /></Task>
+  </UsingTask>
 </Project>

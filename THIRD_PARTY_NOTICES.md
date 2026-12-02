@@ -11,7 +11,8 @@ os.net builds on the components below. Each is used under its own license, repro
 | Blazor Native (`../blazor-native`) | 0.1.0-dev (packages) | MIT | The UI engine, its Razor renderer and sample apps on the data disk (`/disk/apps`), from its packages; its own notices (its `THIRD_PARTY_NOTICES.md`) cover what it carries: the Liberation fonts (SIL OFL 1.1, `/disk/apps/fonts` with their `LICENSE`), the WHATWG named character references (CC BY 4.0), Unicode data (Unicode License v3) and Vortice.Vulkan (MIT). |
 | [venus-protocol](https://gitlab.freedesktop.org/virgl/venus-protocol) | commit `4dadbf46` (2026-11-18) | MIT; its XML files Apache-2.0 OR MIT | `3-system/graphics/tools/venus-protocol`: its XML parser and protocol analysis (`vkxml.py`, `vn_protocol.py`, unmodified) and its protocol XMLs drive `3-system/graphics/tools/gen-venus/gen-venus.py`, which writes the Venus encoder in `3-system/graphics/OsNet.Vulkan/Generated`. Its C generator, run at development time only, makes the reference streams the tests compare against. |
 | [Vulkan registry](https://github.com/KhronosGroup/Vulkan-Docs) (`vk.xml`) | 1.4.357, as venus-protocol carries it | Apache-2.0 OR MIT (MIT chosen) | `3-system/graphics/tools/venus-protocol/xmls/vk.xml`: the Vulkan types and enumerations in `3-system/graphics/OsNet.Vulkan/Generated` are generated from it. |
-| [Linux](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git): AMD's amdgpu files | v7.3 (`c03c1a14507d`) | MIT (AMD's permission notice in each file used; none GPL) | The AMD driver's register offsets and fields, PM4 opcodes, SDMA packets and queue descriptors in `3-system/common/OsNet.Drivers.Amd/Generated` are generated from `drivers/gpu/drm/amd` headers and sources pinned in `3-system/graphics/tools/AmdGen/upstream.txt`, which are fetched at generation time and not in the tree; each generated file names its sources and their copyright lines. The discovery table's layout and hardware IDs (`OsNet.Drivers.Amd/Discovery`) follow `include/discovery.h` and `include/soc15_hw_ip.h`. |
+| [Linux](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git): AMD's amdgpu files | v7.3 (`c03c1a14507d`) | MIT (AMD's permission notice in each file used; none GPL) | The AMD driver's register offsets and fields, PM4 opcodes, SDMA packets and queue descriptors in `3-system/common/OsNet.Drivers.Amd/Generated` are generated from `drivers/gpu/drm/amd` headers and sources pinned in `3-system/graphics/tools/AmdGen/upstream.txt`, which are fetched at generation time and not in the tree; each generated file names its sources and their copyright lines. The discovery table's layout and hardware IDs (`OsNet.Drivers.Amd/Discovery`) follow `include/discovery.h` and `include/soc15_hw_ip.h`; the firmware files' container headers and the PSP's firmware types (`OsNet.Drivers.Amd/Firmware`) follow `amdgpu/amdgpu_ucode.h` and `amdgpu/psp_gfx_if.h`, and how each file's images are found follows `amdgpu_ucode.c`, `amdgpu_rlc.c`, `amdgpu_gfx.c`, `amdgpu_sdma.c`, `imu_v11_0.c` and `amdgpu_psp.c`. |
+| [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware): AMD's GPU firmware | 20261124 (`c46910a4cbd8`) | LICENSE.amdgpu (below): redistribution in binary form only, unmodified; no reverse engineering, decompilation or disassembly | Not in this repository or anything published from it (OS-Plan.md D70). `dotnet build -t:DeviceIso` fetches the files `3-system/layer.targets` pins by SHA-256 and puts them in the device images' `/system/amdgpu-firmware.tar`, with `LICENSE.amdgpu` and WHENCE's entry for them beside them; the AMD driver reads only their container headers, as amdgpu does. |
 | [Mesa](https://gitlab.freedesktop.org/mesa/mesa) | 26.2.6 (`8e87a503ebd9`) | MIT | `src/amd/packets/cp_pm4_table_data_gfx11.json` (Copyright 2026 Advanced Micro Devices, Inc.) gives the GFX11 PM4 packets' layouts in `3-system/common/OsNet.Drivers.Amd/Generated/Pm4.g.cs`; fetched at generation time, not in the tree. Its RADV Vulkan driver and amdgpu drm-shim, built on the development machine by `dotnet build -t:AmdPipelines` (with libdrm 2.4.133, MIT, through Mesa's wrap file) and never part of the image, compile the AMD backend's pipelines: their output, `3-system/common/OsNet.Drivers.Amd/Shaders/amd-gfx1103.pipelines` (shader code, register values and descriptor words RADV chose), is in every image's `/system`. What that build compiles is MIT but for a few files under other permissive licences (BSL-1.0, BSD, CC0-1.0 OR Apache-2.0); none is GPL. |
 | [Vortice.Vulkan](https://github.com/amerkoleci/Vortice.Vulkan) | 3.4.0 (NuGet) | MIT | The .NET Vulkan binding the Vulkan samples use unmodified (`4-apps/graphics/compute/VulkanCompute`, `4-apps/graphics/compute/Mandelbrot`, `4-apps/graphics/compute/Text3D`, `4-apps/graphics/raster/Triangle`); the data disk carries it in `/disk/shared`. The AMD pipeline compiler (`3-system/graphics/tools/AmdShaders`, development machine only) drives RADV through it. |
 
@@ -234,4 +235,62 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## linux-firmware: AMD's GPU firmware (`LICENSE.amdgpu`)
+
+The device images reproduce this text as `LICENSE.amdgpu` in `/system/amdgpu-firmware.tar`, beside the files it covers:
+
+```
+Copyright (C) 2024  Advanced Micro Devices, Inc. All rights reserved.
+
+REDISTRIBUTION: Permission is hereby granted, free of any license fees,
+to any person obtaining a copy of this microcode (the "Software"), to
+install, reproduce, copy and distribute copies, in binary form only, of
+the Software and to permit persons to whom the Software is provided to
+do the same, provided that the following conditions are met:
+
+No reverse engineering, decompilation, or disassembly of this Software
+is permitted.
+
+Redistributions must reproduce the above copyright notice, this
+permission notice, and the following disclaimers and notices in the
+Software documentation and/or other materials provided with the
+Software.
+
+DISCLAIMER: THE USE OF THE SOFTWARE IS AT YOUR SOLE RISK.  THE SOFTWARE
+IS PROVIDED "AS IS" AND WITHOUT WARRANTY OF ANY KIND AND COPYRIGHT
+HOLDER AND ITS LICENSORS EXPRESSLY DISCLAIM ALL WARRANTIES, EXPRESS AND
+IMPLIED, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+COPYRIGHT HOLDER AND ITS LICENSORS DO NOT WARRANT THAT THE SOFTWARE WILL
+MEET YOUR REQUIREMENTS, OR THAT THE OPERATION OF THE SOFTWARE WILL BE
+UNINTERRUPTED OR ERROR-FREE.  THE ENTIRE RISK ASSOCIATED WITH THE USE OF
+THE SOFTWARE IS ASSUMED BY YOU.  FURTHERMORE, COPYRIGHT HOLDER AND ITS
+LICENSORS DO NOT WARRANT OR MAKE ANY REPRESENTATIONS REGARDING THE USE
+OR THE RESULTS OF THE USE OF THE SOFTWARE IN TERMS OF ITS CORRECTNESS,
+ACCURACY, RELIABILITY, CURRENTNESS, OR OTHERWISE.
+
+DISCLAIMER: UNDER NO CIRCUMSTANCES INCLUDING NEGLIGENCE, SHALL COPYRIGHT
+HOLDER AND ITS LICENSORS OR ITS DIRECTORS, OFFICERS, EMPLOYEES OR AGENTS
+("AUTHORIZED REPRESENTATIVES") BE LIABLE FOR ANY INCIDENTAL, INDIRECT,
+SPECIAL OR CONSEQUENTIAL DAMAGES (INCLUDING DAMAGES FOR LOSS OF BUSINESS
+PROFITS, BUSINESS INTERRUPTION, LOSS OF BUSINESS INFORMATION, AND THE
+LIKE) ARISING OUT OF THE USE, MISUSE OR INABILITY TO USE THE SOFTWARE,
+BREACH OR DEFAULT, INCLUDING THOSE ARISING FROM INFRINGEMENT OR ALLEGED
+INFRINGEMENT OF ANY PATENT, TRADEMARK, COPYRIGHT OR OTHER INTELLECTUAL
+PROPERTY RIGHT EVEN IF COPYRIGHT HOLDER AND ITS AUTHORIZED
+REPRESENTATIVES HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.  IN
+NO EVENT SHALL COPYRIGHT HOLDER OR ITS AUTHORIZED REPRESENTATIVES TOTAL
+LIABILITY FOR ALL DAMAGES, LOSSES, AND CAUSES OF ACTION (WHETHER IN
+CONTRACT, TORT (INCLUDING NEGLIGENCE) OR OTHERWISE) EXCEED THE AMOUNT OF
+US$10.
+
+Notice:  The Software is subject to United States export laws and
+regulations.  You agree to comply with all domestic and international
+export laws and regulations that apply to the Software, including but
+not limited to the Export Administration Regulations administered by the
+U.S. Department of Commerce and International Traffic in Arm Regulations
+administered by the U.S. Department of State.  These laws include
+restrictions on destinations, end users and end use.
 ```

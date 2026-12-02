@@ -32,4 +32,78 @@
          compiled at build time and checked in (common/build/tests.targets, AmdPipelines). -->
     <SystemFile Include="3-system/common/OsNet.Drivers.Amd/Shaders/amd-gfx1103.pipelines" />
   </ItemGroup>
+
+  <!-- AMD's GPU firmware (OS-Plan.md D70, GPU-Device-Plan.md §4.2), the one non-IL input: files of linux-firmware at the
+       pinned commit, each checked against its SHA-256 below whenever it is used, carried only by the device images and
+       never committed. They carry one ustar archive, /system/amdgpu-firmware.tar, laid out as linux-firmware is, with
+       LICENSE.amdgpu, WHENCE's amdgpu entry for these files and SHA256SUMS, which the driver checks again
+       (OsNet.Drivers.Amd/Firmware): one boot module, since Limine runs out of memory-map entries with a module per file.
+       AmdFirmwareDevice selects by discovery block and IP version. Until GPU-Device-Plan R1 has read the device's, it
+       names both candidates (GPU-Device-Bringup.md §5): 13 files, 2.2 MB, against 1.1 MB for one; R1's answer only
+       narrows it. Moving the pin: common/Engineering-Notes.md, "The GPU's firmware". -->
+  <PropertyGroup>
+    <LinuxFirmwareTag>20261124</LinuxFirmwareTag>
+    <LinuxFirmwareCommit>c46910a4cbd8332ac45205424c5383dfbcb99ac5</LinuxFirmwareCommit>
+    <!-- linux-firmware's own repository; git.kernel.org's mirror refuses DownloadFile, which sends no user agent (403). -->
+    <LinuxFirmwareUrl>https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$(LinuxFirmwareCommit)/</LinuxFirmwareUrl>
+    <LinuxFirmwareDir>$(BuildDir)deps/linux-firmware-$(LinuxFirmwareCommit.Substring(0, 12))/</LinuxFirmwareDir>
+    <AmdFirmwareDevice>GC 11.0.1;GC 11.0.4;MP0 13.0.4;MP0 13.0.11;SDMA0 6.0.1</AmdFirmwareDevice>
+    <AmdFirmwareStage>$(BuildDir)firmware/</AmdFirmwareStage>
+    <AmdFirmwareArchive>$(BuildDir)amdgpu-firmware.tar</AmdFirmwareArchive>
+  </PropertyGroup>
+  <ItemGroup>
+    <LinuxFirmwareFile Include="LICENSES/LICENSE.amdgpu" Sha256="572872598565dc3513470de971a32bf9db301f47afeef3636345eadae33b2eee" />
+    <LinuxFirmwareFile Include="WHENCE" Sha256="783450053f1668b80783e50dc84ddc1dc17379ee80cd3e7f55e8f77d5359cfdc" />
+
+    <!-- Per IP version, the files amdgpu requests for it (OsNet.Drivers.Amd/Firmware/FirmwareNames.cs); not MES, the TAs
+         or DMCUB, which R6 does without (GPU-Device-Bringup.md §2.9). The two TOCs and the two IMU files are the same
+         bytes under the names amdgpu asks for. -->
+    <AmdFirmware Include="amdgpu/psp_13_0_4_toc.bin" Ip="MP0 13.0.4" Sha256="11e3529d748e2b6b204681183360a6ead80665b8deda996dfcf35973f789fc3d" />
+    <AmdFirmware Include="amdgpu/psp_13_0_11_toc.bin" Ip="MP0 13.0.11" Sha256="11e3529d748e2b6b204681183360a6ead80665b8deda996dfcf35973f789fc3d" />
+    <AmdFirmware Include="amdgpu/gc_11_0_1_pfp.bin" Ip="GC 11.0.1" Sha256="449c72cae1c57838185197ad4003aeee7ccbdba892a28bb2624d9e85f57a2df1" />
+    <AmdFirmware Include="amdgpu/gc_11_0_1_me.bin" Ip="GC 11.0.1" Sha256="62c5e749ad848941e5d8b85f66eeb2b969ee82919724dfd94dbf6e354be8befc" />
+    <AmdFirmware Include="amdgpu/gc_11_0_1_mec.bin" Ip="GC 11.0.1" Sha256="b0a4006b3934adc1d7996e6d901206dea37203b4839debe4a5ed4e393a615cbb" />
+    <AmdFirmware Include="amdgpu/gc_11_0_1_rlc.bin" Ip="GC 11.0.1" Sha256="5f07dc1f0a75ecd9cb56d805ea869184a50ed9e43d811ebf833b8906534650ef" />
+    <AmdFirmware Include="amdgpu/gc_11_0_1_imu.bin" Ip="GC 11.0.1" Sha256="ac71f4eec713fc35b4a1fe27531e3eb04edd81eeac2cef64df01ac50d8510805" />
+    <AmdFirmware Include="amdgpu/gc_11_0_4_pfp.bin" Ip="GC 11.0.4" Sha256="e475f7e1afd6d475c164f109446bdb76c37bb02db45b945fe17ceb7a80cd984f" />
+    <AmdFirmware Include="amdgpu/gc_11_0_4_me.bin" Ip="GC 11.0.4" Sha256="e310c7293da21f8042fb60b867cc97107191e21104e1a73523fa7bc3f1176e5f" />
+    <AmdFirmware Include="amdgpu/gc_11_0_4_mec.bin" Ip="GC 11.0.4" Sha256="9b73415db92b185450ff769db4f66636794343e9f968335d62fea6c8142f5e38" />
+    <AmdFirmware Include="amdgpu/gc_11_0_4_rlc.bin" Ip="GC 11.0.4" Sha256="257ced82d7bec41249b06592ee0c44fb8f9262de2c6af9c52dc6f6a8a702063e" />
+    <AmdFirmware Include="amdgpu/gc_11_0_4_imu.bin" Ip="GC 11.0.4" Sha256="ac71f4eec713fc35b4a1fe27531e3eb04edd81eeac2cef64df01ac50d8510805" />
+    <AmdFirmware Include="amdgpu/sdma_6_0_1.bin" Ip="SDMA0 6.0.1" Sha256="708c2c2c45262c98ebe8e34e32c3f1ce8eb5b007bab560c9ea9b576a8e4d6768" />
+  </ItemGroup>
+
+  <Target Name="_AmdFirmwareSelection">
+    <ItemGroup>
+      <_AmdFirmwareIp Include="$(AmdFirmwareDevice)" />
+      <_AmdFirmwareIpUnknown Include="@(_AmdFirmwareIp)" Exclude="@(AmdFirmware->'%(Ip)')" />
+      <_AmdFirmwareSelected Include="@(AmdFirmware)" Condition="$([System.String]::Copy(';$(AmdFirmwareDevice);').Contains(';%(Ip);'))" />
+      <_LinuxFirmwareUsed Include="@(LinuxFirmwareFile);@(_AmdFirmwareSelected)" />
+      <FetchFile Include="$(LinuxFirmwareDir)%(_LinuxFirmwareUsed.Identity)" Url="$(LinuxFirmwareUrl)%(_LinuxFirmwareUsed.Identity)"
+                 Sha256="%(_LinuxFirmwareUsed.Sha256)" />
+    </ItemGroup>
+    <Error Condition="'@(_AmdFirmwareIpUnknown)' != ''" Text="AmdFirmwareDevice names IP versions without firmware here: @(_AmdFirmwareIpUnknown)" />
+  </Target>
+
+  <!-- The archive's contents, staged in AmdFirmwareStage; a file is rewritten only when it changes, so the archive and
+       the ISOs are rebuilt only then. -->
+  <Target Name="_AmdFirmwareStage" DependsOnTargets="_AmdFirmwareSelection;FetchFiles">
+    <ItemGroup>
+      <_AmdFirmwareStaleFile Include="$(AmdFirmwareStage)amdgpu/*" Exclude="@(_AmdFirmwareSelected->'$(AmdFirmwareStage)%(Identity)')" />
+    </ItemGroup>
+    <Delete Files="@(_AmdFirmwareStaleFile)" />
+    <Copy SourceFiles="@(_AmdFirmwareSelected->'$(LinuxFirmwareDir)%(Identity)');$(LinuxFirmwareDir)LICENSES/LICENSE.amdgpu"
+          DestinationFiles="@(_AmdFirmwareSelected->'$(AmdFirmwareStage)%(Identity)');$(AmdFirmwareStage)LICENSE.amdgpu" SkipUnchangedFiles="true" />
+    <OsNetWhenceExcerpt Whence="$(LinuxFirmwareDir)WHENCE" Driver="amdgpu" Files="@(_AmdFirmwareSelected)" Output="$(AmdFirmwareStage)WHENCE"
+                        Header="The files of linux-firmware $(LinuxFirmwareTag) (commit $(LinuxFirmwareCommit)) this image carries in /system/amdgpu-firmware.tar,%0Awith their entry of its WHENCE. LICENSE.amdgpu is beside it.%0A%0A--------------------------------------------------------------------------%0A" />
+    <WriteLinesToFile File="$(AmdFirmwareStage)SHA256SUMS" Lines="@(_AmdFirmwareSelected->'%(Sha256)  %(Identity)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <_AmdFirmwareStaged Include="$(AmdFirmwareStage)**" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The archive, the same bytes for the same files: names sorted, owner, group and times zeroed. -->
+  <Target Name="AmdFirmware" DependsOnTargets="_AmdFirmwareStage" Inputs="@(_AmdFirmwareStaged)" Outputs="$(AmdFirmwareArchive)">
+    <Exec Command="tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf $(AmdFirmwareArchive) -C $(AmdFirmwareStage) SHA256SUMS LICENSE.amdgpu WHENCE amdgpu" />
+  </Target>
 </Project>

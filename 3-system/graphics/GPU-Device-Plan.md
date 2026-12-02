@@ -163,10 +163,13 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 
 ### 4.2 Firmware
 
-- **Firmware is GPU-Plan §4.1's: taken from `linux-firmware` at build time,** selected by R1's IP versions, checked against a hash manifest in the repo, and never committed.
-- **Only the device images carry it** (`dotnet build -t:DeviceIso`), in their `/system` firmware directory. QEMU images don't need it.
+- **Firmware is GPU-Plan §4.1's: taken from `linux-firmware` at build time,** selected by R1's IP versions, checked against a hash manifest in the repo, and never committed (OS-Plan D70). Built in R6's desk part (§10):
+  - **The pin** is in `3-system/layer.targets`: a linux-firmware tag and commit, and an `AmdFirmware` item per file with the IP version it serves and its SHA-256. The files come from linux-firmware's own repository at that commit, never from the development machine's `/lib/firmware`, so the pin alone decides the bytes.
+  - **The selection** is `AmdFirmwareDevice`, a list of discovery blocks and versions (`GC 11.0.1;MP0 13.0.4;SDMA0 6.0.1`). Until R1 reads the device's, it names both candidates; R1's answer only removes entries.
+  - **The fetch** (`AmdFirmware`, which `DeviceIso` runs) keeps the files in `build/deps/linux-firmware-<commit>/` and checks every one against its hash each time it is used, not only when downloaded.
+- **Only the device images carry it** (`dotnet build -t:DeviceIso`), as one ustar archive, `/system/amdgpu-firmware.tar`, laid out as linux-firmware is: `amdgpu/*.bin`, `LICENSE.amdgpu`, `WHENCE` holding its amdgpu entry reduced to the files carried, and `SHA256SUMS`. One archive, not a directory of files, because every ramdisk file is a boot module and Limine runs out of memory-map entries with 14 more modules than the images had (§10). QEMU images don't carry it. `dotnet build -t:DeviceReloadImage` makes the reload image that carries it (`build/reload/device`), since `build/reload/run` is the QEMU image's.
+- **The driver loads only what the manifest lists, with its bytes** (`OsNet.Drivers.Amd/Firmware`): it finds a file by IP version as amdgpu names it, checks its SHA-256 against the archive's `SHA256SUMS`, and reads only the container headers amdgpu reads, for the images the PSP is sent.
 - **The device stick holds firmware that is redistributable but not open source.** The image is local and never published.
-- **GPU-Plan §8 still asks the user to confirm firmware as the one non-IL input** (§8 here).
 
 ### 4.3 The device
 
@@ -205,6 +208,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 
 - **R5 is done in two parts.** Its desk part, the definitions generator, is done (2026-12-02, §10): registers, PM4 and SDMA packets and MQDs for every candidate IP version, and R1's probe on them. The driver part (IP selection, GFXOFF, IH, GMC, `gpu`) is next: R1's device run has picked the versions (GC 11.0.1, MMHUB 3.0.1, MP0 and MP1 13.0.4, §1.1), and the generator has all of them.
 - **R8 is done in two parts.** Its desk part, the format and the build-time compiler with every census pipeline in the bundle, is done (2026-12-02, §10). Its device part, the compute shaders dispatched and their results checked against the CPU, needs R7's compute queue.
+- **R6 is done in two parts too.** Its desk part, the firmware in the device image with its manifest and the loader, is done (2026-12-02, §10). The device part (PSP ring and TMR, the loads, the engines, the SMU, resets) follows R5's driver part and A6's watchdog on the device.
 - **What can run in parallel.**
   - R0 and R3 need nothing from each other.
   - R2 can start on the candidate versions while R1 runs.
@@ -266,7 +270,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 
 ## 9. Open decisions
 
-- ~~**Firmware as the one non-IL input** (GPU-Plan §8).~~ Decided by the user on 2026-12-02 (OS-Plan D70): yes. AMD's GPU firmware runs on the GPU's own microcontrollers; it is taken from `linux-firmware` at build time, checked against the hash manifest, carried only in device images, and never committed (§4.2).
+- ~~**Firmware as the one non-IL input** (GPU-Plan §8).~~ Decided by the user on 2026-12-02 (OS-Plan D70): yes. AMD's GPU firmware runs on the GPU's own microcontrollers; it is taken from `linux-firmware` at build time, checked against the hash manifest, carried only in device images, and never committed (§4.2). Built in R6's desk part (§10).
 - ~~**The compiler route** (§3.3).~~ Decided by the user on 2026-12-02 (OS-Plan D71), as R3 recommended (§10): B as the interim, A after it, with RADV's ABI. R8 compiles the samples' shaders on the development machine at build time with RADV (through the drm-shim, Engineering-Notes) and converts its output to os.net's own format there, so the image never parses Mesa's internal structures; the managed compiler (route A) replaces that step later, behind the same format.
 - ~~**Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.~~ R2 recommends a split ([GPU-Device-Bringup.md](GPU-Device-Bringup.md) §6): registers from the kernel's `asic_reg` headers, chosen per block by the discovery version and emitted as offset and base index; PM4 packets from Mesa's `cp_pm4_table_data_gfx11.json` plus the four KIQ packets from the kernel's `nvd.h`; SDMA packets from `sdma_v6_0_0_pkt_open.h`; MQDs from `v11_structs.h`; the PSP, discovery and SMU interfaces ported by hand. All MIT. `gfx11.json` covers only the GC registers a user-mode driver writes, so it is a cross-check, not a source. R5 built the generator on this (§10), without the KIQ packets: kernel queues are bound directly (Bringup step 39), so nothing sends them.
 - ~~**How R1 reads the discovery table** (R1 on the device, §10).~~ Decided on 2026-12-02 by the orchestrating agent, under the user's instruction to proceed with its recommendations: **amdgpu's route, `MM_INDEX`/`MM_INDEX_HI`/`MM_DATA`** (Bringup step 3, `amdgpu_device_mm_access()`). Reads alone cannot reach the table: the CPU reads its 64 KiB at the carve-out's top as all-ones, and BAR 0 covers only the carve-out's first 256 MiB and cannot be resized. The probe saves both index registers, reads, and puts them back; those writes select an address and change no engine's state, and they are R2's Bringup step 3 anyway. Nothing else is written: no other GPU register, no PSP or SMU message. The window is serialised, one user at a time (`MmIndexWindow`, its own lock), since R5's driver will share it. The alternative, Linux on the device (Hardware-Plan H0's owed Linux part), shows versions and bases under `/sys/class/drm/card0/device/ip_discovery`, but not the binary the unit tests want.
@@ -621,3 +625,53 @@ The device's own numbers came with R1's session (below, "R1 on the device"): its
   - `AmdShadersTests`: the IB dump read and replayed (a call into a nested IB, the last write winning, the preamble's writes told apart), a dump cut short or at the wrong depth refused, RADV's binary through a made-up layout, `pipelines.txt` over SPIR-V from an assembly, meson's quoting.
   - In the image, `host.amd_pipelines`: the bundle read from `/system` under the kernel's JIT, every key verified and found.
 - **Left (Tech-Debt):** S105, route A and pipelines outside the list; S106, never run (the device is RADV's `phoenix`: R1 read GC 11.0.1); S107, `pipelines.txt` checked against the apps' create-infos only on the device.
+
+**R6, the firmware (build, desk part; 2026-12-02).** AMD's GPU firmware reaches the device images, pinned and checked, and the driver has a loader that finds, checks and reads it as amdgpu does (§4.2, OS-Plan D70). Nothing was sent to a PSP: the device part waits for R5's driver part and A6's watchdog on the device (Tech-Debt S108).
+
+- **The pin** (`3-system/layer.targets`). linux-firmware tag `20261124`, commit `c46910a4cbd8`, and one `AmdFirmware` item per file with the IP version it serves and its SHA-256. Every file's hash equals Bringup §5's, which were taken from Fedora's package of the same tag. `LICENSE.amdgpu` (under `LICENSES/` in the repository) and `WHENCE` are pinned the same way.
+- **The source is linux-firmware's repository, never the development machine's `/lib/firmware`.** The pin is the authority either way, so the host's copy could at best give the same bytes, through a second path that depends on the distribution: its compression (`xz` here, `zstd` elsewhere) and its update cadence. The files are fetched uncompressed from GitLab at the commit, 2.2 MB, once. git.kernel.org's mirror answers 403 to MSBuild's `DownloadFile`.
+- **The fetch** is a generic `FetchFiles` target in `common/build/fetch.targets`: MSBuild's `DownloadFile` into `FILE.part`, `VerifyFileHash`, then the move into `build/deps/linux-firmware-<commit>/`. Each file is checked again on every run, so a file damaged in the cache is refused like a wrong download (MSB3952 names the hash found, which is also how a moved pin is recorded). A second run rewrites nothing.
+- **The selection** is `AmdFirmwareDevice`, by discovery block and version. It names both candidates until R1 reads the device's versions:
+
+  | Set | Files | Bytes |
+  |---|---|---|
+  | GC 11.0.1, MP0 13.0.4, SDMA0 6.0.1 | TOC, PFP, ME, MEC, RLC, IMU, SDMA | 1,121,520 |
+  | GC 11.0.4, MP0 13.0.11, SDMA0 6.0.1 | the same kinds | 1,123,632 |
+  | Both, as carried now | 13 (the shared SDMA file once) | 2,210,592 |
+
+  Carrying both costs 1.1 MB of RAM and of an 82.6 MB device ISO (80.4 MB without firmware), against a stick that boots with no usable firmware when the guess is wrong. R1's answer only removes entries. Not carried: MES, the TA file, DMCUB and VCN, which R6 tries without (Bringup §2.9, §9).
+- **The image** (`AmdFirmware`, which `DeviceIso` runs). The device ISOs carry one ustar archive, `/system/amdgpu-firmware.tar` (2,232,320 bytes), laid out as linux-firmware is:
+  - `amdgpu/*.bin`;
+  - `LICENSE.amdgpu`, as the licence asks;
+  - `WHENCE`, holding linux-firmware's amdgpu entry reduced to the files carried, under a line naming the tag and commit. The excerpt task (`common/build/tasks/WhenceExcerpt.cs`) fails when a file is missing from the entry, since the entry's licence covers only what it lists;
+  - `SHA256SUMS`, written from the pins.
+
+  The files are staged in `build/firmware/`, each rewritten only when it changes. GNU `tar` (already a build prerequisite) archives them with sorted names and zeroed owners and times, so the same files give the same archive (checked: rebuilt from scratch, the same SHA-256). The run, test and system ISOs carry none. `dotnet build -t:DeviceReloadImage` writes `build/reload/device`, the device ISO's default entry as a reload image, firmware included.
+- **Why an archive: Limine's memory map.** The first build carried the files as `/system/firmware/…`, 16 boot modules (with nested ramdisk directories to hold them). The device suites then never started. Booted on the serial machine, Limine stopped at the 14th of them with `PANIC: Memory map exhausted` (`pmm_new_entry()` from `pmm_free()` in `fclose()`, while loading modules). The same ISO without them passed (168 tests). Every ramdisk file is a module, the images have 224, and each module splits Limine's memory map, so there is room for about 13 more. One archive is one module, and the nested-directory support was taken out again. The headroom is Tech-Debt B20.
+- **The loader** (`OsNet.Drivers.Amd/Firmware`, namespace `OsNet.Drivers.Amd.Firmware`).
+  - `FirmwareNames` names a file from a kind and an IP version, as `amdgpu_ucode_ip_version_decode()` does (`gc_11_0_1_pfp.bin`, `psp_13_0_4_toc.bin`, `sdma_6_0_1.bin`), and back.
+  - `UstarArchive` reads the archive's files as slices of its bytes: ustar headers with their checksums, files and directories only. System.Formats.Tar is not in the image's framework, and this is all of the format that is used.
+  - `FirmwareStore` opens `/system/amdgpu-firmware.tar`, reads its `SHA256SUMS`, and loads only a file the manifest lists, with those bytes. The second check, after the build's, catches a damaged stick or a reload image assembled by hand before anything reaches the platform's PSP (§6).
+  - `FirmwareImage` reads the container header and finds the images as `amdgpu_ucode_init_single_fw()` finds them under PSP loading. CP PFP, ME and MEC are v1.0 (F32), and a v2.0 (RS64) header is refused. The MEC's image ends before its jump table, which is a region of its own. The RLC is v2.0–2.3, each minor version adding what amdgpu adds when its size is non-zero, RLC G always. The IMU's data follows its instructions. SDMA v2.0 has a context and a control thread. The TOC's payload is what `LOAD_TOC` sends. Each region carries amdgpu's `UcodeId` and the PSP's `GFX_FW_TYPE`.
+  - Checked beyond amdgpu, which checks only `size_bytes`: the header version is one this reads, the header is at least its struct's size, and every image lies inside the file after the header.
+  - `GpuFirmware` loads the set for a discovery table's GC, MP0 and SDMA0 versions. `LoadOrder` gives every `LOAD_IP_FW` in `psp_load_non_psp_fw()`'s order: SDMA's two threads, PFP, ME, MEC, IMU I and D, the RLC's images, RLC G last. The MEC's jump table is left out, as the autoload takes it (`fw_load_skip_check()`).
+  - `gpu firmware` in the shell checks and reads every file the archive's manifest lists, and prints each one's images.
+  - **Hand-ported headers, not generated.** AmdGen generates what is large and changes per IP version: thousands of registers, packets, MQDs. The container headers are nine fixed structs, about 70 fields, nesting their predecessor first; a new layout comes as a new header version, not as a change to one. A C-struct parser for nesting and 16-bit fields would be larger than the structs, so they follow R2's rule for "real C types" (Bringup §6), as discovery's do. They are ported from `amdgpu_ucode.h` with C's field names, the UcodeId and PSP type values from `amdgpu_ucode.h` and `psp_gfx_if.h` (Linux v7.3, MIT; THIRD_PARTY_NOTICES). Each struct's size is tested against the C's, and against the real files' `header_size_bytes`.
+- **What the real files show** (read by the tests from `build/amdgpu-firmware.tar`, headers only):
+  - every header's size equals its struct's, except the TOCs', 68 bytes under a v1.0 version (psp v1.1's size); amdgpu reads only the common part and `sos.fw_version` there;
+  - the RLC files are v2.3 with an empty save/restore control list and an empty RLC V, which leaves six RLC images;
+  - so each set makes 13 `LOAD_IP_FW` commands, about 1.07 MiB of images, plus the 2,304-byte TOC;
+  - the common header's `crc32` is not a zlib CRC-32 of the payload in any of the 13 files, and amdgpu never checks it; the SHA-256 is the check.
+- **LICENSE.amdgpu** forbids reverse engineering, decompilation and disassembly and allows unmodified binary redistribution. Nothing past the container headers is read; the files are never modified, and never committed, not even as test data.
+- **Tests:**
+  - Stock .NET (`AmdFirmwareTests`, 15 tests):
+    - the structs' sizes against the C's;
+    - names both ways;
+    - each kind's regions on headers built in the test: the MEC's split, the RLC by minor version, an RS64 image refused;
+    - truncated files, regions past the end and short headers refused;
+    - archives written by .NET's `TarWriter`: the store refusing a changed byte, a file the manifest lacks, a file the archive lacks and an archive without a manifest; a header with a wrong checksum and an archive cut short refused;
+    - the set's load order;
+    - the pins in `layer.targets` named as amdgpu requests them, five files for each GC version, every selected version covered;
+    - the archive GNU `tar` wrote, when a device image has been built: each file's header version and size, 13 loads per set with RLC G last, the licence and WHENCE inside.
+  - Device-like tier (`dotnet build -t:KernelDevice`): its remote check runs `osnet-remote exec "gpu firmware"` on the device ISO, where the loader reads every file under the kernel's JIT: `gpu: firmware: 13 files, 2210592 bytes, each as its manifest says`. The tier passes, the device suites included (they are what Limine's panic stopped). The run, test and system ISOs have no `.tar` module.
+- **Left** (Tech-Debt S108): R1 narrows `AmdFirmwareDevice`; R6's device part sends the TOC and the images to the PSP from a reload of `build/reload/device`, which has not been reloaded anywhere yet. Tech-Debt B20: the images' room for more boot modules.

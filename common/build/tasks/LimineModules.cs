@@ -8,6 +8,10 @@ using Microsoft.Build.Framework;
 /// one for each gzip-compressed disk image in StageDir/disks, which Limine decompresses ('$') and the nucleus serves as a
 /// RAM disk (OsNetCap_RamDisk).
 /// </summary>
+/// <remarks>
+/// Limine runs out of memory-map entries ("PANIC: Memory map exhausted") with 14 modules more than the device
+/// images have (2026-12-02): data that comes as many files travels as one archive (the GPU's firmware, a .tar).
+/// </remarks>
 public class OsNetLimineModules : Microsoft.Build.Utilities.Task
 {
     [Required] public string Conf { get; set; }
@@ -18,7 +22,7 @@ public class OsNetLimineModules : Microsoft.Build.Utilities.Task
     {
         var lines = new List<string>();
         foreach (var (dir, pattern) in new[] { ("system", "*.dll"), ("system", "*.metadata"), ("system", "*.psf"),
-                                               ("system", "*.kbd"), ("system", "*.pipelines"), ("system", "*.jitcache"), ("apps", "*.dll") })
+                                               ("system", "*.kbd"), ("system", "*.pipelines"), ("system", "*.jitcache"), ("system", "*.tar"), ("apps", "*.dll") })
         {
             string[] files = Directory.GetFiles(Path.Combine(StageDir, dir), pattern);
             Array.Sort(files, StringComparer.Ordinal);

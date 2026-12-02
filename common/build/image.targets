@@ -167,10 +167,11 @@
     <BootIso Include="test" Path="$(TestIso)" CommandLine="$(_TestCmdline)" Extra="$(Jitcache)" />
     <BootIso Include="system" Path="$(SystemIso)" CommandLine="$(_SystemCmdline)" Extra="$(Jitcache)" />
     <!-- A Limine menu (Menu): the host by default after 5 s, chosen with a USB keyboard. The device-like machine has no
-         one to choose, so it boots copies that differ only in their default entry and timeout. -->
-    <BootIso Include="device" Path="$(DeviceIso)" Menu="true" Timeout="5" DefaultEntry="1" Extra="$(Jitcache)" Disk="$(DataDisk)" />
-    <BootIso Include="device-suites" Path="$(DeviceSuitesIso)" Menu="true" Timeout="0" DefaultEntry="2" Extra="$(Jitcache)" Disk="$(DataDisk)" />
-    <BootIso Include="device-reboot" Path="$(DeviceRebootIso)" Menu="true" Timeout="0" DefaultEntry="3" Extra="$(Jitcache)" Disk="$(DataDisk)" />
+         one to choose, so it boots copies that differ only in their default entry and timeout. Only these carry the GPU's
+         firmware, one archive in /system (3-system/layer.targets, AmdFirmware; OS-Plan.md D70). -->
+    <BootIso Include="device" Path="$(DeviceIso)" Menu="true" Timeout="5" DefaultEntry="1" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
+    <BootIso Include="device-suites" Path="$(DeviceSuitesIso)" Menu="true" Timeout="0" DefaultEntry="2" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
+    <BootIso Include="device-reboot" Path="$(DeviceRebootIso)" Menu="true" Timeout="0" DefaultEntry="3" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
     <DeviceMenuEntry Include="os.net" CommandLine="$(_HostCmdline)" />
     <DeviceMenuEntry Include="os.net kernel suites, then power off" CommandLine="$(_DeviceSuitesCmdline)" />
     <DeviceMenuEntry Include="os.net reboot test" CommandLine="$(_DeviceRebootCmdline)" />
@@ -249,7 +250,7 @@
   </Target>
 
   <!-- On demand (`dotnet build -t:DeviceIso`), not in the default build: the stick's image and the device-like tier's. -->
-  <Target Name="DeviceIso" DependsOnTargets="$(_IsoInputsReady);Jitcache;DataDisk">
+  <Target Name="DeviceIso" DependsOnTargets="$(_IsoInputsReady);Jitcache;DataDisk;AmdFirmware">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device" />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device-suites" />
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device-reboot" />
