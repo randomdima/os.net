@@ -30,7 +30,7 @@ Facts come from Hardware-Plan §1 (Windows inventory, 2026-12-01) and the device
 - **No VRAM BAR.** Instead there is the carve-out plus system memory through the GPU's page tables, so GPU-Plan §4.4 changes.
 - **The SMU's firmware comes with the system BIOS.** It is always running and keeps thermal and fan control whatever the driver does. The driver only sends it messages.
 - **The PSP is the platform's own security processor,** already running before os.net starts. The driver talks to it through the GPU's MP0 registers to load the graphics microcode.
-- **The reset method differs.** amdgpu uses mode-2 resets on SOC21 APUs (R2 confirms). A mode-1 reset, AM's tool for discrete GPUs, does not apply here.
+- **The reset method differs.** amdgpu uses mode-2 resets on SOC21 APUs: one SMU message, for MP1 13.0.4 and 13.0.11 alike (R2, [GPU-Device-Bringup.md](GPU-Device-Bringup.md) §4). A mode-1 reset, AM's tool for discrete GPUs, does not apply here.
 - **The display engine (DCN) is already running,** set up by the firmware. Nothing has to be reset or passed through to get a picture.
 
 ### 1.2 What exists
@@ -54,7 +54,7 @@ GPU-Plan §1 holds the general list: the ISA guides, the machine-readable ISA, a
 - **The RDNA 3 ISA guide** (GFX11), and the RDNA 3 entries of AMD's machine-readable ISA XML.
 - **amdgpu's code for this target:**
   - the SOC21 path, `gfx_v11_0`, `gmc_v11_0`, `sdma_v6_0` and `ih_v6_*`;
-  - `psp_v13_0` with its APU variants, and `smu_v13_0_4` or `smu_v13_0_5`, whichever R1's versions name;
+  - `psp_v13_0_4` (MP0 13.0.4) or `psp_v13_0` (13.0.11), and `smu_v13_0_4_ppt`, which serves both MP1 candidates;
   - the DCN 3.1.x display code, for flips and the vertical blank only.
 - **Mesa:**
   - the register database `src/amd/registers/gfx11.json`;
@@ -154,7 +154,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 - **Code layout follows GPU-Plan §4.2–§4.3.**
   - A driver assembly beside `OsNet.Drivers`, built only on ports and capabilities.
   - IP discovery selects one implementation per IP block and version.
-  - Registers and packets are generated from the kernel's headers or Mesa's `gfx11.json`; R2 picks which. Hand-written offsets are not allowed.
+  - Registers and packets are generated: registers from the kernel's `asic_reg` headers, PM4 packets from Mesa's packet tables, SDMA packets and MQDs from the kernel (R2's recommendation, §9). Hand-written offsets are not allowed.
   - The nucleus learns nothing about GPUs.
 - **The AMD backend implements the existing backend interface.** The front end, swapchains and samples stay unchanged. Where the interface turns out Venus-shaped, it is fixed in the interface, not worked around in the backend (GPU-Plan §4.0). The host picks the backend by the device present: Venus with virtio-gpu-gl, AMD with the 780M.
 - **GPU-Plan §4.5a holds.** Device-visible memory never lives on the GC heap, and nothing is allocated per frame or per submission. The baselines get device entries.
@@ -171,7 +171,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 - **Hard stops come back on their own.** Before any stage that starts GPU engines (R6 on), A6's hardware watchdog must be in place: a GPU that wedges the memory fabric stops the CPU too, and only a hardware watchdog brings that back. Until then, every risky run uses `reload --trial`, and the user is told that a power cycle may be needed.
 - **One agent drives the device at a time.** Device runs take a host-side lock, as the QEMU tiers do (`.tmp/qemu-tiers.lock`). The lock's name is an implementation decision recorded in Engineering-Notes.
 - **Bring-up is logged exchange by exchange.** That covers each register handshake, each PSP command and its status, and each SMU message and its response. A step stops at the first unexpected answer instead of guessing (GPU-Plan §6). The log reaches the development machine through the admin service, and across a reset through A6's crash record.
-- **The GPU's state at start is known.** A driver that finds the GPU initialised (after an in-place reload) resets it, with the APU's reset method from R2, or knows it is safe to reuse. A scratch-register marker says "initialised by os.net" (GPU-Plan §4.5). R6 proves the cycle start → reload → start, and the trial reset back to the stick.
+- **The GPU's state at start is known.** A driver that finds the GPU initialised (after an in-place reload) resets it, with the APU's reset method from R2, or knows it is safe to reuse. A marker says "initialised by os.net" (GPU-Plan §4.5); not in a GC scratch register, which cannot be read before the graphics core is powered up, but in os.net's reload hand-off or crash record (R2). R6 proves the cycle start → reload → start, and the trial reset back to the stick.
 - **GFXOFF and power gating.** On an APU the RLC may power the graphics core down when idle, and registers then read garbage. The driver tells the SMU to keep it on before touching the graphics core. Re-enabling it is a later power stage.
 
 ### 4.4 Isolation
@@ -263,13 +263,41 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 
 - **Firmware as the one non-IL input** (GPU-Plan §8). Assumed yes, since the GPU does not run without it. The user confirms before R6.
 - **The compiler route** (§3.3). R3 has measured it (§10). It recommends B as the interim and A after it, with RADV's ABI. The decision now awaits the user, before R8.
-- **Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.
+- ~~**Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.~~ R2 recommends a split ([GPU-Device-Bringup.md](GPU-Device-Bringup.md) §6): registers from the kernel's `asic_reg` headers, chosen per block by the discovery version and emitted as offset and base index; PM4 packets from Mesa's `cp_pm4_table_data_gfx11.json` plus the four KIQ packets from the kernel's `nvd.h`; SDMA packets from `sdma_v6_0_0_pkt_open.h`; MQDs from `v11_structs.h`; the PSP, discovery and SMU interfaces ported by hand. All MIT. `gfx11.json` covers only the GC registers a user-mode driver writes, so it is a cross-check, not a source. R5 builds the generator on this unless the user decides otherwise.
+- **ASD and MES** (R2's open questions): whether the PSP needs the ASD trusted application loaded, and whether the RLC and CP run without MES firmware. R6 tries without both first; each joins the firmware manifest only if the device needs it.
 - **Device-local versus host-visible heaps and their caching** (§3.5). R5 decides by measurement.
 - **The device lock's form,** and whether GPU suites join `DeviceTest` or form a tier of their own.
 - **Where the hand assembler lives,** and whether the managed compiler's encoder later replaces it.
 - **OS-Plan decision records** for each stage, as GPU-Plan's milestones had.
 
 ## 10. Results
+
+**R2 result (spike, 2026-12-02).** amdgpu's bring-up of this APU, read from Linux v7.3 for both candidate versions (GC 11.0.1 and 11.0.4), is written out with a citation per step in [GPU-Device-Bringup.md](GPU-Device-Bringup.md). Nothing in it has run on the device.
+
+- **The sequence** (Bringup §2):
+  1. Discovery: wait for `MP0_SMN_C2PMSG_33` bit 31; the table is the carve-out's top 64 KiB (10 KiB used), read through the `MM_INDEX`/`MM_DATA` window; every register is a discovery base plus an offset.
+  2. NBIO: init registers, HDP remap, doorbell aperture. HDP flushes are skipped on an x86-64 APU: the CPU maps the carve-out at its physical address (`MMMC_VM_FB_OFFSET`), write-combined, not through BAR 0.
+  3. GMC: read the frame-buffer window the firmware set, never write it; reserve the firmware framebuffer at offset 0 and the firmware region at the top; program MMHUB only (system aperture over the carve-out, VMID 0, TLB and L2).
+  4. IH: one 256 KiB ring in the carve-out.
+  5. PSP: no secure OS to load (the platform's is running); KM ring through `C2PMSG_64/67/69/70/71`; `LOAD_TOC` returns the TMR size; `SETUP_TMR` in the carve-out; `LOAD_IP_FW` for SDMA, CP PFP/ME/MEC, IMU, then RLC; `AUTOLOAD_RLC`.
+  6. SMU: firmware-flags check, version check, then **`EnableGfxImu`**, which powers the graphics core up through the IMU; a driver table for temperatures.
+  7. GFX: wait for the RLC's bootload status, then the GC hub, golden registers, clear-state buffer, doorbell ranges, CP unhalt, queues.
+  8. SDMA 6.0: direct ring registers.
+
+  Skipped: MES, display (DCN init and DMCUB), VCN, JPEG, every trusted application (ASD, HDCP, DTM), and late init's gating and GFXOFF.
+- **What differs between the candidates:** the PSP's code file (`psp_v13_0_4.c` or `psp_v13_0.c`) and register header, the SMU mailbox's register definitions, and the `gc_11_0_x` firmware. The ring protocol, messages, golden settings, reset method and the CP's firmware architecture are the same.
+- **The CP firmware is F32, not RS64,** on both candidates (v1.0 headers). AM's RS64 MEC path does not apply.
+- **GFXOFF** (Bringup §3): the core is powered only after `EnableGfxImu`, and amdgpu touches no GC register, not even the GC hub, before the RLC autoload completes. amdgpu sends no `DisallowGfxOff` at init: GFXOFF stays disallowed until late init allows it. os.net never allows it until the power stage, and sends `DisallowGfxOff` after a reload.
+- **Reset** (Bringup §4): mode 2, the SMU message `GfxDeviceDriverReset` with argument 2; there is no PSP mode-1 reset for these versions. On an APU amdgpu never resets at init and relies on the previous instance's clean shutdown (`amdgpu_pci_shutdown()`). After a crash, os.net destroys a live PSP ring, resets mode 2 and runs the whole sequence. Whether the display survives a mode-2 reset is not in the source; R4 measures it after R6.
+- **Firmware** (Bringup §5): six files either way, about 1.1 MB: the PSP TOC, PFP, ME, MEC, RLC, IMU, and `sdma_6_0_1`. Sizes and SHA-256 are recorded for the R6 manifest. The PSP TOC/TA and IMU files are the same bytes for both candidates. There is no SMU file: the PMFW comes with the system BIOS. `LICENSE.amdgpu` allows binary redistribution with the notice, and forbids reverse engineering and disassembly. os.net reads only the container headers amdgpu parses.
+- **Register source:** a split, §9.
+- **Risks** (Bringup §8):
+  - the PSP gets only a closed list of commands;
+  - `psp_v13_0.c`'s SPI-ROM, USB-C firmware, memory-training and boot-config functions are never ported;
+  - the TMR is never reused;
+  - the scanout stays up only while the system aperture keeps covering the carve-out, and no DMCUB, Z-state or unload message is ever sent.
+- **For R1** (Bringup §9): all IP versions and instance counts; `RCC_CONFIG_MEMSIZE`; the FB location and offset against the UEFI memory map; the PSP's sOS-alive, ready and ring-size registers; the SMU's firmware flags; whether GC answers at boot; whether the scanout surface sits at the carve-out's offset 0; BAR sizes.
+- **For R6:** whether the RLC and CP run without MES firmware; whether ASD is needed; `SETUP_TMR` after a crash.
 
 **R3 result (spike, 2026-12-02).** The image's shaders are few, small and static, and the host's RADV compiles every one of them for gfx1103 with no such GPU present. The tables are in [GPU-Shader-Census.md](GPU-Shader-Census.md).
 
