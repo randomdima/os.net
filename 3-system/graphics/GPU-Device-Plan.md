@@ -59,7 +59,7 @@ GPU-Plan §1 holds the general list: the ISA guides, the machine-readable ISA, a
 - **Mesa:**
   - the register database `src/amd/registers/gfx11.json`;
   - ACO's GFX11 support and addrlib's GFX11 swizzle modes;
-  - RADV's forced-family, null-winsys mode, which compiles for a GPU that isn't present (R3).
+  - the amdgpu drm-shim (`src/amd/drm-shim`), under which RADV compiles for a GPU that isn't present (R3). It replaced the forced-family null winsys, which Mesa removed.
 - **tinygrad's AM.** It supports GFX11 discrete parts. Its order of steps and its use of kernel queues still apply, but its PSP and reset paths are for discrete GPUs.
 
 ## 2. Goal and success criteria
@@ -117,7 +117,13 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
     - it is temporary work that A removes.
 - **C. A mechanical translation of ACO to C#.** ACO is roughly 100k lines of C++ built around NIR, which would have to come too. It is the size of A without A's design freedom. Not recommended.
 
-**Recommendation: decide after R3.** If R3 finds the image's pipelines few and their RADV variants enumerable, B is the interim and A follows from R8 against it. If not, A goes straight to the critical path, with compute (R8) before graphics (R10). Either way the backend keeps its own shader ABI explicit in one place, so switching between A and B touches neither the driver nor the front end.
+**Recommendation (R3, §10): B is the interim, and A follows from R8 against it, compute before graphics.**
+
+- **R3 found the image's pipelines few and enumerable:** 21 pipelines and 37 shaders, every state static, so there are no prologs or epilogs.
+- **The host's RADV compiles them for gfx1103 without the GPU.** It does this through Mesa's drm-shim: the forced-family null winsys named above was removed from Mesa.
+- **A adopts RADV's shader ABI,** so B's binaries stay its oracle.
+- **The backend keeps that ABI explicit in one place,** so switching between A and B touches neither the driver nor the front end.
+- **The user decides (§9).**
 
 ### 3.4 Display
 
@@ -256,7 +262,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 ## 9. Open decisions
 
 - **Firmware as the one non-IL input** (GPU-Plan §8). Assumed yes, since the GPU does not run without it. The user confirms before R6.
-- **The compiler route** (§3.3). The user decides on R3's numbers.
+- **The compiler route** (§3.3). R3 has measured it (§10). It recommends B as the interim and A after it, with RADV's ABI. The decision now awaits the user, before R8.
 - **Register source:** the kernel's headers or Mesa's `gfx11.json`. R2 recommends.
 - **Device-local versus host-visible heaps and their caching** (§3.5). R5 decides by measurement.
 - **The device lock's form,** and whether GPU suites join `DeviceTest` or form a tier of their own.
@@ -265,4 +271,110 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 
 ## 10. Results
 
-None yet.
+**R3 result (spike, 2026-12-02).** The image's shaders are few, small and static, and the host's RADV compiles every one of them for gfx1103 with no such GPU present. The tables are in [GPU-Shader-Census.md](GPU-Shader-Census.md).
+
+- **Census.**
+  - **19 SPIR-V modules:** 5 compute, 7 vertex, 7 fragment; 13 from the samples, 6 from Blazor Native's renderer. `desktop`, `uidemo` and the other UI apps add none: they all draw through `UiRenderer`, which creates no compute pipelines.
+  - **Language:** 68 distinct opcodes and 23 `GLSL.std.450` functions in all; vkcompute needs 31 opcodes. Only the `Shader` capability, 32-bit types only, no calls (glslc's `-O` inlines). No atomics, subgroups, uniform buffers, derivatives other than implicit-LOD sampling, MSAA, geometry or tessellation.
+  - **21 pipelines, 37 shaders:**
+    - 5 compute: vector_add, reduce, mandelbrot (shared by `vkcompute` and `mandelbrot`), text3d, textures' pattern;
+    - 16 graphics: triangle, cubes ×2, textures, and the UI's 12, which are 3 kinds × 4 values of one specialisation constant.
+  - **State:**
+    - one colour format (`B8G8R8A8_UNORM`), one depth format (D32_SFLOAT, cubes only), one sample;
+    - static vertex input; triangle lists;
+    - viewport and scissor the only dynamic state.
+  - **The UI engine beyond the samples** (none of it new hardware): vertex pulling from storage buffers in both stages, two descriptor sets, a specialisation constant, `discard`, premultiplied blending, an R8 2D-array atlas read with `texelFetch`, timestamps.
+  - **The UI's 12 pipelines are made lazily.** The 34 reference pages make 10 of them; no page draws a glyph or an image under both a rounded clip and a transform.
+- **Route B works, through Mesa's drm-shim, not the null winsys §3.3 names.**
+  - **The null winsys is gone.** Mesa removed the forced-family null winsys: 26.2.6 answers `AMD_FORCE_FAMILY=<family> has been removed. Please use AMDGPU drm-shim now.`
+  - **The drm-shim replaces it.** It is an `LD_PRELOAD` library that fakes the amdgpu kernel driver with ioctls that do nothing. Its device table has `phoenix`, which is CHIP_PHOENIX and gfx1103. Mesa's `ac_gpu_info.c` maps Hawk Point, the device's `1002:1900`, to the same chip.
+  - **Fedora does not package the shim,** and meson is not on the host. It was built by hand from the release tarball of the host's Mesa (Engineering-Notes has the recipe).
+  - **What worked:**
+    - `LD_PRELOAD=libamdgpu_noop_drm_shim.so AMDGPU_GPU_ID=phoenix VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.x86_64.json vulkaninfo --summary` lists one device, `RADV PHOENIX`.
+    - With `RADV_DEBUG=shaders,shaderstats,prologs,epilogs,metashaders,nocache` added, the samples' own assemblies ran unmodified on stock .NET, as the reference renderer runs them: `dotnet triangle.dll 1 --offscreen --frame 40 --size 640x400 --dump F`, and the same for cubes, textures, mandelbrot, text3d and `vkcompute all`.
+    - The same worked for `htmlview` over all 34 reference pages.
+    - The runs printed every shader's NIR, ACO IR, disassembly with encodings, and statistics.
+    - Nothing executes. Frames come back blank and `vkcompute` reports a mismatch, so the host can compile but cannot check results.
+  - **A C# probe** (Vortice, like the samples) re-created the UI's 12 pipelines with `UiRenderer`'s exact state. RADV's pipeline hashes matched those the pages produced. Through it:
+    - `VK_KHR_pipeline_executable_properties` gave statistics and NIR, ACO IR and assembly text per stage;
+    - `VK_KHR_pipeline_binary` gave one blob per shader: about 790 B of RADV's `radv_shader_binary` header (`ac_shader_config`, `radv_shader_info`), then the code.
+  - **What comes out:**
+    - all shaders wave64;
+    - no spills, no scratch; at most 80 VGPRs (text3d), 48 in the UI;
+    - code size about 30 KB for the samples (26.5 KB of it text3d) and 86 KB for the UI (quad's fragment shaders 16–18 KB each, 3200–3650 instructions, about 125 branches);
+    - every vertex shader an NGG shader;
+    - zero prologs and epilogs, because nothing makes vertex input or colour state dynamic;
+    - about 150 KB in pipeline-binary form for the whole image.
+  - **RADV's own meta shaders** were also compiled, for clears by drawing, buffer-to-image copies by drawing, the read-back and a metadata fill: 6 shaders, 2.2 KB.
+- **What RADV's ABI couples a backend to** (census §5).
+  - **User SGPRs:** one 32-bit descriptor-set pointer per set used, and push constants inlined as user SGPRs (every census pipeline). The high address half is fixed at `0xFFFF8000`, so descriptor sets and vertex-buffer tables must live in RADV's 4 GiB window.
+  - **Descriptor sizes and layout:** buffer 16 B, image 32 B, sampler 16 B, combined 64 B, packed in binding order.
+  - **Vertex fetch inside the vertex shader,** from one buffer descriptor per binding.
+  - **GFX11's attribute ring,** reached through RADV's ring table at the vertex shader's `s[0:1]`.
+  - **The register state** that RADV derives from `ac_shader_config` and `radv_shader_info`. Both are C structs serialised raw, so their layout is that of one Mesa version.
+- **Variants for route B:** 21 pipelines, 37 shader binaries.
+  - **The key** is each pipeline's SPIR-V, specialisation data and state. It must be computed the same way on the device and in the capture.
+  - **Capture.** The dependable capture records what the apps actually create. The front end would record create-infos during the Venus test runs, and a host tool would replay them on the shim and extract binaries with `VK_KHR_pipeline_binary`. On top of that goes an explicit list for the variants no run reaches (today glyph and image with both tests).
+  - **RADV's meta shaders are not needed.** The backend's copies and clears are its own: SDMA, CP DMA and colour-block clears, which route A needs too.
+- **Route A's size** (file sizes from Mesa 26.2.6).
+  - **Compute (vkcompute, then text3d and pattern): 59, then 109, distinct ISA opcodes.** It needs:
+    - a SPIR-V front end for 54 opcodes (Mesa's `spirv/spirv_to_nir.c`, `vtn_variables.c`, `vtn_cfg.c`, `vtn_alu.c`, `vtn_glsl450.c`: 14.6k lines for the whole language);
+    - divergence analysis (`nir_divergence_analysis.c`, 1.7k);
+    - instruction selection for that subset (`instruction_selection/aco_select_nir_alu.cpp` 4.0k, `aco_select_nir_intrinsics.cpp` 5.1k, `aco_select_nir.cpp` 1.7k, setup and helpers 2.6k);
+    - the IR (`aco_ir.h`/`.cpp` 4.6k);
+    - liveness and register allocation (`aco_live_var_analysis.cpp` 0.7k, `aco_register_allocation.cpp` 4.3k); no spilling (`aco_spill.cpp`, 2.0k, not needed);
+    - lowering: phis, CSSA, exec masks and branches (`aco_lower_phis`, `aco_lower_to_cssa`, `aco_insert_exec_mask`, `aco_lower_branches`: 2.6k), `aco_lower_to_hw_instr.cpp` 3.0k;
+    - counter waits and hazards (`aco_insert_waitcnt.cpp` 1.2k, the GFX11 part of `aco_insert_NOPs.cpp` 2.1k);
+    - the encoder, generated from the ISA XML (`aco_assembler.cpp` 1.9k).
+
+    The optimiser and schedulers (`aco_optimizer*.cpp` 7.1k, `aco_scheduler*.cpp` 2.5k), `s_delay_alu` (a scheduling hint, `aco_insert_delay_alu.cpp`) and clauses can wait. Estimate: 10–14k lines of C#.
+  - **Samples' graphics: +22 opcodes.** It adds:
+    - NGG lowering for a vertex shader without culling or streamout: position and primitive exports, outputs stored to the attribute ring (`ac_nir_lower_ngg.c` 1.9k, `ac_nir_prerast_utils.c` 1.4k);
+    - fragment input interpolation with `lds_param_load`/`v_interp_*`, colour export with format packing, `discard` (`ac_nir_lower_ps_early.c`/`late.c` 1.3k);
+    - whole-quad mode for implicit-LOD sampling;
+    - image sample, load and store descriptors (`ac_nir_lower_tex_coords.c` 0.6k);
+    - our own ABI lowering in place of RADV's (`radv_nir_lower_abi.c`, `radv_nir_lower_vs_inputs.c`, `radv_nir_lower_descriptors.c`: 1.8k; `radv_shader_args.c` 1.1k).
+
+    Estimate: +5–8k lines.
+  - **The UI: +22 opcodes, no new class.** Its shaders are mostly the same operations in volume: 3.6k-instruction shaders that test the quality and compile time of register allocation, but need no spilling.
+  - **Total to the UI: 15–22k lines,** against ACO's 57.6k lines of C++ plus the NIR and `ac_nir` code it stands on (17.7k for `ac_nir`).
+- **The managed wave interpreter (GPU-Plan §7) for the compute subset.** About 2–3k lines. It needs:
+  - a decoder for SOP1/SOP2/SOPC/SOPK/SOPP, SMEM, VOP1/VOP2/VOP3/VOPC, DS and MUBUF (MIMG store for pattern) in wave64;
+  - the state: SGPRs, VGPRs, EXEC, VCC, SCC, M0 and the float mode;
+  - LDS and `s_barrier` across the four waves of a 256-invocation workgroup (reduce);
+  - buffer descriptors decoded for SMEM and MUBUF (base, stride, records, `offen`/`idxen`);
+  - the scheduling words as no-ops;
+  - the transcendentals within a tolerance, since the hardware's are approximate too.
+
+  Graphics stages are outside it: they need the fixed-function rasteriser.
+- **Recommendation for §3.3: B as the interim, A after it, compute first.**
+  - **Why B first:**
+    - the set is small and closed: 21 pipelines, about 116 KB of code, every state static, no prologs or epilogs;
+    - the host compiles it for gfx1103 today without the GPU;
+    - it takes the compiler, 15–22k lines to the UI, off the critical path of R8–R12;
+    - bring-up bugs and compiler bugs are debugged apart;
+    - A gets an instruction-for-instruction oracle, with statistics, NIR and ACO IR beside it.
+  - **Conditions:**
+    - **Mesa is pinned.** The host's `mesa-vulkan-drivers` follows Fedora's updates. The capture step checks the version and fails clearly on a mismatch; otherwise the shim and RADV are built from the pinned Mesa source as a prerequisite.
+    - **The drm-shim joins `prerequisites.targets`.**
+    - **Capture comes from recorded runs plus an explicit list.** A key missing at run time fails the app's pipeline creation with a clear error, never with a wrong shader.
+    - **A adopts RADV's ABI** (user SGPRs, descriptor layout, address window, ring table), so B's binaries stay its oracle and the backend does not change at the switch.
+  - **Cost of each route to "vkcompute on the device"** (after R7):
+    - **B:**
+      - the shim prerequisite;
+      - a pipeline recorder in the front end;
+      - a replay and extraction tool with a parser for `ac_shader_config` and the user-SGPR locations: about 1k lines of C#;
+      - the backend's compute ABI: descriptor sets as RADV lays them out, the address window, `COMPUTE_USER_DATA` from the user-SGPR locations, `RSRC1/2/3`: about 1k lines.
+
+      One stage.
+    - **A:** compiler v1 (10–14k lines) and the interpreter (2–3k), plus the same compute ABI. Several stages, and the long pole.
+  - **Cost to "uidemo on the device":**
+    - **B adds** the graphics ABI: the NGG vertex-shader and fragment-shader registers that RADV derives in `radv_pipeline_graphics.c` and `radv_cmd_buffer.c`, the attribute ring and ring table, vertex-buffer tables, the 64-byte combined descriptor. That is 2–3k lines, which A needs as well.
+    - **A adds** a further 5–8k lines of compiler on top of that.
+  - **What switching from B to A touches:**
+    - the backend's shader source, behind one interface: a lookup by key becomes a compile;
+    - the build loses the shim, the Mesa pin, the capture step and the binaries in the image;
+    - the front end's recorder stays, as the compiler's test corpus.
+
+    With RADV's ABI kept, the driver, the descriptor writer, the register emission and the front end are untouched. A later, simpler ABI of our own changes the backend's ABI module only.
+- **Built and kept:** nothing. The shim, the census programs and the probe were throwaway, in `.tmp/`. The route awaits the user's decision (§9).
