@@ -91,11 +91,11 @@ namespace OsNet.Kernel.Platform
 
             bool probe = CommandLine.Option("fch") == "probe";
             if (probe && (decode & DecodeTimerEnable) == 0)
-                Write(mmio, Pm + DecodeEn, decode | DecodeTimerEnable);
+                WriteByte(mmio, Pm + DecodeEn, (byte)(s_foundDecode0 | DecodeTimerEnable));
             ReportWatchdog(mmio, (isa & MmioEn) != 0, (Read(mmio, Pm + DecodeEn) & DecodeTimerEnable) != 0);
             if (probe)
             {
-                Write(mmio, Pm + DecodeEn, decode);
+                WriteByte(mmio, Pm + DecodeEn, s_foundDecode0);
                 Write(mmio, Pm + ResetStatus, status);
                 Log.WriteLine("  fch: probed (fch=probe): PMx00 put back, the reset status cleared");
             }
@@ -248,7 +248,9 @@ namespace OsNet.Kernel.Platform
             Log.Write(" WDTx04 ");
             Log.WriteHexShort(count & 0xFFFF);
             Log.Write(timerEnabled ? "; PMx00[7] set" : "; PMx00[7] clear");
-            Log.Write((control & Disabled) != 0 ? ", disabled (WDTx00[3])" : ", usable");
+            Log.Write((control & Disabled) == 0 ? ", usable"
+                : timerEnabled ? ", disabled (WDTx00[3])"
+                : ", off while PMx00[7] is clear (WDTx00[3])");
             Log.Write((control & Run) != 0 ? ", running" : ", stopped");
             Log.Write((control & ActionPowerOff) != 0 ? ", action power-off" : ", action reset");
             Log.WriteLine((control & Fired) != 0 ? ", fired since power-on" : "");
@@ -282,14 +284,49 @@ namespace OsNet.Kernel.Platform
 
         private static void WriteResetCauses(uint status)
         {
-            if ((status & (1u << 16)) != 0) Log.Write(" the reset pin");
-            if ((status & (1u << 18)) != 0) Log.Write(" 0xcf9=4 (INIT)");
-            if ((status & (1u << 19)) != 0) Log.Write(" 0xcf9=6 (reset)");
-            if ((status & (1u << 20)) != 0) Log.Write(" 0xcf9=0xe (full reset)");
-            if ((status & (1u << 24)) != 0) Log.Write(" the boot-fail timer");
-            if ((status & (1u << 25)) != 0) Log.Write(" the watchdog");
-            if ((status & (1u << 29)) != 0) Log.Write(" a failed warm-reset handshake");
+            bool first = true;
+            for (int bit = 0; bit < 32; bit++)
+            {
+                if ((status & (1u << bit)) == 0)
+                    continue;
+                Log.Write(first ? " " : " | ");
+                first = false;
+                string cause = ResetCause(bit);
+                if (cause != null)
+                    Log.Write(cause);
+                else
+                {
+                    Log.Write("bit ");
+                    Log.WriteDecimal((ulong)bit);
+                }
+            }
         }
+
+        /// <summary>PMxC0's bits (S5/reset status; the meanings Linux's <c>s5_reset_reason_txt</c> gives); null where none is known.</summary>
+        private static string ResetCause(int bit) => bit switch
+        {
+            0 => "the thermal-trip pin",
+            1 => "the power button held 4 s",
+            2 => "the shutdown pin",
+            4 => "a remote ASF power-off",
+            9 => "the CPU's thermal limit",
+            16 => "the reset pin",
+            17 => "a software PCI reset",
+            18 => "0xcf9=4 (INIT)",
+            19 => "0xcf9=6 (reset)",
+            20 => "0xcf9=0xe (full reset)",
+            21 => "an ACPI power-state transition",
+            22 => "the keyboard reset pin",
+            23 => "a CPU shutdown (triple fault)",
+            24 => "the boot-fail timer",
+            25 => "the watchdog",
+            26 => "a remote ASF reset",
+            27 => "a sync flood (uncorrected error)",
+            29 => "a failed warm-reset handshake with MP1",
+            30 => "a parity error",
+            31 => "a software sync flood",
+            _ => null,
+        };
 
         private static uint Read(byte* registers, ulong offset) => Volatile.Read(ref *(uint*)(registers + offset));
 
