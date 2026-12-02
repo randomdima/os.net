@@ -28,6 +28,11 @@ namespace OsNet.Kernel.Diagnostics
         /// </summary>
         public const ulong DefaultBase = 0x0400_0000;
         public const string PreviousLogPath = "boot():/system/previous-boot.log";
+        /// <summary>
+        /// Where the record's log goes when a reload handed over its own <see cref="PreviousLogPath"/>: the boot before the
+        /// reload's nucleus, when that nucleus kept no record (an image older than A6, as the device's stick may be).
+        /// </summary>
+        public const string RecordLogPath = "boot():/system/boot-record.log";
         /// <summary>The log tail each slot keeps: a boot's last minutes with a hang dump of 16 CPUs, in a 516 KiB window.</summary>
         public const ulong TextBytes = 256 * 1024;
 
@@ -79,7 +84,7 @@ namespace OsNet.Kernel.Diagnostics
 
         /// <summary>
         /// Once native memory can be allocated, before the GC: reports the previous boot's record and serves its log as
-        /// <see cref="PreviousLogPath"/>, unless a reload handed that file over.
+        /// <see cref="PreviousLogPath"/>, or as <see cref="RecordLogPath"/> when a reload handed that file over.
         /// </summary>
         public static void Recover()
         {
@@ -106,17 +111,10 @@ namespace OsNet.Kernel.Diagnostics
                 file[length] = 0;
                 Log.Write("  previous boot: ");
                 Log.WriteAscii(file + summary);
-                if (handedOver)
-                {
-                    Log.WriteLine("; the reload handed over its log");
-                    NativeHeap.Free(file);
-                    return;
-                }
-                Log.Write("; its log is ");
-                Log.WriteLine("/system/previous-boot.log");
+                Log.WriteLine(handedOver ? "; the reload handed over its own log, this one is /system/boot-record.log" : "; its log is /system/previous-boot.log");
                 file[length++] = (byte)'\n';
                 length += BootRecordFormat.Linearize(previous, text, file + length, capacity - length);
-                BootModules.AddFile(PreviousLogPath, file, length);
+                BootModules.AddFile(handedOver ? RecordLogPath : PreviousLogPath, file, length);
             }
         }
 

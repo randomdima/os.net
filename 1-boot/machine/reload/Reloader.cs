@@ -78,6 +78,8 @@ namespace OsNet.Kernel.Reload
         /// <summary>Frames this nucleus gave the handover: freed if the reload is refused or cancelled.</summary>
         private static readonly List<(ulong Physical, ulong Frames)> s_owned = new List<(ulong, ulong)>();
         private static bool s_prepared;
+        /// <summary>The new boot's software watchdog timeout (<see cref="WatchdogPolicy.SoftwareSeconds"/>), 0 for none.</summary>
+        private static ulong s_nextWatchdogSeconds;
         private static ulong s_trampoline;
         private static ulong s_apEntryOffset;
         private static ulong s_block;
@@ -128,7 +130,9 @@ namespace OsNet.Kernel.Reload
             string refusal;
             try
             {
-                refusal = Build(new string(commandLine, 0, length));
+                string line = new string(commandLine, 0, length);
+                refusal = Build(line);
+                s_nextWatchdogSeconds = WatchdogPolicy.SoftwareSeconds(line);
             }
             catch (Exception e)
             {
@@ -183,6 +187,7 @@ namespace OsNet.Kernel.Reload
             BootRecord.End(BootCause.Reload);
             WritePreviousLog();
             QuiesceDevices();
+            Platform.AmdFch.HandOverWatchdog(s_nextWatchdogSeconds);
             Cpu.DisableInterrupts();
             Smp.HandOver(&Leave);
         }

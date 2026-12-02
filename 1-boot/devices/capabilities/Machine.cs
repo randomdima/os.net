@@ -1,6 +1,7 @@
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Boot;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Platform.Acpi;
 using OsNet.Kernel.Time;
@@ -10,7 +11,8 @@ namespace OsNet.Kernel.Platform
     /// <summary>Stopping the machine, for the recovery shell, the test runs and the host's <c>IPowerControl</c>.</summary>
     /// <remarks>
     /// Each way is tried in turn, the next only if the machine is still running a moment later, and each attempt is
-    /// logged: on a machine without a serial port, the screen is all there is to tell which one failed.
+    /// logged: on a machine without a serial port, the screen is all there is to tell which one failed. The boot record
+    /// keeps those lines across the reset (Remote-Diagnostics-Plan.md A6).
     /// </remarks>
     internal static unsafe class Machine
     {
@@ -34,6 +36,7 @@ namespace OsNet.Kernel.Platform
             BootRecord.End(BootCause.PowerOff);
             Log.WriteLine("os.net: powering off");
             Stop();
+            AmdFch.StopWatchdogIfRunning("powering off");
             if (AcpiPower.TryEnterS5())
             {
                 Tsc.SpinMicroseconds(PowerOffSettleMicroseconds);
@@ -47,22 +50,34 @@ namespace OsNet.Kernel.Platform
         }
 
         /// <summary>The FADT's reset register, then the chipset's 0xCF9, then the 8042's reset line where one answered, then a triple fault.</summary>
-        /// <remarks>A clean end in the boot record unless a failure sealed it first; the caches are written back before the first attempt, so the record survives.</remarks>
+        /// <remarks>
+        /// <para>A clean end in the boot record unless a failure sealed it first; the caches are written back before the first
+        /// attempt, so the record survives.</para>
+        /// <para>A running FCH watchdog is stopped first: whether a reset stops it is not known (Tech-Debt S98), and the next
+        /// boot, the stick's own, may never feed it. The triple fault at the end resets whatever the ways before it did.</para>
+        /// <para>Test switches: <c>reboot.via=cf9</c> starts at 0xCF9, <c>reboot.via=triple</c> goes straight to a triple
+        /// fault.</para>
+        /// </remarks>
         public static void Reboot()
         {
             BootRecord.End(BootCause.Reboot);
-            Log.WriteLine("os.net: rebooting");
+            bool viaCf9 = CommandLine.HasFlag("reboot.via=cf9"), viaTriple = CommandLine.HasFlag("reboot.via=triple");
+            Log.WriteLine(viaTriple ? "os.net: rebooting (reboot.via=triple)" : viaCf9 ? "os.net: rebooting (reboot.via=cf9)" : "os.net: rebooting");
             Stop();
-            if (AcpiPower.TryReset())
+            AmdFch.StopWatchdogIfRunning("rebooting");
+            if (!viaCf9 && !viaTriple && AcpiPower.TryReset())
             {
                 Tsc.SpinMicroseconds(SettleMicroseconds);
                 Log.WriteLine("os.net: still running after the ACPI reset register; trying 0xcf9");
             }
-            Cpu.Out8(ResetControl, FullReset);
-            Tsc.SpinMicroseconds(10);
-            Cpu.Out8(ResetControl, StartReset);
-            Tsc.SpinMicroseconds(SettleMicroseconds);
-            if (Drivers.Ps2Keyboard.IsPresent)
+            if (!viaTriple)
+            {
+                Cpu.Out8(ResetControl, FullReset);
+                Tsc.SpinMicroseconds(10);
+                Cpu.Out8(ResetControl, StartReset);
+                Tsc.SpinMicroseconds(SettleMicroseconds);
+            }
+            if (!viaTriple && Drivers.Ps2Keyboard.IsPresent)
             {
                 Log.WriteLine("os.net: still running after 0xcf9; trying the 8042's reset line");
                 Cpu.Out8(KeyboardControllerCommand, PulseResetLine);

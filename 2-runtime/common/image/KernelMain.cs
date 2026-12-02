@@ -203,7 +203,7 @@ namespace OsNet.Kernel
             Machine.PowerOff();
         }
 
-        /// <summary>The RAM the memory map hands out in any form: the same in every boot of the machine, reloads included (Remote-Diagnostics-Plan.md A4).</summary>
+        /// <summary>The RAM the memory map hands out in any form: the same in every boot of the machine, reloads included (Remote-Diagnostics-Plan.md A4); with <c>memmap</c>, every entry and its Limine type.</summary>
         private static void ReportMemoryMap()
         {
             var memmap = (MemmapResponse*)s_boot->Memmap.Response;
@@ -223,6 +223,21 @@ namespace OsNet.Kernel
             Log.Write(" KiB of it bootloader-reclaimable, ");
             Log.WriteDecimal(memmap->EntryCount);
             Log.WriteLine(" entries");
+            if (!CommandLine.HasFlag("memmap"))
+                return;
+            for (ulong i = 0; i < memmap->EntryCount; i++)
+            {
+                MemmapEntry* entry = memmap->Entries[i];
+                Log.Write("    ");
+                Log.WriteHex(entry->Base);
+                Log.Write("..");
+                Log.WriteHex(entry->Base + entry->Length);
+                Log.Write(" type ");
+                Log.WriteDecimal((ulong)entry->Type);
+                Log.Write(", ");
+                Log.WriteDecimal(entry->Length / 1024);
+                Log.WriteLine(" KiB");
+            }
         }
 
         private static void RequireResponses(BootRequests* boot)

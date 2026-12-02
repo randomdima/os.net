@@ -14,16 +14,19 @@ namespace OsNet.Kernel.Diagnostics
     /// NMI hang dump, sealed in the boot record and reset; so is a trial past its deadline, even with no thread able to run.
     /// </summary>
     /// <remarks>
-    /// <para>On for a reloaded boot on trial (<see cref="DefaultSeconds"/>), for its whole run, not just the trial; on any
-    /// boot with <c>watchdog=SECONDS</c>; off with <c>watchdog=off</c>. A boot with it on also resets after a panic.</para>
-    /// <para>It needs one CPU still taking interrupts: every CPU stuck with interrupts off is the FCH hardware watchdog's
-    /// case. The host is watched from its first feed until it ends; before that, a trial's deadline bounds it.</para>
-    /// <para>Test switches: <c>hang=cpu</c> spins a CPU with interrupts off, and <c>hang=host</c> blocks the host's
-    /// feeding thread, a few seconds after boot.</para>
+    /// <para>On for a reloaded boot on trial (<see cref="WatchdogPolicy.DefaultSeconds"/>), for its whole run, not just the
+    /// trial; on any boot with <c>watchdog=SECONDS</c>; off with <c>watchdog=off</c> (<see cref="WatchdogPolicy"/>). A boot
+    /// with it on also resets after a panic.</para>
+    /// <para>It needs one CPU still taking interrupts. Every CPU stuck with interrupts off, or a stalled memory fabric, is
+    /// the FCH hardware watchdog's case: <see cref="Platform.AmdFch"/> runs it while this one runs, fed by each passing
+    /// check, so it fires only when this one cannot. The host is watched from its first feed until it ends; before that, a
+    /// trial's deadline bounds it.</para>
+    /// <para>Test switches, a few seconds after boot: <c>hang=cpu</c> spins a CPU with interrupts off, <c>hang=host</c>
+    /// blocks the host's feeding thread, and <c>hang=all</c> stops every CPU with interrupts off in its next timer
+    /// interrupt, which only the hardware watchdog can end.</para>
     /// </remarks>
     internal static unsafe class Watchdog
     {
-        public const ulong DefaultSeconds = 10;
         private const ulong PeriodNanoseconds = 1_000_000_000;
         private const ulong PeriodMilliseconds = PeriodNanoseconds / 1_000_000;
         private const ulong TestHangDelayMilliseconds = 3000;
@@ -42,6 +45,8 @@ namespace OsNet.Kernel.Diagnostics
         private static int s_hostRunning;
         private static int s_fired;
         private static bool s_hangHost;
+        /// <summary><c>hang=all</c>: set once every CPU is to stop in its next timer interrupt.</summary>
+        private static int s_stopAll;
         private static int s_feeds;
 
         public static bool On => Volatile.Read(ref s_timeout) != 0;
@@ -49,17 +54,21 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>At boot, once every CPU is online and takes interrupts, after the trial started.</summary>
         public static void Start()
         {
-            ulong seconds = DefaultSeconds;
+            ulong seconds = WatchdogPolicy.DefaultSeconds;
             if (CommandLine.HasOption("watchdog"))
             {
                 if (!CommandLine.TryNumber("watchdog", out seconds) || seconds == 0)
                 {
                     Log.WriteLine("watchdog: off (watchdog=off)");
+                    Platform.AmdFch.StopWatchdogIfRunning("this boot runs no watchdog");
                     return;
                 }
             }
             else if (!Reload.TrialBoot.Active)
+            {
+                Platform.AmdFch.StopWatchdogIfRunning("this boot runs no watchdog");
                 return;
+            }
             ulong now = Tsc.Now;
             for (int i = 0; i < Scheduler.MaxCpus; i++)
                 s_beats.At[i] = now;
@@ -68,6 +77,7 @@ namespace OsNet.Kernel.Diagnostics
             Log.Write("watchdog: on: a CPU that takes no timer interrupt, or a host that stops feeding it, for ");
             Log.WriteDecimal(seconds);
             Log.WriteLine(" s resets the machine");
+            Platform.AmdFch.StartWatchdog(WatchdogPolicy.HardwareSeconds(seconds));
         }
 
         /// <summary>For <see cref="Timer.Arm"/>: no CPU's timer is set beyond the next whole second while the watchdog is on.</summary>
@@ -87,6 +97,8 @@ namespace OsNet.Kernel.Diagnostics
                 return;
             ulong now = Tsc.Now;
             Volatile.Write(ref s_beats.At[PerCpu.This->Index], now);
+            if (Volatile.Read(ref s_stopAll) != 0)
+                StopThisCpu();
             ulong due = Volatile.Read(ref s_nextCheck);
             if (now < due || Interlocked.CompareExchange(ref s_nextCheck, now + PeriodNanoseconds * Tsc.Frequency / 1_000_000_000, due) != due)
                 return;
@@ -134,6 +146,10 @@ namespace OsNet.Kernel.Diagnostics
             string hang = CommandLine.Option("hang");
             if (hang == "cpu")
                 Scheduler.Create(&SpinWithInterruptsOff, null, joinable: false);
+            else if (hang == "all" && On)
+                Scheduler.Create(&StopEveryCpu, null, joinable: false);
+            else if (hang == "all")
+                Log.WriteLine("watchdog test: hang=all ignored: the other CPUs stop in the watchdog's timer interrupts, and it is off");
             else if (hang == "host")
                 s_hangHost = true;
         }
@@ -151,6 +167,50 @@ namespace OsNet.Kernel.Diagnostics
                 Cpu.Pause();
         }
 
+        private static void StopEveryCpu(void* argument)
+        {
+            Scheduler.Sleep(TestHangDelayMilliseconds);
+            Log.Write("watchdog test: every CPU stops with interrupts off in its next timer interrupt (hang=all), ");
+            Log.WriteDecimal(Tsc.NanosecondsSinceBoot / 1_000_000);
+            Log.WriteLine(" ms after boot");
+            Volatile.Write(ref s_stopAll, 1);
+            Cpu.DisableInterrupts();
+            StopThisCpu();
+        }
+
+        /// <summary>One line per CPU, written whole so the lines of 16 CPUs do not interleave, then a spin that nothing ends.</summary>
+        private static void StopThisCpu()
+        {
+            char* line = stackalloc char[48];
+            int length = Append(line, 0, "watchdog test: cpu ");
+            length = AppendDecimal(line, length, (ulong)PerCpu.This->Index);
+            length = Append(line, length, " stopped\n");
+            Log.Write(line, length);
+            while (true)
+                Cpu.Pause();
+        }
+
+        private static int Append(char* line, int length, string text)
+        {
+            foreach (char c in text)
+                line[length++] = c;
+            return length;
+        }
+
+        private static int AppendDecimal(char* line, int length, ulong value)
+        {
+            char* digits = stackalloc char[20];
+            int count = 0;
+            do
+            {
+                digits[count++] = (char)('0' + (int)(value % 10));
+                value /= 10;
+            } while (value != 0);
+            while (count > 0)
+                line[length++] = digits[--count];
+            return length;
+        }
+
         private static void Check(InterruptFrame* frame, ulong now, ulong timeout)
         {
             bool stalled = false;
@@ -160,22 +220,29 @@ namespace OsNet.Kernel.Diagnostics
             stalled |= Late(Volatile.Read(ref s_hostFed), now, timeout);
             if (stalled)
                 Fire(frame, now, timeout);
+            else
+                Platform.AmdFch.FeedWatchdog();
             Reload.TrialBoot.ExpireIfDue();
         }
 
         private static bool Late(ulong at, ulong now, ulong timeout) => at != 0 && now > at && now - at > timeout;
 
         /// <summary>Logs what stalled, dumps every CPU and thread, seals the boot record and resets; once.</summary>
+        /// <remarks>
+        /// A CPU is named once it has missed two beats, not only past the timeout: a host stalled behind a stuck CPU (its
+        /// feeding thread queued there) can cross the timeout first, and the stuck CPU is then the cause to name.
+        /// </remarks>
         private static void Fire(InterruptFrame* frame, ulong now, ulong timeout)
         {
             if (Interlocked.Exchange(ref s_fired, 1) != 0)
                 return;
             ulong position = Log.HistoryEnd;
+            ulong stuck = 2 * PeriodNanoseconds * Tsc.Frequency / 1_000_000_000;
             int cpus = Scheduler.CpuCount;
             for (int i = 0; i < cpus; i++)
             {
                 ulong beat = Volatile.Read(ref s_beats.At[i]);
-                if (!Late(beat, now, timeout))
+                if (!Late(beat, now, stuck < timeout ? stuck : timeout))
                     continue;
                 Log.Write("watchdog: cpu ");
                 Log.WriteDecimal((ulong)i);
