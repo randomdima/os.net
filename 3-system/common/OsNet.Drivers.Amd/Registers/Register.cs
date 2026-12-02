@@ -44,6 +44,16 @@ namespace OsNet.Drivers.Amd.Registers
         public override string ToString() => IsPresent ? $"0x{Address:x}" : "absent";
     }
 
+    /// <summary>One entry of a generated golden table (<c>SOC15_REG_GOLDEN_VALUE</c>): the bits of <see cref="AndMask"/> take <see cref="OrMask"/>'s.</summary>
+    public readonly record struct GoldenSetting(Register Register, uint AndMask, uint OrMask, string Name)
+    {
+        /// <summary>Whether the register must be read first: a full mask replaces the value outright.</summary>
+        public bool ReadsFirst => AndMask != uint.MaxValue;
+
+        /// <summary><c>soc15_program_register_sequence()</c>'s value for a register that holds <paramref name="current"/>.</summary>
+        public uint Apply(uint current) => ReadsFirst ? (current & ~AndMask) | (OrMask & AndMask) : OrMask;
+    }
+
     /// <summary>A field of a register value by the generated <c>X__F_MASK</c> (in place) and <c>X__F__SHIFT</c> (amdgpu's <c>REG_GET_FIELD</c>, <c>REG_SET_FIELD</c>).</summary>
     public static class Field
     {

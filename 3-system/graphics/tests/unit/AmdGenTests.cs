@@ -162,6 +162,40 @@ namespace OsNet.Kernel.HostTests
             Assert.Contains("[Nothing]", Assert.Throws<FormatException>(() => Generate(Selected + "[Nothing]\nX\n")).Message);
         }
 
+        /// <summary>
+        /// <c>golden</c>: a file's soc15_reg_golden tables as methods over a block's registers, each register one the
+        /// block selects, its masks as written; a table or register that is not there is refused.
+        /// </summary>
+        [Fact]
+        public void GoldenTablesBecomeMethodsOverTheBlocksRegisters()
+        {
+            string upstream = Upstream + "\nfile up a/golden.c -\ngolden XGolden XRegisters a/golden.c\n";
+            var files = new Dictionary<string, string>(Files)
+            {
+                ["a/golden.c"] = Notice + """
+                    #include "x.h"
+                    static const struct soc15_reg_golden golden_x[] =
+                    {
+                        SOC15_REG_GOLDEN_VALUE(GC, 0, regSTATUS, 0xffff0000, 0x00120000),
+                        SOC15_REG_GOLDEN_VALUE(GC, 0, regBOOT, 0xffffffff, 0x00000001)
+                    };
+                    static const struct soc15_reg_golden golden_y[] = {
+                        SOC15_REG_GOLDEN_VALUE(GC, 0, regMISSING, 0x1, 0x1)
+                    };
+                    """,
+            };
+            SortedDictionary<string, string> Run(string selection)
+                => Generator.Generate(OsNet.Tools.AmdGen.Upstream.Parse(upstream), Selection.Parse(selection), f => files[f.Path]);
+
+            string text = Run(Selected + "\n[XGolden]\ngolden_x\n")["GoldenSettings.g.cs"];
+            Assert.Contains("public static GoldenSetting[] golden_x(XRegisters gc) =>", text);
+            Assert.Contains("new(gc.STATUS, 0xFFFF0000, 0x00120000, \"STATUS\"),", text);
+            Assert.Contains("new(gc.BOOT, 0xFFFFFFFF, 0x00000001, \"BOOT\"),", text);
+            Assert.Contains("(a/golden.c:7)", text);
+            Assert.Contains("does not select", Assert.Throws<FormatException>(() => Run(Selected + "\n[XGolden]\ngolden_y\n")).Message);
+            Assert.Contains("no golden table", Assert.Throws<FormatException>(() => Run(Selected + "\n[XGolden]\ngolden_z\n")).Message);
+        }
+
         [Fact]
         public void DefinesAreNumbersAndOnlyNumbers()
         {

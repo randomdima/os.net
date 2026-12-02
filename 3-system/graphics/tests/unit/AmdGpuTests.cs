@@ -156,8 +156,8 @@ namespace OsNet.Kernel.HostTests
             {
                 using AmdGpu gpu = AmdGpu.Start(model, _ => { });
                 Gart gart = gpu.SystemMemory.Gart;
-                uint* ring = (uint*)PageTableEntry.AddressOf(gart.Entry(RingGpu));
-                uint* writeBack = (uint*)PageTableEntry.AddressOf(gart.Entry(WritePointerGpu));
+                uint* ring = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(RingGpu)));
+                uint* writeBack = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(WritePointerGpu)));
                 var seen = new List<IvEntry>();
                 using (gpu.Interrupts.Register(IhClient.Dcn, 0x1E, (in IvEntry e) => seen.Add(e)))
                 {
@@ -197,8 +197,8 @@ namespace OsNet.Kernel.HostTests
             {
                 using AmdGpu gpu = AmdGpu.Start(model, _ => { });
                 Gart gart = gpu.SystemMemory.Gart;
-                uint* ring = (uint*)PageTableEntry.AddressOf(gart.Entry(RingGpu));
-                uint* writeBack = (uint*)PageTableEntry.AddressOf(gart.Entry(WritePointerGpu));
+                uint* ring = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(RingGpu)));
+                uint* writeBack = (uint*)model.Pointer(PageTableEntry.AddressOf(gart.Entry(WritePointerGpu)));
                 DcnRegisters dcn = model.Regs.Dcn;
                 var injector = new Thread(() =>
                 {

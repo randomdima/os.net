@@ -43,6 +43,7 @@ namespace OsNet.Tools.AmdGen
         public IReadOnlyList<SourceFile> Files { get; private init; }
         public IReadOnlyList<Block> Blocks { get; private init; }
         public IReadOnlyList<ConstantSet> Constants { get; private init; }
+        public IReadOnlyList<GoldenSet> Golden { get; private init; }
         public string Pm4Opcodes { get; private init; }
         public string Pm4Packets { get; private init; }
         public string SdmaPackets { get; private init; }
@@ -57,6 +58,7 @@ namespace OsNet.Tools.AmdGen
             var files = new List<SourceFile>();
             var blocks = new List<Block>();
             var constants = new List<ConstantSet>();
+            var golden = new List<GoldenSet>();
             string pm4Opcodes = null, pm4Packets = null, sdma = null, mqds = null;
             List<Layout> layouts = null;
             List<OffsetSource> offsets = null;
@@ -97,6 +99,9 @@ namespace OsNet.Tools.AmdGen
                     case "constants" when w.Length is 3 or 4:
                         constants.Add(new ConstantSet(w[1], w[2], w.Length == 4 ? Option(w[3], "strip", Error) : ""));
                         break;
+                    case "golden" when w.Length == 4:
+                        golden.Add(new GoldenSet(w[1], w[2], w[3]));
+                        break;
                     case "pm4-opcodes" when w.Length == 2:
                         pm4Opcodes = w[1];
                         break;
@@ -115,7 +120,7 @@ namespace OsNet.Tools.AmdGen
             }
             var upstream = new Upstream
             {
-                Repos = repos, Files = files, Blocks = blocks, Constants = constants,
+                Repos = repos, Files = files, Blocks = blocks, Constants = constants, Golden = golden,
                 Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds,
             };
             foreach (string path in upstream.UsedPaths())
@@ -127,6 +132,7 @@ namespace OsNet.Tools.AmdGen
         public IEnumerable<string> UsedPaths()
             => Blocks.SelectMany(b => b.Layouts).SelectMany(l => l.Offsets.Select(o => o.Path).Concat(l.Fields))
                 .Concat(Constants.Select(c => c.Path))
+                .Concat(Golden.Select(g => g.Path))
                 .Concat(new[] { Pm4Opcodes, Pm4Packets, SdmaPackets, Mqds }.Where(p => p != null))
                 .Distinct();
 

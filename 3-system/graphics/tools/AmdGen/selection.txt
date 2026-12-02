@@ -22,6 +22,10 @@ GRBM_SOFT_RESET *
 GRBM_GFX_CNTL *
 GRBM_GFX_INDEX *
 SCRATCH_REG#
+# The register-read timeout (step 36; gfx_v11_0_constants_init()), and the CP's halt on a GC hub fault
+# (step 34; gfxhub_v3_0_set_fault_enable_default())
+GRBM_CNTL *
+CP_DEBUG *
 # The GC's hub, VMID 0 (step 34; gfxhub_v3_0.c)
 GCMC_VM_FB_LOCATION_BASE *
 GCMC_VM_FB_LOCATION_TOP *
@@ -333,6 +337,59 @@ DMCUB_REGION6_OFFSET_HIGH
 DMCUB_REGION6_TOP_ADDRESS
 # The firmware framebuffer's size, read (step 11; gmc_v11_0_get_vbios_fb_size())
 D1VGA_CONTROL *
+
+[Gc1100Defaults]
+# The GC hub's L2 starting values (step 34; gfxhub_v3_0_init_cache_regs())
+GCVM_L2_CNTL3_DEFAULT
+GCVM_L2_CNTL4_DEFAULT
+GCVM_L2_CNTL5_DEFAULT
+
+[GcGoldenSettings]
+# Step 35, in gfx_v11_0_init_golden_registers()'s order for GC 11.0.1 and 11.0.4
+golden_settings_gc_11_0_1
+golden_settings_gc_11_0
+
+[PspGfxInterface]
+# The command buffer's version and the mailbox's response bits (steps 19-20)
+PSP_GFX_CMD_BUF_VERSION
+GFX_CMD_STATUS_MASK
+GFX_CMD_RESPONSE_MASK
+GFX_FLAG_RESPONSE
+
+[PspDriver]
+# amdgpu's PSP buffers and the TMR's alignment (steps 18, 22)
+PSP_FENCE_BUFFER_SIZE
+PSP_CMD_BUFFER_SIZE
+PSP_1_MEG
+PSP_TMR_ALIGNMENT
+
+[SmuMessages]
+# The only messages os.net sends the PMFW (steps 29-31; GPU-Device-Bringup.md §3, §4)
+GetPmfwVersion
+GetDriverIfVersion
+SetDriverDramAddrHigh
+SetDriverDramAddrLow
+TransferTableSmu2Dram
+GfxDeviceDriverReset
+EnableGfxImu
+DisallowGfxOff
+
+[SmuResults]
+# The mailbox's answers (smu_cmn.c smu_msg_v1_decode_response())
+OK
+Failed
+UnknownCmd
+CmdRejectedPrereq
+CmdRejectedBusy
+
+[Smu1304DriverIf]
+# The interface version amdgpu expects, and the metrics table's ID (steps 29, 31)
+SMU13_0_4_DRIVER_IF_VERSION
+TABLE_SMU_METRICS
+
+[Smu13Arguments]
+# EnableGfxImu's argument under PSP loading (step 30; smu_v13_0_set_gfx_power_up_by_imu())
+ENABLE_IMU_ARG_GFXOFF_ENABLE
 
 [FixedRegisters]
 IP_DISCOVERY_VERSION

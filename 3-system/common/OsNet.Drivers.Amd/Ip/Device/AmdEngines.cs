@@ -1,0 +1,445 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Numerics;
+using System.Threading;
+using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Firmware;
+using OsNet.Drivers.Amd.Gfx;
+using OsNet.Drivers.Amd.Memory;
+using OsNet.Drivers.Amd.Registers;
+
+namespace OsNet.Drivers.Amd
+{
+    /// <summary>How long each kind of answer may take; <see cref="Amdgpu"/> is amdgpu's, the simulator's tests use shorter ones.</summary>
+    /// <param name="Handshake">A register handshake: <c>usec_timeout</c>, 100 ms.</param>
+    /// <param name="PspCommand">A PSP command's fence: <c>psp_timeout</c>, 20,000 waits of 60-100 µs, so 2 s.</param>
+    /// <param name="PspMailboxSettle">amdgpu's <c>mdelay(20)</c> after a mailbox command, "handshake issue with hardware".</param>
+    /// <param name="SmuResponse">An SMU message: <c>usec_timeout</c> times 20 (<c>smu_v13_0_4_init_msg_ctl()</c>), 2 s.</param>
+    /// <param name="EnginePoll">
+    /// The RLC's autoload and the CP's idle: amdgpu counts 100,000 polls of 1 µs plus register reads, not time. At the 0.5 to
+    /// 10.8 µs a register read took on the device (R5) that is 0.2 to 2 s, so 2 s.
+    /// </param>
+    public sealed record BringUpTimeouts(TimeSpan Handshake, TimeSpan PspCommand, TimeSpan PspMailboxSettle, TimeSpan SmuResponse, TimeSpan EnginePoll)
+    {
+        public static readonly BringUpTimeouts Amdgpu = new(TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(20),
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>
+    /// What earlier os.net instances left in the GPU since the platform last reset it: GPU-Device-Plan.md §4.3's marker.
+    /// A reload carries it on the new boot's command line (<see cref="GpuHandOffWord"/>); a reset (a trial's expiry, the
+    /// watchdog, a reboot) restarts the platform, the GPU included, and the firmware's boot has no word.
+    /// </summary>
+    public enum GpuHandOff
+    {
+        /// <summary>The firmware's state: no instance since the platform's reset sent the PSP or the SMU anything.</summary>
+        FirmwareState,
+        /// <summary>An instance ran the engines and stopped them cleanly: CP and SDMA halted, TMR and rings destroyed; the graphics core stays powered with its RLC running, as amdgpu leaves an APU with an IMU.</summary>
+        EnginesStopped,
+        /// <summary>An instance ran the engines and a step of its stop failed, or it never stopped them.</summary>
+        Unclean,
+    }
+
+    /// <summary>The reload's word for <see cref="GpuHandOff"/>: <c>Gpu.Amd.Previous=stopped|unclean</c>; none for the firmware's state.</summary>
+    public static class GpuHandOffWord
+    {
+        public const string Key = "Gpu.Amd.Previous";
+
+        public static string Format(GpuHandOff state) => state switch
+        {
+            GpuHandOff.EnginesStopped => $"{Key}=stopped",
+            GpuHandOff.Unclean => $"{Key}=unclean",
+            _ => null,
+        };
+
+        /// <summary>The configuration's value (<c>Gpu:Amd:Previous</c>); an unknown value counts as unclean, which only adds a reset.</summary>
+        public static GpuHandOff Parse(string value) => value switch
+        {
+            null or "" or "firmware" => GpuHandOff.FirmwareState,
+            "stopped" => GpuHandOff.EnginesStopped,
+            _ => GpuHandOff.Unclean,
+        };
+
+        /// <summary>
+        /// The state after an instance stopped: one that changed nothing (<paramref name="left"/> is the firmware's state)
+        /// leaves the GPU as it was <paramref name="found"/>; one that did started over with a reset, so what its stop left
+        /// is the whole story.
+        /// </summary>
+        public static GpuHandOff After(GpuHandOff found, GpuHandOff left) => left == GpuHandOff.FirmwareState ? found : left;
+    }
+
+    /// <summary>How the driver starts: R5's part alone, or with the engines (R6), and what it needs for them.</summary>
+    public sealed class AmdGpuOptions
+    {
+        /// <summary>Start the PSP, the SMU and the graphics core's engines after R5's part (<c>gpu amd start --engines</c>).</summary>
+        public bool Engines { get; init; }
+
+        /// <summary>The firmware the PSP loads; required with <see cref="Engines"/>.</summary>
+        public GpuFirmware Firmware { get; init; }
+
+        public GpuHandOff Previous { get; init; }
+
+        public BringUpTimeouts Timeouts { get; init; } = BringUpTimeouts.Amdgpu;
+    }
+
+    /// <summary>
+    /// The TMR's size and alignment from <c>LOAD_TOC</c>'s answer (<c>psp_tmr_init()</c>): 1 MiB-aligned
+    /// (<c>PSP_TMR_ALIGNMENT</c>), and naturally aligned when the size is a power of two, as the hardware prefers.
+    /// </summary>
+    public static class TmrPlacement
+    {
+        /// <summary>A sanity bound on the answer, 16 times amdgpu's 4 MiB default (<c>PSP_TMR_SIZE</c>): more is not a TMR for six images.</summary>
+        public const ulong MaxBytes = 64UL << 20;
+
+        public const ulong DefaultBytes = 4UL << 20;
+
+        /// <exception cref="BringUpStoppedException">An answer of 0, not whole 4 KiB pages (<c>buf_size</c>'s rule), or past <see cref="MaxBytes"/>.</exception>
+        public static (ulong Bytes, ulong Alignment) For(uint answered)
+        {
+            if (answered == 0 || answered % 4096 != 0 || answered > MaxBytes)
+                throw new BringUpStoppedException($"psp: LOAD_TOC answered a TMR of 0x{answered:x} bytes, not 4 KiB pages up to {MaxBytes >> 20} MiB");
+            ulong bytes = (answered + PspDriver.PSP_TMR_ALIGNMENT - 1) & ~((ulong)PspDriver.PSP_TMR_ALIGNMENT - 1);
+            return (bytes, BitOperations.IsPow2(bytes) ? bytes : PspDriver.PSP_TMR_ALIGNMENT);
+        }
+    }
+
+    /// <summary>
+    /// GPU-Device-Plan.md R6's part of the driver: the firmware loaded through the PSP, the graphics core powered by the
+    /// SMU, and the RLC, CP and SDMA running with no queue (GPU-Device-Bringup.md steps 18-41 less the queues), then
+    /// stopped as amdgpu's suspend stops them. Built on R5's <see cref="AmdGpu"/>, whose memory and register log it uses.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Placement, as amdgpu on an APU</b> (<c>amdgpu_bo_create_kernel()</c> domains, VRAM tried first): the PSP's
+    /// ring, fence and command buffer, the TMR and the SMU's driver table in the carve-out, reached through the system
+    /// aperture; the TOC's private buffer and the firmware images in system memory through the GART. The ring in the
+    /// carve-out keeps the PSP's own traffic off the GART.</para>
+    /// <para><b>A GPU an earlier instance used</b> (<see cref="GpuHandOff"/>, or a ring the PSP still has): its rings are
+    /// destroyed through the mailbox, the SMU resets the graphics core (mode 2), and the whole sequence runs, with
+    /// <c>DisallowGfxOff</c> once the core is up (Bringup §3, §4). amdgpu's own reset of an APU with an IMU keeps the ring
+    /// and the TMR and lets the PMFW reload the RLC from it (<c>amdgpu_device_ip_suspend_phase2()</c>); a new instance has
+    /// neither the old ring's memory nor its state, so it starts over.</para>
+    /// <para><b>Stopping</b>, in <c>amdgpu_device_ip_suspend()</c>'s order: SDMA halted, the CP halted, nothing to the SMU,
+    /// then the PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>; R5's stop then puts every register back, the GC hub's
+    /// among them. amdgpu's suspend also sends <c>PrepareMp1ForUnload</c> (<c>smu_v13_0_4_system_features_control()</c>),
+    /// which os.net never sends (Bringup §8: the firmware's display must stay up). A step that fails is logged, the
+    /// others still run, and the state handed on is <see cref="GpuHandOff.Unclean"/>.</para>
+    /// </remarks>
+    public sealed class AmdEngines
+    {
+        /// <summary>The PSP's buffers: <c>psp_ring_init()</c>'s 4 KiB ring, the fence and command buffers.</summary>
+        private const ulong PspPage = 4096;
+
+        private readonly AmdGpu _gpu;
+        private readonly AmdGpuOptions _options;
+        private readonly RegisterLog _log;
+        private readonly BringUpTimeouts _timeouts;
+        private readonly Lock _metricsLock = new Lock();
+        private PspV13_0_4 _psp;
+        private SmuV13_0_4 _smu;
+        private GfxV11_0 _gfx;
+        private SdmaV6_0 _sdma;
+        private GpuMemory _ring, _fence, _command, _private, _images, _tmr, _driverTable;
+        private bool _changed, _ringCreated, _tmrRegistered, _cpStarted, _sdmaStarted, _stopped;
+        private SmuTemperatures? _temperatures;
+        private long _temperaturesAt;
+
+        internal AmdEngines(AmdGpu gpu, AmdGpuOptions options)
+        {
+            _gpu = gpu;
+            _options = options;
+            _log = gpu.Exchanges;
+            _timeouts = options.Timeouts;
+        }
+
+        public GfxhubV3_0 GfxHub { get; private set; }
+
+        /// <summary>True when the GPU was found used by an earlier instance and was reset before the sequence.</summary>
+        public bool Reinitialised { get; private set; }
+
+        public bool Running { get; private set; }
+
+        /// <summary>Every <c>LOAD_IP_FW</c> sent, in order: the PSP's type and the bytes.</summary>
+        public IReadOnlyList<(PspFirmwareType Type, int Bytes)> Loaded => _loaded;
+
+        public ulong TmrOffset => _tmr == null ? 0 : _tmr.GpuAddress - _gpu.CarveOut.GpuBase;
+        public ulong TmrBytes => _tmr?.Length ?? 0;
+
+        private readonly List<(PspFirmwareType Type, int Bytes)> _loaded = [];
+
+        /// <summary>Why the engines cannot run on these IP versions, or null (GPU-Device-Bringup.md §1: GC 11.0.1 with MP0 and MP1 13.0.4).</summary>
+        public static string Refusal(IpSelection ip)
+        {
+            static bool Is(IpBlock block, int major, int minor, int revision) => block != null && (block.Version.Major, block.Version.Minor, block.Version.Revision) == (major, minor, revision);
+            IpBlock gc = ip.Table.Find(HardwareId.Gc), mp0 = ip.Table.Find(HardwareId.Mp0), mp1 = ip.Table.Find(HardwareId.Mp1), sdma = ip.Table.Find(HardwareId.Sdma0);
+            if (!(Is(gc, 11, 0, 1) || Is(gc, 11, 0, 4)) || ip.Registers.Gc == null)
+                return $"GC {gc?.Version.ToString() ?? "absent"}: only gfx_v11_0.c's GC 11.0.1 and 11.0.4 are ported";
+            if (!Is(mp0, 13, 0, 4) || ip.Registers.Mp0 == null)
+                return $"MP0 {mp0?.Version.ToString() ?? "absent"}: only psp_v13_0_4.c is ported (13.0.11's psp_v13_0.c carries flash and USB-C functions that are never ported)";
+            if (!Is(mp1, 13, 0, 4) || ip.Registers.Mp1 == null)
+                return $"MP1 {mp1?.Version.ToString() ?? "absent"}: only smu_v13_0_4_ppt.c's MP1 13.0.4 mailbox is ported";
+            if (sdma == null || sdma.Version.Major != 6 || sdma.Version.Minor != 0)
+                return $"SDMA0 {sdma?.Version.ToString() ?? "absent"}: only sdma_v6_0.c is ported";
+            return null;
+        }
+
+        internal void BringUp()
+        {
+            IpSelection ip = _gpu.Ip;
+            _log.Line("amdgpu: engines (GPU-Device-Plan R6; GPU-Device-Bringup steps 18-41 without the queues)");
+            if (Refusal(ip) is { } refusal)
+                throw new BringUpStoppedException(refusal);
+            GpuFirmware firmware = _options.Firmware ?? throw new BringUpStoppedException("no firmware: the engines need /system/amdgpu-firmware.tar (device images)");
+            AmdRegisters regs = ip.Registers;
+            _psp = new PspV13_0_4(regs.Mp0, _log, _timeouts);
+            _smu = new SmuV13_0_4(regs.Mp1, _log, _timeouts);
+            _gfx = new GfxV11_0(regs.Gc, _log, _timeouts);
+            int sdmaInstances = ip.Table.Find(HardwareId.Sdma1) != null ? 2 : 1;
+            _sdma = new SdmaV6_0(regs.Gc, _log, sdmaInstances);
+
+            _log.Line("amdgpu: the PSP and SMU as found (psp_v13_0_4_is_sos_alive, GPU-Device-Plan §4.3)");
+            if (!_psp.SecureOsAlive)
+                throw new BringUpStoppedException("psp: C2PMSG_81 is 0: no secure OS, which amdgpu would load and os.net never does");
+            bool ringFound = _psp.RingRegistered;
+            Reinitialised = _options.Previous != GpuHandOff.FirmwareState || ringFound;
+            _log.Line(Reinitialised
+                ? $"  handed {_options.Previous}, {(ringFound ? "a ring registered" : "no ring")}: re-initialise (destroy rings, mode-2 reset, then the whole sequence)"
+                : "  the firmware's state: no ring, nothing handed on");
+            if (Reinitialised)
+            {
+                _smu.CheckFirmware();
+                _changed = true;
+                if (ringFound)
+                    _psp.DestroyRings();
+                _smu.ResetMode2();
+            }
+
+            LoadFirmware(firmware);
+            PowerUp();
+            StartGraphics(ip);
+            Verify();
+            Running = true;
+            _log.Line($"amdgpu: engines running: {_loaded.Count} images through the PSP, TMR {TmrBytes >> 20} MiB at carve-out 0x{TmrOffset:x}, " +
+                      $"{_psp.Commands} PSP commands, {_smu.Messages} SMU messages");
+        }
+
+        /// <summary>Bringup steps 18-25: buffers, the ring, <c>LOAD_TOC</c>, the TMR, every image, <c>AUTOLOAD_RLC</c>.</summary>
+        private void LoadFirmware(GpuFirmware firmware)
+        {
+            CarveOut carveOut = _gpu.CarveOut;
+            _log.Line("amdgpu: the PSP's buffers (psp_ring_init, psp_sw_init): ring, fence and command buffer in the carve-out, the private buffer in system memory");
+            _ring = carveOut.Allocate(PspPage, PspPage, "the PSP's ring");
+            _fence = carveOut.Allocate(PspDriver.PSP_FENCE_BUFFER_SIZE, PspPage, "the PSP's fence");
+            _command = carveOut.Allocate(PspDriver.PSP_CMD_BUFFER_SIZE, PspPage, "the PSP's command buffer");
+            _private = _gpu.SystemMemory.Allocate(PspDriver.PSP_1_MEG, "the PSP's private buffer", PspDriver.PSP_1_MEG);
+            _log.Line($"  ring at GPU 0x{_ring.GpuAddress:x}, fence 0x{_fence.GpuAddress:x}, command 0x{_command.GpuAddress:x}, private 0x{_private.GpuAddress:x}");
+            _changed = true;
+            _ringCreated = true;
+            _psp.CreateRing(new PspBuffers(_ring, _fence, _command, _private));
+
+            uint answered = _psp.LoadToc(firmware.Toc.Payload.Span);
+            (ulong bytes, ulong alignment) = TmrPlacement.For(answered);
+            try
+            {
+                _tmr = carveOut.Allocate(bytes, alignment, "the PSP's TMR");
+            }
+            catch (OutOfMemoryException) when (alignment > PspDriver.PSP_TMR_ALIGNMENT)
+            {
+                _tmr = carveOut.Allocate(bytes, PspDriver.PSP_TMR_ALIGNMENT, "the PSP's TMR");
+            }
+            _log.Line($"amdgpu: the TMR (psp_tmr_init): {bytes >> 10} KiB at carve-out 0x{TmrOffset:x} (GPU 0x{_tmr.GpuAddress:x}, physical 0x{_tmr.Physical:x}); " +
+                      "never touched by the CPU once registered");
+            _tmrRegistered = true;
+            _psp.SetupTmr(_tmr);
+
+            IReadOnlyList<(FirmwareImage Image, FirmwareRegion Region)> order = firmware.LoadOrder;
+            if (order.Count == 0 || order[^1].Region.Id != UcodeId.RlcG)
+                throw new BringUpStoppedException("the load order does not end with RLC G, after which AUTOLOAD_RLC follows");
+            ulong total = 0;
+            foreach ((FirmwareImage _, FirmwareRegion region) in order)
+                total += AlignPage((ulong)region.Length);
+            _images = _gpu.SystemMemory.Allocate(total, "the firmware images");
+            _log.Line($"amdgpu: {order.Count} images, {total >> 10} KiB, in system memory at GPU 0x{_images.GpuAddress:x} (amdgpu_ucode_init_bo), " +
+                      "loaded in psp_load_non_psp_fw()'s order");
+            ulong offset = 0;
+            foreach ((FirmwareImage image, FirmwareRegion region) in order)
+            {
+                image.Of(region).Span.CopyTo(_images.Span(offset, region.Length));
+                Interlocked.MemoryBarrier();
+                _psp.LoadIpFirmware(region.Type, _images.GpuAddress + offset, (uint)region.Length);
+                _loaded.Add((region.Type, region.Length));
+                offset += AlignPage((ulong)region.Length);
+            }
+            _psp.AutoloadRlc();
+        }
+
+        /// <summary>Bringup steps 28-31: the PMFW's flags and versions, <c>EnableGfxImu</c>, the driver table's address.</summary>
+        private void PowerUp()
+        {
+            if (!Reinitialised)
+                _smu.CheckFirmware();
+            _smu.ReadVersions();
+            _smu.EnableGfxImu();
+            _driverTable = _gpu.CarveOut.Allocate(PspPage, PspPage, "the SMU's driver table");
+            _smu.SetDriverTable(_driverTable);
+        }
+
+        /// <summary>Bringup steps 33-38 and 41's first part, in <c>gfx_v11_0_hw_init()</c>'s and <c>sdma_v6_0_start()</c>'s order.</summary>
+        private void StartGraphics(IpSelection ip)
+        {
+            _gfx.AwaitAutoload();
+            if (Reinitialised)
+            {
+                _log.Line("amdgpu: GFXOFF held off before the core is touched again (GPU-Device-Bringup §3: an earlier instance may have allowed it)");
+                _smu.DisallowGfxOff();
+            }
+            _gfx.ReadAddressConfig();
+            GfxHub = new GfxhubV3_0(ip.Registers.Gc, _log, _timeouts);
+            GfxHub.EnableGart(_gpu.FrameBuffer, _gpu.SystemMemory.Gart, _gpu.ScratchPhysical, _gpu.DummyPhysical);
+            _gfx.ApplyGoldenSettings(ip.Table.Find(HardwareId.Gc).Version);
+            _gfx.InitConstants();
+            _gfx.EnableSaveRestoreMachine();
+            _cpStarted = true;
+            _gfx.StartMicroEngines();
+            _sdmaStarted = true;
+            _sdma.Start();
+        }
+
+        /// <summary>The success test: RLC booted, CP unhalted and idle, every SDMA engine unhalted and idle.</summary>
+        private void Verify()
+        {
+            GfxState state = _gfx.ReadState();
+            _log.Line($"amdgpu: the engines' status: {state}");
+            if (!state.RlcBooted || !state.MicroEnginesRunning || !state.Idle)
+                throw new BringUpStoppedException($"gfx: not running and idle: {state}");
+            for (int i = 0; i < _sdma.Instances; i++)
+            {
+                (bool halted, bool idle, uint status) = _sdma.State(i);
+                _log.Line($"  SDMA{i}: {(halted ? "halted" : "running")}, SDMA{i}_STATUS_REG 0x{status:x8} ({(idle ? "idle" : "busy")})");
+                if (halted || !idle)
+                    throw new BringUpStoppedException($"sdma: engine {i} is {(halted ? "halted" : "busy")} (SDMA{i}_STATUS_REG 0x{status:x8})");
+            }
+            if (_smu.ReadTemperatures(_driverTable, logIt: true) is { } t)
+                _log.Line($"amdgpu: temperatures: graphics {t.Graphics:F2} °C, SoC {t.Soc:F2} °C");
+        }
+
+        /// <summary>
+        /// Stops what was started, in amdgpu's suspend order (see the remarks), and says what it leaves: R5's stop then
+        /// puts the registers back. Each step's failure is logged and the next still runs; memory an engine that did not
+        /// halt might still write is kept, never freed.
+        /// </summary>
+        internal GpuHandOff Stop()
+        {
+            if (_stopped)
+                return Left;
+            _stopped = true;
+            Running = false;
+            var failed = new List<string>();
+            void Step(string what, Action step)
+            {
+                try
+                {
+                    step();
+                }
+                catch (Exception e) when (e is BringUpStoppedException or InvalidOperationException)
+                {
+                    _log.Line($"amdgpu: engines: stopping: {what}: {e.Message}");
+                    failed.Add(what);
+                }
+            }
+            _log.Line("amdgpu: engines: stopping (amdgpu_device_ip_suspend: SDMA, GFX, SMU, PSP)");
+            if (_sdmaStarted)
+                Step("SDMA's halt", _sdma.Halt);
+            if (_cpStarted)
+                Step("the CP's halt", _gfx.HaltMicroEngines);
+            bool quiet = failed.Count == 0;
+            _log.Line("amdgpu: engines: no PrepareMp1ForUnload (GPU-Device-Bringup §8); the core stays powered, its RLC running");
+            if (_tmrRegistered && _psp.HasRing)
+                Step("DESTROY_TMR", () =>
+                {
+                    _psp.DestroyTmr();
+                    _tmrRegistered = false;
+                });
+            if (_ringCreated)
+                Step("DESTROY_RINGS", _psp.DestroyRings);
+
+            Step("freeing the engines' memory", () =>
+            {
+                if (quiet)
+                {
+                    _images?.Dispose();
+                    _private?.Dispose();
+                }
+                else
+                    _log.Line("amdgpu: engines: an engine did not halt: its system memory stays mapped and allocated, never reused");
+                _ring?.Dispose();
+                _fence?.Dispose();
+                _command?.Dispose();
+                _driverTable?.Dispose();
+                if (_tmrRegistered)
+                    _log.Line($"amdgpu: engines: the TMR at carve-out 0x{TmrOffset:x} may still be the PSP's: kept out of the allocator");
+                else
+                    _tmr?.Dispose();
+            });
+            GfxHub?.Disable();
+            Left = !_changed ? GpuHandOff.FirmwareState : failed.Count == 0 ? GpuHandOff.EnginesStopped : GpuHandOff.Unclean;
+            _log.Line($"amdgpu: engines: stopped, leaving {Left}{(failed.Count > 0 ? " (failed: " + string.Join(", ", failed) + ")" : "")}");
+            return Left;
+        }
+
+        /// <summary>What <see cref="Stop"/> left, once it ran.</summary>
+        public GpuHandOff Left { get; private set; }
+
+        /// <summary>The temperatures, from a metrics table at most 1 s old (amdgpu caches the table the same way).</summary>
+        public SmuTemperatures? Temperatures()
+        {
+            lock (_metricsLock)
+            {
+                if (!Running || _driverTable == null)
+                    return null;
+                if (_temperatures == null || Stopwatch.GetElapsedTime(_temperaturesAt) > TimeSpan.FromSeconds(1))
+                {
+                    try
+                    {
+                        _temperatures = _smu.ReadTemperatures(_driverTable);
+                        _temperaturesAt = Stopwatch.GetTimestamp();
+                    }
+                    catch (BringUpStoppedException e)
+                    {
+                        _log.Line($"amdgpu: temperatures: {e.Message}");
+                        return null;
+                    }
+                }
+                return _temperatures;
+            }
+        }
+
+        /// <summary>The engines' state, a line each.</summary>
+        public IEnumerable<string> Describe()
+        {
+            yield return $"engines: {(Running ? "running" : "stopped, left " + Left)}; found {_options.Previous}{(Reinitialised ? ", re-initialised (mode-2 reset)" : "")}";
+            if (_psp != null)
+                yield return $"psp: {(_psp.HasRing ? "ring at GPU 0x" + _ring.GpuAddress.ToString("x") : "no ring")}, {_psp.Commands} commands; TMR {TmrBytes >> 10} KiB at carve-out 0x{TmrOffset:x}; " +
+                             $"{_loaded.Count} images ({string.Join(", ", _loaded.Select(l => l.Type))})";
+            if (_smu != null)
+            {
+                uint v = _smu.FirmwareVersion ?? 0;
+                SmuTemperatures? t = Temperatures();
+                yield return $"smu: PMFW {v >> 16 & 0xff}.{v >> 8 & 0xff}.{v & 0xff}, interface {_smu.DriverInterfaceVersion}, {_smu.Messages} messages" +
+                             (t is { } temperature ? $"; graphics {temperature.Graphics:F1} °C, SoC {temperature.Soc:F1} °C" : "");
+            }
+            if (Running)
+            {
+                yield return $"gfx: {_gfx.ReadState()}";
+                for (int i = 0; i < _sdma.Instances; i++)
+                {
+                    (bool halted, bool idle, uint status) = _sdma.State(i);
+                    yield return $"sdma{i}: {(halted ? "halted" : "running")}, {(idle ? "idle" : "busy")} (0x{status:x8})";
+                }
+            }
+        }
+
+        private static ulong AlignPage(ulong bytes) => (bytes + PageTableEntry.PageSize - 1) & ~(PageTableEntry.PageSize - 1);
+    }
+}

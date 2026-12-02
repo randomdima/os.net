@@ -7,6 +7,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OsNet.Drivers.Amd;
+using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Firmware;
 using OsNet.Drivers.Amd.Probe;
 using OsNet.Drivers.Amd.Registers;
 using OsNet.Drivers.Hardware;
@@ -15,9 +17,11 @@ using OsNet.Drivers.Pci;
 namespace OsNet.Host
 {
     /// <summary>
-    /// The AMD GPU driver's place in the host (GPU-Device-Plan.md R5): it starts the driver on the machine's AMD display
-    /// controller when asked (<c>gpu amd start</c>), or at boot with <c>Gpu.Amd=start</c> on the command line, and stops
-    /// it with the host, which puts back every register it wrote before a reload or a reboot.
+    /// The AMD GPU driver's place in the host (GPU-Device-Plan.md R5, R6): it starts the driver on the machine's AMD
+    /// display controller when asked (<c>gpu amd start [--engines]</c>), or at boot with <c>Gpu.Amd=start</c> or
+    /// <c>Gpu.Amd=engines</c>, and stops it with the host, which puts back every register it wrote before a reload or a
+    /// reboot. It also keeps GPU-Device-Plan.md §4.3's marker: what earlier instances left in the GPU since the platform's
+    /// last reset, handed to the next boot on a reload's command line (<see cref="ReloadWord"/>).
     /// </summary>
     /// <remarks>
     /// Not started by default until the bring-up has been verified on the device: every boot of the device image runs the
@@ -25,10 +29,14 @@ namespace OsNet.Host
     /// </remarks>
     internal sealed class AmdGpuService(IConfiguration configuration, ILoggerFactory loggers) : IHostedService
     {
+        /// <summary>The dry run's carve-out: room for the firmware framebuffer's reservation, the top's, the GART's table and a 4 MiB TMR.</summary>
+        private const int DryRunCarveOutMiB = 32;
+
         private readonly Lock _lock = new Lock();
         private readonly ILogger _log = loggers.CreateLogger("OsNet.Drivers.Amd");
         private AmdGpu _gpu;
         private string _failure;
+        private GpuHandOff _handOff = GpuHandOffWord.Parse(configuration["Gpu:Amd:Previous"]);
 
         public AmdGpu Gpu
         {
@@ -39,14 +47,24 @@ namespace OsNet.Host
             }
         }
 
+        /// <summary>What earlier instances left in the GPU, as the next start and the next boot are told.</summary>
+        public GpuHandOff HandOff
+        {
+            get
+            {
+                lock (_lock)
+                    return _handOff;
+            }
+        }
+
         /// <summary>Brings the driver up, printing each exchange to <paramref name="output"/> too; false if it did not come up.</summary>
-        public bool Start(TextWriter output)
+        public bool Start(TextWriter output, bool engines = false)
         {
             lock (_lock)
             {
                 if (_gpu != null)
                 {
-                    output?.WriteLine("gpu: amd: already running");
+                    output?.WriteLine("gpu: amd: already running (gpu amd stop first)");
                     return true;
                 }
                 PciFunctionInfo found = AmdGpuProbe.Find();
@@ -55,6 +73,9 @@ namespace OsNet.Host
                     output?.WriteLine("gpu: amd: no AMD display controller");
                     return false;
                 }
+                GpuFirmware firmware = null;
+                if (engines && !LoadFirmware(output, out firmware))
+                    return false;
                 PciFunction function = PciFunction.Open(found.Address);
                 if (function == null)
                 {
@@ -70,24 +91,27 @@ namespace OsNet.Host
                     output?.WriteLine($"gpu: amd: {_failure}");
                     return false;
                 }
+                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware, Previous = _handOff };
                 try
                 {
                     _gpu = AmdGpu.Start(hardware, line =>
                     {
                         _log.LogInformation("{Line}", line);
                         output?.WriteLine(line);
-                    });
+                    }, options);
                     _failure = null;
                     return true;
                 }
                 catch (BringUpStoppedException e)
                 {
                     _failure = e.Message;
+                    _handOff = GpuHandOffWord.After(_handOff, e.Left);
                     _log.LogError("amdgpu: the bring-up stopped: {Reason}", e.Message);
                     return false;
                 }
             }
         }
+
 
         public void Stop(TextWriter output)
         {
@@ -103,7 +127,110 @@ namespace OsNet.Host
                 return;
             }
             gpu.Dispose();
-            output?.WriteLine("gpu: amd: stopped, its registers put back");
+            lock (_lock)
+                _handOff = GpuHandOffWord.After(_handOff, gpu.LeftBehind);
+            output?.WriteLine($"gpu: amd: stopped, its registers put back{(gpu.Engines != null ? $"; the engines left {gpu.LeftBehind}" : "")}");
+        }
+
+        /// <summary>
+        /// Before a reload: stops the driver, so the state handed on is what its stop actually left, and returns the word
+        /// for the new boot's command line (<c>Gpu.Amd.Previous=…</c>), or null when the GPU is as the firmware left it.
+        /// </summary>
+        public string ReloadWord(TextWriter output)
+        {
+            if (Gpu != null)
+                Stop(output);
+            return GpuHandOffWord.Format(HandOff);
+        }
+
+        /// <summary>
+        /// The whole sequence against the driver's model of the 780M (<see cref="SimulatedGpu"/>), never the GPU: every
+        /// exchange as the device would see it, then the stop. With <paramref name="fault"/>, one answer is made wrong.
+        /// </summary>
+        public bool DryRun(TextWriter output, bool engines, string fault)
+        {
+            GpuFirmware firmware = null;
+            if (engines && !LoadFirmware(output, out firmware))
+                return false;
+            var model = new SimulatedGpu(DryRunCarveOutMiB);
+            try
+            {
+                if (fault != null && Inject(model, fault) is { } refusal)
+                {
+                    output.WriteLine($"gpu: amd dry-run: {refusal}");
+                    return false;
+                }
+                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware };
+                AmdGpu gpu;
+                try
+                {
+                    gpu = AmdGpu.Start(model, output.WriteLine, options);
+                }
+                catch (BringUpStoppedException e)
+                {
+                    output.WriteLine($"gpu: amd dry-run: stopped: {e.Message}; {model.PspCommands.Count} PSP commands, {model.SmuMessagesSent.Count} SMU messages; " +
+                                     $"{(model.Violations.Count == 0 ? "no protocol error" : string.Join("; ", model.Violations))}");
+                    return false;
+                }
+                foreach (string line in gpu.Describe())
+                    output.WriteLine($"  {line}");
+                gpu.Dispose();
+                output.WriteLine($"gpu: amd dry-run: {(engines ? "engines running" : "running")}; {model.PspCommands.Count} PSP commands, {model.SmuMessagesSent.Count} SMU messages; " +
+                                 $"stopped, leaving {gpu.LeftBehind}, {model.LiveDmaBlocks} DMA blocks held; " +
+                                 $"{(model.Violations.Count == 0 ? "no protocol error" : string.Join("; ", model.Violations))}");
+                return model.Violations.Count == 0;
+            }
+            finally
+            {
+                model.Free();
+            }
+        }
+
+        /// <summary>One wrong answer for the dry run: <c>psp:COMMAND</c> (a non-zero status), <c>smu:MESSAGE</c> (rejected), <c>autoload</c>, <c>cp</c>.</summary>
+        private static string Inject(SimulatedGpu model, string fault)
+        {
+            string[] parts = fault.Split(':', 2);
+            switch (parts[0])
+            {
+                case "psp" when parts.Length == 2 && Enum.TryParse(parts[1], ignoreCase: true, out PspCommand command):
+                    model.PspStatus[command] = 0xFFFF000A;
+                    return null;
+                case "smu" when parts.Length == 2 && Enum.TryParse(parts[1], ignoreCase: true, out SmuMessage message):
+                    model.SmuAnswers[message] = SmuResults.CmdRejectedPrereq;
+                    return null;
+                case "autoload":
+                    model.AutoloadNeverCompletes = true;
+                    return null;
+                case "cp":
+                    model.CpNeverIdle = true;
+                    return null;
+                default:
+                    return $"--fail={fault}: one of psp:{string.Join("|", Enum.GetNames<PspCommand>())}, smu:{string.Join("|", Enum.GetNames<SmuMessage>())}, autoload, cp";
+            }
+        }
+
+        /// <summary>The image's firmware for the device's versions (GC 11.0.1, MP0 13.0.4, SDMA0 6.0.1, R1), or false with the reason printed.</summary>
+        private bool LoadFirmware(TextWriter output, out GpuFirmware firmware)
+        {
+            firmware = null;
+            try
+            {
+                FirmwareStore store = FirmwareStore.Open();
+                if (store == null)
+                {
+                    _failure = $"no {FirmwareStore.ImagePath}: the engines need the firmware device images carry";
+                    output?.WriteLine($"gpu: amd: {_failure}");
+                    return false;
+                }
+                firmware = GpuFirmware.Load(store, IpDiscoveryTable.Parse(SimulatedGpu.Discovery780m()));
+                return true;
+            }
+            catch (InvalidDataException e)
+            {
+                _failure = e.Message;
+                output?.WriteLine($"gpu: amd: firmware: {e.Message}");
+                return false;
+            }
         }
 
         /// <summary>The driver's state as lines: absent, not started (and why, after a failure), or running.</summary>
@@ -115,13 +242,16 @@ namespace OsNet.Host
             PciFunctionInfo found = AmdGpuProbe.Find();
             if (found == null)
                 return ["no AMD GPU"];
-            return [$"{found}: not started{(_failure != null ? "; the last start stopped: " + _failure : "")} (gpu amd start, or Gpu.Amd=start at boot)"];
+            return [$"{found}: not started{(_failure != null ? "; the last start stopped: " + _failure : "")} (gpu amd start [--engines], or Gpu.Amd=start|engines at boot); " +
+                    $"the GPU as earlier instances left it: {HandOff}"];
         }
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
-            if (string.Equals(configuration["Gpu:Amd"], "start", StringComparison.OrdinalIgnoreCase))
-                _ = Task.Run(() => Start(null), CancellationToken.None);
+            string mode = configuration["Gpu:Amd"];
+            bool engines = string.Equals(mode, "engines", StringComparison.OrdinalIgnoreCase);
+            if (engines || string.Equals(mode, "start", StringComparison.OrdinalIgnoreCase))
+                _ = Task.Run(() => Start(null, engines), CancellationToken.None);
             return Task.CompletedTask;
         }
 

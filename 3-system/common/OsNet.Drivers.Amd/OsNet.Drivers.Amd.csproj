@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The AMD GPU driver (GPU-Device-Plan.md): the IP discovery table, register definitions, since R1 the read-only
-       probe of the device's Radeon 780M, and since R6 the firmware loader. Built only on OsNet.Drivers' capabilities; it
-       binds no P/Invoke itself. -->
+       probe of the device's Radeon 780M, since R5 the driver, and since R6 the firmware loader and the engines. Built only
+       on OsNet.Drivers' capabilities; it binds no P/Invoke itself. -->
   <PropertyGroup>
     <AssemblyName>OsNet.Drivers.Amd</AssemblyName>
     <RootNamespace>OsNet.Drivers.Amd</RootNamespace>
@@ -11,5 +11,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.System.Tests" />
     <ProjectReference Include="../OsNet.Drivers/OsNet.Drivers.csproj" />
+    <!-- The 780M's own discovery table (R1), the model's for the dry run (SimulatedGpu) and the unit tests. -->
+    <EmbeddedResource Include="Ip/Discovery/780m-ip-discovery.bin" LogicalName="780m-ip-discovery.bin" />
   </ItemGroup>
 </Project>

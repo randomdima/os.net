@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using OsNet.Drivers.Amd.Nbio;
 using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Firmware;
 using OsNet.Drivers.Amd.Interrupts;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Registers;
@@ -63,7 +64,8 @@ namespace OsNet.Drivers.Amd
     /// the IH's ring on MSI-X (GPU-Device-Bringup.md steps 1-17).
     /// </summary>
     /// <remarks>
-    /// <para><b>The graphics core is not touched,</b> and no SMU message is sent. GFXOFF only concerns a powered core, and
+    /// <para><b>R5's part touches no graphics-core register,</b> and sends no SMU message; R6's engines
+    /// (<see cref="AmdEngines"/>, <see cref="AmdGpuOptions.Engines"/>) start there. GFXOFF only concerns a powered core, and
     /// this one stays unpowered until R6 has the PSP load the RLC's firmware and asks the SMU for <c>EnableGfxImu</c>
     /// (Bringup §3). amdgpu sends no <c>DisallowGfxOff</c> at init either: GFXOFF stays disallowed until something allows
     /// it, and os.net never sends <c>AllowGfxOff</c> before its power stage.</para>
@@ -95,17 +97,20 @@ namespace OsNet.Drivers.Amd
 
         private readonly IAmdGpuHardware _hardware;
         private readonly Action<string> _log;
+        private readonly AmdGpuOptions _options;
         private readonly List<IDisposable> _registrations = [];
         private InterruptLine _line;
         private DmaPages _dummyPage;
+        private GpuMemory _scratch;
         private GpuMemory _ring, _writePointer;
         private long _faults;
         private int _disposed;
 
-        private AmdGpu(IAmdGpuHardware hardware, Action<string> log)
+        private AmdGpu(IAmdGpuHardware hardware, Action<string> log, AmdGpuOptions options)
         {
             _hardware = hardware;
             _log = log;
+            _options = options ?? new AmdGpuOptions();
             Started = Stopwatch.GetTimestamp();
         }
 
@@ -119,6 +124,18 @@ namespace OsNet.Drivers.Amd
         public MmhubV3_0_1 MemoryHub { get; private set; }
         public InterruptDispatcher Interrupts { get; private set; }
 
+        /// <summary>R6's engines when started with <see cref="AmdGpuOptions.Engines"/>, else null.</summary>
+        public AmdEngines Engines { get; private set; }
+
+        /// <summary>What stopping left for the next instance (GPU-Device-Plan.md §4.3); meaningful once disposed.</summary>
+        public GpuHandOff LeftBehind { get; private set; }
+
+        /// <summary>The page the system aperture answers for an address it cannot place (amdgpu's <c>mem_scratch</c>).</summary>
+        internal ulong ScratchPhysical => _scratch.Physical;
+
+        /// <summary>The page faulting accesses land in (amdgpu's <c>dummy_page_addr</c>).</summary>
+        internal ulong DummyPhysical => _dummyPage.Physical;
+
         /// <summary>The firmware framebuffer's reservation at the carve-out's start, in bytes.</summary>
         public ulong FirmwareFramebuffer { get; private set; }
 
@@ -131,9 +148,9 @@ namespace OsNet.Drivers.Amd
         /// to <paramref name="log"/>.
         /// </summary>
         /// <exception cref="BringUpStoppedException">An answer was not the expected one; what was written is put back, and the hardware closed.</exception>
-        public static AmdGpu Start(IAmdGpuHardware hardware, Action<string> log)
+        public static AmdGpu Start(IAmdGpuHardware hardware, Action<string> log, AmdGpuOptions options = null)
         {
-            var gpu = new AmdGpu(hardware, log);
+            var gpu = new AmdGpu(hardware, log, options);
             try
             {
                 gpu.BringUp();
@@ -143,7 +160,7 @@ namespace OsNet.Drivers.Amd
             {
                 log($"amdgpu: stopped: {e.Message}");
                 gpu.Dispose();
-                throw e as BringUpStoppedException ?? new BringUpStoppedException(e.Message);
+                throw new BringUpStoppedException(e.Message) { Left = gpu.LeftBehind };
             }
         }
 
@@ -196,9 +213,14 @@ namespace OsNet.Drivers.Amd
 
             _log("amdgpu: VMID 0 (gmc_v11_0_gart_init, gmc_v11_0_hw_init)");
             _dummyPage = _hardware.Dma.Allocate((int)PageTableEntry.PageSize);
-            GpuMemory scratch = CarveOut.Allocate(PageTableEntry.PageSize, PageTableEntry.PageSize, "the system aperture's default page");
+            GpuMemory scratch = _scratch = CarveOut.Allocate(PageTableEntry.PageSize, PageTableEntry.PageSize, "the system aperture's default page");
             GpuMemory pageTable = CarveOut.Allocate(GartSize / PageTableEntry.PageSize * 8, PageTableEntry.PageSize, "VMID 0's page table");
-            var gart = new Gart(pageTable, GartStart, GartSize, _dummyPage.Physical, () => MemoryHub.FlushTlb());
+            // Every change reaches both hubs once the graphics core's is on (amdgpu_gart_invalidate_tlb() flushes every hub).
+            var gart = new Gart(pageTable, GartStart, GartSize, _dummyPage.Physical, () =>
+            {
+                MemoryHub.FlushTlb();
+                Engines?.GfxHub?.FlushTlb();
+            });
             gart.Clear();
             _log($"  GART: {GartSize >> 20} MiB at 0x{gart.Start:x}-0x{gart.End:x}, its table at carve-out 0x{pageTable.GpuAddress - FrameBuffer.Base:x} " +
                  $"(physical 0x{pageTable.Physical:x}); dummy page at 0x{_dummyPage.Physical:x}, default page at 0x{scratch.Physical:x}");
@@ -217,6 +239,12 @@ namespace OsNet.Drivers.Amd
             _registrations.Add(Interrupts.Register(IhClient.Vmc, VmcSources.VM_FAULT, OnFault));
             Interrupts.Start();
             _log($"amdgpu: running: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
+            if (_options.Engines)
+            {
+                Engines = new AmdEngines(this, _options);
+                Engines.BringUp();
+                _log($"amdgpu: running with its engines: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
+            }
         }
 
         /// <summary>
@@ -259,7 +287,13 @@ namespace OsNet.Drivers.Amd
             yield return $"running for {Stopwatch.GetElapsedTime(Started).TotalSeconds:F0} s";
             foreach (string line in Ip.Lines)
                 yield return line;
-            yield return "gfx: GFXOFF never allowed; no SMU message sent; the graphics core waits for R6's EnableGfxImu";
+            if (Engines == null)
+                yield return "gfx: GFXOFF never allowed; no SMU message sent; the graphics core waits for R6's EnableGfxImu (gpu amd start --engines)";
+            else
+            {
+                foreach (string line in Engines.Describe())
+                    yield return line;
+            }
             yield return $"carve-out: {FrameBuffer}, {CarveOut.FreeBytes >> 20} MiB free";
             foreach ((ulong offset, ulong length, string why) in CarveOut.Reserved)
                 yield return $"  reserved 0x{offset:x}+{length >> 10} KiB: {why}";
@@ -279,6 +313,7 @@ namespace OsNet.Drivers.Amd
                 return;
             try
             {
+                Step(() => LeftBehind = Engines?.Stop() ?? GpuHandOff.FirmwareState);
                 Step(() =>
                 {
                     Interrupts?.Dispose();

@@ -7,6 +7,12 @@
 //   linux v7.3 drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c: Copyright 2022 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h: Copyright 2017 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h: Copyright 2017 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h: Copyright 2021 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h: Copyright 2017 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h: Copyright 2016 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h: Copyright 2022 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu13_driver_if_v13_0_4.h: Copyright 2022 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c: Copyright 2020 Advanced Micro Devices, Inc.
 // </auto-generated>
 using OsNet.Drivers.Amd.Discovery;
 
@@ -84,5 +90,67 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint OTG2_VERTICAL_INTERRUPT0_CONTROL = 0x0000001F;    // :628
         public const uint OTG3_VERTICAL_INTERRUPT0_CONTROL = 0x00000020;    // :667
         public const uint OTG4_VERTICAL_INTERRUPT0_CONTROL = 0x00000021;    // :706
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h.</summary>
+    public static class Gc1100Defaults
+    {
+        public const uint GCVM_L2_CNTL3_DEFAULT = 0x80120007;    // :1256
+        public const uint GCVM_L2_CNTL4_DEFAULT = 0x000000C1;    // :1277
+        public const uint GCVM_L2_CNTL5_DEFAULT = 0x00003FE0;    // :1283
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h.</summary>
+    public static class PspGfxInterface
+    {
+        public const uint PSP_GFX_CMD_BUF_VERSION = 0x00000001;    // :27
+        public const uint GFX_CMD_STATUS_MASK = 0x0000FFFF;    // :29
+        public const uint GFX_CMD_RESPONSE_MASK = 0x80000000;    // :32
+        public const uint GFX_FLAG_RESPONSE = 0x80000000;    // :84
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h.</summary>
+    public static class PspDriver
+    {
+        public const uint PSP_FENCE_BUFFER_SIZE = 0x00001000;    // :37
+        public const uint PSP_CMD_BUFFER_SIZE = 0x00001000;    // :38
+        public const uint PSP_1_MEG = 0x00100000;    // :39
+        public const uint PSP_TMR_ALIGNMENT = 0x00100000;    // :41
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h.</summary>
+    public static class SmuMessages
+    {
+        public const uint GetPmfwVersion = 0x00000002;    // :55
+        public const uint GetDriverIfVersion = 0x00000003;    // :56
+        public const uint SetDriverDramAddrHigh = 0x0000000D;    // :66
+        public const uint SetDriverDramAddrLow = 0x0000000E;    // :67
+        public const uint TransferTableSmu2Dram = 0x0000000F;    // :68
+        public const uint GfxDeviceDriverReset = 0x00000011;    // :70
+        public const uint EnableGfxImu = 0x00000016;    // :76
+        public const uint DisallowGfxOff = 0x0000001A;    // :81
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h.</summary>
+    public static class SmuResults
+    {
+        public const uint OK = 0x00000001;    // :43
+        public const uint Failed = 0x000000FF;    // :44
+        public const uint UnknownCmd = 0x000000FE;    // :45
+        public const uint CmdRejectedPrereq = 0x000000FD;    // :46
+        public const uint CmdRejectedBusy = 0x000000FC;    // :47
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu13_driver_if_v13_0_4.h.</summary>
+    public static class Smu1304DriverIf
+    {
+        public const uint SMU13_0_4_DRIVER_IF_VERSION = 0x00000008;    // :30
+        public const uint TABLE_SMU_METRICS = 0x00000007;    // :277
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c.</summary>
+    public static class Smu13Arguments
+    {
+        public const uint ENABLE_IMU_ARG_GFXOFF_ENABLE = 0x00000001;    // :86
     }
 }

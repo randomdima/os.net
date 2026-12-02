@@ -44,6 +44,8 @@ namespace OsNet.Drivers.Amd.Registers
         private readonly Register[] _SCRATCH_REG;    // 11.0.1, 11.0.4: units 0-7, the first base 1 0x2040
         public Register SCRATCH_REG(int unit) => _SCRATCH_REG[unit];
         public int SCRATCH_REG_Count => _SCRATCH_REG.Length;
+        public readonly Register GRBM_CNTL;    // 11.0.1, 11.0.4: base 0 0x0DA0
+        public readonly Register CP_DEBUG;    // 11.0.1, 11.0.4: base 0 0x1E1F
         public readonly Register GCMC_VM_FB_LOCATION_BASE;    // 11.0.1, 11.0.4: base 0 0x1678
         public readonly Register GCMC_VM_FB_LOCATION_TOP;    // 11.0.1, 11.0.4: base 0 0x1679
         public readonly Register GCMC_VM_FB_OFFSET;    // 11.0.1, 11.0.4: base 0 0x15A7
@@ -404,6 +406,56 @@ namespace OsNet.Drivers.Amd.Registers
         public const int GRBM_GFX_INDEX__INSTANCE_BROADCAST_WRITES__SHIFT = 30;
         public const uint GRBM_GFX_INDEX__SE_BROADCAST_WRITES_MASK = 0x80000000;
         public const int GRBM_GFX_INDEX__SE_BROADCAST_WRITES__SHIFT = 31;
+        public const uint GRBM_CNTL__READ_TIMEOUT_MASK = 0x000000FF;
+        public const int GRBM_CNTL__READ_TIMEOUT__SHIFT = 0;
+        public const uint GRBM_CNTL__REPORT_LAST_RDERR_MASK = 0x80000000;
+        public const int GRBM_CNTL__REPORT_LAST_RDERR__SHIFT = 31;
+        public const uint CP_DEBUG__PERFMON_RING_SEL_MASK = 0x00000003;
+        public const int CP_DEBUG__PERFMON_RING_SEL__SHIFT = 0;
+        public const uint CP_DEBUG__DEBUG_BUS_SELECT_BITS_MASK = 0x000000FC;
+        public const int CP_DEBUG__DEBUG_BUS_SELECT_BITS__SHIFT = 2;
+        public const uint CP_DEBUG__DEBUG_BUS_FLOP_EN_MASK = 0x00000100;
+        public const int CP_DEBUG__DEBUG_BUS_FLOP_EN__SHIFT = 8;
+        public const uint CP_DEBUG__CPG_REPEATER_FGCG_OVERRIDE_MASK = 0x00000200;
+        public const int CP_DEBUG__CPG_REPEATER_FGCG_OVERRIDE__SHIFT = 9;
+        public const uint CP_DEBUG__PACKET_FILTER_DISABLE_MASK = 0x00000400;
+        public const int CP_DEBUG__PACKET_FILTER_DISABLE__SHIFT = 10;
+        public const uint CP_DEBUG__NOT_EOP_PREEMPT_DISABLE_MASK = 0x00000800;
+        public const int CP_DEBUG__NOT_EOP_PREEMPT_DISABLE__SHIFT = 11;
+        public const uint CP_DEBUG__CPG_CHIU_RO_DISABLE_MASK = 0x00001000;
+        public const int CP_DEBUG__CPG_CHIU_RO_DISABLE__SHIFT = 12;
+        public const uint CP_DEBUG__CPG_GCR_CNTL_BYPASS_MASK = 0x00002000;
+        public const int CP_DEBUG__CPG_GCR_CNTL_BYPASS__SHIFT = 13;
+        public const uint CP_DEBUG__CPG_RAM_CLK_GATING_DISABLE_MASK = 0x00004000;
+        public const int CP_DEBUG__CPG_RAM_CLK_GATING_DISABLE__SHIFT = 14;
+        public const uint CP_DEBUG__CPG_UTCL1_ERROR_HALT_DISABLE_MASK = 0x00008000;
+        public const int CP_DEBUG__CPG_UTCL1_ERROR_HALT_DISABLE__SHIFT = 15;
+        public const uint CP_DEBUG__SURFSYNC_CNTX_RDADDR_MASK = 0x00070000;
+        public const int CP_DEBUG__SURFSYNC_CNTX_RDADDR__SHIFT = 16;
+        public const uint CP_DEBUG__PRIV_VIOLATION_WRITE_DISABLE_MASK = 0x00100000;
+        public const int CP_DEBUG__PRIV_VIOLATION_WRITE_DISABLE__SHIFT = 20;
+        public const uint CP_DEBUG__CPG_CHIU_GUS_DISABLE_MASK = 0x00200000;
+        public const int CP_DEBUG__CPG_CHIU_GUS_DISABLE__SHIFT = 21;
+        public const uint CP_DEBUG__INTERRUPT_DISABLE_MASK = 0x00400000;
+        public const int CP_DEBUG__INTERRUPT_DISABLE__SHIFT = 22;
+        public const uint CP_DEBUG__PREDICATE_DISABLE_MASK = 0x00800000;
+        public const int CP_DEBUG__PREDICATE_DISABLE__SHIFT = 23;
+        public const uint CP_DEBUG__UNDERFLOW_BUSY_DISABLE_MASK = 0x01000000;
+        public const int CP_DEBUG__UNDERFLOW_BUSY_DISABLE__SHIFT = 24;
+        public const uint CP_DEBUG__OVERFLOW_BUSY_DISABLE_MASK = 0x02000000;
+        public const int CP_DEBUG__OVERFLOW_BUSY_DISABLE__SHIFT = 25;
+        public const uint CP_DEBUG__EVENT_FILT_DISABLE_MASK = 0x04000000;
+        public const int CP_DEBUG__EVENT_FILT_DISABLE__SHIFT = 26;
+        public const uint CP_DEBUG__CPG_CHIU_MTYPE_OVERRIDE_MASK = 0x08000000;
+        public const int CP_DEBUG__CPG_CHIU_MTYPE_OVERRIDE__SHIFT = 27;
+        public const uint CP_DEBUG__CPG_TC_ONE_CYCLE_WRITE_DISABLE_MASK = 0x10000000;
+        public const int CP_DEBUG__CPG_TC_ONE_CYCLE_WRITE_DISABLE__SHIFT = 28;
+        public const uint CP_DEBUG__CS_STATE_FILT_DISABLE_MASK = 0x20000000;
+        public const int CP_DEBUG__CS_STATE_FILT_DISABLE__SHIFT = 29;
+        public const uint CP_DEBUG__CS_PIPELINE_RESET_DISABLE_MASK = 0x40000000;
+        public const int CP_DEBUG__CS_PIPELINE_RESET_DISABLE__SHIFT = 30;
+        public const uint CP_DEBUG__IB_PACKET_INJECTOR_DISABLE_MASK = 0x80000000;
+        public const int CP_DEBUG__IB_PACKET_INJECTOR_DISABLE__SHIFT = 31;
         public const uint GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK = 0x00FFFFFF;
         public const int GCMC_VM_FB_LOCATION_BASE__FB_BASE__SHIFT = 0;
         public const uint GCMC_VM_FB_LOCATION_TOP__FB_TOP_MASK = 0x00FFFFFF;
@@ -1208,135 +1260,137 @@ namespace OsNet.Drivers.Amd.Registers
             GRBM_GFX_CNTL = Register.Resolve(layout[9], bases);
             GRBM_GFX_INDEX = Register.Resolve(layout[10], bases);
             _SCRATCH_REG = Register.Resolve(layout, 11, 8, bases);
-            GCMC_VM_FB_LOCATION_BASE = Register.Resolve(layout[19], bases);
-            GCMC_VM_FB_LOCATION_TOP = Register.Resolve(layout[20], bases);
-            GCMC_VM_FB_OFFSET = Register.Resolve(layout[21], bases);
-            GCMC_VM_AGP_BASE = Register.Resolve(layout[22], bases);
-            GCMC_VM_AGP_BOT = Register.Resolve(layout[23], bases);
-            GCMC_VM_AGP_TOP = Register.Resolve(layout[24], bases);
-            GCMC_VM_SYSTEM_APERTURE_LOW_ADDR = Register.Resolve(layout[25], bases);
-            GCMC_VM_SYSTEM_APERTURE_HIGH_ADDR = Register.Resolve(layout[26], bases);
-            GCMC_VM_SYSTEM_APERTURE_DEFAULT_ADDR_LSB = Register.Resolve(layout[27], bases);
-            GCMC_VM_SYSTEM_APERTURE_DEFAULT_ADDR_MSB = Register.Resolve(layout[28], bases);
-            GCMC_VM_MX_L1_TLB_CNTL = Register.Resolve(layout[29], bases);
-            GCVM_L2_CNTL = Register.Resolve(layout[30], bases);
-            GCVM_L2_CNTL2 = Register.Resolve(layout[31], bases);
-            GCVM_L2_CNTL3 = Register.Resolve(layout[32], bases);
-            GCVM_L2_CNTL4 = Register.Resolve(layout[33], bases);
-            GCVM_L2_CNTL5 = Register.Resolve(layout[34], bases);
-            GCVM_L2_PROTECTION_FAULT_CNTL = Register.Resolve(layout[35], bases);
-            GCVM_L2_PROTECTION_FAULT_CNTL2 = Register.Resolve(layout[36], bases);
-            GCVM_L2_PROTECTION_FAULT_STATUS = Register.Resolve(layout[37], bases);
-            GCVM_L2_PROTECTION_FAULT_ADDR_LO32 = Register.Resolve(layout[38], bases);
-            GCVM_L2_PROTECTION_FAULT_ADDR_HI32 = Register.Resolve(layout[39], bases);
-            GCVM_L2_PROTECTION_FAULT_DEFAULT_ADDR_LO32 = Register.Resolve(layout[40], bases);
-            GCVM_L2_PROTECTION_FAULT_DEFAULT_ADDR_HI32 = Register.Resolve(layout[41], bases);
-            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_LO32 = Register.Resolve(layout[42], bases);
-            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_HI32 = Register.Resolve(layout[43], bases);
-            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_HIGH_ADDR_LO32 = Register.Resolve(layout[44], bases);
-            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_HIGH_ADDR_HI32 = Register.Resolve(layout[45], bases);
-            GCVM_L2_CONTEXT_IDENTITY_PHYSICAL_OFFSET_LO32 = Register.Resolve(layout[46], bases);
-            GCVM_L2_CONTEXT_IDENTITY_PHYSICAL_OFFSET_HI32 = Register.Resolve(layout[47], bases);
-            _GCVM_CONTEXT_CNTL = Register.Resolve(layout, 48, 16, bases);
-            _GCVM_CONTEXT_PAGE_TABLE_BASE_ADDR_LO32 = Register.Resolve(layout, 64, 16, bases);
-            _GCVM_CONTEXT_PAGE_TABLE_BASE_ADDR_HI32 = Register.Resolve(layout, 80, 16, bases);
-            _GCVM_CONTEXT_PAGE_TABLE_START_ADDR_LO32 = Register.Resolve(layout, 96, 16, bases);
-            _GCVM_CONTEXT_PAGE_TABLE_START_ADDR_HI32 = Register.Resolve(layout, 112, 16, bases);
-            _GCVM_CONTEXT_PAGE_TABLE_END_ADDR_LO32 = Register.Resolve(layout, 128, 16, bases);
-            _GCVM_CONTEXT_PAGE_TABLE_END_ADDR_HI32 = Register.Resolve(layout, 144, 16, bases);
-            _GCVM_INVALIDATE_ENG_REQ = Register.Resolve(layout, 160, 18, bases);
-            _GCVM_INVALIDATE_ENG_ACK = Register.Resolve(layout, 178, 18, bases);
-            _GCVM_INVALIDATE_ENG_SEM = Register.Resolve(layout, 196, 18, bases);
-            _GCVM_INVALIDATE_ENG_ADDR_RANGE_LO32 = Register.Resolve(layout, 214, 18, bases);
-            _GCVM_INVALIDATE_ENG_ADDR_RANGE_HI32 = Register.Resolve(layout, 232, 18, bases);
-            TCP_CNTL = Register.Resolve(layout[250], bases);
-            CGTT_GS_NGG_CLK_CTRL = Register.Resolve(layout[251], bases);
-            CGTT_WD_CLK_CTRL = Register.Resolve(layout[252], bases);
-            CPF_GCR_CNTL = Register.Resolve(layout[253], bases);
-            GL2C_CTRL3 = Register.Resolve(layout[254], bases);
-            PA_CL_ENHANCE = Register.Resolve(layout[255], bases);
-            PA_SC_ENHANCE_3 = Register.Resolve(layout[256], bases);
-            PA_SC_VRS_SURFACE_CNTL_1 = Register.Resolve(layout[257], bases);
-            TA_CNTL_AUX = Register.Resolve(layout[258], bases);
-            TCP_CNTL2 = Register.Resolve(layout[259], bases);
-            GB_ADDR_CONFIG = Register.Resolve(layout[260], bases);
-            SH_MEM_CONFIG = Register.Resolve(layout[261], bases);
-            SH_MEM_BASES = Register.Resolve(layout[262], bases);
-            RLC_CSIB_ADDR_LO = Register.Resolve(layout[263], bases);
-            RLC_CSIB_ADDR_HI = Register.Resolve(layout[264], bases);
-            RLC_CSIB_LENGTH = Register.Resolve(layout[265], bases);
-            RLC_SRM_CNTL = Register.Resolve(layout[266], bases);
-            CP_RB_DOORBELL_RANGE_LOWER = Register.Resolve(layout[267], bases);
-            CP_RB_DOORBELL_RANGE_UPPER = Register.Resolve(layout[268], bases);
-            CP_MEC_DOORBELL_RANGE_LOWER = Register.Resolve(layout[269], bases);
-            CP_MEC_DOORBELL_RANGE_UPPER = Register.Resolve(layout[270], bases);
-            CP_ME_CNTL = Register.Resolve(layout[271], bases);
-            CP_MEC_CNTL = Register.Resolve(layout[272], bases);
-            CP_INT_CNTL_RING0 = Register.Resolve(layout[273], bases);
-            CP_MAX_CONTEXT = Register.Resolve(layout[274], bases);
-            CP_DEVICE_ID = Register.Resolve(layout[275], bases);
-            CP_RB0_CNTL = Register.Resolve(layout[276], bases);
-            CP_RB0_BASE = Register.Resolve(layout[277], bases);
-            CP_RB0_BASE_HI = Register.Resolve(layout[278], bases);
-            CP_RB0_RPTR = Register.Resolve(layout[279], bases);
-            CP_RB0_RPTR_ADDR = Register.Resolve(layout[280], bases);
-            CP_RB0_RPTR_ADDR_HI = Register.Resolve(layout[281], bases);
-            CP_RB0_WPTR = Register.Resolve(layout[282], bases);
-            CP_RB0_WPTR_HI = Register.Resolve(layout[283], bases);
-            CP_RB_WPTR_DELAY = Register.Resolve(layout[284], bases);
-            CP_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout[285], bases);
-            CP_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout[286], bases);
-            CP_RB_VMID = Register.Resolve(layout[287], bases);
-            CP_RB_DOORBELL_CONTROL = Register.Resolve(layout[288], bases);
-            CP_RB_ACTIVE = Register.Resolve(layout[289], bases);
-            CP_MQD_BASE_ADDR = Register.Resolve(layout[290], bases);
-            CP_MQD_BASE_ADDR_HI = Register.Resolve(layout[291], bases);
-            CP_MQD_CONTROL = Register.Resolve(layout[292], bases);
-            CP_HQD_ACTIVE = Register.Resolve(layout[293], bases);
-            CP_HQD_VMID = Register.Resolve(layout[294], bases);
-            CP_HQD_PERSISTENT_STATE = Register.Resolve(layout[295], bases);
-            CP_HQD_QUANTUM = Register.Resolve(layout[296], bases);
-            CP_HQD_PIPE_PRIORITY = Register.Resolve(layout[297], bases);
-            CP_HQD_QUEUE_PRIORITY = Register.Resolve(layout[298], bases);
-            CP_HQD_PQ_BASE = Register.Resolve(layout[299], bases);
-            CP_HQD_PQ_BASE_HI = Register.Resolve(layout[300], bases);
-            CP_HQD_PQ_RPTR = Register.Resolve(layout[301], bases);
-            CP_HQD_PQ_RPTR_REPORT_ADDR = Register.Resolve(layout[302], bases);
-            CP_HQD_PQ_RPTR_REPORT_ADDR_HI = Register.Resolve(layout[303], bases);
-            CP_HQD_PQ_WPTR_POLL_ADDR = Register.Resolve(layout[304], bases);
-            CP_HQD_PQ_WPTR_POLL_ADDR_HI = Register.Resolve(layout[305], bases);
-            CP_HQD_PQ_WPTR_LO = Register.Resolve(layout[306], bases);
-            CP_HQD_PQ_WPTR_HI = Register.Resolve(layout[307], bases);
-            CP_HQD_PQ_DOORBELL_CONTROL = Register.Resolve(layout[308], bases);
-            CP_HQD_PQ_CONTROL = Register.Resolve(layout[309], bases);
-            CP_HQD_IB_CONTROL = Register.Resolve(layout[310], bases);
-            CP_HQD_EOP_BASE_ADDR = Register.Resolve(layout[311], bases);
-            CP_HQD_EOP_BASE_ADDR_HI = Register.Resolve(layout[312], bases);
-            CP_HQD_EOP_CONTROL = Register.Resolve(layout[313], bases);
-            CP_HQD_DEQUEUE_REQUEST = Register.Resolve(layout[314], bases);
-            _SDMA_F32_CNTL = Register.Resolve(layout, 315, 2, bases);
-            _SDMA_CNTL = Register.Resolve(layout, 317, 2, bases);
-            _SDMA_STATUS_REG = Register.Resolve(layout, 319, 2, bases);
-            _SDMA_SEM_WAIT_FAIL_TIMER_CNTL = Register.Resolve(layout, 321, 2, bases);
-            _SDMA_UTCL1_CNTL = Register.Resolve(layout, 323, 2, bases);
-            _SDMA_UTCL1_PAGE = Register.Resolve(layout, 325, 2, bases);
-            _SDMA_WATCHDOG_CNTL = Register.Resolve(layout, 327, 2, bases);
-            _SDMA_QUEUE0_RB_CNTL = Register.Resolve(layout, 329, 2, bases);
-            _SDMA_QUEUE0_RB_BASE = Register.Resolve(layout, 331, 2, bases);
-            _SDMA_QUEUE0_RB_BASE_HI = Register.Resolve(layout, 333, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR = Register.Resolve(layout, 335, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_HI = Register.Resolve(layout, 337, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR = Register.Resolve(layout, 339, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_HI = Register.Resolve(layout, 341, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_ADDR_LO = Register.Resolve(layout, 343, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_ADDR_HI = Register.Resolve(layout, 345, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout, 347, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout, 349, 2, bases);
-            _SDMA_QUEUE0_MINOR_PTR_UPDATE = Register.Resolve(layout, 351, 2, bases);
-            _SDMA_QUEUE0_DOORBELL = Register.Resolve(layout, 353, 2, bases);
-            _SDMA_QUEUE0_DOORBELL_OFFSET = Register.Resolve(layout, 355, 2, bases);
-            _SDMA_QUEUE0_IB_CNTL = Register.Resolve(layout, 357, 2, bases);
-            _SDMA_QUEUE0_PREEMPT = Register.Resolve(layout, 359, 2, bases);
+            GRBM_CNTL = Register.Resolve(layout[19], bases);
+            CP_DEBUG = Register.Resolve(layout[20], bases);
+            GCMC_VM_FB_LOCATION_BASE = Register.Resolve(layout[21], bases);
+            GCMC_VM_FB_LOCATION_TOP = Register.Resolve(layout[22], bases);
+            GCMC_VM_FB_OFFSET = Register.Resolve(layout[23], bases);
+            GCMC_VM_AGP_BASE = Register.Resolve(layout[24], bases);
+            GCMC_VM_AGP_BOT = Register.Resolve(layout[25], bases);
+            GCMC_VM_AGP_TOP = Register.Resolve(layout[26], bases);
+            GCMC_VM_SYSTEM_APERTURE_LOW_ADDR = Register.Resolve(layout[27], bases);
+            GCMC_VM_SYSTEM_APERTURE_HIGH_ADDR = Register.Resolve(layout[28], bases);
+            GCMC_VM_SYSTEM_APERTURE_DEFAULT_ADDR_LSB = Register.Resolve(layout[29], bases);
+            GCMC_VM_SYSTEM_APERTURE_DEFAULT_ADDR_MSB = Register.Resolve(layout[30], bases);
+            GCMC_VM_MX_L1_TLB_CNTL = Register.Resolve(layout[31], bases);
+            GCVM_L2_CNTL = Register.Resolve(layout[32], bases);
+            GCVM_L2_CNTL2 = Register.Resolve(layout[33], bases);
+            GCVM_L2_CNTL3 = Register.Resolve(layout[34], bases);
+            GCVM_L2_CNTL4 = Register.Resolve(layout[35], bases);
+            GCVM_L2_CNTL5 = Register.Resolve(layout[36], bases);
+            GCVM_L2_PROTECTION_FAULT_CNTL = Register.Resolve(layout[37], bases);
+            GCVM_L2_PROTECTION_FAULT_CNTL2 = Register.Resolve(layout[38], bases);
+            GCVM_L2_PROTECTION_FAULT_STATUS = Register.Resolve(layout[39], bases);
+            GCVM_L2_PROTECTION_FAULT_ADDR_LO32 = Register.Resolve(layout[40], bases);
+            GCVM_L2_PROTECTION_FAULT_ADDR_HI32 = Register.Resolve(layout[41], bases);
+            GCVM_L2_PROTECTION_FAULT_DEFAULT_ADDR_LO32 = Register.Resolve(layout[42], bases);
+            GCVM_L2_PROTECTION_FAULT_DEFAULT_ADDR_HI32 = Register.Resolve(layout[43], bases);
+            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_LO32 = Register.Resolve(layout[44], bases);
+            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_HI32 = Register.Resolve(layout[45], bases);
+            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_HIGH_ADDR_LO32 = Register.Resolve(layout[46], bases);
+            GCVM_L2_CONTEXT1_IDENTITY_APERTURE_HIGH_ADDR_HI32 = Register.Resolve(layout[47], bases);
+            GCVM_L2_CONTEXT_IDENTITY_PHYSICAL_OFFSET_LO32 = Register.Resolve(layout[48], bases);
+            GCVM_L2_CONTEXT_IDENTITY_PHYSICAL_OFFSET_HI32 = Register.Resolve(layout[49], bases);
+            _GCVM_CONTEXT_CNTL = Register.Resolve(layout, 50, 16, bases);
+            _GCVM_CONTEXT_PAGE_TABLE_BASE_ADDR_LO32 = Register.Resolve(layout, 66, 16, bases);
+            _GCVM_CONTEXT_PAGE_TABLE_BASE_ADDR_HI32 = Register.Resolve(layout, 82, 16, bases);
+            _GCVM_CONTEXT_PAGE_TABLE_START_ADDR_LO32 = Register.Resolve(layout, 98, 16, bases);
+            _GCVM_CONTEXT_PAGE_TABLE_START_ADDR_HI32 = Register.Resolve(layout, 114, 16, bases);
+            _GCVM_CONTEXT_PAGE_TABLE_END_ADDR_LO32 = Register.Resolve(layout, 130, 16, bases);
+            _GCVM_CONTEXT_PAGE_TABLE_END_ADDR_HI32 = Register.Resolve(layout, 146, 16, bases);
+            _GCVM_INVALIDATE_ENG_REQ = Register.Resolve(layout, 162, 18, bases);
+            _GCVM_INVALIDATE_ENG_ACK = Register.Resolve(layout, 180, 18, bases);
+            _GCVM_INVALIDATE_ENG_SEM = Register.Resolve(layout, 198, 18, bases);
+            _GCVM_INVALIDATE_ENG_ADDR_RANGE_LO32 = Register.Resolve(layout, 216, 18, bases);
+            _GCVM_INVALIDATE_ENG_ADDR_RANGE_HI32 = Register.Resolve(layout, 234, 18, bases);
+            TCP_CNTL = Register.Resolve(layout[252], bases);
+            CGTT_GS_NGG_CLK_CTRL = Register.Resolve(layout[253], bases);
+            CGTT_WD_CLK_CTRL = Register.Resolve(layout[254], bases);
+            CPF_GCR_CNTL = Register.Resolve(layout[255], bases);
+            GL2C_CTRL3 = Register.Resolve(layout[256], bases);
+            PA_CL_ENHANCE = Register.Resolve(layout[257], bases);
+            PA_SC_ENHANCE_3 = Register.Resolve(layout[258], bases);
+            PA_SC_VRS_SURFACE_CNTL_1 = Register.Resolve(layout[259], bases);
+            TA_CNTL_AUX = Register.Resolve(layout[260], bases);
+            TCP_CNTL2 = Register.Resolve(layout[261], bases);
+            GB_ADDR_CONFIG = Register.Resolve(layout[262], bases);
+            SH_MEM_CONFIG = Register.Resolve(layout[263], bases);
+            SH_MEM_BASES = Register.Resolve(layout[264], bases);
+            RLC_CSIB_ADDR_LO = Register.Resolve(layout[265], bases);
+            RLC_CSIB_ADDR_HI = Register.Resolve(layout[266], bases);
+            RLC_CSIB_LENGTH = Register.Resolve(layout[267], bases);
+            RLC_SRM_CNTL = Register.Resolve(layout[268], bases);
+            CP_RB_DOORBELL_RANGE_LOWER = Register.Resolve(layout[269], bases);
+            CP_RB_DOORBELL_RANGE_UPPER = Register.Resolve(layout[270], bases);
+            CP_MEC_DOORBELL_RANGE_LOWER = Register.Resolve(layout[271], bases);
+            CP_MEC_DOORBELL_RANGE_UPPER = Register.Resolve(layout[272], bases);
+            CP_ME_CNTL = Register.Resolve(layout[273], bases);
+            CP_MEC_CNTL = Register.Resolve(layout[274], bases);
+            CP_INT_CNTL_RING0 = Register.Resolve(layout[275], bases);
+            CP_MAX_CONTEXT = Register.Resolve(layout[276], bases);
+            CP_DEVICE_ID = Register.Resolve(layout[277], bases);
+            CP_RB0_CNTL = Register.Resolve(layout[278], bases);
+            CP_RB0_BASE = Register.Resolve(layout[279], bases);
+            CP_RB0_BASE_HI = Register.Resolve(layout[280], bases);
+            CP_RB0_RPTR = Register.Resolve(layout[281], bases);
+            CP_RB0_RPTR_ADDR = Register.Resolve(layout[282], bases);
+            CP_RB0_RPTR_ADDR_HI = Register.Resolve(layout[283], bases);
+            CP_RB0_WPTR = Register.Resolve(layout[284], bases);
+            CP_RB0_WPTR_HI = Register.Resolve(layout[285], bases);
+            CP_RB_WPTR_DELAY = Register.Resolve(layout[286], bases);
+            CP_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout[287], bases);
+            CP_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout[288], bases);
+            CP_RB_VMID = Register.Resolve(layout[289], bases);
+            CP_RB_DOORBELL_CONTROL = Register.Resolve(layout[290], bases);
+            CP_RB_ACTIVE = Register.Resolve(layout[291], bases);
+            CP_MQD_BASE_ADDR = Register.Resolve(layout[292], bases);
+            CP_MQD_BASE_ADDR_HI = Register.Resolve(layout[293], bases);
+            CP_MQD_CONTROL = Register.Resolve(layout[294], bases);
+            CP_HQD_ACTIVE = Register.Resolve(layout[295], bases);
+            CP_HQD_VMID = Register.Resolve(layout[296], bases);
+            CP_HQD_PERSISTENT_STATE = Register.Resolve(layout[297], bases);
+            CP_HQD_QUANTUM = Register.Resolve(layout[298], bases);
+            CP_HQD_PIPE_PRIORITY = Register.Resolve(layout[299], bases);
+            CP_HQD_QUEUE_PRIORITY = Register.Resolve(layout[300], bases);
+            CP_HQD_PQ_BASE = Register.Resolve(layout[301], bases);
+            CP_HQD_PQ_BASE_HI = Register.Resolve(layout[302], bases);
+            CP_HQD_PQ_RPTR = Register.Resolve(layout[303], bases);
+            CP_HQD_PQ_RPTR_REPORT_ADDR = Register.Resolve(layout[304], bases);
+            CP_HQD_PQ_RPTR_REPORT_ADDR_HI = Register.Resolve(layout[305], bases);
+            CP_HQD_PQ_WPTR_POLL_ADDR = Register.Resolve(layout[306], bases);
+            CP_HQD_PQ_WPTR_POLL_ADDR_HI = Register.Resolve(layout[307], bases);
+            CP_HQD_PQ_WPTR_LO = Register.Resolve(layout[308], bases);
+            CP_HQD_PQ_WPTR_HI = Register.Resolve(layout[309], bases);
+            CP_HQD_PQ_DOORBELL_CONTROL = Register.Resolve(layout[310], bases);
+            CP_HQD_PQ_CONTROL = Register.Resolve(layout[311], bases);
+            CP_HQD_IB_CONTROL = Register.Resolve(layout[312], bases);
+            CP_HQD_EOP_BASE_ADDR = Register.Resolve(layout[313], bases);
+            CP_HQD_EOP_BASE_ADDR_HI = Register.Resolve(layout[314], bases);
+            CP_HQD_EOP_CONTROL = Register.Resolve(layout[315], bases);
+            CP_HQD_DEQUEUE_REQUEST = Register.Resolve(layout[316], bases);
+            _SDMA_F32_CNTL = Register.Resolve(layout, 317, 2, bases);
+            _SDMA_CNTL = Register.Resolve(layout, 319, 2, bases);
+            _SDMA_STATUS_REG = Register.Resolve(layout, 321, 2, bases);
+            _SDMA_SEM_WAIT_FAIL_TIMER_CNTL = Register.Resolve(layout, 323, 2, bases);
+            _SDMA_UTCL1_CNTL = Register.Resolve(layout, 325, 2, bases);
+            _SDMA_UTCL1_PAGE = Register.Resolve(layout, 327, 2, bases);
+            _SDMA_WATCHDOG_CNTL = Register.Resolve(layout, 329, 2, bases);
+            _SDMA_QUEUE0_RB_CNTL = Register.Resolve(layout, 331, 2, bases);
+            _SDMA_QUEUE0_RB_BASE = Register.Resolve(layout, 333, 2, bases);
+            _SDMA_QUEUE0_RB_BASE_HI = Register.Resolve(layout, 335, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR = Register.Resolve(layout, 337, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_HI = Register.Resolve(layout, 339, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR = Register.Resolve(layout, 341, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_HI = Register.Resolve(layout, 343, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_ADDR_LO = Register.Resolve(layout, 345, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_ADDR_HI = Register.Resolve(layout, 347, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout, 349, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout, 351, 2, bases);
+            _SDMA_QUEUE0_MINOR_PTR_UPDATE = Register.Resolve(layout, 353, 2, bases);
+            _SDMA_QUEUE0_DOORBELL = Register.Resolve(layout, 355, 2, bases);
+            _SDMA_QUEUE0_DOORBELL_OFFSET = Register.Resolve(layout, 357, 2, bases);
+            _SDMA_QUEUE0_IB_CNTL = Register.Resolve(layout, 359, 2, bases);
+            _SDMA_QUEUE0_PREEMPT = Register.Resolve(layout, 361, 2, bases);
         }
 
         // 11.0.1, 11.0.4: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
@@ -1344,50 +1398,50 @@ namespace OsNet.Drivers.Amd.Registers
         {
             0x00000DA4, 0x00000DA2, 0x00000F40, 0x01004E7E, 0x01004C04, 0x00000F3F, 0x00000E24, 0x00000E27,
             0x00000DA8, 0x01000900, 0x01002200, 0x01002040, 0x01002041, 0x01002042, 0x01002043, 0x01002044,
-            0x01002045, 0x01002046, 0x01002047, 0x00001678, 0x00001679, 0x000015A7, 0x0000167C, 0x0000167B,
-            0x0000167A, 0x0000167D, 0x0000167E, 0x000015A8, 0x000015A9, 0x0000167F, 0x000015BC, 0x000015BD,
-            0x000015BE, 0x000015D4, 0x000015DA, 0x000015C4, 0x000015C5, 0x000015C8, 0x000015C9, 0x000015CA,
-            0x000015CB, 0x000015CC, 0x000015CE, 0x000015CF, 0x000015D0, 0x000015D1, 0x000015D2, 0x000015D3,
-            0x00001688, 0x00001689, 0x0000168A, 0x0000168B, 0x0000168C, 0x0000168D, 0x0000168E, 0x0000168F,
-            0x00001690, 0x00001691, 0x00001692, 0x00001693, 0x00001694, 0x00001695, 0x00001696, 0x00001697,
-            0x000016F3, 0x000016F5, 0x000016F7, 0x000016F9, 0x000016FB, 0x000016FD, 0x000016FF, 0x00001701,
-            0x00001703, 0x00001705, 0x00001707, 0x00001709, 0x0000170B, 0x0000170D, 0x0000170F, 0x00001711,
-            0x000016F4, 0x000016F6, 0x000016F8, 0x000016FA, 0x000016FC, 0x000016FE, 0x00001700, 0x00001702,
-            0x00001704, 0x00001706, 0x00001708, 0x0000170A, 0x0000170C, 0x0000170E, 0x00001710, 0x00001712,
-            0x00001713, 0x00001715, 0x00001717, 0x00001719, 0x0000171B, 0x0000171D, 0x0000171F, 0x00001721,
-            0x00001723, 0x00001725, 0x00001727, 0x00001729, 0x0000172B, 0x0000172D, 0x0000172F, 0x00001731,
-            0x00001714, 0x00001716, 0x00001718, 0x0000171A, 0x0000171C, 0x0000171E, 0x00001720, 0x00001722,
-            0x00001724, 0x00001726, 0x00001728, 0x0000172A, 0x0000172C, 0x0000172E, 0x00001730, 0x00001732,
-            0x00001733, 0x00001735, 0x00001737, 0x00001739, 0x0000173B, 0x0000173D, 0x0000173F, 0x00001741,
-            0x00001743, 0x00001745, 0x00001747, 0x00001749, 0x0000174B, 0x0000174D, 0x0000174F, 0x00001751,
-            0x00001734, 0x00001736, 0x00001738, 0x0000173A, 0x0000173C, 0x0000173E, 0x00001740, 0x00001742,
-            0x00001744, 0x00001746, 0x00001748, 0x0000174A, 0x0000174C, 0x0000174E, 0x00001750, 0x00001752,
-            0x000016AB, 0x000016AC, 0x000016AD, 0x000016AE, 0x000016AF, 0x000016B0, 0x000016B1, 0x000016B2,
-            0x000016B3, 0x000016B4, 0x000016B5, 0x000016B6, 0x000016B7, 0x000016B8, 0x000016B9, 0x000016BA,
-            0x000016BB, 0x000016BC, 0x000016BD, 0x000016BE, 0x000016BF, 0x000016C0, 0x000016C1, 0x000016C2,
-            0x000016C3, 0x000016C4, 0x000016C5, 0x000016C6, 0x000016C7, 0x000016C8, 0x000016C9, 0x000016CA,
-            0x000016CB, 0x000016CC, 0x000016CD, 0x000016CE, 0x00001699, 0x0000169A, 0x0000169B, 0x0000169C,
-            0x0000169D, 0x0000169E, 0x0000169F, 0x000016A0, 0x000016A1, 0x000016A2, 0x000016A3, 0x000016A4,
-            0x000016A5, 0x000016A6, 0x000016A7, 0x000016A8, 0x000016A9, 0x000016AA, 0x000016CF, 0x000016D1,
-            0x000016D3, 0x000016D5, 0x000016D7, 0x000016D9, 0x000016DB, 0x000016DD, 0x000016DF, 0x000016E1,
-            0x000016E3, 0x000016E5, 0x000016E7, 0x000016E9, 0x000016EB, 0x000016ED, 0x000016EF, 0x000016F1,
-            0x000016D0, 0x000016D2, 0x000016D4, 0x000016D6, 0x000016D8, 0x000016DA, 0x000016DC, 0x000016DE,
-            0x000016E0, 0x000016E2, 0x000016E4, 0x000016E6, 0x000016E8, 0x000016EA, 0x000016EC, 0x000016EE,
-            0x000016F0, 0x000016F2, 0x010019A2, 0x01005087, 0x01005086, 0x00001F53, 0x01002E0C, 0x00001025,
-            0x01000944, 0x01000960, 0x000012E2, 0x010019A3, 0x000013DE, 0x010009E4, 0x010009E3, 0x01000987,
-            0x01000988, 0x01000989, 0x01004C80, 0x00001DFA, 0x00001DFB, 0x00001DFC, 0x00001DFD, 0x01000803,
-            0x01000802, 0x00001E0A, 0x00001E4E, 0x00001DEB, 0x00001DE1, 0x00001DE0, 0x00001E51, 0x00000F60,
-            0x00001DE3, 0x00001DE4, 0x00001DF4, 0x00001DF5, 0x00000F61, 0x00001E8B, 0x00001E8C, 0x00001DF1,
-            0x00001E8D, 0x00001F40, 0x00001FA9, 0x00001FAA, 0x00001FCB, 0x00001FAB, 0x00001FAC, 0x00001FAD,
-            0x00001FB0, 0x00001FAE, 0x00001FAF, 0x00001FB1, 0x00001FB2, 0x00001FB3, 0x00001FB4, 0x00001FB5,
-            0x00001FB6, 0x00001FB7, 0x00001FDF, 0x00001FE0, 0x00001FB8, 0x00001FBA, 0x00001FBE, 0x00001FCE,
-            0x00001FCF, 0x00001FD0, 0x00001FC1, 0x0100589A, 0x010058BA, 0x0000001C, 0x0000061C, 0x00000025,
-            0x00000625, 0x00000022, 0x00000622, 0x0000003C, 0x0000063C, 0x0000003F, 0x0000063F, 0x0000002E,
-            0x0000062E, 0x00000080, 0x00000680, 0x00000081, 0x00000681, 0x00000082, 0x00000682, 0x00000083,
-            0x00000683, 0x00000084, 0x00000684, 0x00000085, 0x00000685, 0x00000086, 0x00000686, 0x00000089,
-            0x00000689, 0x00000088, 0x00000688, 0x000000B3, 0x000006B3, 0x000000B2, 0x000006B2, 0x000000B5,
-            0x000006B5, 0x00000092, 0x00000692, 0x000000AB, 0x000006AB, 0x0000008A, 0x0000068A, 0x000000B0,
-            0x000006B0,
+            0x01002045, 0x01002046, 0x01002047, 0x00000DA0, 0x00001E1F, 0x00001678, 0x00001679, 0x000015A7,
+            0x0000167C, 0x0000167B, 0x0000167A, 0x0000167D, 0x0000167E, 0x000015A8, 0x000015A9, 0x0000167F,
+            0x000015BC, 0x000015BD, 0x000015BE, 0x000015D4, 0x000015DA, 0x000015C4, 0x000015C5, 0x000015C8,
+            0x000015C9, 0x000015CA, 0x000015CB, 0x000015CC, 0x000015CE, 0x000015CF, 0x000015D0, 0x000015D1,
+            0x000015D2, 0x000015D3, 0x00001688, 0x00001689, 0x0000168A, 0x0000168B, 0x0000168C, 0x0000168D,
+            0x0000168E, 0x0000168F, 0x00001690, 0x00001691, 0x00001692, 0x00001693, 0x00001694, 0x00001695,
+            0x00001696, 0x00001697, 0x000016F3, 0x000016F5, 0x000016F7, 0x000016F9, 0x000016FB, 0x000016FD,
+            0x000016FF, 0x00001701, 0x00001703, 0x00001705, 0x00001707, 0x00001709, 0x0000170B, 0x0000170D,
+            0x0000170F, 0x00001711, 0x000016F4, 0x000016F6, 0x000016F8, 0x000016FA, 0x000016FC, 0x000016FE,
+            0x00001700, 0x00001702, 0x00001704, 0x00001706, 0x00001708, 0x0000170A, 0x0000170C, 0x0000170E,
+            0x00001710, 0x00001712, 0x00001713, 0x00001715, 0x00001717, 0x00001719, 0x0000171B, 0x0000171D,
+            0x0000171F, 0x00001721, 0x00001723, 0x00001725, 0x00001727, 0x00001729, 0x0000172B, 0x0000172D,
+            0x0000172F, 0x00001731, 0x00001714, 0x00001716, 0x00001718, 0x0000171A, 0x0000171C, 0x0000171E,
+            0x00001720, 0x00001722, 0x00001724, 0x00001726, 0x00001728, 0x0000172A, 0x0000172C, 0x0000172E,
+            0x00001730, 0x00001732, 0x00001733, 0x00001735, 0x00001737, 0x00001739, 0x0000173B, 0x0000173D,
+            0x0000173F, 0x00001741, 0x00001743, 0x00001745, 0x00001747, 0x00001749, 0x0000174B, 0x0000174D,
+            0x0000174F, 0x00001751, 0x00001734, 0x00001736, 0x00001738, 0x0000173A, 0x0000173C, 0x0000173E,
+            0x00001740, 0x00001742, 0x00001744, 0x00001746, 0x00001748, 0x0000174A, 0x0000174C, 0x0000174E,
+            0x00001750, 0x00001752, 0x000016AB, 0x000016AC, 0x000016AD, 0x000016AE, 0x000016AF, 0x000016B0,
+            0x000016B1, 0x000016B2, 0x000016B3, 0x000016B4, 0x000016B5, 0x000016B6, 0x000016B7, 0x000016B8,
+            0x000016B9, 0x000016BA, 0x000016BB, 0x000016BC, 0x000016BD, 0x000016BE, 0x000016BF, 0x000016C0,
+            0x000016C1, 0x000016C2, 0x000016C3, 0x000016C4, 0x000016C5, 0x000016C6, 0x000016C7, 0x000016C8,
+            0x000016C9, 0x000016CA, 0x000016CB, 0x000016CC, 0x000016CD, 0x000016CE, 0x00001699, 0x0000169A,
+            0x0000169B, 0x0000169C, 0x0000169D, 0x0000169E, 0x0000169F, 0x000016A0, 0x000016A1, 0x000016A2,
+            0x000016A3, 0x000016A4, 0x000016A5, 0x000016A6, 0x000016A7, 0x000016A8, 0x000016A9, 0x000016AA,
+            0x000016CF, 0x000016D1, 0x000016D3, 0x000016D5, 0x000016D7, 0x000016D9, 0x000016DB, 0x000016DD,
+            0x000016DF, 0x000016E1, 0x000016E3, 0x000016E5, 0x000016E7, 0x000016E9, 0x000016EB, 0x000016ED,
+            0x000016EF, 0x000016F1, 0x000016D0, 0x000016D2, 0x000016D4, 0x000016D6, 0x000016D8, 0x000016DA,
+            0x000016DC, 0x000016DE, 0x000016E0, 0x000016E2, 0x000016E4, 0x000016E6, 0x000016E8, 0x000016EA,
+            0x000016EC, 0x000016EE, 0x000016F0, 0x000016F2, 0x010019A2, 0x01005087, 0x01005086, 0x00001F53,
+            0x01002E0C, 0x00001025, 0x01000944, 0x01000960, 0x000012E2, 0x010019A3, 0x000013DE, 0x010009E4,
+            0x010009E3, 0x01000987, 0x01000988, 0x01000989, 0x01004C80, 0x00001DFA, 0x00001DFB, 0x00001DFC,
+            0x00001DFD, 0x01000803, 0x01000802, 0x00001E0A, 0x00001E4E, 0x00001DEB, 0x00001DE1, 0x00001DE0,
+            0x00001E51, 0x00000F60, 0x00001DE3, 0x00001DE4, 0x00001DF4, 0x00001DF5, 0x00000F61, 0x00001E8B,
+            0x00001E8C, 0x00001DF1, 0x00001E8D, 0x00001F40, 0x00001FA9, 0x00001FAA, 0x00001FCB, 0x00001FAB,
+            0x00001FAC, 0x00001FAD, 0x00001FB0, 0x00001FAE, 0x00001FAF, 0x00001FB1, 0x00001FB2, 0x00001FB3,
+            0x00001FB4, 0x00001FB5, 0x00001FB6, 0x00001FB7, 0x00001FDF, 0x00001FE0, 0x00001FB8, 0x00001FBA,
+            0x00001FBE, 0x00001FCE, 0x00001FCF, 0x00001FD0, 0x00001FC1, 0x0100589A, 0x010058BA, 0x0000001C,
+            0x0000061C, 0x00000025, 0x00000625, 0x00000022, 0x00000622, 0x0000003C, 0x0000063C, 0x0000003F,
+            0x0000063F, 0x0000002E, 0x0000062E, 0x00000080, 0x00000680, 0x00000081, 0x00000681, 0x00000082,
+            0x00000682, 0x00000083, 0x00000683, 0x00000084, 0x00000684, 0x00000085, 0x00000685, 0x00000086,
+            0x00000686, 0x00000089, 0x00000689, 0x00000088, 0x00000688, 0x000000B3, 0x000006B3, 0x000000B2,
+            0x000006B2, 0x000000B5, 0x000006B5, 0x00000092, 0x00000692, 0x000000AB, 0x000006AB, 0x0000008A,
+            0x0000068A, 0x000000B0, 0x000006B0,
         };
     }
 }

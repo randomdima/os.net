@@ -12,6 +12,7 @@
 #                                    names ending S count, S removed (amdgpu's per-version overrides in its .c files)
 #       fields PATH                  shift and mask definitions
 #   constants CLASS PATH [strip=P]   numeric defines named P+NAME, as CLASS.NAME
+#   golden CLASS BLOCK PATH          soc15_reg_golden tables of PATH as methods over BLOCK's registers
 #   pm4-opcodes PATH | pm4-packets PATH | sdma-packets PATH | mqds PATH
 
 repo linux https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/{path}?id={commit} c03c1a14507dfaf8b856c2608f9ac216021fc222 v7.3
@@ -46,6 +47,11 @@ file linux drivers/gpu/drm/amd/include/v11_structs.h 03ea40b254f02f054166b028b50
 file linux drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c 735f191f721e65661049665532c5a7980959d2bb9e24e7ff081507151625b349
 file linux drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h dfd9bd398a623299a2af4b68e6dc53cc99e23b4f764c92592668e7fa47f2f8ea
 file linux drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h 33280f2e465708a3aefe4454fc145b96c4178a03e237d2549efe09cdb10ee7e9
+file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h 268feb4eb12e0d391a848a399ddcff99bec6119c76a1098840182bac73191617
+file linux drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h e12b7894cc9cb30a7de5e6707d7af60908941e85fcdcd562dc27b58a9d80f6ee
+file linux drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h 41b26a6310a042d1ed219006e88da5320d0994b8a1298370fc1a808b29e043a5
+file linux drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h 6837e9a7974f26bb3c27ab009d4be4e815440f00f3d56cfdabf1a8b03e12b7d5
+file linux drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu13_driver_if_v13_0_4.h 3b0f2ef64e6d297f975f6b1dda57b384bcdcfb58cd9396f4a9fa2474159dd81a
 file mesa src/amd/packets/cp_pm4_table_data_gfx11.json 4ebfbd418d5dea27af1f21fce03e8737a43117fd9645300f67b90781f751ca7d
 
 # GC 11.0.1 and 11.0.4, the two candidates (GPU-Device-Bringup.md §1). gfx_v11_0.c, gfxhub_v3_0.c, imu_v11_0.c and
@@ -122,6 +128,21 @@ constants Mmhub301Defaults drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c strip=reg
 # The IH's source IDs: the memory hub's faults (gmc_v11_0_sw_init()) and the display's (irq_service_dcn314.c).
 constants VmcSources drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h strip=VMC_1_0__SRCID__
 constants DcnSources drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h strip=DCN_1_0__SRCID__
+# The GC hub's L2 starting values (gfxhub_v3_0_init_cache_regs(); gfxhub_v3_0.c includes gc_11_0_0_default.h).
+constants Gc1100Defaults drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h strip=reg
+# The PSP's command buffer and mailbox (psp_gfx_if.h) and amdgpu's buffer sizes for it (amdgpu_psp.h); the command IDs
+# and structures are enums and C types, ported by hand (OsNet.Drivers.Amd/Firmware/PspInterface.cs).
+constants PspGfxInterface drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h
+constants PspDriver drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h
+# The SMU 13.0.4 PMFW's messages and answers (smu_v13_0_4_ppsmc.h), its driver interface version and table IDs
+# (smu13_driver_if_v13_0_4.h), and EnableGfxImu's argument (smu_v13_0.c).
+constants SmuMessages drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h strip=PPSMC_MSG_
+constants SmuResults drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h strip=PPSMC_Result_
+constants Smu1304DriverIf drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu13_driver_if_v13_0_4.h
+constants Smu13Arguments drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c
+
+# GC 11.0.1's and 11.0's golden settings (gfx_v11_0_init_golden_registers()).
+golden GcGoldenSettings GcRegisters drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
 
 pm4-opcodes drivers/gpu/drm/amd/amdgpu/nvd.h
 pm4-packets src/amd/packets/cp_pm4_table_data_gfx11.json

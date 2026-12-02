@@ -51,10 +51,11 @@ namespace OsNet.Drivers.Amd.Discovery
                 "only mmhub_v3_0_1.c's sequence is ported (3.3 and 3.4 take mmhub_v3_3.c's, with its standalone walker)");
             Require(HardwareId.Osssys, v => v.Major == 6 && v.Minor == 0 && Registers.Osssys != null, "ih_v6_0",
                 "only ih_v6_0.c is ported (6.1 takes ih_v6_1.c)");
-            Describe(HardwareId.Gc, "untouched: unpowered until the SMU's EnableGfxImu (R6), and amdgpu reads none of it before the RLC's autoload");
+            Describe(HardwareId.Gc, "gfx_v11_0, gfxhub_v3_0, sdma_v6_0 with the engines (R6); otherwise untouched: unpowered until the SMU's EnableGfxImu, "
+                                    + "and amdgpu reads none of it before the RLC's autoload");
             Describe(HardwareId.Dmu, Registers.Dcn != null ? "read; its line interrupt raised on request (gpu amd irq)" : "no definitions: the line interrupt is unavailable");
-            Describe(HardwareId.Mp0, "untouched until R6 (the PSP ring)");
-            Describe(HardwareId.Mp1, "untouched: no SMU message is sent in R5");
+            Describe(HardwareId.Mp0, "psp_v13_0_4 with the engines (R6); otherwise read at discovery only");
+            Describe(HardwareId.Mp1, "smu_v13_0_4 with the engines (R6); otherwise no message");
         }
 
         private void Require(HardwareId id, System.Func<IpVersion, bool> supported, string driver, string otherwise)

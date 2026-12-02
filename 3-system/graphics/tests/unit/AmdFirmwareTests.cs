@@ -201,7 +201,7 @@ namespace OsNet.Kernel.HostTests
         /// The candidate GC 11.0.1's files and their manifest in a ustar archive, written by .NET's TarWriter, as the
         /// device image carries them; <paramref name="change"/> may alter the files after the manifest is written.
         /// </summary>
-        private static byte[] Archive(Action<Dictionary<string, byte[]>> change = null, bool manifest = true)
+        internal static byte[] Archive(Action<Dictionary<string, byte[]>> change = null, bool manifest = true)
         {
             var files = new Dictionary<string, byte[]>
             {
@@ -271,7 +271,7 @@ namespace OsNet.Kernel.HostTests
             Assert.Throws<InvalidDataException>(() => UstarArchive.Read(archive.AsMemory(0, 1024)));
         }
 
-        private static string RepositoryRoot()
+        internal static string RepositoryRoot()
         {
             string directory = AppContext.BaseDirectory;
             while (directory != null && !System.IO.File.Exists(Path.Combine(directory, "OsNet.proj")))

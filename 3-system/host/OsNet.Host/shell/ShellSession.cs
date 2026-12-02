@@ -223,10 +223,13 @@ namespace OsNet.Host
             }
             int boot = configuration.GetValue("reload:boot", 0) + 1;
             string address = network.HasInterface && network.Address != 0 ? IPv4.Format(network.Address) : null;
+            // The AMD driver stops first, so the word hands on what its stop left in the GPU (GPU-Device-Plan.md §4.3).
+            string gpuWord = gpu.AmdReloadWord(_output);
+            string given = string.Join(' ', words, next, words.Length - next);
             string refusal;
             try
             {
-                refusal = ImageReload.Prepare(words[0], trial, string.Join(' ', words, next, words.Length - next), boot, address, _output);
+                refusal = ImageReload.Prepare(words[0], trial, gpuWord == null ? given : $"{gpuWord} {given}".Trim(), boot, address, _output);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

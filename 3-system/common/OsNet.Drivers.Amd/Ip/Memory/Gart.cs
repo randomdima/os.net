@@ -70,16 +70,16 @@ namespace OsNet.Drivers.Amd.Memory
             }
         }
 
-        /// <summary>Maps <paramref name="bytes"/> of contiguous memory at <paramref name="physical"/> and returns their GPU address.</summary>
+        /// <summary>Maps <paramref name="bytes"/> of contiguous memory at <paramref name="physical"/> and returns their GPU address, aligned to <paramref name="alignment"/>.</summary>
         /// <exception cref="OutOfMemoryException">No free range of the GART holds them.</exception>
-        public ulong Map(ulong physical, ulong bytes, PteFlags flags, MemoryType type)
+        public ulong Map(ulong physical, ulong bytes, PteFlags flags, MemoryType type, ulong alignment = PageTableEntry.PageSize)
         {
             if (physical % PageTableEntry.PageSize != 0)
                 throw new ArgumentException("only whole pages are mapped", nameof(physical));
             ulong pages = (bytes + PageTableEntry.PageSize - 1) / PageTableEntry.PageSize;
             lock (_lock)
             {
-                ulong offset = _ranges.Allocate(pages * PageTableEntry.PageSize);
+                ulong offset = _ranges.Allocate(pages * PageTableEntry.PageSize, Math.Max(alignment, PageTableEntry.PageSize), fromTop: false);
                 if (offset == RangeAllocator.None)
                     throw new OutOfMemoryException($"no {bytes >> 10} KiB free in the {Size >> 20} MiB GART");
                 ulong* entries = (ulong*)_table.At(offset / PageTableEntry.PageSize * 8, pages * 8);
@@ -129,7 +129,8 @@ namespace OsNet.Drivers.Amd.Memory
         public Gart Gart => gart;
 
         /// <exception cref="OutOfMemoryException">No DMA memory, or no room in the GART.</exception>
-        public unsafe GpuMemory Allocate(ulong bytes, string owner)
+        /// <param name="alignment">The GPU address's, a power of two (amdgpu's <c>amdgpu_bo_create_kernel()</c> alignment).</param>
+        public unsafe GpuMemory Allocate(ulong bytes, string owner, ulong alignment = PageTableEntry.PageSize)
         {
             if (bytes == 0 || bytes > int.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(bytes));
@@ -137,7 +138,7 @@ namespace OsNet.Drivers.Amd.Memory
             ulong gpu;
             try
             {
-                gpu = gart.Map(pages.Physical, (ulong)pages.Length, Flags, MemoryType.Uncached);
+                gpu = gart.Map(pages.Physical, (ulong)pages.Length, Flags, MemoryType.Uncached, alignment);
             }
             catch
             {

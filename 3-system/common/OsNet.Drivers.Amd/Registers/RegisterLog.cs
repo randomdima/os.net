@@ -8,7 +8,11 @@ using OsNet.Drivers.Amd.Registers;
 namespace OsNet.Drivers.Amd.Registers
 {
     /// <summary>A bring-up step met an answer it did not expect; the steps after it were not taken (GPU-Device-Plan.md §4.3).</summary>
-    public sealed class BringUpStoppedException(string message) : Exception(message);
+    public sealed class BringUpStoppedException(string message) : Exception(message)
+    {
+        /// <summary>What the stop that followed left for the next instance, when the driver's start threw it.</summary>
+        public GpuHandOff Left { get; init; }
+    }
 
     /// <summary>
     /// The bring-up's register traffic, logged one exchange at a time (GPU-Device-Plan.md §4.3): each write with the
@@ -102,6 +106,10 @@ namespace OsNet.Drivers.Amd.Registers
         /// bring-up if they do not within <see cref="HandshakeTimeout"/>.
         /// </summary>
         public uint Await(Register register, uint mask, uint expected, [CallerArgumentExpression(nameof(register))] string name = null)
+            => Await(register, mask, expected, HandshakeTimeout, name);
+
+        /// <summary><see cref="Await(Register, uint, uint, string)"/> with a timeout of the caller's.</summary>
+        public uint Await(Register register, uint mask, uint expected, TimeSpan timeout, [CallerArgumentExpression(nameof(register))] string name = null)
         {
             Reachable(register, name);
             long started = Stopwatch.GetTimestamp();
@@ -110,15 +118,23 @@ namespace OsNet.Drivers.Amd.Registers
             while (((value = mmio.Read(register)) & mask) != expected)
             {
                 polls++;
-                if (Stopwatch.GetElapsedTime(started) > HandshakeTimeout)
+                if (Stopwatch.GetElapsedTime(started) > timeout)
                 {
                     log($"  {Short(name)}: 0x{value:x8}, still not 0x{expected:x8} in 0x{mask:x8} after {polls} polls");
-                    throw new BringUpStoppedException($"{Short(name)} did not answer 0x{expected:x} in 0x{mask:x} within {HandshakeTimeout.TotalMilliseconds} ms (last 0x{value:x8})");
+                    throw new BringUpStoppedException($"{Short(name)} did not answer 0x{expected:x} in 0x{mask:x} within {timeout.TotalMilliseconds} ms (last 0x{value:x8})");
                 }
                 Thread.SpinWait(20);
             }
             log($"  {Short(name)}: 0x{value:x8} after {polls} polls, {Stopwatch.GetElapsedTime(started).TotalMicroseconds:F1} µs");
             return value;
+        }
+
+        /// <summary>amdgpu's <c>udelay()</c>: a wait too short for the scheduler, spun.</summary>
+        public static void Delay(TimeSpan time)
+        {
+            long started = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(started) < time)
+                Thread.SpinWait(20);
         }
 
         /// <summary>Writes back every register's found value, the last written first; returns how many.</summary>

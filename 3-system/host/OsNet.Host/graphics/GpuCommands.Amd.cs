@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using OsNet.Drivers.Amd;
 using OsNet.Drivers.Amd.Display;
 using OsNet.Drivers.Amd.Memory;
@@ -14,11 +15,17 @@ namespace OsNet.Host
         /// <summary>The timing generator the firmware's scanout runs on (R1: pipe 0 follows OTG0).</summary>
         private const int FirmwareTimingGenerator = 0;
 
-        /// <summary><c>gpu amd [status|start|stop|irq [MS]|bench]</c>: GPU-Device-Plan.md R5's driver.</summary>
+        private const string AmdUsage = "usage: gpu amd [status|start [--engines]|stop|irq [MS]|bench|dry-run [--engines] [--fail=WHAT]]";
+
+        /// <summary>
+        /// <c>gpu amd [status|start [--engines]|stop|irq [MS]|bench|dry-run [--engines] [--fail=WHAT]]</c>: GPU-Device-Plan.md
+        /// R5's driver and R6's engines; <c>dry-run</c> runs the sequence against the driver's model of the 780M, not the GPU.
+        /// </summary>
         private void Amd(string[] words)
         {
             var service = (AmdGpuService)services.GetService(typeof(AmdGpuService));
             string command = words.Length > 0 ? words[0] : "status";
+            bool engines = words.Skip(1).Contains("--engines");
             switch (command)
             {
                 case "status":
@@ -26,10 +33,14 @@ namespace OsNet.Host
                         Out.WriteLine($"  {line}");
                     return;
                 case "start":
-                    Out.WriteLine(service.Start(Out) ? "gpu: amd: running" : "gpu: amd: not started");
+                    Out.WriteLine(service.Start(Out, engines) ? $"gpu: amd: running{(engines ? " with its engines" : "")}" : "gpu: amd: not started");
                     return;
                 case "stop":
                     service.Stop(Out);
+                    return;
+                case "dry-run":
+                    string fault = words.Skip(1).FirstOrDefault(w => w.StartsWith("--fail=", StringComparison.Ordinal))?["--fail=".Length..];
+                    service.DryRun(Out, engines, fault);
                     return;
             }
             AmdGpu gpu = service.Gpu;
@@ -49,7 +60,7 @@ namespace OsNet.Host
                         AmdBench(gpu);
                         break;
                     default:
-                        Out.WriteLine("usage: gpu amd [status|start|stop|irq [MS]|bench]");
+                        Out.WriteLine(AmdUsage);
                         break;
                 }
             }
@@ -58,6 +69,12 @@ namespace OsNet.Host
                 Out.WriteLine($"gpu: amd: {e.Message}");
             }
         }
+
+        /// <summary>
+        /// For a reload: the AMD driver stopped, and the word that tells the new boot what it left in the GPU
+        /// (GPU-Device-Plan.md §4.3), or null.
+        /// </summary>
+        public string AmdReloadWord(System.IO.TextWriter output) => ((AmdGpuService)services.GetService(typeof(AmdGpuService))).ReloadWord(output);
 
         /// <summary>The IH proven end to end: the display's line interrupt, through the IH's ring in the GART and MSI-X, to a handler.</summary>
         private static void LineInterrupt(AmdGpu gpu, int milliseconds)

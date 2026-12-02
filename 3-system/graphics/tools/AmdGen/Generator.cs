@@ -19,6 +19,9 @@ namespace OsNet.Tools.AmdGen
             }
             files.Add("AmdRegisters.g.cs", ConstantGen.Generate(upstream, selection, sources));
             known.UnionWith(upstream.Constants.Select(c => c.Class));
+            if (upstream.Golden.Count > 0)
+                files.Add("GoldenSettings.g.cs", GoldenGen.Generate(upstream, selection, sources));
+            known.UnionWith(upstream.Golden.Select(g => g.Class));
             if (upstream.Pm4Opcodes != null && upstream.Pm4Packets != null)
                 files.Add("Pm4.g.cs", PacketGen.Pm4(upstream, selection, sources));
             if (upstream.SdmaPackets != null)
