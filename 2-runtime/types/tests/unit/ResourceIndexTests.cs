@@ -8,7 +8,7 @@ using OsNet.Kernel.Execution;
 namespace OsNet.Kernel.HostTests;
 
 /// <summary>
-/// The manifest resource index the engine serves (Tech-Debt E41), read back as NativeAOT's reflection reads it
+/// The manifest resource index the engine serves per assembly (Tech-Debt E41, E42), read back as NativeAOT's reflection reads it
 /// (ExecutionEnvironmentImplementation.ManifestResources.cs), and its view of real assemblies checked against stock .NET's.
 /// </summary>
 public sealed unsafe class ResourceIndexTests
@@ -48,7 +48,8 @@ public sealed unsafe class ResourceIndexTests
         {
             using PinnedImage image = PinnedImage.Of(assembly);
             MetadataReader reader = image.Reader.GetMetadataReader();
-            List<ResourceIndex.Resource> resources = ResourceIndex.Resources(image.Reader, () => ResourceIndex.HasStringsAccessor(reader));
+            ResourceIndex.ResourceDirectory directory = ResourceIndex.Resources(image.Reader, () => ResourceIndex.HasStringsAccessor(reader));
+            List<ResourceIndex.Resource> resources = directory.Resources;
             string simpleName = assembly.GetName().Name;
             string[] expected = assembly.GetManifestResourceNames()
                 .Where(name => !(name.StartsWith("ILLink.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.Ordinal)))
@@ -60,7 +61,8 @@ public sealed unsafe class ResourceIndexTests
                 using Stream stream = assembly.GetManifestResourceStream(resource.Name);
                 var bytes = new byte[stream.Length];
                 stream.ReadExactly(bytes);
-                Assert.True(bytes.AsSpan().SequenceEqual(new ReadOnlySpan<byte>(resource.Start, resource.Length)), resource.Name);
+                Assert.True(resource.Offset + (uint)resource.Length <= directory.Size, resource.Name);
+                Assert.True(bytes.AsSpan().SequenceEqual(new ReadOnlySpan<byte>(directory.Start + resource.Offset, resource.Length)), resource.Name);
             }
             Assert.Equal(assembly.GetName().FullName, ResourceIndex.AssemblyFullName(reader));
         }
@@ -72,7 +74,29 @@ public sealed unsafe class ResourceIndexTests
         using PinnedImage image = PinnedImage.Of(typeof(ResourceIndexTests).Assembly);
         MetadataReader reader = image.Reader.GetMetadataReader();
         Assert.False(ResourceIndex.HasStringsAccessor(reader));
-        Assert.Contains(ResourceIndex.Resources(image.Reader, () => false), resource => resource.Name == OwnResource);
+        Assert.Contains(ResourceIndex.Resources(image.Reader, () => false).Resources, resource => resource.Name == OwnResource);
+    }
+
+    [Fact]
+    public void IndexesOneAssemblyWithinItsDirectory()
+    {
+        using PinnedImage image = PinnedImage.Of(typeof(System.Xml.XmlReader).Assembly);
+        MetadataReader reader = image.Reader.GetMetadataReader();
+        ResourceIndex.ResourceDirectory directory = ResourceIndex.Resources(image.Reader, () => ResourceIndex.HasStringsAccessor(reader));
+        string assemblyName = ResourceIndex.AssemblyFullName(reader);
+        byte[] index = ResourceIndex.Build(assemblyName, directory);
+        Assert.NotEmpty(directory.Resources);
+        foreach (ResourceIndex.Resource resource in directory.Resources)
+            Assert.Equal((resource.Offset, (uint)resource.Length), Find(index, assemblyName, resource.Name));
+        Assert.Equal(directory.Resources.Select(resource => resource.Name).Order(), Names(index, assemblyName).Order());
+    }
+
+    [Fact]
+    public void EmptyMetadataIsWhatUpstreamsWriterWritesForNoScope()
+    {
+        var blob = new MemoryStream();
+        new Internal.Metadata.NativeFormat.Writer.MetadataWriter().Write(blob);
+        Assert.Equal(blob.ToArray(), ResourceIndex.EmptyMetadata.ToArray());
     }
 
     [Fact]

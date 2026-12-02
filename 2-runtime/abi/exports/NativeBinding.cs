@@ -81,6 +81,7 @@ namespace OsNet.Kernel.Execution
             "OsNetApps_DefaultConstructor" => (delegate*<Runtime.MethodTable*, void*>)&AppTypeLoader.DefaultConstructor,
             "OsNetApps_MethodInvoke" => (delegate*<Runtime.MethodTable*, int, Runtime.MethodTable**, int, void**, uint*, int*, int>)&AppTypeLoader.MethodInvoke,
             "OsNetApps_MakeGenericType" => (delegate*<Runtime.MethodTable*, Runtime.MethodTable**, int, Runtime.MethodTable*>)&AppTypeLoader.MakeGenericType,
+            "OsNetApps_SyncModules" => (delegate*<void>)&AppResources.SyncModules,
             "OsNetApps_TypeName" => (delegate*<void*, char*, int, int>)&ExecutionEngine.TypeName,
             "OsNetApps_DescribeMethod" => (delegate*<nint, char*, int, int>)&StackTraceNames.Describe,
             "OsNetApps_SetThreadRole" => (delegate*<int, void>)&Threading.PoolScheduling.SetRole,

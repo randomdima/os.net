@@ -28,6 +28,13 @@ namespace OsNet.Runtime
         public static bool TryGetNamedTypeForMetadata(int handle, out RuntimeTypeHandle type)
             => Result(TypeForMetadata(handle), out type);
 
+        /// <summary>
+        /// Lists the resource modules of assemblies loaded or unloaded since in NativeAOT's module list; its
+        /// <c>ModuleList.EnumerateModules()</c> calls this first.
+        /// </summary>
+        [DllImport("osnet", EntryPoint = "OsNetApps_SyncModules")]
+        public static extern void SyncModules();
+
         [DllImport("osnet", EntryPoint = "OsNetApps_MetadataForType")]
         private static extern int MetadataForType(IntPtr type);
 

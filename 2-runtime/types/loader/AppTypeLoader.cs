@@ -51,6 +51,8 @@ namespace OsNet.Kernel.Execution
                 return null;
             if (owner.Name.StringEquals("CanonicallyEquivalentEntryLocator") && method.Name.StringEquals("IsCanonicallyEquivalent"))
                 return ExactEquivalenceIL(method, owner);
+            if (owner.Name.StringEquals("ModuleList") && method.Name.StringEquals("EnumerateModules") && method.Signature.IsStatic && method.Signature.Length == 0)
+                return EnumerateModulesIL(method, owner);
             if (!owner.Name.StringEquals("TypeLoaderEnvironment"))
                 return null;
             if (method.Signature.IsStatic)
@@ -162,6 +164,37 @@ namespace OsNet.Kernel.Execution
             code.EmitLdArg(0);
             code.EmitLdArg(1);
             code.Emit(ILOpcode.callvirt, emitter.NewToken(uncached));
+            code.Emit(ILOpcode.ret);
+            return emitter.Link(method);
+        }
+
+        /// <summary>
+        /// <c>static NativeFormatModuleInfoEnumerable ModuleList.EnumerateModules()</c> bringing the module list up to the
+        /// universe's resource modules first (<see cref="AppResources.Sync"/>), then as upstream:
+        /// <code>
+        /// ModuleList list = Instance;
+        /// TypeServices.SyncModules();
+        /// return new NativeFormatModuleInfoEnumerable(list._loadedModuleMap, default(TypeManagerHandle));
+        /// </code>
+        /// </summary>
+        private static MethodIL EnumerateModulesIL(MethodDesc method, MetadataType moduleList)
+        {
+            MethodDesc instance = moduleList.GetMethod("get_Instance"u8, null);
+            FieldDesc loadedMap = moduleList.GetField("_loadedModuleMap"u8);
+            MethodDesc enumerable = (method.Signature.ReturnType as MetadataType)?.GetMethod(".ctor"u8, null);
+            MethodDesc sync = TypeServicesMethod(Universes.Of(method), "SyncModules");
+            if (instance == null || loadedMap == null || enumerable == null || enumerable.Signature.Length != 2 || sync == null)
+                return null;
+            var emitter = new ILEmitter();
+            ILCodeStream code = emitter.NewCodeStream();
+            Internal.IL.Stubs.ILLocalVariable noPreference = emitter.NewLocal(enumerable.Signature[1]);
+            code.Emit(ILOpcode.call, emitter.NewToken(instance));
+            code.Emit(ILOpcode.call, emitter.NewToken(sync));
+            code.Emit(ILOpcode.ldfld, emitter.NewToken(loadedMap));
+            code.EmitLdLoca(noPreference);
+            code.Emit(ILOpcode.initobj, emitter.NewToken(enumerable.Signature[1]));
+            code.EmitLdLoc(noPreference);
+            code.Emit(ILOpcode.newobj, emitter.NewToken(enumerable));
             code.Emit(ILOpcode.ret);
             return emitter.Link(method);
         }

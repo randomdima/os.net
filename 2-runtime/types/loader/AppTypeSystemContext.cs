@@ -115,6 +115,9 @@ namespace OsNet.Kernel.Execution
         /// <summary>Its finalizable objects ready to finalize, delivered by other universes' finalizer loops (<see cref="Runtime.Finalization"/>).</summary>
         public readonly Runtime.FinalizerQueue Finalizers = new Runtime.FinalizerQueue();
 
+        /// <summary>The resource modules of its assemblies (<see cref="AppResources"/>).</summary>
+        public readonly AppResources.UniverseModules ResourceModules = new AppResources.UniverseModules();
+
         /// <summary>A type of this universe's CoreLib; throws when missing.</summary>
         public MetadataType CoreLibType(string typeNamespace, string name)
             => (MetadataType)SystemModule.GetType(System.Text.Encoding.UTF8.GetBytes(typeNamespace), System.Text.Encoding.UTF8.GetBytes(name), throwIfNotFound: true);
@@ -139,7 +142,7 @@ namespace OsNet.Kernel.Execution
         {
             lock (_moduleLock)
                 _moduleContexts.Add(module, context);
-            AppResources.Register(module);
+            AppResources.Register(module, this);
         }
 
         public void MarkSystemModule(EcmaModule module)

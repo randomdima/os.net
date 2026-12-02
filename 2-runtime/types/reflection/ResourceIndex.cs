@@ -13,17 +13,26 @@ namespace OsNet.Kernel.Execution
     /// ILC's manifest resource index (ResourceIndexNode), the <c>BlobIdResourceIndex</c> blob NativeAOT's reflection reads
     /// resources through (ExecutionEnvironmentImplementation.ManifestResources.cs): a native hashtable, by the hash of the
     /// assembly's full name, of (assembly full name, resource name), offset in the <c>BlobIdResourceData</c> blob, length.
+    /// os.net writes one per assembly, whose data blob is that assembly's resources directory (<see cref="AppResources"/>).
     /// Which resources an assembly contributes follows ILC's policy (ManifestResourceBlockingPolicy,
     /// MetadataManager.IsManifestResourceBlocked) with <c>UseSystemResourceKeys</c> on.
     /// </summary>
     internal static unsafe class ResourceIndex
     {
-        /// <summary>One embedded resource of an assembly: its name, and where its bytes are (after the length prefix).</summary>
-        public readonly struct Resource(string name, byte* start, int length)
+        /// <summary>One embedded resource of an assembly: its name, and its bytes' offset (after the length prefix) in the resources directory.</summary>
+        public readonly struct Resource(string name, uint offset, int length)
         {
             public string Name { get; } = name;
-            public byte* Start { get; } = start;
+            public uint Offset { get; } = offset;
             public int Length { get; } = length;
+        }
+
+        /// <summary>An assembly's resources directory (the CLI header's <c>Resources</c>), where it lies, and the resources ILC would embed from it.</summary>
+        public readonly struct ResourceDirectory(byte* start, uint size, List<Resource> resources)
+        {
+            public byte* Start { get; } = start;
+            public uint Size { get; } = size;
+            public List<Resource> Resources { get; } = resources;
         }
 
         /// <summary>An index entry: <paramref name="offset"/> is from the start of the data blob.</summary>
@@ -53,20 +62,21 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
-        /// The resources of the image <paramref name="image"/> (read in place) that ILC would embed: those in the assembly
-        /// itself, but not the trimmer's <c>ILLink.*.xml</c>, nor the <c>SR</c> strings that resource keys replace.
+        /// The resources directory of the image <paramref name="image"/> (read in place), with the resources ILC would embed:
+        /// those in the assembly itself, but not the trimmer's <c>ILLink.*.xml</c>, nor the <c>SR</c> strings that resource
+        /// keys replace. Empty (no start) when the assembly has none.
         /// </summary>
         /// <param name="hasStringsAccessor">Whether the assembly has <c>System.SR.GetResourceString</c>; asked only for a
         /// resource named as its strings are (<see cref="HasStringsAccessor"/> answers it from the metadata).</param>
-        public static List<Resource> Resources(PEReader image, Func<bool> hasStringsAccessor)
+        public static ResourceDirectory Resources(PEReader image, Func<bool> hasStringsAccessor)
         {
             var resources = new List<Resource>();
             MetadataReader reader = image.GetMetadataReader();
             if (reader.ManifestResources.Count == 0 || image.PEHeaders.CorHeader is not { } header)
-                return resources;
+                return new ResourceDirectory(null, 0, resources);
             DirectoryEntry directory = header.ResourcesDirectory;
             if (directory.Size == 0)
-                return resources;
+                return new ResourceDirectory(null, 0, resources);
             PEMemoryBlock block = image.GetSectionData(directory.RelativeVirtualAddress);
             if (block.Length < directory.Size)
                 throw new BadImageFormatException("manifest resources outside the image");
@@ -86,9 +96,9 @@ namespace OsNet.Kernel.Execution
                 int length = *(int*)(block.Pointer + offset);
                 if (length < 0 || offset + sizeof(int) + length > directory.Size)
                     throw new BadImageFormatException("manifest resource " + name + " outside its directory");
-                resources.Add(new Resource(name, block.Pointer + offset + sizeof(int), length));
+                resources.Add(new Resource(name, (uint)(offset + sizeof(int)), length));
             }
-            return resources;
+            return new ResourceDirectory(block.Pointer, (uint)directory.Size, resources);
         }
 
         /// <summary>
@@ -138,5 +148,21 @@ namespace OsNet.Kernel.Execution
             writer.Save(blob);
             return blob.ToArray();
         }
+
+        /// <summary>The index blob of one assembly's resources, its offsets from the start of <paramref name="directory"/>.</summary>
+        public static byte[] Build(string assemblyFullName, ResourceDirectory directory)
+        {
+            var entries = new List<Entry>(directory.Resources.Count);
+            foreach (Resource resource in directory.Resources)
+                entries.Add(new Entry(assemblyFullName, resource.Name, resource.Offset, (uint)resource.Length));
+            return Build(entries);
+        }
+
+        /// <summary>
+        /// Native-format reflection metadata with no scope, as upstream's MetadataWriter writes it: the <c>EmbeddedMetadata</c>
+        /// blob of a module that carries only resources. NativeAOT's reflection enumerates only modules with metadata
+        /// (ModuleList), so a resource module needs one; with no scope, it adds no assembly, type or method.
+        /// </summary>
+        public static ReadOnlySpan<byte> EmptyMetadata => [0xFD, 0xDF, 0xAD, 0xDE, 0x00];
     }
 }

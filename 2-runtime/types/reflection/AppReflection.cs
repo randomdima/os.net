@@ -27,8 +27,8 @@ namespace OsNet.Kernel.Execution
     /// (<see cref="DefaultConstructor"/>), method invocation (<see cref="MethodInvoke"/>) and <c>Delegate.Method</c>
     /// (<see cref="MethodForAddress"/>). What remains is CommonFixupsTable (ILC's ExternalReferencesTableNode), holding
     /// the dynamic-invoke thunks reflection calls by index; it only grows, so indices stay valid.</para>
-    /// <para>Manifest resources: ILC's ResourceIndex and ResourceData blobs, built at run time over the loaded assemblies
-    /// (<see cref="AppResources"/>).</para>
+    /// <para>Manifest resources are not this module's: each loaded assembly with resources has a module of its own, with
+    /// ILC's ResourceIndex and ResourceData blobs over its resources (<see cref="AppResources"/>).</para>
     /// </remarks>
     internal static unsafe class AppReflection
     {
@@ -76,13 +76,8 @@ namespace OsNet.Kernel.Execution
 
         private static byte* FindBlob(Modules.TypeManager* typeManager, uint blobId, uint* length)
         {
-            switch ((ReflectionMapBlob)blobId)
-            {
-                case ReflectionMapBlob.BlobIdResourceIndex:
-                    return AppResources.Index(out *length);
-                case ReflectionMapBlob.BlobIdResourceData:
-                    return AppResources.Data(out *length);
-            }
+            if (typeManager != s_typeManager)
+                return AppResources.FindBlob(typeManager, blobId, length);
             Blob blob;
             lock (s_lock)
             {
@@ -368,7 +363,7 @@ namespace OsNet.Kernel.Execution
         /// <summary>Forgets what reflection recorded for an unloaded context's modules, methods and fields.</summary>
         public static void Forget(LoadContext context, List<EcmaModule> modules)
         {
-            AppResources.Forget(modules);
+            AppResources.Forget(context.Universe, modules);
             lock (s_lock)
             {
                 foreach (EcmaModule module in modules)
