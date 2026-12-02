@@ -112,7 +112,7 @@ Exit 0 means the suites passed on the new image and the boot is confirmed. Exit 
 
 **Against the device** (the steps for the Ryzen 7 255 mini PC; never run, Tech-Debt S95):
 
-1. Write a stick from this checkout: `dotnet build -t:DeviceIso`, then `build/osnet-device.iso` to the USB stick as for H1. The stick's nucleus is the old side of every reload, so it must include A4 or later.
+1. Write a stick from this checkout: `dotnet build && dotnet build -t:DeviceIso` (the image targets take what the default build produced: `-t:DeviceIso` alone, after a new app or test app was added, fails in MetadataGen with `DirectoryNotFoundException` for that app's dll), then `build/osnet-device.iso` to the USB stick as for H1. The stick's nucleus is the old side of every reload, so it must include A4 or later.
 2. Boot the stick's default entry and wait for `admin: http://ADDRESS:8081/` on the screen.
 3. On the development machine: `export OSNET_DEVICE=ADDRESS`, then `build/host/OsNet.Remote/Release/net11.0/osnet-remote status`, which must answer with the boot ID.
 4. `dotnet build -t:DeviceTest` (it reads `$OSNET_DEVICE`; `-p:Device=ADDRESS` does the same). It builds, runs the three loops and the failing run, and the device resets into the stick about a minute after the failing run, through firmware and Limine's 5 s menu. Nobody touches the machine. Keep the tier's output: its table goes into Remote-Diagnostics-Plan.md §9.
