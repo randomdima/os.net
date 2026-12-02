@@ -282,7 +282,7 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 
 ## 9. Results
 
-### A1: the admin service (QEMU, 2026-12-01; owed on the device, Tech-Debt S93)
+### A1: the admin service (QEMU, 2026-12-01; run on the device 2026-12-02, "A1–A5 on the device" below)
 
 **What was built.**
 - `4-apps/web/Admin` (`admin`), an ASP.NET Core app on the data disk, marked as an os.net system app (OS-Plan.md §3.14). `Apps.Start=admin` starts it at boot on the run ISO and the device ISO's default entry; the tiers' images leave it out, so their runs and timings are unchanged.
@@ -325,7 +325,7 @@ The boot image's own cache covers the host in the first three rows, so "cold" th
 - The shell over a WebSocket can reuse `ShellCommands`' session handling with a reader fed from the socket.
 - A3's client calls these routes. It keeps the last event's id to resume, and the boot ID to tell a new boot.
 
-### A2: the admin page (QEMU, 2026-12-01; owed on the device, Tech-Debt S93)
+### A2: the admin page (QEMU, 2026-12-01; the page in a browser owed on the device, Tech-Debt S93)
 
 **What was built.**
 - **The page** (`4-apps/web/Admin/admin.html`): one static HTML file with a little JavaScript, no framework and no build step, served at `/` to a browser (`Accept: text/html`). `curl` still gets the routes there, and always at `/api`. It is compiled into `admin.dll` as a string, as the Vulkan samples' shaders are, rather than kept as a file on `/disk`. That makes one artifact, built and deployed with the routes it calls, so the two cannot drift apart, and the empty builder needs no static-file middleware or content root. A manifest resource was the first try: os.net's loader serves none (`GetManifestResourceStream` returns null), and the admin app's first device-like run died of the resulting `NullReferenceException`. Its report reached the screen with its stack, the first real check of the path below. With E41 fixed, the page is that manifest resource again (`admin.html`), still one artifact with the routes. Its header says plainly that there is no authentication. It shows:
@@ -360,7 +360,7 @@ The boot image's own cache covers the host in the first three rows, so "cold" th
 
 Checking the page itself is manual (Engineering-Notes.md, "The admin service").
 
-### A3: the client and the app swap (QEMU, 2026-12-01; owed on the device, Tech-Debt S93)
+### A3: the client and the app swap (QEMU, 2026-12-01; run on the device 2026-12-02, "A1–A5 on the device" below)
 
 **What was built.**
 - **Files into the machine.** The admin app gained `PUT /files/PATH`, which streams the body into `/PATH.part` under `/disk` (refusing any other place, an empty part, `.` and `..`), hashes it as it goes, renames it over `/PATH` once all of it arrived, and answers `{path, bytes, sha256, milliseconds}`; `GET /files/PATH` reads any file back and `DELETE /files/PATH` removes one under `/disk`. Kestrel's 30 MB body limit is lifted for the upload. `/disk` is the plan's writable file system: the virtio disk in QEMU, the RAM disk on the device; no RAM file system was needed.
@@ -383,7 +383,7 @@ On the normal machine, variants of the route (`curl -T`, an experiment not kept)
 
 **Swap turnaround** (the tier, device-like machine): `osnet-remote run` of the 4.5 KiB app, from the command to its exit (stop check, three uploads, unload wait, `run`): 88 ms for the first build and 104 ms for the changed one; each instance was gone from the app manager's list 42–64 ms after it exited.
 
-### A4: reload in QEMU (2026-12-01; owed on the device, Tech-Debt S95, S96)
+### A4: reload in QEMU (2026-12-01; run on the device 2026-12-02, "A1–A5 on the device" below)
 
 **The image (§8, decided).** A reload image is a directory per boot entry, which the build emits (`dotnet build -t:ReloadImages`: `build/reload/run`, the run ISO's entry): the entry's files at their ISO paths, a `limine.conf` holding that entry alone, and `SHA256SUMS` in sha256sum's format over every file it names and the configuration. Why this form:
 - It is what Limine itself reads: the nucleus, its modules and the command line come from `limine.conf` as Limine would take them, so the reload starts exactly what the stick would. Nothing new describes an image.
@@ -424,7 +424,7 @@ On the normal machine, variants of the route (`curl -T`, an experiment not kept)
 - The unconfirmed 20 s trial reset into the ISO; the panic on trial reset 5 s after `os.net: PANIC`.
 - On the device the reload saves the firmware's POST and Limine's menu and loading: about 12 s of the 17 s of Hardware-Plan.md §9 (H3). Measuring it there is A5.
 
-### A3+A4: the client's reload (QEMU, 2026-12-01; owed on the device, Tech-Debt S95)
+### A3+A4: the client's reload (QEMU, 2026-12-01; run on the device 2026-12-02, "A1–A5 on the device" below)
 
 **What was built.** `osnet-remote reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD…]` (`common/tools/remote/ImageReload.cs`; Engineering-Notes.md, "osnet-remote") does A3's planned sequence as one command, with a check of its own at each end:
 - **The image, checked here.** IMAGE-DIR defaults to the build's `build/reload/run`, found from where the client was built. Every file its `SHA256SUMS` names is hashed before anything is sent; a file that does not match refuses the image on this side (exit 1, nothing sent).
@@ -451,7 +451,7 @@ On the normal machine, variants of the route (`curl -T`, an experiment not kept)
 - From the stop, the new boot answers in 0.8 s; the serial transcript puts the admin service's `listening` 0.49 s after kernel entry, so polling adds under 0.1 s. Before the fix the same span measured 2.2 s.
 - The whole loop from a finished build, with an unchanged image, is under 2 s here, against 2.3–2.8 s for a cold boot from the ISO to the shell alone; with the whole image sent, 3 s. The device's numbers are A5's.
 
-### A5 (QEMU stand-in): remote test runs and the device loop (2026-12-02; owed on the device, Tech-Debt S93, S95)
+### A5 (QEMU stand-in): remote test runs and the device loop (2026-12-02; run on the device the same day, "A1–A5 on the device" below)
 
 **What was built.**
 - **Remote test runs (§8, decided): suites first, then the host.** `osnet-remote test [--trial=S] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD…]` (`common/tools/remote/SuitesRun.cs`, `SuitesVerdict.cs`) is `reload` with `test test.end=host` before the caller's words. After them come the device's suites, `app.OsNet.Tests.Answer=42` and the device ISO's `tests=` list, each left out when a word sets its name. The nucleus takes a name's first value, while the engine's `app.*` and the host's configuration take its last, so order could not decide. Its steps:
@@ -491,3 +491,38 @@ On the normal machine, variants of the route (`curl -T`, an experiment not kept)
 - **Stage takes 3.4 to 4.2 s here, against 0.7 to 1.0 s on A4's normal machine.** It is the machine checking the sums of 224 files and 52 MiB on the RAM disk, and staging them. Not chased. On the device it is part of what is to be measured.
 - **The split at the new kernel's entry is approximate.** The client places the entry by `/status`'s `uptimeMs`. In tier run 2 that put the entry 5 s after the stop and the first answer 4 s before the verdict, which cannot be, while the verdict's own time counts from kernel entry by the TSC. The table therefore gives that run's stop-to-answer time instead. The suites' entry-to-verdict time is the one to trust.
 - From a finished build, an agent's change is judged on the device-like machine in 67 to 91 s, of which the suites are all but 5 to 7 s. On the device, the reload's share replaces a stick rewrite, a walk and 17 s of firmware and Limine (§2), and the suites' share is to be measured (Tech-Debt S95).
+
+### A1–A5 on the device (2026-12-02)
+
+The stick was written from `6d33da7` (`build/osnet-device.iso`, default entry) and everything below was driven from the development machine over the LAN with `osnet-remote` and `curl`. Nobody touched the machine.
+
+**The admin service and the client (A1–A3).**
+- `status`: 16 CPUs, the RTL8125's DHCP address, `admin` running about 1 s after the host; `admin: listening on port 8081 (111 ms after its start, 899 ms after boot)` on a reloaded boot. The memory line reads 14.7 GiB used of 23.5 GiB: that is the GC heap's reservation at boot (`memory: GC heap 14716 MiB`, mapped in 661 ms), not use.
+- The page comes back at `/` for `Accept: text/html`; `exec` runs commands and returns their output; the errors-only log was empty on a healthy boot.
+- `put` of 16 MiB of random data, SHA-256 checked: 41.5 MiB/s the first time, 93.7 MiB/s the second, onto a `/disk` holding only the stick's files.
+- The app swap: `osnet-remote run` of `SwapApp`, then of `SwapAppChanged`, on one boot: each printed its own build's line and exited 0, in 0.30 s and 0.13 s from the command to the client's verdict.
+- `exec reboot` reset the machine and the stick's image answered again with a new boot ID 26 s after the command (firmware, Limine's menu and the boot). Which of the reset paths fired is not known: the log went with the reset (A6).
+
+**Reload (A3+A4).** `osnet-remote reload` of the run image (224 files, 52.4 MiB), twice:
+
+| | Upload | Stage | Stop to new kernel entry | Entry to the admin service answering | Total |
+|---|---|---|---|---|---|
+| First reload, from the stick's boot | 27.76 s (1.9 MiB/s) | 3.44 s | 0.87 s | 6.85 s | 39.0 s |
+| `--all`, after the device loop | 25.42 s (2.1 MiB/s) | 3.38 s | 0.88 s | 6.73 s | 36.5 s |
+
+- The new kernel enters under a second after the stop. The admin service listens 0.9 s after the host starts; the rest of the 6.8 s is the RTL8125's link negotiating again after its reset (`link up, 1000 Mb/s`) and DHCP's INIT-REBOOT. Keeping the PHY's link across a reload, resetting only the MAC, would save most of it; not tried.
+- **The upload is the slow part, and it is `/disk`, not the network.** The image goes into the stick's 128 MiB FAT32 `/disk`, which holds the image beside the stick's own files; single puts slowed as it filled (212 KB in 0.65 s, 12.9 MiB at 1.6 MiB/s, against 16 MiB in 0.17 s on the emptier disk), and a second 12.9 MiB copy failed with `No space left on device`. Tech-Debt S97. An unchanged image sends nothing (0.01 s), so the loop pays this only when the image changes.
+
+**The device loop (A5).** `OSNET_DEVICE=… dotnet build -t:DeviceTest`, unattended, passed:
+
+| Run | Upload | Stage | Stop to entry | Entry to the verdict | CPUs | Confirm | Total |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.01 s (0 of 224 files) | 3.35 s | 0.99 s | 79.6 s (167 passed) | 16 of 16 | 0.01 s | 90.45 s |
+| 2 | 0.01 s (0 of 224 files) | 3.38 s | 1.10 s | 73.2 s (167 passed) | 16 of 16 | 0.01 s | 84.05 s |
+| 3 | 0.01 s (0 of 224 files) | 3.37 s | 1.19 s | 76.3 s (167 passed) | 16 of 16 | 0.01 s | 87.24 s |
+
+- The run that fails on purpose (`ee.app_context_data` with `Answer=41`, 60 s trial) exited 1 with the test named in 11.7 s, was left unconfirmed, and the stick's image answered again 78.9 s after the run ended: the trial's remaining 53 s, then the reset through firmware and Limine. So a reset on trial works on the device.
+- Seven reloads on one stick boot in all, each with xHCI and the RTL8125 quieted, reset and started again: every one got its DHCP lease back and served HTTP (Tech-Debt S96 closed).
+- An agent's change is judged on the device in 84 to 90 s from a finished build; the suites are all but about 11 s of it. Against a stick rewrite, a walk and 64 s of firmware and Limine per boot (`kernel entered 63750 ms after reset` on this boot), that is the development loop Hardware-Plan.md H6 asked for.
+- `kernel entered N ms after reset` keeps counting from the firmware's reset across reloads (93874, 184334, 268336 ms in the three runs), since the TSC is not reset; it reads as the time since power-on, not since this nucleus's start.
+- Not checked: the screen and the keyboard after a reload (Tech-Debt S95), and the page in a browser on the development machine (S93).
