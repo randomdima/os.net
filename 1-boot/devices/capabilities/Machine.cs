@@ -56,8 +56,9 @@ namespace OsNet.Kernel.Platform
         /// <para>The hardware watchdog is armed first, with <see cref="WatchdogPolicy.ResetBackstopSeconds"/>
         /// (<c>reboot.backstop=SECONDS</c> for the tiers), whether it ran or not: a way that hangs (an SMI handler that never
         /// returns) or a triple fault that does not reset still ends in a hardware reset (Remote-Diagnostics-Plan.md A7). On the
-        /// device a 0xCF9 reset stops it (A7, A9); whether the watchdog's own reset does is Tech-Debt S98's. Every boot of this
-        /// nucleus stops or re-arms one it finds running (<see cref="Watchdog.Start"/>).</para>
+        /// device every reset way stops it (A7, A9), and its expiry fires without resetting the machine (Tech-Debt S98), so
+        /// there it backs up nothing yet. Every boot of this nucleus stops or re-arms one it finds running
+        /// (<see cref="Watchdog.Start"/>).</para>
         /// <para>Test switches: <c>reboot.via=cf9</c> starts at 0xCF9, <c>reboot.via=triple</c> goes straight to a triple
         /// fault, <c>reboot.via=none</c> tries no way and spins, which only the hardware watchdog ends.</para>
         /// </remarks>
