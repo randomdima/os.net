@@ -14,7 +14,7 @@ namespace OsNet.Remote
 
             The machine is --device, else $OSNET_DEVICE, else 127.0.0.1:8081 (QEMU's forward); the port defaults to 8081.
 
-              status [--json]              boot ID, uptime, CPUs, memory, network and apps; --json: the service's JSON
+              status [--json]              boot ID, uptime, CPUs, memory, network, AMD GPU, apps; --json: the service's JSON
               log [--from=N] [--errors]    the log's history from position N (default: the oldest kept); the position to
                                            continue from goes to stderr as "log: next --from=N"
               log --follow [--from=N] [--errors] [--until=TEXT] [--timeout=S]
@@ -189,6 +189,11 @@ namespace OsNet.Remote
             Console.WriteLine($"memory {memory.GetProperty("usedBytes").GetInt64() >> 20} MiB used of {memory.GetProperty("totalBytes").GetInt64() >> 20} MiB; " +
                 $"heap {gc.GetProperty("heapBytes").GetInt64() >> 20} MiB after {gc.GetProperty("collections").GetInt32()} collections");
             Console.WriteLine($"network {(network.GetProperty("address").GetString() ?? "down")}");
+            if (root.TryGetProperty("gpu", out JsonElement gpu))
+            {
+                foreach (JsonElement line in gpu.EnumerateArray())
+                    Console.WriteLine($"gpu {line.GetString()}");
+            }
             foreach (JsonElement app in root.GetProperty("apps").EnumerateArray())
             {
                 Console.WriteLine($"app {app.GetProperty("id").GetInt32()} {app.GetProperty("name").GetString()} {app.GetProperty("state").GetString()}, " +

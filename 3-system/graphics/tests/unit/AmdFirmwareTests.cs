@@ -309,6 +309,19 @@ namespace OsNet.Kernel.HostTests
                 Assert.True(kindsByIp.ContainsKey(ip), ip);
         }
 
+        /// <summary>The selection is the device's: the versions its own discovery table names (GPU-Device-Plan.md R1).</summary>
+        [Fact]
+        public void TheSelectionIsTheDevicesVersions()
+        {
+            using Stream stream = typeof(AmdFirmwareTests).Assembly.GetManifestResourceStream("780m-ip-discovery.bin");
+            var bytes = new MemoryStream();
+            stream.CopyTo(bytes);
+            IpDiscoveryTable device = IpDiscoveryTable.Parse(bytes.ToArray());
+            XDocument targets = XDocument.Load(Path.Combine(RepositoryRoot(), "3-system", "layer.targets"));
+            string selection = targets.Descendants().Single(e => e.Name.LocalName == "AmdFirmwareDevice").Value;
+            Assert.Equal($"GC {device.Find(HardwareId.Gc).Version};MP0 {device.Find(HardwareId.Mp0).Version};SDMA0 {device.Find(HardwareId.Sdma0).Version}", selection);
+        }
+
         /// <summary>
         /// The firmware the device image carries, as `dotnet build -t:DeviceIso` archived it with GNU tar
         /// (build/amdgpu-firmware.tar); passes without checking anything when no device image has been built. Facts from

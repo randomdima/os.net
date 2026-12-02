@@ -45,6 +45,7 @@ namespace OsNet.Drivers.Amd.Registers
         public readonly Register IH_STORM_CLIENT_LIST_CNTL;    // 6.0.0, 6.0.1, 6.0.2: base 0 0x00DA; 6.1.0, 6.1.1: base 0 0x00AA
         public readonly Register IH_INT_FLOOD_CNTL;    // 6.0.0, 6.0.1, 6.0.2: base 0 0x00D5; 6.1.0, 6.1.1: base 0 0x00D5
         public readonly Register IH_MSI_STORM_CTRL;    // 6.0.0, 6.0.1, 6.0.2: base 0 0x00F1; 6.1.0, 6.1.1: base 0 0x00F1
+        public readonly Register IH_STATUS;    // 6.0.0, 6.0.1, 6.0.2: base 0 0x00C2; 6.1.0, 6.1.1: base 0 0x00C2
 
         public const uint IH_RB_CNTL__RB_ENABLE_MASK = 0x00000001;
         public const int IH_RB_CNTL__RB_ENABLE__SHIFT = 0;
@@ -176,6 +177,48 @@ namespace OsNet.Drivers.Amd.Registers
         public const int IH_INT_FLOOD_CNTL__CLEAR_INT_FLOOD_STATUS__SHIFT = 4;
         public const uint IH_MSI_STORM_CTRL__DELAY_MASK = 0x00000FFF;
         public const int IH_MSI_STORM_CTRL__DELAY__SHIFT = 0;
+        public const uint IH_STATUS__IDLE_MASK = 0x00000001;
+        public const int IH_STATUS__IDLE__SHIFT = 0;
+        public const uint IH_STATUS__INPUT_IDLE_MASK = 0x00000002;
+        public const int IH_STATUS__INPUT_IDLE__SHIFT = 1;
+        public const uint IH_STATUS__BUFFER_IDLE_MASK = 0x00000004;
+        public const int IH_STATUS__BUFFER_IDLE__SHIFT = 2;
+        public const uint IH_STATUS__RB_FULL_MASK = 0x00000008;
+        public const int IH_STATUS__RB_FULL__SHIFT = 3;
+        public const uint IH_STATUS__RB_FULL_DRAIN_MASK = 0x00000010;
+        public const int IH_STATUS__RB_FULL_DRAIN__SHIFT = 4;
+        public const uint IH_STATUS__RB_OVERFLOW_MASK = 0x00000020;
+        public const int IH_STATUS__RB_OVERFLOW__SHIFT = 5;
+        public const uint IH_STATUS__MC_WR_IDLE_MASK = 0x00000040;
+        public const int IH_STATUS__MC_WR_IDLE__SHIFT = 6;
+        public const uint IH_STATUS__MC_WR_STALL_MASK = 0x00000080;
+        public const int IH_STATUS__MC_WR_STALL__SHIFT = 7;
+        public const uint IH_STATUS__MC_WR_CLEAN_PENDING_MASK = 0x00000100;
+        public const int IH_STATUS__MC_WR_CLEAN_PENDING__SHIFT = 8;
+        public const uint IH_STATUS__MC_WR_CLEAN_STALL_MASK = 0x00000200;
+        public const int IH_STATUS__MC_WR_CLEAN_STALL__SHIFT = 9;
+        public const uint IH_STATUS__BIF_INTERRUPT_LINE_MASK = 0x00000400;
+        public const int IH_STATUS__BIF_INTERRUPT_LINE__SHIFT = 10;
+        public const uint IH_STATUS__SWITCH_READY_MASK = 0x00000800;
+        public const int IH_STATUS__SWITCH_READY__SHIFT = 11;
+        public const uint IH_STATUS__RB1_FULL_MASK = 0x00001000;
+        public const int IH_STATUS__RB1_FULL__SHIFT = 12;
+        public const uint IH_STATUS__RB1_FULL_DRAIN_MASK = 0x00002000;
+        public const int IH_STATUS__RB1_FULL_DRAIN__SHIFT = 13;
+        public const uint IH_STATUS__RB1_OVERFLOW_MASK = 0x00004000;
+        public const int IH_STATUS__RB1_OVERFLOW__SHIFT = 14;
+        public const uint IH_STATUS__SELF_INT_GEN_IDLE_MASK = 0x00040000;
+        public const int IH_STATUS__SELF_INT_GEN_IDLE__SHIFT = 18;
+        public const uint IH_STATUS__RETRY_INT_CAM_IDLE_MASK = 0x00080000;
+        public const int IH_STATUS__RETRY_INT_CAM_IDLE__SHIFT = 19;
+        public const uint IH_STATUS__ZSTATES_FENCE_MASK = 0x00100000;
+        public const int IH_STATUS__ZSTATES_FENCE__SHIFT = 20;
+        public const uint IH_STATUS__IH_BUFFER_MEM_POWER_GATED_MASK = 0x00200000;
+        public const int IH_STATUS__IH_BUFFER_MEM_POWER_GATED__SHIFT = 21;
+        public const uint IH_STATUS__IH_RETRY_INT_CAM_MEM_POWER_GATED_MASK = 0x00400000;
+        public const int IH_STATUS__IH_RETRY_INT_CAM_MEM_POWER_GATED__SHIFT = 22;
+        public const uint IH_STATUS__IH_PASID_LUT_MEM_POWER_GATED_MASK = 0x00800000;
+        public const int IH_STATUS__IH_PASID_LUT_MEM_POWER_GATED__SHIFT = 23;
 
         /// <summary>The registers of a Osssys block, or null when there are no definitions for its version.</summary>
         public static OsssysRegisters For(IpBlock block)
@@ -212,20 +255,21 @@ namespace OsNet.Drivers.Amd.Registers
             IH_STORM_CLIENT_LIST_CNTL = Register.Resolve(layout[10], bases);
             IH_INT_FLOOD_CNTL = Register.Resolve(layout[11], bases);
             IH_MSI_STORM_CTRL = Register.Resolve(layout[12], bases);
+            IH_STATUS = Register.Resolve(layout[13], bases);
         }
 
         // 6.0.0, 6.0.1, 6.0.2: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
         private static readonly uint[] Layout0 = new uint[]
         {
             0x00000080, 0x00000081, 0x00000082, 0x00000083, 0x00000084, 0x00000086, 0x00000085, 0x00000087,
-            0x000000C1, 0x0000018D, 0x000000DA, 0x000000D5, 0x000000F1,
+            0x000000C1, 0x0000018D, 0x000000DA, 0x000000D5, 0x000000F1, 0x000000C2,
         };
 
         // 6.1.0, 6.1.1: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
         private static readonly uint[] Layout1 = new uint[]
         {
             0x00000080, 0x00000083, 0x00000084, 0x00000081, 0x00000082, 0x00000086, 0x00000085, 0x00000087,
-            0x000000C1, 0x0000018D, 0x000000AA, 0x000000D5, 0x000000F1,
+            0x000000C1, 0x0000018D, 0x000000AA, 0x000000D5, 0x000000F1, 0x000000C2,
         };
     }
 }

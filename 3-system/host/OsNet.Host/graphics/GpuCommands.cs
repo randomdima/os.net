@@ -17,7 +17,7 @@ namespace OsNet.Host
     /// presentation measurements (GPU-Plan.md V1); with 3D, the capsets, a Venus round trip, a blob check and
     /// submission measurements (V2).
     /// </summary>
-    internal sealed class GpuCommands(IServiceProvider services)
+    internal sealed partial class GpuCommands(IServiceProvider services)
     {
         /// <summary>Colour bars, left to right (SMPTE order, full intensity).</summary>
         private static readonly uint[] Bars = [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x000000];
@@ -43,6 +43,9 @@ namespace OsNet.Host
             Out.WriteLine("              firmware: the image's AMD GPU firmware, each file checked and read");
             Out.WriteLine("              flip [--rounds=N] [--frames=N] [--hold=S] | status | restore: an AMD GPU's scanout flipped");
             Out.WriteLine("              to a second buffer and back, the vertical blank timed; status: what it shows; restore: the console again");
+            Out.WriteLine("              amd [status|start|stop|irq [MS]|bench]: the AMD driver (GPU-Device-Plan R5): its state; bring-up");
+            Out.WriteLine("              with each register exchange printed; stop, everything put back; the IH proven by the display's");
+            Out.WriteLine("              line interrupt for MS ms; memory and register timings");
             t_out = null;
         }
 
@@ -71,6 +74,11 @@ namespace OsNet.Host
                 Firmware();
                 return;
             }
+            if (argument == "amd" || argument.StartsWith("amd ", StringComparison.Ordinal))
+            {
+                Amd(argument.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1..]);
+                return;
+            }
             if (argument == "flip" || argument.StartsWith("flip ", StringComparison.Ordinal))
             {
                 Flip(argument.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1..]);
@@ -79,7 +87,9 @@ namespace OsNet.Host
             var gpu = (VirtioGpu)services.GetService(typeof(VirtioGpu));
             if (gpu == null)
             {
-                Out.WriteLine("gpu: no virtio-gpu (boot with dotnet run --project common/tools/qemu -- --gpu=2d)");
+                Out.WriteLine(AmdGpuProbe.Find() != null
+                    ? "gpu: no virtio-gpu; an AMD GPU: gpu amd status"
+                    : "gpu: no virtio-gpu (boot with dotnet run --project common/tools/qemu -- --gpu=2d)");
                 return;
             }
             string[] words = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);

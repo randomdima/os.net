@@ -43,6 +43,9 @@ file linux drivers/gpu/drm/amd/pm/swsmu/inc/smu_v13_0.h b370c9de04505158ada5a873
 file linux drivers/gpu/drm/amd/amdgpu/nvd.h 0a4de0b61f8be33d83e7dc1af4b96370898af36d211f296daf018e72820ea0eb
 file linux drivers/gpu/drm/amd/amdgpu/sdma_v6_0_0_pkt_open.h d01f73f53b8bf9f287880f07b6287b4d9522494b0fa57fb33ea92c93a8623dbe
 file linux drivers/gpu/drm/amd/include/v11_structs.h 03ea40b254f02f054166b028b500c8b9e618daad24bb19ea85eaa8956ba2a38d
+file linux drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c 735f191f721e65661049665532c5a7980959d2bb9e24e7ff081507151625b349
+file linux drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h dfd9bd398a623299a2af4b68e6dc53cc99e23b4f764c92592668e7fa47f2f8ea
+file linux drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h 33280f2e465708a3aefe4454fc145b96c4178a03e237d2549efe09cdb10ee7e9
 file mesa src/amd/packets/cp_pm4_table_data_gfx11.json 4ebfbd418d5dea27af1f21fce03e8737a43117fd9645300f67b90781f751ca7d
 
 # GC 11.0.1 and 11.0.4, the two candidates (GPU-Device-Bringup.md §1). gfx_v11_0.c, gfxhub_v3_0.c, imu_v11_0.c and
@@ -114,6 +117,11 @@ block DcnRegisters Dmu
 constants FixedRegisters drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c strip=mm
 # The SMN addresses of MP0's and MP1's public windows and the PMFW's flags (smu_v13_0_check_fw_status()).
 constants SmnAddresses drivers/gpu/drm/amd/pm/swsmu/inc/smu_v13_0.h
+# MMHUB 3.0.1's L2 register values that mmhub_v3_0_1_init_cache_regs() starts from; the file defines them itself.
+constants Mmhub301Defaults drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c strip=reg
+# The IH's source IDs: the memory hub's faults (gmc_v11_0_sw_init()) and the display's (irq_service_dcn314.c).
+constants VmcSources drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h strip=VMC_1_0__SRCID__
+constants DcnSources drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h strip=DCN_1_0__SRCID__
 
 pm4-opcodes drivers/gpu/drm/amd/amdgpu/nvd.h
 pm4-packets src/amd/packets/cp_pm4_table_data_gfx11.json

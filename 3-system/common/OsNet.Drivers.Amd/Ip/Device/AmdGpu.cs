@@ -1,0 +1,326 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using OsNet.Drivers.Amd.Nbio;
+using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Interrupts;
+using OsNet.Drivers.Amd.Memory;
+using OsNet.Drivers.Amd.Registers;
+using OsNet.Drivers.Hardware;
+
+namespace OsNet.Drivers.Amd
+{
+    /// <summary>What the driver needs from the machine: the PCI function's capabilities, or a model of them in the tests.</summary>
+    public interface IAmdGpuHardware : IDisposable
+    {
+        /// <summary>BAR 5, the registers.</summary>
+        IRegisterSpace Registers { get; }
+
+        uint RegistersLength { get; }
+
+        /// <summary>The carve-out at its physical address, write-combining (<c>OsNetCap_PciMapReserved</c>); null if refused.</summary>
+        DeviceMemory MapCarveOut(ulong physical, ulong length);
+
+        IDmaAllocator Dma { get; }
+
+        /// <summary>MSI-X entry 0, which the IH signals; null without one (the driver then polls).</summary>
+        InterruptLine OpenInterrupt();
+    }
+
+    /// <summary>The PCI function's own capabilities: BAR 5, the carve-out, DMA memory, MSI-X.</summary>
+    /// <remarks>
+    /// The command register is never written: bus mastering and memory decoding stay as the firmware left them (on), so
+    /// closing the function leaves the display's scanout running (<c>OsNetCap_PciClose</c>, GPU-Device-Plan.md R1).
+    /// </remarks>
+    public sealed class PciGpuHardware(PciFunction function, MmioRegion registers) : IAmdGpuHardware
+    {
+        public PciFunction Function => function;
+        public IRegisterSpace Registers => registers;
+        public uint RegistersLength => registers.Length;
+        public IDmaAllocator Dma => NucleusDma.Instance;
+
+        /// <summary>BAR 5 mapped; null if the function has no such BAR.</summary>
+        public static PciGpuHardware Open(PciFunction function)
+        {
+            if (function.Bar(5) is not { } bar || bar.Size > uint.MaxValue)
+                return null;
+            MmioRegion mmio = function.MapBar(5, 0, (uint)bar.Size);
+            return mmio == null ? null : new PciGpuHardware(function, mmio);
+        }
+
+        public DeviceMemory MapCarveOut(ulong physical, ulong length) => function.MapReservedMemory(physical, length, MemoryCaching.WriteCombining);
+
+        public InterruptLine OpenInterrupt() => function.OpenMsiX(0);
+
+        public void Dispose() => function.Dispose();
+    }
+
+    /// <summary>
+    /// GPU-Device-Plan.md R5's driver for an AMD integrated GPU of the SOC21 family (the 780M): the discovery table read
+    /// through the GPU's own window, the IP blocks chosen by version (<see cref="IpSelection"/>), NBIO set up, MMHUB's
+    /// VMID 0 with a flat GART over system memory and the system aperture over the carve-out, allocators for both, and
+    /// the IH's ring on MSI-X (GPU-Device-Bringup.md steps 1-17).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>The graphics core is not touched,</b> and no SMU message is sent. GFXOFF only concerns a powered core, and
+    /// this one stays unpowered until R6 has the PSP load the RLC's firmware and asks the SMU for <c>EnableGfxImu</c>
+    /// (Bringup §3). amdgpu sends no <c>DisallowGfxOff</c> at init either: GFXOFF stays disallowed until something allows
+    /// it, and os.net never sends <c>AllowGfxOff</c> before its power stage.</para>
+    /// <para><b>Leaving:</b> <see cref="Dispose"/> stops the IH, unmaps what the GART maps, and writes every register the
+    /// driver changed back to the value it found (<see cref="RegisterLog.PutBack"/>), so a reload, or the next start,
+    /// finds the GPU as the firmware left it, with the display still scanning out. A start that stops on an unexpected
+    /// answer leaves the same way.</para>
+    /// </remarks>
+    public sealed unsafe class AmdGpu : IDisposable
+    {
+        /// <summary>VMID 0's translated range, amdgpu's 512 MiB (<c>gmc_v11_0_mc_init()</c>).</summary>
+        public const ulong GartSize = 512UL << 20;
+
+        /// <summary>
+        /// Where amdgpu places it (<c>amdgpu_gmc_gart_location()</c>, <c>AMDGPU_GART_PLACEMENT_HIGH</c>): ending at the 48-bit
+        /// address space's hole (<c>AMDGPU_GMC_HOLE_START</c> 0x8000_0000_0000 with three page-table levels), its start
+        /// rounded down to 4 GiB.
+        /// </summary>
+        public const ulong GartStart = (0x8000_0000_0000UL - GartSize) & ~((4UL << 30) - 1);
+
+        /// <summary><c>AMDGPU_VBIOS_VGA_ALLOCATION</c>: what amdgpu reserves for a framebuffer in VGA mode.</summary>
+        private const ulong VgaAllocation = 9UL << 20;
+
+        /// <summary>
+        /// The carve-out's top the firmware uses: the discovery table's 64 KiB, and memory below it the firmware
+        /// addresses (it left <c>MM_INDEX</c> at offset 0x1fe087fc, R1), so the top 2 MiB.
+        /// </summary>
+        private const ulong FirmwareTop = 2UL << 20;
+
+        private readonly IAmdGpuHardware _hardware;
+        private readonly Action<string> _log;
+        private readonly List<IDisposable> _registrations = [];
+        private InterruptLine _line;
+        private DmaPages _dummyPage;
+        private GpuMemory _ring, _writePointer;
+        private long _faults;
+        private int _disposed;
+
+        private AmdGpu(IAmdGpuHardware hardware, Action<string> log)
+        {
+            _hardware = hardware;
+            _log = log;
+            Started = Stopwatch.GetTimestamp();
+        }
+
+        public long Started { get; }
+        public IpSelection Ip { get; private set; }
+        public AmdMmio Mmio { get; private set; }
+        public RegisterLog Exchanges { get; private set; }
+        public FrameBufferWindow FrameBuffer { get; private set; }
+        public CarveOut CarveOut { get; private set; }
+        public SystemMemoryHeap SystemMemory { get; private set; }
+        public MmhubV3_0_1 MemoryHub { get; private set; }
+        public InterruptDispatcher Interrupts { get; private set; }
+
+        /// <summary>The firmware framebuffer's reservation at the carve-out's start, in bytes.</summary>
+        public ulong FirmwareFramebuffer { get; private set; }
+
+        public long Faults => Interlocked.Read(ref _faults);
+
+        public string LastFault { get; private set; }
+
+        /// <summary>
+        /// Brings the GPU up as far as R5 goes; owns <paramref name="hardware"/> from here on. Each register exchange goes
+        /// to <paramref name="log"/>.
+        /// </summary>
+        /// <exception cref="BringUpStoppedException">An answer was not the expected one; what was written is put back, and the hardware closed.</exception>
+        public static AmdGpu Start(IAmdGpuHardware hardware, Action<string> log)
+        {
+            var gpu = new AmdGpu(hardware, log);
+            try
+            {
+                gpu.BringUp();
+                return gpu;
+            }
+            catch (Exception e)
+            {
+                log($"amdgpu: stopped: {e.Message}");
+                gpu.Dispose();
+                throw e as BringUpStoppedException ?? new BringUpStoppedException(e.Message);
+            }
+        }
+
+        private void BringUp()
+        {
+            IRegisterSpace bar = _hardware.Registers;
+            _log("amdgpu: discovery (amdgpu_discovery_get_tmr_info)");
+            long waited = Stopwatch.GetTimestamp();
+            uint c2pmsg33;
+            while (((c2pmsg33 = bar.Read32(FixedRegisters.MP0_SMN_C2PMSG_33 * 4)) & 0x80000000) == 0)
+            {
+                if (Stopwatch.GetElapsedTime(waited) > TimeSpan.FromSeconds(2))
+                    throw new BringUpStoppedException($"MP0_SMN_C2PMSG_33 0x{c2pmsg33:x8}: the firmware's init did not finish within 2 s");
+                Thread.Sleep(1);
+            }
+            uint memSize = bar.Read32(FixedRegisters.RCC_CONFIG_MEMSIZE * 4);
+            _log($"  MP0_SMN_C2PMSG_33: 0x{c2pmsg33:x8}, RCC_CONFIG_MEMSIZE: {memSize} MiB");
+            if (memSize == 0 || memSize == uint.MaxValue)
+                throw new BringUpStoppedException($"RCC_CONFIG_MEMSIZE reads 0x{memSize:x}: no carve-out size");
+            ulong carveOutBytes = (ulong)memSize << 20;
+            byte[] table = new MmIndexWindow(bar).Read(carveOutBytes - IpDiscoveryTable.OffsetFromTop, IpDiscoveryTable.ReservedBytes);
+            if (!IpDiscoveryTable.HasSignature(table))
+                throw new BringUpStoppedException($"no discovery table at the carve-out's top (0x{BitConverter.ToUInt32(table):x8})");
+            Ip = IpSelection.Select(IpDiscoveryTable.Parse(table));
+            foreach (string line in Ip.Lines)
+                _log($"  {line}");
+            if (Ip.Refusal != null)
+                throw new BringUpStoppedException(Ip.Refusal);
+
+            Mmio = new AmdMmio(bar, _hardware.RegistersLength, Ip.Registers.Nbio);
+            Exchanges = new RegisterLog(Mmio, _log);
+            MemoryHub = Ip.MemoryHub(Exchanges);
+            _log("amdgpu: the frame buffer's window, read (mmhub_v3_0_1_get_fb_location)");
+            FrameBuffer = MemoryHub.ReadFrameBuffer();
+            if (FrameBuffer.Size != carveOutBytes)
+                throw new BringUpStoppedException($"MMHUB's frame buffer ({FrameBuffer}) is not RCC_CONFIG_MEMSIZE's {memSize} MiB");
+            if (MemoryHub.ContextZeroEnabled)
+                _log("  VMID 0 is on: not the firmware's state (it leaves it off); a driver before this one did not put it back. Programmed again.");
+
+            DeviceMemory carveOut = _hardware.MapCarveOut(FrameBuffer.Physical, FrameBuffer.Size)
+                ?? throw new BringUpStoppedException($"the nucleus refused to map the carve-out at 0x{FrameBuffer.Physical:x}");
+            CarveOut = new CarveOut(carveOut, FrameBuffer.Base, FrameBuffer.Physical);
+            FirmwareFramebuffer = FirmwareFramebufferBytes();
+            CarveOut.Reserve(0, FirmwareFramebuffer, "the firmware's framebuffer, scanned out");
+            CarveOut.Reserve(FrameBuffer.Size - FirmwareTop, FirmwareTop, "the firmware's: the discovery table and what it indexes below");
+            _log($"  carve-out: {FrameBuffer}; reserved {FirmwareFramebuffer >> 10} KiB at 0 and {FirmwareTop >> 10} KiB at the top");
+
+            NbioV7_7 nbio = Ip.Nbio(Exchanges);
+            nbio.Init();
+
+            _log("amdgpu: VMID 0 (gmc_v11_0_gart_init, gmc_v11_0_hw_init)");
+            _dummyPage = _hardware.Dma.Allocate((int)PageTableEntry.PageSize);
+            GpuMemory scratch = CarveOut.Allocate(PageTableEntry.PageSize, PageTableEntry.PageSize, "the system aperture's default page");
+            GpuMemory pageTable = CarveOut.Allocate(GartSize / PageTableEntry.PageSize * 8, PageTableEntry.PageSize, "VMID 0's page table");
+            var gart = new Gart(pageTable, GartStart, GartSize, _dummyPage.Physical, () => MemoryHub.FlushTlb());
+            gart.Clear();
+            _log($"  GART: {GartSize >> 20} MiB at 0x{gart.Start:x}-0x{gart.End:x}, its table at carve-out 0x{pageTable.GpuAddress - FrameBuffer.Base:x} " +
+                 $"(physical 0x{pageTable.Physical:x}); dummy page at 0x{_dummyPage.Physical:x}, default page at 0x{scratch.Physical:x}");
+            MemoryHub.EnableGart(FrameBuffer, gart, scratch.Physical, _dummyPage.Physical);
+            SystemMemory = new SystemMemoryHeap(gart, _hardware.Dma);
+
+            _log("amdgpu: the IH (ih_v6_0_irq_init)");
+            _ring = SystemMemory.Allocate(IhV6_0.RingBytes, "the IH's ring");
+            _writePointer = SystemMemory.Allocate(PageTableEntry.PageSize, "the IH's write pointer");
+            _line = _hardware.OpenInterrupt();
+            _log(_line != null ? "  MSI-X entry 0 routed" : "  no MSI-X vector: the ring is polled");
+            IhV6_0 ih = Ip.InterruptHandler(Exchanges);
+            _log($"  ring at GPU 0x{_ring.GpuAddress:x} (physical 0x{_ring.Physical:x}), write pointer at GPU 0x{_writePointer.GpuAddress:x}");
+            ih.Enable(_ring.GpuAddress, IhV6_0.RingBytes, _writePointer.GpuAddress, nbio, _dummyPage.Physical);
+            Interrupts = new InterruptDispatcher(ih, _ring, _writePointer, _line);
+            _registrations.Add(Interrupts.Register(IhClient.Vmc, VmcSources.VM_FAULT, OnFault));
+            Interrupts.Start();
+            _log($"amdgpu: running: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
+        }
+
+        /// <summary>
+        /// The firmware framebuffer's size: the scanned-out viewport's height times its pitch, or amdgpu's VGA allocation in
+        /// VGA mode (<c>gmc_v11_0_get_vbios_fb_size()</c>, which takes the pitch register as it is; DC writes it less one, so
+        /// one row more here), rounded up to 1 MiB.
+        /// </summary>
+        private ulong FirmwareFramebufferBytes()
+        {
+            DcnRegisters dcn = Ip.Registers.Dcn ?? throw new BringUpStoppedException("no display registers: the firmware framebuffer's size is unknown");
+            ulong bytes;
+            if ((Exchanges.Inspect(dcn.D1VGA_CONTROL) & DcnRegisters.D1VGA_CONTROL__D1VGA_MODE_ENABLE_MASK) != 0)
+            {
+                bytes = VgaAllocation;
+            }
+            else
+            {
+                uint viewport = Exchanges.Inspect(dcn.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION(0));
+                uint pitch = Exchanges.Inspect(dcn.HUBPREQ_DCSURF_SURFACE_PITCH(0));
+                ulong height = Field.Get(viewport, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_HEIGHT_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_HEIGHT__SHIFT);
+                ulong pixels = Field.Get(pitch, DcnRegisters.HUBPREQ_DCSURF_SURFACE_PITCH__PITCH_MASK, DcnRegisters.HUBPREQ_DCSURF_SURFACE_PITCH__PITCH__SHIFT) + 1;
+                bytes = height * pixels * 4;
+            }
+            return (bytes + (1UL << 20) - 1) & ~((1UL << 20) - 1);
+        }
+
+        private void OnFault(in IvEntry entry)
+        {
+            (uint status, ulong address) = MemoryHub.TakeFault();
+            ulong page = (ulong)entry.Data0 << 12 | (ulong)(entry.Data1 & 0xF) << 44;
+            Interlocked.Increment(ref _faults);
+            string fault = $"VM fault: vmid {entry.Vmid} page 0x{page:x}, MMVM_L2_PROTECTION_FAULT_STATUS 0x{status:x8} at 0x{address:x}";
+            LastFault = fault;
+            _log($"amdgpu: {fault}");
+        }
+
+        /// <summary>The driver's state, a line each, for <c>gpu amd status</c> and the admin service.</summary>
+        public IEnumerable<string> Describe()
+        {
+            yield return $"running for {Stopwatch.GetElapsedTime(Started).TotalSeconds:F0} s";
+            foreach (string line in Ip.Lines)
+                yield return line;
+            yield return "gfx: GFXOFF never allowed; no SMU message sent; the graphics core waits for R6's EnableGfxImu";
+            yield return $"carve-out: {FrameBuffer}, {CarveOut.FreeBytes >> 20} MiB free";
+            foreach ((ulong offset, ulong length, string why) in CarveOut.Reserved)
+                yield return $"  reserved 0x{offset:x}+{length >> 10} KiB: {why}";
+            Gart gart = SystemMemory.Gart;
+            yield return $"gart: {gart.Size >> 20} MiB at 0x{gart.Start:x}, {gart.MappedBytes >> 10} KiB mapped; TLB flushes {MemoryHub.Flushes} (last {MemoryHub.LastFlushMicroseconds:F1} µs)";
+            yield return $"ih: ring {IhV6_0.RingBytes >> 10} KiB at 0x{_ring.GpuAddress:x}; MSI-X {(Interrupts.Delivered < 0 ? "none (polled)" : Interrupts.Delivered + " delivered")}, " +
+                         $"entries {Interrupts.Entries} (DCN {Interrupts.CountFor(IhClient.Dcn)}, VMC {Interrupts.CountFor(IhClient.Vmc)}), unhandled {Interrupts.Unhandled}, overflows {Interrupts.Overflows}";
+            if (Interrupts.LastUnhandled is { } unhandled)
+                yield return $"  last unhandled: {unhandled}";
+            yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}";
+        }
+
+        /// <summary>Stops the IH, unmaps the GART's memory, and puts every register written back; then closes the function.</summary>
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+            try
+            {
+                Step(() =>
+                {
+                    Interrupts?.Dispose();
+                    foreach (IDisposable registration in _registrations)
+                        registration.Dispose();
+                    if (Ip?.Registers.Osssys is { } oss && Exchanges?.Touched > 0)
+                        Mmio.Write(oss.IH_RB_CNTL, Mmio.Read(oss.IH_RB_CNTL) & ~(OsssysRegisters.IH_RB_CNTL__RB_ENABLE_MASK | OsssysRegisters.IH_RB_CNTL__ENABLE_INTR_MASK));
+                });
+                // Unmapped while VMID 0 is still on, so the flush that follows each unmap reaches a working hub.
+                Step(() =>
+                {
+                    _ring?.Dispose();
+                    _writePointer?.Dispose();
+                });
+                Step(() =>
+                {
+                    if (Exchanges?.Touched > 0)
+                    {
+                        _log("amdgpu: putting back what was written");
+                        _log($"amdgpu: {Exchanges.PutBack()} registers put back");
+                    }
+                });
+            }
+            finally
+            {
+                _line?.Dispose();
+                _dummyPage?.Dispose();
+                _hardware.Dispose();
+            }
+        }
+
+        /// <summary>One part of stopping; a failure is logged and the next part still runs.</summary>
+        private void Step(Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception e) when (e is BringUpStoppedException or InvalidOperationException)
+            {
+                _log($"amdgpu: stopping: {e.Message}");
+            }
+        }
+    }
+}

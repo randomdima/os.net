@@ -4,7 +4,7 @@ The ordered bring-up of the device's GPU, read out of the Linux amdgpu driver fo
 
 - **The device:** Radeon 780M, `1002:1900` rev `BA`, Phoenix family, gfx1103, SOC21 APU. **Its IP versions, read by R1 (2026-12-02, GPU-Device-Plan §1.1, §10):** GC 11.0.1, SDMA 6.0.1, MMHUB 3.0.1, NBIO 7.7.0, OSSSYS 6.0.1, HDP 5.2.1, MP0 13.0.4, MP1 13.0.4, DCN 3.1.4, VCN 4.0.2. This was written before them for the two candidates, GC 11.0.1 and GC 11.0.4; GC 11.0.1's path is the device's, and GC 11.0.4's stays for comparison. MMHUB 3.0.1 was neither candidate's expectation (§1).
 - **The source:** Linux **v7.3** (commit `c03c1a14507d`, [tree](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/gpu/drm/amd?h=v7.3)). Every citation is `file` `function()`, with paths relative to `drivers/gpu/drm/amd/amdgpu/` unless they start with `pm/` or `include/` (those are under `drivers/gpu/drm/amd/`). All the files cited carry AMD's MIT-style permission notice, checked per file; none is GPL.
-- **Nothing here has run on the device.** Anything not read in the source is marked *unverified* or *inference*. R1's probe has read the firmware's state, the discovery table included (step 3's window; GPU-Device-Plan §10, "R1 on the device" and "R1 completed on the device"), and the answers are in §9.
+- **Steps 1 to 17 ran on the device in R5** (GPU-Device-Plan §10, "R5, the driver"); nothing from step 18 on has. Anything not read in the source is marked *unverified* or *inference*. R1's probe has read the firmware's state, the discovery table included (step 3's window; GPU-Device-Plan §10, "R1 on the device" and "R1 completed on the device"), and the answers are in §9.
 
 ## 1. Versions, and what differs between the candidates
 
@@ -42,12 +42,12 @@ amdgpu's order comes from three passes over the IP list (`amdgpu_device.c` `amdg
 2. Read the carve-out size in MiB from `RCC_CONFIG_MEMSIZE` (MMIO dword `0xde3`; these early registers are fixed offsets because the bases are not known yet). Expected 512. — same function
 3. The table sits at the top of the carve-out: offset `(memsize << 20) − 64 KiB`, 10 KiB long (`DISCOVERY_TMR_OFFSET`, `DISCOVERY_TMR_SIZE`, `amdgpu_discovery.h`). It is read through the `MM_INDEX`/`MM_INDEX_HI`/`MM_DATA` window (MMIO dwords 0, 6, 1), since nothing is mapped yet. If the signature there is wrong, amdgpu falls back to `DRIVER_SCRATCH_0..2` and then to ACPI's TMR info. — `amdgpu_discovery_get_tmr_info()`, `amdgpu_discovery_read_binary_from_mem()`, `amdgpu_device.c` `amdgpu_device_mm_access()`. **On the device this window is the only way in** (R1): the table's 64 KiB read as all-ones through the CPU at the carve-out's physical address, BAR 0 (256 MiB) ends below them, and the scratch registers are zero. R5's driver reads it through `MM_INDEX`/`MM_DATA`, the first register writes in the sequence; R1's probe already does, with `OsNet.Drivers.Amd`'s `MmIndexWindow` (one lock per GPU, both index registers put back), and read the device's 1,212-byte table so.
 4. Check the signature (`0x28211407`, `include/discovery.h`) and the checksums, then walk the tables. — `amdgpu_discovery_init()`, `amdgpu_discovery_table_check()`
-5. Every register address is `base[ip][instance][base_index] + offset`, the bases coming from this table (`soc15_common.h` `SOC15_REG_OFFSET`). SOC21 has no static base header, so os.net's generated registers carry (offset, base index) and resolve the base at run time.
+5. Every register address is `base[ip][instance][base_index] + offset`, the bases coming from this table (`soc15_common.h` `SOC15_REG_OFFSET`). SOC21 has no static base header, so os.net's generated registers carry (offset, base index) and resolve the base at run time. A register beyond BAR 5 (512 KiB) is reached through NBIO's `PCIE_INDEX2`/`PCIE_DATA2` with its byte address (`amdgpu_reg_access.c` `amdgpu_device_rreg()`, `amdgpu_device_indirect_rreg()`); on the 780M that is four NBIO registers of steps 7 and 16 (R5).
 6. The family follows from GC 11.0.1/11.0.4: `AMDGPU_FAMILY_GC_11_0_1`, and the APU flag is set. — `amdgpu_discovery_set_ip_blocks()`
 
 ### 2.2 Common: NBIO and doorbells
 
-7. `nbio_v7_7_init_registers()`: PCIe master read-request size mode in `BIF0_PCIE_MST_CTRL_3`, and for NBIO 7.7.0 only one strap bit of function 5. — `soc21_common_hw_init()`
+7. `nbio_v7_7_init_registers()`: PCIe master read-request size mode in `BIF0_PCIE_MST_CTRL_3`, and for NBIO 7.7.0 only one strap bit of function 5 (`STRAP_PME_SUPPORT_DEV0_F5`, bit 23 of `RCC_DEV0_EPF5_STRAP4`), which os.net leaves (R5, §8). — `soc21_common_hw_init()`
 8. Remap the HDP flush registers into the MMIO hole (`nbio_v7_7_remap_hdp_registers()`), then enable the doorbell aperture (`nbio_v7_7_enable_doorbell_aperture()`). ASPM programming (`amdgpu_nbio_program_aspm()`) is skipped by os.net.
 9. On an x86-64 APU, HDP flushes are skipped: the CPU writes the carve-out through its own cache path. — `amdgpu_device.c` `amdgpu_device_flush_hdp()`
 
@@ -61,7 +61,7 @@ amdgpu's order comes from three passes over the IP list (`amdgpu_device.c` `amdg
 
 ### 2.4 Interrupts: IH 6.x
 
-15. One ring on an APU (no ring 1), 256 KiB, in the carve-out when firmware loads through the PSP (`use_bus_addr` is false then). — `ih_v6_0.c` `ih_v6_0_sw_init()`
+15. One ring on an APU (no ring 1), 256 KiB, at a GPU address when firmware loads through the PSP (`use_bus_addr` is false then, `MC_SPACE` 4): in GTT, system memory through the GART, with its write-pointer writeback (`amdgpu_ih.c` `amdgpu_ih_ring_init()` allocates in `AMDGPU_GEM_DOMAIN_GTT`). *Corrected by R5:* this said the carve-out. — `ih_v6_0.c` `ih_v6_0_sw_init()`
 16. Disable, set NBIO's interrupt control (`nbio_v7_7_ih_control()`: dummy-read address, snoop), enable the ring with its write-pointer writeback, set the IH doorbell range (`AMDGPU_NAVI10_DOORBELL_IH` `0x178`), storm and flood control, then enable. — `ih_v6_0_irq_init()`
 17. MSI-X delivery is the PCI layer's; the IH ring is where the client and source IDs are read.
 
@@ -215,12 +215,12 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 
 **The firmware's scanout:**
 
-- Step 13 reprograms MMHUB's system aperture, TLBs and L2 while the GOP's scanout is being read through MMHUB. amdgpu does the same between GMC init and DC init with the firmware's picture still up, which suggests it is safe if the system aperture still covers the frame-buffer window (*inference*). R4 runs again after R5.
+- Step 13 reprograms MMHUB's system aperture, TLBs and L2 while the GOP's scanout is being read through MMHUB. amdgpu does the same between GMC init and DC init with the firmware's picture still up. **On the device (R5) the scanout went on**, with the aperture narrowed from the firmware's `0x200000ffffff` to the frame buffer's top; R4's flip re-run with the driver running is owed.
 - The carve-out allocator must keep the firmware framebuffer at offset 0 (step 11) and the top reservation: on the device the top 2 MiB, where the firmware's DMCUB has its mailbox, trace, state and data windows (R4). Loading DMCUB again or resetting it would overwrite them; R4 only reads its registers.
 - Loading DMCUB through the PSP or initialising DC would restart the display engine: both are skipped.
 - `AllowZstates`, `PrepareMp1ForUnload` and display-clock messages could let the PMFW power down or reclock the display: never sent.
 - A mode-2 reset: DCN survival unknown (§4).
-- NBIO 7.7.0's strap write touches function 5's straps (step 7): harmless by amdgpu's practice. R1 read NBIO 7.7.0, so it applies to the device; R5 decides whether to make it.
+- NBIO 7.7.0's strap write touches function 5's straps (step 7): harmless by amdgpu's practice. R1 read NBIO 7.7.0, so it applies to the device. **R5 leaves it out:** it withdraws power-management events (`STRAP_PME_SUPPORT_DEV0_F5`) from another function, which os.net neither drives nor puts to sleep.
 
 **The SoC:** a hung GC or a bad MMHUB entry can stall the data fabric and the CPU with it (GPU-Device-Plan §4.3, A6's watchdog first).
 

@@ -172,7 +172,7 @@ MMMC_VM_SYSTEM_APERTURE_LOW_ADDR *
 MMMC_VM_SYSTEM_APERTURE_HIGH_ADDR *
 MMMC_VM_SYSTEM_APERTURE_DEFAULT_ADDR_LSB
 MMMC_VM_SYSTEM_APERTURE_DEFAULT_ADDR_MSB
-# VMID 0, TLB and L2 (step 13; mmhub_v3_3_gart_enable())
+# VMID 0, TLB and L2 (step 13; mmhub_v3_0_1_gart_enable(), on 3.3 mmhub_v3_3_gart_enable())
 MMMC_VM_MX_L1_TLB_CNTL *
 MMVM_L2_CNTL *
 MMVM_L2_CNTL2 *
@@ -204,7 +204,7 @@ MMVM_INVALIDATE_ENG#_ACK
 MMVM_INVALIDATE_ENG#_SEM
 MMVM_INVALIDATE_ENG#_ADDR_RANGE_LO32
 MMVM_INVALIDATE_ENG#_ADDR_RANGE_HI32
-# The standalone walker (step 13)
+# The standalone walker (step 13; MMHUB 3.3 only)
 MMVM_L2_SAW_CNTL4 *
 MMVM_L2_SAW_CONTEXTS_DISABLE
 MMVM_L2_SAW_CONTEXT0_CNTL *
@@ -250,6 +250,7 @@ IH_CHICKEN *
 IH_STORM_CLIENT_LIST_CNTL *
 IH_INT_FLOOD_CNTL *
 IH_MSI_STORM_CTRL *
+IH_STATUS *
 
 [Mp0Registers]
 # The PSP's mailbox: sOS alive, ready, the KM ring (steps 1, 19-20); R1's probe
@@ -301,7 +302,8 @@ HUBPREQ#_DCSURF_SURFACE_EARLIEST_INUSE_HIGH *
 HUBPREQ#_DCSURF_FLIP_CONTROL2 *
 HUBPREQ#_VMID_SETTINGS_0 *
 # R4's vertical blank: where VSTARTUP and VUPDATE fall (optc1_program_timing()), the master lock's selection, and the
-# vertical interrupts R5 would route through the IH (optc31_read_otg_state()); read only
+# vertical interrupts (optc31_read_otg_state()); read, but for interrupt 0's two, which R5 sets to raise the IH's first
+# source (irq_service_dcn314.c vline0_int_entry(), dcn10_optc.c optc1_setup_vertical_interrupt0())
 OTG#_OTG_VSTARTUP_PARAM *
 OTG#_OTG_VUPDATE_PARAM *
 OTG#_OTG_VUPDATE_KEEPOUT *
@@ -329,6 +331,8 @@ DMCUB_REGION5_TOP_ADDRESS
 DMCUB_REGION6_OFFSET
 DMCUB_REGION6_OFFSET_HIGH
 DMCUB_REGION6_TOP_ADDRESS
+# The firmware framebuffer's size, read (step 11; gmc_v11_0_get_vbios_fb_size())
+D1VGA_CONTROL *
 
 [FixedRegisters]
 IP_DISCOVERY_VERSION
@@ -346,6 +350,23 @@ MP0_Public
 MP1_Public
 smnMP1_FIRMWARE_FLAGS
 smnMP1_V13_0_4_FIRMWARE_FLAGS
+
+[Mmhub301Defaults]
+# The L2's starting values (step 13; mmhub_v3_0_1_init_cache_regs())
+MMVM_L2_CNTL3_DEFAULT
+MMVM_L2_CNTL4_DEFAULT
+MMVM_L2_CNTL5_DEFAULT
+
+[VmcSources]
+# A VMID's protection fault, which the memory hub raises through the IH (gmc_v11_0_sw_init())
+VM_FAULT
+
+[DcnSources]
+# The four timing generators' line interrupts (to_dal_irq_source_dcn314(): OTGn is timing generator n - 1)
+OTG1_VERTICAL_INTERRUPT0_CONTROL
+OTG2_VERTICAL_INTERRUPT0_CONTROL
+OTG3_VERTICAL_INTERRUPT0_CONTROL
+OTG4_VERTICAL_INTERRUPT0_CONTROL
 
 [Pm4]
 # The kernel queues' own packets, the compute path (R7-R9), then graphics (R10)

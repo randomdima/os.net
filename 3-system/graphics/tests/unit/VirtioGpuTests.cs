@@ -1,3 +1,4 @@
+using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Virtio;
 
 namespace OsNet.Kernel.HostTests;

@@ -4,6 +4,9 @@
 // permission notices (THIRD_PARTY_NOTICES.md):
 //   linux v7.3 drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c: Copyright 2018-2024 Advanced Micro Devices, Inc. All rights reserved.
 //   linux v7.3 drivers/gpu/drm/amd/pm/swsmu/inc/smu_v13_0.h: Copyright 2020 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c: Copyright 2022 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h: Copyright 2017 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h: Copyright 2017 Advanced Micro Devices, Inc.
 // </auto-generated>
 using OsNet.Drivers.Amd.Discovery;
 
@@ -58,5 +61,28 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint MP1_Public = 0x03B00000;    // :33
         public const uint smnMP1_FIRMWARE_FLAGS = 0x03010024;    // :37
         public const uint smnMP1_V13_0_4_FIRMWARE_FLAGS = 0x03010028;    // :38
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c.</summary>
+    public static class Mmhub301Defaults
+    {
+        public const uint MMVM_L2_CNTL3_DEFAULT = 0x80100007;    // :33
+        public const uint MMVM_L2_CNTL4_DEFAULT = 0x000000C1;    // :34
+        public const uint MMVM_L2_CNTL5_DEFAULT = 0x00003FE0;    // :35
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h.</summary>
+    public static class VmcSources
+    {
+        public const uint VM_FAULT = 0x00000000;    // :30
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h.</summary>
+    public static class DcnSources
+    {
+        public const uint OTG1_VERTICAL_INTERRUPT0_CONTROL = 0x0000001E;    // :589
+        public const uint OTG2_VERTICAL_INTERRUPT0_CONTROL = 0x0000001F;    // :628
+        public const uint OTG3_VERTICAL_INTERRUPT0_CONTROL = 0x00000020;    // :667
+        public const uint OTG4_VERTICAL_INTERRUPT0_CONTROL = 0x00000021;    // :706
     }
 }

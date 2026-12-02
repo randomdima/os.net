@@ -38,16 +38,16 @@
        never committed. They carry one ustar archive, /system/amdgpu-firmware.tar, laid out as linux-firmware is, with
        LICENSE.amdgpu, WHENCE's amdgpu entry for these files and SHA256SUMS, which the driver checks again
        (OsNet.Drivers.Amd/Firmware): one boot module, since Limine runs out of memory-map entries with a module per file.
-       AmdFirmwareDevice selects by discovery block and IP version. Until GPU-Device-Plan R1 has read the device's, it
-       names both candidates (GPU-Device-Bringup.md §5): 13 files, 2.2 MB, against 1.1 MB for one; R1's answer only
-       narrows it. Moving the pin: common/Engineering-Notes.md, "The GPU's firmware". -->
+       AmdFirmwareDevice selects by discovery block and IP version: the device's, as R1 read them (GPU-Device-Plan.md
+       §1.1), seven files and 1,121,520 bytes. GC 11.0.4's and MP0 13.0.11's pins stay for the other Phoenix part, unselected. Moving
+       the pin: common/Engineering-Notes.md, "The GPU's firmware". -->
   <PropertyGroup>
     <LinuxFirmwareTag>20261124</LinuxFirmwareTag>
     <LinuxFirmwareCommit>c46910a4cbd8332ac45205424c5383dfbcb99ac5</LinuxFirmwareCommit>
     <!-- linux-firmware's own repository; git.kernel.org's mirror refuses DownloadFile, which sends no user agent (403). -->
     <LinuxFirmwareUrl>https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$(LinuxFirmwareCommit)/</LinuxFirmwareUrl>
     <LinuxFirmwareDir>$(BuildDir)deps/linux-firmware-$(LinuxFirmwareCommit.Substring(0, 12))/</LinuxFirmwareDir>
-    <AmdFirmwareDevice>GC 11.0.1;GC 11.0.4;MP0 13.0.4;MP0 13.0.11;SDMA0 6.0.1</AmdFirmwareDevice>
+    <AmdFirmwareDevice>GC 11.0.1;MP0 13.0.4;SDMA0 6.0.1</AmdFirmwareDevice>
     <AmdFirmwareStage>$(BuildDir)firmware/</AmdFirmwareStage>
     <AmdFirmwareArchive>$(BuildDir)amdgpu-firmware.tar</AmdFirmwareArchive>
   </PropertyGroup>

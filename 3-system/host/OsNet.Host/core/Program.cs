@@ -73,6 +73,8 @@ namespace OsNet.Host
             builder.Services.AddSingleton<VulkanService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<VulkanService>());
             builder.Services.AddSingleton<IAppResources>(services => services.GetRequiredService<VulkanService>());
+            builder.Services.AddSingleton<AmdGpuService>();
+            builder.Services.AddHostedService(services => services.GetRequiredService<AmdGpuService>());
             builder.Services.AddHostedService<StorageService>();
             builder.Services.AddHostedService<CodeCacheService>();
             builder.Services.AddHostedService<NetworkService>();

@@ -157,6 +157,7 @@ namespace OsNet.Drivers.Amd.Registers
         public readonly Register DMCUB_REGION6_OFFSET;    // 3.1.4: base 2 0x019A
         public readonly Register DMCUB_REGION6_OFFSET_HIGH;    // 3.1.4: base 2 0x019B
         public readonly Register DMCUB_REGION6_TOP_ADDRESS;    // 3.1.4: base 2 0x01A3
+        public readonly Register D1VGA_CONTROL;    // 3.1.4: base 1 0x000C
 
         public const uint DCN_VM_FB_LOCATION_BASE__FB_BASE_MASK = 0x00FFFFFF;
         public const int DCN_VM_FB_LOCATION_BASE__FB_BASE__SHIFT = 0;
@@ -430,6 +431,16 @@ namespace OsNet.Drivers.Amd.Registers
         public const int DMCUB_REGION3_CW0_TOP_ADDRESS__DMCUB_REGION3_CW0_TOP_ADDRESS__SHIFT = 0;
         public const uint DMCUB_REGION3_CW0_TOP_ADDRESS__DMCUB_REGION3_CW0_ENABLE_MASK = 0x80000000;
         public const int DMCUB_REGION3_CW0_TOP_ADDRESS__DMCUB_REGION3_CW0_ENABLE__SHIFT = 31;
+        public const uint D1VGA_CONTROL__D1VGA_MODE_ENABLE_MASK = 0x00000001;
+        public const int D1VGA_CONTROL__D1VGA_MODE_ENABLE__SHIFT = 0;
+        public const uint D1VGA_CONTROL__D1VGA_TIMING_SELECT_MASK = 0x00000100;
+        public const int D1VGA_CONTROL__D1VGA_TIMING_SELECT__SHIFT = 8;
+        public const uint D1VGA_CONTROL__D1VGA_SYNC_POLARITY_SELECT_MASK = 0x00000200;
+        public const int D1VGA_CONTROL__D1VGA_SYNC_POLARITY_SELECT__SHIFT = 9;
+        public const uint D1VGA_CONTROL__D1VGA_OVERSCAN_COLOR_EN_MASK = 0x00010000;
+        public const int D1VGA_CONTROL__D1VGA_OVERSCAN_COLOR_EN__SHIFT = 16;
+        public const uint D1VGA_CONTROL__D1VGA_ROTATE_MASK = 0x03000000;
+        public const int D1VGA_CONTROL__D1VGA_ROTATE__SHIFT = 24;
 
         /// <summary>The registers of a Dmu block, or null when there are no definitions for its version.</summary>
         public static DcnRegisters For(IpBlock block)
@@ -504,6 +515,7 @@ namespace OsNet.Drivers.Amd.Registers
             DMCUB_REGION6_OFFSET = Register.Resolve(layout[195], bases);
             DMCUB_REGION6_OFFSET_HIGH = Register.Resolve(layout[196], bases);
             DMCUB_REGION6_TOP_ADDRESS = Register.Resolve(layout[197], bases);
+            D1VGA_CONTROL = Register.Resolve(layout[198], bases);
         }
 
         // 3.1.4: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
@@ -533,7 +545,7 @@ namespace OsNet.Drivers.Amd.Registers
             0x020001BE, 0x020001C0, 0x020001C2, 0x020001C4, 0x020001A5, 0x020001A6, 0x020001A7, 0x020001A8,
             0x020001A9, 0x020001AA, 0x020001AB, 0x020001AC, 0x020001AD, 0x020001AE, 0x020001AF, 0x020001B0,
             0x020001B1, 0x020001B2, 0x020001B3, 0x020001B4, 0x020001AD, 0x02000196, 0x02000197, 0x020001A1,
-            0x02000198, 0x02000199, 0x020001A2, 0x0200019A, 0x0200019B, 0x020001A3,
+            0x02000198, 0x02000199, 0x020001A2, 0x0200019A, 0x0200019B, 0x020001A3, 0x0100000C,
         };
     }
 }
