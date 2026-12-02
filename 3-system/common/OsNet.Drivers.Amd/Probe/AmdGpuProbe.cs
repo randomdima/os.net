@@ -32,10 +32,13 @@ namespace OsNet.Drivers.Amd.Probe
     /// the CPU's address spaces, the PSP's and the SMU's mailboxes, and the display engine's scanout.
     /// </summary>
     /// <remarks>
-    /// <para>Reads only. Nothing is written to the GPU: not its command register (so closing the function leaves its bus
-    /// mastering on, and the display scanning out), not an index register; the one write is the root complex's SMN index
-    /// (<see cref="SmnWindow"/>). Registers are the generated ones for each block's discovery version (<see cref="AmdRegisters"/>);
-    /// a block whose version has no definitions is skipped, with the reason.</para>
+    /// <para>Reads, with two kinds of index write. Nothing else is written to the GPU: not its command register (so closing
+    /// the function leaves its bus mastering on, and the display scanning out), no engine's register, no PSP or SMU
+    /// message. The writes select an address and are put back after: the GPU's <c>MM_INDEX</c>/<c>MM_INDEX_HI</c>, when
+    /// the discovery table lies beyond BAR 0 (<see cref="MmIndexWindow"/>, the user's decision of 2026-12-02,
+    /// GPU-Device-Plan.md §9), and the root complex's SMN index (<see cref="SmnWindow"/>). Registers are the generated
+    /// ones for each block's discovery version (<see cref="AmdRegisters"/>); a block whose version has no definitions is
+    /// skipped, with the reason.</para>
     /// <para>The graphics core is read only with <c>readGc</c>: before the SMU's <c>EnableGfxImu</c> it may be unpowered,
     /// and amdgpu touches none of its registers until the RLC's autoload is done (GPU-Device-Bringup.md §3).</para>
     /// </remarks>
@@ -73,12 +76,13 @@ namespace OsNet.Drivers.Amd.Probe
             private ulong _memSizeBytes;
             private ulong _fbBase, _fbOffset;
             private bool _haveFbWindow;
-            /// <summary>Where the CPU reaches the carve-out: <c>FB_OFFSET</c>, or the memory map's place whose start BAR 0 shows.</summary>
-            private ulong? _carveOutCpu;
+
+            /// <summary>Where the CPU reaches the carve-out (<c>FB_OFFSET</c>), once MMHUB is read.</summary>
+            private ulong? CarveOutCpu => _haveFbWindow ? _fbOffset : null;
 
             public ProbeResult Run(PciFunctionInfo gpu, FramebufferPlacement? framebuffer, bool readGc)
             {
-                output.WriteLine($"gpu probe: {gpu}, reads only");
+                output.WriteLine($"gpu probe: {gpu}, reads only (and index registers, put back)");
                 _pci = PciFunction.Open(gpu.Address);
                 if (_pci == null)
                 {
@@ -91,7 +95,7 @@ namespace OsNet.Drivers.Amd.Probe
                     Configuration();
                     if (!MapRegisters())
                         return new ProbeResult();
-                    Discovery(framebuffer);
+                    Discovery();
                     if (_discovery != null)
                     {
                         MemoryHub(framebuffer);
@@ -195,7 +199,7 @@ namespace OsNet.Drivers.Amd.Probe
                 return _mmio != null;
             }
 
-            private void Discovery(FramebufferPlacement? framebuffer)
+            private void Discovery()
             {
                 _registers = new RegisterReader(_mmio);
                 uint c2pmsg33 = _registers.ReadFixed(FixedRegisters.MP0_SMN_C2PMSG_33);
@@ -211,27 +215,25 @@ namespace OsNet.Drivers.Amd.Probe
                 _memSizeBytes = (ulong)memSize << 20;
                 ulong offset = _memSizeBytes - IpDiscoveryTable.OffsetFromTop;
 
-                byte[] bytes = null;
-                string path = null;
+                byte[] bytes;
+                string path;
                 if (_pci.Bar(0) is { } aperture && aperture.Size >= offset + IpDiscoveryTable.ReservedBytes)
                 {
                     bytes = ReadDwords(_pci.MapMemory(0, offset, IpDiscoveryTable.ReservedBytes, MemoryCaching.Uncached), IpDiscoveryTable.ReservedBytes);
                     path = $"BAR 0 + 0x{offset:x}";
+                    if (bytes == null)
+                    {
+                        output.WriteLine($"discovery: {path} refused by the nucleus");
+                        return;
+                    }
                 }
-                else if (framebuffer is { } fb && !InAnyBar(fb.Physical))
+                else
                 {
-                    bytes = ReadDwords(_pci.MapReservedMemory(fb.Physical + offset, IpDiscoveryTable.ReservedBytes, MemoryCaching.Uncached), IpDiscoveryTable.ReservedBytes);
-                    path = $"the framebuffer's physical address 0x{fb.Physical:x} + 0x{offset:x}, taken as the carve-out's start";
-                }
-                else if (FindCarveOutInMemoryMap(offset) is { } start)
-                {
-                    bytes = ReadDwords(_pci.MapReservedMemory(start + offset, IpDiscoveryTable.ReservedBytes, MemoryCaching.Uncached), IpDiscoveryTable.ReservedBytes);
-                    path = $"the CPU at 0x{start:x} + 0x{offset:x}, a carve-out start found in the memory map";
-                }
-                if (bytes == null)
-                {
-                    output.WriteLine($"discovery: carve-out offset 0x{offset:x} is beyond BAR 0, and neither the framebuffer nor the memory map gives the carve-out's start; not read (MM_INDEX would be a write)");
-                    return;
+                    uint indexBefore = _registers.ReadFixed(FixedRegisters.MM_INDEX), highBefore = _registers.ReadFixed(FixedRegisters.MM_INDEX_HI);
+                    bytes = new MmIndexWindow(_mmio).Read(offset, IpDiscoveryTable.ReservedBytes);
+                    uint indexAfter = _registers.ReadFixed(FixedRegisters.MM_INDEX), highAfter = _registers.ReadFixed(FixedRegisters.MM_INDEX_HI);
+                    path = $"MM_INDEX/MM_DATA at carve-out offset 0x{offset:x} (beyond BAR 0); MM_INDEX 0x{indexBefore:x8} MM_INDEX_HI 0x{highBefore:x8} before, " +
+                           $"0x{indexAfter:x8} 0x{highAfter:x8} after{(indexAfter == indexBefore && highAfter == highBefore ? ", put back" : ", NOT PUT BACK")}";
                 }
                 if (!IpDiscoveryTable.HasSignature(bytes))
                 {
@@ -268,83 +270,6 @@ namespace OsNet.Drivers.Amd.Probe
                     output.WriteLine($"  vcn #{instance}: fuses 0x{fuses:x} (bit 0 AV1, 1 VP9, 2 HEVC, 3 H.264 disabled)");
             }
 
-            /// <summary>
-            /// The carve-out's CPU address when BAR 0 is smaller than the carve-out (the 780M's: 256 MiB of 512) and the
-            /// console draws through BAR 0: the first place the memory map leaves for a carve-out of this size whose
-            /// table offset holds the discovery signature. <see cref="MemoryHub"/> checks the answer against
-            /// <c>FB_OFFSET</c>.
-            /// </summary>
-            /// <remarks>
-            /// Candidates are reserved entries of at least the carve-out's size (either end), then the space just past
-            /// each RAM entry, on <c>FB_OFFSET</c>'s 16 MiB grid, all above 4 GiB: below it the map's reserved entries
-            /// and gaps hold the chipset's and devices' registers, where even a read may act.
-            /// </remarks>
-            private ulong? FindCarveOutInMemoryMap(ulong tableOffset)
-            {
-                const ulong grid = 1UL << 24, fourGiB = 1UL << 32;
-                IReadOnlyList<MemoryRegion> map = PhysicalMemoryMap.Read();
-                var candidates = new List<ulong>();
-                foreach (MemoryRegion region in map)
-                {
-                    if (region.Kind is MemoryRegionKind.Reserved or MemoryRegionKind.ReservedMapped && region.Length >= _memSizeBytes)
-                        candidates.AddRange([region.Start, region.End - _memSizeBytes]);
-                }
-                foreach (MemoryRegion region in map)
-                {
-                    if (region.Kind == MemoryRegionKind.Usable)
-                        candidates.Add(region.End);
-                }
-                int ram = 0;
-                foreach (ulong start in candidates.Where(c => c >= fourGiB && c % grid == 0).Distinct())
-                {
-                    if (_pci.MapReservedMemory(start + tableOffset, 4, MemoryCaching.Uncached) is not { } signature)
-                    {
-                        ram++;
-                        continue;
-                    }
-                    uint first = Volatile.Read(ref *(uint*)signature.At(0, 4));
-                    bool startsAtBar0 = SameAsBar0(start);
-                    output.WriteLine($"discovery: carve-out start 0x{start:x}? 0x{first:x8} at its table offset; its first 64 KiB {(startsAtBar0 ? "are" : "are not")} BAR 0's");
-                    if (startsAtBar0)
-                        _carveOutCpu ??= start;
-                    if (first == IpDiscoveryTable.BinarySignature)
-                        return start;
-                    if (startsAtBar0)
-                        ReportUnreadableTop(start);
-                }
-                output.WriteLine($"discovery: no carve-out start in the memory map's {map.Count} entries ({ram} candidates were RAM)");
-                return null;
-            }
-
-            /// <summary>Whether <paramref name="physical"/> holds what BAR 0 shows at offset 0 (the scanout, so up to three tries).</summary>
-            private bool SameAsBar0(ulong physical)
-            {
-                const int bytes = 64 << 10;
-                DeviceMemory direct = _pci.MapReservedMemory(physical, bytes, MemoryCaching.Uncached);
-                DeviceMemory aperture = _pci.MapMemory(0, 0, bytes, MemoryCaching.Uncached);
-                for (int attempt = 0; direct != null && aperture != null && attempt < 3; attempt++)
-                {
-                    if (ReadDwords(direct, bytes).AsSpan().SequenceEqual(ReadDwords(aperture, bytes)))
-                        return true;
-                }
-                return false;
-            }
-
-            /// <summary>
-            /// How much of the carve-out's top the CPU reads as all-ones at <paramref name="start"/>: on the 780M exactly the
-            /// discovery table's 64 KiB, which amdgpu reads only through the GPU (<c>MM_INDEX</c>).
-            /// </summary>
-            private void ReportUnreadableTop(ulong start)
-            {
-                const ulong span = 32UL << 20, stride = 4096;
-                if (_pci.MapReservedMemory(start + _memSizeBytes - span, span, MemoryCaching.Uncached) is not { } top)
-                    return;
-                ulong lowest = span;
-                while (lowest > 0 && Volatile.Read(ref *(uint*)top.At(lowest - stride, 4)) == uint.MaxValue)
-                    lowest -= stride;
-                output.WriteLine($"  the carve-out's top {Size(span - lowest)} read all-ones through the CPU (from offset 0x{_memSizeBytes - span + lowest:x}, 4 KiB steps); below it, 0x{(lowest == 0 ? 0 : Volatile.Read(ref *(uint*)top.At(lowest - stride, 4))):x8}");
-            }
-
             private bool InAnyBar(ulong physical)
             {
                 for (int bar = 0; bar < 6; bar++)
@@ -370,7 +295,6 @@ namespace OsNet.Drivers.Amd.Probe
                 ulong fbTop = Address24(top, MmhubRegisters.MMMC_VM_FB_LOCATION_TOP__FB_TOP_MASK) | 0xFFFFFF;
                 _fbOffset = Address24(offset, MmhubRegisters.MMMC_VM_FB_OFFSET__FB_OFFSET_MASK);
                 _haveFbWindow = true;
-                _carveOutCpu = _fbOffset;
                 ulong windowBytes = fbTop + 1 - _fbBase;
                 output.WriteLine($"mmhub {mm.Version}: frame buffer at GPU 0x{_fbBase:x}..0x{fbTop:x} ({Size(windowBytes)}), at CPU physical 0x{_fbOffset:x} (FB_OFFSET); " +
                                  $"RCC_CONFIG_MEMSIZE says {Size(_memSizeBytes)}");
@@ -403,7 +327,8 @@ namespace OsNet.Drivers.Amd.Probe
                     DeviceMemory direct = _pci.MapReservedMemory(_fbOffset + _memSizeBytes - IpDiscoveryTable.OffsetFromTop, (ulong)_table.Length, MemoryCaching.Uncached);
                     byte[] again = direct == null ? null : ReadDwords(direct, _table.Length);
                     output.WriteLine($"  the table through the CPU at FB_OFFSET + 0x{_memSizeBytes - IpDiscoveryTable.OffsetFromTop:x}: " +
-                                     (again == null ? "refused" : again.AsSpan().SequenceEqual(_table) ? "the same bytes" : "DIFFERENT bytes"));
+                                     (again == null ? "refused" : again.AsSpan().SequenceEqual(_table) ? "the same bytes"
+                                      : again.AsSpan().IndexOfAnyExcept((byte)0xFF) < 0 ? "all-ones (the CPU does not reach it)" : "DIFFERENT bytes"));
                 }
             }
 
@@ -498,7 +423,7 @@ namespace OsNet.Drivers.Amd.Probe
                     uint? start = Read(d.HUBP_DCSURF_PRI_VIEWPORT_START(pipe)), size = Read(d.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION(pipe));
                     output.WriteLine($"  HUBP{pipe}: powered, blank {On(Get(control, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_BLANK_EN_MASK, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_BLANK_EN__SHIFT))}, " +
                                      $"follows OTG{Get(control, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_VTG_SEL_MASK, DcnRegisters.HUBP_DCHUBP_CNTL__HUBP_VTG_SEL__SHIFT)}; " +
-                                     $"surface at GPU 0x{address:x}, pitch {pitch} pixels, format {format} (8 is ARGB8888), tiling SW_MODE {swMode} (0 linear), " +
+                                     $"surface at GPU 0x{address:x}, pitch {pitch + 1} pixels (PITCH {pitch}: DC writes the pitch less one, hubp2_program_size()), format {format} (8 is ARGB8888), tiling SW_MODE {swMode} (0 linear), " +
                                      $"viewport {Get(size, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_WIDTH_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_WIDTH__SHIFT)}x" +
                                      $"{Get(size, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_HEIGHT_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_DIMENSION__PRI_VIEWPORT_HEIGHT__SHIFT)} " +
                                      $"at {Get(start, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_START__PRI_VIEWPORT_X_START_MASK, DcnRegisters.HUBP_DCSURF_PRI_VIEWPORT_START__PRI_VIEWPORT_X_START__SHIFT)}," +
@@ -542,14 +467,14 @@ namespace OsNet.Drivers.Amd.Probe
                 ulong bytes = (ulong)fb.Pitch * (ulong)fb.Height;
                 PciBar? aperture = _pci.Bar(0);
                 bool inAperture = aperture is { } a && fb.Physical >= a.Address && fb.Physical - a.Address + bytes <= a.Size;
-                ulong cpu = _carveOutCpu ?? 0;
-                bool inCarveOut = _carveOutCpu != null && fb.Physical >= cpu && fb.Physical - cpu + bytes <= _memSizeBytes;
+                ulong cpu = CarveOutCpu ?? 0;
+                bool inCarveOut = CarveOutCpu != null && fb.Physical >= cpu && fb.Physical - cpu + bytes <= _memSizeBytes;
                 var paths = new List<(string Name, DeviceMemory Memory)>();
                 if (inAperture)
                 {
                     ulong offset = fb.Physical - aperture.Value.Address;
                     paths.Add(($"BAR 0 + 0x{offset:x} (the console's address)", _pci.MapMemory(0, offset, bytes, MemoryCaching.WriteCombining)));
-                    if (_carveOutCpu != null && offset + bytes <= _memSizeBytes)
+                    if (CarveOutCpu != null && offset + bytes <= _memSizeBytes)
                         paths.Add(($"the carve-out's CPU address 0x{cpu + offset:x}", _pci.MapReservedMemory(cpu + offset, bytes, MemoryCaching.WriteCombining)));
                 }
                 else

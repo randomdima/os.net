@@ -70,6 +70,11 @@ namespace OsNet.Kernel.HostTests
             Assert.Equal(0x00FFFFFFu, MmhubRegisters.MMMC_VM_FB_OFFSET__FB_OFFSET_MASK);
             Assert.Equal(0x3FFFFFFFu, MmhubRegisters.MMMC_VM_SYSTEM_APERTURE_LOW_ADDR__LOGICAL_ADDR_MASK);
             Assert.True(MmhubRegisters.Defines(new IpVersion(3, 4, 2)));
+            // MMHUB 3.0.1, the 780M's: mmhub_3_0_1_offset.h:1668 and :1034, base 1, 0x100 dwords below 3.3's
+            MmhubRegisters mm301 = MmhubRegisters.For(Block(HardwareId.Mmhub, 3, 0, 1, 0x13200, 0x1A000));
+            Assert.Equal(0x1A000u + 0x08ec, mm301.MMMC_VM_FB_LOCATION_BASE.Address);
+            Assert.Equal(0x1A000u + 0x0700, mm301.MMVM_L2_CNTL.Address);
+            Assert.False(MmhubRegisters.Defines(new IpVersion(3, 0, 2)));
 
             // osssys_6_0_0 and osssys_6_1_0 differ: IH_RB_BASE 0x81 against 0x83 (GPU-Device-Bringup.md §6)
             Assert.Equal(0x4260u + 0x81, OsssysRegisters.For(Block(HardwareId.Osssys, 6, 0, 1, 0x4260)).IH_RB_BASE.Address);

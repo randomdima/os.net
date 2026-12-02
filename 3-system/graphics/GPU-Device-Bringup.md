@@ -2,9 +2,9 @@
 
 The ordered bring-up of the device's GPU, read out of the Linux amdgpu driver for [GPU-Device-Plan.md](GPU-Device-Plan.md)'s stages R5 and R6 to implement in C#. It is stage R2's result (a desk spike, 2026-12-02); the plan's §10 holds the summary.
 
-- **The device:** Radeon 780M, `1002:1900` rev `BA`, Phoenix family, gfx1103, SOC21 APU. Its IP versions are not read yet (R1): the candidates are GC 11.0.1 and GC 11.0.4, and both are covered here.
+- **The device:** Radeon 780M, `1002:1900` rev `BA`, Phoenix family, gfx1103, SOC21 APU. **Its IP versions, read by R1 (2026-12-02, GPU-Device-Plan §1.1, §10):** GC 11.0.1, SDMA 6.0.1, MMHUB 3.0.1, NBIO 7.7.0, OSSSYS 6.0.1, HDP 5.2.1, MP0 13.0.4, MP1 13.0.4, DCN 3.1.4, VCN 4.0.2. This was written before them for the two candidates, GC 11.0.1 and GC 11.0.4; GC 11.0.1's path is the device's, and GC 11.0.4's stays for comparison. MMHUB 3.0.1 was neither candidate's expectation (§1).
 - **The source:** Linux **v7.3** (commit `c03c1a14507d`, [tree](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/gpu/drm/amd?h=v7.3)). Every citation is `file` `function()`, with paths relative to `drivers/gpu/drm/amd/amdgpu/` unless they start with `pm/` or `include/` (those are under `drivers/gpu/drm/amd/`). All the files cited carry AMD's MIT-style permission notice, checked per file; none is GPL.
-- **Nothing here has run on the device.** Anything not read in the source is marked *unverified* or *inference*. R1's probe has read what reads alone reach (GPU-Device-Plan §10, "R1 on the device"); the IP versions are still unread, so both candidates stay here.
+- **Nothing here has run on the device.** Anything not read in the source is marked *unverified* or *inference*. R1's probe has read the firmware's state, the discovery table included (step 3's window; GPU-Device-Plan §10, "R1 on the device" and "R1 completed on the device"), and the answers are in §9.
 
 ## 1. Versions, and what differs between the candidates
 
@@ -13,15 +13,15 @@ amdgpu picks one implementation per IP block from the discovery table (`amdgpu_d
 | Block | Code | GC 11.0.1 path | GC 11.0.4 path |
 |---|---|---|---|
 | Common (NBIO, doorbells) | `soc21.c`, `nbio_v7_7.c` (NBIO 7.7.0/7.7.1) | same | same |
-| Memory (GMC) | `gmc_v11_0.c`, `mmhub_v3_3.c` (MMHUB 3.3.x/3.4.x), `gfxhub_v3_0.c` | same | same |
-| Interrupts (IH) | `ih_v6_0.c` for OSSSYS 6.0.x, `ih_v6_1.c` for 6.1.x | by R1's OSSSYS version | same |
-| Security processor (PSP, MP0) | 13.0.4: `psp_v13_0_4.c`; 13.0.11: `psp_v13_0.c` | `psp_v13_0_4.c` (expected) | `psp_v13_0.c` (expected) |
+| Memory (GMC) | `gmc_v11_0.c`, `gfxhub_v3_0.c`; MMHUB by its own version (`gmc_v11_0_set_mmhub_funcs()`): `mmhub_v3_0_1.c` for 3.0.1, `mmhub_v3_3.c` for 3.3.x/3.4.x | `mmhub_v3_0_1.c` (R1: MMHUB 3.0.1) | `mmhub_v3_3.c` (expected) |
+| Interrupts (IH) | `ih_v6_0.c` for OSSSYS 6.0.x, `ih_v6_1.c` for 6.1.x | `ih_v6_0.c` (R1: OSSSYS 6.0.1) | by its OSSSYS version |
+| Security processor (PSP, MP0) | 13.0.4: `psp_v13_0_4.c`; 13.0.11: `psp_v13_0.c` | `psp_v13_0_4.c` (R1: MP0 13.0.4) | `psp_v13_0.c` (expected) |
 | Power firmware (SMU, MP1) | `pm/swsmu/smu13/smu_v13_0_4_ppt.c` for both 13.0.4 and 13.0.11 | same | same |
 | Graphics (GC, RLC, CP, IMU) | `gfx_v11_0.c`, `imu_v11_0.c` | same | same |
 | Copy engine (SDMA) | `sdma_v6_0.c` | same | same |
 | Display (DCN 3.1.4), video (VCN, JPEG), MES | `amdgpu_dm`, `vcn_v4_0.c`, `mes_v11_0.c` | skipped (§2.9) | skipped |
 
-The pairing of PSP and SMU 13.0.4 with GC 11.0.1, and 13.0.11 with GC 11.0.4, is the usual one but the kernel does not encode it; R1's table settles it (*unverified*).
+The pairing of PSP and SMU 13.0.4 with GC 11.0.1, and 13.0.11 with GC 11.0.4, is the usual one but the kernel does not encode it. R1's table confirms the first on the device: GC 11.0.1 with MP0 and MP1 13.0.4. It also gives MMHUB 3.0.1, Phoenix1's, where this document had expected 3.3 for both candidates: `mmhub_v3_0_1.c` has the same functions and the same `gart_enable` order as `mmhub_v3_3.c` without the latter's standalone walker and TLS steps, and its own header, whose window registers sit 0x100 dwords lower.
 
 **Differences that matter:**
 
@@ -40,7 +40,7 @@ amdgpu's order comes from three passes over the IP list (`amdgpu_device.c` `amdg
 
 1. Wait for the platform firmware's init: `MP0_SMN_C2PMSG_33` bit 31, polled up to 2 s. — `amdgpu_discovery.c` `amdgpu_discovery_get_tmr_info()`
 2. Read the carve-out size in MiB from `RCC_CONFIG_MEMSIZE` (MMIO dword `0xde3`; these early registers are fixed offsets because the bases are not known yet). Expected 512. — same function
-3. The table sits at the top of the carve-out: offset `(memsize << 20) − 64 KiB`, 10 KiB long (`DISCOVERY_TMR_OFFSET`, `DISCOVERY_TMR_SIZE`, `amdgpu_discovery.h`). It is read through the `MM_INDEX`/`MM_INDEX_HI`/`MM_DATA` window (MMIO dwords 0, 6, 1), since nothing is mapped yet. If the signature there is wrong, amdgpu falls back to `DRIVER_SCRATCH_0..2` and then to ACPI's TMR info. — `amdgpu_discovery_get_tmr_info()`, `amdgpu_discovery_read_binary_from_mem()`, `amdgpu_device.c` `amdgpu_device_mm_access()`. **On the device this window is the only way in** (R1): the table's 64 KiB read as all-ones through the CPU at the carve-out's physical address, BAR 0 (256 MiB) ends below them, and the scratch registers are zero. R5's driver reads it through `MM_INDEX`/`MM_DATA`, the first register writes in the sequence.
+3. The table sits at the top of the carve-out: offset `(memsize << 20) − 64 KiB`, 10 KiB long (`DISCOVERY_TMR_OFFSET`, `DISCOVERY_TMR_SIZE`, `amdgpu_discovery.h`). It is read through the `MM_INDEX`/`MM_INDEX_HI`/`MM_DATA` window (MMIO dwords 0, 6, 1), since nothing is mapped yet. If the signature there is wrong, amdgpu falls back to `DRIVER_SCRATCH_0..2` and then to ACPI's TMR info. — `amdgpu_discovery_get_tmr_info()`, `amdgpu_discovery_read_binary_from_mem()`, `amdgpu_device.c` `amdgpu_device_mm_access()`. **On the device this window is the only way in** (R1): the table's 64 KiB read as all-ones through the CPU at the carve-out's physical address, BAR 0 (256 MiB) ends below them, and the scratch registers are zero. R5's driver reads it through `MM_INDEX`/`MM_DATA`, the first register writes in the sequence; R1's probe already does, with `OsNet.Drivers.Amd`'s `MmIndexWindow` (one lock per GPU, both index registers put back), and read the device's 1,212-byte table so.
 4. Check the signature (`0x28211407`, `include/discovery.h`) and the checksums, then walk the tables. — `amdgpu_discovery_init()`, `amdgpu_discovery_table_check()`
 5. Every register address is `base[ip][instance][base_index] + offset`, the bases coming from this table (`soc15_common.h` `SOC15_REG_OFFSET`). SOC21 has no static base header, so os.net's generated registers carry (offset, base index) and resolve the base at run time.
 6. The family follows from GC 11.0.1/11.0.4: `AMDGPU_FAMILY_GC_11_0_1`, and the APU flag is set. — `amdgpu_discovery_set_ip_blocks()`
@@ -53,10 +53,10 @@ amdgpu's order comes from three passes over the IP list (`amdgpu_device.c` `amdg
 
 ### 2.3 Memory: GMC, MMHUB, VMID 0
 
-10. Read, never write, the frame-buffer window the firmware set: `MMMC_VM_FB_LOCATION_BASE` (the carve-out's GPU address, `<< 24`) and `MMMC_VM_FB_OFFSET` (its physical address in system RAM, `<< 24`). The CPU reaches the carve-out at `FB_OFFSET`; page-table entries that point into it carry `FB_OFFSET + offset`. — `mmhub_v3_3.c` `mmhub_v3_3_get_fb_location()`, `mmhub_v3_3_get_mc_fb_offset()`; `gmc_v11_0.c` `gmc_v11_0_vram_gtt_location()`
+10. Read, never write, the frame-buffer window the firmware set: `MMMC_VM_FB_LOCATION_BASE` (the carve-out's GPU address, `<< 24`) and `MMMC_VM_FB_OFFSET` (its physical address in system RAM, `<< 24`). The CPU reaches the carve-out at `FB_OFFSET`; page-table entries that point into it carry `FB_OFFSET + offset`. On the device (R1): GPU `0x8000000000`–`0x801fffffff`, `FB_OFFSET` `0x640000000`. — `mmhub_v3_0_1.c` `mmhub_v3_0_1_get_fb_location()`, `mmhub_v3_0_1_get_mc_fb_offset()` (`mmhub_v3_3.c`'s for 3.3); `gmc_v11_0.c` `gmc_v11_0_vram_gtt_location()`
 11. Reserve the carve-out's two ends: at offset 0 the firmware's framebuffer, `viewport height × pitch × 4` from the display registers (read only); at the top the firmware-reserved region from the video BIOS's firmware info, else 64 KiB (it holds the discovery table). — `gmc_v11_0_get_vbios_fb_size()`, `amdgpu_gmc.c` `amdgpu_gmc_init_vga_resv_regions()`, `amdgpu_ttm.c` `amdgpu_ttm_init_fw_resv_region()`
 12. A 512 MiB GART placed at the top of the 48-bit GPU address space, its flat table in the carve-out. — `gmc_v11_0_mc_init()`, `gmc_v11_0_gart_init()`
-13. MMHUB only, here (`gmc_v11_0_hw_init()` → `mmhub_v3_3_gart_enable()`), in this order: VMID 0's table base and range (the GART); the system aperture over the frame-buffer window, with a default page and a protection-fault page; L1 TLB; L2 cache; VMID 0 enabled with `PAGE_TABLE_DEPTH` 0 (flat); identity aperture disabled; VMIDs 1–15; invalidation engines; the standalone walker; then a TLB flush of VMID 0 (`gmc_v11_0_flush_gpu_tlb()`). The GC's hub is **not** touched here; it waits for GFX (step 33).
+13. MMHUB only, here (`gmc_v11_0_hw_init()` → `mmhub_v3_0_1_gart_enable()` on the device), in this order: VMID 0's table base and range (the GART); the system aperture over the frame-buffer window, with a default page and a protection-fault page; L1 TLB; L2 cache; VMID 0 enabled with `PAGE_TABLE_DEPTH` 0 (flat); identity aperture disabled; VMIDs 1–15; invalidation engines (`mmhub_v3_3_gart_enable()` adds the standalone walker and TLS here, which 3.0.1 does not have); then a TLB flush of VMID 0 (`gmc_v11_0_flush_gpu_tlb()`). The GC's hub is **not** touched here; it waits for GFX (step 33).
 14. amdgpu's kernel context is therefore: carve-out through the system aperture (no translation), system memory through the flat GART. AM instead builds one 4-level VMID 0 table (§7). Either fits GPU-Device-Plan §4.4; the system aperture must keep covering the frame-buffer window in both, because the display engine reads the scanout through it (*inference*, §8).
 
 ### 2.4 Interrupts: IH 6.x
@@ -161,7 +161,7 @@ From `amd-gpu-firmware` 20261124 on the development host, `/lib/firmware/amdgpu/
 | `gc_11_0_4_rlc.bin` | 159152 | `257ced82d7bec41249b06592ee0c44fb8f9262de2c6af9c52dc6f6a8a702063e` | v2.3, 35 |
 | `sdma_6_0_1.bin` | 34560 | `708c2c2c45262c98ebe8e34e32c3f1ce8eb5b007bab560c9ea9b576a8e4d6768` | v2.0, 24 |
 
-- **Per candidate:** GC 11.0.1 takes the `psp_13_0_4` TOC, `gc_11_0_1_*` and `sdma_6_0_1`; GC 11.0.4 the `psp_13_0_11` TOC (the same bytes), `gc_11_0_4_*` and, *unverified*, `sdma_6_0_1` (R1 reads the SDMA version). Six files either way, about 1.1 MB.
+- **Per candidate:** GC 11.0.1 takes the `psp_13_0_4` TOC, `gc_11_0_1_*` and `sdma_6_0_1`; GC 11.0.4 the `psp_13_0_11` TOC (the same bytes), `gc_11_0_4_*` and, *unverified*, `sdma_6_0_1`. **The device is GC 11.0.1 with SDMA 6.0.1 (R1),** so its manifest is the first: `psp_13_0_4_toc.bin`, `gc_11_0_1_{pfp,me,mec,rlc,imu}.bin` and `sdma_6_0_1.bin`. Six files either way, about 1.1 MB.
 - **Present but not loaded:** `psp_13_0_x_ta.bin` (254976 bytes, `f4a2687e…c72a7944`; ASD, HDCP, DTM), `gc_11_0_1_mes_2.bin` (266976, `962f56c7…21414c1392`), `gc_11_0_1_mes1.bin` (235600, `3a8b60ea…54b24db8`), `gc_11_0_4_mes_2.bin` (266976, `c6f3be38…79e986`), `gc_11_0_4_mes1.bin` (234928, `a213a350…508347`), `dcn_3_1_4_dmcub.bin` (350624, `454d3eb7…fe49a8516`), `vcn_4_0_2.bin` (403856, `5633a521…1d832053c`). If §9's ASD question turns out "needed", the TA file joins the manifest.
 - **No SMU file:** the PMFW comes with the system BIOS.
 - **Licence:** `LICENSE.amdgpu` (`/usr/share/licenses/amd-gpu-firmware/`, AMD, 2024): redistribution in binary form only, with the notice reproduced; **no reverse engineering, decompilation or disassembly**; export-control notice. So the files stay out of the repository (GPU-Device-Plan §4.2), the device image reproduces the notice, and os.net reads only the container headers amdgpu itself parses, never the microcode.
@@ -170,7 +170,7 @@ From `amd-gpu-firmware` 20261124 on the development host, `/lib/firmware/amdgpu/
 
 | Source | Covers | Lacks | Licence |
 |---|---|---|---|
-| Kernel `include/asic_reg/` headers: `gc/gc_11_0_0_{offset,sh_mask}.h` (both candidates; GC registers include SDMA's), `mmhub/mmhub_3_3_0_*`, `nbio/nbio_7_7_0_*`, `oss/osssys_6_0_0_*` or `osssys_6_1_0_*` (they differ: `IH_RB_BASE` is `0x81` vs `0x83`), `mp/mp_13_0_4_*` or `mp/mp_13_0_2_*`, `hdp/hdp_6_0_0_*`, `dcn/dcn_3_1_4_*`, `smuio/*`; `include/soc21_enum.h` | every block, every field (`regX`, `regX_BASE_IDX`, `X__F__SHIFT`, `X__F_MASK`) | absolute bases (only the discovery table has them); field-to-enum links; a handful of registers defined in `.c` files (`regRLC_RLCS_BOOTLOAD_STATUS_gc_11_0_1`, the SMU mailbox for 13.0.4, `DAGB*_3_3` in `mmhub_v3_3.c`); NBIO and DCN are large (27 MB together), so the generator needs an allowlist | AMD MIT-style text in each file; only `dcn_3_1_4_*` carries an SPDX tag (MIT) |
+| Kernel `include/asic_reg/` headers: `gc/gc_11_0_0_{offset,sh_mask}.h` (both candidates; GC registers include SDMA's), `mmhub/mmhub_3_0_1_*` (the device, R1) or `mmhub/mmhub_3_3_0_*`, `nbio/nbio_7_7_0_*`, `oss/osssys_6_0_0_*` or `osssys_6_1_0_*` (they differ: `IH_RB_BASE` is `0x81` vs `0x83`), `mp/mp_13_0_4_*` or `mp/mp_13_0_2_*`, `hdp/hdp_6_0_0_*`, `dcn/dcn_3_1_4_*`, `smuio/*`; `include/soc21_enum.h` | every block, every field (`regX`, `regX_BASE_IDX`, `X__F__SHIFT`, `X__F_MASK`) | absolute bases (only the discovery table has them); field-to-enum links; a handful of registers defined in `.c` files (`regRLC_RLCS_BOOTLOAD_STATUS_gc_11_0_1`, the SMU mailbox for 13.0.4, `DAGB*_3_3` in `mmhub_v3_3.c`); NBIO and DCN are large (27 MB together), so the generator needs an allowlist | AMD MIT-style text in each file; only `dcn_3_1_4_*` carries an SPDX tag (MIT) |
 | Mesa `src/amd/registers/gfx11.json` (Mesa `f321d5d998a7`) | 1728 GC registers a user-mode driver writes (context, SH, uconfig, perf counters), fields, 89 enums, absolute offsets | everything a kernel driver needs: no `CP_HQD_*`, RLC, `CP_ME_CNTL`/`CP_MEC_CNTL`, and no MMHUB, NBIO, OSSSYS, MP0, MP1, SDMA, HDP or DCN; it is generated from the kernel's GC headers by `parse_kernel_headers.py` | no notice in the file; Mesa's `src/amd` is MIT (*unverified* in this checkout) |
 | Mesa `src/amd/packets/cp_pm4_table_data_gfx11.json` | every PM4 type-3 packet's bit fields per engine (PFP, ME, MEC) | KIQ/MES packets (`SET_RESOURCES`, `MAP_QUEUES`, `UNMAP_QUEUES`, `QUERY_STATUS`) | MIT (notice in the file) |
 | Kernel `nvd.h` (PM4 for GFX10/11) | opcodes, field macros, the KIQ packets | field widths; dword layout only in comments | MIT-style |
@@ -208,7 +208,7 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 **The platform PSP (it also serves the CPU's firmware):**
 
 - The only commands os.net sends are: ring create (`0x20000`), `DESTROY_RINGS`, `LOAD_TOC`, `SETUP_TMR`, `LOAD_IP_FW` with the types of step 24, `AUTOLOAD_RLC`, and `DESTROY_TMR` on teardown. Everything else is out, by a closed list in the code.
-- `psp_v13_0.c`, the file MP0 13.0.11 uses, also holds `psp_v13_0_update_spirom()` and `psp_v13_0_vbflash_status()` (SPI-ROM update), `psp_v13_0_load_usbc_pd_fw()` (USB-C controller firmware), `psp_v13_0_memory_training()` and boot-config commands (`psp_boot_config_set()`). They write flash or change the platform's boot. They are never ported.
+- `psp_v13_0.c`, the file MP0 13.0.11 uses (not the device's: R1 read 13.0.4), also holds `psp_v13_0_update_spirom()` and `psp_v13_0_vbflash_status()` (SPI-ROM update), `psp_v13_0_load_usbc_pd_fw()` (USB-C controller firmware), `psp_v13_0_memory_training()` and boot-config commands (`psp_boot_config_set()`). They write flash or change the platform's boot. They are never ported.
 - The TMR becomes PSP-protected memory. It must come out of the carve-out allocator and never be reused while registered (after a crash too). CPU access to it after `SETUP_TMR` may fault (*unverified*).
 - The PCI function `1022:15c7` at 64:00.2 is the PSP's own crypto/TEE mailbox for the CPU side (fTPM and the like). The GPU driver never touches it.
 - A command the sOS rejects is logged and stops the sequence (GPU-Device-Plan §4.3); no retry with other parameters.
@@ -220,21 +220,21 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 - Loading DMCUB through the PSP or initialising DC would restart the display engine: both are skipped.
 - `AllowZstates`, `PrepareMp1ForUnload` and display-clock messages could let the PMFW power down or reclock the display: never sent.
 - A mode-2 reset: DCN survival unknown (§4).
-- NBIO 7.7.0's strap write touches function 5's straps (step 7): harmless by amdgpu's practice, but it is skipped unless R1 reads 7.7.0.
+- NBIO 7.7.0's strap write touches function 5's straps (step 7): harmless by amdgpu's practice. R1 read NBIO 7.7.0, so it applies to the device; R5 decides whether to make it.
 
 **The SoC:** a hung GC or a bad MMHUB entry can stall the data fabric and the CPU with it (GPU-Device-Plan §4.3, A6's watchdog first).
 
 ## 9. Open questions
 
-**R1 reads (all are register reads, no writes).** Answered on the device (2026-12-02) where marked; the rest waits for the table, which reads alone do not reach (step 3; GPU-Device-Plan §9):
+**R1 reads.** Answered on the device (2026-12-02), all by reads but for step 3's window, whose index registers the probe puts back (GPU-Device-Plan §9, §10):
 
-1. Every IP version and instance count from the discovery table: GC, MP0, MP1, SDMA (expected 6.0.1, one instance), OSSSYS (6.0.x or 6.1.x), NBIO (7.7.0 or 7.7.1), MMHUB, HDP, SMUIO, DCN.
-2. **Answered:** `RCC_CONFIG_MEMSIZE` 512; `MP0_SMN_C2PMSG_33` bit 31 set. The signature at `memsize − 64 KiB` is not readable by the CPU.
-3. `MMMC_VM_FB_LOCATION_BASE/TOP`, `MMMC_VM_FB_OFFSET`. **Answered without them:** the carve-out is at physical `0x640000000`, inside a reserved entry of the UEFI map, and BAR 0 maps its first 256 MiB.
-4. PSP: `C2PMSG_81` (sOS alive, non-zero), `C2PMSG_64` (bit 31 ready), `C2PMSG_71` (0 at a cold boot).
-5. SMU: **answered,** the firmware-flags word at SMN `0x03B10028` is `0x1` (the PMFW is up). Still owed: `C2PMSG_90`. `GetSmuVersion` is a write, so it waits for R6.
-6. Whether GC answers at boot: `GRBM_STATUS`, `CP_STAT`, `RLC_RLCS_BOOTLOAD_STATUS` (all-ones or zero means the core is off, as §3 infers). Not read: nothing outside GC says the core is powered.
-7. The scanout: `HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS` (is it the FB base, offset 0?), pitch, viewport (already in R1's list). The CPU's view already says offset 0.
-8. **Answered:** BAR 0 256 MiB, BAR 2 2 MiB, BAR 5 512 KiB. Still owed: the video BIOS's firmware-reserved size (from VFCT's image).
+1. **Answered:** GC 11.0.1, MP0 13.0.4, MP1 13.0.4, SDMA 6.0.1 (one instance, no SDMA1), OSSSYS 6.0.1, NBIO 7.7.0, MMHUB 3.0.1, HDP 5.2.1, SMUIO 13.0.7, DCN 3.1.4; one instance of each.
+2. **Answered:** `RCC_CONFIG_MEMSIZE` 512; `MP0_SMN_C2PMSG_33` bit 31 set. The signature at `memsize − 64 KiB` is not readable by the CPU (all-ones), only through the window.
+3. **Answered:** `FB_LOCATION` `0x8000000000`–`0x801fffffff`, `FB_OFFSET` `0x640000000`: the physical address R1 had found from the UEFI map, inside a reserved entry of it; BAR 0 maps the first 256 MiB. The firmware leaves MMHUB's L2 cache and VMID 0 off.
+4. **Answered:** `C2PMSG_81` non-zero (sOS alive; its value moves), `C2PMSG_64` `0x80c00000` (ready), `C2PMSG_71` 0 (no ring).
+5. **Answered:** the firmware-flags word at SMN `0x03B10028` is `0x1` (the PMFW is up); the mailbox reads message 0, argument 0, `C2PMSG_90` 1: no driver message since power-on, and ready. `GetSmuVersion` is a write, so it waits for R6.
+6. Whether GC answers at boot: `GRBM_STATUS`, `CP_STAT`, `RLC_RLCS_BOOTLOAD_STATUS`. **Not read, on the evidence:** no SMU message (so no `EnableGfxImu`) and no PSP ring (so no RLC firmware) since power-on, so the core is unpowered by every sign outside it (§3), and a read could hang the fabric. R6 reads it after step 30.
+7. **Answered:** pipe 0 scans out `0x8000000000`, carve-out offset 0 (the GOP framebuffer, BAR 0 + 0), linear ARGB8888, `PITCH` 2559 (2560 pixels: DC writes the pitch less one), viewport 2560×1440, on OTG0 (2720×1481 total, 59.99 Hz); pipes 1–3 blank. Step 11's framebuffer reservation is therefore `1440 × 2560 × 4` bytes at offset 0.
+8. **Answered:** BAR 0 256 MiB, BAR 2 2 MiB, BAR 5 512 KiB. Still owed: the video BIOS's firmware-reserved size (from VFCT's image); until then step 11 keeps the 64 KiB default at the top.
 
 **R6 settles on the device:** whether the RLC boots and the CP runs without MES firmware; whether ASD must be loaded before anything later works; `SETUP_TMR` after a crash (with or without `DESTROY_TMR`); the display across a mode-2 reset.

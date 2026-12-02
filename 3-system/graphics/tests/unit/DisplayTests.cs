@@ -227,9 +227,10 @@ public class DisplayTests
     [InlineData(0, 1)]
     [InlineData(3, 29)]
     [InlineData(1, 64)]
+    [InlineData(5, 2560)]   // a row of the device's screen: past the 1024-pixel staging chunk, ending mid-chunk
     public unsafe void StreamingCopyEqualsAPlainOne(int offset, int count)
     {
-        uint[] source = Enumerable.Range(1, 128).Select(i => (uint)i * 2654435761u).ToArray();
+        uint[] source = Enumerable.Range(1, 2600).Select(i => (uint)i * 2654435761u).ToArray();
         var copy = new uint[count];
         fixed (uint* start = source)
             ScanoutRead.CopyStreaming(start + offset, copy);

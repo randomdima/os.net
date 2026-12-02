@@ -13,11 +13,31 @@ namespace OsNet.Drivers.Display
     /// </summary>
     public static unsafe class ScanoutRead
     {
+        /// <summary>Pixels per staged chunk (<see cref="CopyStreaming"/>): 4 KiB, which stays in the L1 cache.</summary>
+        private const int StagingPixels = 1024;
+
         /// <summary>
         /// Copies <paramref name="destination"/>'s length of pixels from <paramref name="source"/> with streaming loads
         /// where the CPU has them. On write-back memory they are ordinary loads.
         /// </summary>
+        /// <remarks>
+        /// The loads go into a small buffer first, then to <paramref name="destination"/>: on the device (Ryzen 7 255),
+        /// streaming loads from write-combining memory interleaved with stores to a destination not in the cache ran 30
+        /// times slower. A 2560×1440 frame read straight into a 14 MiB array took 350–375 ms, through one row's buffer
+        /// and a copy 12–13 ms (Tech-Debt S104).
+        /// </remarks>
         public static void CopyStreaming(uint* source, Span<uint> destination)
+        {
+            Span<uint> staging = stackalloc uint[StagingPixels];
+            for (int done = 0; done < destination.Length; done += StagingPixels)
+            {
+                Span<uint> chunk = staging[..Math.Min(StagingPixels, destination.Length - done)];
+                CopyStreamingDirect(source + done, chunk);
+                chunk.CopyTo(destination[done..]);
+            }
+        }
+
+        private static void CopyStreamingDirect(uint* source, Span<uint> destination)
         {
             int count = destination.Length, i = 0;
             fixed (uint* target = destination)
