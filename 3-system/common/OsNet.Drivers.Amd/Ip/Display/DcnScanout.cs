@@ -13,11 +13,11 @@ namespace OsNet.Drivers.Amd.Display
     /// polling the pipe's timing generator (<c>dcn10_optc.c</c>).
     /// </summary>
     /// <remarks>
-    /// <para>What R11's presentation port needs from the display, and no more: <see cref="Show"/> and
-    /// <see cref="WaitForFlip"/> are its <c>IPresentationPort.Show</c> (show a frame, return once the frame before is free),
-    /// <see cref="FrameCount"/> and <see cref="WaitForVerticalBlank"/> its pacing (<c>NextRefresh</c>). Once R5 routes
-    /// the timing generator's vertical interrupt through the IH, the two waits block on it instead of polling, with the
-    /// same signatures.</para>
+    /// <para>What R11's presentation port (<see cref="AmdDisplay"/>) needs from the display, and no more: <see cref="Show"/>
+    /// and <see cref="WaitForFlip"/> are its <c>IPresentationPort.Show</c> (show a frame, return once the frame before is
+    /// free), <see cref="FrameCount"/>, <see cref="Line"/> and <see cref="WaitForVerticalBlank"/> its pacing
+    /// (<see cref="RefreshClock"/>). With <see cref="Wake"/> set, the two waits sleep until the timing generator's VSTARTUP
+    /// interrupt instead of polling.</para>
     /// <para>Registers written: the pipe's <c>DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH</c>, then
     /// <c>DCSURF_PRIMARY_SURFACE_ADDRESS</c>, and <c>DCSURF_FLIP_CONTROL</c>'s <c>SURFACE_FLIP_TYPE</c>; nothing else. No
     /// update lock is taken: the hardware latches the whole address on the write of its low half
@@ -53,6 +53,8 @@ namespace OsNet.Drivers.Amd.Display
             VerticalTotal = (int)Field(Read(dcn.OTG_OTG_V_TOTAL(otg)), DcnRegisters.OTG_OTG_V_TOTAL__OTG_V_TOTAL_MASK, DcnRegisters.OTG_OTG_V_TOTAL__OTG_V_TOTAL__SHIFT) + 1;
             VerticalBlankStart = (int)Field(vBlank, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_START_MASK, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_START__SHIFT);
             VerticalBlankEnd = (int)Field(vBlank, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_END_MASK, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_END__SHIFT);
+            int vstartup = (int)Field(Read(dcn.OTG_OTG_VSTARTUP_PARAM(otg)), DcnRegisters.OTG_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK, DcnRegisters.OTG_OTG_VSTARTUP_PARAM__VSTARTUP_START__SHIFT);
+            VerticalUpdateLine = ((VerticalBlankEnd - vstartup) % VerticalTotal + VerticalTotal) % VerticalTotal;
         }
 
         /// <summary>The surface format register's value the firmware chose for ARGB8888 (<c>SURFACE_PIXEL_FORMAT</c>).</summary>
@@ -82,6 +84,39 @@ namespace OsNet.Drivers.Amd.Display
         public int VerticalTotal { get; }
         public int VerticalBlankStart { get; }
         public int VerticalBlankEnd { get; }
+
+        /// <summary>
+        /// The line where a flip at the vertical update latches: VSTARTUP's, the blank's end less <c>VSTARTUP_START</c>
+        /// (line 25 of 1481 on the device, where R4 saw every flip latch; DC's <c>dcn10_get_vupdate_offset_from_vsync()</c>).
+        /// </summary>
+        public int VerticalUpdateLine { get; }
+
+        /// <summary>
+        /// Wakes <see cref="WaitForFlip"/> and <see cref="WaitForVerticalBlank"/> at each VSTARTUP instead of their polling
+        /// (<see cref="VerticalStartupInterrupt"/>); null polls. Setting it trusts it again (<see cref="MissedWakes"/>).
+        /// </summary>
+        public IVerticalBlankWake Wake
+        {
+            get => _wake;
+            set
+            {
+                _wake = value;
+                _missedWakes = 0;
+            }
+        }
+
+        private volatile IVerticalBlankWake _wake;
+
+        /// <summary>
+        /// Whole <see cref="WakeSlice"/>s slept without a wake, though a running timing generator has a VSTARTUP every frame.
+        /// From <see cref="TrustedMisses"/> on the waits poll, so an interrupt that does not arrive costs a few slices, not
+        /// every present.
+        /// </summary>
+        public int MissedWakes => _missedWakes;
+
+        private volatile int _missedWakes;
+
+        private const int TrustedMisses = 3;
 
         /// <summary>The surface a surface of the inherited mode needs: <see cref="PitchPixels"/> × <see cref="Height"/> × 4 bytes.</summary>
         public ulong SurfaceBytes => (ulong)PitchPixels * (ulong)Height * 4;
@@ -179,37 +214,67 @@ namespace OsNet.Drivers.Amd.Display
         }
 
         /// <summary>
-        /// Waits until the last <see cref="Show"/> has taken, so the surface shown before is free again. Polls: a flip is
-        /// at most a frame away (16.7 ms at 60 Hz) and a register read costs about a microsecond; the thread yields
-        /// between reads so others on its CPU still run. Allocates nothing.
+        /// Waits until the last <see cref="Show"/> has taken, so the surface shown before is free again. A flip is at most a
+        /// frame away (16.7 ms at 60 Hz) and a register read costs about a microsecond: without <see cref="Wake"/> it polls,
+        /// yielding between reads so others on its CPU still run; with it, it sleeps until VSTARTUP. Allocates nothing.
         /// </summary>
         /// <returns>False if it had not taken after <paramref name="timeout"/>.</returns>
         public bool WaitForFlip(TimeSpan timeout)
         {
-            long deadline = Deadline(timeout);
-            while (IsFlipPending)
+            long deadline = Deadline(timeout), woke = 0;
+            while (true)
             {
+                long seen = Wake?.Count ?? 0;
+                if (!IsFlipPending)
+                    return true;
                 if (Stopwatch.GetTimestamp() >= deadline)
                     return !IsFlipPending;
-                Thread.Yield();
+                Pause(seen, deadline, ref woke);
             }
-            return true;
         }
 
-        /// <summary>Waits until the frame counter has moved past <paramref name="frame"/>: the next vertical blank after it. Polls as <see cref="WaitForFlip"/>.</summary>
+        /// <summary>Waits until the frame counter has moved past <paramref name="frame"/>: the next vertical blank after it. Waits as <see cref="WaitForFlip"/>.</summary>
         /// <returns>The frame count reached.</returns>
         /// <exception cref="TimeoutException">The counter did not move within <paramref name="timeout"/>: the timing generator stopped.</exception>
         public uint WaitForVerticalBlank(uint frame, TimeSpan timeout)
         {
-            long deadline = Deadline(timeout);
-            uint now;
-            while ((now = FrameCount) == frame)
+            long deadline = Deadline(timeout), woke = 0;
+            while (true)
             {
+                long seen = Wake?.Count ?? 0;
+                uint now = FrameCount;
+                if (now != frame)
+                    return now;
                 if (Stopwatch.GetTimestamp() >= deadline)
                     throw new TimeoutException($"OTG{TimingGenerator}'s frame counter stayed at {frame} for {timeout.TotalMilliseconds:F0} ms");
-                Thread.Yield();
+                Pause(seen, deadline, ref woke);
             }
-            return now;
+        }
+
+        /// <summary>
+        /// How long the waits poll after a wake before they sleep again: VSTARTUP comes a fraction of a line before the
+        /// vertical update latches (R4: VUPDATE is 680 pixels later), and the handler may run in between.
+        /// </summary>
+        private static readonly long PollAfterWake = Stopwatch.Frequency / 1000;
+
+        /// <summary>The longest sleep on <see cref="Wake"/>: a lost interrupt costs a look at the registers every frame or so, not a hang.</summary>
+        private static readonly TimeSpan WakeSlice = TimeSpan.FromMilliseconds(20);
+
+        /// <summary>Between two looks at the registers: a yield, or a sleep until the VSTARTUP after <paramref name="seen"/>.</summary>
+        private void Pause(long seen, long deadline, ref long woke)
+        {
+            IVerticalBlankWake wake = _wake;
+            long now = Stopwatch.GetTimestamp();
+            if (wake == null || _missedWakes >= TrustedMisses || now - woke < PollAfterWake)
+            {
+                Thread.Yield();
+                return;
+            }
+            TimeSpan left = Stopwatch.GetElapsedTime(now, deadline);
+            bool whole = left >= WakeSlice;
+            if (!wake.WaitForNext(seen, whole ? WakeSlice : left) && whole)
+                _missedWakes++;
+            woke = Stopwatch.GetTimestamp();
         }
 
         private static long Deadline(TimeSpan timeout) => Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency);

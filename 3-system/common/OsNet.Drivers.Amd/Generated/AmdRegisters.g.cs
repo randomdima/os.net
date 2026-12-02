@@ -92,6 +92,10 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint OTG2_VERTICAL_INTERRUPT0_CONTROL = 0x0000001F;    // :628
         public const uint OTG3_VERTICAL_INTERRUPT0_CONTROL = 0x00000020;    // :667
         public const uint OTG4_VERTICAL_INTERRUPT0_CONTROL = 0x00000021;    // :706
+        public const uint DC_D1_OTG_VSTARTUP = 0x0000003C;    // :1039
+        public const uint DC_D2_OTG_VSTARTUP = 0x0000003D;    // :1040
+        public const uint DC_D3_OTG_VSTARTUP = 0x0000003E;    // :1041
+        public const uint DC_D4_OTG_VSTARTUP = 0x0000003F;    // :1042
     }
 
     /// <summary>Constants from drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.h.</summary>

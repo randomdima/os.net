@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using OsNet.Drivers.Amd.Nbio;
 using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Display;
 using OsNet.Drivers.Amd.Firmware;
 using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Interrupts;
@@ -29,6 +30,9 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>The doorbell BAR's first page (BAR 2), uncached; null if refused.</summary>
         IDoorbells MapDoorbells();
+
+        /// <summary>Writes into BAR 5 the nucleus makes on a panic (<see cref="PciFunction.SetPanicWrites"/>); empty clears them. False if refused.</summary>
+        bool SetPanicWrites(ReadOnlySpan<PanicWrite> writes);
     }
 
     /// <summary>The PCI function's own capabilities: BAR 5, the carve-out, MSI-X, and the frames of the driver's pinned block.</summary>
@@ -59,6 +63,8 @@ namespace OsNet.Drivers.Amd
         public InterruptLine OpenInterrupt() => function.OpenMsiX(0);
 
         public IDoorbells MapDoorbells() => function.MapBar(2, 0, MmioDoorbells.MappedBytes) is { } page ? new MmioDoorbells(page) : null;
+
+        public bool SetPanicWrites(ReadOnlySpan<PanicWrite> writes) => function.SetPanicWrites(5, writes);
 
         public unsafe PhysicalRun[] PhysicalRuns(byte* address, ulong bytes) => Hardware.PhysicalRuns.Of(address, bytes);
 
@@ -161,6 +167,14 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>R6's engines when started with <see cref="AmdGpuOptions.Engines"/>, else null.</summary>
         public AmdEngines Engines { get; private set; }
+
+        /// <summary>The display pipe the firmware lit, lent as presentation ports (GPU-Device-Plan.md R11); null when none was found.</summary>
+        public AmdDisplay Display { get; private set; }
+
+        /// <summary>BAR 5 as the display's pipe reads it, by byte offset.</summary>
+        internal IRegisterSpace Registers => _hardware.Registers;
+
+        internal IAmdGpuHardware Hardware => _hardware;
 
         /// <summary>What stopping left for the next instance (GPU-Device-Plan.md §4.3); meaningful once disposed.</summary>
         public GpuHandOff LeftBehind { get; private set; }
@@ -294,6 +308,7 @@ namespace OsNet.Drivers.Amd
                 Engines.BringUp();
                 _log($"amdgpu: running with its engines: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
             }
+            Display = AmdDisplay.Open(this, _options.Present, _log);
         }
 
         /// <summary>
@@ -372,6 +387,11 @@ namespace OsNet.Drivers.Amd
             if (Interrupts.LastUnhandled is { } unhandled)
                 yield return $"  last unhandled: {unhandled}";
             yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}";
+            if (Display != null)
+            {
+                foreach (string line in Display.Describe())
+                    yield return line;
+            }
         }
 
         /// <summary>
@@ -385,6 +405,8 @@ namespace OsNet.Drivers.Amd
             bool putBack = false;
             try
             {
+                // First: the console's framebuffer back on the display before the carve-out's buffers and the IH go.
+                Step(() => Display?.Dispose());
                 Step(() => LeftBehind = Engines?.Stop() ?? GpuHandOff.FirmwareState);
                 Step(() =>
                 {

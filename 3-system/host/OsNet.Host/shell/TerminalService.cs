@@ -112,6 +112,12 @@ namespace OsNet.Host
             }
         }
 
+        /// <summary>An app's frames are copied into the framebuffer the console draws on (GPU-Device-Plan.md R11's copy path): the console stops drawing.</summary>
+        public void PauseConsole() => Volatile.Read(ref _screen)?.Pause();
+
+        /// <summary>The console draws again, whole.</summary>
+        public void ResumeConsole() => Volatile.Read(ref _screen)?.Resume();
+
         public Task StopAsync(CancellationToken cancellationToken)
         {
             if (_screen != null)

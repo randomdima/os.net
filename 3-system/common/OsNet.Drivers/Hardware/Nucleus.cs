@@ -104,6 +104,9 @@ namespace OsNet.Drivers.Hardware
         [DllImport("osnet", EntryPoint = "OsNetCap_PortClose")]
         public static extern void PortClose(nint range);
 
+        [DllImport("osnet", EntryPoint = "OsNetCap_PciPanicWrites")]
+        public static extern int PciPanicWrites(nint pci, int bar, uint* offsets, uint* values, int count);
+
         [DllImport("osnet", EntryPoint = "OsNetCap_FramebufferClaim")]
         public static extern int FramebufferClaim(FramebufferInfo* info);
 

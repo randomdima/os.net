@@ -164,6 +164,7 @@ namespace OsNet.Kernel.Execution
             "OsNetCap_PciMapReserved" => (delegate*<nint, ulong, ulong, int, void*>)&Capabilities.PciMapReserved,
             "OsNetCap_PciMsiX" => (delegate*<nint, int, nint>)&Capabilities.PciMsiX,
             "OsNetCap_PciClose" => (delegate*<nint, void>)&Capabilities.PciClose,
+            "OsNetCap_PciPanicWrites" => (delegate*<nint, int, uint*, uint*, int, int>)&Capabilities.PciPanicWrites,
             "OsNetCap_InterruptWait" => (delegate*<nint, int, int>)&Capabilities.InterruptWait,
             "OsNetCap_InterruptTake" => (delegate*<nint, int>)&Capabilities.InterruptTake,
             "OsNetCap_InterruptDelivered" => (delegate*<nint, long>)&Capabilities.InterruptDelivered,

@@ -134,6 +134,9 @@ namespace OsNet.Drivers.Amd.Registers
         private readonly Register[] _OTG_OTG_VERTICAL_INTERRUPT2_POSITION;    // 3.1.4: units 0-3, the first base 2 0x1B66
         public Register OTG_OTG_VERTICAL_INTERRUPT2_POSITION(int unit) => _OTG_OTG_VERTICAL_INTERRUPT2_POSITION[unit];
         public int OTG_OTG_VERTICAL_INTERRUPT2_POSITION_Count => _OTG_OTG_VERTICAL_INTERRUPT2_POSITION.Length;
+        private readonly Register[] _OTG_OTG_GLOBAL_SYNC_STATUS;    // 3.1.4: units 0-3, the first base 2 0x1B89
+        public Register OTG_OTG_GLOBAL_SYNC_STATUS(int unit) => _OTG_OTG_GLOBAL_SYNC_STATUS[unit];
+        public int OTG_OTG_GLOBAL_SYNC_STATUS_Count => _OTG_OTG_GLOBAL_SYNC_STATUS.Length;
         public readonly Register DMCUB_CNTL;    // 3.1.4: base 2 0x01F6
         private readonly Register[] _DMCUB_REGION3_CW_OFFSET;    // 3.1.4: units 0-7, the first base 2 0x01B5
         public Register DMCUB_REGION3_CW_OFFSET(int unit) => _DMCUB_REGION3_CW_OFFSET[unit];
@@ -415,6 +418,56 @@ namespace OsNet.Drivers.Amd.Registers
         public const int OTG_OTG_VERTICAL_INTERRUPT2_CONTROL__OTG_VERTICAL_INTERRUPT2_INT_TYPE__SHIFT = 24;
         public const uint OTG_OTG_VERTICAL_INTERRUPT2_POSITION__OTG_VERTICAL_INTERRUPT2_LINE_START_MASK = 0x00007FFF;
         public const int OTG_OTG_VERTICAL_INTERRUPT2_POSITION__OTG_VERTICAL_INTERRUPT2_LINE_START__SHIFT = 0;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_INT_EN_MASK = 0x00000001;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_INT_EN__SHIFT = 0;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_INT_TYPE_MASK = 0x00000002;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_INT_TYPE__SHIFT = 1;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_EVENT_OCCURRED_MASK = 0x00000004;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_EVENT_OCCURRED__SHIFT = 2;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_INT_STATUS_MASK = 0x00000008;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_INT_STATUS__SHIFT = 3;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_EVENT_CLEAR_MASK = 0x00000010;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VSTARTUP_EVENT_CLEAR__SHIFT = 4;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_EN_MASK = 0x00000020;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_EN__SHIFT = 5;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_TYPE_MASK = 0x00000040;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_TYPE__SHIFT = 6;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_POSITION_SEL_MASK = 0x00000080;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_POSITION_SEL__SHIFT = 7;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_EVENT_OCCURRED_MASK = 0x00000100;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_EVENT_OCCURRED__SHIFT = 8;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_STATUS_MASK = 0x00000200;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_INT_STATUS__SHIFT = 9;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_EVENT_CLEAR_MASK = 0x00000400;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_EVENT_CLEAR__SHIFT = 10;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_STATUS_MASK = 0x00000800;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_STATUS__SHIFT = 11;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_INT_EN_MASK = 0x00001000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_INT_EN__SHIFT = 12;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_INT_TYPE_MASK = 0x00002000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_INT_TYPE__SHIFT = 13;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_EVENT_OCCURRED_MASK = 0x00004000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_EVENT_OCCURRED__SHIFT = 14;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_INT_STATUS_MASK = 0x00008000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_INT_STATUS__SHIFT = 15;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_EVENT_CLEAR_MASK = 0x00010000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_EVENT_CLEAR__SHIFT = 16;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_STATUS_MASK = 0x00020000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VUPDATE_NO_LOCK_STATUS__SHIFT = 17;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_INT_EN_MASK = 0x00040000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_INT_EN__SHIFT = 18;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_INT_TYPE_MASK = 0x00080000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_INT_TYPE__SHIFT = 19;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_EVENT_OCCURRED_MASK = 0x00100000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_EVENT_OCCURRED__SHIFT = 20;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_INT_STATUS_MASK = 0x00200000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_INT_STATUS__SHIFT = 21;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_EVENT_CLEAR_MASK = 0x00400000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__VREADY_EVENT_CLEAR__SHIFT = 22;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__STEREO_SELECT_STATUS_MASK = 0x01000000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__STEREO_SELECT_STATUS__SHIFT = 24;
+        public const uint OTG_OTG_GLOBAL_SYNC_STATUS__FIELD_NUMBER_STATUS_MASK = 0x02000000;
+        public const int OTG_OTG_GLOBAL_SYNC_STATUS__FIELD_NUMBER_STATUS__SHIFT = 25;
         public const uint DMCUB_CNTL__DMCUB_LS_WAKE_DELAY_MASK = 0x000000FF;
         public const int DMCUB_CNTL__DMCUB_LS_WAKE_DELAY__SHIFT = 0;
         public const uint DMCUB_CNTL__DMCUB_DMCUBCLK_R_GATE_DIS_MASK = 0x00000100;
@@ -500,22 +553,23 @@ namespace OsNet.Drivers.Amd.Registers
             _OTG_OTG_VERTICAL_INTERRUPT1_POSITION = Register.Resolve(layout, 143, 4, bases);
             _OTG_OTG_VERTICAL_INTERRUPT2_CONTROL = Register.Resolve(layout, 147, 4, bases);
             _OTG_OTG_VERTICAL_INTERRUPT2_POSITION = Register.Resolve(layout, 151, 4, bases);
-            DMCUB_CNTL = Register.Resolve(layout[155], bases);
-            _DMCUB_REGION3_CW_OFFSET = Register.Resolve(layout, 156, 8, bases);
-            _DMCUB_REGION3_CW_OFFSET_HIGH = Register.Resolve(layout, 164, 8, bases);
-            _DMCUB_REGION3_CW_BASE_ADDRESS = Register.Resolve(layout, 172, 8, bases);
-            _DMCUB_REGION3_CW_TOP_ADDRESS = Register.Resolve(layout, 180, 8, bases);
-            DMCUB_REGION3_CW0_TOP_ADDRESS = Register.Resolve(layout[188], bases);
-            DMCUB_REGION4_OFFSET = Register.Resolve(layout[189], bases);
-            DMCUB_REGION4_OFFSET_HIGH = Register.Resolve(layout[190], bases);
-            DMCUB_REGION4_TOP_ADDRESS = Register.Resolve(layout[191], bases);
-            DMCUB_REGION5_OFFSET = Register.Resolve(layout[192], bases);
-            DMCUB_REGION5_OFFSET_HIGH = Register.Resolve(layout[193], bases);
-            DMCUB_REGION5_TOP_ADDRESS = Register.Resolve(layout[194], bases);
-            DMCUB_REGION6_OFFSET = Register.Resolve(layout[195], bases);
-            DMCUB_REGION6_OFFSET_HIGH = Register.Resolve(layout[196], bases);
-            DMCUB_REGION6_TOP_ADDRESS = Register.Resolve(layout[197], bases);
-            D1VGA_CONTROL = Register.Resolve(layout[198], bases);
+            _OTG_OTG_GLOBAL_SYNC_STATUS = Register.Resolve(layout, 155, 4, bases);
+            DMCUB_CNTL = Register.Resolve(layout[159], bases);
+            _DMCUB_REGION3_CW_OFFSET = Register.Resolve(layout, 160, 8, bases);
+            _DMCUB_REGION3_CW_OFFSET_HIGH = Register.Resolve(layout, 168, 8, bases);
+            _DMCUB_REGION3_CW_BASE_ADDRESS = Register.Resolve(layout, 176, 8, bases);
+            _DMCUB_REGION3_CW_TOP_ADDRESS = Register.Resolve(layout, 184, 8, bases);
+            DMCUB_REGION3_CW0_TOP_ADDRESS = Register.Resolve(layout[192], bases);
+            DMCUB_REGION4_OFFSET = Register.Resolve(layout[193], bases);
+            DMCUB_REGION4_OFFSET_HIGH = Register.Resolve(layout[194], bases);
+            DMCUB_REGION4_TOP_ADDRESS = Register.Resolve(layout[195], bases);
+            DMCUB_REGION5_OFFSET = Register.Resolve(layout[196], bases);
+            DMCUB_REGION5_OFFSET_HIGH = Register.Resolve(layout[197], bases);
+            DMCUB_REGION5_TOP_ADDRESS = Register.Resolve(layout[198], bases);
+            DMCUB_REGION6_OFFSET = Register.Resolve(layout[199], bases);
+            DMCUB_REGION6_OFFSET_HIGH = Register.Resolve(layout[200], bases);
+            DMCUB_REGION6_TOP_ADDRESS = Register.Resolve(layout[201], bases);
+            D1VGA_CONTROL = Register.Resolve(layout[202], bases);
         }
 
         // 3.1.4: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
@@ -540,12 +594,13 @@ namespace OsNet.Drivers.Amd.Registers
             0x02001C0F, 0x02001C8F, 0x02001D0F, 0x02001B63, 0x02001BE3, 0x02001C63, 0x02001CE3, 0x02001B62,
             0x02001BE2, 0x02001C62, 0x02001CE2, 0x02001B65, 0x02001BE5, 0x02001C65, 0x02001CE5, 0x02001B64,
             0x02001BE4, 0x02001C64, 0x02001CE4, 0x02001B67, 0x02001BE7, 0x02001C67, 0x02001CE7, 0x02001B66,
-            0x02001BE6, 0x02001C66, 0x02001CE6, 0x020001F6, 0x020001B5, 0x020001B7, 0x020001B9, 0x020001BB,
-            0x020001BD, 0x020001BF, 0x020001C1, 0x020001C3, 0x020001B6, 0x020001B8, 0x020001BA, 0x020001BC,
-            0x020001BE, 0x020001C0, 0x020001C2, 0x020001C4, 0x020001A5, 0x020001A6, 0x020001A7, 0x020001A8,
-            0x020001A9, 0x020001AA, 0x020001AB, 0x020001AC, 0x020001AD, 0x020001AE, 0x020001AF, 0x020001B0,
-            0x020001B1, 0x020001B2, 0x020001B3, 0x020001B4, 0x020001AD, 0x02000196, 0x02000197, 0x020001A1,
-            0x02000198, 0x02000199, 0x020001A2, 0x0200019A, 0x0200019B, 0x020001A3, 0x0100000C,
+            0x02001BE6, 0x02001C66, 0x02001CE6, 0x02001B89, 0x02001C09, 0x02001C89, 0x02001D09, 0x020001F6,
+            0x020001B5, 0x020001B7, 0x020001B9, 0x020001BB, 0x020001BD, 0x020001BF, 0x020001C1, 0x020001C3,
+            0x020001B6, 0x020001B8, 0x020001BA, 0x020001BC, 0x020001BE, 0x020001C0, 0x020001C2, 0x020001C4,
+            0x020001A5, 0x020001A6, 0x020001A7, 0x020001A8, 0x020001A9, 0x020001AA, 0x020001AB, 0x020001AC,
+            0x020001AD, 0x020001AE, 0x020001AF, 0x020001B0, 0x020001B1, 0x020001B2, 0x020001B3, 0x020001B4,
+            0x020001AD, 0x02000196, 0x02000197, 0x020001A1, 0x02000198, 0x02000199, 0x020001A2, 0x0200019A,
+            0x0200019B, 0x020001A3, 0x0100000C,
         };
     }
 }

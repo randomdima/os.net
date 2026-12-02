@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OsNet.Drivers.Amd;
 using OsNet.Drivers.Amd.Discovery;
+using OsNet.Drivers.Amd.Display;
 using OsNet.Drivers.Amd.Firmware;
 using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Memory;
@@ -106,7 +107,10 @@ namespace OsNet.Host
                     output?.WriteLine($"gpu: amd: {_failure}");
                     return false;
                 }
-                var options = new AmdGpuOptions { Engines = engines, Queues = queues, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes() };
+                var options = new AmdGpuOptions
+                {
+                    Engines = engines, Queues = queues, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes(), Present = Present(),
+                };
                 try
                 {
                     _gpu = AmdGpu.Start(hardware, line =>
@@ -133,6 +137,13 @@ namespace OsNet.Host
         /// <summary><c>Gpu.Amd.SystemMemoryMiB=N</c> on the command line, else <see cref="SystemMemoryHeap.DefaultBytes"/>.</summary>
         private ulong SystemMemoryBytes()
             => ulong.TryParse(configuration["Gpu:Amd:SystemMemoryMiB"], out ulong mib) && mib > 0 ? mib << 20 : SystemMemoryHeap.DefaultBytes;
+
+        /// <summary>
+        /// <c>Gpu.Amd.Present=copy</c> on the command line: the display's ports copy frames into the console's framebuffer
+        /// and write no display register (GPU-Device-Plan.md R11's first step, and its fallback); else they flip.
+        /// </summary>
+        private PresentPath Present()
+            => string.Equals(configuration["Gpu:Amd:Present"], "copy", StringComparison.OrdinalIgnoreCase) ? PresentPath.Copy : PresentPath.Flip;
 
         /// <summary>
         /// Makes the AMD backend the Vulkan front end's when the queues run and no other backend is (GPU-Device-Plan.md R9,

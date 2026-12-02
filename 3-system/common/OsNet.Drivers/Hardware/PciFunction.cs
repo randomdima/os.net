@@ -124,6 +124,29 @@ namespace OsNet.Drivers.Hardware
         }
 
         /// <summary>
+        /// Register writes the nucleus makes if it panics, before it draws its report on the boot framebuffer: how a display
+        /// controller that shows another buffer shows the boot framebuffer again (GPU-Device-Plan.md R11, Tech-Debt S110).
+        /// They replace any given before; an empty span clears them, and so does closing the function.
+        /// </summary>
+        /// <returns>False if the nucleus refused them: not a memory BAR, an offset outside it or unaligned, more than <see cref="MaxPanicWrites"/>.</returns>
+        public bool SetPanicWrites(int bar, ReadOnlySpan<PanicWrite> writes)
+        {
+            if (writes.Length > MaxPanicWrites)
+                return false;
+            uint* offsets = stackalloc uint[MaxPanicWrites];
+            uint* values = stackalloc uint[MaxPanicWrites];
+            for (int i = 0; i < writes.Length; i++)
+            {
+                offsets[i] = writes[i].Offset;
+                values[i] = writes[i].Value;
+            }
+            return Nucleus.PciPanicWrites(Handle, bar, offsets, values, writes.Length) == 0;
+        }
+
+        /// <summary>The most writes <see cref="SetPanicWrites"/> takes (the nucleus's table).</summary>
+        public const int MaxPanicWrites = 4;
+
+        /// <summary>
         /// Closes the lines and frees the function for the next driver. If this driver wrote the command register
         /// (<see cref="EnableMemory"/>, <see cref="EnableBusMaster"/>), bus mastering goes off with it; a function only
         /// read and mapped keeps the DMA it was found with, such as the firmware's display scanning out.
@@ -135,6 +158,9 @@ namespace OsNet.Drivers.Hardware
                 Nucleus.PciClose(handle);
         }
     }
+
+    /// <summary>A 32-bit register write at a byte offset into a memory BAR, made by the nucleus on a panic (<see cref="PciFunction.SetPanicWrites"/>).</summary>
+    public readonly record struct PanicWrite(uint Offset, uint Value);
 
     /// <summary>A memory BAR: where the firmware placed it and how large it is.</summary>
     public readonly record struct PciBar(int Index, ulong Address, ulong Size, bool Is64Bit, bool Prefetchable);

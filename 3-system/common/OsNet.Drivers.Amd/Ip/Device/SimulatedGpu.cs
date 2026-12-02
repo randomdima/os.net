@@ -57,6 +57,7 @@ namespace OsNet.Drivers.Amd
             Set(Regs.Dcn.OTG_OTG_V_TOTAL(0).Address, 1480);
             Set(Regs.Dcn.OTG_OTG_V_BLANK_START_END(0).Address, 1478u | 38u << 16);
             InitPlatform();
+            InitDisplay();
             foreach ((uint address, uint value) in Values)
                 _initial[address] = value;
         }
@@ -211,6 +212,8 @@ namespace OsNet.Drivers.Amd
                 return 1;
             if (address == Regs.Mmhub.MMVM_INVALIDATE_ENG_ACK(17).Address || address == Regs.Gc.GCVM_INVALIDATE_ENG_ACK(17).Address)
                 return Acknowledge ? 1u : 0;
+            if (DisplayRead(address, out uint display))
+                return display;
             if (IsBanked(address))
                 return BankOf(SelectedKey()).TryGetValue(address, out uint banked) ? banked : 0;
             return Values.TryGetValue(address, out uint value) ? value : 0;

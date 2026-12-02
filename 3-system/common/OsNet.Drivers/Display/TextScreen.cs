@@ -29,6 +29,8 @@ namespace OsNet.Drivers.Display
         private int _column;
         private int _row;
         private bool _released;
+        /// <summary>Another owner draws on the surface for now (<see cref="Pause"/>): writes change the grid only.</summary>
+        private bool _paused;
         private int _scale;
         private int _cellWidth;
         private int _cellHeight;
@@ -76,6 +78,8 @@ namespace OsNet.Drivers.Display
                     return;
                 foreach (char c in text)
                     Put(c);
+                if (_paused)
+                    return;
                 BeginDraw();
                 Flush();
                 EndDraw();
@@ -270,6 +274,33 @@ namespace OsNet.Drivers.Display
                 }
                 line.Slice(cells.Length * _cellWidth).Fill(_background);
                 line.CopyTo(_surface.Row(row * _cellHeight + y));
+            }
+        }
+
+        /// <summary>
+        /// Stops drawing until <see cref="Resume"/>, keeping the grid up to date: another owner draws on the surface
+        /// meanwhile (GPU-Device-Plan.md R11's copy path, an app's frames copied into the firmware framebuffer).
+        /// </summary>
+        public void Pause()
+        {
+            lock (_lock)
+                _paused = true;
+        }
+
+        /// <summary>Draws again, all of it, since the other owner drew over every row.</summary>
+        public void Resume()
+        {
+            lock (_lock)
+            {
+                if (!_paused || _released)
+                    return;
+                _paused = false;
+                BeginDraw();
+                for (int y = _rows * _cellHeight; y < _surface.Height; y++)
+                    _surface.Row(y).Fill(_background);
+                _dirty.AsSpan().Fill(true);
+                Flush(presentAll: true);
+                EndDraw();
             }
         }
 

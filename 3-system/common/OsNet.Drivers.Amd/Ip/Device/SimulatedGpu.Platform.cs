@@ -84,6 +84,8 @@ namespace OsNet.Drivers.Amd
                 Smu((SmuMessage)value);
             else if (address == Regs.Gc.CP_ME_CNTL.Address && CpNeverIdle && (value & GcRegisters.CP_ME_CNTL__ME_HALT_MASK) == 0)
                 Set(Regs.Gc.CP_STAT.Address, 0x8000_0000);
+            else
+                DisplayWritten(address, value);
         }
 
         private void Mailbox(uint command)

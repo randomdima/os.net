@@ -19,8 +19,12 @@ namespace OsNet.Vulkan.Amd
         public GpuMemory Block => block;
         public ulong Size => size;
 
-        /// <summary>Not scanned out: presentation on the 780M is R11's.</summary>
-        public ulong ScanoutResource => 0;
+        /// <summary>
+        /// The GPU address the display pipe flips to (GPU-Device-Plan.md R11): carve-out memory only, which the pipe reaches
+        /// through DCHUBBUB's system aperture; the pinned block's would need the display's own page tables (S/G display,
+        /// <c>AmdDisplay</c>'s remarks), so 0.
+        /// </summary>
+        public ulong ScanoutResource => block.Kind == GpuMemoryKind.CarveOut ? block.GpuAddress : 0;
 
         public byte* Map() => block.At(0, block.Length);
     }

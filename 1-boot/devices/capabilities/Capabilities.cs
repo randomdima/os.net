@@ -227,11 +227,53 @@ namespace OsNet.Kernel.Platform
             PciFunction function = s_pci.Remove(pci);
             if (function == null)
                 return;
+            lock (s_lock)
+            {
+                if (PanicWrites.Owner == pci)
+                    PanicWrites.Clear();
+            }
             foreach (nint line in function.Lines)
                 InterruptClose(line);
             if (function.CommandWritten)
                 function.Device.WriteWord(CommandRegister, (ushort)(function.Device.ReadWord(CommandRegister) & ~CommandBusMaster));
             function.Device.Release();
+        }
+
+        /// <summary>
+        /// OsNetCap_PciPanicWrites: 32-bit register writes into memory BAR <paramref name="bar"/> of the function, made on a
+        /// panic before the report is drawn (<see cref="Diagnostics.Panic"/>): how a display controller that shows another
+        /// buffer shows the boot framebuffer again (GPU-Device-Plan.md R11). The nucleus learns nothing about the device: it
+        /// stores the writes. They replace any given before, by this function or another; 0 writes clear them, and so does
+        /// closing the function (<see cref="PanicWrites"/>).
+        /// </summary>
+        /// <returns>0, or -1 for a bad handle, not a memory BAR, an offset outside it or unaligned, or more than <see cref="PanicWrites.Max"/>.</returns>
+        public static int PciPanicWrites(nint pci, int bar, uint* offsets, uint* values, int count)
+        {
+            PciFunction function = s_pci.Get(pci);
+            if (function == null || count < 0 || count > PanicWrites.Max)
+                return -1;
+            lock (s_lock)
+            {
+                if (count == 0)
+                {
+                    PanicWrites.Clear();
+                    return 0;
+                }
+                ulong physical = bar is >= 0 and <= 5 ? function.Device.BarAddress(bar) : 0;
+                ulong size = physical != 0 ? function.Device.BarSize(bar) : 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (physical == 0 || offsets[i] % 4 != 0 || offsets[i] + 4UL > size)
+                        return -1;
+                }
+                // The whole BAR, uncached: the mapping a driver of its registers already holds (Map shares it).
+                ulong mapped = Map(physical, size, CacheMode.Uncached);
+                ulong* addresses = stackalloc ulong[PanicWrites.Max];
+                for (int i = 0; i < count; i++)
+                    addresses[i] = mapped + offsets[i];
+                PanicWrites.Set(pci, addresses, values, count);
+            }
+            return 0;
         }
 
         // ---- interrupt lines ----

@@ -393,6 +393,8 @@ OTG#_OTG_VERTICAL_INTERRUPT1_CONTROL *
 OTG#_OTG_VERTICAL_INTERRUPT1_POSITION *
 OTG#_OTG_VERTICAL_INTERRUPT2_CONTROL *
 OTG#_OTG_VERTICAL_INTERRUPT2_POSITION *
+# R11's vertical blank interrupt: VSTARTUP's enable and acknowledgement (irq_service_dcn314.c vblank_int_entry())
+OTG#_OTG_GLOBAL_SYNC_STATUS *
 # R4's carve-out census: the display microcontroller's windows into the frame buffer, if the firmware started it
 # (dmub_dcn31_backdoor_load(), dmub_dcn31_setup_windows()); each unit's fields carry its number, so only CW0's are named
 DMCUB_CNTL *
@@ -611,6 +613,11 @@ OTG1_VERTICAL_INTERRUPT0_CONTROL
 OTG2_VERTICAL_INTERRUPT0_CONTROL
 OTG3_VERTICAL_INTERRUPT0_CONTROL
 OTG4_VERTICAL_INTERRUPT0_CONTROL
+# R11: the timing generators' VSTARTUP, DC's vertical blank (to_dal_irq_source_dcn314(): DC_Dn is timing generator n - 1)
+DC_D1_OTG_VSTARTUP
+DC_D2_OTG_VSTARTUP
+DC_D3_OTG_VSTARTUP
+DC_D4_OTG_VSTARTUP
 
 [Pm4]
 # The kernel queues' own packets, the compute path (R7-R9), then graphics (R10)

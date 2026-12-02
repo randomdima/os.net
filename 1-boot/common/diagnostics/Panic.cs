@@ -95,6 +95,7 @@ namespace OsNet.Kernel.Diagnostics
             {
                 s_reportPosition = Log.HistoryEnd;
                 Log.BeginDirect();
+                Platform.PanicWrites.Run();                         // a display showing an app's buffer shows the framebuffer again
                 Console.FramebufferConsole.TakeBackForPanic();
                 return true;
             }
@@ -114,6 +115,7 @@ namespace OsNet.Kernel.Diagnostics
         {
             if (Smp.OnlineCount > 1)
                 LocalApic.SendNmiToOthers();
+            Platform.PanicWrites.Run();
             BootRecord.Fail(BootCause.Panic, s_reportPosition);
             Reload.TrialBoot.ResetAfterPanic();
             QemuDebugExit.Exit(QemuDebugExit.Failure);

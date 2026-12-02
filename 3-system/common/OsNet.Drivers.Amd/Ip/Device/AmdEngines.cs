@@ -89,10 +89,14 @@ namespace OsNet.Drivers.Amd
         /// <summary>The pinned system-memory block's size (<see cref="SystemMemoryHeap.DefaultBytes"/>; whole pages, at most the GART's).</summary>
         public ulong SystemMemoryBytes { get; init; } = SystemMemoryHeap.DefaultBytes;
 
+        /// <summary>How the display's ports show frames: flips of the surface address, or copies into the firmware framebuffer (<c>Gpu.Amd.Present</c>).</summary>
+        public Display.PresentPath Present { get; init; }
+
         /// <summary>These options for a start that finds the GPU as <paramref name="previous"/> says.</summary>
         public AmdGpuOptions After(GpuHandOff previous) => new()
         {
             Engines = Engines, Queues = Queues, Firmware = Firmware, Previous = previous, Timeouts = Timeouts, SystemMemoryBytes = SystemMemoryBytes,
+            Present = Present,
         };
     }
 
