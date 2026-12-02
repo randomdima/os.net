@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -35,8 +36,9 @@ namespace OsNet.Qemu
                                    (under -no-reboot QEMU then exits); prompt: the host's shell prompt shows on the
                                    screen and the guest is still up 30 s later (with --device, beside the boot's
                                    and the host's log lines, the DHCP lease and /disk mounted; "input" typed on the
-                                   USB keyboard answered; "start web" typed, after which 4-apps/web/Web answers
-                                   HTTP through a port forwarded to the guest's 8080; and the admin service,
+                                   USB keyboard answered, the tablet moved through QMP counting reports; "start web"
+                                   typed, after which 4-apps/web/Web answers HTTP through a port forwarded to the
+                                   guest's 8080; and the admin service,
                                    4-apps/web/Admin, answering every route through a port forwarded to its 8081)
               --remote=CLIENT --swap=APP1,APP2
                                    (test, --device --expect=prompt) after the admin service's check, the client
@@ -83,11 +85,22 @@ namespace OsNet.Qemu
 
         /// <summary>
         /// Typed on the device-like machine's USB keyboard once the prompt shows (Hardware-Plan.md H2), and what its answer
-        /// must show: the shell's answer to it (log lines may land between the prompt and the echo), and the hub, keyboard
-        /// and mouse it lists, found by the host's xHCI driver.
+        /// must show: the shell's answer to it (log lines may land between the prompt and the echo), and the hub, keyboard,
+        /// mouse and tablet it lists, found by the host's xHCI driver and read in report protocol through their report
+        /// descriptors (Tech-Debt S89), with the keyboard's LED report, sent as it attached, taken.
         /// </summary>
         private const string TypedCommand = "input";
-        private static readonly string[] TypedAnswer = ["input: ", "hub, ", ", keyboard, ", ", mouse, "];
+        private static readonly string[] TypedAnswer = ["input: ", "hub, ", ", keyboard (report protocol), ", ", 1 LED reports\n",
+            ", mouse (report protocol), ", ", tablet (report protocol), ", TabletMovedLine];
+
+        /// <summary>
+        /// Before typing, the tablet is moved through QMP (only it takes absolute motion), so its line must count reports:
+        /// a report-protocol device that delivers, not only one that enumerated.
+        /// </summary>
+        private const string TabletMovedLine = "tablet (report protocol), N reports with N above 0";
+
+        [GeneratedRegex(@"tablet \(report protocol\), [1-9][0-9]* reports")]
+        private static partial Regex TabletMoved();
 
         /// <summary>
         /// Typed next on the device-like machine (Hardware-Plan.md H4): an ASP.NET Core app from <c>/disk</c>, which the
@@ -359,6 +372,8 @@ namespace OsNet.Qemu
                     {
                         screenText = ReadScreen(monitor, screen, screenDump) ?? screenText;
                         seen.UnionWith(required.Where(line => screenText?.Contains(line, StringComparison.Ordinal) == true));
+                        if (screenText != null && TabletMoved().IsMatch(screenText))
+                            seen.Add(TabletMovedLine);
                         adminListening ??= AdminListening().Match(screenText ?? "") is { Success: true } listening ? listening.Value : null;
                         Match failure = ScreenFailure().Match(screenText ?? "");
                         if (failure.Success)
@@ -375,7 +390,7 @@ namespace OsNet.Qemu
                             if (promptSeenAt < 0)
                                 promptSeenAt = clock.Elapsed.TotalSeconds;
                             else if (machine.Device && !typed)
-                                typed = Type(monitor, TypedCommand);
+                                typed = MoveTablet(qmp) && Type(monitor, TypedCommand);
                             else if (machine.Device && !webStarted)
                                 webStarted = Type(monitor, WebCommand);
                             else if (machine.Device && webBody == null && seen.Contains(WebLog[^1]))
@@ -471,6 +486,22 @@ namespace OsNet.Qemu
                     Console.WriteLine(line);
             }
             return 1;
+        }
+
+        /// <summary>The guest's tablet to the screen's middle (QEMU's absolute axes run 0..32767); false if QMP would not.</summary>
+        private static bool MoveTablet(Qmp qmp)
+        {
+            JsonObject Axis(string axis) => new() { ["type"] = "abs", ["data"] = new JsonObject { ["axis"] = axis, ["value"] = 16384 } };
+            try
+            {
+                qmp.Execute("input-send-event", new JsonObject { ["events"] = new JsonArray(Axis("x"), Axis("y")) });
+                return true;
+            }
+            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or InvalidOperationException)
+            {
+                Console.WriteLine($"qemu: QMP input-send-event: {e.Message}");
+                return false;
+            }
         }
 
         /// <summary>Types <paramref name="text"/> (lower-case letters and spaces) and Enter on the guest's keyboard; false if the monitor would not.</summary>

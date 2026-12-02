@@ -78,7 +78,7 @@ Verified in the tree, 2026-11-29.
 
 - **virtio-tablet** (absolute) and **virtio-mouse** (relative) first. The tablet tracks QEMU's window without grabbing the host pointer.
 - **PS/2 mouse:** deferred by default (UI-Plan §8's open decision), since virtio covers QEMU. It is an open decision here too.
-- **USB HID through xHCI** came with the first real machine (Hardware-Plan.md H2): boot keyboards and mice behind hubs, through `3-system/common/OsNet.Drivers/Usb`, into the same sink.
+- **USB HID through xHCI** came with the first real machine (Hardware-Plan.md H2): keyboards, mice and tablets behind hubs, through `3-system/common/OsNet.Drivers/Usb`, into the same sink. They are read in report protocol through their report descriptors (§9, "USB report protocol"), and boot keyboards and mice fall back to the boot protocol.
 
 ### 3.3 Where events go
 
@@ -251,3 +251,28 @@ The PS/2 mouse is not a stage unless the open decision adds it.
   - PS/2 LEDs (Tech-Debt S46; done 2026-11-30: the Set LEDs exchange runs from the keyboard's interrupt, and the shell's `input` counts the reports it acknowledged).
   - `Console.ReadKey` key mode (S27).
 - **Next:** U3 builds on `ElementAt`, the queue's events and `SetCursor`.
+
+**USB report protocol (2026-12-02, Tech-Debt S89).** USB keyboards, mice, tablets and combined receivers are read through their report descriptors: wheels and horizontal wheels, consumer keys, more buttons, and devices without a boot interface now work, and keyboards' LEDs follow the lock keys. Asked for by GPU-Device-Plan R12, which needs the device's mouse and keyboard.
+
+- **The parser** (`3-system/common/OsNet.Drivers/Usb/HidReportDescriptor.cs`, HID 1.11 §6.2.2):
+  - short items, long items skipped (§6.2.2.3); the global state with Push and Pop (§6.2.2.7); local usages, usage ranges, 32-bit extended usages, and only the first usage of a delimiter set, as Linux takes them (§6.2.2.8); collections, so each field knows its top-level application.
+  - A short usage takes the usage page current at its main item, not at the usage: devices put the page after the usage, and Linux reads them so too.
+  - The logical minimum is signed; the maximum is unsigned when the minimum is not negative (§6.2.2.7, read as Linux does, so 255 written in one byte is not −1).
+  - With any Report ID item, every report starts with its ID byte, and offsets count per report ID and kind.
+  - Linux's limits bound a malformed or hostile descriptor (report size 256 bits, count 12288, reports of 16 KiB, 4096 fields); a refused one says at which byte and why.
+- **The reader** (`HidReportDevice.cs`), per report ID:
+  - keyboard usages as modifier bits, key arrays or bitmap ("n-key rollover") keyboards; ErrorRollOver leaves the state as it was;
+  - consumer keys that have a keyboard-page twin (Mute, Volume Up and Down, Menu, Help, the AC edit keys, Search, Stop), as keyboard usages;
+  - inside a mouse or pointer application: X and Y, relative (a mouse) or absolute (a tablet, as fractions of the screen, sent only when they change), the wheel, AC Pan as the horizontal wheel, buttons 1–5.
+  - Each report ID keeps its own keys and buttons, so a receiver's consumer report does not release what its keyboard report holds. Events go out in the boot reader's order: motion, wheel, modifiers, releases, presses, buttons. Joysticks, digitizers, system control and vendor pages are left out.
+- **The driver:**
+  - Every HID interface's report descriptor is read (GET_DESCRIPTOR to the interface, its length from the HID descriptor, §7.1.1) and kept.
+  - An interface with keyboard, mouse or consumer usages is read in report protocol. No SET_PROTOCOL is sent: a device comes out of reset in report protocol (§7.2.6), every device is attached right after its port's reset, and Linux's usbhid sends none either.
+  - A boot interface whose descriptor gives nothing usable uses the boot protocol as before, and so does every boot interface with `Usb.HidProtocol=boot` on the command line, the way back if a receiver misreads.
+  - The lock keys go to every keyboard as SET_REPORT of its LED output report (§7.2.2, with its report ID), also when it attaches. The input service only marks them; the enumeration thread sends them, since it alone makes control transfers.
+  - Interrupt transfers stay one packet each, now up to 1024 bytes (a high-speed endpoint's largest).
+- **Diagnostics:** a device with nothing os.net drives is listed in the log at attach and in `input` with `no driver`, its device class, and each interface: class, subclass and protocol with the class's name, endpoints, and for HID the report descriptor's length and what came of it. `input usb` lists every device's interfaces and HID report descriptors in hex.
+- **Tests:**
+  - Unit tests (`3-system/input/tests/unit/HidReportTests.cs`): HID 1.11's own keyboard and mouse descriptors (Appendix E.6, E.10); descriptors written item by item in the layouts of a Logitech Unifying receiver's mouse interface (by report ID: 16 buttons with 12-bit motion, wheel and AC Pan; consumer keys; system control; a vendor report) and of a generic 2.4 GHz combo receiver (16-bit motion, consumer keys, system control, and a bitmap keyboard with LEDs, all by report ID); a tablet; and descriptors built in the test for the late usage page, extended usages, the repeated last usage, Push and Pop, a long item, delimiters and eight malformed descriptors. None is copied from a licensed source.
+  - The device-like machine (`dotnet build -t:KernelDevice`) adds QEMU's `usb-tablet` behind the hub; it has no boot interface, so only the report protocol drives it. `input`, typed on the USB keyboard, must list the keyboard, mouse and tablet as `(report protocol)` and the keyboard's LED report, and, after an absolute move through QMP, the tablet's reports. It passes, as do `dotnet build -t:Unit` and `-t:Check`.
+- **Left:** reports longer than one packet and output reports through an interrupt OUT endpoint (S89). Logitech receivers' HID++ interfaces have no role (a vendor page). Never run on the device with a keyboard or mouse (S88; Hardware-Plan.md §9, "H2, report protocol", has the check).

@@ -108,6 +108,9 @@ namespace OsNet.Drivers.Pci
     /// <summary>xHCI USB host controllers as <see cref="Usb.XhciController"/>s named <c>usb0</c>, …, their keyboards and mice delivering to the host's <see cref="Input.IInputSink"/>.</summary>
     public sealed class XhciDriver : IPciDriver
     {
+        /// <summary>Boot keyboards and mice in the boot protocol, not through their report descriptors (configuration <c>Usb:HidProtocol=boot</c>).</summary>
+        public bool HidBootProtocol { get; init; }
+
         public string Name => "xhci";
         public string DevicePrefix => "usb";
         public Type ServiceType => typeof(Usb.XhciController);
@@ -117,7 +120,7 @@ namespace OsNet.Drivers.Pci
 
         public object Start(PciFunction function, IServiceProvider services)
             => new Usb.XhciController(function, services.GetRequiredService<Input.IInputSink>(),
-                services.GetService<ILoggerFactory>()?.CreateLogger("OsNet.Drivers.Usb") ?? NullLogger.Instance);
+                services.GetService<ILoggerFactory>()?.CreateLogger("OsNet.Drivers.Usb") ?? NullLogger.Instance, HidBootProtocol);
     }
 
     public static class PciServiceCollectionExtensions

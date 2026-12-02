@@ -11,13 +11,15 @@ namespace OsNet.Drivers.Usb
     /// <summary>
     /// An xHCI host controller (xHCI 1.2; Hardware-Plan.md H2): taken from firmware, reset and started with one command
     /// ring, one event ring on interrupter 0 (its MSI-X vector, or polled), and the devices on its ports and behind
-    /// their hubs enumerated (<c>XhciController.Devices.cs</c>). HID boot keyboards and mice deliver to the input sink.
+    /// their hubs enumerated (<c>XhciController.Devices.cs</c>). HID keyboards and mice deliver to the input sink, in
+    /// report protocol through their report descriptors, or in boot protocol.
     /// </summary>
     /// <remarks>
     /// <para>Three threads: the event thread drains the event ring, completes commands and control transfers, and
-    /// handles interrupt pipes' reports; the enumeration thread handles port changes, one at a time, and is the only one
-    /// that issues commands and control transfers, so neither needs more than the ring locks.</para>
-    /// <para>Written from the specification, not ported. Never run on the device (Tech-Debt S88).</para>
+    /// handles interrupt pipes' reports; the enumeration thread handles port changes and LED updates, one at a time, and
+    /// is the only one that issues commands and control transfers, so neither needs more than the ring locks.</para>
+    /// <para>Written from the specification, not ported. Runs on the device (Hardware-Plan.md §9, H2); what it has not
+    /// done there yet is Tech-Debt S88.</para>
     /// </remarks>
     public sealed unsafe partial class XhciController : IDisposable
     {
@@ -45,6 +47,11 @@ namespace OsNet.Drivers.Usb
         private readonly MmioRegion _registers;
         private readonly IInputSink _sink;
         private readonly ILogger _logger;
+        /// <summary>Boot keyboards and mice stay in the boot protocol even when their report descriptor would do (<c>Usb.HidProtocol=boot</c>).</summary>
+        private readonly bool _hidBootProtocol;
+        /// <summary>The lock LEDs asked for and those last sent: bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock, as the boot keyboard's output report.</summary>
+        private volatile int _ledsWanted;
+        private int _ledsShown;
         private readonly uint _operational, _runtime, _doorbells;
         private readonly int _contextBytes;
         private readonly int _maxSlots;
@@ -64,11 +71,12 @@ namespace OsNet.Drivers.Usb
         /// Takes the controller from firmware, resets and starts it, and starts enumerating its ports.
         /// </summary>
         /// <exception cref="InvalidOperationException">It cannot be driven: no 64-bit addressing, or it does not come out of reset.</exception>
-        public XhciController(PciFunction pci, IInputSink sink, ILogger logger)
+        public XhciController(PciFunction pci, IInputSink sink, ILogger logger, bool hidBootProtocol = false)
         {
             _pci = pci;
             _sink = sink;
             _logger = logger;
+            _hidBootProtocol = hidBootProtocol;
             Name = "xhci " + pci.Address;
             pci.EnableMemory();
             PciBar bar = pci.Bar(0) ?? throw new InvalidOperationException($"{Name}: BAR 0 is not memory");

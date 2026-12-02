@@ -147,6 +147,19 @@ public sealed unsafe class UsbTests : IDisposable
         Assert.True(mouse.IsIn && mouse.IsInterrupt);
         Assert.Equal(5, mouse.ContextIndex);
         Assert.Equal(8, mouse.PacketBytes);
+        Assert.Equal(64, configuration.Interfaces[1].ReportDescriptorLength);
+        Assert.Equal("interface 1: 03.01.02 HID; 82 interrupt in 8 B, interval 2; report descriptor 64 B", configuration.Interfaces[1].ToString());
+    }
+
+    /// <summary>A USB stick's one interface (bulk-only SCSI), as the shell lists a device it has no driver for.</summary>
+    [Fact]
+    public void AMassStorageInterfaceDescribesItself()
+    {
+        byte[] bytes = [9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 8, 6, 0x50, 0, 7, 5, 0x81, 2, 0, 2, 0, 7, 5, 0x02, 2, 0, 2, 0];
+        Assert.True(ConfigurationDescriptor.TryParse(bytes, out ConfigurationDescriptor configuration));
+        InterfaceDescriptor stick = Assert.Single(configuration.Interfaces);
+        Assert.Equal(0, stick.ReportDescriptorLength);
+        Assert.Equal("interface 0: 08.06.50 mass storage; 81 bulk in 512 B, 02 bulk out 512 B", stick.ToString());
     }
 
     [Fact]

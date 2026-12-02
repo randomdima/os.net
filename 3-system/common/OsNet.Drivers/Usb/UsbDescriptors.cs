@@ -22,16 +22,20 @@ namespace OsNet.Drivers.Usb
         public const byte Class = 0x20;
         public const byte ToInterface = 0x01, ToOther = 0x03;
         public const byte GetStatus = 0, ClearFeature = 1, SetFeature = 3, GetDescriptor = 6, SetConfiguration = 9;
-        public const byte HidSetIdle = 0x0A, HidSetProtocol = 0x0B;
+        public const byte HidSetReport = 0x09, HidSetIdle = 0x0A, HidSetProtocol = 0x0B;
+        /// <summary>SET_REPORT's report type, in wValue's high byte (HID 1.11 §7.2.2).</summary>
+        public const byte HidReportOutput = 2;
         public const byte HubSetDepth = 12;
         public const byte DescriptorDevice = 1, DescriptorConfiguration = 2, DescriptorHub = 0x29, DescriptorSuperSpeedHub = 0x2A;
+        public const byte DescriptorHid = 0x21, DescriptorHidReport = 0x22;
 
         public ulong Packed => RequestType | (ulong)Request << 8 | (ulong)Value << 16 | (ulong)Index << 32 | (ulong)Length << 48;
 
         public bool IsIn => (RequestType & DeviceToHost) != 0;
 
-        public static SetupPacket Descriptor(byte type, ushort length, byte requestType = DeviceToHost, byte index = 0)
-            => new(requestType, GetDescriptor, (ushort)(type << 8 | index), 0, length);
+        /// <summary>GET_DESCRIPTOR; a class descriptor of an interface (a HID report descriptor) names it in <paramref name="recipientIndex"/>.</summary>
+        public static SetupPacket Descriptor(byte type, ushort length, byte requestType = DeviceToHost, byte index = 0, ushort recipientIndex = 0)
+            => new(requestType, GetDescriptor, (ushort)(type << 8 | index), recipientIndex, length);
     }
 
     /// <summary>The device descriptor's fields the drivers use (USB 2.0 §9.6.1).</summary>
@@ -68,6 +72,11 @@ namespace OsNet.Drivers.Usb
 
         /// <summary>The device context index xHCI gives this endpoint: twice its number, plus one for IN.</summary>
         public int ContextIndex => Number * 2 + (IsIn ? 1 : 0);
+
+        /// <summary>For the log: <c>81 interrupt in 8 B, interval 10</c>.</summary>
+        public override string ToString()
+            => $"{Address:x2} {(Attributes & 3) switch { 0 => "control", 1 => "isochronous", 2 => "bulk", _ => "interrupt" }} {(IsIn ? "in" : "out")} {PacketBytes} B"
+               + ((Attributes & 3) is 1 or 3 ? $", interval {Interval}" : "");
     }
 
     /// <summary>An interface (one alternate setting) and its endpoints (USB 2.0 §9.6.5).</summary>
@@ -78,6 +87,43 @@ namespace OsNet.Drivers.Usb
 
         public bool IsBootKeyboard => Class == ClassHid && Subclass == HidSubclassBoot && Protocol == HidProtocolKeyboard;
         public bool IsBootMouse => Class == ClassHid && Subclass == HidSubclassBoot && Protocol == HidProtocolMouse;
+
+        /// <summary>A HID interface's report descriptor length, from its HID descriptor (HID 1.11 §6.2.1); 0 when it has none.</summary>
+        public ushort ReportDescriptorLength { get; init; }
+
+        /// <summary>The class's name (usb.org's defined class codes), for the log; null for one os.net does not name.</summary>
+        public string ClassName => Class switch
+        {
+            0x01 => "audio",
+            0x02 => "communications",
+            0x03 => "HID",
+            0x05 => "physical",
+            0x06 => "image",
+            0x07 => "printer",
+            0x08 => "mass storage",
+            0x09 => "hub",
+            0x0A => "CDC data",
+            0x0B => "smart card",
+            0x0D => "content security",
+            0x0E => "video",
+            0x0F => "personal healthcare",
+            0x10 => "audio/video",
+            0x11 => "billboard",
+            0x12 => "USB Type-C bridge",
+            0xDC => "diagnostic",
+            0xE0 => "wireless controller",
+            0xEF => "miscellaneous",
+            0xFE => "application specific",
+            0xFF => "vendor specific",
+            _ => null,
+        };
+
+        /// <summary>For the log and the shell: <c>interface 0: 08.06.50 mass storage; 81 bulk in 512 B, 02 bulk out 512 B</c>.</summary>
+        public override string ToString()
+            => $"interface {Number}{(AlternateSetting != 0 ? $" alternate {AlternateSetting}" : "")}: {Class:x2}.{Subclass:x2}.{Protocol:x2}"
+               + (ClassName != null ? " " + ClassName : "")
+               + (Endpoints.Count != 0 ? "; " + string.Join(", ", Endpoints) : "; no endpoints")
+               + (ReportDescriptorLength != 0 ? $"; report descriptor {ReportDescriptorLength} B" : "");
     }
 
     /// <summary>A configuration descriptor with its interfaces, as GET_DESCRIPTOR returns them (USB 2.0 §9.6.3).</summary>
@@ -96,6 +142,7 @@ namespace OsNet.Drivers.Usb
             var interfaces = new List<InterfaceDescriptor>();
             List<EndpointDescriptor> endpoints = null;
             byte number = 0, alternate = 0, cls = 0, subclass = 0, protocol = 0;
+            ushort reportLength = 0;
             int total = Math.Min(bytes.Length, TotalLength(bytes));
             for (int offset = bytes[0]; offset + 2 <= total;)
             {
@@ -107,10 +154,13 @@ namespace OsNet.Drivers.Usb
                 {
                     Flush();
                     (number, alternate, cls, subclass, protocol) = (d[2], d[3], d[5], d[6], d[7]);
+                    reportLength = 0;
                     endpoints = [];
                 }
                 else if (d[1] == 5 && length >= 7 && endpoints != null)
                     endpoints.Add(new EndpointDescriptor(d[2], d[3], BinaryPrimitives.ReadUInt16LittleEndian(d[4..]), d[6]));
+                else if (d[1] == SetupPacket.DescriptorHid && endpoints != null)
+                    reportLength = HidReportLength(d);
                 offset += length;
             }
             Flush();
@@ -120,8 +170,23 @@ namespace OsNet.Drivers.Usb
             void Flush()
             {
                 if (endpoints != null)
-                    interfaces.Add(new InterfaceDescriptor(number, alternate, cls, subclass, protocol, endpoints));
+                    interfaces.Add(new InterfaceDescriptor(number, alternate, cls, subclass, protocol, endpoints) { ReportDescriptorLength = reportLength });
             }
+        }
+
+        /// <summary>
+        /// The HID descriptor's (HID 1.11 §6.2.1) report descriptor length: after bcdHID, bCountryCode and bNumDescriptors
+        /// come (type, length) pairs of class descriptors, the report descriptor among them.
+        /// </summary>
+        private static ushort HidReportLength(ReadOnlySpan<byte> hid)
+        {
+            int count = hid.Length >= 6 ? hid[5] : 0;
+            for (int i = 0, at = 6; i < count && at + 3 <= hid.Length; i++, at += 3)
+            {
+                if (hid[at] == SetupPacket.DescriptorHidReport)
+                    return BinaryPrimitives.ReadUInt16LittleEndian(hid[(at + 1)..]);
+            }
+            return 0;
         }
     }
 

@@ -76,7 +76,8 @@ namespace OsNet.Host
                     _output.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     _output.WriteLine("  devices     PCI functions and the drivers bound to them");
                     GpuCommands.Help(_output);
-                    _output.WriteLine("  input       the input port: open queues, events delivered and unrouted");
+                    _output.WriteLine("  input       the input port: open queues, events delivered and unrouted; the devices");
+                    _output.WriteLine("  input usb   also every USB device's interfaces and HID report descriptors");
                     _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
                     _output.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
                     _output.WriteLine("  net         the network's configuration and counters");
@@ -366,14 +367,15 @@ namespace OsNet.Host
                     _output.WriteLine($"input: layout {input.Layout}");
                 return;
             }
-            if (words.Length > 0)
+            bool usb = words is ["usb"];
+            if (words.Length > 0 && !usb)
             {
-                _output.WriteLine("input: usage: input [send key USAGE [CHAR] | send click X Y | layout [NAME]]");
+                _output.WriteLine("input: usage: input [usb | send key USAGE [CHAR] | send click X Y | layout [NAME]]");
                 return;
             }
             _output.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted; " +
                 $"layout {input.Layout}, locks {input.Modifiers & (KeyModifiers.CapsLock | KeyModifiers.NumLock)}");
-            _output.Write(inputDevices.Describe());
+            _output.Write(inputDevices.Describe(usbDetails: usb));
 
             static bool TryNumber(string text, out int value)
                 => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)

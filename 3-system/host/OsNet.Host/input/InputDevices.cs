@@ -17,7 +17,7 @@ namespace OsNet.Host
     /// <summary>
     /// Starts every input device the PCI scan found (they are services started on first use), so input works from boot:
     /// virtio-input devices and the USB controllers, whose keyboards and mice are found on their own threads. Shows the
-    /// lock state on virtio keyboards' LEDs. Its description for the shell includes the cursor's.
+    /// lock state on virtio and USB keyboards' LEDs. Its description for the shell includes the cursor's.
     /// </summary>
     internal sealed class InputDevices(IEnumerable<VirtioInput> devices, IServiceProvider services, InputService input, PointerCursorService cursor, ILogger<InputDevices> logger) : IHostedService
     {
@@ -36,8 +36,11 @@ namespace OsNet.Host
 
         private void ShowLocks(KeyModifiers modifiers)
         {
+            bool caps = (modifiers & KeyModifiers.CapsLock) != 0, num = (modifiers & KeyModifiers.NumLock) != 0;
             foreach (VirtioInput device in _devices)
-                device.SetLeds((modifiers & KeyModifiers.CapsLock) != 0, (modifiers & KeyModifiers.NumLock) != 0);
+                device.SetLeds(caps, num);
+            foreach (XhciController controller in _controllers)
+                controller.SetLeds(num, caps);
         }
 
         /// <summary>Each controller on its own: one that cannot be driven is logged and left out.</summary>
@@ -59,7 +62,8 @@ namespace OsNet.Host
         }
 
         /// <summary>One line per device and one for the cursor, for the shell's <c>input</c>.</summary>
-        public string Describe()
+        /// <param name="usbDetails">Every USB device's interfaces and HID report descriptors (<c>input usb</c>), not only those of devices without a driver.</param>
+        public string Describe(bool usbDetails = false)
         {
             var text = new StringBuilder();
             foreach (VirtioInput device in _devices)
@@ -70,7 +74,7 @@ namespace OsNet.Host
             foreach (XhciController controller in _controllers)
             {
                 text.Append($"  {controller.Name}: {controller.Ports} ports, {controller.Events} events\n");
-                foreach (string device in controller.Describe())
+                foreach (string device in controller.Describe(usbDetails))
                     text.Append($"    {device}\n");
             }
             text.Append($"  ps2 keyboard: {Nucleus.KeyboardLeds(-1)} LED reports\n");

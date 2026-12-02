@@ -16,7 +16,8 @@ namespace OsNet.Drivers.Usb
         private const uint PortResetChange = 1u << 21;
 
         private const int InterruptTransfers = 8;
-        private const int ReportBytes = 64;
+        /// <summary>A transfer's slice of an interrupt pipe's buffer: the largest packet a high-speed interrupt endpoint sends.</summary>
+        private const int ReportBytes = 1024;
 
         private readonly Lock _queueLock = new Lock();
         private readonly Queue<(UsbDevice Hub, int Port)> _portChanges = new();
@@ -26,11 +27,24 @@ namespace OsNet.Drivers.Usb
         private readonly Lock _pipesLock = new Lock();
         private Thread _enumerator;
 
-        /// <summary>The devices found, for the shell: what each is and where it hangs.</summary>
-        public IReadOnlyList<string> Describe()
+        /// <summary>
+        /// The devices found, for the shell: what each is and where it hangs, and the interfaces of a device os.net found
+        /// nothing to drive on. Lines of a device's details start with two spaces.
+        /// </summary>
+        /// <param name="everything">Every device's interfaces, and the HID report descriptors in hex.</param>
+        public IReadOnlyList<string> Describe(bool everything = false)
         {
+            var lines = new List<string>();
             lock (_queueLock)
-                return _attached.Values.OrderBy(d => d.Path, StringComparer.Ordinal).Select(d => d.Describe()).ToList();
+            {
+                foreach (UsbDevice device in _attached.Values.OrderBy(d => d.Path, StringComparer.Ordinal))
+                {
+                    lines.Add(device.Describe());
+                    if (everything || device.Unrecognised)
+                        lines.AddRange(device.DescribeInterfaces(everything).Select(line => "  " + line));
+                }
+            }
+            return lines;
         }
 
         private IEnumerable<UsbDevice> AllDevices()
@@ -69,6 +83,13 @@ namespace OsNet.Drivers.Usb
                 _portChanged.Wait();
                 if (_disposed)
                     return;
+                int leds = _ledsWanted;
+                if (leds != _ledsShown)
+                {
+                    _ledsShown = leds;
+                    foreach (UsbDevice device in AllDevices())
+                        ShowLeds(device);
+                }
                 (UsbDevice Hub, int Port) change;
                 lock (_queueLock)
                 {
@@ -226,17 +247,25 @@ namespace OsNet.Drivers.Usb
             if (descriptor.Class == DeviceDescriptor.ClassHub)
                 StartHub(device);
             else
+            {
                 StartHid(device);
+                ShowLeds(device);
+            }
             _logger.LogInformation("{Name}: {Device}", Name, device.Describe());
+            if (device.Unrecognised || device.HidInterfaces.Any(h => h.Problem != null))
+            {
+                foreach (string line in device.DescribeInterfaces(everything: false))
+                    _logger.LogInformation("{Name}: port {Path}: {Interface}", Name, path, line);
+            }
         }
 
         /// <summary>GET_DESCRIPTOR into the device's buffer; the bytes it returned.</summary>
-        private bool Descriptor(UsbDevice device, byte type, ushort length, out ReadOnlySpan<byte> bytes, byte requestType = SetupPacket.DeviceToHost)
+        private bool Descriptor(UsbDevice device, byte type, ushort length, out ReadOnlySpan<byte> bytes, byte requestType = SetupPacket.DeviceToHost, ushort recipientIndex = 0)
         {
             bytes = default;
             if (length == 0)
                 return false;
-            (byte code, int moved) = Control(device, SetupPacket.Descriptor(type, length, requestType));
+            (byte code, int moved) = Control(device, SetupPacket.Descriptor(type, length, requestType, recipientIndex: recipientIndex));
             if (code is not (Trb.Success or Trb.ShortPacket))
                 return false;
             bytes = device.ControlBuffer.Span[..moved];
@@ -320,34 +349,135 @@ namespace OsNet.Drivers.Usb
         // ---- HID ----
 
         /// <summary>
-        /// Boot keyboards and mice: SET_PROTOCOL to boot and SET_IDLE 0 on their interface (either may stall on a device
-        /// that only has the boot protocol), then their interrupt IN endpoint's reports into the input sink.
+        /// HID interfaces: each one's report descriptor read and parsed, and, if it has keyboard, mouse or consumer usages,
+        /// its interrupt IN endpoint's reports read through it into the input sink (report protocol). A boot keyboard or
+        /// mouse whose descriptor gives nothing usable, or every one under <see cref="_hidBootProtocol"/>, is set to the
+        /// boot protocol instead. SET_IDLE 0 on each: reports only on a change (HID 1.11 §7.2.4; it may stall).
         /// </summary>
+        /// <remarks>
+        /// No SET_PROTOCOL for the report protocol: a device comes out of reset in it (HID 1.11 §7.2.6), every device here
+        /// was just reset by its port, and Linux's usbhid sends none either.
+        /// </remarks>
         private void StartHid(UsbDevice device)
         {
             var pipes = new List<InterruptPipe>();
-            foreach (InterfaceDescriptor function in device.Configuration.Interfaces.Where(i => i.AlternateSetting == 0 && (i.IsBootKeyboard || i.IsBootMouse)))
+            foreach (InterfaceDescriptor function in device.Configuration.Interfaces.Where(i => i.AlternateSetting == 0 && i.Class == InterfaceDescriptor.ClassHid))
             {
+                var hid = new HidInterface(function);
+                device.HidInterfaces.Add(hid);
+                HidReportDescriptor descriptor = ReadReportDescriptor(device, hid);
                 EndpointDescriptor? endpoint = function.Endpoints.Where(e => e.IsIn && e.IsInterrupt).Cast<EndpointDescriptor?>().FirstOrDefault();
                 if (endpoint == null)
+                {
+                    hid.Problem ??= "no interrupt IN endpoint";
+                    continue;
+                }
+                bool boot = function.IsBootKeyboard || function.IsBootMouse;
+                var idle = new SetupPacket(SetupPacket.Class | SetupPacket.ToInterface, SetupPacket.HidSetIdle, 0, function.Number, 0);
+                if (descriptor != null && !(boot && _hidBootProtocol))
+                {
+                    var reports = new HidReportDevice(descriptor, _sink);
+                    if (reports.Roles != HidRoles.None)
+                    {
+                        ControlOk(device, idle);
+                        hid.Reports = reports;
+                        hid.Role = HidReportDevice.Describe(reports.Roles) + " (report protocol)";
+                        pipes.Add(Pipe(device, endpoint.Value, reports.Report));
+                        device.Functions.Add(hid.Role);
+                        continue;
+                    }
+                    hid.Problem = "no keyboard, mouse or consumer usages";
+                }
+                if (!boot)
                     continue;
                 ControlOk(device, new SetupPacket(SetupPacket.Class | SetupPacket.ToInterface, SetupPacket.HidSetProtocol, 0, function.Number, 0));
-                ControlOk(device, new SetupPacket(SetupPacket.Class | SetupPacket.ToInterface, SetupPacket.HidSetIdle, 0, function.Number, 0));
+                ControlOk(device, idle);
                 if (function.IsBootKeyboard)
                 {
                     var keyboard = new BootKeyboard(_sink);
                     pipes.Add(Pipe(device, endpoint.Value, keyboard.Report));
-                    device.Functions.Add("keyboard");
+                    hid.BootKeyboard = true;
+                    hid.Role = "keyboard (boot protocol)";
                 }
                 else
                 {
                     var mouse = new BootMouse(_sink);
                     pipes.Add(Pipe(device, endpoint.Value, mouse.Report));
-                    device.Functions.Add("mouse");
+                    hid.Role = "mouse (boot protocol)";
                 }
+                device.Functions.Add(hid.Role);
             }
             if (pipes.Count != 0)
                 ConfigurePipes(device, pipes);
+        }
+
+        /// <summary>The interface's report descriptor (HID 1.11 §7.1.1), kept for the shell, and parsed; null, with the reason in its problem, if either fails.</summary>
+        private HidReportDescriptor ReadReportDescriptor(UsbDevice device, HidInterface hid)
+        {
+            int length = Math.Min((int)hid.Interface.ReportDescriptorLength, device.ControlBuffer.Length);
+            if (length == 0)
+            {
+                hid.Problem = "no report descriptor in its HID descriptor";
+                return null;
+            }
+            if (!Descriptor(device, SetupPacket.DescriptorHidReport, (ushort)length, out ReadOnlySpan<byte> bytes,
+                    SetupPacket.DeviceToHost | SetupPacket.ToInterface, hid.Interface.Number))
+            {
+                hid.Problem = $"report descriptor not read (completion {device.LastCompletion})";
+                return null;
+            }
+            hid.ReportDescriptor = bytes.ToArray();
+            if (!HidReportDescriptor.TryParse(bytes, out HidReportDescriptor descriptor, out string error))
+            {
+                hid.Problem = "report descriptor rejected: " + error;
+                return null;
+            }
+            return descriptor;
+        }
+
+        /// <summary>
+        /// The lock keys on every keyboard of the controller: kept for the enumeration thread, which alone makes control
+        /// transfers, and which also shows them on keyboards attached later. Never blocks: the input service calls it under its lock.
+        /// </summary>
+        public void SetLeds(bool numLock, bool capsLock, bool scrollLock = false)
+        {
+            _ledsWanted = (numLock ? 1 : 0) | (capsLock ? 2 : 0) | (scrollLock ? 4 : 0);
+            _portChanged.Release();
+        }
+
+        /// <summary>
+        /// SET_REPORT of each keyboard interface's LED output report (HID 1.11 §7.2.2), through endpoint 0: receivers'
+        /// keyboard interfaces have no interrupt OUT endpoint. A boot keyboard's is one byte (HID 1.11 Appendix B.1).
+        /// </summary>
+        private void ShowLeds(UsbDevice device)
+        {
+            int leds = _ledsShown;
+            foreach (HidInterface hid in device.HidInterfaces)
+            {
+                Span<byte> buffer = device.ControlBuffer.Span;
+                int length;
+                byte reportId = 0;
+                if (hid.Reports is { HasLeds: true } reports)
+                {
+                    length = reports.LedReport((leds & 1) != 0, (leds & 2) != 0, (leds & 4) != 0, buffer);
+                    reportId = reports.LedReportId;
+                }
+                else if (hid.BootKeyboard)
+                {
+                    buffer[0] = (byte)leds;
+                    length = 1;
+                }
+                else
+                    continue;
+                if (length == 0 || device.Detached)
+                    continue;
+                var setReport = new SetupPacket(SetupPacket.Class | SetupPacket.ToInterface, SetupPacket.HidSetReport,
+                    (ushort)(SetupPacket.HidReportOutput << 8 | reportId), hid.Interface.Number, (ushort)length);
+                if (ControlOk(device, setReport))
+                    device.LedReports++;
+                else
+                    device.LedFailures++;
+            }
         }
 
         // ---- hubs ----
@@ -495,17 +625,48 @@ namespace OsNet.Drivers.Usb
             public HubDescriptor Hub { get; set; }
             public List<string> Functions { get; } = [];
             public List<InterruptPipe> Pipes { get; } = [];
+            public List<HidInterface> HidInterfaces { get; } = [];
             public volatile bool Detached;
+
+            /// <summary>LED output reports the keyboard took, and refused; only the enumeration thread counts.</summary>
+            public int LedReports, LedFailures;
 
             /// <summary>The last control transfer's completion code, for the log; 0 when it timed out.</summary>
             public byte LastCompletion { get; set; }
+
+            /// <summary>Configured, but neither a hub nor anything os.net drives: the shell and the log list its interfaces.</summary>
+            public bool Unrecognised => Configuration != null && !Info.IsHub && Functions.Count == 0;
 
             public InputContext Input() => new InputContext(InputMemory.Span, ContextBytes);
 
             public string Describe()
                 => $"port {Path}: {Descriptor.VendorId:x4}:{Descriptor.ProductId:x4}, {Info.Speed} speed, slot {Slot}"
                    + (Functions.Count != 0 ? ", " + string.Join(", ", Functions) : "")
-                   + (Pipes.Count != 0 ? $", {Pipes.Sum(p => p.Reports)} reports" : "");
+                   + (Unrecognised ? ", no driver" : "")
+                   + (Pipes.Count != 0 ? $", {Pipes.Sum(p => p.Reports)} reports" : "")
+                   + (LedReports + LedFailures != 0 ? $", {LedReports} LED reports" + (LedFailures != 0 ? $" ({LedFailures} refused)" : "") : "");
+
+            /// <summary>
+            /// The device class and each interface: class, subclass and protocol, endpoints, and for HID what came of its
+            /// report descriptor; with <paramref name="everything"/> also the report descriptors in hex.
+            /// </summary>
+            public IEnumerable<string> DescribeInterfaces(bool everything)
+            {
+                if (Configuration == null)
+                    yield break;
+                yield return $"device class {Descriptor.Class:x2}.{Descriptor.Subclass:x2}.{Descriptor.Protocol:x2}, USB {Descriptor.UsbVersion >> 8:x}.{Descriptor.UsbVersion & 0xFF:x2}, configuration {Configuration.Value}";
+                foreach (InterfaceDescriptor function in Configuration.Interfaces)
+                {
+                    HidInterface hid = function.AlternateSetting == 0 ? HidInterfaces.FirstOrDefault(h => h.Interface == function) : null;
+                    string outcome = hid == null ? "" : string.Join("; ", new[] { hid.Role, hid.Problem }.Where(s => s != null));
+                    yield return function + (outcome.Length != 0 ? ": " + outcome : "");
+                    if (everything && hid?.ReportDescriptor is { } bytes)
+                    {
+                        for (int at = 0; at < bytes.Length; at += 32)
+                            yield return "  " + Convert.ToHexString(bytes, at, Math.Min(32, bytes.Length - at)).ToLowerInvariant();
+                    }
+                }
+            }
 
             public void Dispose()
             {
@@ -518,8 +679,28 @@ namespace OsNet.Drivers.Usb
             }
         }
 
+        /// <summary>A HID interface: its report descriptor as read, what os.net made of it, and how its LEDs are written.</summary>
+        private sealed class HidInterface(InterfaceDescriptor function)
+        {
+            public InterfaceDescriptor Interface { get; } = function;
+
+            /// <summary>As the device sent it; null when it was not read.</summary>
+            public byte[] ReportDescriptor { get; set; }
+
+            /// <summary>What it delivers, e.g. <c>keyboard, consumer keys (report protocol)</c>; null when nothing.</summary>
+            public string Role { get; set; }
+
+            /// <summary>Why its report descriptor is not used; null when it is.</summary>
+            public string Problem { get; set; }
+
+            /// <summary>Its reports in report protocol; null in boot protocol or when not driven.</summary>
+            public HidReportDevice Reports { get; set; }
+
+            public bool BootKeyboard { get; set; }
+        }
+
         /// <summary>
-        /// An interrupt IN endpoint kept busy: <see cref="InterruptTransfers"/> Normal TRBs outstanding, each into its own
+        /// An interrupt IN endpoint kept busy:<see cref="InterruptTransfers"/> Normal TRBs outstanding, each into its own
         /// slice of a buffer; each completion hands its bytes on and queues that slice again. Only the event thread touches
         /// it after <see cref="Start"/>.
         /// </summary>

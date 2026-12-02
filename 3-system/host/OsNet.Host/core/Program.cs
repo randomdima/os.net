@@ -46,7 +46,8 @@ namespace OsNet.Host
             builder.Services.AddSingleton<OsNet.Apps.ISystemStatus, SystemStatusService>();
             builder.Services.AddSingleton<OsNet.Apps.ILogHistory, LogHistoryService>();
             builder.Services.AddSingleton<OsNet.Apps.IShell>(services => services.GetRequiredService<ShellSessions>());
-            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new Rtl8125Driver(), new VirtioGpuDriver(), new VirtioInputDriver(), new XhciDriver());
+            builder.Services.AddPciDevices(new VirtioBlockDriver(), new VirtioNetDriver(), new Rtl8125Driver(), new VirtioGpuDriver(), new VirtioInputDriver(),
+                new XhciDriver { HidBootProtocol = string.Equals(builder.Configuration["Usb:HidProtocol"], "boot", StringComparison.OrdinalIgnoreCase) });
             builder.Services.AddRamDisks();
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));
             builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));

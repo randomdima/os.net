@@ -169,7 +169,7 @@ namespace OsNet.Qemu
             "-netdev", UserNetwork(),
             "-vga", "none", "-device", "VGA,xres=2560,yres=1440",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
-            "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",
+            "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2", "-device", "usb-tablet,bus=xhci.0,port=1.3",
             "-accel", !Tcg && KvmUsable() ? "kvm" : "tcg",
             "-bios", FindOvmf() ?? throw new InvalidOperationException("no OVMF firmware found; set OVMF=<path>"),
         ];
