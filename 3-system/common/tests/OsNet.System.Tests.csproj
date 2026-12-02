@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../../host/OsNet.Host/core/KernelCommandLine.cs" Link="Host/KernelCommandLine.cs" />
     <Compile Include="../../host/OsNet.Host/core/RestartPolicy.cs" Link="Host/RestartPolicy.cs" />
+    <Compile Include="../../host/OsNet.Host/core/ReloadParticipants.cs" Link="Host/ReloadParticipants.cs" />
     <Compile Include="../../host/OsNet.Host/input/InputService.cs" Link="Host/InputService.cs" />
   </ItemGroup>
 

@@ -70,12 +70,6 @@ namespace OsNet.Host
             }
         }
 
-        /// <summary>
-        /// For a reload: the AMD driver stopped, and the word that tells the new boot what it left in the GPU
-        /// (GPU-Device-Plan.md §4.3), or null.
-        /// </summary>
-        public string AmdReloadWord(System.IO.TextWriter output) => ((AmdGpuService)services.GetService(typeof(AmdGpuService))).ReloadWord(output);
-
         /// <summary>The IH proven end to end: the display's line interrupt, through the IH's ring in the GART and MSI-X, to a handler.</summary>
         private static void LineInterrupt(AmdGpu gpu, int milliseconds)
         {

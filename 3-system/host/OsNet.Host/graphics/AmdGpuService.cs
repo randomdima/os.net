@@ -21,13 +21,13 @@ namespace OsNet.Host
     /// display controller when asked (<c>gpu amd start [--engines]</c>), or at boot with <c>Gpu.Amd=start</c> or
     /// <c>Gpu.Amd=engines</c>, and stops it with the host, which puts back every register it wrote before a reload or a
     /// reboot. It also keeps GPU-Device-Plan.md §4.3's marker: what earlier instances left in the GPU since the platform's
-    /// last reset, handed to the next boot on a reload's command line (<see cref="ReloadWord"/>).
+    /// last reset, handed to the next boot on a reload's command line (<see cref="PrepareForReload"/>).
     /// </summary>
     /// <remarks>
     /// Not started by default until the bring-up has been verified on the device: every boot of the device image runs the
     /// device suites, which other work depends on. Without an AMD GPU (QEMU) it does and logs nothing.
     /// </remarks>
-    internal sealed class AmdGpuService(IConfiguration configuration, ILoggerFactory loggers) : IHostedService
+    internal sealed class AmdGpuService(IConfiguration configuration, ILoggerFactory loggers) : IHostedService, IReloadParticipant
     {
         /// <summary>The dry run's carve-out: room for the firmware framebuffer's reservation, the top's, the GART's table and a 4 MiB TMR.</summary>
         private const int DryRunCarveOutMiB = 32;
@@ -132,11 +132,16 @@ namespace OsNet.Host
             output?.WriteLine($"gpu: amd: stopped, its registers put back{(gpu.Engines != null ? $"; the engines left {gpu.LeftBehind}" : "")}");
         }
 
+        public string ReloadName => "amdgpu";
+
+        /// <summary>The GPU stops before the devices it might reach in memory would.</summary>
+        public int ReloadOrder => 0;
+
         /// <summary>
         /// Before a reload: stops the driver, so the state handed on is what its stop actually left, and returns the word
         /// for the new boot's command line (<c>Gpu.Amd.Previous=…</c>), or null when the GPU is as the firmware left it.
         /// </summary>
-        public string ReloadWord(TextWriter output)
+        public string PrepareForReload(TextWriter output)
         {
             if (Gpu != null)
                 Stop(output);

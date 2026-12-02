@@ -20,7 +20,7 @@ namespace OsNet.Host
     /// </summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
         PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
-        ISystemStatus status, TextReader reader = null, TextWriter writer = null)
+        ISystemStatus status, ReloadParticipants reload, TextReader reader = null, TextWriter writer = null)
     {
         public const string Prompt = "os.net> ";
 
@@ -223,13 +223,13 @@ namespace OsNet.Host
             }
             int boot = configuration.GetValue("reload:boot", 0) + 1;
             string address = network.HasInterface && network.Address != 0 ? IPv4.Format(network.Address) : null;
-            // The AMD driver stops first, so the word hands on what its stop left in the GPU (GPU-Device-Plan.md §4.3).
-            string gpuWord = gpu.AmdReloadWord(_output);
+            // Before the image: devices that stop now can say on the new command line what they left; the given words come last and win.
+            string handed = reload.Prepare(_output);
             string given = string.Join(' ', words, next, words.Length - next);
             string refusal;
             try
             {
-                refusal = ImageReload.Prepare(words[0], trial, gpuWord == null ? given : $"{gpuWord} {given}".Trim(), boot, address, _output);
+                refusal = ImageReload.Prepare(words[0], trial, $"{handed} {given}".Trim(), boot, address, _output);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
