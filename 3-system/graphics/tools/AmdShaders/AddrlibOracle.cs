@@ -61,8 +61,11 @@ internal static class AddrlibOracle
             # surface GB_ADDR_CONFIG MODE BYTES-PER-ELEMENT WIDTHxHEIGHTxLAYERS PIPE-BANK-XOR = PITCH HEIGHT BLOCK-WIDTH
             #   BLOCK-HEIGHT SLICE-BYTES SIZE BASE-ALIGNMENT : X,Y,LAYER=ADDRESS (hex) ...; "= invalid" where
             #   Addr2ComputeSurfaceInfo refuses the surface, ": invalid" where Addr2ComputeSurfaceAddrFromCoord refuses.
-            # prefer FORMAT BYTES-PER-ELEMENT SIZE FLAGS = MODE: Addr2GetPreferredSurfaceSetting as ac_surface.c asks it on
-            #   an APU (no 256 KiB blocks), with GB_ADDR_CONFIG 0x00000242.
+            # prefer USAGE BYTES-PER-ELEMENT : WIDTHxHEIGHTxLAYERS=MODE ...: the mode RADV picks for an optimal-tiling image
+            #   (Addr2GetPreferredSurfaceSetting as ac_surface.c asks it on an APU, GB_ADDR_CONFIG 0x00000242); USAGE is
+            #   Gfx11Surfaces' SurfaceUsage.
+            # pipebankxor GB_ADDR_CONFIG MODE : SURFACE-INDEX=XOR ...: Addr2ComputePipeBankXor as ac_surface.c asks it for
+            #   a colour image's tile_swizzle.
 
             """);
         foreach (string line in lines)

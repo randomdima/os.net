@@ -4,9 +4,13 @@
  *
  * Each line: "surface CONFIG MODE BPE WxHxLAYERS XOR = PITCH HEIGHT BLOCKW BLOCKH SLICE SIZE ALIGN : X,Y,L=ADDR ..."
  * (decimal but for CONFIG and the hex addresses), "= invalid" when Addr2ComputeSurfaceInfo refuses the surface and
- * ": invalid" when Addr2ComputeSurfaceAddrFromCoord refuses its coordinates. Then "prefer NAME BPE WxHxLAYERS FLAGS =
- * MODE": Addr2GetPreferredSurfaceSetting with the inputs ac_surface.c's gfx9_get_preferred_swizzle_mode() gives it
- * for an APU on GFX11 (Mesa's phoenix: no dedicated VRAM). */
+ * ": invalid" when Addr2ComputeSurfaceAddrFromCoord refuses its coordinates.
+ *
+ * Then "prefer USAGE BPE : WxHxLAYERS=MODE ...": the mode RADV gives an optimal-tiling 2D image of one sample and one
+ * mip level, Addr2GetPreferredSurfaceSetting asked as ac_surface.c's gfx9_compute_surface() and
+ * gfx9_get_preferred_swizzle_mode() ask it for a GFX11 APU (Mesa's phoenix: no dedicated VRAM), USAGE being the port's
+ * SurfaceUsage names. And "pipebankxor CONFIG MODE SURFINDEX = XOR": Addr2ComputePipeBankXor as ac_surface.c asks it
+ * for a colour image's tile_swizzle. */
 #include <initializer_list>
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,22 +141,40 @@ static void surface(ADDR_HANDLE lib, unsigned config, unsigned mode, unsigned bp
    printf("\n");
 }
 
-enum flag { COLOR = 1, DEPTH = 2, TEXTURE = 4, DISPLAY = 8 };
+/* The port's SurfaceUsage, bit for bit. */
+static const unsigned COLOR = 1, DEPTH = 2, SAMPLED = 4, STORAGE = 8, DISPLAY = 16;
+static const char *const usage_names[] = {"Color", "Depth", "Sampled", "Storage", "Display"};
 
-static void prefer(ADDR_HANDLE lib, const char *name, unsigned bpe, AddrFormat format, unsigned width, unsigned height,
-                   unsigned flags)
+/* ac_surface.c's bpe_to_format() for uncompressed formats. */
+static AddrFormat format_of(unsigned bpe)
+{
+   switch (bpe) {
+   case 1: return ADDR_FMT_8;
+   case 2: return ADDR_FMT_16;
+   case 4: return ADDR_FMT_32;
+   case 8: return ADDR_FMT_32_32;
+   default: return ADDR_FMT_32_32_32_32;
+   }
+}
+
+/* RADV's flags (radv_image.c: ZBUFFER from a depth format, NO_TEXTURE without sampled or storage usage, SCANOUT)
+ * through gfx9_compute_surface() (color unless depth, since RADV sets NO_RENDER_TARGET on no 2D GFX11 image; texture
+ * for a sampled or storage colour image, or for a TC-compatible HTILE, which wants a sampled depth image; display;
+ * opt4space), then gfx9_get_preferred_swizzle_mode() (no 256 B blocks; no 256 KiB ones on an APU or for one sample). */
+static unsigned prefer(ADDR_HANDLE lib, unsigned usage, unsigned bpe, unsigned width, unsigned height, unsigned layers)
 {
    ADDR2_GET_PREFERRED_SURF_SETTING_INPUT in = {};
    ADDR2_GET_PREFERRED_SURF_SETTING_OUTPUT out = {};
    in.size = sizeof(in);
    out.size = sizeof(out);
-   in.flags.color = (flags & COLOR) != 0;
-   in.flags.depth = (flags & DEPTH) != 0;
-   in.flags.texture = (flags & TEXTURE) != 0;
-   in.flags.display = (flags & DISPLAY) != 0;
+   bool depth = (usage & DEPTH) != 0;
+   in.flags.color = !depth;
+   in.flags.depth = depth;
+   in.flags.texture = depth ? (usage & SAMPLED) != 0 : (usage & (SAMPLED | STORAGE)) != 0;
+   in.flags.display = (usage & DISPLAY) != 0;
    in.flags.opt4space = 1;
    in.resourceType = ADDR_RSRC_TEX_2D;
-   in.format = format;
+   in.format = format_of(bpe);
    in.resourceLoction = ADDR_RSRC_LOC_INVIS;
    in.forbiddenBlock.micro = 1;
    in.forbiddenBlock.gfx11.thin256KB = 1;
@@ -160,20 +182,68 @@ static void prefer(ADDR_HANDLE lib, const char *name, unsigned bpe, AddrFormat f
    in.bpp = bpe * 8;
    in.width = width;
    in.height = height;
-   in.numSlices = 1;
+   in.numSlices = layers;
    in.numMipLevels = 1;
    in.numSamples = 1;
    in.numFrags = 1;
-   printf("prefer %s %u %ux%ux1 %s", name, bpe, width, height, flags & COLOR ? "color" : "depth");
-   if (flags & TEXTURE)
-      printf(",texture");
-   if (flags & DISPLAY)
-      printf(",display");
-   printf(" =");
-   if (Addr2GetPreferredSurfaceSetting(lib, &in, &out) != ADDR_OK)
-      printf(" invalid\n");
-   else
-      printf(" %u\n", (unsigned)out.swizzleMode);
+   return Addr2GetPreferredSurfaceSetting(lib, &in, &out) == ADDR_OK ? (unsigned)out.swizzleMode : ~0u;
+}
+
+static void prefer_line(ADDR_HANDLE lib, unsigned usage, unsigned bpe)
+{
+   /* Both sides of the 4 KiB and 64 KiB blocks' edges (32 and 128 elements of 4 bytes, 64 and 256 of 1), one-row
+    * heights, where linear competes, and the census's images with their layers. */
+   const unsigned widths[] = {1, 2, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 640};
+   const unsigned heights[] = {1, 2, 16, 32, 33, 64, 65, 128, 129, 256, 400};
+   const unsigned census[][3] = {{333, 77, 3}, {112, 112, 1}, {2048, 2048, 2}, {2048, 1, 1}, {4096, 1, 4}};
+   printf("prefer ");
+   const char *separator = "";
+   for (unsigned bit = 0; bit < 5; bit++) {
+      if (usage & (1u << bit)) {
+         printf("%s%s", separator, usage_names[bit]);
+         separator = ",";
+      }
+   }
+   printf(" %u :", bpe);
+   auto print = [&](unsigned w, unsigned h, unsigned l) {
+      unsigned mode = prefer(lib, usage, bpe, w, h, l);
+      if (mode == ~0u)
+         printf(" %ux%ux%u=invalid", w, h, l);
+      else
+         printf(" %ux%ux%u=%u", w, h, l, mode);
+   };
+   for (unsigned h : heights)
+      for (unsigned w : widths)
+         print(w, h, 1);
+   for (const auto &c : census)
+      print(c[0], c[1], c[2]);
+   printf("\n");
+}
+
+/* ac_surface.c's tile_swizzle for a colour image: Addr2ComputePipeBankXor for consecutive surface indices. */
+static void pipe_bank_xor(ADDR_HANDLE lib, unsigned config, unsigned mode)
+{
+   printf("pipebankxor 0x%08x %u :", config, mode);
+   for (unsigned index = 0; index < 8; index++) {
+      ADDR2_COMPUTE_PIPEBANKXOR_INPUT in = {};
+      ADDR2_COMPUTE_PIPEBANKXOR_OUTPUT out = {};
+      in.size = sizeof(in);
+      out.size = sizeof(out);
+      in.surfIndex = index;
+      in.flags.color = 1;
+      in.flags.texture = 1;
+      in.flags.opt4space = 1;
+      in.swizzleMode = (AddrSwizzleMode)mode;
+      in.resourceType = ADDR_RSRC_TEX_2D;
+      in.format = ADDR_FMT_32;
+      in.numSamples = 1;
+      in.numFrags = 1;
+      if (Addr2ComputePipeBankXor(lib, &in, &out) != ADDR_OK)
+         printf(" %u=invalid", index);
+      else
+         printf(" %u=%u", index, out.pipeBankXor);
+   }
+   printf("\n");
 }
 
 int main(void)
@@ -201,16 +271,17 @@ int main(void)
             for (unsigned bpe : {1u, 4u, 8u})
                surface(lib, c.config, mode, bpe, 333, 77, 3, xor_bits);
       if (c.config == 0x242) {
-         prefer(lib, "B8G8R8A8_UNORM", 4, ADDR_FMT_32, 640, 400, COLOR);
-         prefer(lib, "B8G8R8A8_UNORM", 4, ADDR_FMT_32, 640, 400, COLOR | TEXTURE);
-         prefer(lib, "B8G8R8A8_UNORM", 4, ADDR_FMT_32, 640, 400, COLOR | DISPLAY);
-         prefer(lib, "B8G8R8A8_UNORM", 4, ADDR_FMT_32, 64, 64, COLOR);
-         prefer(lib, "B8G8R8A8_UNORM", 4, ADDR_FMT_32, 64, 64, COLOR | TEXTURE);
-         prefer(lib, "D32_SFLOAT", 4, ADDR_FMT_32, 640, 400, DEPTH);
-         prefer(lib, "D32_SFLOAT", 4, ADDR_FMT_32, 640, 400, DEPTH | TEXTURE);
-         prefer(lib, "R8G8B8A8_UNORM", 4, ADDR_FMT_32, 256, 256, COLOR | TEXTURE);
-         prefer(lib, "R8G8B8A8_UNORM", 4, ADDR_FMT_32, 256, 256, TEXTURE);
-         prefer(lib, "R8_UNORM", 1, ADDR_FMT_8, 2048, 2048, COLOR | TEXTURE);
+         for (unsigned usage : {COLOR, COLOR | DISPLAY})
+            for (unsigned bpe : {1u, 2u, 4u, 8u, 16u})
+               prefer_line(lib, usage, bpe);
+         for (unsigned usage : {COLOR | SAMPLED, SAMPLED, STORAGE, COLOR | STORAGE, COLOR | SAMPLED | DISPLAY})
+            for (unsigned bpe : {1u, 4u})
+               prefer_line(lib, usage, bpe);
+         for (unsigned usage : {DEPTH, DEPTH | SAMPLED})
+            for (unsigned bpe : {2u, 4u})
+               prefer_line(lib, usage, bpe);
+         for (unsigned mode : {ADDR_SW_4KB_D_X, ADDR_SW_64KB_Z_X, ADDR_SW_64KB_D_X, ADDR_SW_64KB_R_X})
+            pipe_bank_xor(lib, c.config, mode);
       }
       AddrDestroy(lib);
    }

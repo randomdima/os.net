@@ -102,6 +102,29 @@ namespace OsNet.Drivers.Amd.Gfx
     }
 
     /// <summary>
+    /// What an optimal-tiling image is for, as RADV turns it into ac_surface.c's surface flags (<see cref="Gfx11Surfaces.Preferred"/>).
+    /// </summary>
+    [Flags]
+    public enum SurfaceUsage
+    {
+        /// <summary>A colour attachment.</summary>
+        Color = 1,
+
+        /// <summary>A depth format without stencil, whatever its usage (RADV's <c>RADEON_SURF_ZBUFFER</c> comes from the format).</summary>
+        Depth = 2,
+
+        Sampled = 4,
+        Storage = 8,
+
+        /// <summary>
+        /// Scanned out: ac_surface.c's display flag, which <c>get_display_flag()</c> sets for a <c>RADEON_SURF_SCANOUT</c>
+        /// image of a displayable format (4 or 8 bytes with four channels, 2 with three or more, 1 with one); the caller
+        /// decides that.
+        /// </summary>
+        Display = 16,
+    }
+
+    /// <summary>
     /// addrlib's GFX11 surface computation (<c>Gfx11Lib</c>) for os.net's images: 2D, one sample, one mip level, any
     /// number of layers; 1, 2, 4, 8 or 16 bytes per element; <see cref="AddrSwizzleMode"/>'s modes. Made once per GPU
     /// from its <c>GB_ADDR_CONFIG</c>; nothing is allocated per layout or address.
@@ -175,10 +198,7 @@ namespace OsNet.Drivers.Amd.Gfx
         /// </summary>
         public SurfaceLayout Layout(AddrSwizzleMode mode, uint bytesPerElement, uint width, uint height, uint layers)
         {
-            if (bytesPerElement is not (1 or 2 or 4 or 8 or 16))
-                throw new ArgumentException($"{bytesPerElement} bytes per element: addrlib lays out 1, 2, 4, 8 or 16", nameof(bytesPerElement));
-            if (width == 0 || height == 0 || layers == 0)
-                throw new ArgumentException($"an empty image ({width}x{height}, {layers} layers)", nameof(width));
+            CheckImage(bytesPerElement, width, height, layers);
             int elementLog2 = BitOperations.Log2(bytesPerElement);
 
             if (mode == AddrSwizzleMode.ADDR_SW_LINEAR)
@@ -210,6 +230,68 @@ namespace OsNet.Drivers.Amd.Gfx
             // Gfx11Lib::ComputeSurfaceInfoMacroTiled(), one mip level.
             return new SurfaceLayout(mode, bytesPerElement, width, height, layers, AlignUp(width, blockWidth), AlignUp(height, blockHeight),
                 blockWidth, blockHeight, 1u << blockLog2, _patterns, (m * ElementSizes + elementLog2) * PatternBits, blockLog2, xorMask);
+        }
+
+        /// <summary>
+        /// The mode RADV gives an optimal-tiling 2D image of one sample and one mip level on a GFX11 APU:
+        /// <c>Gfx11Lib::HwlGetPreferredSurfaceSetting()</c> with the inputs ac_surface.c's <c>gfx9_compute_surface()</c>
+        /// and <c>gfx9_get_preferred_swizzle_mode()</c> give it (opt4space; no 256 B blocks; no 256 KiB ones, banned on
+        /// APUs and for one sample). Refused (<see cref="ArgumentException"/>) where addrlib refuses, and outside that subset.
+        /// </summary>
+        /// <remarks>
+        /// <para>Only a depth format (always 64KB_Z_X) and <see cref="SurfaceUsage.Display"/> (no 4 KiB blocks, which
+        /// DCN cannot scan out; nothing above 8 bytes per element) change the choice: GFX11 does not read the texture
+        /// flag the other usages set.</para>
+        /// <para>Otherwise the candidate blocks, linear (only for a single row), 4 KiB and 64 KiB, are compared in that
+        /// order by the image's padded size: a bigger block replaces the choice when it takes at most 1.5 times the
+        /// bytes of the current one (opt4space's ratio, <c>Addr2BlockTypeWithinMemoryBudget()</c>). A 64 KiB block is
+        /// 64KB_R_X (R before D before Z), a 4 KiB one 4KB_D_X.</para>
+        /// </remarks>
+        public AddrSwizzleMode Preferred(SurfaceUsage usage, uint bytesPerElement, uint width, uint height, uint layers)
+        {
+            const SurfaceUsage all = SurfaceUsage.Color | SurfaceUsage.Depth | SurfaceUsage.Sampled | SurfaceUsage.Storage | SurfaceUsage.Display;
+            if (usage == 0 || (usage & ~all) != 0)
+                throw new ArgumentException($"usage {(int)usage}", nameof(usage));
+            CheckImage(bytesPerElement, width, height, layers);
+            bool display = (usage & SurfaceUsage.Display) != 0;
+            if ((usage & SurfaceUsage.Depth) != 0)
+            {
+                if ((usage & (SurfaceUsage.Color | SurfaceUsage.Storage | SurfaceUsage.Display)) != 0)
+                    throw new ArgumentException($"usage {usage}: a depth image is no colour, storage or scanout image here", nameof(usage));
+                if (bytesPerElement is not (2 or 4))
+                    throw new ArgumentException($"{bytesPerElement} bytes per element: depth formats without stencil take 2 or 4", nameof(bytesPerElement));
+                return AddrSwizzleMode.ADDR_SW_64KB_Z_X;
+            }
+            if (display && bytesPerElement > 8)
+                throw new ArgumentException($"{bytesPerElement} bytes per element: addrlib has no display mode above 8 (GetValidDisplaySwizzleModes())", nameof(bytesPerElement));
+
+            ulong chosenBytes = 0;
+            AddrSwizzleMode chosen = AddrSwizzleMode.ADDR_SW_LINEAR;
+            if (height == 1)
+                Consider(AddrSwizzleMode.ADDR_SW_LINEAR, AddrSwizzleMode.ADDR_SW_LINEAR);
+            if (!display)
+                Consider(AddrSwizzleMode.ADDR_SW_4KB_D_X, AddrSwizzleMode.ADDR_SW_4KB_D_X);
+            Consider(AddrSwizzleMode.ADDR_SW_64KB_D_X, AddrSwizzleMode.ADDR_SW_64KB_R_X);
+            return chosen;
+
+            // The block's size is measured in the mode addrlib measures it in, which lays out as the one chosen.
+            void Consider(AddrSwizzleMode measured, AddrSwizzleMode mode)
+            {
+                ulong bytes = Layout(measured, bytesPerElement, width, height, layers).SizeBytes;
+                if (chosenBytes == 0 || bytes * 2 <= chosenBytes * 3)
+                {
+                    chosenBytes = bytes;
+                    chosen = mode;
+                }
+            }
+        }
+
+        private static void CheckImage(uint bytesPerElement, uint width, uint height, uint layers)
+        {
+            if (bytesPerElement is not (1 or 2 or 4 or 8 or 16))
+                throw new ArgumentException($"{bytesPerElement} bytes per element: addrlib lays out 1, 2, 4, 8 or 16", nameof(bytesPerElement));
+            if (width == 0 || height == 0 || layers == 0)
+                throw new ArgumentException($"an empty image ({width}x{height}, {layers} layers)", nameof(width));
         }
 
         /// <summary><c>Gfx11Lib::GetSwizzlePatternInfo()</c> for a 2D image and one sample: Z and R share their patterns.</summary>

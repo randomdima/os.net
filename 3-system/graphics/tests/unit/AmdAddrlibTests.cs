@@ -69,17 +69,59 @@ namespace OsNet.Kernel.HostTests
             Assert.Equal((378, 42, 7154), (layouts, refusals, addresses));
         }
 
-        /// <summary>The modes addrlib prefers, asked as ac_surface.c asks for the census's images, are all modes the port lays out.</summary>
+        /// <summary>The port's preferred mode is addrlib's, asked as ac_surface.c asks it for RADV's images on a GFX11 APU.</summary>
         [Fact]
-        public void ThePortLaysOutEveryModeAddrlibPrefers()
+        public void PreferredModesAreRadvs()
         {
-            int count = 0;
+            var gpu = new Gfx11Surfaces(0x242);
+            int modes = 0, refusals = 0;
             foreach (string[] w in Lines("prefer"))
             {
-                Assert.True(Enum.IsDefined((AddrSwizzleMode)Number(w[^1])), string.Join(' ', w));
+                SurfaceUsage usage = Enum.Parse<SurfaceUsage>(w[1]);
+                uint bpe = Number(w[2]);
+                Assert.Equal(":", w[3]);
+                foreach (string image in w[4..])
+                {
+                    string[] parts = image.Split('=');
+                    string[] size = parts[0].Split('x');
+                    uint width = Number(size[0]), height = Number(size[1]), layers = Number(size[2]);
+                    if (parts[1] == "invalid")
+                    {
+                        Assert.Throws<ArgumentException>(() => gpu.Preferred(usage, bpe, width, height, layers));
+                        refusals++;
+                        continue;
+                    }
+                    AddrSwizzleMode mode = gpu.Preferred(usage, bpe, width, height, layers);
+                    Assert.Equal($"{w[1]} {bpe} {parts[0]}={parts[1]}", $"{w[1]} {bpe} {parts[0]}={(uint)mode}");
+                    modes++;
+                }
+            }
+            Assert.Equal((4416, 192), (modes, refusals));
+        }
+
+        /// <summary>RADV's colour images on GFX11 get no tile swizzle: addrlib's <c>Gfx11Lib::HwlComputePipeBankXor()</c> answers 0.</summary>
+        [Fact]
+        public void RadvsPipeBankXorIsZero()
+        {
+            int count = 0;
+            foreach (string[] w in Lines("pipebankxor"))
+            {
+                Assert.Equal(":", w[3]);
+                foreach (string index in w[4..])
+                    Assert.EndsWith("=0", index);
                 count++;
             }
-            Assert.Equal(10, count);
+            Assert.Equal(4, count);
+        }
+
+        [Fact]
+        public void PreferenceRefusesWhatItDoesNotModel()
+        {
+            var gpu = new Gfx11Surfaces(0x242);
+            Assert.Throws<ArgumentException>(() => gpu.Preferred(0, 4, 64, 64, 1));
+            Assert.Throws<ArgumentException>(() => gpu.Preferred(SurfaceUsage.Depth | SurfaceUsage.Color, 4, 64, 64, 1));
+            Assert.Throws<ArgumentException>(() => gpu.Preferred(SurfaceUsage.Depth, 8, 64, 64, 1));
+            Assert.Throws<ArgumentException>(() => gpu.Preferred(SurfaceUsage.Color, 3, 64, 64, 1));
         }
 
         private const string Notice = """
@@ -198,6 +240,7 @@ namespace OsNet.Kernel.HostTests
             {
                 SurfaceLayout layout = gpu.Layout(AddrSwizzleMode.ADDR_SW_64KB_R_X, 4, 640, 400, 2);
                 sum += layout.Offset(round % 640, round % 400, round & 1, round);
+                sum += (ulong)gpu.Preferred(SurfaceUsage.Color | SurfaceUsage.Sampled, 4, 1 + round % 300, 1 + round % 7, 1);
             }
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(0, allocated);
