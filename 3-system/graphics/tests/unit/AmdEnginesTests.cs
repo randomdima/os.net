@@ -429,7 +429,7 @@ namespace OsNet.Kernel.HostTests
         /// Every register the start wrote holds after the stop what it held before the start's first write, but for the
         /// requests, which start an operation and are not state: the hubs' invalidations, the L2 invalidation, the mailboxes.
         /// </summary>
-        private static void AssertPutBack(AmdGpuModel model)
+        internal static void AssertPutBack(AmdGpuModel model)
         {
             MmhubRegisters mm = model.Regs.Mmhub;
             GcRegisters gc = model.Regs.Gc;

@@ -183,6 +183,13 @@ namespace OsNet.Drivers.Amd
                 Indirect.Add(_pcieIndex / 4);
                 return Register(_pcieIndex / 4);
             }
+            if (address == Regs.Nbio.BIF_BX_PF0_RSMU_INDEX.Address)
+                return _rsmuIndex;
+            if (address == Regs.Nbio.BIF_BX_PF0_RSMU_DATA.Address)
+            {
+                Touched.Add(_rsmuIndex / 4);
+                return Values.TryGetValue(_rsmuIndex / 4, out uint port) ? port : 0;
+            }
             return Register(address);
         }
 
@@ -198,6 +205,8 @@ namespace OsNet.Drivers.Amd
                 return 1;
             if (address == Regs.Mmhub.MMVM_INVALIDATE_ENG_ACK(17).Address || address == Regs.Gc.GCVM_INVALIDATE_ENG_ACK(17).Address)
                 return Acknowledge ? 1u : 0;
+            if (IsBanked(address))
+                return BankOf(SelectedKey()).TryGetValue(address, out uint banked) ? banked : 0;
             return Values.TryGetValue(address, out uint value) ? value : 0;
         }
 
@@ -216,6 +225,17 @@ namespace OsNet.Drivers.Amd
                 Indirect.Add(_pcieIndex / 4);
                 Store(_pcieIndex / 4, value);
             }
+            else if (address == Regs.Nbio.BIF_BX_PF0_RSMU_INDEX.Address)
+                _rsmuIndex = value;
+            else if (address == Regs.Nbio.BIF_BX_PF0_RSMU_DATA.Address)
+            {
+                // The PCIe port's own space: recorded like any write, never through the BAR.
+                Touched.Add(_rsmuIndex / 4);
+                if (Recording)
+                    Writes.Add((_rsmuIndex / 4, value));
+                FoundBefore.TryAdd(_rsmuIndex / 4, Values.TryGetValue(_rsmuIndex / 4, out uint before) ? before : 0);
+                Values[_rsmuIndex / 4] = value;
+            }
             else
                 Store(address, value);
         }
@@ -230,9 +250,18 @@ namespace OsNet.Drivers.Amd
                 UnpoweredAccesses++;
                 return;
             }
-            Writes.Add((address, value));
+            if (Recording)
+                Writes.Add((address, value));
+            if (IsBanked(address))
+            {
+                int key = SelectedKey();
+                BankOf(key)[address] = value;
+                BankWritten(key, address, value);
+                return;
+            }
             FoundBefore.TryAdd(address, Values.TryGetValue(address, out uint before) ? before : 0);
             Values[address] = value;
+            QueueWritten(address, value);
             // The IH's overflow ends when the driver pulses WPTR_OVERFLOW_CLEAR.
             if (address == Regs.Osssys.IH_RB_CNTL.Address && (value & OsssysRegisters.IH_RB_CNTL__WPTR_OVERFLOW_CLEAR_MASK) != 0
                 && Values.TryGetValue(Regs.Osssys.IH_RB_WPTR.Address, out uint wptr))

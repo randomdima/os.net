@@ -201,6 +201,9 @@ namespace OsNet.Drivers.Hardware
             Write32(offset + 4, (uint)(value >> 32));
         }
 
+        /// <summary>One 64-bit store, for registers that must see both halves at once: AMD's 64-bit doorbells (amdgpu's <c>writeq</c>).</summary>
+        public void Write64Single(uint offset, ulong value) => Volatile.Write(ref *(ulong*)At(offset, 8), value);
+
         private byte* At(uint offset, uint width)
         {
             if (offset + width > length || offset % width != 0)

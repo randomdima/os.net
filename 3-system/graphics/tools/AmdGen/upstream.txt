@@ -14,9 +14,17 @@
 #   constants CLASS PATH [strip=P]   numeric defines named P+NAME, as CLASS.NAME
 #   golden CLASS BLOCK PATH          soc15_reg_golden tables of PATH as methods over BLOCK's registers
 #   pm4-opcodes PATH | pm4-packets PATH | sdma-packets PATH | mqds PATH
+#   isa CLASS PATH                   instruction encoders from AMD's machine-readable ISA XML (IsaGen)
+#   constants ... bits               also (1 << N) and NAME(x) ((x) << N) flags, the latter at x = 1
+#
+# A repo whose template has no {path} is one zip archive at the pinned release; its files are members, each pinned
+# by its own SHA-256.
 
 repo linux https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/plain/{path}?id={commit} c03c1a14507dfaf8b856c2608f9ac216021fc222 v7.3
 repo mesa https://gitlab.freedesktop.org/mesa/mesa/-/raw/{commit}/{path} 8e87a503ebd91408c88596d1b9eeb5f4c0b2088d mesa-26.2.6
+# AMD's machine-readable GPU ISA, GPUOpen's release of 2026-08-06 (https://gpuopen.com/machine-readable-isa/; the
+# "latest" link redirects here). Each XML names its licence: MIT.
+repo gpuopen https://gpuopen.com/download/{commit}.zip AMD_GPU_MR_ISA_XML_2026_08_06 2026-08-06
 
 file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_offset.h a2394677509a3415a9e6307d876cae9cd654a99275ab40b3027d983da26801f2
 file linux drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_sh_mask.h 83dd0060886da2927e3f722b992af208e4d41999b0740123a770a6561f060c94
@@ -53,6 +61,9 @@ file linux drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h 41b26a6310a042d1ed219006e88da
 file linux drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h 6837e9a7974f26bb3c27ab009d4be4e815440f00f3d56cfdabf1a8b03e12b7d5
 file linux drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu13_driver_if_v13_0_4.h 3b0f2ef64e6d297f975f6b1dda57b384bcdcfb58cd9396f4a9fa2474159dd81a
 file mesa src/amd/packets/cp_pm4_table_data_gfx11.json 4ebfbd418d5dea27af1f21fce03e8737a43117fd9645300f67b90781f751ca7d
+file linux drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.h c1916f7b6f1d316dfec85f7b1e8fd5dd9a9a07ace348d50fe828ff41a4fa0678
+# RDNA 3 (GFX11: gfx1100-gfx1103, the 780M's gfx1103 among them); RDNA 3.5 is gfx115x.
+file gpuopen amdgpu_isa_rdna3.xml 6eee5f8737172adf08c0e7d5994ea916e9555b9c23ccb9ec80d9ee38678733b4
 
 # GC 11.0.1 and 11.0.4, the two candidates (GPU-Device-Bringup.md §1). gfx_v11_0.c, gfxhub_v3_0.c, imu_v11_0.c and
 # sdma_v6_0.c all include gc_11_0_0 (SDMA 6's registers are GC's, on GC's bases: sdma_v6_0_get_reg_offset());
@@ -128,6 +139,11 @@ constants Mmhub301Defaults drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c strip=reg
 # The IH's source IDs: the memory hub's faults (gmc_v11_0_sw_init()) and the display's (irq_service_dcn314.c).
 constants VmcSources drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h strip=VMC_1_0__SRCID__
 constants DcnSources drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h strip=DCN_1_0__SRCID__
+# The graphics core's: the CP's end-of-pipe and faults (gfx_v11_0_sw_init()) and SDMA's trap (sdma_v6_0_sw_init()).
+constants GfxSources drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.h strip=GFX_11_0_0__SRCID__
+# The cache controls RELEASE_MEM and ACQUIRE_MEM carry (gfx_v11_0_ring_emit_fence(), gfx_v11_0_emit_mem_sync()); the
+# packets' other fields are Pm4's.
+constants Pm4Gcr drivers/gpu/drm/amd/amdgpu/nvd.h strip=PACKET3_ bits
 # The GC hub's L2 starting values (gfxhub_v3_0_init_cache_regs(); gfxhub_v3_0.c includes gc_11_0_0_default.h).
 constants Gc1100Defaults drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h strip=reg
 # The PSP's command buffer and mailbox (psp_gfx_if.h) and amdgpu's buffer sizes for it (amdgpu_psp.h); the command IDs
@@ -148,3 +164,6 @@ pm4-opcodes drivers/gpu/drm/amd/amdgpu/nvd.h
 pm4-packets src/amd/packets/cp_pm4_table_data_gfx11.json
 sdma-packets drivers/gpu/drm/amd/amdgpu/sdma_v6_0_0_pkt_open.h
 mqds drivers/gpu/drm/amd/include/v11_structs.h
+
+# The hand assembler's encoders (GPU-Device-Plan.md R7, §9): RDNA 3's encodings and the instructions selected.
+isa Rdna3 amdgpu_isa_rdna3.xml

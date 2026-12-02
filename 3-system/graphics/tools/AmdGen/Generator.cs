@@ -28,6 +28,11 @@ namespace OsNet.Tools.AmdGen
                 files.Add("Sdma.g.cs", PacketGen.Sdma(upstream, selection, sources));
             if (upstream.Mqds != null)
                 files.Add("Mqds.g.cs", MqdGen.Generate(upstream, sources));
+            foreach (IsaSet set in upstream.Isa)
+            {
+                files.Add($"{set.Class}.g.cs", IsaGen.Generate(set, selection, sources));
+                known.Add(set.Class);
+            }
             string stray = selection.Sections.FirstOrDefault(s => !known.Contains(s));
             if (stray != null)
                 throw new FormatException($"selection.txt: [{stray}] is no block, constant set or packet table of upstream.txt");

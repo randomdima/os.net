@@ -76,6 +76,9 @@ namespace OsNet.Drivers.Amd
         /// <summary>Start the PSP, the SMU and the graphics core's engines after R5's part (<c>gpu amd start --engines</c>).</summary>
         public bool Engines { get; init; }
 
+        /// <summary>Also start R7's kernel queues, SDMA0's ring and a compute queue (<c>gpu amd start --queues</c>); implies <see cref="Engines"/>.</summary>
+        public bool Queues { get; init; }
+
         /// <summary>The firmware the PSP loads; required with <see cref="Engines"/>.</summary>
         public GpuFirmware Firmware { get; init; }
 
@@ -85,6 +88,12 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>The pinned system-memory block's size (<see cref="SystemMemoryHeap.DefaultBytes"/>; whole pages, at most the GART's).</summary>
         public ulong SystemMemoryBytes { get; init; } = SystemMemoryHeap.DefaultBytes;
+
+        /// <summary>These options for a start that finds the GPU as <paramref name="previous"/> says.</summary>
+        public AmdGpuOptions After(GpuHandOff previous) => new()
+        {
+            Engines = Engines, Queues = Queues, Firmware = Firmware, Previous = previous, Timeouts = Timeouts, SystemMemoryBytes = SystemMemoryBytes,
+        };
     }
 
     /// <summary>
@@ -158,6 +167,9 @@ namespace OsNet.Drivers.Amd
 
         public GfxhubV3_0 GfxHub { get; private set; }
 
+        /// <summary>R7's kernel queues, when started with <see cref="AmdGpuOptions.Queues"/>; else null.</summary>
+        public AmdQueues Queues { get; private set; }
+
         /// <summary>True when the GPU was found used by an earlier instance and was reset before the sequence.</summary>
         public bool Reinitialised { get; private set; }
 
@@ -222,6 +234,8 @@ namespace OsNet.Drivers.Amd
             PowerUp();
             StartGraphics(ip);
             Verify();
+            if (_options.Queues)
+                StartQueues();
             Running = true;
             _log.Line($"amdgpu: engines running: {_loaded.Count} images through the PSP, TMR {TmrBytes >> 20} MiB at carve-out 0x{TmrOffset:x}, " +
                       $"{_psp.Commands} PSP commands, {_smu.Messages} SMU messages");
@@ -309,6 +323,30 @@ namespace OsNet.Drivers.Amd
             _sdma.Start();
         }
 
+        /// <summary>
+        /// R7's queues, in <c>gfx_v11_0_cp_resume()</c>'s and <c>sdma_v6_0_start()</c>'s order: the CP's doorbell ranges, SDMA's
+        /// context-empty interrupt, then SDMA0's ring and the compute queue, each ring-tested.
+        /// </summary>
+        private void StartQueues()
+        {
+            IDoorbells doorbells = _gpu.Doorbells ?? throw new BringUpStoppedException("the nucleus refused to map the doorbell BAR (BAR 2)");
+            _gfx.SetDoorbellRanges();
+            _sdma.EnableContextEmptyInterrupt();
+            SdmaRing sdma = SdmaRing.Create(_gpu.SystemMemory, _sdma, 0, doorbells, _log);
+            ComputeQueue compute;
+            try
+            {
+                compute = ComputeQueue.Create(_gpu.SystemMemory, _gfx, ComputeQueue.DefaultSlot, doorbells, _log);
+            }
+            catch
+            {
+                sdma.Dispose();
+                throw;
+            }
+            Queues = new AmdQueues(_log, _gpu.Nbio, sdma, compute);
+            Queues.Start(_gpu.Interrupts);
+        }
+
         /// <summary>The success test: RLC booted, CP unhalted and idle, every SDMA engine unhalted and idle.</summary>
         private void Verify()
         {
@@ -352,6 +390,12 @@ namespace OsNet.Drivers.Amd
                 }
             }
             _log.Line("amdgpu: engines: stopping (amdgpu_device_ip_suspend: SDMA, GFX, SMU, PSP)");
+            if (Queues != null)
+                Step("the compute queue's dequeue", () =>
+                {
+                    if (!Queues.Stop(_timeouts.Handshake))
+                        throw new BringUpStoppedException("the compute queue stayed on its slot");
+                });
             if (_sdmaStarted)
                 Step("SDMA's halt", _sdma.Halt);
             if (_cpStarted)
@@ -373,6 +417,7 @@ namespace OsNet.Drivers.Amd
                 {
                     _images?.Dispose();
                     _private?.Dispose();
+                    Queues?.Dispose();
                 }
                 else
                     _log.Line("amdgpu: engines: an engine did not halt: its system memory stays mapped and allocated, never reused");
@@ -439,6 +484,11 @@ namespace OsNet.Drivers.Amd
                 {
                     (bool halted, bool idle, uint status) = _sdma.State(i);
                     yield return $"sdma{i}: {(halted ? "halted" : "running")}, {(idle ? "idle" : "busy")} (0x{status:x8})";
+                }
+                if (Queues != null)
+                {
+                    foreach (string line in Queues.Describe())
+                        yield return line;
                 }
             }
         }

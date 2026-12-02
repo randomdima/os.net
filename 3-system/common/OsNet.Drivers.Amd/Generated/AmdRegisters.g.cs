@@ -7,6 +7,8 @@
 //   linux v7.3 drivers/gpu/drm/amd/amdgpu/mmhub_v3_0_1.c: Copyright 2022 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/vmc/irqsrcs_vmc_1_0.h: Copyright 2017 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/dcn/irqsrcs_dcn_1_0.h: Copyright 2017 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.h: Copyright 2021 Advanced Micro Devices, Inc.
+//   linux v7.3 drivers/gpu/drm/amd/amdgpu/nvd.h: Copyright 2019 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h: Copyright 2021 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h: Copyright 2017 Advanced Micro Devices, Inc.
 //   linux v7.3 drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h: Copyright 2016 Advanced Micro Devices, Inc.
@@ -92,12 +94,47 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint OTG4_VERTICAL_INTERRUPT0_CONTROL = 0x00000021;    // :706
     }
 
+    /// <summary>Constants from drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.h.</summary>
+    public static class GfxSources
+    {
+        public const uint SDMA_TRAP = 0x00000031;    // :33
+        public const uint SDMA_QUEUE_HANG = 0x00000037;    // :39
+        public const uint CP_EOP_INTERRUPT = 0x000000B5;    // :57
+        public const uint CP_BAD_OPCODE_ERROR = 0x000000B7;    // :58
+        public const uint CP_PRIV_REG_FAULT = 0x000000B8;    // :59
+        public const uint CP_PRIV_INSTR_FAULT = 0x000000B9;    // :60
+    }
+
+    /// <summary>Constants from drivers/gpu/drm/amd/amdgpu/nvd.h.</summary>
+    public static class Pm4Gcr
+    {
+        public const uint RELEASE_MEM_GCR_SEQ = 0x00400000;    // :366
+        public const uint RELEASE_MEM_GCR_GL2_WB = 0x00200000;    // :365
+        public const uint RELEASE_MEM_GCR_GLM_INV = 0x00002000;    // :358
+        public const uint RELEASE_MEM_GCR_GLM_WB = 0x00001000;    // :357
+        public const uint ACQUIRE_MEM_GCR_CNTL_GL2_INV = 0x00004000;    // :487
+        public const uint ACQUIRE_MEM_GCR_CNTL_GL2_WB = 0x00008000;    // :488
+        public const uint ACQUIRE_MEM_GCR_CNTL_GLM_INV = 0x00000020;    // :473
+        public const uint ACQUIRE_MEM_GCR_CNTL_GLM_WB = 0x00000010;    // :472
+        public const uint ACQUIRE_MEM_GCR_CNTL_GL1_INV = 0x00000200;    // :477
+        public const uint ACQUIRE_MEM_GCR_CNTL_GLV_INV = 0x00000100;    // :476
+        public const uint ACQUIRE_MEM_GCR_CNTL_GLK_INV = 0x00000080;    // :475
+        public const uint ACQUIRE_MEM_GCR_CNTL_GLI_INV = 0x00000001;    // :458
+    }
+
     /// <summary>Constants from drivers/gpu/drm/amd/include/asic_reg/gc/gc_11_0_0_default.h.</summary>
     public static class Gc1100Defaults
     {
         public const uint GCVM_L2_CNTL3_DEFAULT = 0x80120007;    // :1256
         public const uint GCVM_L2_CNTL4_DEFAULT = 0x000000C1;    // :1277
         public const uint GCVM_L2_CNTL5_DEFAULT = 0x00003FE0;    // :1283
+        public const uint CP_HQD_EOP_CONTROL_DEFAULT = 0x00000006;    // :2122
+        public const uint CP_HQD_PQ_DOORBELL_CONTROL_DEFAULT = 0x00000000;    // :2096
+        public const uint CP_MQD_CONTROL_DEFAULT = 0x00000100;    // :2117
+        public const uint CP_HQD_PQ_CONTROL_DEFAULT = 0x00308509;    // :2097
+        public const uint CP_HQD_PQ_RPTR_DEFAULT = 0x00000000;    // :2091
+        public const uint CP_HQD_PERSISTENT_STATE_DEFAULT = 0x0BE05501;    // :2085
+        public const uint CP_HQD_IB_CONTROL_DEFAULT = 0x00300000;    // :2101
     }
 
     /// <summary>Constants from drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h.</summary>

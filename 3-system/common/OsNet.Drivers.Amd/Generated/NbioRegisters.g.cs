@@ -44,6 +44,8 @@ namespace OsNet.Drivers.Amd.Registers
         public readonly Register GDC0_BIF_CSDMA_DOORBELL_RANGE;    // 7.7.0, 7.7.1: base 3 0x4F0AFB
         public readonly Register BIF_BX0_PCIE_INDEX2;    // 7.7.0, 7.7.1: base 0 0x000E
         public readonly Register BIF_BX0_PCIE_DATA2;    // 7.7.0, 7.7.1: base 0 0x000F
+        public readonly Register BIF_BX_PF0_RSMU_INDEX;    // 7.7.0, 7.7.1: base 1 0x0000
+        public readonly Register BIF_BX_PF0_RSMU_DATA;    // 7.7.0, 7.7.1: base 1 0x0001
 
         public const uint BIF0_PCIE_MST_CTRL_3__CI_SWUS_MAX_PAYLOAD_SIZE_MODE_MASK = 0x00000100;
         public const int BIF0_PCIE_MST_CTRL_3__CI_SWUS_MAX_PAYLOAD_SIZE_MODE__SHIFT = 8;
@@ -158,13 +160,16 @@ namespace OsNet.Drivers.Amd.Registers
             GDC0_BIF_CSDMA_DOORBELL_RANGE = Register.Resolve(layout[12], bases);
             BIF_BX0_PCIE_INDEX2 = Register.Resolve(layout[13], bases);
             BIF_BX0_PCIE_DATA2 = Register.Resolve(layout[14], bases);
+            BIF_BX_PF0_RSMU_INDEX = Register.Resolve(layout[15], bases);
+            BIF_BX_PF0_RSMU_DATA = Register.Resolve(layout[16], bases);
         }
 
         // 7.7.0, 7.7.1: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
         private static readonly uint[] Layout0 = new uint[]
         {
             0x054201C6, 0x0200012D, 0x0200012E, 0x02000106, 0x02000107, 0x020000C0, 0x020000C3, 0x02000015,
-            0x05008E20, 0x05008E11, 0x05008E12, 0x034F0AF2, 0x034F0AFB, 0x0000000E, 0x0000000F,
+            0x05008E20, 0x05008E11, 0x05008E12, 0x034F0AF2, 0x034F0AFB, 0x0000000E, 0x0000000F, 0x01000000,
+            0x01000001,
         };
     }
 }

@@ -31,7 +31,7 @@ namespace OsNet.Tools.AmdGen
             w.Close();
             foreach (ConstantSet set in upstream.Constants)
             {
-                var defines = CDefines.Parse(sources.Text(set.Path), set.Path)
+                var defines = CDefines.Parse(sources.Text(set.Path), set.Path, set.Bits)
                     .Where(d => d.Name.StartsWith(set.Strip, StringComparison.Ordinal))
                     .ToDictionary(d => d.Name[set.Strip.Length..], d => d);
                 w.Line();

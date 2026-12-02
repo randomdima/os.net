@@ -203,5 +203,16 @@ namespace OsNet.Kernel.HostTests
             Assert.Equal(new[] { ("A", 0x10UL), ("D", 7UL) }, defines.Select(d => (d.Name, d.Value)));
             Assert.Throws<FormatException>(() => CDefines.Parse("#define A 1\n#define A 2\n", "t.h"));
         }
+
+        /// <summary>With <c>bits</c> (nvd.h's GCR controls), a single bit and a field macro at x = 1 are numbers too; other expressions are not.</summary>
+        [Fact]
+        public void BitsAreNumbersWhenAsked()
+        {
+            var defines = CDefines.Parse("#define B(x) ((x) << 2)\n#define C (1 << 3)\n#define\t\tE\t\t(1 << 22)\n#define F(x) ((x) << 2 | 1)\n#define G (2 << 3)\n", "t.h", bits: true);
+            Assert.Equal(new[] { ("B", 4UL), ("C", 8UL), ("E", 1UL << 22) }, defines.Select(d => (d.Name, d.Value)));
+            Upstream upstream = OsNet.Tools.AmdGen.Upstream.Parse("repo r https://example.org/{path}?id={commit} 0123456789abcdef0123456789abcdef01234567\nfile r t.h 00\nconstants X t.h strip=P_ bits\n");
+            Assert.True(upstream.Constants.Single().Bits);
+            Assert.Equal("P_", upstream.Constants.Single().Strip);
+        }
     }
 }

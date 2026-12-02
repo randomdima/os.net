@@ -15,7 +15,7 @@ namespace OsNet.Drivers.Amd.Registers
     {
         private readonly IRegisterSpace _bar;
         private readonly Lock _indirect = new Lock();
-        private readonly Register _index, _data;
+        private readonly Register _index, _data, _portIndex, _portData;
 
         /// <param name="bar">BAR 5, the registers, <paramref name="barLength"/> bytes of it.</param>
         public AmdMmio(IRegisterSpace bar, uint barLength, NbioRegisters nbio)
@@ -24,6 +24,40 @@ namespace OsNet.Drivers.Amd.Registers
             BarLength = barLength;
             _index = nbio?.BIF_BX0_PCIE_INDEX2 ?? Register.Absent;
             _data = nbio?.BIF_BX0_PCIE_DATA2 ?? Register.Absent;
+            _portIndex = nbio?.BIF_BX_PF0_RSMU_INDEX ?? Register.Absent;
+            _portData = nbio?.BIF_BX_PF0_RSMU_DATA ?? Register.Absent;
+        }
+
+        /// <summary>
+        /// A register of NBIO's PCIe port space, which amdgpu reaches through the RSMU index/data pair with its byte address
+        /// (<c>RREG32_PCIE_PORT</c>: <c>amdgpu_device_pcie_port_rreg()</c>, <c>nbio_v7_7_get_pcie_port_index_offset()</c>).
+        /// </summary>
+        public uint ReadPort(Register register)
+        {
+            lock (_indirect)
+            {
+                SelectPort(register);
+                return _bar.Read32((uint)_portData.ByteOffset);
+            }
+        }
+
+        /// <summary><c>amdgpu_device_pcie_port_wreg()</c>: the index, read back, the data, read back.</summary>
+        public void WritePort(Register register, uint value)
+        {
+            lock (_indirect)
+            {
+                SelectPort(register);
+                _bar.Write32((uint)_portData.ByteOffset, value);
+                _bar.Read32((uint)_portData.ByteOffset);
+            }
+        }
+
+        private void SelectPort(Register register)
+        {
+            if (!register.IsPresent || !IsDirect(_portIndex) || !IsDirect(_portData) || register.ByteOffset > uint.MaxValue)
+                throw new InvalidOperationException($"register {register} is not reachable through the RSMU_INDEX/DATA pair");
+            _bar.Write32((uint)_portIndex.ByteOffset, (uint)register.ByteOffset);
+            _bar.Read32((uint)_portIndex.ByteOffset);
         }
 
         public uint BarLength { get; }

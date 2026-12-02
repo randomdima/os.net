@@ -9,11 +9,11 @@ namespace OsNet.Drivers.Amd.Gfx
     /// GC 11.0.1's graphics core as <c>gfx_v11_0_hw_init()</c> starts it under PSP loading, up to the CP running with no
     /// queue (GPU-Device-Bringup.md steps 33-38): the RLC's autoload awaited, golden settings, VMID 0's shader memory
     /// configuration, the save/restore machine, and the CP's micro engines unhalted. The GC hub (step 34) is
-    /// <see cref="Memory.GfxhubV3_0"/>'s; queues, doorbells and rings are R7's.
+    /// <see cref="Memory.GfxhubV3_0"/>'s. R7 adds what its compute queue needs: the doorbell ranges, a queue bound
+    /// directly to its slot, its EOP interrupt, and the resets of a hung queue or pipe (<see cref="ComputeQueue"/>).
     /// </summary>
     /// <remarks>
-    /// <para>Left for the queues that use them (R7, R10), with the reason each is not needed by a CP with no queue:
-    /// the CP's doorbell ranges (<c>gfx_v11_0_cp_set_doorbell_range()</c>: which doorbells the CP listens to); the RLC's
+    /// <para>Left for the graphics ring (R10), with the reason each is not needed by the compute queue: the RLC's
     /// clear-state buffer (<c>gfx_v11_0_init_csb()</c>: the context state a graphics ring's <c>CLEAR_STATE</c> and the RLC's
     /// power-gating restore use; gating stays off, §3); and <c>gfx_v11_0_constants_init()</c>'s reads of the render
     /// backends and CUs, <c>DB_RING_CONTROL</c>, and the compute and GDS VMIDs 8-15, which os.net does not use (§4.4).</para>
@@ -132,6 +132,264 @@ namespace OsNet.Drivers.Amd.Gfx
             log.Request(gc.CP_MEC_CNTL, mmio.Read(gc.CP_MEC_CNTL) | GcRegisters.CP_MEC_CNTL__MEC_ME1_HALT_MASK | GcRegisters.CP_MEC_CNTL__MEC_ME2_HALT_MASK);
             RegisterLog.Delay(TimeSpan.FromMicroseconds(50));
         }
+
+        /// <summary>
+        /// <c>gfx_v11_0_cp_set_doorbell_range()</c>, which <c>gfx_v11_0_cp_resume()</c> sets before any queue: the doorbells the
+        /// graphics engine and the MEC listen to, as byte offsets into the aperture.
+        /// </summary>
+        public void SetDoorbellRanges()
+        {
+            log.Line("gfx: the CP's doorbell ranges (gfx_v11_0_cp_set_doorbell_range)");
+            log.Write(gc.CP_RB_DOORBELL_RANGE_LOWER, DoorbellIndex.Dword(DoorbellIndex.GfxRing0) << 2);
+            log.Write(gc.CP_RB_DOORBELL_RANGE_UPPER, DoorbellIndex.Dword(DoorbellIndex.GfxUserqueueEnd) << 2);
+            SetComputeDoorbellRange();
+        }
+
+        private void SetComputeDoorbellRange()
+        {
+            log.Write(gc.CP_MEC_DOORBELL_RANGE_LOWER, DoorbellIndex.Dword(DoorbellIndex.Kiq) << 2);
+            log.Write(gc.CP_MEC_DOORBELL_RANGE_UPPER, DoorbellIndex.Dword(DoorbellIndex.UserqueueEnd) << 2);
+        }
+
+        /// <summary>
+        /// <c>gfx_v11_0_set_compute_eop_interrupt_state(adev, 1, pipe, ENABLE)</c>: the pipe's end-of-pipe interrupt, which a
+        /// <c>RELEASE_MEM</c> with an interrupt raises through the IH. Per pipe, not per queue.
+        /// </summary>
+        public void EnableComputeEopInterrupt(int pipe)
+        {
+            const uint bits = GcRegisters.CP_ME1_PIPE_INT_CNTL__TIME_STAMP_INT_ENABLE_MASK | GcRegisters.CP_ME1_PIPE_INT_CNTL__GENERIC0_INT_ENABLE_MASK;
+            log.Modify(gc.CP_ME1_PIPE_INT_CNTL(pipe), bits, bits, $"CP_ME1_PIPE{pipe}_INT_CNTL");
+        }
+
+        /// <summary>
+        /// Binds a compute queue to its hardware slot directly, as amdgpu binds its KIQ (Bringup step 39): under
+        /// <c>GRBM_GFX_CNTL</c>'s selection of the slot (<c>soc21_grbm_select()</c>), <c>gfx_v11_0_kiq_init_register()</c>'s
+        /// writes of the MQD's values into the HQD's registers, the queue activated last.
+        /// </summary>
+        /// <remarks>
+        /// The HQD's registers are banked by the selection, which <see cref="RegisterLog.PutBack"/> would not repeat, so they
+        /// are written as requests: stopping dequeues the queue (<see cref="DequeueComputeQueue"/>) instead of writing them
+        /// back. The selection is one at a time (amdgpu's <c>srbm_mutex</c>) and always ends back at 0.
+        /// </remarks>
+        public void BindComputeQueue(QueueSlot slot, in Queues.V11ComputeMqd mqd)
+        {
+            log.Line($"gfx: compute queue {slot} bound directly (gfx_v11_0_kiq_init_register)");
+            lock (_selection)
+            {
+                Select(slot);
+                try
+                {
+                    log.Modify(gc.CP_PQ_WPTR_POLL_CNTL, GcRegisters.CP_PQ_WPTR_POLL_CNTL__EN_MASK, 0);
+                    log.Request(gc.CP_HQD_EOP_BASE_ADDR, mqd.cp_hqd_eop_base_addr_lo);
+                    log.Request(gc.CP_HQD_EOP_BASE_ADDR_HI, mqd.cp_hqd_eop_base_addr_hi);
+                    log.Request(gc.CP_HQD_EOP_CONTROL, mqd.cp_hqd_eop_control);
+                    log.Request(gc.CP_HQD_PQ_DOORBELL_CONTROL, mqd.cp_hqd_pq_doorbell_control);
+                    if ((log.Inspect(gc.CP_HQD_ACTIVE) & GcRegisters.CP_HQD_ACTIVE__ACTIVE_MASK) != 0)
+                    {
+                        log.Line("  the slot's queue is active: dequeued first");
+                        log.Request(gc.CP_HQD_DEQUEUE_REQUEST, 1);
+                        AwaitInactive(RegisterLog.HandshakeTimeout, throwOnTimeout: false);
+                        log.Request(gc.CP_HQD_DEQUEUE_REQUEST, mqd.cp_hqd_dequeue_request);
+                        log.Request(gc.CP_HQD_PQ_RPTR, mqd.cp_hqd_pq_rptr);
+                        log.Request(gc.CP_HQD_PQ_WPTR_LO, mqd.cp_hqd_pq_wptr_lo);
+                        log.Request(gc.CP_HQD_PQ_WPTR_HI, mqd.cp_hqd_pq_wptr_hi);
+                    }
+                    log.Request(gc.CP_MQD_BASE_ADDR, mqd.cp_mqd_base_addr_lo);
+                    log.Request(gc.CP_MQD_BASE_ADDR_HI, mqd.cp_mqd_base_addr_hi);
+                    log.Request(gc.CP_MQD_CONTROL, mqd.cp_mqd_control);
+                    log.Request(gc.CP_HQD_PQ_BASE, mqd.cp_hqd_pq_base_lo);
+                    log.Request(gc.CP_HQD_PQ_BASE_HI, mqd.cp_hqd_pq_base_hi);
+                    log.Request(gc.CP_HQD_PQ_CONTROL, mqd.cp_hqd_pq_control);
+                    log.Request(gc.CP_HQD_PQ_RPTR_REPORT_ADDR, mqd.cp_hqd_pq_rptr_report_addr_lo);
+                    log.Request(gc.CP_HQD_PQ_RPTR_REPORT_ADDR_HI, mqd.cp_hqd_pq_rptr_report_addr_hi);
+                    log.Request(gc.CP_HQD_PQ_WPTR_POLL_ADDR, mqd.cp_hqd_pq_wptr_poll_addr_lo);
+                    log.Request(gc.CP_HQD_PQ_WPTR_POLL_ADDR_HI, mqd.cp_hqd_pq_wptr_poll_addr_hi);
+                    SetComputeDoorbellRange();
+                    log.Request(gc.CP_HQD_PQ_DOORBELL_CONTROL, mqd.cp_hqd_pq_doorbell_control);
+                    log.Request(gc.CP_HQD_PQ_WPTR_LO, mqd.cp_hqd_pq_wptr_lo);
+                    log.Request(gc.CP_HQD_PQ_WPTR_HI, mqd.cp_hqd_pq_wptr_hi);
+                    log.Request(gc.CP_HQD_VMID, mqd.cp_hqd_vmid);
+                    log.Request(gc.CP_HQD_PERSISTENT_STATE, mqd.cp_hqd_persistent_state);
+                    log.Request(gc.CP_HQD_ACTIVE, mqd.cp_hqd_active);
+                    log.Modify(gc.CP_PQ_STATUS, GcRegisters.CP_PQ_STATUS__DOORBELL_ENABLE_MASK, GcRegisters.CP_PQ_STATUS__DOORBELL_ENABLE_MASK);
+                    log.Inspect(gc.CP_HQD_ACTIVE);
+                }
+                finally
+                {
+                    Select(default);
+                }
+            }
+        }
+
+        /// <summary>
+        /// <c>hqd_destroy_v11()</c>'s dequeue, how a queue is taken off its slot without MES: <paramref name="type"/>
+        /// (<see cref="DequeueType"/>) to <c>CP_HQD_DEQUEUE_REQUEST</c>, then <c>CP_HQD_ACTIVE</c> awaited clear.
+        /// </summary>
+        /// <returns>Whether the queue went inactive within <paramref name="timeout"/>.</returns>
+        public bool DequeueComputeQueue(QueueSlot slot, uint type, TimeSpan timeout)
+        {
+            log.Line($"gfx: dequeue compute queue {slot}, type {type} (hqd_destroy_v11)");
+            lock (_selection)
+            {
+                Select(slot);
+                try
+                {
+                    log.Request(gc.CP_HQD_DEQUEUE_REQUEST, type);
+                    return AwaitInactive(timeout, throwOnTimeout: false);
+                }
+                finally
+                {
+                    Select(default);
+                }
+            }
+        }
+
+        /// <summary>
+        /// <c>mes_v11_0_reset_queue_mmio()</c> for a compute queue, amdgpu's per-queue reset without MES's scheduler: in RLC
+        /// safe mode, under the slot's selection, <c>CP_HQD_DEQUEUE_REQUEST</c> 2 (reset waves) and
+        /// <c>SPI_COMPUTE_QUEUE_RESET</c>, then <c>CP_HQD_ACTIVE</c> awaited clear.
+        /// </summary>
+        /// <returns>Whether the queue went inactive within <paramref name="timeout"/>.</returns>
+        public bool ResetComputeQueue(QueueSlot slot, TimeSpan timeout)
+        {
+            log.Line($"gfx: reset compute queue {slot} (mes_v11_0_reset_queue_mmio)");
+            EnterSafeMode();
+            try
+            {
+                lock (_selection)
+                {
+                    Select(slot);
+                    try
+                    {
+                        log.Request(gc.CP_HQD_DEQUEUE_REQUEST, DequeueType.ResetWaves);
+                        log.Request(gc.SPI_COMPUTE_QUEUE_RESET, GcRegisters.SPI_COMPUTE_QUEUE_RESET__RESET_MASK);
+                        return AwaitInactive(timeout, throwOnTimeout: false);
+                    }
+                    finally
+                    {
+                        Select(default);
+                    }
+                }
+            }
+            finally
+            {
+                ExitSafeMode();
+            }
+        }
+
+        /// <summary>
+        /// <c>mes_v11_0_reset_compute_pipe_mmio()</c> on the F32 MEC (Bringup §2.7): the pipe's reset bit in
+        /// <c>CP_MEC_CNTL</c>, every HQD of the pipe made inactive (<c>mes_v11_0_clear_hqds_on_mec_pipe()</c>), the bit
+        /// cleared; amdgpu then trusts the ring test, not the MEC's program counter.
+        /// </summary>
+        public void ResetComputePipe(QueueSlot slot, int queuesPerPipe)
+        {
+            log.Line($"gfx: reset compute pipe {slot.Me}.{slot.Pipe} (mes_v11_0_reset_compute_pipe_mmio)");
+            uint pipeBit = slot.Me == 1 ? GcRegisters.CP_MEC_CNTL__MEC_ME1_PIPE0_RESET_MASK << slot.Pipe : GcRegisters.CP_MEC_CNTL__MEC_ME2_PIPE0_RESET_MASK << slot.Pipe;
+            EnterSafeMode();
+            try
+            {
+                lock (_selection)
+                {
+                    Select(slot);
+                    try
+                    {
+                        uint clean = log.Mmio.Read(gc.CP_MEC_CNTL) & ~pipeBit;
+                        log.Request(gc.CP_MEC_CNTL, clean | pipeBit);
+                        for (int q = 0; q < queuesPerPipe; q++)
+                        {
+                            Select(slot with { Queue = q });
+                            log.Request(gc.CP_HQD_ACTIVE, 0);
+                            log.Request(gc.CP_HQD_DEQUEUE_REQUEST, 0);
+                        }
+                        log.Request(gc.CP_MEC_CNTL, clean);
+                        log.Inspect(gc.CP_MEC1_INSTR_PNTR);
+                    }
+                    finally
+                    {
+                        Select(default);
+                    }
+                }
+            }
+            finally
+            {
+                ExitSafeMode();
+            }
+        }
+
+        /// <summary>Whether the slot's queue is active, under its selection.</summary>
+        public bool ComputeQueueActive(QueueSlot slot)
+        {
+            lock (_selection)
+            {
+                Select(slot);
+                try
+                {
+                    return (log.Mmio.Read(gc.CP_HQD_ACTIVE) & GcRegisters.CP_HQD_ACTIVE__ACTIVE_MASK) != 0;
+                }
+                finally
+                {
+                    Select(default);
+                }
+            }
+        }
+
+        private bool AwaitInactive(TimeSpan timeout, bool throwOnTimeout)
+        {
+            try
+            {
+                log.Await(gc.CP_HQD_ACTIVE, GcRegisters.CP_HQD_ACTIVE__ACTIVE_MASK, 0, timeout);
+                return true;
+            }
+            catch (BringUpStoppedException) when (!throwOnTimeout)
+            {
+                return false;
+            }
+        }
+
+        /// <summary><c>soc21_grbm_select(adev, me, pipe, queue, 0)</c>: which queue's banked registers the next accesses reach.</summary>
+        private void Select(QueueSlot slot)
+        {
+            uint value = Field.Set(0, GcRegisters.GRBM_GFX_CNTL__PIPEID_MASK, GcRegisters.GRBM_GFX_CNTL__PIPEID__SHIFT, (uint)slot.Pipe);
+            value = Field.Set(value, GcRegisters.GRBM_GFX_CNTL__MEID_MASK, GcRegisters.GRBM_GFX_CNTL__MEID__SHIFT, (uint)slot.Me);
+            value = Field.Set(value, GcRegisters.GRBM_GFX_CNTL__QUEUEID_MASK, GcRegisters.GRBM_GFX_CNTL__QUEUEID__SHIFT, (uint)slot.Queue);
+            log.Request(gc.GRBM_GFX_CNTL, value);
+        }
+
+        /// <summary>
+        /// <c>amdgpu_gfx_rlc_enter_safe_mode()</c>: with the RLC running and GC 11.0.1's clock-gating support
+        /// (<c>soc21_common_early_init()</c>'s <c>AMD_CG_SUPPORT_GFX_CGCG|MGCG</c>), <c>gfx_v11_0_set_safe_mode()</c>: the RLC
+        /// asked to hold the core's clocks while queues are reset, its acknowledgement awaited.
+        /// </summary>
+        private void EnterSafeMode()
+        {
+            if ((log.Mmio.Read(gc.RLC_CNTL) & GcRegisters.RLC_CNTL__RLC_ENABLE_F32_MASK) == 0)
+                return;
+            _safeMode = true;
+            log.Request(gc.RLC_SAFE_MODE, GcRegisters.RLC_SAFE_MODE__CMD_MASK | 1u << GcRegisters.RLC_SAFE_MODE__MESSAGE__SHIFT);
+            try
+            {
+                log.Await(gc.RLC_SAFE_MODE, GcRegisters.RLC_SAFE_MODE__CMD_MASK, 0);
+            }
+            catch (BringUpStoppedException)
+            {
+                // gfx_v11_0_set_safe_mode() waits usec_timeout and goes on either way.
+            }
+        }
+
+        /// <summary><c>gfx_v11_0_unset_safe_mode()</c>.</summary>
+        private void ExitSafeMode()
+        {
+            if (!_safeMode)
+                return;
+            _safeMode = false;
+            log.Request(gc.RLC_SAFE_MODE, GcRegisters.RLC_SAFE_MODE__CMD_MASK);
+        }
+
+        private bool _safeMode;
+
+        /// <summary>amdgpu's <c>srbm_mutex</c>: one <c>GRBM_GFX_CNTL</c> selection at a time.</summary>
+        private readonly System.Threading.Lock _selection = new System.Threading.Lock();
 
         /// <summary>The success test: the CP idle and unhalted, the RLC booted, the GRBM quiet.</summary>
         public GfxState ReadState()

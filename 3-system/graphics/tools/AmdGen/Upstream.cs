@@ -5,9 +5,18 @@ using System.Linq;
 namespace OsNet.Tools.AmdGen
 {
     /// <summary>A pinned upstream repository: files are fetched from <see cref="UrlTemplate"/> at <see cref="Commit"/>.</summary>
+    /// <remarks>
+    /// A template without <c>{path}</c> names one zip archive at the pinned release, whose members are the repository's
+    /// files (GPUOpen's machine-readable ISA).
+    /// </remarks>
     public sealed record Repo(string Name, string UrlTemplate, string Commit, string Tag)
     {
         public string Url(string path) => UrlTemplate.Replace("{commit}", Commit).Replace("{path}", path);
+
+        public bool IsArchive => !UrlTemplate.Contains("{path}", StringComparison.Ordinal);
+
+        /// <summary>The cache's directory name: a git commit's first 12 digits, a release's whole name.</summary>
+        public string CacheName => $"{Name}-{(Commit.Length == 40 && Commit.All(char.IsAsciiHexDigitLower) ? Commit[..12] : Commit)}";
     }
 
     public sealed record SourceFile(Repo Repo, string Path, string Sha256);
@@ -30,8 +39,14 @@ namespace OsNet.Tools.AmdGen
     /// <summary>One generated register class: an IP block (its discovery hardware ID) and its layouts.</summary>
     public sealed record Block(string Class, string HardwareId, IReadOnlyList<Layout> Layouts);
 
-    /// <summary>Plain numeric defines of one file (<c>#define [Strip]NAME value</c>), emitted as constants of <see cref="Class"/>.</summary>
-    public sealed record ConstantSet(string Class, string Path, string Strip);
+    /// <summary>
+    /// Plain numeric defines of one file (<c>#define [Strip]NAME value</c>), emitted as constants of <see cref="Class"/>;
+    /// with <see cref="Bits"/> also single-bit flags (<see cref="CDefines.Parse"/>).
+    /// </summary>
+    public sealed record ConstantSet(string Class, string Path, string Strip, bool Bits = false);
+
+    /// <summary>An ISA's encodings and the selected instructions from AMD's machine-readable ISA XML (<see cref="IsaGen"/>).</summary>
+    public sealed record IsaSet(string Class, string Path);
 
     /// <summary>
     /// upstream.txt: the pinned repositories and files, and what is generated from which. Line-oriented; '#' starts a
@@ -48,6 +63,7 @@ namespace OsNet.Tools.AmdGen
         public string Pm4Packets { get; private init; }
         public string SdmaPackets { get; private init; }
         public string Mqds { get; private init; }
+        public IReadOnlyList<IsaSet> Isa { get; private init; }
 
         public SourceFile File(string path)
             => Files.FirstOrDefault(f => f.Path == path) ?? throw new FormatException($"upstream: {path} is used but has no file line");
@@ -59,6 +75,7 @@ namespace OsNet.Tools.AmdGen
             var blocks = new List<Block>();
             var constants = new List<ConstantSet>();
             var golden = new List<GoldenSet>();
+            var isa = new List<IsaSet>();
             string pm4Opcodes = null, pm4Packets = null, sdma = null, mqds = null;
             List<Layout> layouts = null;
             List<OffsetSource> offsets = null;
@@ -96,8 +113,15 @@ namespace OsNet.Tools.AmdGen
                     case "fields" when w.Length == 2 && fields != null:
                         fields.Add(w[1]);
                         break;
-                    case "constants" when w.Length is 3 or 4:
-                        constants.Add(new ConstantSet(w[1], w[2], w.Length == 4 ? Option(w[3], "strip", Error) : ""));
+                    case "constants" when w.Length is >= 3 and <= 5:
+                        bool bits = w[^1] == "bits";
+                        int options = w.Length - 3 - (bits ? 1 : 0);
+                        if (options > 1)
+                            throw new FormatException(Error("not understood"));
+                        constants.Add(new ConstantSet(w[1], w[2], options == 1 ? Option(w[3], "strip", Error) : "", bits));
+                        break;
+                    case "isa" when w.Length == 3:
+                        isa.Add(new IsaSet(w[1], w[2]));
                         break;
                     case "golden" when w.Length == 4:
                         golden.Add(new GoldenSet(w[1], w[2], w[3]));
@@ -121,7 +145,7 @@ namespace OsNet.Tools.AmdGen
             var upstream = new Upstream
             {
                 Repos = repos, Files = files, Blocks = blocks, Constants = constants, Golden = golden,
-                Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds,
+                Pm4Opcodes = pm4Opcodes, Pm4Packets = pm4Packets, SdmaPackets = sdma, Mqds = mqds, Isa = isa,
             };
             foreach (string path in upstream.UsedPaths())
                 upstream.File(path);
@@ -133,6 +157,7 @@ namespace OsNet.Tools.AmdGen
             => Blocks.SelectMany(b => b.Layouts).SelectMany(l => l.Offsets.Select(o => o.Path).Concat(l.Fields))
                 .Concat(Constants.Select(c => c.Path))
                 .Concat(Golden.Select(g => g.Path))
+                .Concat(Isa.Select(i => i.Path))
                 .Concat(new[] { Pm4Opcodes, Pm4Packets, SdmaPackets, Mqds }.Where(p => p != null))
                 .Distinct();
 

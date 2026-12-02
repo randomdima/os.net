@@ -31,7 +31,7 @@ namespace OsNet.Drivers.Amd.Registers
         public static readonly TimeSpan HandshakeTimeout = TimeSpan.FromMilliseconds(100);
 
         private readonly Lock _lock = new Lock();
-        private readonly List<(Register Register, string Name, uint Found)> _found = [];
+        private readonly List<(Register Register, string Name, uint Found, bool Port)> _found = [];
         private readonly HashSet<uint> _touched = [];
 
         public AmdMmio Mmio => mmio;
@@ -74,7 +74,7 @@ namespace OsNet.Drivers.Amd.Registers
             lock (_lock)
             {
                 if (_touched.Add(register.Address))
-                    _found.Add((register, Short(name), before));
+                    _found.Add((register, Short(name), before, false));
             }
             mmio.Write(register, value);
             Writes++;
@@ -82,6 +82,25 @@ namespace OsNet.Drivers.Amd.Registers
             log($"  {Short(name)} ({register}): 0x{before:x8} -> 0x{value:x8}, reads 0x{back:x8}");
             if (((back ^ value) & mustHold) != 0)
                 throw new BringUpStoppedException($"{Short(name)} reads 0x{back:x8} after 0x{value:x8} was written (bits 0x{mustHold:x8} must hold)");
+        }
+
+        /// <summary><see cref="Modify"/> for a register of NBIO's PCIe port space (<see cref="AmdMmio.WritePort"/>), put back the same way.</summary>
+        public uint ModifyPort(Register register, uint mask, uint bits, [CallerArgumentExpression(nameof(register))] string name = null)
+        {
+            Reachable(register, name);
+            uint before = mmio.ReadPort(register), value = (before & ~mask) | (bits & mask);
+            lock (_lock)
+            {
+                if (_touched.Add(register.Address))
+                    _found.Add((register, Short(name), before, true));
+            }
+            mmio.WritePort(register, value);
+            Writes++;
+            uint back = mmio.ReadPort(register);
+            log($"  {Short(name)} ({register}, port): 0x{before:x8} -> 0x{value:x8}, reads 0x{back:x8}");
+            if (((back ^ value) & mask) != 0)
+                throw new BringUpStoppedException($"{Short(name)} reads 0x{back:x8} after 0x{value:x8} was written (bits 0x{mask:x8} must hold)");
+            return value;
         }
 
         /// <summary>Changes the bits of <paramref name="mask"/> to <paramref name="bits"/>' and keeps the rest (amdgpu's read, <c>REG_SET_FIELD</c>, write).</summary>
@@ -140,7 +159,7 @@ namespace OsNet.Drivers.Amd.Registers
         /// <summary>Writes back every register's found value, the last written first; returns how many.</summary>
         public int PutBack()
         {
-            (Register Register, string Name, uint Found)[] found;
+            (Register Register, string Name, uint Found, bool Port)[] found;
             lock (_lock)
             {
                 found = _found.ToArray();
@@ -149,8 +168,12 @@ namespace OsNet.Drivers.Amd.Registers
             }
             for (int i = found.Length - 1; i >= 0; i--)
             {
-                mmio.Write(found[i].Register, found[i].Found);
-                log($"  {found[i].Name} ({found[i].Register}) put back: 0x{found[i].Found:x8}, reads 0x{mmio.Read(found[i].Register):x8}");
+                (Register register, string name, uint value, bool port) = found[i];
+                if (port)
+                    mmio.WritePort(register, value);
+                else
+                    mmio.Write(register, value);
+                log($"  {name} ({register}) put back: 0x{value:x8}, reads 0x{(port ? mmio.ReadPort(register) : mmio.Read(register)):x8}");
             }
             return found.Length;
         }

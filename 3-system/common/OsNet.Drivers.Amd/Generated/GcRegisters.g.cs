@@ -176,6 +176,35 @@ namespace OsNet.Drivers.Amd.Registers
         public readonly Register CP_HQD_EOP_BASE_ADDR_HI;    // 11.0.1, 11.0.4: base 0 0x1FCF
         public readonly Register CP_HQD_EOP_CONTROL;    // 11.0.1, 11.0.4: base 0 0x1FD0
         public readonly Register CP_HQD_DEQUEUE_REQUEST;    // 11.0.1, 11.0.4: base 0 0x1FC1
+        public readonly Register CP_PQ_WPTR_POLL_CNTL;    // 11.0.1, 11.0.4: base 0 0x1E23
+        public readonly Register CP_PQ_STATUS;    // 11.0.1, 11.0.4: base 0 0x1E58
+        private readonly Register[] _CP_ME1_PIPE_INT_CNTL;    // 11.0.1, 11.0.4: units 0-3, the first base 0 0x1E25
+        public Register CP_ME1_PIPE_INT_CNTL(int unit) => _CP_ME1_PIPE_INT_CNTL[unit];
+        public int CP_ME1_PIPE_INT_CNTL_Count => _CP_ME1_PIPE_INT_CNTL.Length;
+        public readonly Register SPI_COMPUTE_QUEUE_RESET;    // 11.0.1, 11.0.4: base 0 0x1F73
+        public readonly Register RLC_SAFE_MODE;    // 11.0.1, 11.0.4: base 1 0x0980
+        public readonly Register RLC_CNTL;    // 11.0.1, 11.0.4: base 1 0x4C00
+        public readonly Register CP_MEC1_INSTR_PNTR;    // 11.0.1, 11.0.4: base 0 0x0F48
+        public readonly Register COMPUTE_PGM_LO;    // 11.0.1, 11.0.4: base 0 0x1BAC
+        public readonly Register COMPUTE_PGM_HI;    // 11.0.1, 11.0.4: base 0 0x1BAD
+        public readonly Register COMPUTE_PGM_RSRC1;    // 11.0.1, 11.0.4: base 0 0x1BB2
+        public readonly Register COMPUTE_PGM_RSRC2;    // 11.0.1, 11.0.4: base 0 0x1BB3
+        public readonly Register COMPUTE_PGM_RSRC3;    // 11.0.1, 11.0.4: base 0 0x1BC8
+        public readonly Register COMPUTE_NUM_THREAD_X;    // 11.0.1, 11.0.4: base 0 0x1BA7
+        public readonly Register COMPUTE_NUM_THREAD_Y;    // 11.0.1, 11.0.4: base 0 0x1BA8
+        public readonly Register COMPUTE_NUM_THREAD_Z;    // 11.0.1, 11.0.4: base 0 0x1BA9
+        public readonly Register COMPUTE_START_X;    // 11.0.1, 11.0.4: base 0 0x1BA4
+        public readonly Register COMPUTE_START_Y;    // 11.0.1, 11.0.4: base 0 0x1BA5
+        public readonly Register COMPUTE_START_Z;    // 11.0.1, 11.0.4: base 0 0x1BA6
+        public readonly Register COMPUTE_RESOURCE_LIMITS;    // 11.0.1, 11.0.4: base 0 0x1BB5
+        public readonly Register COMPUTE_TMPRING_SIZE;    // 11.0.1, 11.0.4: base 0 0x1BB8
+        private readonly Register[] _COMPUTE_STATIC_THREAD_MGMT_SE;    // 11.0.1, 11.0.4: units 0-7, the first base 0 0x1BB6
+        public Register COMPUTE_STATIC_THREAD_MGMT_SE(int unit) => _COMPUTE_STATIC_THREAD_MGMT_SE[unit];
+        public int COMPUTE_STATIC_THREAD_MGMT_SE_Count => _COMPUTE_STATIC_THREAD_MGMT_SE.Length;
+        private readonly Register[] _COMPUTE_USER_DATA_;    // 11.0.1, 11.0.4: units 0-15, the first base 0 0x1BE0
+        public Register COMPUTE_USER_DATA_(int unit) => _COMPUTE_USER_DATA_[unit];
+        public int COMPUTE_USER_DATA__Count => _COMPUTE_USER_DATA_.Length;
+        public readonly Register COMPUTE_DISPATCH_INITIATOR;    // 11.0.1, 11.0.4: base 0 0x1BA0
         private readonly Register[] _SDMA_F32_CNTL;    // 11.0.1, 11.0.4: units 0-1, the first base 1 0x589A
         public Register SDMA_F32_CNTL(int unit) => _SDMA_F32_CNTL[unit];
         public int SDMA_F32_CNTL_Count => _SDMA_F32_CNTL.Length;
@@ -245,6 +274,15 @@ namespace OsNet.Drivers.Amd.Registers
         private readonly Register[] _SDMA_QUEUE0_PREEMPT;    // 11.0.1, 11.0.4: units 0-1, the first base 0 0x00B0
         public Register SDMA_QUEUE0_PREEMPT(int unit) => _SDMA_QUEUE0_PREEMPT[unit];
         public int SDMA_QUEUE0_PREEMPT_Count => _SDMA_QUEUE0_PREEMPT.Length;
+        private readonly Register[] _SDMA_QUEUE_RESET_REQ;    // 11.0.1, 11.0.4: units 0-1, the first base 0 0x007B
+        public Register SDMA_QUEUE_RESET_REQ(int unit) => _SDMA_QUEUE_RESET_REQ[unit];
+        public int SDMA_QUEUE_RESET_REQ_Count => _SDMA_QUEUE_RESET_REQ.Length;
+        private readonly Register[] _SDMA_FREEZE;    // 11.0.1, 11.0.4: units 0-1, the first base 0 0x002B
+        public Register SDMA_FREEZE(int unit) => _SDMA_FREEZE[unit];
+        public int SDMA_FREEZE_Count => _SDMA_FREEZE.Length;
+        private readonly Register[] _SDMA_QUEUE0_CONTEXT_STATUS;    // 11.0.1, 11.0.4: units 0-1, the first base 0 0x0091
+        public Register SDMA_QUEUE0_CONTEXT_STATUS(int unit) => _SDMA_QUEUE0_CONTEXT_STATUS[unit];
+        public int SDMA_QUEUE0_CONTEXT_STATUS_Count => _SDMA_QUEUE0_CONTEXT_STATUS.Length;
 
         public const uint GRBM_STATUS__ME0PIPE0_CMDFIFO_AVAIL_MASK = 0x0000000F;
         public const int GRBM_STATUS__ME0PIPE0_CMDFIFO_AVAIL__SHIFT = 0;
@@ -1030,6 +1068,184 @@ namespace OsNet.Drivers.Amd.Registers
         public const int CP_HQD_DEQUEUE_REQUEST__IQ_REQ_PEND_EN__SHIFT = 9;
         public const uint CP_HQD_DEQUEUE_REQUEST__DEQUEUE_REQ_EN_MASK = 0x00000400;
         public const int CP_HQD_DEQUEUE_REQUEST__DEQUEUE_REQ_EN__SHIFT = 10;
+        public const uint CP_PQ_WPTR_POLL_CNTL__PERIOD_MASK = 0x000000FF;
+        public const int CP_PQ_WPTR_POLL_CNTL__PERIOD__SHIFT = 0;
+        public const uint CP_PQ_WPTR_POLL_CNTL__DISABLE_PEND_REQ_ONE_SHOT_MASK = 0x20000000;
+        public const int CP_PQ_WPTR_POLL_CNTL__DISABLE_PEND_REQ_ONE_SHOT__SHIFT = 29;
+        public const uint CP_PQ_WPTR_POLL_CNTL__POLL_ACTIVE_MASK = 0x40000000;
+        public const int CP_PQ_WPTR_POLL_CNTL__POLL_ACTIVE__SHIFT = 30;
+        public const uint CP_PQ_WPTR_POLL_CNTL__EN_MASK = 0x80000000;
+        public const int CP_PQ_WPTR_POLL_CNTL__EN__SHIFT = 31;
+        public const uint CP_PQ_STATUS__DOORBELL_UPDATED_MASK = 0x00000001;
+        public const int CP_PQ_STATUS__DOORBELL_UPDATED__SHIFT = 0;
+        public const uint CP_PQ_STATUS__DOORBELL_ENABLE_MASK = 0x00000002;
+        public const int CP_PQ_STATUS__DOORBELL_ENABLE__SHIFT = 1;
+        public const uint CP_PQ_STATUS__DOORBELL_UPDATED_EN_MASK = 0x00000004;
+        public const int CP_PQ_STATUS__DOORBELL_UPDATED_EN__SHIFT = 2;
+        public const uint CP_PQ_STATUS__DOORBELL_UPDATED_MODE_MASK = 0x00000008;
+        public const int CP_PQ_STATUS__DOORBELL_UPDATED_MODE__SHIFT = 3;
+        public const uint CP_ME1_PIPE_INT_CNTL__CMP_QUERY_STATUS_INT_ENABLE_MASK = 0x00001000;
+        public const int CP_ME1_PIPE_INT_CNTL__CMP_QUERY_STATUS_INT_ENABLE__SHIFT = 12;
+        public const uint CP_ME1_PIPE_INT_CNTL__DEQUEUE_REQUEST_INT_ENABLE_MASK = 0x00002000;
+        public const int CP_ME1_PIPE_INT_CNTL__DEQUEUE_REQUEST_INT_ENABLE__SHIFT = 13;
+        public const uint CP_ME1_PIPE_INT_CNTL__CP_ECC_ERROR_INT_ENABLE_MASK = 0x00004000;
+        public const int CP_ME1_PIPE_INT_CNTL__CP_ECC_ERROR_INT_ENABLE__SHIFT = 14;
+        public const uint CP_ME1_PIPE_INT_CNTL__SUA_VIOLATION_INT_ENABLE_MASK = 0x00008000;
+        public const int CP_ME1_PIPE_INT_CNTL__SUA_VIOLATION_INT_ENABLE__SHIFT = 15;
+        public const uint CP_ME1_PIPE_INT_CNTL__GPF_INT_ENABLE_MASK = 0x00010000;
+        public const int CP_ME1_PIPE_INT_CNTL__GPF_INT_ENABLE__SHIFT = 16;
+        public const uint CP_ME1_PIPE_INT_CNTL__WRM_POLL_TIMEOUT_INT_ENABLE_MASK = 0x00020000;
+        public const int CP_ME1_PIPE_INT_CNTL__WRM_POLL_TIMEOUT_INT_ENABLE__SHIFT = 17;
+        public const uint CP_ME1_PIPE_INT_CNTL__PRIV_REG_INT_ENABLE_MASK = 0x00800000;
+        public const int CP_ME1_PIPE_INT_CNTL__PRIV_REG_INT_ENABLE__SHIFT = 23;
+        public const uint CP_ME1_PIPE_INT_CNTL__OPCODE_ERROR_INT_ENABLE_MASK = 0x01000000;
+        public const int CP_ME1_PIPE_INT_CNTL__OPCODE_ERROR_INT_ENABLE__SHIFT = 24;
+        public const uint CP_ME1_PIPE_INT_CNTL__TIME_STAMP_INT_ENABLE_MASK = 0x04000000;
+        public const int CP_ME1_PIPE_INT_CNTL__TIME_STAMP_INT_ENABLE__SHIFT = 26;
+        public const uint CP_ME1_PIPE_INT_CNTL__RESERVED_BIT_ERROR_INT_ENABLE_MASK = 0x08000000;
+        public const int CP_ME1_PIPE_INT_CNTL__RESERVED_BIT_ERROR_INT_ENABLE__SHIFT = 27;
+        public const uint CP_ME1_PIPE_INT_CNTL__GENERIC2_INT_ENABLE_MASK = 0x20000000;
+        public const int CP_ME1_PIPE_INT_CNTL__GENERIC2_INT_ENABLE__SHIFT = 29;
+        public const uint CP_ME1_PIPE_INT_CNTL__GENERIC1_INT_ENABLE_MASK = 0x40000000;
+        public const int CP_ME1_PIPE_INT_CNTL__GENERIC1_INT_ENABLE__SHIFT = 30;
+        public const uint CP_ME1_PIPE_INT_CNTL__GENERIC0_INT_ENABLE_MASK = 0x80000000;
+        public const int CP_ME1_PIPE_INT_CNTL__GENERIC0_INT_ENABLE__SHIFT = 31;
+        public const uint SPI_COMPUTE_QUEUE_RESET__RESET_MASK = 0x00000001;
+        public const int SPI_COMPUTE_QUEUE_RESET__RESET__SHIFT = 0;
+        public const uint RLC_SAFE_MODE__CMD_MASK = 0x00000001;
+        public const int RLC_SAFE_MODE__CMD__SHIFT = 0;
+        public const uint RLC_SAFE_MODE__MESSAGE_MASK = 0x0000001E;
+        public const int RLC_SAFE_MODE__MESSAGE__SHIFT = 1;
+        public const uint RLC_SAFE_MODE__RESERVED1_MASK = 0x000000E0;
+        public const int RLC_SAFE_MODE__RESERVED1__SHIFT = 5;
+        public const uint RLC_SAFE_MODE__RESPONSE_MASK = 0x00000F00;
+        public const int RLC_SAFE_MODE__RESPONSE__SHIFT = 8;
+        public const uint RLC_SAFE_MODE__RESERVED_MASK = 0xFFFFF000;
+        public const int RLC_SAFE_MODE__RESERVED__SHIFT = 12;
+        public const uint RLC_CNTL__RLC_ENABLE_F32_MASK = 0x00000001;
+        public const int RLC_CNTL__RLC_ENABLE_F32__SHIFT = 0;
+        public const uint RLC_CNTL__FORCE_RETRY_MASK = 0x00000002;
+        public const int RLC_CNTL__FORCE_RETRY__SHIFT = 1;
+        public const uint RLC_CNTL__READ_CACHE_DISABLE_MASK = 0x00000004;
+        public const int RLC_CNTL__READ_CACHE_DISABLE__SHIFT = 2;
+        public const uint RLC_CNTL__RLC_STEP_F32_MASK = 0x00000008;
+        public const int RLC_CNTL__RLC_STEP_F32__SHIFT = 3;
+        public const uint RLC_CNTL__RESERVED_MASK = 0xFFFFFFF0;
+        public const int RLC_CNTL__RESERVED__SHIFT = 4;
+        public const uint COMPUTE_PGM_RSRC1__VGPRS_MASK = 0x0000003F;
+        public const int COMPUTE_PGM_RSRC1__VGPRS__SHIFT = 0;
+        public const uint COMPUTE_PGM_RSRC1__SGPRS_MASK = 0x000003C0;
+        public const int COMPUTE_PGM_RSRC1__SGPRS__SHIFT = 6;
+        public const uint COMPUTE_PGM_RSRC1__PRIORITY_MASK = 0x00000C00;
+        public const int COMPUTE_PGM_RSRC1__PRIORITY__SHIFT = 10;
+        public const uint COMPUTE_PGM_RSRC1__FLOAT_MODE_MASK = 0x000FF000;
+        public const int COMPUTE_PGM_RSRC1__FLOAT_MODE__SHIFT = 12;
+        public const uint COMPUTE_PGM_RSRC1__PRIV_MASK = 0x00100000;
+        public const int COMPUTE_PGM_RSRC1__PRIV__SHIFT = 20;
+        public const uint COMPUTE_PGM_RSRC1__DX10_CLAMP_MASK = 0x00200000;
+        public const int COMPUTE_PGM_RSRC1__DX10_CLAMP__SHIFT = 21;
+        public const uint COMPUTE_PGM_RSRC1__IEEE_MODE_MASK = 0x00800000;
+        public const int COMPUTE_PGM_RSRC1__IEEE_MODE__SHIFT = 23;
+        public const uint COMPUTE_PGM_RSRC1__BULKY_MASK = 0x01000000;
+        public const int COMPUTE_PGM_RSRC1__BULKY__SHIFT = 24;
+        public const uint COMPUTE_PGM_RSRC1__FP16_OVFL_MASK = 0x04000000;
+        public const int COMPUTE_PGM_RSRC1__FP16_OVFL__SHIFT = 26;
+        public const uint COMPUTE_PGM_RSRC1__WGP_MODE_MASK = 0x20000000;
+        public const int COMPUTE_PGM_RSRC1__WGP_MODE__SHIFT = 29;
+        public const uint COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK = 0x40000000;
+        public const int COMPUTE_PGM_RSRC1__MEM_ORDERED__SHIFT = 30;
+        public const uint COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK = 0x80000000;
+        public const int COMPUTE_PGM_RSRC1__FWD_PROGRESS__SHIFT = 31;
+        public const uint COMPUTE_PGM_RSRC2__SCRATCH_EN_MASK = 0x00000001;
+        public const int COMPUTE_PGM_RSRC2__SCRATCH_EN__SHIFT = 0;
+        public const uint COMPUTE_PGM_RSRC2__USER_SGPR_MASK = 0x0000003E;
+        public const int COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT = 1;
+        public const uint COMPUTE_PGM_RSRC2__TRAP_PRESENT_MASK = 0x00000040;
+        public const int COMPUTE_PGM_RSRC2__TRAP_PRESENT__SHIFT = 6;
+        public const uint COMPUTE_PGM_RSRC2__TGID_X_EN_MASK = 0x00000080;
+        public const int COMPUTE_PGM_RSRC2__TGID_X_EN__SHIFT = 7;
+        public const uint COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK = 0x00000100;
+        public const int COMPUTE_PGM_RSRC2__TGID_Y_EN__SHIFT = 8;
+        public const uint COMPUTE_PGM_RSRC2__TGID_Z_EN_MASK = 0x00000200;
+        public const int COMPUTE_PGM_RSRC2__TGID_Z_EN__SHIFT = 9;
+        public const uint COMPUTE_PGM_RSRC2__TG_SIZE_EN_MASK = 0x00000400;
+        public const int COMPUTE_PGM_RSRC2__TG_SIZE_EN__SHIFT = 10;
+        public const uint COMPUTE_PGM_RSRC2__TIDIG_COMP_CNT_MASK = 0x00001800;
+        public const int COMPUTE_PGM_RSRC2__TIDIG_COMP_CNT__SHIFT = 11;
+        public const uint COMPUTE_PGM_RSRC2__EXCP_EN_MSB_MASK = 0x00006000;
+        public const int COMPUTE_PGM_RSRC2__EXCP_EN_MSB__SHIFT = 13;
+        public const uint COMPUTE_PGM_RSRC2__LDS_SIZE_MASK = 0x00FF8000;
+        public const int COMPUTE_PGM_RSRC2__LDS_SIZE__SHIFT = 15;
+        public const uint COMPUTE_PGM_RSRC2__EXCP_EN_MASK = 0x7F000000;
+        public const int COMPUTE_PGM_RSRC2__EXCP_EN__SHIFT = 24;
+        public const uint COMPUTE_PGM_RSRC3__SHARED_VGPR_CNT_MASK = 0x0000000F;
+        public const int COMPUTE_PGM_RSRC3__SHARED_VGPR_CNT__SHIFT = 0;
+        public const uint COMPUTE_PGM_RSRC3__INST_PREF_SIZE_MASK = 0x000003F0;
+        public const int COMPUTE_PGM_RSRC3__INST_PREF_SIZE__SHIFT = 4;
+        public const uint COMPUTE_PGM_RSRC3__TRAP_ON_START_MASK = 0x00000400;
+        public const int COMPUTE_PGM_RSRC3__TRAP_ON_START__SHIFT = 10;
+        public const uint COMPUTE_PGM_RSRC3__TRAP_ON_END_MASK = 0x00000800;
+        public const int COMPUTE_PGM_RSRC3__TRAP_ON_END__SHIFT = 11;
+        public const uint COMPUTE_PGM_RSRC3__IMAGE_OP_MASK = 0x80000000;
+        public const int COMPUTE_PGM_RSRC3__IMAGE_OP__SHIFT = 31;
+        public const uint COMPUTE_NUM_THREAD_X__NUM_THREAD_FULL_MASK = 0x0000FFFF;
+        public const int COMPUTE_NUM_THREAD_X__NUM_THREAD_FULL__SHIFT = 0;
+        public const uint COMPUTE_NUM_THREAD_X__NUM_THREAD_PARTIAL_MASK = 0xFFFF0000;
+        public const int COMPUTE_NUM_THREAD_X__NUM_THREAD_PARTIAL__SHIFT = 16;
+        public const uint COMPUTE_NUM_THREAD_Y__NUM_THREAD_FULL_MASK = 0x0000FFFF;
+        public const int COMPUTE_NUM_THREAD_Y__NUM_THREAD_FULL__SHIFT = 0;
+        public const uint COMPUTE_NUM_THREAD_Y__NUM_THREAD_PARTIAL_MASK = 0xFFFF0000;
+        public const int COMPUTE_NUM_THREAD_Y__NUM_THREAD_PARTIAL__SHIFT = 16;
+        public const uint COMPUTE_NUM_THREAD_Z__NUM_THREAD_FULL_MASK = 0x0000FFFF;
+        public const int COMPUTE_NUM_THREAD_Z__NUM_THREAD_FULL__SHIFT = 0;
+        public const uint COMPUTE_NUM_THREAD_Z__NUM_THREAD_PARTIAL_MASK = 0xFFFF0000;
+        public const int COMPUTE_NUM_THREAD_Z__NUM_THREAD_PARTIAL__SHIFT = 16;
+        public const uint COMPUTE_RESOURCE_LIMITS__WAVES_PER_SH_MASK = 0x000003FF;
+        public const int COMPUTE_RESOURCE_LIMITS__WAVES_PER_SH__SHIFT = 0;
+        public const uint COMPUTE_RESOURCE_LIMITS__TG_PER_CU_MASK = 0x0000F000;
+        public const int COMPUTE_RESOURCE_LIMITS__TG_PER_CU__SHIFT = 12;
+        public const uint COMPUTE_RESOURCE_LIMITS__LOCK_THRESHOLD_MASK = 0x003F0000;
+        public const int COMPUTE_RESOURCE_LIMITS__LOCK_THRESHOLD__SHIFT = 16;
+        public const uint COMPUTE_RESOURCE_LIMITS__SIMD_DEST_CNTL_MASK = 0x00400000;
+        public const int COMPUTE_RESOURCE_LIMITS__SIMD_DEST_CNTL__SHIFT = 22;
+        public const uint COMPUTE_RESOURCE_LIMITS__FORCE_SIMD_DIST_MASK = 0x00800000;
+        public const int COMPUTE_RESOURCE_LIMITS__FORCE_SIMD_DIST__SHIFT = 23;
+        public const uint COMPUTE_RESOURCE_LIMITS__CU_GROUP_COUNT_MASK = 0x07000000;
+        public const int COMPUTE_RESOURCE_LIMITS__CU_GROUP_COUNT__SHIFT = 24;
+        public const uint COMPUTE_TMPRING_SIZE__WAVES_MASK = 0x00000FFF;
+        public const int COMPUTE_TMPRING_SIZE__WAVES__SHIFT = 0;
+        public const uint COMPUTE_TMPRING_SIZE__WAVESIZE_MASK = 0x07FFF000;
+        public const int COMPUTE_TMPRING_SIZE__WAVESIZE__SHIFT = 12;
+        public const uint COMPUTE_DISPATCH_INITIATOR__COMPUTE_SHADER_EN_MASK = 0x00000001;
+        public const int COMPUTE_DISPATCH_INITIATOR__COMPUTE_SHADER_EN__SHIFT = 0;
+        public const uint COMPUTE_DISPATCH_INITIATOR__PARTIAL_TG_EN_MASK = 0x00000002;
+        public const int COMPUTE_DISPATCH_INITIATOR__PARTIAL_TG_EN__SHIFT = 1;
+        public const uint COMPUTE_DISPATCH_INITIATOR__FORCE_START_AT_000_MASK = 0x00000004;
+        public const int COMPUTE_DISPATCH_INITIATOR__FORCE_START_AT_000__SHIFT = 2;
+        public const uint COMPUTE_DISPATCH_INITIATOR__ORDERED_APPEND_ENBL_MASK = 0x00000008;
+        public const int COMPUTE_DISPATCH_INITIATOR__ORDERED_APPEND_ENBL__SHIFT = 3;
+        public const uint COMPUTE_DISPATCH_INITIATOR__ORDERED_APPEND_MODE_MASK = 0x00000010;
+        public const int COMPUTE_DISPATCH_INITIATOR__ORDERED_APPEND_MODE__SHIFT = 4;
+        public const uint COMPUTE_DISPATCH_INITIATOR__USE_THREAD_DIMENSIONS_MASK = 0x00000020;
+        public const int COMPUTE_DISPATCH_INITIATOR__USE_THREAD_DIMENSIONS__SHIFT = 5;
+        public const uint COMPUTE_DISPATCH_INITIATOR__ORDER_MODE_MASK = 0x00000040;
+        public const int COMPUTE_DISPATCH_INITIATOR__ORDER_MODE__SHIFT = 6;
+        public const uint COMPUTE_DISPATCH_INITIATOR__SCALAR_L1_INV_VOL_MASK = 0x00000400;
+        public const int COMPUTE_DISPATCH_INITIATOR__SCALAR_L1_INV_VOL__SHIFT = 10;
+        public const uint COMPUTE_DISPATCH_INITIATOR__VECTOR_L1_INV_VOL_MASK = 0x00000800;
+        public const int COMPUTE_DISPATCH_INITIATOR__VECTOR_L1_INV_VOL__SHIFT = 11;
+        public const uint COMPUTE_DISPATCH_INITIATOR__RESERVED_MASK = 0x00001000;
+        public const int COMPUTE_DISPATCH_INITIATOR__RESERVED__SHIFT = 12;
+        public const uint COMPUTE_DISPATCH_INITIATOR__TUNNEL_ENABLE_MASK = 0x00002000;
+        public const int COMPUTE_DISPATCH_INITIATOR__TUNNEL_ENABLE__SHIFT = 13;
+        public const uint COMPUTE_DISPATCH_INITIATOR__RESTORE_MASK = 0x00004000;
+        public const int COMPUTE_DISPATCH_INITIATOR__RESTORE__SHIFT = 14;
+        public const uint COMPUTE_DISPATCH_INITIATOR__CS_W32_EN_MASK = 0x00008000;
+        public const int COMPUTE_DISPATCH_INITIATOR__CS_W32_EN__SHIFT = 15;
+        public const uint COMPUTE_DISPATCH_INITIATOR__AMP_SHADER_EN_MASK = 0x00010000;
+        public const int COMPUTE_DISPATCH_INITIATOR__AMP_SHADER_EN__SHIFT = 16;
+        public const uint COMPUTE_DISPATCH_INITIATOR__DISABLE_DISP_PREMPT_EN_MASK = 0x00020000;
+        public const int COMPUTE_DISPATCH_INITIATOR__DISABLE_DISP_PREMPT_EN__SHIFT = 17;
         public const uint SDMA_F32_CNTL__HALT_MASK = 0x00000001;
         public const int SDMA_F32_CNTL__HALT__SHIFT = 0;
         public const uint SDMA_F32_CNTL__TH0_CHECKSUM_CLR_MASK = 0x00000100;
@@ -1226,6 +1442,52 @@ namespace OsNet.Drivers.Amd.Registers
         public const int SDMA_QUEUE0_IB_CNTL__CMD_VMID__SHIFT = 16;
         public const uint SDMA_QUEUE0_PREEMPT__IB_PREEMPT_MASK = 0x00000001;
         public const int SDMA_QUEUE0_PREEMPT__IB_PREEMPT__SHIFT = 0;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE0_RESET_MASK = 0x00000001;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE0_RESET__SHIFT = 0;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE1_RESET_MASK = 0x00000002;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE1_RESET__SHIFT = 1;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE2_RESET_MASK = 0x00000004;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE2_RESET__SHIFT = 2;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE3_RESET_MASK = 0x00000008;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE3_RESET__SHIFT = 3;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE4_RESET_MASK = 0x00000010;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE4_RESET__SHIFT = 4;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE5_RESET_MASK = 0x00000020;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE5_RESET__SHIFT = 5;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE6_RESET_MASK = 0x00000040;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE6_RESET__SHIFT = 6;
+        public const uint SDMA_QUEUE_RESET_REQ__QUEUE7_RESET_MASK = 0x00000080;
+        public const int SDMA_QUEUE_RESET_REQ__QUEUE7_RESET__SHIFT = 7;
+        public const uint SDMA_QUEUE_RESET_REQ__RESERVED_MASK = 0xFFFFFF00;
+        public const int SDMA_QUEUE_RESET_REQ__RESERVED__SHIFT = 8;
+        public const uint SDMA_FREEZE__PREEMPT_MASK = 0x00000001;
+        public const int SDMA_FREEZE__PREEMPT__SHIFT = 0;
+        public const uint SDMA_FREEZE__FREEZE_MASK = 0x00000010;
+        public const int SDMA_FREEZE__FREEZE__SHIFT = 4;
+        public const uint SDMA_FREEZE__FROZEN_MASK = 0x00000020;
+        public const int SDMA_FREEZE__FROZEN__SHIFT = 5;
+        public const uint SDMA_FREEZE__F32_FREEZE_MASK = 0x00000040;
+        public const int SDMA_FREEZE__F32_FREEZE__SHIFT = 6;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__SELECTED_MASK = 0x00000001;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__SELECTED__SHIFT = 0;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__USE_IB_MASK = 0x00000002;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__USE_IB__SHIFT = 1;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__IDLE_MASK = 0x00000004;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__IDLE__SHIFT = 2;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__EXPIRED_MASK = 0x00000008;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__EXPIRED__SHIFT = 3;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__EXCEPTION_MASK = 0x00000070;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__EXCEPTION__SHIFT = 4;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__CTXSW_ABLE_MASK = 0x00000080;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__CTXSW_ABLE__SHIFT = 7;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__PREEMPT_DISABLE_MASK = 0x00000400;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__PREEMPT_DISABLE__SHIFT = 10;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__RPTR_WB_IDLE_MASK = 0x00000800;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__RPTR_WB_IDLE__SHIFT = 11;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__WPTR_UPDATE_PENDING_MASK = 0x00001000;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__WPTR_UPDATE_PENDING__SHIFT = 12;
+        public const uint SDMA_QUEUE0_CONTEXT_STATUS__WPTR_UPDATE_FAIL_COUNT_MASK = 0x00FF0000;
+        public const int SDMA_QUEUE0_CONTEXT_STATUS__WPTR_UPDATE_FAIL_COUNT__SHIFT = 16;
 
         /// <summary>The registers of a Gc block, or null when there are no definitions for its version.</summary>
         public static GcRegisters For(IpBlock block)
@@ -1368,29 +1630,55 @@ namespace OsNet.Drivers.Amd.Registers
             CP_HQD_EOP_BASE_ADDR_HI = Register.Resolve(layout[314], bases);
             CP_HQD_EOP_CONTROL = Register.Resolve(layout[315], bases);
             CP_HQD_DEQUEUE_REQUEST = Register.Resolve(layout[316], bases);
-            _SDMA_F32_CNTL = Register.Resolve(layout, 317, 2, bases);
-            _SDMA_CNTL = Register.Resolve(layout, 319, 2, bases);
-            _SDMA_STATUS_REG = Register.Resolve(layout, 321, 2, bases);
-            _SDMA_SEM_WAIT_FAIL_TIMER_CNTL = Register.Resolve(layout, 323, 2, bases);
-            _SDMA_UTCL1_CNTL = Register.Resolve(layout, 325, 2, bases);
-            _SDMA_UTCL1_PAGE = Register.Resolve(layout, 327, 2, bases);
-            _SDMA_WATCHDOG_CNTL = Register.Resolve(layout, 329, 2, bases);
-            _SDMA_QUEUE0_RB_CNTL = Register.Resolve(layout, 331, 2, bases);
-            _SDMA_QUEUE0_RB_BASE = Register.Resolve(layout, 333, 2, bases);
-            _SDMA_QUEUE0_RB_BASE_HI = Register.Resolve(layout, 335, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR = Register.Resolve(layout, 337, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_HI = Register.Resolve(layout, 339, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR = Register.Resolve(layout, 341, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_HI = Register.Resolve(layout, 343, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_ADDR_LO = Register.Resolve(layout, 345, 2, bases);
-            _SDMA_QUEUE0_RB_RPTR_ADDR_HI = Register.Resolve(layout, 347, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout, 349, 2, bases);
-            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout, 351, 2, bases);
-            _SDMA_QUEUE0_MINOR_PTR_UPDATE = Register.Resolve(layout, 353, 2, bases);
-            _SDMA_QUEUE0_DOORBELL = Register.Resolve(layout, 355, 2, bases);
-            _SDMA_QUEUE0_DOORBELL_OFFSET = Register.Resolve(layout, 357, 2, bases);
-            _SDMA_QUEUE0_IB_CNTL = Register.Resolve(layout, 359, 2, bases);
-            _SDMA_QUEUE0_PREEMPT = Register.Resolve(layout, 361, 2, bases);
+            CP_PQ_WPTR_POLL_CNTL = Register.Resolve(layout[317], bases);
+            CP_PQ_STATUS = Register.Resolve(layout[318], bases);
+            _CP_ME1_PIPE_INT_CNTL = Register.Resolve(layout, 319, 4, bases);
+            SPI_COMPUTE_QUEUE_RESET = Register.Resolve(layout[323], bases);
+            RLC_SAFE_MODE = Register.Resolve(layout[324], bases);
+            RLC_CNTL = Register.Resolve(layout[325], bases);
+            CP_MEC1_INSTR_PNTR = Register.Resolve(layout[326], bases);
+            COMPUTE_PGM_LO = Register.Resolve(layout[327], bases);
+            COMPUTE_PGM_HI = Register.Resolve(layout[328], bases);
+            COMPUTE_PGM_RSRC1 = Register.Resolve(layout[329], bases);
+            COMPUTE_PGM_RSRC2 = Register.Resolve(layout[330], bases);
+            COMPUTE_PGM_RSRC3 = Register.Resolve(layout[331], bases);
+            COMPUTE_NUM_THREAD_X = Register.Resolve(layout[332], bases);
+            COMPUTE_NUM_THREAD_Y = Register.Resolve(layout[333], bases);
+            COMPUTE_NUM_THREAD_Z = Register.Resolve(layout[334], bases);
+            COMPUTE_START_X = Register.Resolve(layout[335], bases);
+            COMPUTE_START_Y = Register.Resolve(layout[336], bases);
+            COMPUTE_START_Z = Register.Resolve(layout[337], bases);
+            COMPUTE_RESOURCE_LIMITS = Register.Resolve(layout[338], bases);
+            COMPUTE_TMPRING_SIZE = Register.Resolve(layout[339], bases);
+            _COMPUTE_STATIC_THREAD_MGMT_SE = Register.Resolve(layout, 340, 8, bases);
+            _COMPUTE_USER_DATA_ = Register.Resolve(layout, 348, 16, bases);
+            COMPUTE_DISPATCH_INITIATOR = Register.Resolve(layout[364], bases);
+            _SDMA_F32_CNTL = Register.Resolve(layout, 365, 2, bases);
+            _SDMA_CNTL = Register.Resolve(layout, 367, 2, bases);
+            _SDMA_STATUS_REG = Register.Resolve(layout, 369, 2, bases);
+            _SDMA_SEM_WAIT_FAIL_TIMER_CNTL = Register.Resolve(layout, 371, 2, bases);
+            _SDMA_UTCL1_CNTL = Register.Resolve(layout, 373, 2, bases);
+            _SDMA_UTCL1_PAGE = Register.Resolve(layout, 375, 2, bases);
+            _SDMA_WATCHDOG_CNTL = Register.Resolve(layout, 377, 2, bases);
+            _SDMA_QUEUE0_RB_CNTL = Register.Resolve(layout, 379, 2, bases);
+            _SDMA_QUEUE0_RB_BASE = Register.Resolve(layout, 381, 2, bases);
+            _SDMA_QUEUE0_RB_BASE_HI = Register.Resolve(layout, 383, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR = Register.Resolve(layout, 385, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_HI = Register.Resolve(layout, 387, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR = Register.Resolve(layout, 389, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_HI = Register.Resolve(layout, 391, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_ADDR_LO = Register.Resolve(layout, 393, 2, bases);
+            _SDMA_QUEUE0_RB_RPTR_ADDR_HI = Register.Resolve(layout, 395, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO = Register.Resolve(layout, 397, 2, bases);
+            _SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI = Register.Resolve(layout, 399, 2, bases);
+            _SDMA_QUEUE0_MINOR_PTR_UPDATE = Register.Resolve(layout, 401, 2, bases);
+            _SDMA_QUEUE0_DOORBELL = Register.Resolve(layout, 403, 2, bases);
+            _SDMA_QUEUE0_DOORBELL_OFFSET = Register.Resolve(layout, 405, 2, bases);
+            _SDMA_QUEUE0_IB_CNTL = Register.Resolve(layout, 407, 2, bases);
+            _SDMA_QUEUE0_PREEMPT = Register.Resolve(layout, 409, 2, bases);
+            _SDMA_QUEUE_RESET_REQ = Register.Resolve(layout, 411, 2, bases);
+            _SDMA_FREEZE = Register.Resolve(layout, 413, 2, bases);
+            _SDMA_QUEUE0_CONTEXT_STATUS = Register.Resolve(layout, 415, 2, bases);
         }
 
         // 11.0.1, 11.0.4: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
@@ -1435,13 +1723,20 @@ namespace OsNet.Drivers.Amd.Registers
             0x00001E8C, 0x00001DF1, 0x00001E8D, 0x00001F40, 0x00001FA9, 0x00001FAA, 0x00001FCB, 0x00001FAB,
             0x00001FAC, 0x00001FAD, 0x00001FB0, 0x00001FAE, 0x00001FAF, 0x00001FB1, 0x00001FB2, 0x00001FB3,
             0x00001FB4, 0x00001FB5, 0x00001FB6, 0x00001FB7, 0x00001FDF, 0x00001FE0, 0x00001FB8, 0x00001FBA,
-            0x00001FBE, 0x00001FCE, 0x00001FCF, 0x00001FD0, 0x00001FC1, 0x0100589A, 0x010058BA, 0x0000001C,
+            0x00001FBE, 0x00001FCE, 0x00001FCF, 0x00001FD0, 0x00001FC1, 0x00001E23, 0x00001E58, 0x00001E25,
+            0x00001E26, 0x00001E27, 0x00001E28, 0x00001F73, 0x01000980, 0x01004C00, 0x00000F48, 0x00001BAC,
+            0x00001BAD, 0x00001BB2, 0x00001BB3, 0x00001BC8, 0x00001BA7, 0x00001BA8, 0x00001BA9, 0x00001BA4,
+            0x00001BA5, 0x00001BA6, 0x00001BB5, 0x00001BB8, 0x00001BB6, 0x00001BB7, 0x00001BB9, 0x00001BBA,
+            0x00001BCB, 0x00001BCC, 0x00001BCD, 0x00001BCE, 0x00001BE0, 0x00001BE1, 0x00001BE2, 0x00001BE3,
+            0x00001BE4, 0x00001BE5, 0x00001BE6, 0x00001BE7, 0x00001BE8, 0x00001BE9, 0x00001BEA, 0x00001BEB,
+            0x00001BEC, 0x00001BED, 0x00001BEE, 0x00001BEF, 0x00001BA0, 0x0100589A, 0x010058BA, 0x0000001C,
             0x0000061C, 0x00000025, 0x00000625, 0x00000022, 0x00000622, 0x0000003C, 0x0000063C, 0x0000003F,
             0x0000063F, 0x0000002E, 0x0000062E, 0x00000080, 0x00000680, 0x00000081, 0x00000681, 0x00000082,
             0x00000682, 0x00000083, 0x00000683, 0x00000084, 0x00000684, 0x00000085, 0x00000685, 0x00000086,
             0x00000686, 0x00000089, 0x00000689, 0x00000088, 0x00000688, 0x000000B3, 0x000006B3, 0x000000B2,
             0x000006B2, 0x000000B5, 0x000006B5, 0x00000092, 0x00000692, 0x000000AB, 0x000006AB, 0x0000008A,
-            0x0000068A, 0x000000B0, 0x000006B0,
+            0x0000068A, 0x000000B0, 0x000006B0, 0x0000007B, 0x0000067B, 0x0000002B, 0x0000062B, 0x00000091,
+            0x00000691,
         };
     }
 }

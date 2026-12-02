@@ -16,8 +16,8 @@ namespace OsNet.Qemu
     /// fails; a file <c>put</c>, read back with <c>get</c> and removed, and one refused outside <c>/disk</c>; <c>log --follow</c>
     /// seeing a line that an <c>exec</c> logs; and the app swap: two builds of an app, uploaded and run one after the other
     /// on one boot, each answering with its own code, each instance unloaded after; <c>screen</c> saving a PNG; and
-    /// <c>exec "gpu firmware"</c> reading the device image's GPU firmware; and <c>exec "gpu amd dry-run --engines"</c>
-    /// running the AMD driver's sequence against its model with that firmware.
+    /// <c>exec "gpu firmware"</c> reading the device image's GPU firmware; and <c>exec "gpu amd dry-run --queues"</c>
+    /// running the AMD driver's sequence, engines and queues, against its model with that firmware.
     /// </summary>
     /// <param name="client">osnet-remote.dll, run with this process's dotnet.</param>
     /// <param name="swapApps">The app's two builds (4-apps/web/tests/apps/SwapApp, SwapAppChanged): one assembly name, other code.</param>
@@ -81,16 +81,18 @@ namespace OsNet.Qemu
         }
 
         /// <summary>
-        /// <c>exec "gpu amd dry-run --engines"</c>: the AMD driver's whole sequence, R6's engines and their stop included,
-        /// under the kernel's JIT against its model of the 780M with the image's own firmware (GPU-Device-Plan.md R6).
+        /// <c>exec "gpu amd dry-run --queues"</c>: the AMD driver's whole sequence, R6's engines, R7's queues and checks (the
+        /// hand-assembled kernel run by the model's shader core, both hung queues recovered) and the stop included, under
+        /// the kernel's JIT against its model of the 780M with the image's own firmware (GPU-Device-Plan.md R6, R7).
         /// </summary>
         private string CheckGpuDryRun(TextWriter report)
         {
-            RemoteClient.Result run = Client("exec", "gpu amd dry-run --engines");
+            RemoteClient.Result run = Client("exec", "gpu amd dry-run --queues");
             string last = run.Output.TrimEnd('\n').Split('\n')[^1];
-            if (run.ExitCode != 0 || !last.StartsWith("gpu: amd dry-run: engines running; ", StringComparison.Ordinal)
+            if (run.ExitCode != 0 || !last.StartsWith("gpu: amd dry-run: queues running; ", StringComparison.Ordinal)
+                || !last.Contains("queue checks 5 of 5 passed", StringComparison.Ordinal)
                 || !last.Contains("stopped, leaving EnginesStopped, 0 system-memory blocks kept; no protocol error", StringComparison.Ordinal))
-                return run.Describe("exec gpu amd dry-run --engines");
+                return run.Describe("exec gpu amd dry-run --queues");
             report.WriteLine($"qemu: osnet-remote: {last}");
             return null;
         }

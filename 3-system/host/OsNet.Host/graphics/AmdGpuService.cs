@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using OsNet.Drivers.Amd;
 using OsNet.Drivers.Amd.Discovery;
 using OsNet.Drivers.Amd.Firmware;
+using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Probe;
 using OsNet.Drivers.Amd.Registers;
@@ -18,10 +20,10 @@ using OsNet.Drivers.Pci;
 namespace OsNet.Host
 {
     /// <summary>
-    /// The AMD GPU driver's place in the host (GPU-Device-Plan.md R5, R6): it starts the driver on the machine's AMD
-    /// display controller when asked (<c>gpu amd start [--engines]</c>), or at boot with <c>Gpu.Amd=start</c> or
-    /// <c>Gpu.Amd=engines</c>, and stops it with the host, which puts back every register it wrote before a reload or a
-    /// reboot. It also keeps GPU-Device-Plan.md §4.3's marker: what earlier instances left in the GPU since the platform's
+    /// The AMD GPU driver's place in the host (GPU-Device-Plan.md R5-R7): it starts the driver on the machine's AMD
+    /// display controller when asked (<c>gpu amd start [--engines|--queues]</c>), or at boot with <c>Gpu.Amd=start</c>,
+    /// <c>Gpu.Amd=engines</c> or <c>Gpu.Amd=queues</c>, and stops it with the host, which puts back every register it
+    /// wrote before a reload or a reboot. It also keeps GPU-Device-Plan.md §4.3's marker: what earlier instances left in the GPU since the platform's
     /// last reset, handed to the next boot on a reload's command line (<see cref="PrepareForReload"/>).
     /// </summary>
     /// <remarks>
@@ -62,8 +64,10 @@ namespace OsNet.Host
         }
 
         /// <summary>Brings the driver up, printing each exchange to <paramref name="output"/> too; false if it did not come up.</summary>
-        public bool Start(TextWriter output, bool engines = false)
+        /// <param name="queues">R7's kernel queues too, which need the engines.</param>
+        public bool Start(TextWriter output, bool engines = false, bool queues = false)
         {
+            engines |= queues;
             lock (_lock)
             {
                 if (_gpu != null)
@@ -95,7 +99,7 @@ namespace OsNet.Host
                     output?.WriteLine($"gpu: amd: {_failure}");
                     return false;
                 }
-                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes() };
+                var options = new AmdGpuOptions { Engines = engines, Queues = queues, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes() };
                 try
                 {
                     _gpu = AmdGpu.Start(hardware, line =>
@@ -156,12 +160,17 @@ namespace OsNet.Host
             return GpuHandOffWord.Format(HandOff);
         }
 
+        /// <summary>How long the dry run lets a hung queue's fence wait: the model answers at once or never.</summary>
+        private static readonly TimeSpan DryRunHangTimeout = TimeSpan.FromMilliseconds(250);
+
         /// <summary>
         /// The whole sequence against the driver's model of the 780M (<see cref="SimulatedGpu"/>), never the GPU: every
-        /// exchange as the device would see it, then the stop. With <paramref name="fault"/>, one answer is made wrong.
+        /// exchange as the device would see it, with <paramref name="queues"/> R7's checks (SDMA, the hand kernel, both hung
+        /// queues recovered, bandwidth), then the stop. With <paramref name="fault"/>, one answer is made wrong.
         /// </summary>
-        public bool DryRun(TextWriter output, bool engines, string fault)
+        public bool DryRun(TextWriter output, bool engines, bool queues, string fault)
         {
+            engines |= queues;
             GpuFirmware firmware = null;
             if (engines && !LoadFirmware(output, out firmware))
                 return false;
@@ -173,7 +182,7 @@ namespace OsNet.Host
                     output.WriteLine($"gpu: amd dry-run: {refusal}");
                     return false;
                 }
-                var options = new AmdGpuOptions { Engines = engines, Firmware = firmware, SystemMemoryBytes = DryRunSystemMemoryBytes };
+                var options = new AmdGpuOptions { Engines = engines, Queues = queues, Firmware = firmware, SystemMemoryBytes = DryRunSystemMemoryBytes };
                 AmdGpu gpu;
                 try
                 {
@@ -185,11 +194,40 @@ namespace OsNet.Host
                                      $"{(model.Violations.Count == 0 ? "no protocol error" : string.Join("; ", model.Violations))}");
                     return false;
                 }
+                string checks = "";
+                if (queues)
+                {
+                    model.Interrupted = () => gpu.Interrupts.Drain();
+                    var outcomes = new List<QueueChecks.Outcome>();
+                    try
+                    {
+                        outcomes.Add(QueueChecks.Sdma(gpu, 64 << 10));
+                        outcomes.Add(QueueChecks.VectorAdd(gpu, 1024));
+                        outcomes.Add(QueueChecks.Hang(gpu, compute: false, DryRunHangTimeout));
+                        outcomes.Add(QueueChecks.Hang(gpu, compute: true, DryRunHangTimeout));
+                        outcomes.Add(QueueChecks.Bandwidth(gpu, 1 << 20));
+                    }
+                    catch (Exception e) when (e is BringUpStoppedException or InvalidOperationException or TimeoutException)
+                    {
+                        output.WriteLine($"gpu: amd dry-run: a check stopped: {e.Message}");
+                        outcomes.Add(new QueueChecks.Outcome(false, []));
+                    }
+                    foreach (QueueChecks.Outcome outcome in outcomes)
+                    {
+                        foreach (string line in outcome.Lines)
+                            output.WriteLine($"  {line}");
+                    }
+                    int passed = outcomes.Count(o => o.Passed);
+                    checks = $"queue checks {passed} of {outcomes.Count} passed ({model.Dispatches} dispatches, {model.InterruptsRaised} interrupts, " +
+                             $"{model.SdmaQueueResets + model.SdmaSoftResets + model.ComputeQueueResets + model.PipeResets} queue resets, {model.ModeTwoResets} mode-2); ";
+                    if (passed != outcomes.Count)
+                        model.Violations.Add("a queue check failed");
+                }
                 foreach (string line in gpu.Describe())
                     output.WriteLine($"  {line}");
                 gpu.Dispose();
-                output.WriteLine($"gpu: amd dry-run: {(engines ? "engines running" : "running")}; {model.PspCommands.Count} PSP commands, {model.SmuMessagesSent.Count} SMU messages; " +
-                                 $"stopped, leaving {gpu.LeftBehind}, {model.KeptBlocks} system-memory blocks kept; " +
+                output.WriteLine($"gpu: amd dry-run: {(queues ? "queues running" : engines ? "engines running" : "running")}; {model.PspCommands.Count} PSP commands, {model.SmuMessagesSent.Count} SMU messages; " +
+                                 $"{checks}stopped, leaving {gpu.LeftBehind}, {model.KeptBlocks} system-memory blocks kept; " +
                                  $"{(model.Violations.Count == 0 ? "no protocol error" : string.Join("; ", model.Violations))}");
                 return model.Violations.Count == 0;
             }
@@ -199,12 +237,27 @@ namespace OsNet.Host
             }
         }
 
-        /// <summary>One wrong answer for the dry run: <c>psp:COMMAND</c> (a non-zero status), <c>smu:MESSAGE</c> (rejected), <c>autoload</c>, <c>cp</c>.</summary>
+        /// <summary>
+        /// One wrong answer for the dry run: <c>psp:COMMAND</c> (a non-zero status), <c>smu:MESSAGE</c> (rejected),
+        /// <c>autoload</c>, <c>cp</c>; for the queues' hang checks, <c>sdma-reset</c> (the queue reset never completes, so
+        /// the soft reset), <c>dequeue</c> (the compute queue never leaves its slot, so the pipe reset), <c>pipe</c> (the
+        /// pipe stays dead, so mode 2).
+        /// </summary>
         private static string Inject(SimulatedGpu model, string fault)
         {
             string[] parts = fault.Split(':', 2);
             switch (parts[0])
             {
+                case "sdma-reset":
+                    model.SdmaQueueResetFails = true;
+                    return null;
+                case "dequeue":
+                    model.DequeueNeverCompletes = true;
+                    return null;
+                case "pipe":
+                    model.DequeueNeverCompletes = true;
+                    model.PipeResetFails = true;
+                    return null;
                 case "psp" when parts.Length == 2 && Enum.TryParse(parts[1], ignoreCase: true, out PspCommand command):
                     model.PspStatus[command] = 0xFFFF000A;
                     return null;
@@ -218,7 +271,8 @@ namespace OsNet.Host
                     model.CpNeverIdle = true;
                     return null;
                 default:
-                    return $"--fail={fault}: one of psp:{string.Join("|", Enum.GetNames<PspCommand>())}, smu:{string.Join("|", Enum.GetNames<SmuMessage>())}, autoload, cp";
+                    return $"--fail={fault}: one of psp:{string.Join("|", Enum.GetNames<PspCommand>())}, smu:{string.Join("|", Enum.GetNames<SmuMessage>())}, autoload, cp, " +
+                           "sdma-reset, dequeue, pipe";
             }
         }
 
@@ -255,16 +309,17 @@ namespace OsNet.Host
             PciFunctionInfo found = AmdGpuProbe.Find();
             if (found == null)
                 return ["no AMD GPU"];
-            return [$"{found}: not started{(_failure != null ? "; the last start stopped: " + _failure : "")} (gpu amd start [--engines], or Gpu.Amd=start|engines at boot); " +
+            return [$"{found}: not started{(_failure != null ? "; the last start stopped: " + _failure : "")} (gpu amd start [--engines|--queues], or Gpu.Amd=start|engines|queues at boot); " +
                     $"the GPU as earlier instances left it: {HandOff}"];
         }
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
             string mode = configuration["Gpu:Amd"];
-            bool engines = string.Equals(mode, "engines", StringComparison.OrdinalIgnoreCase);
+            bool queues = string.Equals(mode, "queues", StringComparison.OrdinalIgnoreCase);
+            bool engines = queues || string.Equals(mode, "engines", StringComparison.OrdinalIgnoreCase);
             if (engines || string.Equals(mode, "start", StringComparison.OrdinalIgnoreCase))
-                _ = Task.Run(() => Start(null, engines), CancellationToken.None);
+                _ = Task.Run(() => Start(null, engines, queues), CancellationToken.None);
             return Task.CompletedTask;
         }
 

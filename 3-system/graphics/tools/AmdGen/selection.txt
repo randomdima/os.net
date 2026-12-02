@@ -139,6 +139,33 @@ CP_HQD_EOP_BASE_ADDR
 CP_HQD_EOP_BASE_ADDR_HI
 CP_HQD_EOP_CONTROL *
 CP_HQD_DEQUEUE_REQUEST *
+CP_PQ_WPTR_POLL_CNTL *
+CP_PQ_STATUS *
+# The compute pipes' end-of-pipe interrupts (R7; gfx_v11_0_set_compute_eop_interrupt_state())
+CP_ME1_PIPE#_INT_CNTL *
+# A hung queue's reset without MES (R7; mes_v11_0_reset_queue_mmio(), mes_v11_0_reset_compute_pipe_mmio(),
+# gfx_v11_0_set_safe_mode())
+SPI_COMPUTE_QUEUE_RESET *
+RLC_SAFE_MODE *
+RLC_CNTL *
+CP_MEC1_INSTR_PNTR
+# A dispatch's shader registers, written by SET_SH_REG (R7's hand kernel; R8's pipelines)
+COMPUTE_PGM_LO
+COMPUTE_PGM_HI
+COMPUTE_PGM_RSRC1 *
+COMPUTE_PGM_RSRC2 *
+COMPUTE_PGM_RSRC3 *
+COMPUTE_NUM_THREAD_X *
+COMPUTE_NUM_THREAD_Y *
+COMPUTE_NUM_THREAD_Z *
+COMPUTE_START_X
+COMPUTE_START_Y
+COMPUTE_START_Z
+COMPUTE_RESOURCE_LIMITS *
+COMPUTE_TMPRING_SIZE *
+COMPUTE_STATIC_THREAD_MGMT_SE#
+COMPUTE_USER_DATA_#
+COMPUTE_DISPATCH_INITIATOR *
 # SDMA 6.0, per engine (step 41; sdma_v6_0_gfx_resume_instance(), sdma_v6_0_enable())
 SDMA#_F32_CNTL *
 SDMA#_CNTL *
@@ -163,6 +190,10 @@ SDMA#_QUEUE0_DOORBELL *
 SDMA#_QUEUE0_DOORBELL_OFFSET *
 SDMA#_QUEUE0_IB_CNTL *
 SDMA#_QUEUE0_PREEMPT *
+# A hung SDMA queue's reset (R7; mes_v11_0_reset_queue_mmio(), sdma_v6_0_soft_reset())
+SDMA#_QUEUE_RESET_REQ *
+SDMA#_FREEZE *
+SDMA#_QUEUE0_CONTEXT_STATUS *
 
 [MmhubRegisters]
 # The frame-buffer window and apertures, read and never written (step 10); R1's probe
@@ -238,6 +269,10 @@ GDC0_BIF_CSDMA_DOORBELL_RANGE *
 # The GPU's own SMN window, amdgpu's RREG32_PCIE
 BIF_BX0_PCIE_INDEX2
 BIF_BX0_PCIE_DATA2
+# The PCIe port window, amdgpu's RREG32_PCIE_PORT, through which SDMA's doorbell range is set (step 41;
+# nbio_v7_7_sdma_doorbell_range(), nbio_v7_7_get_pcie_port_index_offset())
+BIF_BX_PF0_RSMU_INDEX
+BIF_BX_PF0_RSMU_DATA
 
 [OsssysRegisters]
 # The one IH ring (steps 15-16; ih_v6_0_irq_init(), ih_v6_1_irq_init())
@@ -343,6 +378,38 @@ D1VGA_CONTROL *
 GCVM_L2_CNTL3_DEFAULT
 GCVM_L2_CNTL4_DEFAULT
 GCVM_L2_CNTL5_DEFAULT
+# A compute queue's MQD starting values (R7; gfx_v11_0_compute_mqd_init())
+CP_HQD_EOP_CONTROL_DEFAULT
+CP_HQD_PQ_DOORBELL_CONTROL_DEFAULT
+CP_MQD_CONTROL_DEFAULT
+CP_HQD_PQ_CONTROL_DEFAULT
+CP_HQD_PQ_RPTR_DEFAULT
+CP_HQD_PERSISTENT_STATE_DEFAULT
+CP_HQD_IB_CONTROL_DEFAULT
+
+[GfxSources]
+# The IH's source IDs on the GFX and GRBM_CP clients (R7; sdma_v6_0_sw_init(), gfx_v11_0_sw_init())
+SDMA_TRAP
+SDMA_QUEUE_HANG
+CP_EOP_INTERRUPT
+CP_BAD_OPCODE_ERROR
+CP_PRIV_REG_FAULT
+CP_PRIV_INSTR_FAULT
+
+[Pm4Gcr]
+# RELEASE_MEM's end-of-pipe cache actions (gfx_v11_0_ring_emit_fence()) and ACQUIRE_MEM's (gfx_v11_0_emit_mem_sync())
+RELEASE_MEM_GCR_SEQ
+RELEASE_MEM_GCR_GL2_WB
+RELEASE_MEM_GCR_GLM_INV
+RELEASE_MEM_GCR_GLM_WB
+ACQUIRE_MEM_GCR_CNTL_GL2_INV
+ACQUIRE_MEM_GCR_CNTL_GL2_WB
+ACQUIRE_MEM_GCR_CNTL_GLM_INV
+ACQUIRE_MEM_GCR_CNTL_GLM_WB
+ACQUIRE_MEM_GCR_CNTL_GL1_INV
+ACQUIRE_MEM_GCR_CNTL_GLV_INV
+ACQUIRE_MEM_GCR_CNTL_GLK_INV
+ACQUIRE_MEM_GCR_CNTL_GLI_INV
 
 [GcGoldenSettings]
 # Step 35, in gfx_v11_0_init_golden_registers()'s order for GC 11.0.1 and 11.0.4
@@ -407,6 +474,27 @@ MP0_Public
 MP1_Public
 smnMP1_FIRMWARE_FLAGS
 smnMP1_V13_0_4_FIRMWARE_FLAGS
+
+[Rdna3]
+# The hand assembler (GPU-Device-Plan.md R7, §9): what R7's vector-add kernel and its encoding table use. Route A's
+# compiler (§3.3) widens this list; the encoders are the same.
+S_LSHL_B32 ENC_SOP2
+S_MOV_B32 ENC_SOP1
+S_LOAD_B64 ENC_SMEM
+S_WAITCNT ENC_SOPP
+S_NOP ENC_SOPP
+S_SENDMSG ENC_SOPP
+S_ENDPGM ENC_SOPP
+V_MOV_B32 ENC_VOP1
+V_ADD_NC_U32 ENC_VOP2
+V_LSHLREV_B32 ENC_VOP2
+V_BFE_U32 ENC_VOP3
+V_MUL_LO_U32 ENC_VOP3
+GLOBAL_LOAD_B32 ENC_FLAT_GLOBAL
+GLOBAL_STORE_B32 ENC_FLAT_GLOBAL
+# Operand values: GPRs from s0 and v0, the inline integers the kernel uses, the special registers
+OPR_SRC s0 v0 0 1 2 6 10 64 -1 NULL VCC_LO EXEC_LO M0
+OPR_WAITCNT *
 
 [Mmhub301Defaults]
 # The L2's starting values (step 13; mmhub_v3_0_1_init_cache_regs())

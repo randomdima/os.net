@@ -5,6 +5,7 @@ using System.Threading;
 using OsNet.Drivers.Amd.Nbio;
 using OsNet.Drivers.Amd.Discovery;
 using OsNet.Drivers.Amd.Firmware;
+using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Interrupts;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Registers;
@@ -25,6 +26,9 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>MSI-X entry 0, which the IH signals; null without one (the driver then polls).</summary>
         InterruptLine OpenInterrupt();
+
+        /// <summary>The doorbell BAR's first page (BAR 2), uncached; null if refused.</summary>
+        IDoorbells MapDoorbells();
     }
 
     /// <summary>The PCI function's own capabilities: BAR 5, the carve-out, MSI-X, and the frames of the driver's pinned block.</summary>
@@ -53,6 +57,8 @@ namespace OsNet.Drivers.Amd
         public DeviceMemory MapCarveOut(ulong physical, ulong length) => function.MapReservedMemory(physical, length, MemoryCaching.WriteCombining);
 
         public InterruptLine OpenInterrupt() => function.OpenMsiX(0);
+
+        public IDoorbells MapDoorbells() => function.MapBar(2, 0, MmioDoorbells.MappedBytes) is { } page ? new MmioDoorbells(page) : null;
 
         public unsafe PhysicalRun[] PhysicalRuns(byte* address, ulong bytes) => Hardware.PhysicalRuns.Of(address, bytes);
 
@@ -131,6 +137,12 @@ namespace OsNet.Drivers.Amd
         public SystemMemoryHeap SystemMemory { get; private set; }
         public MmhubV3_0_1 MemoryHub { get; private set; }
         public InterruptDispatcher Interrupts { get; private set; }
+        public NbioV7_7 Nbio { get; private set; }
+
+        /// <summary>The doorbell aperture, mapped when a queue first needs it; null if the nucleus refused it.</summary>
+        public IDoorbells Doorbells => _doorbells ??= _hardware.MapDoorbells();
+
+        private IDoorbells _doorbells;
 
         /// <summary>R6's engines when started with <see cref="AmdGpuOptions.Engines"/>, else null.</summary>
         public AmdEngines Engines { get; private set; }
@@ -216,7 +228,7 @@ namespace OsNet.Drivers.Amd
             CarveOut.Reserve(FrameBuffer.Size - FirmwareTop, FirmwareTop, "the firmware's: the discovery table and what it indexes below");
             _log($"  carve-out: {FrameBuffer}; reserved {FirmwareFramebuffer >> 10} KiB at 0 and {FirmwareTop >> 10} KiB at the top");
 
-            NbioV7_7 nbio = Ip.Nbio(Exchanges);
+            NbioV7_7 nbio = Nbio = Ip.Nbio(Exchanges);
             nbio.Init();
 
             _log("amdgpu: system memory: one pinned block (GPU-Device-Plan §3.5, OS-Plan D72)");
@@ -260,12 +272,29 @@ namespace OsNet.Drivers.Amd
             _registrations.Add(Interrupts.Register(IhClient.Vmc, VmcSources.VM_FAULT, OnFault));
             Interrupts.Start();
             _log($"amdgpu: running: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
-            if (_options.Engines)
+            if (_options.Engines || _options.Queues)
             {
                 Engines = new AmdEngines(this, _options);
                 Engines.BringUp();
                 _log($"amdgpu: running with its engines: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
             }
+        }
+
+        /// <summary>
+        /// The last step of a hung queue's recovery (GPU-Device-Plan.md R7), when its own reset did not bring it back: the
+        /// engines stopped as far as they stop, the graphics core reset by the SMU (mode 2), and the whole of R6's sequence
+        /// run again, R7's queues included, as R6's start does after an unclean hand-off (<see cref="AmdEngines"/>'s
+        /// remarks). amdgpu's own recovery suspends every block, resets and resumes (<c>amdgpu_device_gpu_recover()</c>).
+        /// </summary>
+        /// <exception cref="BringUpStoppedException">The engines did not come back; the driver stays up without them.</exception>
+        public void ResetEngines()
+        {
+            AmdEngines engines = Engines ?? throw new InvalidOperationException("the engines are not running");
+            _log("amdgpu: resetting the graphics core (mode 2) and starting the engines again");
+            GpuHandOff left = engines.Stop();
+            _log($"amdgpu: the engines' stop left {left}; the start that follows resets regardless");
+            Engines = new AmdEngines(this, _options.After(GpuHandOff.Unclean));
+            Engines.BringUp();
         }
 
         /// <summary>

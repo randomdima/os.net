@@ -52,5 +52,15 @@ namespace OsNet.Drivers.Amd.Nbio
         /// </summary>
         public void InterruptDoorbellOff()
             => log.Modify(nbio.GDC0_BIF_IH_DOORBELL_RANGE, NbioRegisters.GDC0_BIF_IH_DOORBELL_RANGE__SIZE_MASK, 0);
+
+        /// <summary>
+        /// <c>nbio_v7_7_sdma_doorbell_range()</c>: the doorbells that reach SDMA, from <paramref name="doorbellDword"/>, through
+        /// the PCIe port window as amdgpu writes it (<c>WREG32_PCIE_PORT</c>).
+        /// </summary>
+        public void SdmaDoorbellRange(uint doorbellDword, uint size)
+            => log.ModifyPort(nbio.GDC0_BIF_CSDMA_DOORBELL_RANGE,
+                NbioRegisters.GDC0_BIF_CSDMA_DOORBELL_RANGE__OFFSET_MASK | NbioRegisters.GDC0_BIF_CSDMA_DOORBELL_RANGE__SIZE_MASK,
+                Field.Set(Field.Set(0, NbioRegisters.GDC0_BIF_CSDMA_DOORBELL_RANGE__OFFSET_MASK, NbioRegisters.GDC0_BIF_CSDMA_DOORBELL_RANGE__OFFSET__SHIFT, doorbellDword),
+                    NbioRegisters.GDC0_BIF_CSDMA_DOORBELL_RANGE__SIZE_MASK, NbioRegisters.GDC0_BIF_CSDMA_DOORBELL_RANGE__SIZE__SHIFT, size));
     }
 }

@@ -243,6 +243,7 @@ namespace OsNet.Drivers.Amd
                         return SmuResults.Failed;
                     ModeTwoResets++;
                     AutoloadRequested = false;
+                    ResetQueues();
                     if (GraphicsPowered)
                         PowerGraphics();
                     return SmuResults.OK;
@@ -265,7 +266,9 @@ namespace OsNet.Drivers.Amd
                 Set(gc.SDMA_F32_CNTL(i).Address, GcRegisters.SDMA_F32_CNTL__HALT_MASK);
                 Set(gc.SDMA_STATUS_REG(i).Address, GcRegisters.SDMA_STATUS_REG__IDLE_MASK);
             }
-            Set(gc.RLC_RLCS_BOOTLOAD_STATUS.Address, AutoloadRequested && !AutoloadNeverCompletes ? GcRegisters.RLC_RLCS_BOOTLOAD_STATUS__BOOTLOAD_COMPLETE_MASK : 0);
+            bool booted = AutoloadRequested && !AutoloadNeverCompletes;
+            Set(gc.RLC_RLCS_BOOTLOAD_STATUS.Address, booted ? GcRegisters.RLC_RLCS_BOOTLOAD_STATUS__BOOTLOAD_COMPLETE_MASK : 0);
+            Set(gc.RLC_CNTL.Address, booted ? GcRegisters.RLC_CNTL__RLC_ENABLE_F32_MASK : 0);
         }
     }
 }

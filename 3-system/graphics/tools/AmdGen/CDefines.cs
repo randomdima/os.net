@@ -14,7 +14,15 @@ namespace OsNet.Tools.AmdGen
         [GeneratedRegex(@"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\s+(0[xX][0-9A-Fa-f]+|[0-9]+)[uUlL]*\s*(?:/[/*].*)?$")]
         private static partial Regex NumericDefine();
 
-        public static IReadOnlyList<(string Name, ulong Value, int Line)> Parse(string text, string file)
+        /// <summary><c>#define NAME (1 &lt;&lt; N)</c>, and the field macro <c>#define NAME(x) ((x) &lt;&lt; N)</c>.</summary>
+        [GeneratedRegex(@"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)(?:\(x\)\s+\(\(x\)|\s+\(1)\s*<<\s*([0-9]+)\s*\)\s*(?:/[/*].*)?$")]
+        private static partial Regex BitDefine();
+
+        /// <param name="bits">
+        /// Also take single bits: <c>(1 &lt;&lt; N)</c> as its number, and a field macro <c>NAME(x) ((x) &lt;&lt; N)</c> as
+        /// <c>NAME(1)</c>, which is how amdgpu writes the flags it sets (nvd.h's GCR controls).
+        /// </param>
+        public static IReadOnlyList<(string Name, ulong Value, int Line)> Parse(string text, string file, bool bits = false)
         {
             var defines = new List<(string, ulong, int)>();
             var seen = new Dictionary<string, ulong>(StringComparer.Ordinal);
@@ -23,10 +31,12 @@ namespace OsNet.Tools.AmdGen
             {
                 number++;
                 Match m = NumericDefine().Match(line.TrimEnd('\r'));
-                if (!m.Success)
+                Match bit = m.Success || !bits ? null : BitDefine().Match(line.TrimEnd('\r'));
+                if (!m.Success && bit is not { Success: true })
                     continue;
-                string name = m.Groups[1].Value, literal = m.Groups[2].Value;
-                ulong value = literal.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                string name = (m.Success ? m : bit).Groups[1].Value, literal = m.Success ? m.Groups[2].Value : null;
+                ulong value = !m.Success ? 1UL << int.Parse(bit.Groups[2].Value, CultureInfo.InvariantCulture)
+                    : literal.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                     ? ulong.Parse(literal.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
                     : ulong.Parse(literal, CultureInfo.InvariantCulture);
                 if (seen.TryGetValue(name, out ulong earlier))
