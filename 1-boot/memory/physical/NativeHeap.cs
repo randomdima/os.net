@@ -18,6 +18,11 @@ namespace OsNet.Kernel.Memory
     /// that ends at the range's end is never free: freeing it moves the end back instead.</para>
     /// <para>The range is near the kernel image, with the JIT code heap: NativeAOT's runtime data structures hold 32-bit
     /// relative pointers between MethodTables, LSDAs, reflection tables and code, all of which live in one of these.</para>
+    /// <para>Frames go back to the reserve beside the GC heap in <see cref="Trim"/>, not on every free (a JIT compilation
+    /// frees its arenas each time): a free block of at least <see cref="TrimBytes"/> loses the pages wholly inside it past
+    /// its links (its interior), and the range's end above the last block moves down. A free block whose interior may lack
+    /// pages carries <see cref="UnmappedFlag"/>, and taking it maps them again; <see cref="TrimmedFlag"/> says none is
+    /// left, so the next trim skips it. Allocated blocks, and every free block's header and links, are always mapped.</para>
     /// </remarks>
     internal static unsafe class NativeHeap
     {
@@ -26,9 +31,15 @@ namespace OsNet.Kernel.Memory
         private const ulong Granule = 16;
         private const ulong MinBlockBytes = HeaderBytes + 2 * sizeof(ulong);
         private const ulong CommitChunkBytes = 64 * 1024;
+        private const ulong PageBytes = PageTables.Size4K;
+        /// <summary>The smallest free block, or unused end of the range, that <see cref="Trim"/> gives back.</summary>
+        public const ulong TrimBytes = 256 * 1024;
 
         private const ulong FreeFlag = 1;
         private const ulong PreviousFreeFlag = 2;
+        private const ulong UnmappedFlag = 4;
+        private const ulong TrimmedFlag = 8;
+        private const ulong InteriorFlags = UnmappedFlag | TrimmedFlag;
         private const ulong FlagMask = Granule - 1;
 
         /// <summary>Second-level classes per power of two (log2), and the first size split by power of two.</summary>
@@ -58,9 +69,13 @@ namespace OsNet.Kernel.Memory
         private static ulong s_committedEnd;
         private static FreeLists s_lists;
         private static ulong s_used;
+        private static ulong s_mapped;
 
         /// <summary>Bytes in allocated blocks, headers included.</summary>
         public static ulong UsedBytes => System.Threading.Volatile.Read(ref s_used);
+
+        /// <summary>Bytes backed by frames, in blocks and above the last one.</summary>
+        public static ulong MappedBytes => System.Threading.Volatile.Read(ref s_mapped);
 
         /// <summary>The size of the block <paramref name="pointer"/> starts, header included.</summary>
         public static ulong SizeOf(void* pointer) => pointer == null ? 0 : *(ulong*)((ulong)pointer - HeaderBytes) & ~FlagMask;
@@ -92,6 +107,7 @@ namespace OsNet.Kernel.Memory
                 {
                     KernelAddressSpace.Commit(s_committedEnd, s_committedEnd + CommitChunkBytes);
                     s_committedEnd += CommitChunkBytes;
+                    s_mapped += CommitChunkBytes;
                 }
                 s_end = end;
                 block->SizeAndFlags = size;         // the block before it is never free (see remarks)
@@ -140,30 +156,107 @@ namespace OsNet.Kernel.Memory
                 Panic.Halt("NativeHeap.Free of a pointer it did not allocate");
             s_used -= size;
 
+            // The merged block's interior may lack pages if a neighbour's did; it is not trimmed, the freed block is mapped.
+            ulong unmapped = 0;
             var next = (Block*)((ulong)block + size);
             if ((ulong)next < s_end && (next->SizeAndFlags & FreeFlag) != 0)
             {
                 Unlink(next);
+                unmapped |= next->SizeAndFlags & UnmappedFlag;
                 size += next->SizeAndFlags & ~FlagMask;
             }
             if ((header & PreviousFreeFlag) != 0)
             {
                 var previous = (Block*)((ulong)block - block->PreviousSize);
                 Unlink(previous);
+                unmapped |= previous->SizeAndFlags & UnmappedFlag;
                 size += block->PreviousSize;
                 block = previous;
             }
             if ((ulong)block + size == s_end)
+            {
                 s_end = (ulong)block;
+                if (unmapped != 0)
+                    DecommitEnd();                      // growing at the end takes everything below the committed end as mapped
+            }
             else
-                Insert(block, size);
+            {
+                Insert(block, size, unmapped);
+            }
             guard.Exit();
         }
 
-        /// <summary>Marks <paramref name="block"/> free, files it under its size and tells the block after it.</summary>
-        private static void Insert(Block* block, ulong size)
+        /// <summary>
+        /// Gives the frames of large free blocks' interiors, and of the range's unused end, back to the physical allocator;
+        /// returns how many bytes. Called when much was freed at once: a context's reclaim.
+        /// </summary>
+        public static ulong Trim()
         {
-            block->SizeAndFlags = size | FreeFlag;      // a free block's neighbours are never free: they would have merged
+            ulong pages = 0;
+            InterruptGuard guard = InterruptGuard.Enter();
+            Classify(TrimBytes, out int firstLevel, out _);
+            for (int first = firstLevel; first < FirstLevels; first++)
+            {
+                for (int second = 0; second < 1 << ClassBits; second++)
+                {
+                    for (var block = (Block*)Heads()[(first << ClassBits) + second]; block != null; block = block->NextFree)
+                    {
+                        ulong size = block->SizeAndFlags & ~FlagMask;
+                        if (size < TrimBytes || (block->SizeAndFlags & TrimmedFlag) != 0)
+                            continue;
+                        ulong start = InteriorStart(block), end = InteriorEnd(block, size);
+                        if (start < end)
+                            pages += Decommit(start, end);
+                        block->SizeAndFlags |= InteriorFlags;
+                    }
+                }
+            }
+            if (s_committedEnd - PhysicalMemory.AlignUp(s_end, PageBytes) >= TrimBytes)
+                pages += DecommitEnd();
+            guard.Exit();
+            return pages * PageBytes;
+        }
+
+        /// <summary>Unmaps the range above <see cref="s_end"/>; returns how many pages were mapped. Under the guard.</summary>
+        private static ulong DecommitEnd()
+        {
+            ulong end = PhysicalMemory.AlignUp(s_end, PageBytes);
+            ulong pages = Decommit(end, s_committedEnd);
+            s_committedEnd = end;
+            return pages;
+        }
+
+        private static ulong Decommit(ulong start, ulong end)
+        {
+            ulong pages = (ulong)KernelAddressSpace.Decommit(start, end);
+            s_mapped -= pages * PageBytes;
+            return pages;
+        }
+
+        /// <summary>The first page a free block may lack: past its header and links, which stay mapped.</summary>
+        private static ulong InteriorStart(Block* block) => PhysicalMemory.AlignUp((ulong)block + MinBlockBytes, PageBytes);
+
+        /// <summary>The end of its last whole page; the page after holds the next block's header.</summary>
+        private static ulong InteriorEnd(Block* block, ulong size) => PhysicalMemory.AlignDown((ulong)block + size, PageBytes);
+
+        /// <summary>Maps fresh frames where [<paramref name="start"/>, <paramref name="end"/>) has none. Under the guard.</summary>
+        private static void MapMissing(ulong start, ulong end)
+        {
+            PageTables* tables = KernelAddressSpace.Tables;
+            for (ulong page = start; page < end; page += PageBytes)
+            {
+                if (tables->Translate(page) == ulong.MaxValue)
+                {
+                    tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+                    s_mapped += PageBytes;
+                }
+            }
+        }
+
+        /// <summary>Marks <paramref name="block"/> free, files it under its size and tells the block after it.</summary>
+        private static void Insert(Block* block, ulong size, ulong interior)
+        {
+            block->SizeAndFlags = size | FreeFlag | interior;      // a free block's neighbours are never free: they would have merged
             var next = (Block*)((ulong)block + size);
             next->SizeAndFlags |= PreviousFreeFlag;
             next->PreviousSize = size;
@@ -230,11 +323,20 @@ namespace OsNet.Kernel.Memory
             Unlink(block);
 
             ulong available = block->SizeAndFlags & ~FlagMask;
+            ulong interior = block->SizeAndFlags & InteriorFlags;
             var next = (Block*)((ulong)block + available);
-            if (available - size >= MinBlockBytes)
+            bool split = available - size >= MinBlockBytes;
+            if (interior != 0)
+            {
+                // The block, and the remainder's header and links; the remainder's own interior stays as it was.
+                ulong end = InteriorEnd(block, available);
+                ulong needed = PhysicalMemory.AlignUp((ulong)block + size + MinBlockBytes, PageBytes);
+                MapMissing(InteriorStart(block), split && needed < end ? needed : end);
+            }
+            if (split)
             {
                 block->SizeAndFlags = size;
-                Insert((Block*)((ulong)block + size), available - size);
+                Insert((Block*)((ulong)block + size), available - size, interior);
             }
             else
             {

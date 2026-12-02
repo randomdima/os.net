@@ -80,7 +80,12 @@ namespace OsNet.Kernel.Testing
                 Log.Write(name);
                 Log.WriteLine(" FAILED");
             }
+            if (AfterEach != null)
+                AfterEach(name);
         }
+
+        /// <summary>Called with each test's name after its verdict (<c>memory-trace</c>).</summary>
+        public static delegate*<string, void> AfterEach;
 
         /// <summary>No failures, and at least one test ran: a <c>tests=</c> prefix that matches nothing is a mistake.</summary>
         public readonly bool Succeeded => Failed == 0 && Passed != 0;

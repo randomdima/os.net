@@ -111,6 +111,7 @@ namespace OsNet.Kernel.Console
             Log.Write(" KiB, ");
             Log.WriteDecimal((ulong)GcEnvironment.CollectionCount(0));
             Log.WriteLine(" collections");
+            ReserveReport.Write("mem");
         }
 
         private static void Collect()

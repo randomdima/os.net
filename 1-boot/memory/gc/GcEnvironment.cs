@@ -722,11 +722,19 @@ namespace OsNet.Kernel.Runtime
             for (ulong page = start; page < end; page += PageTables.Size4K)
             {
                 if (tables->Translate(page) == ulong.MaxValue)
+                {
                     tables->Map4K(page, PhysicalMemory.AllocateZeroedFrame(), PageFlags.Writable);
+                    System.Threading.Interlocked.Add(ref s_bookkeepingBytes, PageTables.Size4K);
+                }
             }
             guard.Exit();
             return 1;
         }
+
+        private static ulong s_bookkeepingBytes;
+
+        /// <summary>Frames the GC's bookkeeping holds outside its heap (mark arrays, card tables, region maps); never given back.</summary>
+        public static ulong BookkeepingBytes => System.Threading.Volatile.Read(ref s_bookkeepingBytes);
 
         /// <summary>The GC's memory is its heap: it goes by its hard limit (the heap) and its own commit accounting.</summary>
         [RuntimeExport("osnet_gcos_memory")]

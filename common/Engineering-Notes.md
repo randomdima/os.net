@@ -129,6 +129,8 @@ Exit 0 means the suites passed on the new image and the boot is confirmed. Exit 
 | `alloc-trace`, `alloc-trace=TYPE` | what a thread allocated between two calls of `GC.GetAllocatedBytesForCurrentThread` (an allocation-free measurement's window), object by object, and every large or pinned allocation with its frames; with `=TYPE`, every allocation of an app type whose name contains TYPE with its frames instead, by sending all allocations down the C# path (slow, and it moves timing). Tech-Debt T21 |
 | `unload-trace` | logs why a context is kept: thread role, universe or the object type holding it; dumps a stuck universe's threads |
 | `unload-check` | keeps reclaimed type chunks mapped, walks the heap at each full GC for objects of collected contexts' types, and names freed JIT frames in panics |
+| `memory-trace` | after each kernel test, a `memory: TEST: reserve …` line: what holds the reserve beside the GC heap (native heap mapped and used, code heap mapped and in use, type heap, stacks, the GC's bookkeeping, the rest as "other": page tables, DMA, drivers' buffers). The same line ends every suites run (`end of the suites`), the recovery shell's `mem`, and precedes the panic for want of a frame |
+| `native-keep` | the native heap keeps a reclaimed context's frames instead of trimming (`NativeHeap.Trim`), as before 2026-12-02: for comparisons |
 | `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |
 | `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`dotnet build -t:GcStress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
 | `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report/profile-report.cs LOG build/kernel/osnet-kernel.elf` symbolises |
@@ -165,6 +167,18 @@ Exit 0 means the suites passed on the new image and the boot is confirmed. Exit 
 - **Microbenchmarks:** `dotnet build -t:Kernel -p:Tests=bench -p:Smp=n` (the `bench.*` tests are skipped otherwise); `dotnet build -t:Kernel -p:Tests=bench.runtime` with the same assembly on stock .NET for comparison.
 - **Network:** `dotnet build -t:NetBench`; the echo server sets `TCP_NODELAY`, since Nagle and delayed ACKs between slirp and the guest add 40 ms.
 - **Unloading:** `dotnet build -t:Kernel -p:Tests=ee.unload` (the Churn app twenty times).
+- **The reserve beside the GC heap** (Tech-Debt R31): `dotnet build -t:KernelUefi -p:Cmdline=memory-trace` logs what holds it after every test (`memory: TEST: reserve …`, Debugging switches); add `native-keep` for the native heap's old behaviour. The host's self-test prints `system status: … N of M MiB free` twice (`host.self_tests`, then the host's restart in `ee.host_shell_scripted`), and every run ends with `[test] memory: reserve beside the GC heap at its fullest`. The UEFI suites machine (512 MiB, OVMF) manages 385 MiB, of which the GC heap takes 240 and the reserve 135; BIOS's manages 450 MiB (OVMF leaves 72 MiB bootloader-reclaimable, R42). Measured 2026-12-02, KVM, 4 CPUs, MiB free in the reserve:
+
+  | Build | `host.self_tests` | the restart's self-test | fewest (where) | end of the suites |
+  |---|---|---|---|---|
+  | 8e26440, before A2 (two runs) | 109, 109 | 27, not printed | 18.3 (the restart), 23.2 | not reported |
+  | 60bf905 (A2's history is 1 MiB here), `native-keep` (two runs) | 110, 110 | 27, 28 | 19.0, 19.3 (the restart) | 33.5, 33.8 |
+  | 60bf905 with `NativeHeap.Trim` (two runs) | 113, 113 | 92, 92 | 26.0, 27.3 (csi beside csc) | 90.6, 77.1 |
+  | 8befce1 (E41's resource index) with `NativeHeap.Trim` | 112 | 92 | 25.5 (csi beside csc) | 90.1 |
+  | be41a77 (A5's stand-in; the restart prints no status) with `NativeHeap.Trim` | 112 | not printed (89 after the test) | 23.6 (csi beside csc) | 98.2 |
+  | 03c8680 (E42's resource modules) with `NativeHeap.Trim` | 112 | 95 | 24.3 (csi beside csc) | 96.9 |
+
+  Older logs agree: two runs before A1 left 18.5 MiB at the fewest, one of 60bf905 17.0 MiB, so A2's 1 MiB is within the runs' spread; a run whose host stops before its restart's self-test reports (the second 8e26440 run) misses the low point. Before the trim the native heap kept 84 MiB mapped for 9–18 MiB used once csc and csi were reclaimed; with it, the fewest is csc's and csi's overlap, which is live memory. A trim gives back up to 40 MiB at once, holding the kernel lock with interrupts off for up to 3 ms (`os.net: native heap gave back …`).
 - **Code cache and boot:** prebuilt images with command-line words appended, one primed disk per workload (`--keep-disk-writes`), cold, warm and boot runs compared; results in OS-Plan P8.
 - **Host load moves every number.** Check the host GPU's `gpu_busy_percent` before measuring; the GPU baselines are judged only after a quiet before-step (GPU ≤ 10%, CPUs ≤ 50%; T17). Compare A and B inside one guest boot where possible.
 

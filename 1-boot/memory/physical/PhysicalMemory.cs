@@ -52,9 +52,16 @@ namespace OsNet.Kernel.Memory
         {
             ulong frame = TryAllocateFrame();
             if (frame == 0)
+            {
+                if (ReportExhausted != null)
+                    ReportExhausted("out of physical memory");
                 Panic.Halt("out of physical memory");
+            }
             return frame;
         }
+
+        /// <summary>Logs what holds the memory before the panic for want of a frame (2-runtime's <c>ReserveReport</c>).</summary>
+        public static delegate*<string, void> ReportExhausted;
 
         /// <summary>A frame's physical address, or 0 when none is free. Safe with interrupts off and in exception handlers.</summary>
         public static ulong TryAllocateFrame()

@@ -69,6 +69,8 @@ namespace OsNet.Kernel.Execution
         /// The reclaimer logs what it found.
         /// </summary>
         private static readonly bool s_check = Boot.CommandLine.HasFlag("unload-check");
+        /// <summary><c>native-keep</c>: the native heap keeps a reclaimed context's frames (as before 2026-12-02), for comparisons.</summary>
+        private static readonly bool s_keepNative = Boot.CommandLine.HasFlag("native-keep");
         private const int MaxStrays = 16;
         private struct Stray
         {
@@ -524,10 +526,12 @@ namespace OsNet.Kernel.Execution
                     s_keptContexts[i] = null;
                 }
                 s_keptCount = 0;
+                bool reclaimed = false;
                 foreach (LoadContext context in s_contexts)
                 {
                     if (context.State != LoadContextState.Collected)
                         continue;
+                    reclaimed = true;
                     ulong started = Time.Tsc.NanosecondsSinceBoot;
                     context.Reclaim();
                     Diagnostics.Log.WriteLine("os.net: unloaded " + context.Name + " (" + context.Id.ToString() + "): "
@@ -542,6 +546,14 @@ namespace OsNet.Kernel.Execution
                         s_contexts = remaining.ToArray();
                         Reclaimed++;
                     }
+                }
+                if (reclaimed && !s_keepNative)
+                {
+                    ulong started = Time.Tsc.NanosecondsSinceBoot;
+                    ulong given = NativeHeap.Trim();
+                    if (given >= 1024 * 1024)
+                        Diagnostics.Log.WriteLine("os.net: native heap gave back " + (given / 1024).ToString() + " KiB in "
+                            + ((Time.Tsc.NanosecondsSinceBoot - started) / 1000).ToString() + " us");
                 }
             }
         }

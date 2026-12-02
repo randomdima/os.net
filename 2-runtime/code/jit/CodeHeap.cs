@@ -12,7 +12,7 @@ namespace OsNet.Kernel.Runtime.Jit
     /// </summary>
     /// <remarks>
     /// The heap grows by segments of <see cref="SegmentBytes"/>, reserved in the near-kernel range as earlier ones fill
-    /// (Tech-Debt E14); when that range is used up, allocation throws <see cref="OutOfMemoryException"/>. Freed code (an
+    /// (Tech-Debt E14); when that range is used up, or no frame is free, allocation throws <see cref="OutOfMemoryException"/>. Freed code (an
     /// unloaded app's, replaced tier-0 code) is reused through an address-ordered free list.
     /// </remarks>
     internal static unsafe class CodeHeap
@@ -60,9 +60,22 @@ namespace OsNet.Kernel.Runtime.Jit
         /// <summary>Bytes allocated and not freed.</summary>
         public static ulong InUseBytes => s_inUse;
 
+        /// <summary>Bytes backed by frames, in every segment.</summary>
+        public static ulong MappedBytes
+        {
+            get
+            {
+                ulong mapped = 0;
+                int count = System.Threading.Volatile.Read(ref s_segmentCount);
+                for (int i = 0; i < count; i++)
+                    mapped += s_segments[i]->Mapped;
+                return mapped;
+            }
+        }
+
         /// <param name="executable">Address the code runs at.</param>
         /// <returns>Address to write the same bytes through.</returns>
-        /// <exception cref="OutOfMemoryException">The near-kernel range has no room for another segment.</exception>
+        /// <exception cref="OutOfMemoryException">The near-kernel range has no room for another segment, or no frame is free.</exception>
         public static byte* Allocate(ulong size, ulong alignment, out byte* executable)
         {
             // Granules of 16 bytes, so freed ranges stay aligned for the next code.
@@ -91,7 +104,14 @@ namespace OsNet.Kernel.Runtime.Jit
                 PageTables* tables = KernelAddressSpace.Tables;
                 while (segment->Mapped < end)
                 {
-                    ulong frame = PhysicalMemory.AllocateZeroedFrame();
+                    // A compilation fails with the exception; a panic here took the machine down for one app's method.
+                    ulong frame = PhysicalMemory.TryAllocateFrame();
+                    if (frame == 0)
+                    {
+                        guard.Exit();
+                        throw new OutOfMemoryException();
+                    }
+                    PhysicalMemory.Zero(PhysicalMemory.ToVirtual(frame), PageTables.Size4K);
                     tables->Map4K(segment->Executable + segment->Mapped, frame, PageFlags.Executable);
                     tables->Map4K(segment->Writable + segment->Mapped, frame, PageFlags.Writable);
                     segment->Mapped += PageTables.Size4K;

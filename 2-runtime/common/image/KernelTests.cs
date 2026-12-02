@@ -13,6 +13,8 @@ namespace OsNet.Kernel.Testing
         public static bool RunAll()
         {
             var run = new TestRun();
+            if (Boot.CommandLine.HasFlag("memory-trace"))
+                TestRun.AfterEach = &ReserveReport.Write;
             TestWatchdog.Start();
             if (Diagnostics.Profiler.IsEnabled)
                 Diagnostics.Profiler.Start();               // the tests' window, without the boot
@@ -23,6 +25,7 @@ namespace OsNet.Kernel.Testing
             run.Run("memory.frames_distinct_and_reusable", &FramesAreDistinctAndReusable);
             run.Run("memory.contiguous_frames_aligned", &ContiguousFramesAreAligned);
             run.Run("memory.native_heap_reuses_and_merges", &NativeHeapReusesAndMerges);
+            run.Run("memory.native_heap_trim_gives_frames_back", &NativeHeapTrimGivesFramesBack);
             run.Run("paging.map_unmap", &MapAndUnmap);
             run.Run("paging.kernel_image_protection", &KernelImageIsWriteProtectedAndNx);
             run.Run("paging.no_execute_data", &DataPagesAreNotExecutable);
@@ -52,6 +55,7 @@ namespace OsNet.Kernel.Testing
 
             Diagnostics.Profiler.Report();
             run.WriteSummary();
+            ReserveReport.Write("end of the suites");
             return run.Succeeded;
         }
 
@@ -214,6 +218,47 @@ namespace OsNet.Kernel.Testing
             NativeHeap.Free(whole);
             NativeHeap.Free(guard);
             Assert.Equal(usedBefore, NativeHeap.UsedBytes, "the merged block given back");
+        }
+
+        /// <summary>
+        /// A trimmed free block's frames return to the physical allocator; split, merged with a freed neighbour and taken
+        /// again, it is mapped where it is used; the range's unused end is given back too.
+        /// </summary>
+        private static void NativeHeapTrimGivesFramesBack()
+        {
+            // Larger than any block free so early: taken from the range's end, one after another.
+            const ulong Big = 4 * 1024 * 1024, Small = 1024 * 1024;
+            NativeHeap.Trim();
+            ulong mappedBefore = NativeHeap.MappedBytes;
+            byte* block = (byte*)NativeHeap.Allocate(Big);
+            byte* neighbour = (byte*)NativeHeap.Allocate(Small);
+            byte* after = (byte*)NativeHeap.Allocate(Small);
+            Assert.True(neighbour == block + NativeHeap.SizeOf(block) && after == neighbour + NativeHeap.SizeOf(neighbour), "fresh blocks follow each other");
+            Runtime.MemoryOps.Fill(block, 1, (nuint)Big);
+            Runtime.MemoryOps.Fill(neighbour, 2, (nuint)Small);
+            NativeHeap.Free(block);
+            ulong freeBefore = PhysicalMemory.FreeBytes;
+            ulong trimmed = NativeHeap.Trim();
+            Assert.True(trimmed >= Big - 2 * PageTables.Size4K, "the free block's interior given back");
+            Assert.True(PhysicalMemory.FreeBytes >= freeBefore + Big - 2 * PageTables.Size4K, "its frames are free");
+            Assert.Equal(0UL, NativeHeap.Trim(), "a trimmed block is not trimmed again");
+
+            byte* part = (byte*)NativeHeap.Allocate(Big / 2);
+            Assert.True(part == block, "taken from the trimmed block's start");
+            Runtime.MemoryOps.Fill(part, 3, (nuint)(Big / 2));
+            NativeHeap.Free(neighbour);                     // merges with the rest of the trimmed block
+            byte* rest = (byte*)NativeHeap.Allocate(Big / 2 + Small / 2);
+            Assert.True(rest == part + NativeHeap.SizeOf(part), "the remainder and the freed neighbour, merged");
+            Runtime.MemoryOps.Fill(rest, 4, (nuint)(Big / 2 + Small / 2));
+            Assert.True(part[0] == 3 && part[Big / 2 - 1] == 3, "the first part kept its contents");
+            NativeHeap.Free(part);
+            NativeHeap.Free(rest);
+            NativeHeap.Free(after);
+            NativeHeap.Trim();
+            Assert.True(NativeHeap.MappedBytes <= mappedBefore + NativeHeap.TrimBytes, "the range's end given back");
+            byte* again = (byte*)NativeHeap.Allocate(Big);
+            Runtime.MemoryOps.Fill(again, 5, (nuint)Big);
+            NativeHeap.Free(again);
         }
 
         // ---- paging ----

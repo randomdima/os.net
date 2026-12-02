@@ -60,6 +60,7 @@ namespace OsNet.Kernel
             GcHeap.Initialize();                    // every free frame but the reserve: before anything else takes frames
             s_gcHeapTicks = Cpu.ReadTimestampCounter() - gcStart;
             PhysicalMemory.ResetLowestFree();
+            PhysicalMemory.ReportExhausted = &ReserveReport.Write;
             NativeHeap.Initialize();
             Console.FramebufferConsole.Initialize();
             ThreadLocalStorage.Initialize();

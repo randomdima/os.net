@@ -20,7 +20,7 @@ Each layer keeps its own items in its `Tech-Debt.md`; this file keeps the ones t
 
 | Layer | Items |
 |---|---|
-| [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R27, R28, R36, R37, R38, R40, R41, R24, R25, S35, S84, S95, T19, T20, T23 |
+| [1-boot](../1-boot/Tech-Debt.md) | R29, R30, R32, R31, R42, R27, R28, R36, R37, R38, R40, R41, R24, R25, S35, S84, S95, T19, T20, T23 |
 | [2-runtime](../2-runtime/Tech-Debt.md) | C31, C32, C33, C37, E38, E40, E42, E5, E13, E20, E21, E22, E23, E24, E25, E29, E33, E34, E32, E27, E35, E36, S40, B19, T4, T11, T24, T26 |
 | [3-system](../3-system/Tech-Debt.md) | C30, E39, S31, S32, S27, S36, S38, S39, S41, S49, S29, S34, S30, S88, S89, S90, S91, S92, S97, T16, L1, L6, L10 |
 | [4-apps](../4-apps/Tech-Debt.md) | E28, S93, T17, L5, L12 |
