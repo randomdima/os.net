@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace OsNet.Devices
 {
@@ -25,6 +26,13 @@ namespace OsNet.Devices
     public interface INetworkLink
     {
         bool LinkUp { get; }
+    }
+
+    /// <summary>An interface that counts what it did and what its hardware saw (the shell's <c>net</c>).</summary>
+    public interface INetworkCounters
+    {
+        /// <summary>Named counters since the driver started; may ask the device for its own, so not for a hot path.</summary>
+        IReadOnlyList<KeyValuePair<string, long>> ReadCounters();
     }
 
     /// <summary>What an <see cref="INetworkInterface"/> hands received frames to.</summary>

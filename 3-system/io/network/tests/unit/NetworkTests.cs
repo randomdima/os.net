@@ -206,6 +206,22 @@ public sealed class NetworkTests
         Assert.Equal(response, Transfer(_b, server, _a, client, response));
         Assert.Equal(AddressB, client.RemoteAddress);
         Assert.Equal(AddressA, server.RemoteAddress);
+        Assert.True(_b.Tcp.DataSegmentsIn >= request.Length / 1460);
+        Assert.Equal((0L, 0L, 0L, 0L, 0L), (_b.Tcp.OutOfOrderIn, _b.Tcp.DuplicateIn, _a.Tcp.OutOfOrderIn, _a.Tcp.DuplicateIn, _b.Tcp.BeyondWindowBytesIn));
+        Assert.Equal((0L, 0L, 0L, 0L), (_a.Tcp.TimeoutRetransmits, _a.Tcp.FastRetransmits, _a.Tcp.PausesIn, _b.Tcp.PausesIn));
+    }
+
+    /// <summary>A sender that goes quiet with the window open counts as a pause of the sender at the receiver.</summary>
+    [Fact]
+    public void TcpCountsTheSendersPauses()
+    {
+        (TcpConnection client, TcpConnection server) = Connect();
+        Transfer(_a, client, _b, server, Pattern(4000, 6));
+        _time.Advance(TcpCounters.PauseMilliseconds + 50);
+        Transfer(_a, client, _b, server, Pattern(1000, 7));
+        Assert.Equal(1, _b.Tcp.PausesIn);
+        Assert.True(_b.Tcp.PausedMilliseconds >= TcpCounters.PauseMilliseconds);
+        Assert.Equal(0, _b.Tcp.ClosedWindowsOut);
     }
 
     [Fact]
@@ -219,6 +235,8 @@ public sealed class NetworkTests
         byte[] back = Pattern(64 * 1024, 4);
         Assert.Equal(back, Transfer(_b, server, _a, client, back));
         Assert.Equal(0, client.Error);
+        Assert.True(_b.Tcp.OutOfOrderIn > 0, "the losses left gaps");
+        Assert.True(_a.Tcp.TimeoutRetransmits + _a.Tcp.FastRetransmits > 0);
     }
 
     [Fact]
@@ -241,6 +259,7 @@ public sealed class NetworkTests
         byte[] data = Pattern(64 * 1024, 5);
         Assert.Equal(data, Transfer(_a, client, _b, server, data));
         Assert.True(corrupted > 4);
+        Assert.True(_b.Tcp.ChecksumErrors + _a.Tcp.ChecksumErrors >= corrupted);
     }
 
     /// <summary>A peer that stops reading closes its window: our probes keep the connection alive however long (C18).</summary>
@@ -257,6 +276,7 @@ public sealed class NetworkTests
             _time.Advance(10);
         }
         Assert.True(server.Available == TcpConnection.ReceiveBufferBytes, "the window is full");
+        Assert.True(_b.Tcp.ClosedWindowsOut > 0);
         _time.Advance(10 * 60_000);
         _cable.Deliver();
         for (int i = 0; i < 100; i++)

@@ -16,6 +16,7 @@
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 using System;
+using System.Buffers.Binary;
 using OsNet.Drivers.Hardware;
 
 namespace OsNet.Drivers.Realtek
@@ -37,7 +38,7 @@ namespace OsNet.Drivers.Realtek
     public sealed partial class Rtl8125Chip
     {
         // Registers (if_rgereg.h).
-        internal const uint Mac0 = 0x0000, Mac4 = 0x0004, Mar0 = 0x0008, Mar4 = 0x000c;
+        internal const uint Mac0 = 0x0000, Mac4 = 0x0004, Mar0 = 0x0008, Mar4 = 0x000c, TallyLow = 0x0010, TallyHigh = 0x0014;
         internal const uint TxDescriptorsLow = 0x0020, TxDescriptorsHigh = 0x0024;
         internal const uint IntConfig0 = 0x0034, Command = 0x0037, InterruptMask = 0x0038, InterruptStatus = 0x003c;
         internal const uint TxConfig = 0x0040, RxConfig = 0x0044, TimerCount = 0x0048, EepromCommand = 0x0050;
@@ -53,10 +54,12 @@ namespace OsNet.Drivers.Realtek
         internal const byte CommandTxEnable = 0x04, CommandRxEnable = 0x08, CommandReset = 0x10, CommandStopRequest = 0x80;
         internal const byte EepromWriteConfig = 0xc0;
         internal const uint RxAcceptAll = 0x01, RxAcceptMine = 0x02, RxAcceptMulticast = 0x04, RxAcceptBroadcast = 0x08, RxAcceptRunt = 0x10, RxAcceptErrors = 0x20;
-        internal const uint OcpBusy = 0x80000000;
+        internal const uint OcpBusy = 0x80000000, TallyDump = 0x08;
 
         // Interrupt status bits (RGE_ISR_*); the set enabled is rge's RGE_INTRS, without timer moderation.
         public const uint InterruptRxOk = 0x0001, InterruptRxError = 0x0002, InterruptTxOk = 0x0004, InterruptTxError = 0x0008;
+        /// <summary>Status only, not enabled: the chip found no free receive descriptor, or its receive FIFO overflowed.</summary>
+        public const uint InterruptRxUnavailable = 0x0010, InterruptRxFifoOverflow = 0x0040;
         public const uint InterruptLinkChange = 0x0020, InterruptTxUnavailable = 0x0080, InterruptPcsTimeout = 0x4000, InterruptSystemError = 0x8000;
         public const uint Interrupts = InterruptRxOk | InterruptRxError | InterruptTxOk | InterruptTxError | InterruptLinkChange
             | InterruptTxUnavailable | InterruptPcsTimeout | InterruptSystemError;
@@ -541,6 +544,50 @@ namespace OsNet.Drivers.Realtek
         public void StartTransmit() => _registers.Write16(TxStart, 0x0001);
 
         public LinkStatus Link => LinkStatus.FromPhyStatus(_registers.Read16(PhyStatus));
+
+        /// <summary>
+        /// Has the chip write its tally counters (<see cref="Rtl8125Tally"/>) by DMA to <paramref name="physical"/>, 64-byte
+        /// aligned, and waits up to 10 ms for it (<c>rge_kstat_read</c>).
+        /// </summary>
+        /// <returns>False if the receiver is off or the chip did not finish.</returns>
+        public bool DumpTally(ulong physical)
+        {
+            byte command = _registers.Read8(Command);
+            if ((command & CommandRxEnable) == 0 || command == 0xff)
+                return false;
+            _registers.Write32(TallyHigh, (uint)(physical >> 32));
+            _registers.Read8(Command);
+            _registers.Write32(TallyLow, (uint)physical);
+            _registers.Write32(TallyLow, (uint)physical | TallyDump);
+            for (int i = 0; i < 1000; i++)
+            {
+                if ((_registers.Read32(TallyLow) & TallyDump) == 0)
+                    return true;
+                Delay(10);
+            }
+            return false;
+        }
+    }
+
+    /// <summary>The chip's tally counters as it dumps them (<c>struct rge_stats</c>, little-endian, 64 bytes).</summary>
+    /// <remarks>The narrow ones wrap: <see cref="RxMissed"/> at 65536.</remarks>
+    public readonly record struct Rtl8125Tally(ulong TxOk, ulong RxOk, ulong TxErrors, uint RxErrors, ushort RxMissed,
+        ushort FrameAlignmentErrors, ulong RxUnicast, ulong RxBroadcast, uint RxMulticast, ushort TxAborted, ushort TxUnderrun)
+    {
+        public const int Bytes = 64;
+
+        public static Rtl8125Tally Parse(ReadOnlySpan<byte> dump) => new(
+            BinaryPrimitives.ReadUInt64LittleEndian(dump),
+            BinaryPrimitives.ReadUInt64LittleEndian(dump[8..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(dump[16..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(dump[24..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(dump[28..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(dump[30..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(dump[40..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(dump[48..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(dump[56..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(dump[60..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(dump[62..]));
     }
 
     /// <summary>The link as the PHY status register reports it (<c>RGE_PHYSTAT_*</c>).</summary>

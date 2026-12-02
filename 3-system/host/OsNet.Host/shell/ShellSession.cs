@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -78,7 +79,7 @@ namespace OsNet.Host
                     _output.WriteLine("  input       the input port: open queues, events delivered and unrouted");
                     _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
                     _output.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
-                    _output.WriteLine("  net         the network's configuration");
+                    _output.WriteLine("  net         the network's configuration and counters");
                     _output.WriteLine("  ping ADDR   send ICMP echo requests");
                     _output.WriteLine("  host NAME   resolve a name (DNS)");
                     _output.WriteLine("  exit        end this session (a new one starts)");
@@ -389,6 +390,14 @@ namespace OsNet.Host
             }
             _output.WriteLine($"  MAC {Convert.ToHexString(network.MacAddress).ToLowerInvariant()}, {network.Dropped} frames dropped");
             _output.WriteLine($"  address {IPv4.Format(network.Address)} mask {IPv4.Format(network.SubnetMask)} gateway {IPv4.Format(network.Gateway)} dns {IPv4.Format(network.DnsServer)}");
+            TcpCounters tcp = network.Tcp;
+            _output.WriteLine($"  tcp: {tcp.DataSegmentsIn} data segments in, {tcp.OutOfOrderIn} out of order, {tcp.DuplicateIn} duplicate, " +
+                $"{tcp.BeyondWindowBytesIn} bytes beyond the window, {tcp.ChecksumErrors} checksum errors, {tcp.PausesIn} pauses of the sender " +
+                $"({tcp.PausedMilliseconds} ms); {tcp.AcksOut} acks out, {tcp.ClosedWindowsOut} closed windows, " +
+                $"{tcp.TimeoutRetransmits} timeout and {tcp.FastRetransmits} fast retransmits");
+            IReadOnlyList<KeyValuePair<string, long>> counters = network.InterfaceCounters();
+            if (counters.Count != 0)
+                _output.WriteLine("  interface: " + string.Join(", ", counters.Select(c => $"{c.Key} {c.Value}")));
         }
 
         private void Ping(string target)

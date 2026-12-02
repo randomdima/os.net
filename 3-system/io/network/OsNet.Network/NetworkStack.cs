@@ -82,6 +82,13 @@ namespace OsNet.Network
         /// <summary>Frames dropped because the interface's transmit ring was full, or because ARP got no answer.</summary>
         public long Dropped { get; private set; }
 
+        /// <summary>What TCP saw and did since boot, over every connection; read without the lock, so a snapshot may be torn.</summary>
+        public TcpCounters Tcp { get; } = new TcpCounters();
+
+        /// <summary>The interface's own counters (its driver's and the hardware's), or none; may ask the device, so slow.</summary>
+        public IReadOnlyList<KeyValuePair<string, long>> InterfaceCounters()
+            => _interface is INetworkCounters counters ? counters.ReadCounters() : [];
+
         /// <summary>Milliseconds on the stack's clock.</summary>
         internal long Now
         {

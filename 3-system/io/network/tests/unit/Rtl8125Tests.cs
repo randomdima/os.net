@@ -357,6 +357,34 @@ public sealed unsafe class Rtl8125Tests : IDisposable
         Assert.Equal(Rtl8125Chip.Interrupts, fake.Read32(Rtl8125Chip.InterruptMask));
     }
 
+    /// <summary>The tally block comes back by DMA as rge reads it, and the status bits for frames the chip could not take are counted.</summary>
+    [Fact]
+    public void TheChipsTallyAndLostFrameStatusAreCounted()
+    {
+        var (fake, port, _) = StartedPort();
+        BinaryPrimitives.WriteUInt64LittleEndian(fake.Tally, 1111);           // tx ok
+        BinaryPrimitives.WriteUInt64LittleEndian(fake.Tally.AsSpan(8), 2222);  // rx ok
+        BinaryPrimitives.WriteUInt32LittleEndian(fake.Tally.AsSpan(24), 3);    // rx errors
+        BinaryPrimitives.WriteUInt16LittleEndian(fake.Tally.AsSpan(28), 44);   // missed
+        BinaryPrimitives.WriteUInt64LittleEndian(fake.Tally.AsSpan(48), 55);   // broadcast
+        BinaryPrimitives.WriteUInt16LittleEndian(fake.Tally.AsSpan(62), 6);    // underrun
+        byte* dump = Allocate(Rtl8125Tally.Bytes);
+        try
+        {
+            Rtl8125Tally tally = port.ReadTally(dump, (ulong)dump) ?? throw new Xunit.Sdk.XunitException("no tally");
+            Assert.Equal((1111ul, 2222ul, 3u, (ushort)44, 55ul, (ushort)6), (tally.TxOk, tally.RxOk, tally.RxErrors, tally.RxMissed, tally.RxBroadcast, tally.TxUnderrun));
+            Assert.Equal(0u, fake.Read32(Rtl8125Chip.TallyLow) & Rtl8125Chip.TallyDump);
+        }
+        finally
+        {
+            NativeMemory.AlignedFree(dump);
+        }
+
+        fake.Raise(Rtl8125Chip.InterruptRxUnavailable | Rtl8125Chip.InterruptRxFifoOverflow | Rtl8125Chip.InterruptRxOk);
+        port.Service(null, 0);
+        Assert.Equal((1, 1, 0), (port.RxUnavailable, port.RxFifoOverflows, port.RxErrorInterrupts));
+    }
+
     // ---- helpers ----
 
     private static byte[] Frame(byte first, int length)
@@ -474,6 +502,8 @@ internal sealed unsafe class FakeRtl8125 : IRegisterSpace
     private ChipSide _rings;
     public readonly List<byte[]> Sent = [];
     public int Resets, Writes;
+    /// <summary>What a tally dump writes (<c>struct rge_stats</c>).</summary>
+    public readonly byte[] Tally = new byte[Rtl8125Tally.Bytes];
     public bool HoldTransmit;
 
     public FakeRtl8125(uint txConfig)
@@ -548,6 +578,11 @@ internal sealed unsafe class FakeRtl8125 : IRegisterSpace
                 return;
             case Rtl8125Chip.InterruptStatus:
                 Store(offset, 4, Load(offset, 4) & ~value);
+                return;
+            case Rtl8125Chip.TallyLow when (value & Rtl8125Chip.TallyDump) != 0:
+                ulong address = (ulong)Load(Rtl8125Chip.TallyHigh, 4) << 32 | (value & ~Rtl8125Chip.TallyDump);
+                Tally.CopyTo(new Span<byte>((byte*)address, Rtl8125Tally.Bytes));
+                Store(offset, 4, value & ~Rtl8125Chip.TallyDump);
                 return;
             case Rtl8125Chip.TxStart:
                 if (_rings != null && !HoldTransmit)

@@ -252,7 +252,10 @@ namespace OsNet.Network
             if (dataOffset < TcpHeader || dataOffset > tcp.Length)
                 return;
             if (!local && IPv4.Fold(IPv4.PseudoHeaderSum(source, destination, ProtocolTcp, tcp.Length) + IPv4.Sum(tcp)) != 0)
+            {
+                Tcp.ChecksumErrors++;
                 return;
+            }
             ushort sourcePort = BinaryPrimitives.ReadUInt16BigEndian(tcp);
             ushort destinationPort = BinaryPrimitives.ReadUInt16BigEndian(tcp.Slice(2));
             uint sequence = BinaryPrimitives.ReadUInt32BigEndian(tcp.Slice(4));
@@ -356,9 +359,30 @@ namespace OsNet.Network
                     Remove(connection, 0);
                     return;
                 }
+                Tcp.DataSegmentsIn++;
+                long now = Now;
+                if (connection.LastDataAt != 0 && now - connection.LastDataAt >= TcpCounters.PauseMilliseconds
+                    && connection.AdvertisedWindow >= connection.SendMss)
+                {
+                    Tcp.PausesIn++;
+                    Tcp.PausedMilliseconds += now - connection.LastDataAt;
+                }
+                connection.LastDataAt = now;
+                if ((int)(sequence - connection.ReceiveNext) > 0)
+                    Tcp.OutOfOrderIn++;
+                else if ((int)(sequence + (uint)data.Length - connection.ReceiveNext) <= 0)
+                    Tcp.DuplicateIn++;
+                else if ((int)(connection.ReceiveNext - sequence) > 0)
+                {
+                    // Partly received already (RFC 9293 3.10.7.4): after a window probe was taken and the sender then
+                    // went back over it, or a retransmission the sender repacketised. Taken from the next byte on.
+                    data = data.Slice((int)(connection.ReceiveNext - sequence));
+                    sequence = connection.ReceiveNext;
+                }
                 if (sequence == connection.ReceiveNext && !connection.FinReceived)
                 {
                     int taken = connection.Received.Write(data);
+                    Tcp.BeyondWindowBytesIn += data.Length - taken;
                     connection.ReceiveNext += (uint)taken;
                     if (taken != 0)
                     {
@@ -417,7 +441,10 @@ namespace OsNet.Network
                 // Answers to window probes are not duplicates: the window is closed.
                 if (duplicateCandidate && connection.SendInFlight != 0 && window != 0 && window == connection.PeerWindow
                     && ++connection.DuplicateAcks == 3)
+                {
                     connection.SendNext = connection.SendUnacknowledged;
+                    Tcp.FastRetransmits++;
+                }
                 connection.PeerWindow = window;
                 if (windowOpened)
                 {
@@ -536,7 +563,10 @@ namespace OsNet.Network
             foreach (TcpConnection connection in _acksOwed)
             {
                 if (connection.AckPending && connection.State != TcpState.Closed)
+                {
                     SendSegment(connection, connection.SendNext, FlagAck, 0, 0);
+                    Tcp.AcksOut++;
+                }
                 connection.AckPending = false;
             }
             _acksOwed.Clear();
@@ -568,6 +598,8 @@ namespace OsNet.Network
             {
                 connection.AckPending = false;
                 connection.AdvertisedWindow = window;
+                if (window < connection.SendMss)
+                    Tcp.ClosedWindowsOut++;
             }
             SendTcp(frame, tcp, connection.LocalAddress, connection.RemoteAddress);
         }
@@ -649,6 +681,7 @@ namespace OsNet.Network
                     continue;
                 }
                 connection.SendNext = connection.SendUnacknowledged;        // go back N
+                Tcp.TimeoutRetransmits++;
                 Pump(connection);
             }
             if (expired != null)

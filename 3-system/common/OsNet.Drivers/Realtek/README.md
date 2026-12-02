@@ -15,6 +15,7 @@ The RTL8125 driver of [Hardware-Plan.md](../../../../common/Hardware-Plan.md) H3
 - **PHY setup:** per variant (`rge_phy_config_mac_r25`, `_r25b`, `_r25d_1`, `_r25d_2`) and the PCIe PHY tables of `if_rgereg.h`.
 - **Rings:** the descriptor formats and ownership rules.
 - **Padding:** the RTL8125A/B short-PTP-frame workaround (`rge_tx_offload`).
+- **The tally counters:** the chip's DMA dump of `struct rge_stats` (`rge_kstat_read`), which the shell's `net` shows as `chip …` beside the driver's own counters. They count from power-on: a MAC reset, and so a reload, does not clear them.
 
 The RTL8126 and RTL8127, which `rge` also drives under other PCI IDs, are left out.
 

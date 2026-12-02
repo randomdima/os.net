@@ -72,6 +72,8 @@ namespace OsNet.Network
         internal long RetransmitInterval = NetworkStack.InitialRetransmitMilliseconds;
         internal int Retransmits;
         internal int DuplicateAcks;
+        /// <summary>When the last data segment arrived (stack milliseconds), 0 before the first.</summary>
+        internal long LastDataAt;
         /// <summary>When TIME-WAIT, or an orphan's FIN-WAIT-2, ends.</summary>
         internal long StateDeadline = long.MaxValue;
         /// <summary>The listener that took this connection's SYN, until accepted.</summary>

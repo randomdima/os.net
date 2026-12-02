@@ -29,6 +29,7 @@ namespace OsNet.Drivers.Realtek
         private long _linkReadAt = long.MinValue / 2;
         private long _transmitStalledSince = -1;
         private long _sent, _droppedNoLink, _droppedRingFull, _restarts, _interrupts;
+        private long _rxUnavailable, _rxFifoOverflows, _rxErrorInterrupts, _mostDrained;
 
         public Rtl8125Port(Rtl8125Chip chip, Rtl8125ReceiveRing receive, Rtl8125TransmitRing transmit, IPciConfiguration configuration,
             string name, ILogger logger)
@@ -53,6 +54,12 @@ namespace OsNet.Drivers.Realtek
         public long Restarts => Interlocked.Read(ref _restarts);
         /// <summary>Service rounds that found an interrupt status.</summary>
         public long Interrupts => Interlocked.Read(ref _interrupts);
+        /// <summary>Rounds whose status said the chip found no free receive descriptor: frames were lost for want of one.</summary>
+        public long RxUnavailable => Interlocked.Read(ref _rxUnavailable);
+        public long RxFifoOverflows => Interlocked.Read(ref _rxFifoOverflows);
+        public long RxErrorInterrupts => Interlocked.Read(ref _rxErrorInterrupts);
+        /// <summary>The most receive descriptors one round took: how close the ring came to full.</summary>
+        public long MostDrained => Interlocked.Read(ref _mostDrained);
         public Rtl8125ReceiveRing Receive => _receive;
         public Rtl8125TransmitRing Transmit => _transmit;
 
@@ -109,8 +116,18 @@ namespace OsNet.Drivers.Realtek
         {
             uint status = _chip.TakeInterrupts();
             if (status != 0)
+            {
                 Interlocked.Increment(ref _interrupts);
+                if ((status & Rtl8125Chip.InterruptRxUnavailable) != 0)
+                    Interlocked.Increment(ref _rxUnavailable);
+                if ((status & Rtl8125Chip.InterruptRxFifoOverflow) != 0)
+                    Interlocked.Increment(ref _rxFifoOverflows);
+                if ((status & Rtl8125Chip.InterruptRxError) != 0)
+                    Interlocked.Increment(ref _rxErrorInterrupts);
+            }
             int received = _receive.Drain(receiver);
+            if (received > _mostDrained)
+                Interlocked.Exchange(ref _mostDrained, received);
             if (received != 0)
                 receiver?.Flush();
             int reclaimed;
@@ -145,6 +162,13 @@ namespace OsNet.Drivers.Realtek
             }
             _chip.EnableInterrupts();
             return received + reclaimed;
+        }
+
+        /// <summary>The chip's tally counters, dumped to <paramref name="dump"/> (64-byte aligned, at bus address <paramref name="physical"/>); null if it did not answer.</summary>
+        public unsafe Rtl8125Tally? ReadTally(byte* dump, ulong physical)
+        {
+            lock (_lock)
+                return _chip.DumpTally(physical) ? Rtl8125Tally.Parse(new ReadOnlySpan<byte>(dump, Rtl8125Tally.Bytes)) : null;
         }
 
         private void Restart()

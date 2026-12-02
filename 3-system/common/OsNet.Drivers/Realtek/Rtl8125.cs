@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using Microsoft.Extensions.Logging;
@@ -14,7 +15,7 @@ namespace OsNet.Drivers.Realtek
     /// second. RTL8126 and RTL8127, which rge also drives, are refused, as is any MAC version rge does not know.
     /// </summary>
     /// <remarks>Never run on the device (Tech-Debt S90); its logic is tested against a model of the chip (<see cref="Rtl8125Port"/>).</remarks>
-    public sealed unsafe class Rtl8125 : INetworkInterface, INetworkLink, IDisposable
+    public sealed unsafe class Rtl8125 : INetworkInterface, INetworkLink, INetworkCounters, IDisposable
     {
         public const ushort VendorId = 0x10ec;
 
@@ -28,7 +29,7 @@ namespace OsNet.Drivers.Realtek
 
         private readonly PciFunction _pci;
         private readonly ILogger _logger;
-        private readonly DmaBuffer _receiveDescriptors, _transmitDescriptors, _receiveBuffers, _transmitBuffers;
+        private readonly DmaBuffer _receiveDescriptors, _transmitDescriptors, _receiveBuffers, _transmitBuffers, _tally;
         private readonly InterruptLine _line;
         private readonly Rtl8125Port _port;
         private readonly Thread _service;
@@ -66,6 +67,7 @@ namespace OsNet.Drivers.Realtek
                 _transmitDescriptors = DmaBuffer.Allocate(Descriptors * Rtl8125TransmitRing.DescriptorBytes);
                 _receiveBuffers = DmaBuffer.Allocate(Descriptors * BufferBytes);
                 _transmitBuffers = DmaBuffer.Allocate(Descriptors * BufferBytes);
+                _tally = DmaBuffer.Allocate(Rtl8125Tally.Bytes);
                 var receive = new Rtl8125ReceiveRing(_receiveDescriptors.Pointer, _receiveDescriptors.Physical, _receiveBuffers.Pointer, _receiveBuffers.Physical, Descriptors, BufferBytes);
                 var transmit = new Rtl8125TransmitRing(_transmitDescriptors.Pointer, _transmitDescriptors.Physical, _transmitBuffers.Pointer, _transmitBuffers.Physical, Descriptors, BufferBytes);
                 _port = new Rtl8125Port(chip, receive, transmit, new Configuration(pci), Name, logger);
@@ -103,6 +105,28 @@ namespace OsNet.Drivers.Realtek
             if (frame.Length > BufferBytes)
                 throw new ArgumentException("rtl8125: frame too large");
             return !_disposed && _port.Send(frame);
+        }
+
+        public IReadOnlyList<KeyValuePair<string, long>> ReadCounters()
+        {
+            Rtl8125ReceiveRing receive = _port.Receive;
+            var counters = new List<KeyValuePair<string, long>>
+            {
+                new("rx frames", receive.Frames), new("rx errors", receive.Errors), new("rx too long", receive.TooLong), new("rx runts", receive.Runts),
+                new("rx no descriptor", _port.RxUnavailable), new("rx fifo overflow", _port.RxFifoOverflows), new("rx error interrupts", _port.RxErrorInterrupts),
+                new("rx most per round", _port.MostDrained), new("tx frames", _port.FramesSent), new("tx ring full", _port.DroppedRingFull),
+                new("tx no link", _port.DroppedNoLink), new("tx errors", _port.Transmit.Errors), new("interrupts", _port.Interrupts), new("restarts", _port.Restarts),
+            };
+            if (!_disposed && _port.ReadTally(_tally.Pointer, _tally.Physical) is Rtl8125Tally tally)
+            {
+                counters.AddRange([
+                    new("chip rx ok", (long)tally.RxOk), new("chip rx errors", tally.RxErrors), new("chip rx missed", tally.RxMissed),
+                    new("chip rx alignment errors", tally.FrameAlignmentErrors), new("chip rx unicast", (long)tally.RxUnicast),
+                    new("chip rx broadcast", (long)tally.RxBroadcast), new("chip rx multicast", tally.RxMulticast),
+                    new("chip tx ok", (long)tally.TxOk), new("chip tx errors", (long)tally.TxErrors), new("chip tx aborted", tally.TxAborted),
+                    new("chip tx underrun", tally.TxUnderrun)]);
+            }
+            return counters;
         }
 
         private void ServiceLoop()
@@ -190,6 +214,7 @@ namespace OsNet.Drivers.Realtek
             _transmitDescriptors?.Dispose();
             _receiveBuffers?.Dispose();
             _transmitBuffers?.Dispose();
+            _tally?.Dispose();
             _pci.Dispose();
         }
     }
