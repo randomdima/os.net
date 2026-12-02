@@ -183,6 +183,19 @@ namespace OsNet.Remote
                 : throw new RemoteFailure(ExitCodes.Failed, $"GET /{request.RequestUri}: {(int)response.StatusCode} {text.Trim()}");
         }
 
+        /// <summary>The SHA-256 of the machine's <paramref name="remote"/>, read with <c>GET /files/PATH</c> and hashed here; null when it has no such file.</summary>
+        public async Task<string> Sha256OrNullAsync(string remote, CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, FilesPath(remote));
+            using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return null;
+            if (!response.IsSuccessStatusCode)
+                throw new RemoteFailure(ExitCodes.Failed, $"GET /{request.RequestUri}: {(int)response.StatusCode} {(await response.Content.ReadAsStringAsync(cancellationToken)).Trim()}");
+            await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(body, cancellationToken));
+        }
+
         /// <summary>Whether <paramref name="remote"/> can be read: <c>GET /files/PATH</c> answered 200.</summary>
         public async Task<bool> ExistsAsync(string remote, CancellationToken cancellationToken)
         {

@@ -76,14 +76,18 @@ namespace OsNet.Qemu
             int devices = root.GetProperty("devices").GetArrayLength();
             bool admin = root.GetProperty("apps").EnumerateArray()
                 .Any(app => app.GetProperty("name").GetString() == "admin" && app.GetProperty("state").GetString() == "Running");
+            JsonElement image = root.GetProperty("image");
+            string build = image.GetProperty("build").GetString();
             report.WriteLine($"qemu: admin: GET /status: boot {bootId}, {cpus} CPUs, up {root.GetProperty("uptimeMs").GetInt64()} ms, " +
-                $"{devices} devices, address {address}, {root.GetProperty("apps").GetArrayLength()} apps");
+                $"{devices} devices, address {address}, {root.GetProperty("apps").GetArrayLength()} apps, image {image.GetProperty("kind").GetString()} build {build}");
             return bootId is not { Length: 32 } || !bootId.All(Uri.IsHexDigit) ? $"GET /status: boot ID \"{bootId}\""
                 : header != bootId ? $"GET /status: X-Boot-Id \"{header}\" is not the boot ID"
                 : cpus <= 0 ? "GET /status: no CPUs"
                 : address == null ? "GET /status: no network address"
                 : devices == 0 ? "GET /status: no devices"
                 : !admin ? "GET /status: the admin app is not listed as running"
+                : image.GetProperty("kind").GetString() != "golden" || build is not { Length: 16 } || image.GetProperty("trial").GetProperty("state").GetString() != "none"
+                    ? $"GET /status: the ISO's own boot reports image {image.GetRawText()}, not golden with a build ID and no trial"
                 : root.GetProperty("gc").GetProperty("lines").GetArrayLength() == 0 ? "GET /status: no gc lines"
                 : root.GetProperty("log").GetProperty("end").GetInt64() <= 0 ? "GET /status: no log end"
                 : null;

@@ -102,6 +102,7 @@
       <dl>
         <dt>Boot ID</dt><dd><code id="s-boot"></code></dd>
         <dt>Uptime</dt><dd id="s-uptime"></dd>
+        <dt>Image</dt><dd id="s-image"></dd>
         <dt>CPUs</dt><dd id="s-cpus"></dd>
         <dt>Memory</dt><dd id="s-memory"></dd>
         <dt>GC heap</dt><dd id="s-gc"></dd>
@@ -298,6 +299,13 @@ function duration(ms) {
 }
 const lines = list => (list || []).join("\n");
 
+function imageText(i) {
+  const build = `build ${i.build || "unknown"}`;
+  if (i.kind === "golden") return `the machine's own (golden), ${build}`;
+  const trial = i.trial.state === "on" ? `on trial, ${i.trial.secondsLeft} s left` : i.trial.state === "confirmed" ? "confirmed" : "no trial";
+  return `reloaded (reload ${i.reloadBoot}), ${build}, ${trial}`;
+}
+
 async function refreshStatus() {
   try {
     const response = await fetch("/status", { cache: "no-store" });
@@ -308,6 +316,7 @@ async function refreshStatus() {
     $("h-state").textContent = "reachable"; $("h-state").className = "live";
     $("s-boot").textContent = s.bootId;
     $("s-uptime").textContent = duration(s.uptimeMs);
+    $("s-image").textContent = imageText(s.image);
     $("s-cpus").textContent = `${s.cpu.count}, busy ${duration(s.cpu.busyMs)} in all, ${s.cpu.contextSwitches.toLocaleString()} context switches`;
     $("s-memory").textContent = `${MiB(s.memory.usedBytes)} used of ${MiB(s.memory.totalBytes)}, ${MiB(s.memory.freeBytes)} free`;
     $("s-gc").textContent = `${MiB(s.gc.heapBytes)}, ${s.gc.collections} collections`;

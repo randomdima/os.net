@@ -39,5 +39,21 @@ namespace OsNet.Apps
         public bool NetworkUp { get; init; }
 
         public string NetworkAddress { get; init; }
+
+        /// <summary>
+        /// The running image's build ID, its boot entry's <c>image.build=</c>: a hash of the nucleus, its modules, the data
+        /// disk's files and the command line, stamped by the build (Remote-Diagnostics-Plan.md A8); null for an image built
+        /// before the stamp.
+        /// </summary>
+        public string ImageBuild { get; init; }
+
+        /// <summary>Reloads since the firmware started the machine (<c>reload.boot=</c>): 0 for the bootloader's own image, the stick's on the device.</summary>
+        public int ReloadBoot { get; init; }
+
+        /// <summary>The trial this boot was reloaded with, in seconds; 0 for none.</summary>
+        public int TrialSeconds { get; init; }
+
+        /// <summary>Whole seconds left before the trial resets the machine; -1 when not on trial (confirmed, or none).</summary>
+        public int TrialSecondsLeft { get; init; }
     }
 }

@@ -22,10 +22,11 @@ namespace OsNet.Tools.MetadataGen
     /// reference, directly or through each other: what of a shared framework a set of apps needs.
     /// </summary>
     /// <remarks>
-    /// Output (little endian): "OSNETRM3"; uint32 module count; per module: uint16 name length, UTF-8 simple name,
-    /// uint32 TypeDef row count, uint32 handle per row (0: none), uint32 MethodDef row count, uint32 handle per row,
-    /// uint32 FieldDef row count, uint32 handle per row; zero padding to 16 bytes; uint32 metadata length; the
-    /// metadata blob.
+    /// Output (little endian): "OSNETRM4"; uint32 module count; per module: uint16 name length, UTF-8 simple name, the
+    /// module's MVID (16 bytes, as <see cref="Guid.ToByteArray()"/>), uint32 TypeDef row count, uint32 handle per row
+    /// (0: none), uint32 MethodDef row count, uint32 handle per row, uint32 FieldDef row count, uint32 handle per row; zero
+    /// padding to 16 bytes; uint32 metadata length; the metadata blob. The kernel serves an assembly's handles only to a
+    /// loaded assembly with the same MVID: the rows are another build's otherwise.
     /// </remarks>
     public static class Program
     {
@@ -67,7 +68,7 @@ namespace OsNet.Tools.MetadataGen
             writer.Write(metadata);
 
             using var file = new BinaryWriter(File.Create(output));
-            file.Write(Encoding.ASCII.GetBytes("OSNETRM3"));
+            file.Write(Encoding.ASCII.GetBytes("OSNETRM4"));
             file.Write(modules.Count);
             foreach (EcmaModule module in modules)
             {
@@ -75,6 +76,7 @@ namespace OsNet.Tools.MetadataGen
                 byte[] name = Encoding.UTF8.GetBytes(reader.GetString(reader.GetAssemblyDefinition().Name));
                 file.Write((ushort)name.Length);
                 file.Write(name);
+                file.Write(reader.GetGuid(reader.GetModuleDefinition().Mvid).ToByteArray());
                 file.Write(reader.TypeDefinitions.Count);
                 foreach (TypeDefinitionHandle handle in reader.TypeDefinitions)
                 {

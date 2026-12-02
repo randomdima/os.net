@@ -16,8 +16,8 @@ const string Usage = """
       GET  /api                these routes
       GET  /health             "ok" and the boot ID: what the host's supervision checks
       GET  /status             the machine's state as JSON: boot ID, CPUs, memory, GC, uptime, devices, network, apps,
-                               the log's errors so far
-      GET  /log?from=N         the log's history from position N (default: the oldest kept), as text; X-Log-Start,
+                               the log's errors so far, the image (golden or reloaded, its build ID, its trial)
+      GET  /log?from=N       the log's history from position N (default: the oldest kept), as text; X-Log-Start,
                                X-Log-End (where to continue) and X-Log-Missed say what was read
       GET  /log/live?from=N    the log as Server-Sent Events from N (default: what comes next), whole lines; resumes at
                                Last-Event-ID; first an event "boot" (the boot ID), then "missed" (characters no longer

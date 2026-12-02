@@ -61,6 +61,19 @@ namespace OsNet.Remote
                                            failed is left up on trial, to be looked at, and resets into the machine's own
                                            image when the trial ends. Exit 0 passed; 1 failed, refused, or another boot
                                            came back; 3 no answer
+              ensure [--trial=S] [--force] [--all] [--timeout=S] [--state=FILE] [IMAGE-DIR]
+                                           the machine runs IMAGE-DIR's build (its image.build=) over that build's /disk,
+                                           confirmed (A8): when it runs its own image (golden), another build, or this
+                                           one over another /disk, `reload` as above on a trial (default 120 s), the new
+                                           boot judged healthy (/status names the build) and confirmed; a trial left on
+                                           the build is confirmed; else nothing. Failed attempts are counted per device
+                                           and build in FILE (default: the main checkout's .tmp/osnet-remote-ensure.json);
+                                           after 2 in a row the build is refused, with why each failed, until --force.
+                                           Exit 0 runs it; 1 refused or failed; 3 no answer
+
+            Every reload with an image's disk/ (the build's data disk) first sends /disk the files whose sums differ from
+            the machine's /disk/SHA256SUMS (--all: each file read back and hashed instead), so an image never runs over
+            another build's disk apps.
 
             Exit codes: 0 done; 1 the machine answered with a failure; 2 usage; 3 no answer, a lost connection, or a
             checksum that did not match.
@@ -73,7 +86,7 @@ namespace OsNet.Remote
         private const string PreviousBootLog = "/system/previous-boot.log";
 
         /// <summary>Options that take a value, given as <c>--NAME=VALUE</c> or <c>--NAME VALUE</c>.</summary>
-        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial", "scale"];
+        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial", "scale", "state"];
 
         /// <summary>How long a <c>run</c> waits for an earlier instance of its app to unload before starting another.</summary>
         private static readonly TimeSpan UnloadWait = TimeSpan.FromSeconds(20);
@@ -129,6 +142,8 @@ namespace OsNet.Remote
                 "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
                 "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout"), arguments, separated, suites: false, none),
                 "test" => await ReloadAsync(client, Allowed(options, "trial", "no-confirm", "all", "timeout"), arguments, separated, suites: true, none),
+                "ensure" => await EnsureAsync(client, Allowed(options, "trial", "force", "all", "timeout", "state"),
+                    Positional(arguments, 0, 1, "ensure [--trial=S] [--force] [--all] [--timeout=S] [--state=FILE] [IMAGE-DIR]"), none),
                 _ => throw new RemoteFailure(ExitCodes.Usage, $"no command {command}"),
             };
         }
@@ -189,6 +204,7 @@ namespace OsNet.Remote
             Console.WriteLine($"memory {memory.GetProperty("usedBytes").GetInt64() >> 20} MiB used of {memory.GetProperty("totalBytes").GetInt64() >> 20} MiB; " +
                 $"heap {gc.GetProperty("heapBytes").GetInt64() >> 20} MiB after {gc.GetProperty("collections").GetInt32()} collections");
             Console.WriteLine($"network {(network.GetProperty("address").GetString() ?? "down")}");
+            Console.WriteLine($"image {Ensure.Running.FromStatus(root) ?? await Ensure.Running.ReadAsync(client, cancellationToken)}");
             if (root.TryGetProperty("gpu", out JsonElement gpu))
             {
                 foreach (JsonElement line in gpu.EnumerateArray())
@@ -430,6 +446,23 @@ namespace OsNet.Remote
                 Judge = suites ? (newClient, token) => SuitesRun.JudgeAsync(newClient, Console.Out, bootTimeout, token) : null,
             };
             return await reload.RunAsync(image, cancellationToken);
+        }
+
+        private static async Task<int> EnsureAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, CancellationToken cancellationToken)
+        {
+            string image = arguments.Length == 1 ? arguments[0] : ImageReload.DefaultImage()
+                ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -t:ReloadImages");
+            var ensure = new Ensure(client, Console.Out)
+            {
+                TrialSeconds = Number(options, "trial") is { } trial ? checked((int)trial) : Ensure.DefaultTrialSeconds,
+                Force = options.ContainsKey("force"),
+                EveryFile = options.ContainsKey("all"),
+                BootTimeout = Number(options, "timeout") is { } timeout ? TimeSpan.FromSeconds(timeout) : null,
+                StatePath = options.GetValueOrDefault("state"),
+            };
+            if (ensure.TrialSeconds <= 0)
+                throw new RemoteFailure(ExitCodes.Usage, "ensure reloads on a trial: --trial=S with S above 0");
+            return await ensure.RunAsync(image, cancellationToken);
         }
 
         /// <summary>

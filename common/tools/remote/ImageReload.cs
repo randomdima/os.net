@@ -14,6 +14,8 @@ namespace OsNet.Remote
     /// <remarks>
     /// <para>A reload image is a directory as <c>dotnet build -t:ReloadImages</c> emits it (build/reload/run): the files,
     /// <c>limine.conf</c>, and <c>SHA256SUMS</c> over them, which is checked here before anything is sent.</para>
+    /// <para>An image with a <c>disk/</c> folder (the build's data disk, <c>dotnet build -t:ReloadImages</c>) first makes
+    /// the machine's <c>/disk</c> match it (<see cref="DiskSet"/>): the image's reflection metadata describes those apps.</para>
     /// <para>A file is sent only when the machine's copy of <c>SHA256SUMS</c> names it with another sum. That copy is
     /// removed before any file is replaced and written after the last, so it names only files that arrived with that
     /// sum (each <c>PUT</c> is checked). A file changed on the machine since then makes the nucleus refuse the image with
@@ -60,6 +62,18 @@ namespace OsNet.Remote
         /// </summary>
         public Func<AdminClient, CancellationToken, Task<int>> Judge { get; init; }
 
+        /// <summary>Why <see cref="Judge"/> failed the boot, when it says; becomes <see cref="Failure"/>.</summary>
+        public string JudgeFailure { get; set; }
+
+        /// <summary>Why the reload failed, for <c>ensure</c>'s record; null while it has not.</summary>
+        public string Failure { get; private set; }
+
+        /// <summary>The machine said it stops for the jump: what follows is the new image's doing, not the transfer's.</summary>
+        public bool Stopped { get; private set; }
+
+        /// <summary>A boot answered after the jump, but without this reload's mark and with no reload keys: the machine was reset into its own image.</summary>
+        public bool CameBackAsOwnImage { get; private set; }
+
         /// <summary>build/reload/run of the build this client belongs to (build/host/OsNet.Remote/…); null when there is none.</summary>
         public static string DefaultImage()
         {
@@ -72,12 +86,35 @@ namespace OsNet.Remote
             return null;
         }
 
+        /// <summary>The command-line word that names an image's build (common/build/tasks/ImageBuild.cs).</summary>
+        public const string BuildKey = "image.build";
+
+        /// <summary>The image's build ID: <c>image.build=</c> on its entry's command line, as the build stamps it; null when it has none.</summary>
+        public static string BuildOf(string image)
+        {
+            string configuration = Path.Combine(image, "limine.conf");
+            if (!File.Exists(configuration))
+                return null;
+            foreach (string line in File.ReadLines(configuration))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith("cmdline:", StringComparison.Ordinal))
+                {
+                    return trimmed["cmdline:".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                        .Where(word => word.StartsWith(BuildKey + "=", StringComparison.Ordinal)).Select(word => word[(BuildKey.Length + 1)..]).FirstOrDefault();
+                }
+            }
+            return null;
+        }
+
         public async Task<int> RunAsync(string image, CancellationToken cancellationToken)
         {
             var clock = Stopwatch.StartNew();
             Dictionary<string, string> sums = CheckImage(image);
             string remote = RemoteRoot + Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(image)));
             string oldBoot = await client.BootIdAsync(cancellationToken);
+            if (DiskSet.Of(image) is { } disk)
+                await new DiskSet(client, output) { Hash = EveryFile }.SyncAsync(disk, cancellationToken);
             await UploadAsync(image, remote, sums, cancellationToken);
             TimeSpan uploaded = clock.Elapsed;
 
@@ -87,20 +124,25 @@ namespace OsNet.Remote
             TimeSpan? stopping = await StageAsync(command, oldBoot, clock, cancellationToken);
             if (stopping is not { } stopped)
                 return ExitCodes.Failed;
+            Stopped = true;
             output.WriteLine(FormattableString.Invariant($"stage: {(stopped - uploaded).TotalSeconds:F2} s, the machine's check and staging up to its stop"));
 
             using var newClient = new AdminClient(client.Address.ToString(), freshConnections: true);
             string newBoot = await NewBootAsync(newClient, oldBoot, stopped, clock, cancellationToken);
             if (newBoot == null)
+            {
+                Failure = FormattableString.Invariant($"no boot answered within {BootTimeout.TotalSeconds:F0} s of the stop");
                 return ExitCodes.Transport;
+            }
             TimeSpan answered = clock.Elapsed;
             using JsonDocument status = await newClient.StatusAsync(cancellationToken);
             TimeSpan entered = clock.Elapsed - TimeSpan.FromMilliseconds(status.RootElement.GetProperty("uptimeMs").GetInt64());
             Dictionary<string, string> settings = ReloadSettings(await newClient.ShellAsync(["config reload"], _ => { }, cancellationToken));
             if (status.RootElement.GetProperty("bootId").GetString() != newBoot || settings.GetValueOrDefault("mark") != mark)
             {
-                Console.Error.WriteLine($"osnet-remote: boot {newBoot} answered without this reload's {MarkKey}={mark} on its command line: "
-                    + (settings.Count == 0 ? "the machine was reset and booted its own image" : "another reload came first"));
+                CameBackAsOwnImage = settings.Count == 0;
+                Failure = CameBackAsOwnImage ? "the machine was reset and booted its own image" : "another reload came first";
+                Console.Error.WriteLine($"osnet-remote: boot {newBoot} answered without this reload's {MarkKey}={mark} on its command line: {Failure}");
                 return ExitCodes.Failed;
             }
             settings.TryGetValue("trial", out string trialLeft);
@@ -117,6 +159,7 @@ namespace OsNet.Remote
             }
             if (verdict != ExitCodes.Ok)
             {
+                Failure ??= JudgeFailure ?? "the new boot was judged failed";
                 if (trialLeft != null)
                 {
                     int left = int.Parse(trialLeft, System.Globalization.CultureInfo.InvariantCulture) - (int)(clock.Elapsed - entered).TotalSeconds;
@@ -133,6 +176,7 @@ namespace OsNet.Remote
                 string confirmed = await newClient.ShellAsync(["confirm"], _ => { }, cancellationToken);
                 if (!confirmed.StartsWith("reload: boot confirmed", StringComparison.Ordinal))
                 {
+                    Failure = $"confirm: {confirmed.Trim()}";
                     Console.Error.WriteLine($"osnet-remote: confirm: {confirmed.Trim()}");
                     return ExitCodes.Failed;
                 }
@@ -165,7 +209,7 @@ namespace OsNet.Remote
         }
 
         /// <summary>sha256sum's lines as path to lowercase sum, as the machine's <c>reload</c> reads them; null when one is not.</summary>
-        private static Dictionary<string, string> ParseManifest(string text)
+        public static Dictionary<string, string> ParseManifest(string text)
         {
             var sums = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string line in text.Replace("\r", "").Split('\n'))
@@ -240,8 +284,9 @@ namespace OsNet.Remote
                 return stopping;
             string[] lines = text.ToString().Replace("\r", "").Split('\n');
             string refusal = lines.FirstOrDefault(line => line.StartsWith(RefusedPrefix, StringComparison.Ordinal));
-            Console.Error.WriteLine(refusal != null ? $"osnet-remote: reload refused: {refusal[RefusedPrefix.Length..]}"
-                : $"osnet-remote: `{command}` ended without a verdict: {ShellVerdict.Failure(lines)?.Trim() ?? text.ToString().Trim()}");
+            Failure = refusal != null ? $"reload refused: {refusal[RefusedPrefix.Length..]}"
+                : $"`{command}` ended without a verdict: {ShellVerdict.Failure(lines)?.Trim() ?? text.ToString().Trim()}";
+            Console.Error.WriteLine($"osnet-remote: {Failure}");
             return null;
         }
 

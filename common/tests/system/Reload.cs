@@ -59,6 +59,11 @@ namespace OsNet.SystemTest
                 Recovery(machine, failures);
                 return;
             }
+            if (only == "a8")
+            {
+                Golden(machine, remote, images, failures);
+                return;
+            }
             bool survivalOnly = only == "a6";
             if (remote == null)
             {
@@ -76,10 +81,8 @@ namespace OsNet.SystemTest
             Console.WriteLine($"reload-test: first boot: {ram} KiB of RAM, address {address}");
             if (survivalOnly)
             {
-                // The ISO's own boot starts no admin service; the full tier reaches the client's steps on a reloaded boot, which does.
-                int start = machine.Transcript.Length;
-                machine.Send("start admin");
-                if (machine.ReadUntil("admin: listening"u8.ToArray(), start: start) == null)
+                // The ISO's own boot starts the admin service, as the device's stick does (A8).
+                if (machine.ReadUntil("admin: listening"u8.ToArray(), start: 0) == null)
                 {
                     failures.Add("the admin service did not start");
                     return;
@@ -88,8 +91,16 @@ namespace OsNet.SystemTest
                 return;
             }
 
-            // Something only this boot writes to the RAM disk: an app's code cache, written when the app exits.
+            // The ISO's boot starts the admin service (A8); its start is settled first, as on the device's stick.
+            if (!Expect(machine, 0, "admin: listening", failures))
+                return;
+            // Something only this boot writes to the RAM disk: an app's code cache, written once the app has unloaded.
+            int hello = machine.Transcript.Length;
             Check(machine, "run hello", ["hello exited with 0"], failures);
+            if (!Expect(machine, hello, "os.net: unloaded hello", failures))
+                return;
+            for (int attempt = 0; attempt < 20 && machine.Shell("ls /disk/cache/apps").Output?.Contains("hello.jitcache", StringComparison.Ordinal) != true; attempt++)
+                Thread.Sleep(500);
             Check(machine, "ls /disk/cache/apps", ["hello.jitcache"], failures);
             if (failures.Count > 0)
                 return;
@@ -128,7 +139,7 @@ namespace OsNet.SystemTest
                 Check(machine, "net", [$"address {address} "], failures);
                 Check(machine, "ls /disk/cache/apps", ["hello.jitcache"], failures);
                 // Its last 64 KiB: a suites boot's start has scrolled out, its last words are the reload that ended it.
-                PreviousLog(machine, n.ToString(CultureInfo.InvariantCulture), ["os.net: the previous boot's log", $"reload: command line: Apps.Start=admin Apps.Supervise=admin@8081/health reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
+                PreviousLog(machine, n.ToString(CultureInfo.InvariantCulture), ["os.net: the previous boot's log", "reload: command line: image.build=", $" Apps.Start=admin Apps.Supervise=admin@8081/health reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
                 Check(machine, "confirm", ["reload: boot confirmed"], failures);
                 Check(machine, "start httpd", ["httpd"], failures);
                 string after = TryGet(machine.HostPort);
@@ -154,6 +165,136 @@ namespace OsNet.SystemTest
             Survival(machine, remote, imageSent: true, failures);
             if (failures.Count == 0)
                 Recovery(machine, failures);
+            if (failures.Count == 0)
+                Golden(machine, remote, images, failures);
+        }
+
+        /// <summary>
+        /// A8, from the ISO's own boot, the stand-in for the device's golden stick: <c>osnet-remote ensure</c> puts the run
+        /// image back, first making <c>/disk</c> this build's (here: a file changed behind the manifest's back, with the
+        /// manifest gone, as on a stick older than A8), then confirms it; a second <c>ensure</c> of the same build does
+        /// nothing; an image whose boot never answers (no admin service) is reset out of by its trial, counted with the
+        /// failed boot's record as the cause, and refused after <c>Ensure.MaxFailures</c> attempts; the run image is then
+        /// put back again. Alone with the system test's <c>--reload=a8</c>.
+        /// </summary>
+        public static void Golden(Machine machine, RemoteClient remote, string images, List<string> failures)
+        {
+            string state = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(images)), "reload-ensure-test.json");
+            File.Delete(state);
+            string run = Path.Combine(images, "run");
+            string build = ImageBuildOf(run);
+            if (build == null)
+            {
+                failures.Add($"{run}/limine.conf has no image.build=");
+                return;
+            }
+            string broken = BrokenImage(images);
+            string brokenBuild = ImageBuildOf(broken);
+
+            RemoteClient.Result ready = remote.Run(ClientTimeout, "wait", "--timeout=120");
+            if (ready.ExitCode != 0)
+            {
+                failures.Add(ready.Describe("osnet-remote wait (the ISO's admin service)"));
+                return;
+            }
+            string changed = Path.Combine(Path.GetDirectoryName(state), "reload-ensure-changed.txt");
+            File.WriteAllText(changed, "not the build's nested.txt\n");
+            RemoteClient.Result put = remote.Run(ClientTimeout, "put", changed, "/disk/docs/nested.txt");
+            RemoteClient.Result rm = remote.Run(ClientTimeout, "rm", "/disk/SHA256SUMS");
+            if (put.ExitCode != 0 || rm.ExitCode != 0)
+            {
+                failures.Add(put.ExitCode != 0 ? put.Describe("osnet-remote put") : rm.Describe("osnet-remote rm /disk/SHA256SUMS"));
+                return;
+            }
+
+            RemoteClient.Result first = remote.Run(ClientTimeout, "ensure", "--trial=60", $"--state={state}", run);
+            Report(first);
+            if (first.ExitCode != 0 || !first.Output.Contains("ensure: it runs its own image", StringComparison.Ordinal)
+                || !Regex.IsMatch(first.Output, @"^disk: .*, 1 of \d+ files .*read back and hashed\): docs/nested\.txt$", RegexOptions.Multiline)
+                || !first.Output.Contains($"health: /status answers: reloaded (reload 1), build {build}, on trial", StringComparison.Ordinal)
+                || !first.Output.Contains($"ensure: build {build} runs, confirmed", StringComparison.Ordinal))
+            {
+                failures.Add(first.Describe("osnet-remote ensure from the ISO's boot (golden)"));
+                return;
+            }
+            RemoteClient.Result status = remote.Run(ClientTimeout, "status");
+            if (!status.Output.Contains($"image reloaded (reload 1), build {build}, confirmed", StringComparison.Ordinal))
+                failures.Add(status.Describe("osnet-remote status after ensure"));
+
+            RemoteClient.Result again = remote.Run(ClientTimeout, "ensure", $"--state={state}", run);
+            Report(again);
+            if (again.ExitCode != 0 || !again.Output.Contains($"ensure: build {build} runs; nothing to do", StringComparison.Ordinal)
+                || again.Output.Contains("upload:", StringComparison.Ordinal))
+            {
+                failures.Add(again.Describe("a second osnet-remote ensure of the same build (nothing to do)"));
+                return;
+            }
+
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                RemoteClient.Result failed = remote.Run(ClientTimeout, "ensure", "--trial=20", $"--state={state}", broken);
+                Report(failed);
+                if (failed.ExitCode != 1 || !failed.Output.Contains($"ensure: build {brokenBuild} failed ({attempt} in a row", StringComparison.Ordinal)
+                    || !failed.Output.Contains("the machine was reset and booted its own image", StringComparison.Ordinal)
+                    || !failed.Output.Contains("failed: trial expired", StringComparison.Ordinal))
+                {
+                    failures.Add(failed.Describe($"osnet-remote ensure of an image that never answers, attempt {attempt}"));
+                    return;
+                }
+            }
+            RemoteClient.Result refused = remote.Run(ClientTimeout, "ensure", "--trial=20", $"--state={state}", broken);
+            Report(refused);
+            if (refused.ExitCode != 1 || !refused.Errors.Contains($"build {brokenBuild} failed 2 times in a row on this device; refused until --force", StringComparison.Ordinal)
+                || Regex.Matches(refused.Errors, "failed: trial expired").Count != 2 || refused.Output.Contains("upload:", StringComparison.Ordinal))
+            {
+                failures.Add(refused.Describe("osnet-remote ensure of the image after two failures (refused, nothing sent)"));
+                return;
+            }
+
+            RemoteClient.Result back = remote.Run(ClientTimeout, "ensure", "--trial=60", $"--state={state}", run);
+            Report(back);
+            if (back.ExitCode != 0 || !back.Output.Contains($"ensure: build {build} runs, confirmed", StringComparison.Ordinal))
+                failures.Add(back.Describe("osnet-remote ensure of the run image after the refused one"));
+        }
+
+        /// <summary>The image's <c>image.build=</c>, as the build stamps it on its entry's command line.</summary>
+        private static string ImageBuildOf(string image)
+        {
+            Match match = Regex.Match(File.ReadAllText(Path.Combine(image, "limine.conf")), @"\bimage\.build=(\S+)");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        /// <summary>
+        /// The run image with <c>Apps.Start=hello</c> last (the host takes a name's last value), so its boot starts no admin
+        /// service and never answers, under a build ID of its own. In a folder named run, so the client sends only its
+        /// limine.conf and SHA256SUMS over a machine's copy of the run image.
+        /// </summary>
+        private static string BrokenImage(string images)
+        {
+            string source = Path.Combine(images, "run");
+            string image = Path.Combine(images, "broken", "run");
+            if (Directory.Exists(image))
+                Directory.Delete(image, recursive: true);
+            string build = ImageBuildOf(source);
+            string brokenBuild = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("broken " + build)))[..16];
+            var sums = new StringBuilder();
+            foreach (string line in File.ReadAllLines(Path.Combine(source, "SHA256SUMS")))
+            {
+                string path = line[66..];
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(image, path)));
+                if (path != "limine.conf")
+                {
+                    File.Copy(Path.Combine(source, path), Path.Combine(image, path));
+                    sums.Append(line).Append('\n');
+                    continue;
+                }
+                string conf = string.Join('\n', File.ReadAllLines(Path.Combine(source, path)).Select(l => l.TrimStart().StartsWith("cmdline:", StringComparison.Ordinal)
+                    ? l.Replace("image.build=" + build, "image.build=" + brokenBuild, StringComparison.Ordinal) + " Apps.Start=hello" : l)) + "\n";
+                File.WriteAllText(Path.Combine(image, path), conf);
+                sums.Append(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(conf)))).Append("  ").Append(path).Append('\n');
+            }
+            File.WriteAllText(Path.Combine(image, "SHA256SUMS"), sums.ToString());
+            return image;
         }
 
         /// <summary>

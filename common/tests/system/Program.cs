@@ -23,7 +23,7 @@ namespace OsNet.SystemTest
 
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload[=a6|a7] --remote=CLIENT]
+                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload[=a6|a7|a8] --remote=CLIENT]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -51,7 +51,7 @@ namespace OsNet.SystemTest
             no Venus capset. --reload runs the reload tier instead of the steps (Remote-Diagnostics-Plan.md A4; Reload.cs) on an image
             whose data disk holds reload images, with resets rebooting the ISO (`dotnet build -t:ReloadTest`); part of it is driven
             by osnet-remote (CLIENT, its .dll) through a forward to the admin service, with the images the build left in the
-            ISO's folder under reload/; --reload=a6 runs only its resets and the previous boot's log after each, --reload=a7 only its recovery layers (Remote-Diagnostics-Plan.md A7)
+            ISO's folder under reload/; --reload=a6 runs only its resets and the previous boot's log after each, --reload=a7 only its recovery layers (Remote-Diagnostics-Plan.md A7), --reload=a8 only osnet-remote ensure from the ISO's boot (A8)
             (Remote-Diagnostics-Plan.md A6), with --uefi under OVMF. --memory sets the
             guest's RAM (QEMU's size syntax, default 512M).
 
@@ -232,7 +232,7 @@ namespace OsNet.SystemTest
                 {
                     RemoteClient remote = options.TryGetValue("remote", out string client) ? new RemoteClient(client, adminPort) : null;
                     string images = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0])), "reload");
-                    Reload.Run(machine, Clock.Seconds - started, remote, images, failures, only: options["reload"] is "a6" or "a7" ? options["reload"] : null);
+                    Reload.Run(machine, Clock.Seconds - started, remote, images, failures, only: options["reload"] is "a6" or "a7" or "a8" ? options["reload"] : null);
                 }
                 else
                     RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);

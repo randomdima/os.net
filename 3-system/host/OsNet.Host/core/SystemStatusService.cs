@@ -1,11 +1,15 @@
 using System;
+using Microsoft.Extensions.Configuration;
 using OsNet.Apps;
 using OsNet.Network;
 
 namespace OsNet.Host
 {
-    /// <summary>The host's <see cref="ISystemStatus"/>: the nucleus's CPU and memory counters, the managed heap's, the network stack's address; the boot ID, drawn as it is made.</summary>
-    internal sealed class SystemStatusService(NetworkStack network) : ISystemStatus
+    /// <summary>
+    /// The host's <see cref="ISystemStatus"/>: the nucleus's CPU and memory counters, the managed heap's, the network stack's
+    /// address, the image and its trial from the kernel command line and the nucleus; the boot ID, drawn as it is made.
+    /// </summary>
+    internal sealed class SystemStatusService(NetworkStack network, IConfiguration configuration) : ISystemStatus
     {
         private readonly string _bootId = Guid.NewGuid().ToString("N");
 
@@ -27,6 +31,10 @@ namespace OsNet.Host
                 Collections = GC.CollectionCount(0),
                 NetworkUp = networkUp,
                 NetworkAddress = networkUp ? IPv4.Format(network.Address) : null,
+                ImageBuild = configuration["image:build"],
+                ReloadBoot = configuration.GetValue("reload:boot", 0),
+                TrialSeconds = configuration.GetValue("reload:trial", 0),
+                TrialSecondsLeft = Nucleus.ReloadTrial(),
             };
         }
     }

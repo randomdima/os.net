@@ -45,6 +45,8 @@ namespace OsNet.Kernel.Execution
         /// <summary>An assembly's metadata handle per TypeDef, MethodDef and FieldDef row (0: none).</summary>
         private struct HandleTable
         {
+            /// <summary>The module the handles were made for; a loaded assembly of the same name and another MVID gets none.</summary>
+            public Guid Mvid;
             public Blob Types;
             public Blob Methods;
             public Blob Fields;
@@ -113,7 +115,7 @@ namespace OsNet.Kernel.Execution
             }
             byte* cursor = file->Address;
             byte* end = cursor + file->Size;
-            if (file->Size < 16 || *(ulong*)cursor != 0x334D_5254_454E_534F)     // "OSNETRM3"
+            if (file->Size < 16 || *(ulong*)cursor != 0x344D_5254_454E_534F)     // "OSNETRM4"
                 throw new BadImageFormatException(MetadataFile + ": bad signature");
             cursor += 8;
             int moduleCount = *(int*)cursor;
@@ -124,8 +126,11 @@ namespace OsNet.Kernel.Execution
                 cursor += sizeof(ushort);
                 string name = System.Text.Encoding.UTF8.GetString(cursor, nameLength);
                 cursor += nameLength;
+                var mvid = new Guid(new ReadOnlySpan<byte>(cursor, 16));
+                cursor += 16;
                 s_handlesByAssembly[name] = new HandleTable
                 {
+                    Mvid = mvid,
                     Types = ReadTable(ref cursor),
                     Methods = ReadTable(ref cursor),
                     Fields = ReadTable(ref cursor),
@@ -148,13 +153,31 @@ namespace OsNet.Kernel.Execution
             return table;
         }
 
-        /// <summary>The definition handle tables of <paramref name="module"/>.</summary>
+        /// <summary>
+        /// The definition handle tables of <paramref name="module"/>; none for an assembly <see cref="MetadataFile"/> does
+        /// not describe, or describes as another build. Under <see cref="s_lock"/>.
+        /// </summary>
+        /// <remarks>
+        /// The tables are by row, so another build's assembly of the same name (a disk app older than the image, Tech-Debt
+        /// S103) would read other members' metadata: wrong types, and casts that fail far from the cause. It gets no
+        /// reflection metadata instead, as an uploaded app does, and the log says why.
+        /// </remarks>
         private static HandleTable HandleTables(EcmaModule module)
         {
             if (!s_handles.TryGetValue(module, out HandleTable tables))
             {
                 Ecma.MetadataReader reader = module.MetadataReader;
-                s_handlesByAssembly.TryGetValue(reader.GetString(reader.GetAssemblyDefinition().Name), out tables);
+                string name = reader.GetString(reader.GetAssemblyDefinition().Name);
+                if (s_handlesByAssembly.TryGetValue(name, out tables))
+                {
+                    Guid mvid = reader.GetGuid(reader.GetModuleDefinition().Mvid);
+                    if (mvid != tables.Mvid)
+                    {
+                        Log.WriteLine("reflection: " + name + " (MVID " + mvid.ToString() + ") is not the build " + MetadataFile + " describes ("
+                            + tables.Mvid.ToString() + "): no reflection metadata for it; the assembly is of another build than this image");
+                        tables = default;
+                    }
+                }
                 s_handles.Add(module, tables);
             }
             return tables;
@@ -329,6 +352,11 @@ namespace OsNet.Kernel.Execution
             EcmaModule module = LoadContext.FindLoadedModule(location.Assembly, universe);
             if (module == null)
                 return null;
+            lock (s_lock)
+            {
+                if (HandleTables(module).Types.Length == 0)
+                    return null;
+            }
             var type = (MetadataType)module.GetType(MetadataTokens.TypeDefinitionHandle(location.Row));
             return RuntimeTypes.Get(type);
         }

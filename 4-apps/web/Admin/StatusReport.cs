@@ -36,6 +36,18 @@ internal static class StatusReport
             network = new { up = sample.NetworkUp, address = sample.NetworkAddress, lines = lines[4] },
             gpu = lines[5],
             log = new { end = logEnd, errors = new { warn, fail, crit } },
+            image = new
+            {
+                kind = sample.ReloadBoot == 0 ? "golden" : "reloaded",
+                build = sample.ImageBuild,
+                reloadBoot = sample.ReloadBoot,
+                trial = new
+                {
+                    state = TrialState(sample),
+                    seconds = sample.TrialSeconds,
+                    secondsLeft = sample.TrialSecondsLeft,
+                },
+            },
             apps = apps.Running.Select(app => new
             {
                 id = app.Id,
@@ -47,6 +59,13 @@ internal static class StatusReport
             }).ToArray(),
         };
     }
+
+    /// <summary>
+    /// <c>on</c> (an unconfirmed trial resets the machine when it ends), <c>confirmed</c>, or <c>none</c>: the bootloader's
+    /// own image, which the device's stick boots (Remote-Diagnostics-Plan.md A8's golden image), or a reload without one.
+    /// </summary>
+    private static string TrialState(SystemStatus sample)
+        => sample.TrialSecondsLeft >= 0 ? "on" : sample.ReloadBoot > 0 && sample.TrialSeconds > 0 ? "confirmed" : "none";
 
     /// <summary>A command's output as lines, without the shell's two-space indent.</summary>
     public static string[] Lines(string text) => (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)

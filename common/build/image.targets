@@ -13,6 +13,10 @@
     <Metadata>$(BuildDir)osnet.metadata</Metadata>
     <DiskAspNetList>$(BuildDir)disk-aspnet.list</DiskAspNetList>
     <DataDisk>$(BuildDir)osnet-disk.img</DataDisk>
+    <!-- The data disk's files as a folder, and its manifest, which the disk also carries as /SHA256SUMS: a reload image
+         brings both along, so a machine's /disk is made this build's before it reloads (Remote-Diagnostics-Plan.md A8). -->
+    <DataDiskFiles>$(BuildDir)data-disk/</DataDiskFiles>
+    <DataDiskManifest>$(BuildDir)osnet-disk.sha256sums</DataDiskManifest>
     <!-- The boot image's JIT code cache (OS-Plan.md P8): an image without one boots once with `jitcache.train`, and its
          host writes the shared context's code, compiled without tiering, to a scratch disk; the images then carry it in
          /system. -->
@@ -139,7 +143,11 @@
   <!-- Data disk (virtio-blk; the device images' RAM disk): a FAT32 file system with the disk's apps and the files the
        storage tests read. 256 MiB, so the device's /disk holds its own files (about 47 MiB), a reload image (about 52 MiB)
        with the .part of its largest file beside it, the code cache and uploads; 128 MiB ran out (Tech-Debt S97). 2 KiB
-       clusters (-s 4), the largest FAT32 allows at this size: a quarter of the allocations and FAT of 512-byte ones. -->
+       clusters (-s 4), the largest FAT32 allows at this size: a quarter of the allocations and FAT of 512-byte ones.
+       Then its files are read back into DataDiskFiles, and their manifest goes on the disk as /SHA256SUMS: what a machine's
+       /disk holds of this build, which osnet-remote checks before a reload (Remote-Diagnostics-Plan.md A8). The manifest
+       is not an output: it is rewritten only when its content changes, so the ISOs stamped with it are rebuilt only then. -->
+
   <Target Name="DataDisk" DependsOnTargets="ImageItems;DiskAspNetList"
           Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
           Outputs="$(DataDisk)">
@@ -161,12 +169,21 @@
     <Exec Command="$(_Mcopy) $(BuildDir)pattern.bin &quot;::/docs/A long file name.bin&quot;" />
     <OsNetRepeatedText Text="0123456789abcdef" Bytes="4194304" File="$(BuildDir)bench.bin" />
     <Exec Command="$(_Mcopy) $(BuildDir)bench.bin ::/bench.bin" />
+    <RemoveDir Directories="$(DataDiskFiles)" />
+    <MakeDir Directories="$(DataDiskFiles)" />
+    <Exec Command="mcopy -s -n -i $(DataDisk) &quot;::/*&quot; $(DataDiskFiles)" />
+    <OsNetSums Directory="$(DataDiskFiles)" Output="$(DataDiskManifest)" />
+    <Exec Command="$(_Mcopy) $(DataDiskManifest) ::/SHA256SUMS" />
+    <Copy SourceFiles="$(DataDiskManifest)" DestinationFiles="$(DataDiskFiles)SHA256SUMS" />
   </Target>
 
   <!-- The ISOs: one kernel, each with its own command line (CommandLine) and extra /system files (Extra). Each is built in
        an instance of its own (Iso=NAME), so BootImage's up-to-date check is per ISO. -->
   <ItemGroup>
-    <BootIso Include="train" Path="$(TrainIso)" CommandLine="jitcache.train" Extra="" />
+    <!-- Every ISO but the training one is stamped with its entries' build IDs (OsNetImageBuild), over the manifest of the
+         data disk it carries or is reloaded over (DiskManifest, the data disk's by default); the training ISO is not, so
+         a change to the data disk alone does not train the boot image's code cache again. -->
+    <BootIso Include="train" Path="$(TrainIso)" CommandLine="jitcache.train" Extra="" ImageBuild="false" />
     <BootIso Include="run" Path="$(RunIso)" CommandLine="$(_HostCmdline)" Extra="$(Jitcache)" />
     <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
     <BootIso Include="test" Path="$(TestIso)" CommandLine="$(_TestCmdline)" Extra="$(Jitcache)" />
@@ -195,6 +212,8 @@
       <IsoDisk>@(_BootIso->'%(Disk)')</IsoDisk>
       <IsoConf>$(BuildDir)limine-$(Iso).conf</IsoConf>
       <IsoStage>$(BuildDir)iso_root-$(Iso)</IsoStage>
+      <IsoBuildManifest Condition="'@(_BootIso->'%(ImageBuild)')' != 'false'">@(_BootIso->'%(DiskManifest)')</IsoBuildManifest>
+      <IsoBuildManifest Condition="'@(_BootIso->'%(ImageBuild)')' != 'false' and '$(IsoBuildManifest)' == ''">$(DataDiskManifest)</IsoBuildManifest>
     </PropertyGroup>
     <OsNetLimineConf Condition="'@(_BootIso->'%(Menu)')' != 'true'" Template="$(LimineTemplate)" CommandLine="@(_BootIso->'%(CommandLine)')" Output="$(IsoConf)" />
     <OsNetLimineConf Condition="'@(_BootIso->'%(Menu)')' == 'true'" Template="$(LimineTemplate)" Entries="@(DeviceMenuEntry)"
@@ -204,7 +223,7 @@
   <!-- One ISO: the kernel, the ramdisk's apps and /system, the Limine configuration with a module line for each, the
        ISO's extra files in /system, and its disk image (Disk) compressed as /disks/disk0.img. -->
   <Target Name="BootImage" DependsOnTargets="_BootIso;ImageItems;FetchLimine"
-          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(IsoDisk);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs"
+          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(IsoDisk);$(IsoBuildManifest);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs;$(OsNetTasksDir)ImageBuild.cs"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
     <RemoveDir Directories="$(IsoStage)" />
@@ -216,6 +235,7 @@
     <OsNetGzip Condition="'$(IsoDisk)' != ''" Source="$(IsoDisk)" Destination="$(IsoStage)/disks/disk0.img" />
     <Copy SourceFiles="$(IsoConf)" DestinationFiles="$(IsoStage)/boot/limine/limine.conf" />
     <OsNetLimineModules Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" />
+    <OsNetImageBuild Condition="'$(IsoBuildManifest)' != ''" Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" DiskManifest="$(IsoBuildManifest)" />
     <Copy SourceFiles="$(LimineDir)limine-bios.sys;$(LimineDir)limine-bios-cd.bin;$(LimineDir)limine-uefi-cd.bin" DestinationFolder="$(IsoStage)/boot/limine" />
     <Copy SourceFiles="$(LimineDir)BOOTX64.EFI" DestinationFolder="$(IsoStage)/EFI/BOOT" />
     <Exec Command="xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus -apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(IsoStage) -o $(IsoPath)" />
@@ -223,7 +243,7 @@
   </Target>
 
   <PropertyGroup>
-    <_IsoInputsReady>KernelElf;Metadata;FetchLimine</_IsoInputsReady>
+    <_IsoInputsReady>KernelElf;Metadata;DataDisk;FetchLimine</_IsoInputsReady>
   </PropertyGroup>
 
   <Target Name="TrainIso" DependsOnTargets="$(_IsoInputsReady)">

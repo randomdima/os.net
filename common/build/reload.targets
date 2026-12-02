@@ -2,8 +2,9 @@
   <!-- Reload images and their tier (Remote-Diagnostics-Plan.md A4). Imported by OsNet.proj after the tiers.
 
        A reload image is a directory per boot entry (common/build/tasks/ReloadImage.cs): the entry's files at their ISO
-       paths, a limine.conf with that entry alone, and SHA256SUMS over all of it. The shell's `reload DIR` reads one from a
-       file system (3-system/host/OsNet.Host/core/ImageReload.cs). The tier boots an ISO whose data disk (a RAM disk, as on
+       paths, a limine.conf with that entry alone, and SHA256SUMS over all of it; beside them disk/, the data disk's files
+       and manifest, which osnet-remote makes the machine's /disk before it reloads (A8). The shell's `reload DIR` reads one
+       from a file system (3-system/host/OsNet.Host/core/ImageReload.cs). The tier boots an ISO whose data disk (a RAM disk, as on
        the device) holds the run image's reload image at /reload/os.net and two corrupt ones. -->
   <UsingTask TaskName="OsNetReloadImage" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
     <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)ReloadImage.cs" /></Task>
@@ -13,21 +14,24 @@
     <ReloadDir>$(BuildDir)reload/</ReloadDir>
     <ReloadDisk>$(BuildDir)reload-disk.img</ReloadDisk>
     <ReloadIso>$(BuildDir)osnet-reload.iso</ReloadIso>
+    <ReloadDiskManifest>$(BuildDir)reload-disk.sha256sums</ReloadDiskManifest>
   </PropertyGroup>
 
+  <!-- The tier's stand-in for the device's golden stick (A8): its own boot starts the admin service, as the stick's does,
+       and its build ID covers the disk it carries, so it is not the run image's build. -->
   <ItemGroup>
-    <BootIso Include="reload" Path="$(ReloadIso)" CommandLine="$(Cmdline)" Extra="$(Jitcache)" Disk="$(ReloadDisk)" />
+    <BootIso Include="reload" Path="$(ReloadIso)" CommandLine="$(_HostCmdline)" Extra="$(Jitcache)" Disk="$(ReloadDisk)" DiskManifest="$(ReloadDiskManifest)" />
   </ItemGroup>
 
   <!-- On demand: build/reload/run, the run ISO's entry as a reload image. -->
-  <Target Name="ReloadImages" DependsOnTargets="RunIso" Inputs="$(RunIso);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)run/SHA256SUMS">
-    <OsNetReloadImage StageDir="$(BuildDir)iso_root-run" Output="$(ReloadDir)run" />
+  <Target Name="ReloadImages" DependsOnTargets="RunIso" Inputs="$(RunIso);$(DataDiskManifest);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)run/SHA256SUMS">
+    <OsNetReloadImage StageDir="$(BuildDir)iso_root-run" Output="$(ReloadDir)run" DiskDir="$(DataDiskFiles)" />
   </Target>
 
   <!-- On demand: build/reload/device, the device ISO's default entry: the run image's files plus the GPU's firmware,
        /system/amdgpu-firmware.tar, which only device images carry (OS-Plan.md D70). A GPU bring-up is reloaded with it. -->
-  <Target Name="DeviceReloadImage" DependsOnTargets="DeviceIso" Inputs="$(DeviceIso);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)device/SHA256SUMS">
-    <OsNetReloadImage StageDir="$(BuildDir)iso_root-device" Output="$(ReloadDir)device" />
+  <Target Name="DeviceReloadImage" DependsOnTargets="DeviceIso" Inputs="$(DeviceIso);$(DataDiskManifest);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)device/SHA256SUMS">
+    <OsNetReloadImage StageDir="$(BuildDir)iso_root-device" Output="$(ReloadDir)device" DiskDir="$(DataDiskFiles)" />
   </Target>
 
   <!-- The tier's data disk, 256 MiB: the data disk's files, the run image at /reload/os.net, and two images the reload
@@ -44,6 +48,8 @@
     <MakeDir Directories="$(_ReloadStage)reload;$(_CorruptSum)boot;$(_CorruptElf)boot" />
     <Exec Command="mcopy -s -n -i $(DataDisk) &quot;::/*&quot; $(_ReloadStage)" />
     <Exec Command="cp -r $(ReloadDir)run $(_ReloadStage)reload/os.net" />
+    <!-- The image's data disk files are the disk's own already; the shell's reload never reads them. -->
+    <RemoveDir Directories="$(_ReloadStage)reload/os.net/disk" />
 
     <WriteLinesToFile File="$(_CorruptSum)limine.conf" Lines="$([MSBuild]::Unescape('$(_OnlyKernel)'))" Overwrite="true" />
     <Copy SourceFiles="$(ReloadDir)run/boot/osnet-kernel.elf" DestinationFolder="$(_CorruptSum)boot" />
@@ -62,6 +68,7 @@
     <Delete Files="$(ReloadDisk)" />
     <Exec Command="mkfs.fat -C -F 32 -n OSNET $(ReloadDisk) 262144 &gt;/dev/null" />
     <Exec Command="mcopy -s -i $(ReloadDisk) $(_ReloadStage)* ::/" />
+    <OsNetSums Directory="$(_ReloadStage)" Output="$(ReloadDiskManifest)" />
     <RemoveDir Directories="$(_ReloadStage)" />
   </Target>
 
@@ -71,7 +78,7 @@
 
   <!-- The reload tier (common/tests/system/Reload.cs): the normal machine with serial, 3 GiB for the RAM disk and the
        staged image, the echo server for the suites' network tests, resets that reboot the ISO, and osnet-remote through a
-       forward to the admin service for the reloads it drives. -p:ReloadPart=a6 or a7 runs only that stage's part. -->
+       forward to the admin service for the reloads it drives. -p:ReloadPart=a6, a7 or a8 runs only that stage's part. -->
   <PropertyGroup>
     <_ReloadPart Condition="'$(ReloadPart)' != ''">=$(ReloadPart)</_ReloadPart>
   </PropertyGroup>

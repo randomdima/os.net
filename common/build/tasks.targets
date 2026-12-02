@@ -19,6 +19,12 @@
   <UsingTask TaskName="OsNetLimineModules" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
     <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)LimineModules.cs" /></Task>
   </UsingTask>
+  <UsingTask TaskName="OsNetImageBuild" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)ImageBuild.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="OsNetSums" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)Sums.cs" /></Task>
+  </UsingTask>
   <UsingTask TaskName="OsNetGzip" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
     <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)Gzip.cs" /></Task>
   </UsingTask>
