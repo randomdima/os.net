@@ -266,7 +266,7 @@ namespace OsNet.Kernel.HostTests
             Assert.Equal([26540u], executable["text3d/text3d"]);
             Assert.Equal([188u], executable["textures/pattern"]);
             Assert.Equal([308u, 100u], executable["triangle/triangle"]);
-            Assert.Equal([15840u, 17112u, 16452u, 17696u],
+            Assert.Equal([15940u, 17216u, 16548u, 17788u],
                 new[] { "ui/quad", "ui/quad-tests1", "ui/quad-tests2", "ui/quad-tests3" }.Select(n => executable[n][1]));
         }
 
