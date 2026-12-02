@@ -633,7 +633,9 @@ namespace OsNet.Drivers.Amd.Probe
                 output.WriteLine($"hold: the second buffer {(took ? "shown" : "written, NOT TAKEN")} for {hold.TotalSeconds:F0} s (a /screen capture now shows the console's framebuffer, which the pipe does not)");
                 output.Flush();
                 var watch = Stopwatch.StartNew();
-                while (watch.Elapsed < hold && !stopping.WaitHandle.WaitOne(TimeSpan.FromSeconds(Math.Min(1, (hold - watch.Elapsed).TotalSeconds))))
+                // Rounded up: a wait of under a millisecond would be none, and the hold's last moment a loop of lines.
+                for (TimeSpan left; (left = hold - watch.Elapsed) > TimeSpan.Zero
+                                    && !stopping.WaitHandle.WaitOne((int)Math.Ceiling(Math.Min(1000, left.TotalMilliseconds)));)
                 {
                     output.WriteLine($"  hold: {watch.Elapsed.TotalSeconds:F1} s, frame {_scanout.FrameCount}, the pipe fetches 0x{_scanout.ScanningSurface:x}");
                     output.Flush();
