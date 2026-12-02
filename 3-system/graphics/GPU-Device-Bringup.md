@@ -4,7 +4,7 @@ The ordered bring-up of the device's GPU, read out of the Linux amdgpu driver fo
 
 - **The device:** Radeon 780M, `1002:1900` rev `BA`, Phoenix family, gfx1103, SOC21 APU. Its IP versions are not read yet (R1): the candidates are GC 11.0.1 and GC 11.0.4, and both are covered here.
 - **The source:** Linux **v7.3** (commit `c03c1a14507d`, [tree](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/gpu/drm/amd?h=v7.3)). Every citation is `file` `function()`, with paths relative to `drivers/gpu/drm/amd/amdgpu/` unless they start with `pm/` or `include/` (those are under `drivers/gpu/drm/amd/`). All the files cited carry AMD's MIT-style permission notice, checked per file; none is GPL.
-- **Nothing here has run on the device.** Anything not read in the source is marked *unverified* or *inference*.
+- **Nothing here has run on the device.** Anything not read in the source is marked *unverified* or *inference*. R1's probe has read what reads alone reach (GPU-Device-Plan §10, "R1 on the device"); the IP versions are still unread, so both candidates stay here.
 
 ## 1. Versions, and what differs between the candidates
 
@@ -34,13 +34,13 @@ The pairing of PSP and SMU 13.0.4 with GC 11.0.1, and 13.0.11 with GC 11.0.4, is
 
 amdgpu's order comes from three passes over the IP list (`amdgpu_device.c` `amdgpu_device_ip_init()`): COMMON and GMC `hw_init` early inside the `sw_init` loop; then IH (`amdgpu_device_ip_hw_init_phase1()`); then PSP, which loads all firmware (`amdgpu_device_fw_loading()`); then the rest in list order, SMU before GFX before SDMA (`amdgpu_device_ip_hw_init_phase2()`). The list order is set in `amdgpu_discovery_set_ip_blocks()`. The firmware load type is the PSP's front door by default (`amdgpu_ucode.c` `amdgpu_ucode_get_load_type()`: RLC backdoor autoload only with `fw_load_type=3`, a debug setting).
 
-**BARs:** MMIO registers are BAR 5, doorbells BAR 2, the "VRAM" aperture BAR 0 (`amdgpu_device_init()`, `amdgpu_doorbell_mgr.c`). On an x86-64 APU amdgpu does not use BAR 0 for the carve-out: the CPU maps the carve-out's physical address directly, write-combined (`gmc_v11_0_mc_init()`, `amdgpu_ttm.c` `amdgpu_ttm_init()`).
+**BARs:** MMIO registers are BAR 5, doorbells BAR 2, the "VRAM" aperture BAR 0 (`amdgpu_device_init()`, `amdgpu_doorbell_mgr.c`). On an x86-64 APU amdgpu does not use BAR 0 for the carve-out: the CPU maps the carve-out's physical address directly, write-combined (`gmc_v11_0_mc_init()`, `amdgpu_ttm.c` `amdgpu_ttm_init()`). On the device (R1) BAR 0 is 256 MiB, half the carve-out, with no resizable-BAR capability; BAR 2 is 2 MiB and BAR 5 512 KiB. Through the carve-out's own address (`0x640000000` there) the CPU reads 7 to 8 times faster than through BAR 0, so os.net follows amdgpu here.
 
 ### 2.1 IP discovery
 
 1. Wait for the platform firmware's init: `MP0_SMN_C2PMSG_33` bit 31, polled up to 2 s. — `amdgpu_discovery.c` `amdgpu_discovery_get_tmr_info()`
 2. Read the carve-out size in MiB from `RCC_CONFIG_MEMSIZE` (MMIO dword `0xde3`; these early registers are fixed offsets because the bases are not known yet). Expected 512. — same function
-3. The table sits at the top of the carve-out: offset `(memsize << 20) − 64 KiB`, 10 KiB long (`DISCOVERY_TMR_OFFSET`, `DISCOVERY_TMR_SIZE`, `amdgpu_discovery.h`). It is read through the `MM_INDEX`/`MM_INDEX_HI`/`MM_DATA` window (MMIO dwords 0, 6, 1), since nothing is mapped yet. If the signature there is wrong, amdgpu falls back to `DRIVER_SCRATCH_0..2` and then to ACPI's TMR info. — `amdgpu_discovery_get_tmr_info()`, `amdgpu_discovery_read_binary_from_mem()`, `amdgpu_device.c` `amdgpu_device_mm_access()`
+3. The table sits at the top of the carve-out: offset `(memsize << 20) − 64 KiB`, 10 KiB long (`DISCOVERY_TMR_OFFSET`, `DISCOVERY_TMR_SIZE`, `amdgpu_discovery.h`). It is read through the `MM_INDEX`/`MM_INDEX_HI`/`MM_DATA` window (MMIO dwords 0, 6, 1), since nothing is mapped yet. If the signature there is wrong, amdgpu falls back to `DRIVER_SCRATCH_0..2` and then to ACPI's TMR info. — `amdgpu_discovery_get_tmr_info()`, `amdgpu_discovery_read_binary_from_mem()`, `amdgpu_device.c` `amdgpu_device_mm_access()`. **On the device this window is the only way in** (R1): the table's 64 KiB read as all-ones through the CPU at the carve-out's physical address, BAR 0 (256 MiB) ends below them, and the scratch registers are zero. R5's driver reads it through `MM_INDEX`/`MM_DATA`, the first register writes in the sequence.
 4. Check the signature (`0x28211407`, `include/discovery.h`) and the checksums, then walk the tables. — `amdgpu_discovery_init()`, `amdgpu_discovery_table_check()`
 5. Every register address is `base[ip][instance][base_index] + offset`, the bases coming from this table (`soc15_common.h` `SOC15_REG_OFFSET`). SOC21 has no static base header, so os.net's generated registers carry (offset, base index) and resolve the base at run time.
 6. The family follows from GC 11.0.1/11.0.4: `AMDGPU_FAMILY_GC_11_0_1`, and the APU flag is set. — `amdgpu_discovery_set_ip_blocks()`
@@ -226,15 +226,15 @@ AM (tinygrad `730db17cbfc4`, `tinygrad/runtime/support/am/amdev.py`, `ip.py`; MI
 
 ## 9. Open questions
 
-**R1 reads (all are register reads, no writes):**
+**R1 reads (all are register reads, no writes).** Answered on the device (2026-12-02) where marked; the rest waits for the table, which reads alone do not reach (step 3; GPU-Device-Plan §9):
 
 1. Every IP version and instance count from the discovery table: GC, MP0, MP1, SDMA (expected 6.0.1, one instance), OSSSYS (6.0.x or 6.1.x), NBIO (7.7.0 or 7.7.1), MMHUB, HDP, SMUIO, DCN.
-2. `RCC_CONFIG_MEMSIZE` (512?), the discovery signature at `memsize − 64 KiB`, `MP0_SMN_C2PMSG_33` bit 31.
-3. `MMMC_VM_FB_LOCATION_BASE/TOP`, `MMMC_VM_FB_OFFSET`, and the carve-out's physical range in the UEFI memory map (reserved, not usable RAM).
+2. **Answered:** `RCC_CONFIG_MEMSIZE` 512; `MP0_SMN_C2PMSG_33` bit 31 set. The signature at `memsize − 64 KiB` is not readable by the CPU.
+3. `MMMC_VM_FB_LOCATION_BASE/TOP`, `MMMC_VM_FB_OFFSET`. **Answered without them:** the carve-out is at physical `0x640000000`, inside a reserved entry of the UEFI map, and BAR 0 maps its first 256 MiB.
 4. PSP: `C2PMSG_81` (sOS alive, non-zero), `C2PMSG_64` (bit 31 ready), `C2PMSG_71` (0 at a cold boot).
-5. SMU: the firmware-flags word at SMN `0x03B10028`, `C2PMSG_90`; `GetSmuVersion` is a write, so it waits for R6.
-6. Whether GC answers at boot: `GRBM_STATUS`, `CP_STAT`, `RLC_RLCS_BOOTLOAD_STATUS` (all-ones or zero means the core is off, as §3 infers).
-7. The scanout: `HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS` (is it the FB base, offset 0?), pitch, viewport (already in R1's list).
-8. BAR 0/2/5 sizes; the video BIOS's firmware-reserved size (from VFCT's image).
+5. SMU: **answered,** the firmware-flags word at SMN `0x03B10028` is `0x1` (the PMFW is up). Still owed: `C2PMSG_90`. `GetSmuVersion` is a write, so it waits for R6.
+6. Whether GC answers at boot: `GRBM_STATUS`, `CP_STAT`, `RLC_RLCS_BOOTLOAD_STATUS` (all-ones or zero means the core is off, as §3 infers). Not read: nothing outside GC says the core is powered.
+7. The scanout: `HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS` (is it the FB base, offset 0?), pitch, viewport (already in R1's list). The CPU's view already says offset 0.
+8. **Answered:** BAR 0 256 MiB, BAR 2 2 MiB, BAR 5 512 KiB. Still owed: the video BIOS's firmware-reserved size (from VFCT's image).
 
 **R6 settles on the device:** whether the RLC boots and the CP runs without MES firmware; whether ASD must be loaded before anything later works; `SETUP_TMR` after a crash (with or without `DESTROY_TMR`); the display across a mode-2 reset.

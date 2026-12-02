@@ -37,7 +37,7 @@ Read on 2026-12-01 under the Windows 11 already installed on it (H0 result, §9)
 | Storage | One NVMe SSD, Realtek RTS5765 controller (`10ec:5765`), 1 TB, MSI-X with 9 vectors. GPT: ESP (100 MB), MSR, Windows C: (952 GB, 896 GB free), recovery |
 | USB | Four xHCI controllers (`1022:15b9`, `15ba`, `15c0`, `15c1`), each MSI-X with 1 vector; a USB4 host router (`1022:1668`) |
 | Input in use | Two Logitech receivers (`046d:c548`, `046d:c545`) behind USB hubs (Genesys `05e3:0610`/`0626`, `214b:7250`) |
-| GPU | Radeon 780M (`1002:1900` rev `BA`, video BIOS `113-PHXGENERIC`). IP versions: owed, from os.net's own probe now (`gpu probe`, GPU-Device-Plan R1, Tech-Debt S102) rather than Linux's `ip_discovery`. Firmware display mode 2560×1440 at 60 Hz |
+| GPU | Radeon 780M (`1002:1900` rev `BA`, video BIOS `113-PHXGENERIC`). Read by os.net's `gpu probe` (GPU-Device-Plan R1, 2026-12-02): BAR 0 256 MiB (64-bit, prefetchable, not resizable), BAR 2 2 MiB, BAR 4 I/O, BAR 5 512 KiB; MSI with 4 vectors and MSI-X with 4 (table in BAR 5), both off at boot; the 512 MiB carve-out at physical `0x640000000`, the top of DRAM, in a reserved entry of the memory map, with BAR 0 mapping its first half; the PMFW up. IP versions: owed, since the discovery table at the carve-out's top reads as all-ones through the CPU and BAR 0 does not reach it (Tech-Debt S102). Firmware display mode 2560×1440 at 60 Hz |
 | Other | Wi-Fi 6 RTL8852BE (`10ec:b852`, MSI only); two HD Audio controllers (`1002:1640` for display audio, `1022:15e3`); AMD Sensor Fusion Hub (`1022:164a`) |
 
 ### 1.2 What os.net assumes today

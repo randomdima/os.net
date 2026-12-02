@@ -139,7 +139,7 @@ namespace OsNet.Host
             }
             FirmwareFramebuffer framebuffer = ((TerminalService)services.GetService(typeof(TerminalService)))?.Framebuffer;
             FramebufferPlacement? placement = framebuffer == null ? null
-                : new FramebufferPlacement(framebuffer.PhysicalAddress, framebuffer.Width, framebuffer.Height, framebuffer.Pitch);
+                : new FramebufferPlacement(framebuffer.PhysicalAddress, framebuffer.Width, framebuffer.Height, framebuffer.Pitch, framebuffer);
             try
             {
                 ProbeResult result = AmdGpuProbe.Run(function, placement, readGc, Out);
