@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace OsNet.Tools.AmdShaders;
+
+internal static class Program
+{
+    private const string Usage = """
+        usage:
+          amd-shaders compile --mesa=BUILD --manifest=FILE --out=BUNDLE [--work=DIR] [--listing=FILE] ASSEMBLY...
+              compile every pipeline of FILE with the pinned Mesa's RADV on its drm-shim (BUILD is Mesa's meson build
+              directory) and write os.net's pipeline bundle
+          amd-shaders check --manifest=FILE --bundle=BUNDLE ASSEMBLY...
+              fail unless BUNDLE holds exactly FILE's pipelines, compiled from the SPIR-V the assemblies carry now
+          amd-shaders dump BUNDLE
+              list a bundle
+          amd-shaders capture --manifest=FILE --out=DIR --driver=INFO --device=NAME ASSEMBLY...
+              (the worker compile starts under the drm-shim)
+        """;
+
+    public static int Main(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.Write(Usage);
+            return 2;
+        }
+        var options = new Dictionary<string, string>();
+        var assemblies = new List<string>();
+        foreach (string arg in args.Skip(1))
+        {
+            if (arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                string[] pair = arg[2..].Split('=', 2);
+                options[pair[0]] = pair.Length == 2 ? pair[1] : "";
+            }
+            else
+            {
+                assemblies.Add(arg);
+            }
+        }
+        string Option(string name) => options.TryGetValue(name, out string value) ? value : throw new UsageException($"--{name}= is missing");
+        try
+        {
+            switch (args[0])
+            {
+                case "compile":
+                    return Compiler.Run(Option("mesa"), Option("manifest"), Option("out"), options.GetValueOrDefault("work"),
+                        options.GetValueOrDefault("listing"), assemblies);
+                case "check":
+                    return Checker.Run(Option("manifest"), Option("bundle"), assemblies);
+                case "dump":
+                    Console.Write(Listing.Of(OsNet.Drivers.Amd.Shaders.PipelineBundle.Read(File.ReadAllBytes(assemblies.Single()))));
+                    return 0;
+                case "capture":
+                    return Capture.Run(Option("manifest"), Option("out"), Option("driver"), Option("device"), assemblies);
+                default:
+                    throw new UsageException($"no command {args[0]}");
+            }
+        }
+        catch (UsageException e)
+        {
+            Console.Error.WriteLine("amd-shaders: " + e.Message);
+            Console.Error.Write(Usage);
+            return 2;
+        }
+        catch (Exception e) when (e is FormatException or InvalidOperationException or IOException)
+        {
+            Console.Error.WriteLine("amd-shaders: " + e.Message);
+            return 1;
+        }
+    }
+}
+
+internal sealed class UsageException(string message) : Exception(message);

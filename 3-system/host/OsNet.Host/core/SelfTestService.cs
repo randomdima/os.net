@@ -31,6 +31,7 @@ namespace OsNet.Host
             await Check("host.virtio_blk_async", VirtioBlockAsync);
             await Check("host.interrupt_line_waits", InterruptLineWaits);
             await Check("host.amd_definitions", AmdDefinitions);
+            await Check("host.amd_pipelines", AmdPipelines);
             await Check("host.disk_mounted", DiskMounted);
             await Check("host.net_dhcp", DhcpConfiguredAddress);
             await Check("host.net_ping", PingsGatewayAndLoopback);

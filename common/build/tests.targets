@@ -49,16 +49,61 @@
     <AmdGenStamp>$(_AmdGenOut)amd-gen.sha256</AmdGenStamp>
   </PropertyGroup>
 
+  <!-- The AMD backend's pipeline bundle (GPU-Device-Plan.md R8, OS-Plan.md D71, 3-system/graphics/GPU-Pipeline-Format.md):
+       amd-shaders compiles pipelines.txt's pipelines, from the SPIR-V the image's assemblies carry (AmdPipelineSource:
+       each project and the assembly of it that holds a Shaders class), with RADV on the amdgpu drm-shim. The output is
+       checked in; AmdPipelines records the stamp over it and its generator, and HostTest fails when one changed, or when
+       the assemblies' SPIR-V no longer gives the bundle's keys. -->
+  <PropertyGroup>
+    <_AmdShadersDir>3-system/graphics/tools/AmdShaders/</_AmdShadersDir>
+    <_AmdShadersProject>$(_AmdShadersDir)AmdShaders.csproj</_AmdShadersProject>
+    <_AmdShaders>&quot;$(Dotnet)&quot; $(HostBin)AmdShaders/$(BinTfm)/amd-shaders.dll</_AmdShaders>
+    <AmdPipelineBundle>3-system/common/OsNet.Drivers.Amd/Shaders/amd-gfx1103.pipelines</AmdPipelineBundle>
+    <_AmdPipelineFiles>$(_AmdShadersDir)*.cs;$(_AmdShadersDir)*.csproj;$(_AmdShadersDir)*.txt;$(_AmdShadersDir)*.c;$(AmdPipelineBundle)</_AmdPipelineFiles>
+    <AmdPipelineStamp>3-system/common/OsNet.Drivers.Amd/Shaders/amd-pipelines.sha256</AmdPipelineStamp>
+    <_AmdPipelineCheck>$(_AmdShaders) check --manifest=$(_AmdShadersDir)pipelines.txt --bundle=$(AmdPipelineBundle) @(AmdPipelineSource->'%(Assembly)', ' ')</_AmdPipelineCheck>
+
+    <!-- The pinned Mesa whose RADV compiles them: its release, built with only RADV and the drm-shim, by GCC (as
+         distributions build it: RADV built by Clang compiles some shaders differently, GPU-Device-Plan.md §10), with
+         meson and its Python modules at pinned versions in a virtual environment, from the configured package index.
+         Meson fetches libdrm itself, through the wrap file Mesa pins by SHA-256. -->
+    <MesaVersion>26.2.6</MesaVersion>
+    <MesaSha256>b9436b3e1a8be76fbd4823dc884f90596ab7c6ac5e1867a305e66ffccfb31a92</MesaSha256>
+    <MesaSource>$(BuildDir)deps/mesa-$(MesaVersion)/</MesaSource>
+    <MesaBuild>$(BuildDir)deps/mesa-$(MesaVersion)-radv/</MesaBuild>
+    <_MesaPython>$(BuildDir)deps/mesa-python/</_MesaPython>
+    <_MesaPythonPackages>meson==1.12.1 mako==1.4.3 MarkupSafe==3.0.4 PyYAML==6.0.4 packaging==26.4</_MesaPythonPackages>
+    <_MesaOptions>--buildtype=release -Dvulkan-drivers=amd -Dtools=drm-shim -Dgallium-drivers= -Dplatforms= -Dllvm=disabled
+      -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dvideo-codecs= -Dvulkan-layers=
+      -Dshader-cache=disabled -Dzlib=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dexpat=disabled -Dvalgrind=disabled
+      -Dlibunwind=disabled -Dlmsensors=disabled -Dspirv-tools=disabled -Ddisplay-info=disabled -Dbuild-tests=false
+      -Dallow-fallback-for=libdrm</_MesaOptions>
+  </PropertyGroup>
+  <ItemGroup>
+    <AmdPipelineSource Include="4-apps/graphics/compute/VulkanCompute/VulkanCompute.csproj" Assembly="$(BuildDir)bin/VulkanCompute/$(BinTfm)/vkcompute.dll" />
+    <AmdPipelineSource Include="4-apps/graphics/compute/Text3D/Text3D.csproj" Assembly="$(BuildDir)bin/Text3D/$(BinTfm)/text3d.dll" />
+    <AmdPipelineSource Include="4-apps/graphics/raster/Textures/Textures.csproj" Assembly="$(BuildDir)bin/Textures/$(BinTfm)/textures.dll" />
+    <AmdPipelineSource Include="4-apps/graphics/raster/Triangle/Triangle.csproj" Assembly="$(BuildDir)bin/Triangle/$(BinTfm)/triangle.dll" />
+    <AmdPipelineSource Include="4-apps/graphics/raster/Cubes/Cubes.csproj" Assembly="$(BuildDir)bin/Cubes/$(BinTfm)/cubes.dll" />
+    <!-- The UI engine's renderer, as the image's UI apps load it (4-apps/layer.targets, DiskUi). -->
+    <AmdPipelineSource Include="4-apps/ui/samples/Samples.csproj" Assembly="$(HtmlViewDir)BlazorNative.Vulkan.dll" />
+  </ItemGroup>
+
   <!-- Each layer's unit tests on stock .NET. The generated Vulkan types and Venus encoder
-       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated, and the AMD driver's
-       definitions what AmdDefinitions last generated. -->
+       (3-system/graphics/OsNet.Vulkan/Generated) must be what VenusProtocol last generated, the AMD driver's
+       definitions what AmdDefinitions last generated, and its pipeline bundle what AmdPipelines last compiled from the
+       SPIR-V the apps carry now (which needs those apps and amd-shaders built). -->
   <Target Name="HostTest">
     <ItemGroup>
       <_VenusGenerator Include="$(_VenusGeneratorFiles)" />
       <_AmdGenerator Include="$(_AmdGeneratorFiles)" />
+      <_AmdPipelines Include="$(_AmdPipelineFiles)" />
     </ItemGroup>
     <OsNetHashStamp Files="@(_VenusGenerator)" Stamp="$(VenusStamp)" Check="true" Hint="regenerate with dotnet build -t:VenusProtocol (needs python3)" />
     <OsNetHashStamp Files="@(_AmdGenerator)" Stamp="$(AmdGenStamp)" Check="true" Hint="regenerate with dotnet build -t:AmdDefinitions" />
+    <OsNetHashStamp Files="@(_AmdPipelines)" Stamp="$(AmdPipelineStamp)" Check="true" Hint="recompile with dotnet build -t:AmdPipelines" />
+    <MSBuild Projects="@(AmdPipelineSource);$(_AmdShadersProject)" Targets="Build" BuildInParallel="true" Properties="Configuration=$(Configuration)" />
+    <Exec Command="$(_AmdPipelineCheck)" StandardOutputImportance="high" />
     <Exec Command="&quot;$(Dotnet)&quot; test %(UnitTestProject.RelativeDir) --nologo -v q" StandardOutputImportance="high" />
   </Target>
 
@@ -228,6 +273,56 @@
       <_AmdGenerator Include="$(_AmdGeneratorFiles)" />
     </ItemGroup>
     <OsNetHashStamp Files="@(_AmdGenerator)" Stamp="$(AmdGenStamp)" />
+  </Target>
+
+  <!-- The pinned Mesa's RADV and drm-shim (above), fetched, configured and built once into build/deps (about 30 s with
+       16 CPUs); ninja keeps later runs to a check. Needs the network on the first run. -->
+  <Target Name="AmdMesa">
+    <OsNetFindTools Tools="@(HostTool->WithMetadataValue('Mesa', 'true'))" />
+    <PropertyGroup>
+      <_MesaArchive>$(BuildDir)deps/download/mesa-$(MesaVersion).tar.xz</_MesaArchive>
+      <_MesaPythonFull>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(_MesaPython)'))</_MesaPythonFull>
+    </PropertyGroup>
+    <DownloadFile Condition="!Exists('$(MesaSource).complete')" SourceUrl="https://archive.mesa3d.org/mesa-$(MesaVersion).tar.xz" Retries="2"
+                  DestinationFolder="$(BuildDir)deps/download" DestinationFileName="mesa-$(MesaVersion).tar.xz" />
+    <VerifyFileHash Condition="!Exists('$(MesaSource).complete')" File="$(_MesaArchive)" Hash="$(MesaSha256)" Algorithm="SHA256" />
+    <RemoveDir Condition="!Exists('$(MesaSource).complete')" Directories="$(MesaSource);$(MesaBuild)" />
+    <MakeDir Condition="!Exists('$(MesaSource).complete')" Directories="$(MesaSource)" />
+    <Exec Condition="!Exists('$(MesaSource).complete')" Command="tar -xf $(_MesaArchive) -C $(MesaSource) --strip-components=1" />
+    <Delete Condition="!Exists('$(MesaSource).complete')" Files="$(_MesaArchive)" />
+    <Touch Condition="!Exists('$(MesaSource).complete')" Files="$(MesaSource).complete" AlwaysCreate="true" />
+    <Exec Condition="!Exists('$(_MesaPython)complete')"
+          Command="python3 -m venv --clear $(_MesaPython) &amp;&amp; $(_MesaPython)bin/pip install -q $(_MesaPythonPackages)" />
+    <Touch Condition="!Exists('$(_MesaPython)complete')" Files="$(_MesaPython)complete" AlwaysCreate="true" />
+    <!-- Configured again from scratch when the options change. -->
+    <PropertyGroup>
+      <_MesaConfiguration>$([System.Text.RegularExpressions.Regex]::Replace('$(_MesaOptions)', '\s+', ' ')) CC=gcc CXX=g++</_MesaConfiguration>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(MesaBuild)os.net-options" Condition="Exists('$(MesaBuild)os.net-options')">
+      <Output TaskParameter="Lines" PropertyName="_MesaConfigured" />
+    </ReadLinesFromFile>
+    <RemoveDir Condition="'$(_MesaConfigured)' != '$(_MesaConfiguration)'" Directories="$(MesaBuild)" />
+    <Exec Condition="!Exists('$(MesaBuild)build.ninja')" WorkingDirectory="$(MesaSource)"
+          Command="$(_MesaPythonFull)bin/meson setup $([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(MesaBuild)')) . $([System.Text.RegularExpressions.Regex]::Replace('$(_MesaOptions)', '\s+', ' '))"
+          EnvironmentVariables="CC=gcc;CXX=g++;PATH=$(_MesaPythonFull)bin:$(PATH)" StandardOutputImportance="low"
+          IgnoreStandardErrorWarningFormat="true" />
+    <WriteLinesToFile File="$(MesaBuild)os.net-options" Lines="$(_MesaConfiguration)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- Mesa's compiler warnings are not the build's. -->
+    <Exec Command="ninja -C $(MesaBuild)" EnvironmentVariables="PATH=$(_MesaPythonFull)bin:$(PATH)" StandardOutputImportance="low"
+          IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <!-- The AMD backend's pipeline bundle from pipelines.txt, the apps' SPIR-V and the pinned Mesa (AmdMesa), then the
+       stamp HostTest checks. Run on purpose, when a pipeline, a shader, the pin or amd-shaders changes; the bundle is
+       checked in, and its listing left in build/amd-pipelines/listing.txt. -->
+  <Target Name="AmdPipelines" DependsOnTargets="AmdMesa">
+    <MSBuild Projects="@(AmdPipelineSource);$(_AmdShadersProject)" Targets="Build" BuildInParallel="true" Properties="Configuration=$(Configuration)" />
+    <Exec Command="$(_AmdShaders) compile --mesa=$(MesaBuild) --manifest=$(_AmdShadersDir)pipelines.txt --out=$(AmdPipelineBundle) --work=$(BuildDir)amd-pipelines --listing=$(BuildDir)amd-pipelines/listing.txt @(AmdPipelineSource->'%(Assembly)', ' ')"
+          StandardOutputImportance="high" />
+    <ItemGroup>
+      <_AmdPipelines Include="$(_AmdPipelineFiles)" />
+    </ItemGroup>
+    <OsNetHashStamp Files="@(_AmdPipelines)" Stamp="$(AmdPipelineStamp)" />
   </Target>
 
   <!-- The encoder tests' reference streams (3-system/graphics/tests/unit/VenusReferenceStreams.g.cs) from venus-protocol's

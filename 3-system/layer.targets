@@ -27,5 +27,9 @@
 
     <!-- Keyboard layouts (Input-Plan.md I4), read by the host's KeyboardLayout from /system. -->
     <LayoutFile Include="3-system/common/OsNet.Drivers/Input/*.kbd" />
+
+    <!-- Data files in /system beside the system assemblies: the AMD backend's pipeline bundle (GPU-Device-Plan.md R8),
+         compiled at build time and checked in (common/build/tests.targets, AmdPipelines). -->
+    <SystemFile Include="3-system/common/OsNet.Drivers.Amd/Shaders/amd-gfx1103.pipelines" />
   </ItemGroup>
 </Project>

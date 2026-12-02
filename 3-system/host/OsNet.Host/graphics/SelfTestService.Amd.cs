@@ -1,9 +1,12 @@
+using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using OsNet.Drivers.Amd.Discovery;
 using OsNet.Drivers.Amd.Packets;
 using OsNet.Drivers.Amd.Queues;
 using OsNet.Drivers.Amd.Registers;
+using OsNet.Drivers.Amd.Shaders;
 
 namespace OsNet.Host
 {
@@ -29,6 +32,26 @@ namespace OsNet.Host
                 && Field.Get(0x80000000, GcRegisters.RLC_RLCS_BOOTLOAD_STATUS__BOOTLOAD_COMPLETE_MASK, GcRegisters.RLC_RLCS_BOOTLOAD_STATUS__BOOTLOAD_COMPLETE__SHIFT) == 1
                 && Pm4.Mec.RELEASE_MEM.data_sel_Shift == 29
                 && Unsafe.SizeOf<V11ComputeMqd>() == V11ComputeMqd.Dwords * 4);
+        }
+
+        /// <summary>
+        /// The AMD backend's pipeline bundle where the image carries it (GPU-Device-Plan.md R8), read under the kernel's
+        /// JIT: every pipeline's description hashes to its key (the reader checks), each is found by its key, and
+        /// vector_add's shader is what the unit tests decode (AmdPipelineBundleTests).
+        /// </summary>
+        private static Task<bool> AmdPipelines()
+        {
+            PipelineBundle bundle = PipelineBundle.Read(File.ReadAllBytes(PipelineBundle.SystemPath("gfx1103")));
+            AmdPipeline vectorAdd = bundle.Pipelines.Single(p => p.Name == "vkcompute/vector_add");
+            AmdShader shader = vectorAdd.Shaders.Single();
+            return Task.FromResult(
+                bundle.Target == "gfx1103"
+                && bundle.Pipelines.Count == 21
+                && bundle.Pipelines.All(p => bundle.Find(p.Key) == p)
+                && shader.HardwareStage == HardwareStage.Compute
+                && shader.WaveSize == 64
+                && shader.ExecutableBytes == 88
+                && vectorAdd.DescribedAs().PushConstantRanges.Single().Size == 4);
         }
     }
 }

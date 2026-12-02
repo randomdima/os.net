@@ -35,7 +35,7 @@ The repository is four layers, each depending only on the ones below it, plus `c
   qemu-system-x86-core edk2-ovmf xorriso clang lld llvm mtools dosfstools glslc git tar xz
   ```
 
-  Optional: `gdb`, the kernel debugger; `python3`, only to regenerate the Venus encoder and its reference streams (`dotnet build -t:VenusProtocol`, `VenusVectors`); `qemu-img`, for the Venus reference guest. Every program the build and the tiers run outside .NET, with its role and packages, is in [common/build/prerequisites.targets](common/build/prerequisites.targets); the build checks for them before it starts and names what is missing.
+  Optional: `gdb`, the kernel debugger; `python3`, only to regenerate the Venus encoder and its reference streams (`dotnet build -t:VenusProtocol`, `VenusVectors`); `qemu-img`, for the Venus reference guest; `gcc gcc-c++ ninja-build glslang vulkan-loader` and `python3`, only to recompile the AMD backend's pipelines with a pinned Mesa (`dotnet build -t:AmdPipelines`). Every program the build and the tiers run outside .NET, with its role and packages, is in [common/build/prerequisites.targets](common/build/prerequisites.targets); the build checks for them before it starts and names what is missing.
 - Blazor Native's packages (the UI engine): a checkout of blazor-native beside this one, packed once with `make -C ../blazor-native pack` (needs `make`; version pinned in `Directory.Build.props`; source in `NuGet.config`; [4-apps/ui/README.md](4-apps/ui/README.md)).
 - Fetched automatically on first build:
   - the ILCompiler and NativeAOT runtime packages, from NuGet at the SDK's runtime version;

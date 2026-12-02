@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The AMD backend's pipeline binaries (GPU-Device-Plan.md R8, OS-Plan.md D71): compiles the pipelines in pipelines.txt
+    with RADV on Mesa's amdgpu drm-shim for gfx1103 and converts what RADV made into os.net's pipeline format
+    (GPU-Pipeline-Format.md). Run by `dotnet build -t:AmdPipelines`, which builds the pinned Mesa first.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>amd-shaders</AssemblyName>
+    <RootNamespace>OsNet.Tools.AmdShaders</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="radv-layout.c" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="OsNet.System.Tests" />
+    <PackageReference Include="Vortice.Vulkan" />
+    <ProjectReference Include="../../../common/OsNet.Drivers.Amd/OsNet.Drivers.Amd.csproj" />
+  </ItemGroup>
+</Project>

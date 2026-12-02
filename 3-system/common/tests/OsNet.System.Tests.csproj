@@ -20,6 +20,9 @@
          definitions against the headers' values, and their generator on text of its own (R5). -->
     <ProjectReference Include="../OsNet.Drivers.Amd/OsNet.Drivers.Amd.csproj" />
     <ProjectReference Include="../../graphics/tools/AmdGen/AmdGen.csproj" />
+    <!-- The AMD backend's pipeline format and the bundle the image carries (R8), and its compiler's readers of RADV's output. -->
+    <ProjectReference Include="../../graphics/tools/AmdShaders/AmdShaders.csproj" />
+    <EmbeddedResource Include="../OsNet.Drivers.Amd/Shaders/amd-gfx1103.pipelines" LogicalName="amd-gfx1103.pipelines" />
     <!-- The loader's library registry (NativeLibraries). -->
     <ProjectReference Include="../../host/OsNet.Platform/OsNet.Platform.csproj" />
   </ItemGroup>

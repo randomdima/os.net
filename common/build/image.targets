@@ -198,7 +198,7 @@
   <!-- One ISO: the kernel, the ramdisk's apps and /system, the Limine configuration with a module line for each, the
        ISO's extra files in /system, and its disk image (Disk) compressed as /disks/disk0.img. -->
   <Target Name="BootImage" DependsOnTargets="_BootIso;ImageItems;FetchLimine"
-          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(IsoDisk);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs"
+          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(IsoDisk);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
     <RemoveDir Directories="$(IsoStage)" />
@@ -206,7 +206,7 @@
     <Copy SourceFiles="@(RamdiskApp)" DestinationFolder="$(IsoStage)/apps" />
     <!-- In this order: os.net's framework assemblies replace the pack's of the same name. -->
     <Copy SourceFiles="@(_Framework)" DestinationFolder="$(IsoStage)/system" />
-    <Copy SourceFiles="@(SystemAssembly);$(Metadata);$(ConsoleFont);@(LayoutFile);$(IsoExtra)" DestinationFolder="$(IsoStage)/system" />
+    <Copy SourceFiles="@(SystemAssembly);$(Metadata);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(IsoExtra)" DestinationFolder="$(IsoStage)/system" />
     <OsNetGzip Condition="'$(IsoDisk)' != ''" Source="$(IsoDisk)" Destination="$(IsoStage)/disks/disk0.img" />
     <Copy SourceFiles="$(IsoConf)" DestinationFiles="$(IsoStage)/boot/limine/limine.conf" />
     <OsNetLimineModules Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" />

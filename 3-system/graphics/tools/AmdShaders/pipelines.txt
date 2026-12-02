@@ -1,0 +1,157 @@
+# The pipelines the image's Vulkan apps make (GPU-Shader-Census.md §2), as amd-shaders compiles them for the AMD backend
+# (GPU-Device-Plan.md R8). Each must describe its app's create-info exactly: the backend looks a pipeline up by the key
+# of what the app asks for, and a pipeline missing here fails the app's vkCreate*Pipelines on the device.
+#
+#   pipeline NAME compute|graphics        a pipeline; NAME is APP/PIPELINE and only names it
+#   from NAME                             starts from an earlier pipeline's layout and state, not its shaders
+#   shader STAGE ASSEMBLY:FIELD [ID=U32]  SPIR-V from the field of ASSEMBLY's Shaders class (common/build/shaders.targets),
+#                                         with specialization constants as 32-bit values
+#   set B:TYPE:STAGES[:SAMPLER] ...       the next descriptor set layout, one word per binding (Vulkan's names as Vortice
+#                                         spells them: StorageBuffer, Vertex|Fragment); SAMPLER names an immutable one
+#   push STAGES OFFSET SIZE               a push-constant range
+# Graphics pipelines start from the state of GraphicsPipelines.Create (4-apps/common/Vulkan, and the engine's copy in
+# BlazorNative.Vulkan/Glue): triangle lists, fill, no culling, counter-clockwise front, one sample, viewport and scissor
+# dynamic, one colour attachment, no depth. Then:
+#   vertex-binding B STRIDE Vertex|Instance
+#   vertex-attribute LOCATION B FORMAT OFFSET
+#   color FORMAT
+#   blend SRC DST OP SRC_ALPHA DST_ALPHA OP   (without it, blending is off; the write mask is always RGBA)
+#   depth FORMAT test|notest              a depth attachment; test: less, written; notest: neither (the state is given)
+# and sampler NAME KEY=VALUE ... defines an immutable sampler for later pipelines (VkSamplerCreateInfo's fields).
+
+# vkcompute (4-apps/graphics/compute/VulkanCompute): Gpu.CreateKernel, one set of storage buffers.
+pipeline vkcompute/vector_add compute
+shader Compute vkcompute:VectorAdd
+set 0:StorageBuffer:Compute 1:StorageBuffer:Compute 2:StorageBuffer:Compute
+push Compute 0 4
+
+pipeline vkcompute/reduce compute
+shader Compute vkcompute:Reduce
+set 0:StorageBuffer:Compute 1:StorageBuffer:Compute
+push Compute 0 4
+
+# Also mandelbrot's: the same SPIR-V and layout.
+pipeline vkcompute/mandelbrot compute
+shader Compute vkcompute:Mandelbrot
+set 0:StorageBuffer:Compute
+push Compute 0 24
+
+pipeline text3d/text3d compute
+shader Compute text3d:Text3d
+set 0:StorageBuffer:Compute
+push Compute 0 44
+
+# textures (4-apps/graphics/raster/Textures): the pattern written by a compute shader, then sampled.
+pipeline textures/pattern compute
+shader Compute textures:Pattern
+set 0:StorageImage:Compute
+
+sampler linear-clamp MagFilter=Linear MinFilter=Linear MipmapMode=Nearest AddressModeU=ClampToEdge AddressModeV=ClampToEdge AddressModeW=ClampToEdge MaxLod=0 BorderColor=FloatOpaqueBlack
+
+pipeline textures/quad graphics
+shader Vertex textures:QuadVert
+shader Fragment textures:QuadFrag
+set 0:CombinedImageSampler:Fragment 1:SampledImage:Fragment 2:Sampler:Fragment 3:CombinedImageSampler:Fragment:linear-clamp
+push Vertex|Fragment 0 36
+color B8G8R8A8Unorm
+
+pipeline triangle/triangle graphics
+shader Vertex triangle:TriangleVert
+shader Fragment triangle:TriangleFrag
+push Vertex 0 12
+vertex-binding 0 20 Vertex
+vertex-attribute 0 0 R32G32Sfloat 0
+vertex-attribute 1 0 R32G32B32Sfloat 8
+color B8G8R8A8Unorm
+
+pipeline cubes/cube graphics
+shader Vertex cubes:CubeVert
+shader Fragment cubes:CubeFrag
+push Vertex 0 72
+vertex-binding 0 24 Vertex
+vertex-binding 1 28 Instance
+vertex-attribute 0 0 R32G32B32Sfloat 0
+vertex-attribute 1 0 R32G32B32Sfloat 12
+vertex-attribute 2 1 R32G32B32A32Sfloat 0
+vertex-attribute 3 1 R32G32B32Sfloat 16
+color B8G8R8A8Unorm
+depth D32Sfloat test
+
+pipeline cubes/band graphics
+shader Vertex cubes:BandVert
+shader Fragment cubes:BandFrag
+push Vertex 0 72
+color B8G8R8A8Unorm
+blend SrcAlpha OneMinusSrcAlpha Add One OneMinusSrcAlpha Add
+depth D32Sfloat notest
+
+# Blazor Native's renderer (BlazorNative.Vulkan's UiRenderer): three kinds, each without the specialization constant
+# (tests 0) and with it at 1, 2 and 3 (bit 0 rounded clips, bit 1 transforms). Every UI app draws through it.
+pipeline ui/quad graphics
+shader Vertex BlazorNative.Vulkan:QuadVert
+shader Fragment BlazorNative.Vulkan:QuadFrag
+set 0:StorageBuffer:Vertex|Fragment 1:StorageBuffer:Vertex|Fragment 2:StorageBuffer:Vertex|Fragment 3:CombinedImageSampler:Fragment 4:StorageBuffer:Vertex|Fragment 5:StorageBuffer:Vertex|Fragment 6:StorageBuffer:Fragment
+set 0:CombinedImageSampler:Fragment
+push Vertex|Fragment 0 16
+color B8G8R8A8Unorm
+blend SrcAlpha OneMinusSrcAlpha Add One OneMinusSrcAlpha Add
+
+pipeline ui/quad-tests1 graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:QuadVert
+shader Fragment BlazorNative.Vulkan:QuadFrag 0=1
+
+pipeline ui/quad-tests2 graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:QuadVert
+shader Fragment BlazorNative.Vulkan:QuadFrag 0=2
+
+pipeline ui/quad-tests3 graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:QuadVert
+shader Fragment BlazorNative.Vulkan:QuadFrag 0=3
+
+pipeline ui/glyph graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:GlyphVert
+shader Fragment BlazorNative.Vulkan:GlyphFrag
+
+pipeline ui/glyph-tests1 graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:GlyphVert
+shader Fragment BlazorNative.Vulkan:GlyphFrag 0=1
+
+pipeline ui/glyph-tests2 graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:GlyphVert
+shader Fragment BlazorNative.Vulkan:GlyphFrag 0=2
+
+pipeline ui/glyph-tests3 graphics
+from ui/quad
+shader Vertex BlazorNative.Vulkan:GlyphVert
+shader Fragment BlazorNative.Vulkan:GlyphFrag 0=3
+
+# Images are premultiplied: the source colour factor is One.
+pipeline ui/image graphics
+shader Vertex BlazorNative.Vulkan:ImageVert
+shader Fragment BlazorNative.Vulkan:ImageFrag
+set 0:StorageBuffer:Vertex|Fragment 1:StorageBuffer:Vertex|Fragment 2:StorageBuffer:Vertex|Fragment 3:CombinedImageSampler:Fragment 4:StorageBuffer:Vertex|Fragment 5:StorageBuffer:Vertex|Fragment 6:StorageBuffer:Fragment
+set 0:CombinedImageSampler:Fragment
+push Vertex|Fragment 0 16
+color B8G8R8A8Unorm
+blend One OneMinusSrcAlpha Add One OneMinusSrcAlpha Add
+
+pipeline ui/image-tests1 graphics
+from ui/image
+shader Vertex BlazorNative.Vulkan:ImageVert
+shader Fragment BlazorNative.Vulkan:ImageFrag 0=1
+
+pipeline ui/image-tests2 graphics
+from ui/image
+shader Vertex BlazorNative.Vulkan:ImageVert
+shader Fragment BlazorNative.Vulkan:ImageFrag 0=2
+
+pipeline ui/image-tests3 graphics
+from ui/image
+shader Vertex BlazorNative.Vulkan:ImageVert
+shader Fragment BlazorNative.Vulkan:ImageFrag 0=3
