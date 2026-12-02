@@ -383,7 +383,8 @@ namespace OsNet.Qemu
                             else if (machine.Device && !adminChecked && webBody != null && seen.Contains(AdminLog))
                             {
                                 using var admin = new AdminCheck(machine.AdminPort);
-                                adminFailure = admin.Run(command => Type(monitor, command), () => ReadScreen(monitor, screen, screenDump), Console.Out);
+                                adminFailure = admin.Run(command => Type(monitor, command), () => ReadScreen(monitor, screen, screenDump),
+                                    () => DumpScreen(monitor, screenDump), screen, Console.Out);
                                 if (adminFailure == null && options.TryGetValue("remote", out string client))
                                 {
                                     var remote = new RemoteCheck(client, machine.AdminPort, options["swap"].Split(','), stem + ".remote-check.bin");
@@ -525,12 +526,16 @@ namespace OsNet.Qemu
 
         /// <summary>The screen's text through a screendump; null if QEMU could not make one (it is exiting).</summary>
         private static string ReadScreen(HumanMonitor monitor, ScreenText screen, string dump)
+            => DumpScreen(monitor, dump) is { } image ? screen.Read(image) : null;
+
+        /// <summary>The screen's pixels through a screendump; null if QEMU could not make one (it is exiting).</summary>
+        private static PngImage DumpScreen(HumanMonitor monitor, string dump)
         {
             try
             {
                 File.Delete(dump);
                 monitor.Command($"screendump {dump}");
-                return File.Exists(dump) ? screen.Read(dump) : null;
+                return File.Exists(dump) ? PngImage.ReadPpm(dump) : null;
             }
             catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or FormatException)
             {

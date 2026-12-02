@@ -127,6 +127,13 @@ namespace OsNet.Host
             }
         }
 
+        /// <summary>What the shown lease shows (<see cref="ScreenCapture"/>); null when no lease is shown, so the console is.</summary>
+        public ScreenCaptureResult? CaptureLease(Span<uint> pixels)
+        {
+            Lease lease = Volatile.Read(ref _lease);
+            return lease?.Capture(pixels, $"{NameOf(lease.Owner)}'s lease of the virtio-gpu scanout");
+        }
+
         /// <summary>The current lease, if any, is lost: its presenter finds the port gone; the console is shown again.</summary>
         public bool Revoke()
         {
@@ -228,6 +235,29 @@ namespace OsNet.Host
                     {
                         Interlocked.Increment(ref _errors);
                     }
+                }
+            }
+
+            /// <summary>The lease's surface as last drawn, or why it cannot be read; null once the lease ended.</summary>
+            public ScreenCaptureResult? Capture(Span<uint> pixels, string source)
+            {
+                lock (_lock)
+                {
+                    if (IsLost)
+                        return null;
+                    if (_blobShown)
+                        return new ScreenCaptureResult(ScreenCaptureStatus.Unreadable, _newest.Width, _newest.Height,
+                            source + ": a frame shown in place from GPU memory (a blob), which is not read back");
+                    VirtioGpuResource resource = _resource;
+                    if ((long)resource.Width * resource.Height > pixels.Length)
+                        return new ScreenCaptureResult(ScreenCaptureStatus.BufferTooSmall, resource.Width, resource.Height, source);
+                    for (int y = 0; y < resource.Height; y++)
+                    {
+                        Span<uint> row = pixels.Slice(y * resource.Width, resource.Width);
+                        resource.Row(y).CopyTo(row);
+                        ScanoutRead.ToRgb(row, PixelLayout.Rgb);
+                    }
+                    return new ScreenCaptureResult(ScreenCaptureStatus.Captured, resource.Width, resource.Height, source);
                 }
             }
 

@@ -52,8 +52,10 @@ namespace OsNet.Host
             builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));
             builder.Services.AddHostedService<NucleusLifetime>();
-            builder.Services.AddHostedService<TerminalService>();
+            builder.Services.AddSingleton<TerminalService>();
+            builder.Services.AddHostedService(services => services.GetRequiredService<TerminalService>());
             builder.Services.AddSingleton<ScreenService>();
+            builder.Services.AddSingleton<ScreenCapture>();
             builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent,
                 () => services.GetRequiredService<ScreenService>().Mode, Nucleus.ConsoleType)
             {

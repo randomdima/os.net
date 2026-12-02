@@ -15,7 +15,7 @@ namespace OsNet.Qemu
     /// run as an agent runs it, through the forwarded admin port. <c>status</c>; <c>exec</c> of a command and of one that
     /// fails; a file <c>put</c>, read back with <c>get</c> and removed, and one refused outside <c>/disk</c>; <c>log --follow</c>
     /// seeing a line that an <c>exec</c> logs; and the app swap: two builds of an app, uploaded and run one after the other
-    /// on one boot, each answering with its own code, each instance unloaded after.
+    /// on one boot, each answering with its own code, each instance unloaded after; and <c>screen</c> saving a PNG.
     /// </summary>
     /// <param name="client">osnet-remote.dll, run with this process's dotnet.</param>
     /// <param name="swapApps">The app's two builds (4-apps/web/tests/apps/SwapApp, SwapAppChanged): one assembly name, other code.</param>
@@ -41,13 +41,24 @@ namespace OsNet.Qemu
             string token = Guid.NewGuid().ToString("N")[..12];
             try
             {
-                return CheckStatus(report) ?? CheckExec(token) ?? CheckFiles(report) ?? CheckFollow(token) ?? CheckSwap(report);
+                return CheckStatus(report) ?? CheckExec(token) ?? CheckFiles(report) ?? CheckFollow(token) ?? CheckSwap(report) ?? CheckScreen(report);
             }
             finally
             {
                 File.Delete(scratch);
                 File.Delete(scratch + ".back");
             }
+        }
+
+        /// <summary><c>screen --scale=2</c> saves the machine's screen as a PNG of half its size (GPU-Device-Plan.md R0).</summary>
+        private string CheckScreen(TextWriter report)
+        {
+            RemoteClient.Result screen = Client("screen", "--scale=2", scratch);
+            if (screen.ExitCode != 0 || !screen.Output.StartsWith($"screen: {scratch}: 2560x1440, ", StringComparison.Ordinal))
+                return screen.Describe("screen");
+            report.WriteLine($"qemu: osnet-remote: {screen.Output.Trim()}");
+            PngImage image = PngImage.DecodePng(File.ReadAllBytes(scratch));
+            return (image.Width, image.Height) == (1280, 720) ? null : $"screen --scale=2: a PNG of {image.Width}x{image.Height}";
         }
 
         private string CheckStatus(TextWriter report)

@@ -29,6 +29,10 @@ namespace OsNet.Remote
                                            the name); each checked by SHA-256 against the machine's count
               get REMOTE [LOCAL]           a file from the machine, to LOCAL or standard output
               rm REMOTE                    deletes a file under /disk
+              screen [--scale=N] [LOCAL]   what the machine's display shows, as a PNG read from the memory scanned out,
+                                           to LOCAL (default screen.png; - for standard output); --scale=2..8 scales it
+                                           down; prints the size, what was shown and the machine's read and encoding
+                                           times; exit 1 when nothing readable is shown
               run [--start] APP [ARG...]   APP (an assembly built here, or its build folder) and the private assemblies
                                            its deps.json lists go to /disk/apps; a running instance is stopped first,
                                            then `run APP ARG...` (--start: `start`) on the machine, its output streamed;
@@ -69,7 +73,7 @@ namespace OsNet.Remote
         private const string PreviousBootLog = "/system/previous-boot.log";
 
         /// <summary>Options that take a value, given as <c>--NAME=VALUE</c> or <c>--NAME VALUE</c>.</summary>
-        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial"];
+        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial", "scale"];
 
         /// <summary>How long a <c>run</c> waits for an earlier instance of its app to unload before starting another.</summary>
         private static readonly TimeSpan UnloadWait = TimeSpan.FromSeconds(20);
@@ -120,6 +124,7 @@ namespace OsNet.Remote
                 "put" => await PutAsync(client, Positional(arguments, 2, 2, "put LOCAL REMOTE"), none),
                 "get" => await GetAsync(client, Positional(arguments, 1, 2, "get REMOTE [LOCAL]"), none),
                 "rm" => await RemoveAsync(client, Positional(arguments, 1, 1, "rm REMOTE"), none),
+                "screen" => await ScreenAsync(client, Allowed(options, "scale"), Positional(arguments, 0, 1, "screen [--scale=N] [LOCAL]"), none),
                 "run" => await RunAppAsync(client, Allowed(options, "start").ContainsKey("start"), Positional(arguments, 1, int.MaxValue, "run [--start] APP [ARG...]"), none),
                 "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
                 "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout"), arguments, separated, suites: false, none),
@@ -288,6 +293,27 @@ namespace OsNet.Remote
             await using (FileStream file = File.Create(partial))
                 await client.GetAsync(arguments[0], file, cancellationToken);
             File.Move(partial, arguments[1], overwrite: true);
+            return ExitCodes.Ok;
+        }
+
+        private static async Task<int> ScreenAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, CancellationToken cancellationToken)
+        {
+            int scale = (int)(Number(options, "scale") ?? 1);
+            string local = arguments.Length == 0 ? "screen.png" : arguments[0];
+            var clock = Stopwatch.StartNew();
+            (byte[] png, string screen, string timing) = await client.ScreenAsync(scale, cancellationToken);
+            if (local == "-")
+            {
+                await using Stream output = Console.OpenStandardOutput();
+                await output.WriteAsync(png, cancellationToken);
+            }
+            else
+            {
+                await File.WriteAllBytesAsync(local + ".part", png, cancellationToken);
+                File.Move(local + ".part", local, overwrite: true);
+            }
+            (local == "-" ? Console.Error : Console.Out).WriteLine(
+                $"screen: {(local == "-" ? "standard output" : local)}: {screen}; {png.Length / 1024} KiB; machine {timing}; {clock.Elapsed.TotalMilliseconds:F0} ms in all");
             return ExitCodes.Ok;
         }
 

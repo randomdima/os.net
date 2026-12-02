@@ -175,4 +175,80 @@ public class DisplayTests
         edid[54] = edid[55] = 0;
         Assert.False(Edid.TryRefreshMillihertz(edid, out _));
     }
+
+    /// <summary>GPU-Device-Plan.md R0: the console's surface read back whole, as the display shows it.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public void CaptureReadsTheSurfaceAsDrawn(int unlockedAttempts)
+    {
+        var display = new MemoryDisplay(100, 50);
+        using TextScreen screen = TextScreen.Create(display, BlockFont());
+        screen.Write("ab\ncd");
+        var pixels = new uint[100 * 50];
+        ScreenCaptureResult result = screen.Capture(pixels, (y, row) => display.Row(y).CopyTo(row), unlockedAttempts, "memory");
+        Assert.Equal(new ScreenCaptureResult(ScreenCaptureStatus.Captured, 100, 50, "memory"), result);
+        for (int y = 0; y < 50; y++)
+            Assert.True(display.Row(y).SequenceEqual(pixels.AsSpan(y * 100, 100)), $"row {y}");
+    }
+
+    [Fact]
+    public void CaptureIntoTooSmallABufferSaysTheSize()
+    {
+        var display = new MemoryDisplay(100, 50);
+        using TextScreen screen = TextScreen.Create(display, BlockFont());
+        int rows = 0;
+        ScreenCaptureResult result = screen.Capture([], (_, _) => rows++, 4, "memory");
+        Assert.Equal((ScreenCaptureStatus.BufferTooSmall, 100, 50), (result.Status, result.Width, result.Height));
+        Assert.Equal(0, rows);
+    }
+
+    /// <summary>A draw that begins while the copy runs without the lock makes the copy start again: no torn frame.</summary>
+    [Fact]
+    public void ADrawDuringAnUnlockedCaptureIsNotTorn()
+    {
+        var display = new MemoryDisplay(100, 50);
+        using TextScreen screen = TextScreen.Create(display, BlockFont());
+        var pixels = new uint[100 * 50];
+        int copies = 0;
+        ScreenCaptureResult result = screen.Capture(pixels, (y, row) =>
+        {
+            if (y == 25 && copies++ == 0)
+                screen.Write("x");                          // lands in row 0, already copied
+            display.Row(y).CopyTo(row);
+        }, unlockedAttempts: 4, "memory");
+        Assert.Equal(ScreenCaptureStatus.Captured, result.Status);
+        Assert.Equal(2, copies);
+        Assert.True(CellLit(display, 0, 0));
+        Assert.Equal(TextScreen.Foreground, pixels[8 * 100 + 3]);   // the cell drawn during the first copy
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(3, 29)]
+    [InlineData(1, 64)]
+    public unsafe void StreamingCopyEqualsAPlainOne(int offset, int count)
+    {
+        uint[] source = Enumerable.Range(1, 128).Select(i => (uint)i * 2654435761u).ToArray();
+        var copy = new uint[count];
+        fixed (uint* start = source)
+            ScanoutRead.CopyStreaming(start + offset, copy);
+        Assert.Equal(source.Skip(offset).Take(count), copy);
+    }
+
+    [Fact]
+    public void PixelsOfAnotherLayoutReadAsRgb()
+    {
+        uint[] pixels = [0xAA_11_22_33, 0x00_FF_80_01];
+        ScanoutRead.ToRgb(pixels, PixelLayout.Rgb);
+        Assert.Equal([0x11_22_33u, 0xFF_80_01u], pixels);
+
+        pixels = [0x00_33_22_11];                           // red in the low byte
+        ScanoutRead.ToRgb(pixels, new PixelLayout(0, 8, 8, 8, 16, 8));
+        Assert.Equal(0x11_22_33u, pixels[0]);
+
+        pixels = [0b11111_000000_00000u | 0b00000_111111_00000u << 16];  // 5-6-5 red in the low half, green in the high one
+        ScanoutRead.ToRgb(pixels, new PixelLayout(11, 5, 21, 6, 0, 5));
+        Assert.Equal(0xFF_FF_00u, pixels[0]);
+    }
 }

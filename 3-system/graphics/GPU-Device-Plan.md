@@ -45,7 +45,7 @@ Facts come from Hardware-Plan §1 (Windows inventory, 2026-12-01) and the device
   - the admin service, `osnet-remote` and in-place reload with a trial that falls back to the stick;
   - an unattended device test tier (`dotnet build -t:DeviceTest`);
   - after Remote-Diagnostics-Plan A6, a watchdog and a crash record that survives a reset.
-- **No screen capture.** Nothing can see the device's screen from the development machine: S95's screen half and S93 still need a person at the machine.
+- **Screen capture since R0.** The admin service's `GET /screen` returns what the display shows as a PNG, read from the memory scanned out, and `osnet-remote screen` saves it (§10). Before R0 nothing could see the device's screen from the development machine.
 
 ### 1.3 References
 
@@ -271,6 +271,35 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 - **OS-Plan decision records** for each stage, as GPU-Plan's milestones had.
 
 ## 10. Results
+
+**R0 result (build, 2026-12-02).** The admin service serves what the display shows as a PNG (`GET /screen`), and `osnet-remote screen [--scale=N] [LOCAL]` saves it (Engineering-Notes, "The admin service").
+
+- **The pixels are the memory being scanned out, read in place.** Nothing keeps a second copy of the screen that could differ from it. What is read is what the presentation layer shows now:
+  - an app's lease of the virtio-gpu scanout, while one is shown: the lease's 2D resource as the app last drew it, which is what its presents transfer;
+  - otherwise the console's surface: the firmware framebuffer itself, which the display engine scans out (the device and the device-like machine), or the virtio-gpu console resource (QEMU's normal machine).
+
+  A frame a port shows in place from GPU memory (a Venus swapchain's blob) is not readable yet and answers 409 (Tech-Debt S100). R11's port on the 780M must offer capture of the frames it flips to, since there every frame is shown in place.
+- **The read reaches the app through a host contract, as OS-Plan §3.14 asks.** `IScreenCapture` is a new L3 contract (`OsNet.Abstractions`): `Capture(Span<uint>)` copies the screen as 0x00RRGGBB, or says the size it needs, or that nothing readable is shown. The host serves it (`ScreenCapture` over `ScreenService` and `TerminalService`) among the app-facing services every app's container gets, as it serves `IShell` and `ILogHistory`. The admin app (an os.net system app) asks for it and encodes the PNG itself, in portable code.
+- **Whole frames, without holding the console up.** The framebuffer is read without the console's lock: `TextScreen` counts its draws (odd while drawing, with interlocked increments that also drain the write-combining buffers), and a copy counts only if no draw began or ended meanwhile; after four tries it copies under the lock. GPU resources, which a mode change frees, are always read under their lock (a memory copy of a few ms). The tier checks the frame pixel for pixel against QEMU's own screendump.
+- **Write-combined memory is read with streaming loads.** Every ordinary load from a write-combining mapping is an uncached read of its own; `MOVNTDQA` (`Avx2.LoadAlignedVector256NonTemporal`) fetches a line at a time. Measured below.
+- **Format: PNG, 8-bit RGB.** Each row is Sub-filtered, which turns the console's runs of one colour into zeros, and deflated by System.IO.Compression, which is os.net's own deflate in IL (greedy matches, fixed Huffman codes). `?scale=N` (2 to 8) makes each N×N block one pixel, their rounded mean: a quarter of the bytes at 2, for a look rather than a reading.
+- **Memory.** One 14 MiB frame buffer at 2560×1440, rented from the shared array pool (kept by the pool between requests rather than allocated each time); the PNG, 60–200 KiB for a console, in a memory stream. Each capture logs `admin: screen: …` with its read and encoding times, so the machine's own screen shows that it was read.
+
+| Machine | Screen | Read | PNG encode | PNG size |
+|---|---|---|---|---|
+| Device-like, QEMU (KVM), the tier | 2560×1440 firmware framebuffer, the console | 15–16 ms | 43 ms whole; 16–59 ms at `scale=2` | 161 KiB whole; 64–75 KiB at `scale=2` |
+| Normal QEMU, virtio-vga, by hand | 1280×800 virtio-gpu console resource | 0.4–1.9 ms | 7–60 ms (the first one compiles the encoder) | 24–26 KiB |
+| Normal QEMU, `inputecho` leasing the screen | 1280×800, the app's 2D resource | 0.5 ms | 7 ms | 20 KiB |
+
+The device's own numbers are owed (below): its framebuffer sits in the carve-out, mapped write-combining by the nucleus, where QEMU's is guest RAM; how much the streaming loads save there over plain ones is the measurement to make (a build that times both is kept out of the tree).
+
+- **Tests.**
+  - Stock .NET: the encoder read back by stock zlib with every chunk's CRC checked, at 1×1, odd sizes and 2560×1440 across several IDAT chunks, the top byte dropped; scaling's rounded means and partial blocks; the route's two-step capture into a rented buffer and its refusals (`4-apps/web/tests/unit/ScreenRouteTests.cs`). The console's capture, with and without the lock, a draw begun during an unlocked copy making it start again, a buffer too small; streaming copies at unaligned starts and odd lengths; other pixel layouts (`3-system/graphics/tests/unit/DisplayTests.cs`).
+  - `dotnet build -t:KernelDevice`: `AdminCheck` compares `/screen` and `/screen?scale=2` with QEMU's screendump of the same moment, pixel for pixel, reads the PNG's text with the console font (the previous capture's `admin: screen:` line must be on it), and checks that `scale=9` is refused; `RemoteCheck` runs `osnet-remote screen --scale=2`. The first run matched on the first try each time.
+  - By hand in QEMU's normal machine with virtio-vga: the console resource and an app's lease, each equal to QEMU's screendump.
+  - Not done: a cross-check against the GPU tier's VNC capture under Venus, since the frames there are blobs (S100).
+- **On the device: not run yet.** The session was ready (this build's reload image, with the new `admin.dll` to be put on the RAM disk first, since a reload keeps the stick's data disk), but the device did not answer for 45 minutes after the previous session on it: the admin port first refused connections, then nothing answered at its address. It needs a person at the machine. Owed, in Tech-Debt S93 and S95: `/screen` on the stick's boot and after a reload, its read and encoding times there, and what the screen shows after a reload.
+- **What `/screen` can and cannot say about S95.** It shows what the console drew into the framebuffer the reload handed on, at the address and mode the firmware gave. It cannot show whether the display engine still scans that memory out, which is what the monitor shows: a reload that stopped the scanout would still capture correctly. R1's reading of the display pipe (surface address, timing generator enabled) closes that gap remotely; until then a person looks at the monitor once.
 
 **R2 result (spike, 2026-12-02).** amdgpu's bring-up of this APU, read from Linux v7.3 for both candidate versions (GC 11.0.1 and 11.0.4), is written out with a citation per step in [GPU-Device-Bringup.md](GPU-Device-Bringup.md). Nothing in it has run on the device.
 

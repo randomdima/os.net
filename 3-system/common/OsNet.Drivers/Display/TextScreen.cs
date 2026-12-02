@@ -32,6 +32,8 @@ namespace OsNet.Drivers.Display
         private int _scale;
         private int _cellWidth;
         private int _cellHeight;
+        /// <summary>Odd while the surface is drawn on: a capture without the lock checks it did not change (<see cref="Capture"/>).</summary>
+        private int _drawSequence;
 
         /// <summary>
         /// Surface lines per whole-pixel step of the font's scale: 2× from 1440 lines, so the grid keeps 45–89 rows in any
@@ -74,7 +76,9 @@ namespace OsNet.Drivers.Display
                     return;
                 foreach (char c in text)
                     Put(c);
+                BeginDraw();
                 Flush();
+                EndDraw();
             }
         }
 
@@ -82,10 +86,15 @@ namespace OsNet.Drivers.Display
         {
             lock (_lock)
             {
-                if (_released || !_surface.ApplyRequestedMode())
+                if (_released)
                     return;
-                ModeChanges++;
-                Layout();
+                BeginDraw();
+                if (_surface.ApplyRequestedMode())
+                {
+                    ModeChanges++;
+                    Layout();
+                }
+                EndDraw();
             }
         }
 
@@ -121,6 +130,59 @@ namespace OsNet.Drivers.Display
             for (int y = rows * _cellHeight; y < _surface.Height; y++)
                 _surface.Row(y).Fill(_background);
             Flush(presentAll: true);
+        }
+
+        /// <summary>
+        /// Interlocked, so a write-combining surface's buffered stores are out before a capture can see the count even
+        /// again (a locked instruction drains the CPU's write-combining buffers).
+        /// </summary>
+        private void BeginDraw() => Interlocked.Increment(ref _drawSequence);
+
+        private void EndDraw() => Interlocked.Increment(ref _drawSequence);
+
+        /// <summary>
+        /// Copies what the surface shows into <paramref name="pixels"/> (0x00RRGGBB, rows without padding), never
+        /// halfway through a draw. With <paramref name="unlockedAttempts"/>, the copy first runs without the screen's
+        /// lock, so writers are not held up by a slow read, and counts only when no draw began or ended meanwhile; after
+        /// that many tries it runs under the lock, which holds drawing back for as long as the copy takes.
+        /// </summary>
+        /// <param name="readRow">The surface's row as shown, e.g. <see cref="FirmwareFramebuffer.ReadRow"/>.</param>
+        /// <param name="unlockedAttempts">0 for a surface whose memory a mode change may free (a GPU resource).</param>
+        /// <param name="source">What the result calls the screen.</param>
+        public ScreenCaptureResult Capture(Span<uint> pixels, SurfaceRowReader readRow, int unlockedAttempts, string source)
+        {
+            int width = _surface.Width, height = _surface.Height;
+            if ((long)width * height > pixels.Length)
+                return new ScreenCaptureResult(ScreenCaptureStatus.BufferTooSmall, width, height, source);
+            for (int attempt = 0; attempt < unlockedAttempts; attempt++)
+            {
+                int before = Volatile.Read(ref _drawSequence);
+                if ((before & 1) != 0 || Volatile.Read(ref _released))
+                {
+                    Thread.Yield();
+                    continue;
+                }
+                ScanoutRead.Fence();
+                if (width != _surface.Width || height != _surface.Height)
+                    break;
+                for (int y = 0; y < height; y++)
+                    readRow(y, pixels.Slice(y * width, width));
+                ScanoutRead.Fence();
+                if (Volatile.Read(ref _drawSequence) == before)
+                    return new ScreenCaptureResult(ScreenCaptureStatus.Captured, width, height, source);
+            }
+            lock (_lock)
+            {
+                if (_released)
+                    return new ScreenCaptureResult(ScreenCaptureStatus.NoScreen, 0, 0, source);
+                width = _surface.Width;
+                height = _surface.Height;
+                if ((long)width * height > pixels.Length)
+                    return new ScreenCaptureResult(ScreenCaptureStatus.BufferTooSmall, width, height, source);
+                for (int y = 0; y < height; y++)
+                    readRow(y, pixels.Slice(y * width, width));
+                return new ScreenCaptureResult(ScreenCaptureStatus.Captured, width, height, source);
+            }
         }
 
         private void Put(char c)

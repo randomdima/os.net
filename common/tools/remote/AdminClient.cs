@@ -196,6 +196,20 @@ namespace OsNet.Remote
             using HttpResponseMessage response = await SendAsync(new HttpRequestMessage(HttpMethod.Delete, FilesPath(remote)), cancellationToken);
         }
 
+        /// <summary>
+        /// <c>GET /screen?scale=N</c> (GPU-Device-Plan.md R0): the PNG, its <c>X-Screen</c> (size and what was shown) and
+        /// <c>Server-Timing</c> (the machine's read and encoding).
+        /// </summary>
+        public async Task<(byte[] Png, string Screen, string Timing)> ScreenAsync(int scale, CancellationToken cancellationToken)
+        {
+            using HttpResponseMessage response = await SendAsync(new HttpRequestMessage(HttpMethod.Get, scale == 1 ? "screen" : $"screen?scale={scale}"), cancellationToken);
+            byte[] png = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            return (png, Optional(response, "X-Screen"), Optional(response, "Server-Timing"));
+
+            static string Optional(HttpResponseMessage response, string name)
+                => response.Headers.TryGetValues(name, out IEnumerable<string> values) ? string.Join(", ", values) : null;
+        }
+
         /// <summary>The route for the machine's <paramref name="path"/> (absolute), each part escaped.</summary>
         private static string FilesPath(string path)
             => "files/" + string.Join('/', path.TrimStart('/').Split('/').Select(Uri.EscapeDataString));

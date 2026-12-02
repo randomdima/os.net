@@ -8,7 +8,10 @@ namespace OsNet.Drivers.Display
     /// The boot framebuffer the firmware set up, claimed from the nucleus: drawing is presenting, and the mode never
     /// changes. While it is claimed the nucleus log stays on serial; disposing gives it back (OS-Plan.md D22).
     /// </summary>
-    /// <remarks>The nucleus maps it write-combining, so rows are only ever written.</remarks>
+    /// <remarks>
+    /// The nucleus maps it write-combining, so drawing only ever writes rows; reading them back is for screen captures
+    /// (<see cref="ReadRow"/>).
+    /// </remarks>
     public sealed unsafe class FirmwareFramebuffer : IDisplaySurface, IDisposable
     {
         private readonly byte* _pixels;
@@ -55,6 +58,22 @@ namespace OsNet.Drivers.Display
             ObjectDisposedException.ThrowIf(_released, this);
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)y, (uint)Height, nameof(y));
             return new Span<uint>(_pixels + (long)y * _pitch, Width);
+        }
+
+        /// <summary>The pixel layout the firmware chose.</summary>
+        public PixelLayout Layout => new PixelLayout(_info.RedShift, _info.RedSize, _info.GreenShift, _info.GreenSize, _info.BlueShift, _info.BlueSize);
+
+        /// <summary>
+        /// Row <paramref name="y"/> as the display shows it, as 0x00RRGGBB: read from the framebuffer with streaming
+        /// loads (<see cref="ScanoutRead"/>).
+        /// </summary>
+        public void ReadRow(int y, Span<uint> destination)
+        {
+            ObjectDisposedException.ThrowIf(_released, this);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)y, (uint)Height, nameof(y));
+            Span<uint> row = destination[..Width];
+            ScanoutRead.CopyStreaming((uint*)(_pixels + (long)y * _pitch), row);
+            ScanoutRead.ToRgb(row, Layout);
         }
 
         public void Present(int x, int y, int width, int height)

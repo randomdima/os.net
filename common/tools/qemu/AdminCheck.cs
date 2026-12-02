@@ -16,7 +16,8 @@ namespace OsNet.Qemu
     /// route called through the forwarded port; a line logged after subscribing to the live log arrives, with neither a
     /// gap nor a repeat across a reconnect at its cursor; <c>status</c> run remotely answers in the console's form; the
     /// page is served; the WebSocket shell answers; and the errors-only log holds a warning and three exceptions provoked
-    /// through the shell, with their stacks, and not an information line.
+    /// through the shell, with their stacks, and not an information line; and <c>/screen</c> is what QEMU's screendump
+    /// shows (GPU-Device-Plan.md R0).
     /// </summary>
     public sealed partial class AdminCheck(int port) : IDisposable
     {
@@ -38,14 +39,18 @@ namespace OsNet.Qemu
 
         public void Dispose() => _client.Dispose();
 
-        /// <summary>Runs the check; <paramref name="type"/> types a command on the guest's keyboard and <paramref name="readScreen"/> reads its screen.</summary>
+        /// <summary>
+        /// Runs the check; <paramref name="type"/> types a command on the guest's keyboard, <paramref name="readScreen"/>
+        /// reads its screen's text and <paramref name="dumpScreen"/> its pixels (QEMU's screendump), which
+        /// <paramref name="text"/> reads text from.
+        /// </summary>
         /// <returns>Null when every part held; otherwise the first that did not.</returns>
-        public string Run(Func<string, bool> type, Func<string> readScreen, TextWriter report)
+        public string Run(Func<string, bool> type, Func<string> readScreen, Func<PngImage> dumpScreen, ScreenText text, TextWriter report)
         {
             try
             {
                 string failure = CheckStatus(report) ?? CheckLog() ?? CheckLiveLog(report) ?? CheckStatusForm(type, readScreen, report)
-                    ?? CheckPage(report) ?? CheckErrors(report) ?? CheckShellSocket(report);
+                    ?? CheckPage(report) ?? CheckErrors(report) ?? CheckShellSocket(report) ?? CheckScreen(dumpScreen, text, report);
                 type("echo admin checked");         // the stacks logged above scroll the console's prompt, which the run waits for, off the screen
                 return failure;
             }
@@ -128,6 +133,66 @@ namespace OsNet.Qemu
                 return $"/shell/ws: status answered \"{answer}\"";
             socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "done", timeout.Token).GetAwaiter().GetResult();
             return null;
+        }
+
+        /// <summary>
+        /// <c>/screen</c> (GPU-Device-Plan.md R0) against QEMU's own screendump of the same moment, pixel for pixel: whole
+        /// and scaled down by 2. A dump and a capture may straddle a line the console draws, so each pair is tried again
+        /// after a pause until they agree. Then the PNG must read as the console's text, the previous capture's log line
+        /// on it, and a scale out of range is refused.
+        /// </summary>
+        private string CheckScreen(Func<PngImage> dumpScreen, ScreenText text, TextWriter report)
+        {
+            const int Attempts = 8;
+            foreach (int scale in new[] { 1, 2 })
+            {
+                int differing = -2;
+                for (int attempt = 1; attempt <= Attempts && differing != 0; attempt++)
+                {
+                    Thread.Sleep(500);                      // the last capture's log line, drawn
+                    PngImage dump = dumpScreen();
+                    if (dump == null)
+                        return "QEMU made no screendump";
+                    (PngImage shot, string screen, string timing, string failure) = Fetch(scale);
+                    if (failure != null)
+                        return failure;
+                    PngImage expected = scale == 1 ? dump : dump.ScaledDown(scale);
+                    differing = shot.Differences(expected);
+                    report.WriteLine($"qemu: admin: GET /screen{(scale == 1 ? "" : $"?scale={scale}")}: {shot.Width}x{shot.Height}, {screen}; {timing}; " +
+                        (differing == 0 ? "the same as QEMU's screendump" : $"{differing} pixels differ from QEMU's screendump ({expected.Width}x{expected.Height})"));
+                    if (differing < 0)
+                        return $"GET /screen: {shot.Width}x{shot.Height}, the screendump {expected.Width}x{expected.Height}";
+                }
+                if (differing != 0)
+                    return $"GET /screen{(scale == 1 ? "" : $"?scale={scale}")}: never the same as QEMU's screendump in {Attempts} tries ({differing} pixels differ)";
+            }
+            Thread.Sleep(500);
+            (PngImage last, _, _, string error) = Fetch(1);
+            if (error != null)
+                return error;
+            string lines = text.Read(last);
+            const string logged = "admin: screen: 2560x1440, the console on the firmware framebuffer, scaled down 2 times to 1280x720: read in ";
+            if (!lines.Contains(logged, StringComparison.Ordinal))
+                return $"GET /screen: the console's text on it lacks \"{logged}\": {lines.Trim().Split('\n')[^1]}";
+            using HttpResponseMessage refused = _client.GetAsync("screen?scale=9").GetAwaiter().GetResult();
+            return refused.StatusCode == System.Net.HttpStatusCode.BadRequest ? null : $"GET /screen?scale=9: {(int)refused.StatusCode}, not 400";
+        }
+
+        private (PngImage Image, string Screen, string Timing, string Failure) Fetch(int scale)
+        {
+            using HttpResponseMessage response = _client.GetAsync(scale == 1 ? "screen" : $"screen?scale={scale}").GetAwaiter().GetResult();
+            byte[] body = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "image/png")
+                return (null, null, null, $"GET /screen: {(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType} {Encoding.UTF8.GetString(body).Trim()}");
+            string Header(string name) => response.Headers.TryGetValues(name, out IEnumerable<string> values) ? string.Join(", ", values) : "(none)";
+            try
+            {
+                return (PngImage.DecodePng(body), Header("X-Screen"), $"{body.Length / 1024} KiB, {Header("Server-Timing")}", null);
+            }
+            catch (Exception e) when (e is FormatException or InvalidDataException)
+            {
+                return (null, null, null, $"GET /screen: {e.Message}");
+            }
         }
 
         /// <summary>Reads the socket's messages into <paramref name="output"/> until <paramref name="done"/> holds for all read; false if the socket closed first.</summary>

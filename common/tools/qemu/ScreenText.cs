@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -56,21 +55,23 @@ namespace OsNet.Qemu
         }
 
         /// <summary>The screen in <paramref name="ppmPath"/>, a binary PPM as QEMU's screendump writes it: one line per row, trailing spaces cut.</summary>
-        public string Read(string ppmPath)
+        public string Read(string ppmPath) => Read(PngImage.ReadPpm(ppmPath));
+
+        /// <summary>The screen in <paramref name="image"/>: a screendump, or the admin service's <c>/screen</c>.</summary>
+        public string Read(PngImage image)
         {
-            (int width, int height, byte[] pixels, int offset) = ReadPpm(ppmPath);
             string best = "";
             int bestRecognised = -1;
             for (int scale = 1; scale <= MaxScale; scale++)
             {
-                (string text, int recognised) = Decode(width, height, pixels, offset, scale);
+                (string text, int recognised) = Decode(image.Width, image.Height, image.Rgb, scale);
                 if (recognised > bestRecognised)
                     (best, bestRecognised) = (text, recognised);
             }
             return best;
         }
 
-        private (string Text, int Recognised) Decode(int width, int height, byte[] pixels, int offset, int scale)
+        private (string Text, int Recognised) Decode(int width, int height, byte[] pixels, int scale)
         {
             int cellWidth = GlyphWidth * scale, cellHeight = glyphHeight * scale;
             int columns = width / cellWidth, rows = height / cellHeight;
@@ -86,7 +87,7 @@ namespace OsNet.Qemu
                     for (int y = 0; y < glyphHeight; y++)
                     {
                         byte rowBits = 0;
-                        int pixelRow = offset + ((row * cellHeight + y * scale) * width + column * cellWidth) * 3;
+                        int pixelRow = ((row * cellHeight + y * scale) * width + column * cellWidth) * 3;
                         for (int x = 0; x < GlyphWidth; x++)
                         {
                             if (pixels[pixelRow + x * scale * 3 + 1] > LitGreen)
@@ -106,30 +107,6 @@ namespace OsNet.Qemu
                 text.Append(line.ToString().TrimEnd()).Append('\n');
             }
             return (text.ToString().TrimEnd('\n') + "\n", recognised);
-        }
-
-        private static (int Width, int Height, byte[] Pixels, int Offset) ReadPpm(string path)
-        {
-            byte[] data = File.ReadAllBytes(path);
-            int at = 0;
-            string Token()
-            {
-                while (at < data.Length && char.IsWhiteSpace((char)data[at]))
-                    at++;
-                int start = at;
-                while (at < data.Length && !char.IsWhiteSpace((char)data[at]))
-                    at++;
-                return Encoding.ASCII.GetString(data, start, at - start);
-            }
-            if (Token() != "P6")
-                throw new FormatException($"{path}: not a binary PPM");
-            int width = int.Parse(Token(), CultureInfo.InvariantCulture), height = int.Parse(Token(), CultureInfo.InvariantCulture);
-            if (Token() != "255")
-                throw new FormatException($"{path}: not 8 bits per channel");
-            at++;                                               // the one whitespace byte before the pixels
-            if (data.Length - at < width * height * 3)
-                throw new FormatException($"{path}: truncated");
-            return (width, height, data, at);
         }
     }
 }

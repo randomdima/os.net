@@ -22,6 +22,8 @@ namespace OsNet.Host
     internal sealed class TerminalService(Terminal terminal, IServiceProvider services, ILogger<TerminalService> logger) : IHostedService
     {
         public const string FontPath = "/system/ter-v16n.psf";
+        /// <summary>Copies of the framebuffer without the console's lock before taking it (<see cref="TextScreen.Capture"/>).</summary>
+        private const int UnlockedAttempts = 4;
 
         private FirmwareFramebuffer _framebuffer;
         private VirtioGpuScanout _scanout;
@@ -70,6 +72,40 @@ namespace OsNet.Host
             {
                 logger.LogWarning(e, "The GPU's scanout could not be opened; the terminal uses the framebuffer");
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// What the console's surface shows (<see cref="ScreenCapture"/>): the framebuffer read in place, or the GPU
+        /// scanout's resource as last drawn, which is what its presents transferred.
+        /// </summary>
+        public ScreenCaptureResult Capture(Span<uint> pixels)
+        {
+            TextScreen screen = Volatile.Read(ref _screen);
+            VirtioGpuScanout scanout = _scanout;
+            FirmwareFramebuffer framebuffer = _framebuffer;
+            try
+            {
+                if (screen == null)
+                    return new ScreenCaptureResult(ScreenCaptureStatus.NoScreen, 0, 0, "no console on a screen");
+                if (scanout != null)
+                {
+                    const string source = "the console on the virtio-gpu scanout";
+                    return scanout.IsLent
+                        ? new ScreenCaptureResult(ScreenCaptureStatus.Unreadable, scanout.Width, scanout.Height, source + ": a test image is shown in its place")
+                        : screen.Capture(pixels, (y, row) => ScanoutRead.ToRgb(CopyRow(scanout.Row(y), row), PixelLayout.Rgb), unlockedAttempts: 0, source);
+                }
+                return screen.Capture(pixels, framebuffer.ReadRow, UnlockedAttempts, "the console on the firmware framebuffer");
+            }
+            catch (ObjectDisposedException)
+            {
+                return new ScreenCaptureResult(ScreenCaptureStatus.NoScreen, 0, 0, "the console left the screen");
+            }
+
+            static Span<uint> CopyRow(Span<uint> source, Span<uint> destination)
+            {
+                source.CopyTo(destination);
+                return destination[..source.Length];
             }
         }
 

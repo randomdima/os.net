@@ -28,6 +28,9 @@ const string Usage = """
       GET  /shell/ws           a WebSocket: one interactive session, a text message per line typed, its output back
       PUT  /files/PATH         the body written to /PATH, under /disk only; answers its bytes and SHA-256 as JSON
       GET  /files/PATH         the file /PATH;  DELETE /files/PATH  removes it, under /disk only
+      GET  /screen?scale=N     what the display shows, as a PNG, read from the memory scanned out; scale 2 to 8 gives
+                               each N×N block's mean; X-Screen says the size and what was shown, Server-Timing the
+                               read and the encoding; 409 when what is shown cannot be read back
     Every answer carries X-Boot-Id.
     """;
 // A read of the log: a chunk of the history (MiB-sized, 1-boot's Log) at a time.
@@ -41,6 +44,7 @@ var shell = (IShell)os.GetService(typeof(IShell));
 var status = (ISystemStatus)os.GetService(typeof(ISystemStatus));
 var apps = (IAppManager)os.GetService(typeof(IAppManager));
 var log = (ILogHistory)os.GetService(typeof(ILogHistory));
+var screen = (OsNet.Devices.IScreenCapture)os.GetService(typeof(OsNet.Devices.IScreenCapture));
 var hostLoggers = (ILoggerFactory)os.GetService(typeof(ILoggerFactory));
 var errorCounts = new LogErrorCounts(log);
 byte[] page = ReadPage();
@@ -220,6 +224,7 @@ app.MapPost("/shell", async context =>
 });
 
 FileRoutes.Map(app);
+ScreenRoute.Map(app, screen);
 
 // One interactive session per socket: closing the socket ends the session, and the session's end closes the socket.
 app.Map("/shell/ws", async context =>
