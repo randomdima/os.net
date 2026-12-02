@@ -535,7 +535,7 @@ G8 and G9 can run in parallel with G10. G6 and G7 reuse V3–V4's front end unch
 ## 8. Open decisions
 
 - ~~**First target:** RX 9070 with the monitors moved to the iGPU (recommended), or the iGPU, or bare metal.~~ Decided (the user, 2026-12-02): the mini PC's Radeon 780M on bare metal ([GPU-Device-Plan.md](GPU-Device-Plan.md)); the RX 9070 second.
-- **Firmware:** confirm that GPU firmware is acceptable as the one non-IL input, loaded from `linux-firmware` at build time and never committed.
+- ~~**Firmware:** confirm that GPU firmware is acceptable as the one non-IL input, loaded from `linux-firmware` at build time and never committed.~~ Decided (the user, 2026-12-02): yes, on those terms (§4.1; [GPU-Device-Plan.md](GPU-Device-Plan.md) §4.2).
 - **App surface:** the C ABI only, or the C ABI plus a managed contract, and when. Since V3 the C ABI is served through NativeLibrary (D48); a managed contract is still open.
 - **Queues:** when to move from fixed hardware queue slots to MES user queues.
 - **Copy path for interim presentation:** copying from the 9070 into the virtio-gpu resource either by CPU through the BAR, or by SDMA into guest memory that backs the virtio-gpu resource. Decide by measuring. V4 gives the port both paths (show in place, copy rows), so either fits behind it; on the virtual track the copy is not needed.
