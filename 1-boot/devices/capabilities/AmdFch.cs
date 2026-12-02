@@ -108,7 +108,7 @@ namespace OsNet.Kernel.Platform
         /// (unless <c>fch.watchdog=</c> says otherwise). Restarts it if it already runs, as after a reload's hand-over.
         /// </summary>
         /// <returns>Whether it runs.</returns>
-        public static bool StartWatchdog(ulong seconds)
+        public static bool StartWatchdog(ulong seconds, string what = "armed")
         {
             if (s_watchdog == null)
                 return false;
@@ -118,7 +118,7 @@ namespace OsNet.Kernel.Platform
                 StopWatchdogIfRunning("fch.watchdog=off");
                 return false;
             }
-            return Arm(seconds, "armed", waitForLock: true);
+            return Arm(seconds, what, waitForLock: true);
         }
 
         /// <summary>

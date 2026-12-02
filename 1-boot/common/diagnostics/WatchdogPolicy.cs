@@ -20,8 +20,9 @@ namespace OsNet.Kernel.Diagnostics
         public const ulong HardwareMarginSeconds = 20;
 
         /// <summary>
-        /// The hardware watchdog's timeout across a reload's jump, until the new nucleus's <c>watchdog: on</c> sets its
-        /// own: the new nucleus's start, the GC heap's mapping and every CPU's bring-up (a few seconds on the device).
+        /// The hardware watchdog's timeout across a reload's jump, and from a guarded boot's arming before its application
+        /// processors start (<c>Watchdog.ArmHardwareForBoot</c>), until <c>watchdog: on</c> sets its own: the new
+        /// nucleus's start, the GC heap's mapping and every CPU's bring-up (a few seconds on the device).
         /// </summary>
         public const ulong HandOverSeconds = 60;
 
@@ -31,7 +32,7 @@ namespace OsNet.Kernel.Diagnostics
         /// </summary>
         /// <remarks>
         /// Short against a person's visit, long enough for an agent to replace a boot that never feeds it, should a reset not
-        /// stop the FCH watchdog (unknown, Tech-Debt S98): the stick answers 26 s after a reset, and a reload of the whole
+        /// stop the FCH watchdog (a 0xCF9 reset does on the device; the watchdog's own is Tech-Debt S98's): the stick answers 26 s after a reset, and a reload of the whole
         /// image takes about 35 s on the device (A1–A5 on the device), so a nucleus that stops or re-arms it starts about a
         /// minute after the reset.
         /// </remarks>

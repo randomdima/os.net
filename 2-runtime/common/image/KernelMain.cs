@@ -107,7 +107,7 @@ namespace OsNet.Kernel
             Console.KernelShell.Run();
         }
 
-        /// <summary>Time, interrupt routing and the application processors: the nucleus proper.</summary>
+        /// <summary>Time, interrupt routing, the PCI configuration window and the application processors: the nucleus proper.</summary>
         private static void InitializeCpus()
         {
             RealTimeClock.Initialize();
@@ -128,13 +128,19 @@ namespace OsNet.Kernel
             Platform.Acpi.AcpiPower.Initialize();
             Platform.Acpi.Madt.Initialize();
             IoApic.Initialize();
+            // The hardware watchdog's device is found on PCI and armed before the APs start, so a hang there resets too (A9).
+            Drivers.Pci.PciBus.Initialize();
+            AmdFch.Report();
+            I6300Esb.Report();
+            Watchdog.ArmHardwareForBoot();
             Smp.StartApplicationProcessors(s_boot);
+            if (CommandLine.Option("crash") == "early")
+                Panic.Halt("crash=early: a panic before the watchdog starts");
         }
 
-        /// <summary>The PCI configuration window and console input. Storage and the network are the host's: it finds their devices through the capabilities.</summary>
+        /// <summary>Console input. Storage and the network are the host's: it finds their devices through the capabilities.</summary>
         private static void StartBuiltInServices()
         {
-            Drivers.Pci.PciBus.Initialize();
             ThreadDump.Initialize();
             Console.ConsoleInput.Initialize();
             Console.KeyEvents.Initialize();
@@ -342,8 +348,6 @@ namespace OsNet.Kernel
             }
 
             ReportMachine();
-            AmdFch.Report();
-            I6300Esb.Report();
             Log.Write("  boot: kernel entered ");
             Log.WriteDecimal(Tsc.TicksToNanoseconds(s_entryTicks) / 1_000_000);
             Log.Write(" ms after reset (firmware and Limine), devices ready ");

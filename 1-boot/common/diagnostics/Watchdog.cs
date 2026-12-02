@@ -54,6 +54,26 @@ namespace OsNet.Kernel.Diagnostics
 
         public static bool On => Volatile.Read(ref s_timeout) != 0;
 
+        /// <summary>
+        /// Whether this boot runs the watchdog, from its command line alone (<see cref="Start"/>'s rule): known from the
+        /// nucleus's first moments, long before <see cref="On"/>, so a panic there resets too and the hardware watchdog is
+        /// armed before the application processors start (Remote-Diagnostics-Plan.md §9, A9).
+        /// </summary>
+        public static bool Requested => CommandLine.HasOption("watchdog")
+            ? CommandLine.TryNumber("watchdog", out ulong seconds) && seconds != 0
+            : CommandLine.TryNumber("reload.trial", out ulong trial) && trial != 0;
+
+        /// <summary>
+        /// Before the application processors start, on a boot that will run the watchdog: the hardware watchdog for
+        /// <see cref="WatchdogPolicy.HandOverSeconds"/>, until <see cref="Start"/> sets its own timeout. A boot that hangs
+        /// with every CPU stopped before then still resets.
+        /// </summary>
+        public static void ArmHardwareForBoot()
+        {
+            if (Requested)
+                Platform.HardwareWatchdog.Start(WatchdogPolicy.HandOverSeconds, "armed for the boot");
+        }
+
         /// <summary>At boot, once every CPU is online and takes interrupts, after the trial started.</summary>
         public static void Start()
         {

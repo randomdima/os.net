@@ -80,13 +80,15 @@ namespace OsNet.Kernel.Platform.Acpi
                 Log.WriteLine("; no \\_S5 package found: power-off halts");
         }
 
+        /// <summary>Whether the FADT has a reset register the nucleus can write.</summary>
+        public static bool CanReset => s_hasFadt && s_fadt.ResetSupported && s_fadt.ResetRegister.IsIoPort;
+
         /// <summary>Writes the FADT's reset register; false if there is none the nucleus can write. Returns if the write did not reset.</summary>
         public static bool TryReset()
         {
-            GenericAddress register = s_fadt.ResetRegister;
-            if (!s_hasFadt || !s_fadt.ResetSupported || !register.IsIoPort)
+            if (!CanReset)
                 return false;
-            Cpu.Out8((ushort)register.Address, s_fadt.ResetValue);      // RESET_REG is 8 bits wide (§5.2.9)
+            Cpu.Out8((ushort)s_fadt.ResetRegister.Address, s_fadt.ResetValue);      // RESET_REG is 8 bits wide (§5.2.9)
             return true;
         }
 

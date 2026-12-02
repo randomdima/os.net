@@ -50,15 +50,16 @@ namespace OsNet.Kernel.Reload
         }
 
         /// <summary>
-        /// From a panic, once it is reported and sealed in the boot record: on a trial, or with the watchdog on, holds it on
-        /// the screen a few seconds, then resets.
+        /// From a panic, once it is reported and sealed in the boot record: on a trial, or on a boot that runs the watchdog,
+        /// holds it on the screen a few seconds, then resets. The command line decides (<see cref="Watchdog.Requested"/>), so a
+        /// panic before the watchdog or the trial has started resets too (Remote-Diagnostics-Plan.md §9, A9).
         /// </summary>
         public static void ResetAfterPanic()
         {
             if (Active)
                 Log.WriteLine("reload: panic on trial: resetting in 5 s");
-            else if (Watchdog.On)
-                Log.WriteLine("watchdog: panic with the watchdog on: resetting in 5 s");
+            else if (Watchdog.On || Watchdog.Requested)
+                Log.WriteLine("watchdog: panic on a boot that runs the watchdog: resetting in 5 s");
             else
                 return;
             Tsc.SpinMicroseconds(PanicHoldMicroseconds);

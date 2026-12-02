@@ -55,9 +55,9 @@ namespace OsNet.Kernel.Platform
         /// attempt, so the record survives.</para>
         /// <para>The hardware watchdog is armed first, with <see cref="WatchdogPolicy.ResetBackstopSeconds"/>
         /// (<c>reboot.backstop=SECONDS</c> for the tiers), whether it ran or not: a way that hangs (an SMI handler that never
-        /// returns) or a triple fault that does not reset still ends in a hardware reset (Remote-Diagnostics-Plan.md A7). Whether
-        /// a reset stops it is not known on the device (Tech-Debt S98); every boot of this nucleus stops or re-arms one it
-        /// finds running (<see cref="Watchdog.Start"/>), and the timeout leaves an older stick's boot time to be reloaded.</para>
+        /// returns) or a triple fault that does not reset still ends in a hardware reset (Remote-Diagnostics-Plan.md A7). On the
+        /// device a 0xCF9 reset stops it (A7, A9); whether the watchdog's own reset does is Tech-Debt S98's. Every boot of this
+        /// nucleus stops or re-arms one it finds running (<see cref="Watchdog.Start"/>).</para>
         /// <para>Test switches: <c>reboot.via=cf9</c> starts at 0xCF9, <c>reboot.via=triple</c> goes straight to a triple
         /// fault, <c>reboot.via=none</c> tries no way and spins, which only the hardware watchdog ends.</para>
         /// </remarks>
@@ -71,18 +71,24 @@ namespace OsNet.Kernel.Platform
             HardwareWatchdog.ArmForReset(CommandLine.Number("reboot.backstop", WatchdogPolicy.ResetBackstopSeconds));
             if (viaNone)
             {
-                Log.WriteLine("os.net: no reset way tried (reboot.via=none): only a hardware watchdog resets the machine now");
-                Cpu.WriteBackCaches();
+                BeforeResetWay("os.net: no reset way tried (reboot.via=none): only a hardware watchdog resets the machine now");
                 while (true)
                     Cpu.Pause();
             }
-            if (!viaCf9 && !viaTriple && AcpiPower.TryReset())
+            if (!viaCf9 && !viaTriple && AcpiPower.CanReset)
             {
+                BeforeResetWay("os.net: trying the FADT's reset register");
+                ulong start = Tsc.NanosecondsSinceBoot;
+                AcpiPower.TryReset();
+                ulong returnedMicroseconds = (Tsc.NanosecondsSinceBoot - start) / 1000;
                 Tsc.SpinMicroseconds(SettleMicroseconds);
-                Log.WriteLine("os.net: still running after the ACPI reset register; trying 0xcf9");
+                Log.Write("os.net: still running after the ACPI reset register (its write returned after ");
+                Log.WriteDecimal(returnedMicroseconds);
+                Log.WriteLine(" us)");
             }
             if (!viaTriple)
             {
+                BeforeResetWay("os.net: trying 0xcf9");
                 Cpu.Out8(ResetControl, FullReset);
                 Tsc.SpinMicroseconds(10);
                 Cpu.Out8(ResetControl, StartReset);
@@ -90,12 +96,23 @@ namespace OsNet.Kernel.Platform
             }
             if (!viaTriple && Drivers.Ps2Keyboard.IsPresent)
             {
-                Log.WriteLine("os.net: still running after 0xcf9; trying the 8042's reset line");
+                BeforeResetWay("os.net: still running after 0xcf9; trying the 8042's reset line");
                 Cpu.Out8(KeyboardControllerCommand, PulseResetLine);
                 Tsc.SpinMicroseconds(SettleMicroseconds);
             }
-            Log.WriteLine("os.net: still running; triple fault");
+            BeforeResetWay("os.net: still running; triple fault");
             TripleFault();
+        }
+
+        /// <summary>The line, then the caches written back, so the boot record shows which way the reset went.</summary>
+        /// <remarks>
+        /// The device's resets are cold and lose what the caches held, while its DRAM keeps the record (Remote-Diagnostics-Plan.md
+        /// §9, A9): a line left in the cache before a way that resets is gone from the next boot's reading.
+        /// </remarks>
+        private static void BeforeResetWay(string line)
+        {
+            Log.WriteLine(line);
+            Cpu.WriteBackCaches();
         }
 
         /// <summary>From here the log goes straight out, since interrupts stay off for good.</summary>

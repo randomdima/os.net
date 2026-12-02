@@ -44,6 +44,11 @@ namespace OsNet.Kernel.Arch.X64
         /// logs where that CPU was when it took the IPI, the end of an interrupts-off section (Tech-Debt R39).
         /// </summary>
         private static bool s_trace;
+        /// <summary>
+        /// <c>irq.stray-test</c>: every CPU finds an interrupt pending on an unowned device vector the moment it first takes
+        /// interrupts, as an AP of the device did after a reset (Remote-Diagnostics-Plan.md §9, A9); the test image runs with it.
+        /// </summary>
+        public static bool StrayTest { get; private set; }
         private const ulong LateStopMicroseconds = 500;
         private const int MaxLateStopReports = 64;
         private static ulong s_stopStartedAt;
@@ -65,6 +70,9 @@ namespace OsNet.Kernel.Arch.X64
         {
             Interrupts.SetHandler(StopVector, &OnStopInterrupt);
             s_trace = CommandLine.HasFlag("stop-trace");
+            StrayTest = CommandLine.HasFlag("irq.stray-test");
+            if (StrayTest)
+                LocalApic.SendToSelf(DeviceInterrupts.StrayTestVector);
             var response = (MpResponse*)boot->Mp.Response;
             if (response == null)
                 return;
@@ -111,6 +119,8 @@ namespace OsNet.Kernel.Arch.X64
             Gdt.LoadPerCpu(start->Descriptors);
             Interrupts.LoadOnThisCpu();
             LocalApic.EnableOnThisCpu();
+            if (StrayTest)
+                LocalApic.SendToSelf(DeviceInterrupts.StrayTestVector);
             Time.Timer.StartOnThisCpu();
             PerCpu.This->TlbGeneration = TlbShootdown.Generation;
             Interlocked.Increment(ref s_online);

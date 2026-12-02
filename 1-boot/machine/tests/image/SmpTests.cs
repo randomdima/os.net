@@ -21,12 +21,25 @@ namespace OsNet.Kernel.Testing
             run.Run("smp.barriers_complete_cleanly", &BarriersCompleteCleanly);
             run.Run("smp.vector_state_survives_preemption", &VectorStateSurvivesPreemption);
             run.Run("smp.timed_waits_race_wakes", &TimedWaitsRaceWakes);
+            run.Run("smp.stray_interrupts_at_start", &StrayInterruptsAtStart);
         }
 
         /// <summary>Every CPU QEMU was given started and reported in.</summary>
         private static void ApplicationProcessorsOnline()
         {
             Assert.Equal((ulong)Smp.CpuCount, (ulong)Smp.OnlineCount, "CPUs online");
+        }
+
+        /// <summary>
+        /// With <c>irq.stray-test</c> (the test image's), every CPU took an interrupt on an unowned device vector as it first
+        /// enabled interrupts, before any driver owned a line, and dropped it: no class constructor ran in interrupt context,
+        /// which panicked an AP of the device (Remote-Diagnostics-Plan.md §9, A9).
+        /// </summary>
+        private static void StrayInterruptsAtStart()
+        {
+            if (!Smp.StrayTest)
+                return;
+            Assert.True(DeviceInterrupts.Stray >= Smp.OnlineCount, "a stray interrupt counted on every CPU (" + DeviceInterrupts.Stray.ToString() + " of " + Smp.OnlineCount.ToString() + ")");
         }
 
         private static int s_cpusSeen;

@@ -7,12 +7,21 @@ namespace OsNet.Kernel.Arch.X64
     /// Vectors for message-signalled device interrupts, each owned by an <see cref="InterruptLine"/>. Lines are
     /// allocated and freed at run time: a driver that stops gives its vectors back.
     /// </summary>
+    /// <remarks>
+    /// No class constructor: <see cref="Unowned"/> runs in interrupt context from the moment a CPU first takes interrupts,
+    /// and a class constructor run there allocates, which panics. On the device a stray interrupt reached an AP at its start
+    /// and did exactly that (Remote-Diagnostics-Plan.md §9, A9), so the line table is made by the first <see cref="Allocate"/>.
+    /// </remarks>
     internal static unsafe class DeviceInterrupts
     {
         private const byte FirstVector = 0x40;
         private const byte LastVector = 0xEF;
+        private const long StraysLogged = 8;
+        /// <summary>The vector <c>irq.stray-test</c> raises: the last, the one <see cref="Allocate"/> hands out last.</summary>
+        public const byte StrayTestVector = LastVector;
 
-        private static readonly InterruptLine[] s_lines = new InterruptLine[LastVector - FirstVector + 1];
+        /// <summary>Null until the first <see cref="Allocate"/>; only <see cref="Dispatch"/>, installed by it, reads it in interrupt context.</summary>
+        private static InterruptLine[] s_lines;
         private static long s_delivered;
         private static long s_stray;
 
@@ -32,19 +41,47 @@ namespace OsNet.Kernel.Arch.X64
                 Interrupts.SetHandler((byte)vector, &Unowned);
         }
 
+        /// <remarks>The first few are logged, with the CPU: their source is not known (A9).</remarks>
         private static void Unowned(InterruptFrame* frame)
         {
-            System.Threading.Interlocked.Increment(ref s_stray);
+            long stray = System.Threading.Interlocked.Increment(ref s_stray);
             LocalApic.EndOfInterrupt();
+            if (stray > StraysLogged)
+                return;
+            char* line = stackalloc char[80];
+            int length = 0;
+            Append(line, ref length, "irq: stray interrupt on vector 0x");
+            line[length++] = "0123456789abcdef"[(int)(frame->Vector >> 4) & 0xF];
+            line[length++] = "0123456789abcdef"[(int)frame->Vector & 0xF];
+            Append(line, ref length, ", cpu ");
+            int cpu = PerCpu.This->Index;
+            if (cpu >= 100)
+                line[length++] = (char)('0' + cpu / 100 % 10);
+            if (cpu >= 10)
+                line[length++] = (char)('0' + cpu / 10 % 10);
+            line[length++] = (char)('0' + cpu % 10);
+            Append(line, ref length, ": no line owns it; dropped\n");
+            Diagnostics.Log.Write(line, length);        // one block: the APs start together
+        }
+
+        private static void Append(char* line, ref int length, string text)
+        {
+            foreach (char c in text)
+                line[length++] = c;
         }
 
         /// <summary>A line on a free vector; null when none are left.</summary>
         /// <param name="onInterrupt">Also run in interrupt context on each interrupt (nucleus drivers); it must not allocate or block.</param>
         public static InterruptLine Allocate(Action onInterrupt = null)
         {
-            // Allocated, and the class constructor run, before the guard: no GC under the kernel lock.
+            // Allocated before the guard, the line table too: no GC under the kernel lock.
             var line = new InterruptLine(onInterrupt);
             InterruptLine[] lines = s_lines;
+            if (lines == null)
+            {
+                System.Threading.Interlocked.CompareExchange(ref s_lines, new InterruptLine[LastVector - FirstVector + 1], null);
+                lines = s_lines;
+            }
             InterruptGuard guard = InterruptGuard.Enter();
             for (int i = 0; i < lines.Length; i++)
             {

@@ -13,10 +13,10 @@ namespace OsNet.Kernel.Platform
     /// </remarks>
     internal static class HardwareWatchdog
     {
-        public static void Start(ulong seconds)
+        public static void Start(ulong seconds, string what = "armed")
         {
-            AmdFch.StartWatchdog(seconds);
-            I6300Esb.Start(seconds, "armed");
+            AmdFch.StartWatchdog(seconds, what);
+            I6300Esb.Start(seconds, what);
         }
 
         /// <summary>From the software watchdog's passing check; nothing once a reset armed it: that count runs out.</summary>

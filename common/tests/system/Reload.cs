@@ -345,6 +345,14 @@ namespace OsNet.SystemTest
                     return;
                 PreviousLog(machine, "crashloop", ["(reload 1): failed: recovery", "checksum ok: recovery: apps: fault ended 5 times"], failures);
 
+                // A panic before the watchdog starts, on a boot whose command line asks for it and no trial: it resets
+                // (Remote-Diagnostics-Plan.md §9, A9: the device's AP panicked at its start and halted).
+                int early = machine.Transcript.Length;
+                machine.Send($"reload {Image} --no-trial marker=early-panic watchdog=10 crash=early");
+                if (!BackToTheIso(machine, "watchdog: panic on a boot that runs the watchdog: resetting in 5 s", early, failures))
+                    return;
+                PreviousLog(machine, "early-panic", ["(reload 1): failed: panic", "checksum ok: os.net: PANIC: crash=early", "i6300esb: hardware watchdog armed for the boot: 60 s"], failures);
+
                 // A reset whose ways do nothing: the hardware watchdog, armed by the reset itself, resets the machine.
                 boot = ReloadIntoWithin(machine, $"reload {Image} --trial=600 marker=backstop reboot.via=none reboot.backstop=10", "marker=backstop", failures);
                 if (boot < 0)

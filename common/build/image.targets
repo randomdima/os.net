@@ -27,7 +27,9 @@
     <SystemIso>$(BuildDir)osnet-system.iso</SystemIso>
     <LimineTemplate>1-boot/machine/boot/limine.conf</LimineTemplate>
 
-    <_TestCmdline>test app.OsNet.Tests.Answer=42</_TestCmdline>
+    <!-- irq.stray-test: every CPU starts with an interrupt pending on an unowned device vector, as an AP of the device did
+         (Remote-Diagnostics-Plan.md A9); smp.stray_interrupts_at_start checks each was dropped. -->
+    <_TestCmdline>test app.OsNet.Tests.Answer=42 irq.stray-test</_TestCmdline>
     <_TestCmdline Condition="'$(Tests)' != ''">$(_TestCmdline) tests=$(Tests)</_TestCmdline>
     <_TestCmdline Condition="'$(Profile)' != ''">$(_TestCmdline) profile</_TestCmdline>
     <_TestCmdline Condition="'$(Cmdline)' != ''">$(_TestCmdline) $(Cmdline)</_TestCmdline>
