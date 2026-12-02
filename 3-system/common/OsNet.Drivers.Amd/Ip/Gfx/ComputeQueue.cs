@@ -336,6 +336,21 @@ namespace OsNet.Drivers.Amd.Gfx
             _queue.EmitRaw(gcr & Pm4.Mec.ACQUIRE_MEM.gcr_cntl_Mask);
         }
 
+        /// <summary>
+        /// <c>gfx_v11_0_ring_emit_ib_compute()</c>: the CP runs <paramref name="dwords"/> of PM4 at <paramref name="address"/>
+        /// (dword-aligned, VMID 0), then comes back to the ring (GPU-Device-Plan.md R9's command buffers).
+        /// </summary>
+        public void IndirectBuffer(ulong address, uint dwords)
+        {
+            if ((address & 3) != 0 || dwords == 0 || dwords > Pm4.Mec.INDIRECT_BUFFER.ib_size_Mask)
+                throw new ArgumentOutOfRangeException(nameof(address), $"an indirect buffer of {dwords} dwords at 0x{address:x}");
+            _queue.Reserve(Pm4.Mec.INDIRECT_BUFFER.Dwords);
+            _queue.EmitRaw(ComputeQueue.Header(Pm4.Opcode.INDIRECT_BUFFER, Pm4.Mec.INDIRECT_BUFFER.Dwords - 2));
+            _queue.EmitRaw((uint)address);
+            _queue.EmitRaw((uint)(address >> 32) & 0xFFFF);
+            _queue.EmitRaw(Pm4.Mec.INDIRECT_BUFFER.valid_Mask | (dwords << Pm4.Mec.INDIRECT_BUFFER.ib_size_Shift & Pm4.Mec.INDIRECT_BUFFER.ib_size_Mask));
+        }
+
         /// <summary><c>DISPATCH_DIRECT</c>: a grid of <paramref name="x"/> × <paramref name="y"/> × <paramref name="z"/> workgroups, with the shader registers set before.</summary>
         public void Dispatch(uint x, uint y, uint z, uint initiator)
         {

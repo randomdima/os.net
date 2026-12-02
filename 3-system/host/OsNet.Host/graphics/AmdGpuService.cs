@@ -14,8 +14,11 @@ using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Probe;
 using OsNet.Drivers.Amd.Registers;
+using OsNet.Drivers.Amd.Shaders;
 using OsNet.Drivers.Hardware;
 using OsNet.Drivers.Pci;
+using OsNet.Vulkan.Amd;
+using OsNet.Vulkan.FrontEnd;
 
 namespace OsNet.Host
 {
@@ -24,7 +27,9 @@ namespace OsNet.Host
     /// display controller when asked (<c>gpu amd start [--engines|--queues]</c>), or at boot with <c>Gpu.Amd=start</c>,
     /// <c>Gpu.Amd=engines</c> or <c>Gpu.Amd=queues</c>, and stops it with the host, which puts back every register it
     /// wrote before a reload or a reboot. It also keeps GPU-Device-Plan.md §4.3's marker: what earlier instances left in the GPU since the platform's
-    /// last reset, handed to the next boot on a reload's command line (<see cref="PrepareForReload"/>).
+    /// last reset, handed to the next boot on a reload's command line (<see cref="PrepareForReload"/>). Since R9, a driver
+    /// running its queues is the Vulkan front end's backend (<see cref="AmdBackend"/>), attached when the queues come up
+    /// and detached, its apps' instances released, before the driver stops.
     /// </summary>
     /// <remarks>
     /// Not started by default until the bring-up has been verified on the device: every boot of the device image runs the
@@ -41,6 +46,8 @@ namespace OsNet.Host
         private readonly Lock _lock = new Lock();
         private readonly ILogger _log = loggers.CreateLogger("OsNet.Drivers.Amd");
         private AmdGpu _gpu;
+        private AmdBackend _vulkan;
+        private ushort _deviceId;
         private string _failure;
         private GpuHandOff _handOff = GpuHandOffWord.Parse(configuration["Gpu:Amd:Previous"]);
 
@@ -108,6 +115,8 @@ namespace OsNet.Host
                         output?.WriteLine(line);
                     }, options);
                     _failure = null;
+                    _deviceId = found.DeviceId;
+                    AttachVulkan(output);
                     return true;
                 }
                 catch (BringUpStoppedException e)
@@ -125,8 +134,61 @@ namespace OsNet.Host
         private ulong SystemMemoryBytes()
             => ulong.TryParse(configuration["Gpu:Amd:SystemMemoryMiB"], out ulong mib) && mib > 0 ? mib << 20 : SystemMemoryHeap.DefaultBytes;
 
+        /// <summary>
+        /// Makes the AMD backend the Vulkan front end's when the queues run and no other backend is (GPU-Device-Plan.md R9,
+        /// §4.1: AMD with the 780M, Venus with virtio-gpu-gl). The front end may start after the driver: its service calls
+        /// this again then.
+        /// </summary>
+        internal void AttachVulkan(TextWriter output)
+        {
+            lock (_lock)
+            {
+                if (_gpu?.Engines?.Queues == null || _vulkan != null || VulkanDriver.Current is not { } driver)
+                    return;
+                AmdBackend backend;
+                try
+                {
+                    PipelineBundle bundle = PipelineBundle.Read(File.ReadAllBytes(PipelineBundle.SystemPath("gfx1103")));
+                    backend = new AmdBackend(_gpu, bundle, new AmdBackendOptions { DeviceId = _deviceId, Log = line => _log.LogInformation("{Line}", line) });
+                }
+                catch (Exception e) when (e is IOException or FormatException or NotSupportedException)
+                {
+                    _log.LogWarning("amdgpu: no Vulkan backend: {Message}", e.Message);
+                    output?.WriteLine($"gpu: amd: no Vulkan backend: {e.Message}");
+                    return;
+                }
+                if (!driver.Attach(backend))
+                {
+                    backend.Dispose();
+                    output?.WriteLine($"gpu: amd: Vulkan stays on {driver.Backend?.Name}");
+                    return;
+                }
+                _vulkan = backend;
+                _log.LogInformation("Vulkan on the AMD backend: {Pipelines} pipelines in the bundle, heaps {Local} MiB device-local and {Host} MiB host-cached",
+                    backend.Bundle.Pipelines.Count, backend.DeviceLocalBytes >> 20, backend.HostBytes >> 20);
+                output?.WriteLine($"gpu: amd: Vulkan on the AMD backend ({backend.Bundle.Pipelines.Count} pipelines in the bundle)");
+            }
+        }
+
+        /// <summary>The backend away from the front end, every instance on it released (their work drained or reset, their memory back), before the driver stops.</summary>
+        private void DetachVulkan(string reason)
+        {
+            AmdBackend backend;
+            lock (_lock)
+            {
+                backend = _vulkan;
+                _vulkan = null;
+            }
+            if (backend == null)
+                return;
+            int released = VulkanDriver.Current?.Detach(backend, reason) ?? 0;
+            backend.Dispose();
+            _log.LogInformation("Vulkan: the AMD backend detached ({Reason}), {Released} instances released", reason, released);
+        }
+
         public void Stop(TextWriter output)
         {
+            DetachVulkan("the AMD driver stops");
             AmdGpu gpu;
             lock (_lock)
             {
@@ -305,7 +367,7 @@ namespace OsNet.Host
         {
             AmdGpu gpu = Gpu;
             if (gpu != null)
-                return gpu.Describe();
+                return _vulkan is { } vulkan ? gpu.Describe().Append(vulkan.Describe()) : gpu.Describe();
             PciFunctionInfo found = AmdGpuProbe.Find();
             if (found == null)
                 return ["no AMD GPU"];

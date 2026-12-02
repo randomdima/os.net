@@ -18,6 +18,9 @@ internal static class Program
               list a bundle
           amd-shaders capture --manifest=FILE --out=DIR --driver=INFO --device=NAME ASSEMBLY...
               (the worker compile starts under the drm-shim)
+          amd-shaders descriptors --driver=INFO --device=NAME
+              print RADV's storage-buffer descriptors for a few addresses and ranges, under the drm-shim (the reference
+              table 3-system/graphics/tests/unit/AmdDescriptors.txt; its header has the recipe)
         """;
 
     public static int Main(string[] args)
@@ -56,6 +59,8 @@ internal static class Program
                     return 0;
                 case "capture":
                     return Capture.Run(Option("manifest"), Option("out"), Option("driver"), Option("device"), assemblies);
+                case "descriptors":
+                    return Capture.Descriptors(Option("driver"), Option("device"));
                 default:
                     throw new UsageException($"no command {args[0]}");
             }

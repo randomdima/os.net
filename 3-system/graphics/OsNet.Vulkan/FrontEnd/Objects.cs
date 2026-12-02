@@ -30,6 +30,10 @@ namespace OsNet.Vulkan.FrontEnd
         /// <summary>VK_KHR_surface and VK_KHR_display were enabled: the screen can be presented to.</summary>
         public bool Presentation { get; set; }
         public IGpuSession Session { get; set; }
+
+        /// <summary>The backend its session is from: a detached backend releases its instances (<see cref="VulkanDriver.Detach"/>).</summary>
+        public IGpuBackend Backend { get; init; }
+
         public PhysicalDevice[] PhysicalDevices { get; set; } = [];
 
         /// <summary>Guards <see cref="Objects"/> and the object lists of its children.</summary>

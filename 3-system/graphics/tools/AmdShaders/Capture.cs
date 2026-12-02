@@ -47,4 +47,23 @@ internal static class Capture
         Console.Error.WriteLine(Marker + "end");
         return 0;
     }
+
+    /// <summary>
+    /// RADV's storage-buffer descriptors (GPU-Device-Plan.md R9's oracle for the backend's V#): addresses in the engines'
+    /// range, the 32-bit window and the carve-out, ranges that are and are not multiples of 4, one line each.
+    /// </summary>
+    public static int Descriptors(string driver, string device)
+    {
+        using var session = new RadvSession(driver, device);
+        using RadvLayouts layouts = session.Layouts();
+        foreach ((ulong address, ulong range) in ((ulong, ulong)[])[
+                     (0x7FFF_E000_1000, 4), (0x7FFF_E010_0040, 4096), (0xFFFF_8000_0000_0100, 48), (0x80_0000_0000, 1UL << 20),
+                     (0x80_1234_5678, 6), (0x7FFF_FFFF_F000, 0x1001), (0x0000_0001_0000_0000, 0xFFFF_FFF0)])
+        {
+            uint[] words = layouts.StorageBuffer(address, range);
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"storage 0x{address:x16} {range}: {string.Join(' ', words.Select(w => w.ToString("x8", CultureInfo.InvariantCulture)))}"));
+        }
+        return 0;
+    }
 }

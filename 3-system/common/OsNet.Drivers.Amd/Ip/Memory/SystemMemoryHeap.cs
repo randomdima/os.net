@@ -30,7 +30,7 @@ namespace OsNet.Drivers.Amd.Memory
     /// <list type="number">
     /// <item><see cref="Create"/>: the array is taken and its frames found; its last page becomes the dummy page faulting
     /// accesses land in (<see cref="DummyPhysical"/>), which the hubs' registers name.</item>
-    /// <item><see cref="Map"/>, once, after the GART is on: every page written into the GART, one TLB flush.</item>
+    /// <item><see cref="Map"/>, once, after the GART is on: every page written into the GART (twice, with the 32-bit window), one TLB flush.</item>
     /// <item>Allocations come and go; a freed range is zeroed before it is handed out again.</item>
     /// <item>The GPU stops using the block: the IH off, the engines halted, their allocations freed.</item>
     /// <item><see cref="Unmap"/>, while the hub is still on, so its flush lands: the entries point at the dummy page again.</item>
@@ -61,7 +61,7 @@ namespace OsNet.Drivers.Amd.Memory
         private readonly byte* _cpu;
         private byte[] _block;
         private Gart _gart;
-        private ulong _gpuBase;
+        private ulong _gpuBase, _window;
         private bool _mapped;
         private int _live;
 
@@ -134,21 +134,48 @@ namespace OsNet.Drivers.Amd.Memory
             }
         }
 
-        /// <summary>Writes every page into <paramref name="gart"/> at one GPU address, with one flush; once, after the hub's GART is on.</summary>
+        /// <summary>
+        /// The high half of a 32-bit pointer (RADV's <c>address32_hi</c>, GPU-Pipeline-Format.md §6): a shader forms
+        /// <c>0xFFFF8000_xxxxxxxx</c> from a 32-bit user SGPR, the first 4 GiB of the 48-bit address space's high half.
+        /// </summary>
+        public const uint Address32High = 0xFFFF8000;
+
+        /// <summary>
+        /// Writes every page into <paramref name="gart"/>, with one flush; once, after the hub's GART is on. With
+        /// <paramref name="window"/> (a GPU address in the GART's range: the 32-bit window's start), the block is mapped
+        /// twice, at the GART's start for the engines and again at <paramref name="window"/>, so every allocation also has
+        /// a <see cref="GpuMemory.WindowAddress"/> that a 32-bit pointer reaches (Tech-Debt S113). Without it, once, where
+        /// the GART chooses.
+        /// </summary>
         /// <exception cref="OutOfMemoryException">The GART has no room for the block.</exception>
-        public void Map(Gart gart)
+        public void Map(Gart gart, ulong window = 0)
         {
             lock (_lock)
             {
                 if (_gart != null || _block == null)
                     throw new InvalidOperationException("the block is mapped once");
                 long started = Stopwatch.GetTimestamp();
-                _gpuBase = gart.Map(_runs, Flags, MemoryType.Uncached, alignment: 2UL << 20);
+                if (window == 0)
+                    _gpuBase = gart.Map(_runs, Flags, MemoryType.Uncached, alignment: 2UL << 20);
+                else
+                {
+                    gart.MapAt(gart.Start, _runs, Flags, MemoryType.Uncached);
+                    gart.MapAt(window, _runs, Flags, MemoryType.Uncached);
+                    gart.FlushTlb();
+                    _gpuBase = gart.Start;
+                    _window = window;
+                }
                 _gart = gart;
                 _mapped = true;
                 MapMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             }
         }
+
+        /// <summary>The block's first byte in the 32-bit window as a shader addresses it (sign-extended), or 0 without the window.</summary>
+        public ulong WindowBase => _window == 0 ? 0 : Canonical(_window);
+
+        /// <summary>A 48-bit GPU address as shaders and descriptors write it: bits 63-48 copy bit 47.</summary>
+        public static ulong Canonical(ulong address) => (address & (1UL << 47)) != 0 ? address | 0xFFFF_0000_0000_0000 : address;
 
         /// <summary><paramref name="bytes"/> at a GPU address aligned to <paramref name="alignment"/> (a power of two, at most 2 MiB), zeroed.</summary>
         /// <param name="alignment">The GPU address's (amdgpu's <c>amdgpu_bo_create_kernel()</c> alignment).</param>
@@ -170,7 +197,7 @@ namespace OsNet.Drivers.Amd.Memory
                 _live++;
             }
             return new GpuMemory(GpuMemoryKind.System, _gpuBase + offset, PhysicalAt(offset), length, _cpu + offset, MemoryCaching.WriteBack,
-                owner, Free, new Memory<byte>(_block, _start + (int)offset, (int)length));
+                owner, Free, new Memory<byte>(_block, _start + (int)offset, (int)length), _window == 0 ? 0 : Canonical(_window + offset));
         }
 
         /// <summary>
@@ -185,7 +212,12 @@ namespace OsNet.Drivers.Amd.Memory
             {
                 if (_mapped && _live == 0)
                 {
-                    _gart.Unmap(_gpuBase, Size);
+                    _gart.Unmap(_gpuBase, Size, flush: _window == 0);
+                    if (_window != 0)
+                    {
+                        _gart.Unmap(_window, Size, flush: false);
+                        _gart.FlushTlb();
+                    }
                     _mapped = false;
                 }
                 return !_mapped;

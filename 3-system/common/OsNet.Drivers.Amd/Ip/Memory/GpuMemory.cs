@@ -35,10 +35,11 @@ namespace OsNet.Drivers.Amd.Memory
         private int _released;
 
         internal GpuMemory(GpuMemoryKind kind, ulong gpuAddress, ulong physical, ulong length, byte* cpu, MemoryCaching cpuCaching,
-            string owner, Action<GpuMemory> release, Memory<byte> memory = default)
+            string owner, Action<GpuMemory> release, Memory<byte> memory = default, ulong windowAddress = 0)
         {
             Kind = kind;
             GpuAddress = gpuAddress;
+            WindowAddress = windowAddress;
             Physical = physical;
             Length = length;
             _cpu = cpu;
@@ -52,6 +53,16 @@ namespace OsNet.Drivers.Amd.Memory
 
         /// <summary>The first byte's address in VMID 0; the block is contiguous there.</summary>
         public ulong GpuAddress { get; }
+
+        /// <summary>
+        /// The first byte's second address in VMID 0, inside RADV's 32-bit window, as a shader forms it (sign-extended:
+        /// <c>0xFFFF8000_xxxxxxxx</c>), so <see cref="Address32"/> with <see cref="Memory.SystemMemoryHeap.Address32High"/>
+        /// reaches it; 0 when the memory is not in the window (the carve-out). Tech-Debt S113, GPU-Pipeline-Format.md §6.
+        /// </summary>
+        public ulong WindowAddress { get; }
+
+        /// <summary>The low half of <see cref="WindowAddress"/>: what a user SGPR or a descriptor holds for a 32-bit pointer.</summary>
+        public uint Address32 => WindowAddress != 0 ? (uint)WindowAddress : throw new InvalidOperationException($"{Owner} is not in the 32-bit window");
 
         /// <summary>
         /// The first byte's physical address. Carve-out memory is physically contiguous; system memory only page by page

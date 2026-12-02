@@ -26,10 +26,23 @@ namespace OsNet.Drivers.Amd.Shaders
             public const uint _10 = 138;
             public const uint _64 = 192;
             public const uint Neg1 = 193;
+            public const uint _0_5 = 240;
+            public const uint Neg0_5 = 241;
+            public const uint _1_0 = 242;
+            public const uint Neg1_0 = 243;
+            public const uint _2_0 = 244;
+            public const uint Neg2_0 = 245;
+            public const uint _4_0 = 246;
+            public const uint Neg4_0 = 247;
+            public const uint _0_15915494 = 248;
             public const uint NULL = 124;
             public const uint VCC_LO = 106;
+            public const uint VCC_HI = 107;
             public const uint EXEC_LO = 126;
+            public const uint EXEC_HI = 127;
             public const uint M0 = 125;
+            public const uint SRC_SCC = 253;
+            public const uint SRC_LITERAL = 255;
         }
 
         /// <summary>OPR_WAITCNT: A waitcnt operand specifying expcnt, lgkmcnt and vmcnt.</summary>
@@ -307,6 +320,177 @@ namespace OsNet.Drivers.Amd.Shaders
             public static ulong VDST(uint value) => IsaWriter.Field(value, 56, 8, "VDST");
         }
 
+        /// <summary>ENC_SOPK, 32 bits: Scalar ALU operations with one destination and one 16-bit constant source.</summary>
+        public static class ENC_SOPK
+        {
+            public const int Dwords = 1;
+            public const ulong IdentifierMask = 0x00000000FF800000;
+
+            public const int ENCODING_Shift = 28;
+            public const ulong ENCODING_Mask = 0x00000000F0000000;
+            public static ulong ENCODING(uint value) => IsaWriter.Field(value, 28, 4, "ENCODING");
+
+            public const int OP_Shift = 23;
+            public const ulong OP_Mask = 0x000000000F800000;
+            public static ulong OP(uint value) => IsaWriter.Field(value, 23, 5, "OP");
+
+            public const int SDST_Shift = 16;
+            public const ulong SDST_Mask = 0x00000000007F0000;
+            public static ulong SDST(uint value) => IsaWriter.Field(value, 16, 7, "SDST");
+
+            public const int SIMM16_Shift = 0;
+            public const ulong SIMM16_Mask = 0x000000000000FFFF;
+            public static ulong SIMM16(uint value) => IsaWriter.Field(value, 0, 16, "SIMM16");
+        }
+
+        /// <summary>ENC_SOPC, 32 bits: Scalar ALU comparison operations with two sources.</summary>
+        public static class ENC_SOPC
+        {
+            public const int Dwords = 1;
+            public const ulong IdentifierMask = 0x00000000FFFF0000;
+
+            public const int ENCODING_Shift = 23;
+            public const ulong ENCODING_Mask = 0x00000000FF800000;
+            public static ulong ENCODING(uint value) => IsaWriter.Field(value, 23, 9, "ENCODING");
+
+            public const int OP_Shift = 16;
+            public const ulong OP_Mask = 0x00000000007F0000;
+            public static ulong OP(uint value) => IsaWriter.Field(value, 16, 7, "OP");
+
+            public const int SSRC0_Shift = 0;
+            public const ulong SSRC0_Mask = 0x00000000000000FF;
+            public static ulong SSRC0(uint value) => IsaWriter.Field(value, 0, 8, "SSRC0");
+
+            public const int SSRC1_Shift = 8;
+            public const ulong SSRC1_Mask = 0x000000000000FF00;
+            public static ulong SSRC1(uint value) => IsaWriter.Field(value, 8, 8, "SSRC1");
+        }
+
+        /// <summary>ENC_VOPC, 32 bits: Vector ALU comparison operations with two sources.</summary>
+        public static class ENC_VOPC
+        {
+            public const int Dwords = 1;
+            public const ulong IdentifierMask = 0x00000000FFFE0000;
+
+            public const int ENCODING_Shift = 25;
+            public const ulong ENCODING_Mask = 0x00000000FE000000;
+            public static ulong ENCODING(uint value) => IsaWriter.Field(value, 25, 7, "ENCODING");
+
+            public const int OP_Shift = 17;
+            public const ulong OP_Mask = 0x0000000001FE0000;
+            public static ulong OP(uint value) => IsaWriter.Field(value, 17, 8, "OP");
+
+            public const int SRC0_Shift = 0;
+            public const ulong SRC0_Mask = 0x00000000000001FF;
+            public static ulong SRC0(uint value) => IsaWriter.Field(value, 0, 9, "SRC0");
+
+            public const int VSRC1_Shift = 9;
+            public const ulong VSRC1_Mask = 0x000000000001FE00;
+            public static ulong VSRC1(uint value) => IsaWriter.Field(value, 9, 8, "VSRC1");
+        }
+
+        /// <summary>ENC_MUBUF, 64 bits: Untyped vector memory buffer operations.</summary>
+        public static class ENC_MUBUF
+        {
+            public const int Dwords = 2;
+            public const ulong IdentifierMask = 0x00000000FFFC0000;
+
+            public const int DLC_Shift = 13;
+            public const ulong DLC_Mask = 0x0000000000002000;
+            public static ulong DLC(uint value) => IsaWriter.Field(value, 13, 1, "DLC");
+
+            public const int ENCODING_Shift = 26;
+            public const ulong ENCODING_Mask = 0x00000000FC000000;
+            public static ulong ENCODING(uint value) => IsaWriter.Field(value, 26, 6, "ENCODING");
+
+            public const int GLC_Shift = 14;
+            public const ulong GLC_Mask = 0x0000000000004000;
+            public static ulong GLC(uint value) => IsaWriter.Field(value, 14, 1, "GLC");
+
+            public const int IDXEN_Shift = 55;
+            public const ulong IDXEN_Mask = 0x0080000000000000;
+            public static ulong IDXEN(uint value) => IsaWriter.Field(value, 55, 1, "IDXEN");
+
+            public const int OFFEN_Shift = 54;
+            public const ulong OFFEN_Mask = 0x0040000000000000;
+            public static ulong OFFEN(uint value) => IsaWriter.Field(value, 54, 1, "OFFEN");
+
+            public const int OFFSET_Shift = 0;
+            public const ulong OFFSET_Mask = 0x0000000000000FFF;
+            public static ulong OFFSET(uint value) => IsaWriter.Field(value, 0, 12, "OFFSET");
+
+            public const int OP_Shift = 18;
+            public const ulong OP_Mask = 0x0000000003FC0000;
+            public static ulong OP(uint value) => IsaWriter.Field(value, 18, 8, "OP");
+
+            public const int SLC_Shift = 12;
+            public const ulong SLC_Mask = 0x0000000000001000;
+            public static ulong SLC(uint value) => IsaWriter.Field(value, 12, 1, "SLC");
+
+            public const int SOFFSET_Shift = 56;
+            public const ulong SOFFSET_Mask = 0xFF00000000000000;
+            public static ulong SOFFSET(uint value) => IsaWriter.Field(value, 56, 8, "SOFFSET");
+
+            public const int SRSRC_Shift = 48;
+            public const ulong SRSRC_Mask = 0x001F000000000000;
+            public static ulong SRSRC(uint value) => IsaWriter.Field(value, 48, 5, "SRSRC");
+
+            public const int TFE_Shift = 53;
+            public const ulong TFE_Mask = 0x0020000000000000;
+            public static ulong TFE(uint value) => IsaWriter.Field(value, 53, 1, "TFE");
+
+            public const int VADDR_Shift = 32;
+            public const ulong VADDR_Mask = 0x000000FF00000000;
+            public static ulong VADDR(uint value) => IsaWriter.Field(value, 32, 8, "VADDR");
+
+            public const int VDATA_Shift = 40;
+            public const ulong VDATA_Mask = 0x0000FF0000000000;
+            public static ulong VDATA(uint value) => IsaWriter.Field(value, 40, 8, "VDATA");
+        }
+
+        /// <summary>ENC_DS, 64 bits: Local and global data share operations.</summary>
+        public static class ENC_DS
+        {
+            public const int Dwords = 2;
+            public const ulong IdentifierMask = 0x00000000FFFC0000;
+
+            public const int ADDR_Shift = 32;
+            public const ulong ADDR_Mask = 0x000000FF00000000;
+            public static ulong ADDR(uint value) => IsaWriter.Field(value, 32, 8, "ADDR");
+
+            public const int DATA0_Shift = 40;
+            public const ulong DATA0_Mask = 0x0000FF0000000000;
+            public static ulong DATA0(uint value) => IsaWriter.Field(value, 40, 8, "DATA0");
+
+            public const int DATA1_Shift = 48;
+            public const ulong DATA1_Mask = 0x00FF000000000000;
+            public static ulong DATA1(uint value) => IsaWriter.Field(value, 48, 8, "DATA1");
+
+            public const int ENCODING_Shift = 26;
+            public const ulong ENCODING_Mask = 0x00000000FC000000;
+            public static ulong ENCODING(uint value) => IsaWriter.Field(value, 26, 6, "ENCODING");
+
+            public const int GDS_Shift = 17;
+            public const ulong GDS_Mask = 0x0000000000020000;
+            public static ulong GDS(uint value) => IsaWriter.Field(value, 17, 1, "GDS");
+
+            public const int OFFSET0_Shift = 0;
+            public const ulong OFFSET0_Mask = 0x00000000000000FF;
+            public static ulong OFFSET0(uint value) => IsaWriter.Field(value, 0, 8, "OFFSET0");
+
+            public const int OFFSET1_Shift = 8;
+            public const ulong OFFSET1_Mask = 0x000000000000FF00;
+            public static ulong OFFSET1(uint value) => IsaWriter.Field(value, 8, 8, "OFFSET1");
+
+            public const int OP_Shift = 18;
+            public const ulong OP_Mask = 0x0000000003FC0000;
+            public static ulong OP(uint value) => IsaWriter.Field(value, 18, 8, "OP");
+
+            public const int VDST_Shift = 56;
+            public const ulong VDST_Mask = 0xFF00000000000000;
+            public static ulong VDST(uint value) => IsaWriter.Field(value, 56, 8, "VDST");
+        }
+
         /// <summary>S_LSHL_B32 (ENC_SOP2, opcode 8): Given a shift count in the second scalar input, calculate the logical shift left of the first scalar input, store the result into a scalar register and set SCC iff the result is nonzero.</summary>
         public const ulong S_LSHL_B32_Bits = 0x84000000;
 
@@ -404,5 +588,353 @@ namespace OsNet.Drivers.Amd.Shaders
         /// <summary>Encodes GLOBAL_STORE_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
         public static void GLOBAL_STORE_B32(IsaWriter code, uint addr, uint data, uint saddr, uint dlc = 0, uint glc = 0, uint offset = 0, uint slc = 0, uint sve = 0, uint vdst = 0)
             => code.Emit(GLOBAL_STORE_B32_Bits | ENC_FLAT_GLOBAL.ADDR(addr) | ENC_FLAT_GLOBAL.DATA(data) | ENC_FLAT_GLOBAL.SADDR(saddr) | ENC_FLAT_GLOBAL.DLC(dlc) | ENC_FLAT_GLOBAL.GLC(glc) | ENC_FLAT_GLOBAL.OFFSET(offset) | ENC_FLAT_GLOBAL.SLC(slc) | ENC_FLAT_GLOBAL.SVE(sve) | ENC_FLAT_GLOBAL.VDST(vdst), ENC_FLAT_GLOBAL.Dwords);
+
+        /// <summary>S_DELAY_ALU (ENC_SOPP, opcode 7): Insert delay between dependent SALU/VALU instructions.</summary>
+        public const ulong S_DELAY_ALU_Bits = 0xBF870000;
+
+        /// <summary>Encodes S_DELAY_ALU into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_DELAY_ALU(IsaWriter code, uint simm16)
+            => code.Emit(S_DELAY_ALU_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_CBRANCH_EXECZ (ENC_SOPP, opcode 37): If EXECZ is 1 then jump to a constant offset relative to the current PC.</summary>
+        public const ulong S_CBRANCH_EXECZ_Bits = 0xBFA50000;
+
+        /// <summary>Encodes S_CBRANCH_EXECZ into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_CBRANCH_EXECZ(IsaWriter code, uint simm16)
+            => code.Emit(S_CBRANCH_EXECZ_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_CBRANCH_SCC0 (ENC_SOPP, opcode 33): If SCC is 0 then jump to a constant offset relative to the current PC.</summary>
+        public const ulong S_CBRANCH_SCC0_Bits = 0xBFA10000;
+
+        /// <summary>Encodes S_CBRANCH_SCC0 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_CBRANCH_SCC0(IsaWriter code, uint simm16)
+            => code.Emit(S_CBRANCH_SCC0_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_CBRANCH_SCC1 (ENC_SOPP, opcode 34): If SCC is 1 then jump to a constant offset relative to the current PC.</summary>
+        public const ulong S_CBRANCH_SCC1_Bits = 0xBFA20000;
+
+        /// <summary>Encodes S_CBRANCH_SCC1 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_CBRANCH_SCC1(IsaWriter code, uint simm16)
+            => code.Emit(S_CBRANCH_SCC1_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_BRANCH (ENC_SOPP, opcode 32): Jump to a constant offset relative to the current PC.</summary>
+        public const ulong S_BRANCH_Bits = 0xBFA00000;
+
+        /// <summary>Encodes S_BRANCH into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_BRANCH(IsaWriter code, uint simm16)
+            => code.Emit(S_BRANCH_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_CLAUSE (ENC_SOPP, opcode 5): Mark the beginning of a clause.</summary>
+        public const ulong S_CLAUSE_Bits = 0xBF850000;
+
+        /// <summary>Encodes S_CLAUSE into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_CLAUSE(IsaWriter code, uint simm16)
+            => code.Emit(S_CLAUSE_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_WAITCNT_DEPCTR (ENC_SOPP, opcode 8): Wait for one or more ALU-centric counters to fall below specified values.</summary>
+        public const ulong S_WAITCNT_DEPCTR_Bits = 0xBF880000;
+
+        /// <summary>Encodes S_WAITCNT_DEPCTR into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_WAITCNT_DEPCTR(IsaWriter code, uint simm16)
+            => code.Emit(S_WAITCNT_DEPCTR_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_BARRIER (ENC_SOPP, opcode 61): Synchronize waves within a threadgroup.</summary>
+        public const ulong S_BARRIER_Bits = 0xBFBD0000;
+
+        /// <summary>Encodes S_BARRIER into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_BARRIER(IsaWriter code, uint simm16 = 0)
+            => code.Emit(S_BARRIER_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_SET_INST_PREFETCH_DISTANCE (ENC_SOPP, opcode 4): Change instruction prefetch mode.</summary>
+        public const ulong S_SET_INST_PREFETCH_DISTANCE_Bits = 0xBF840000;
+
+        /// <summary>Encodes S_SET_INST_PREFETCH_DISTANCE into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_SET_INST_PREFETCH_DISTANCE(IsaWriter code, uint simm16)
+            => code.Emit(S_SET_INST_PREFETCH_DISTANCE_Bits | ENC_SOPP.SIMM16(simm16), ENC_SOPP.Dwords);
+
+        /// <summary>S_MOVK_I32 (ENC_SOPK, opcode 0): Sign extend a literal 16-bit constant and store the result into a scalar register.</summary>
+        public const ulong S_MOVK_I32_Bits = 0xB0000000;
+
+        /// <summary>Encodes S_MOVK_I32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_MOVK_I32(IsaWriter code, uint sdst, uint simm16)
+            => code.Emit(S_MOVK_I32_Bits | ENC_SOPK.SDST(sdst) | ENC_SOPK.SIMM16(simm16), ENC_SOPK.Dwords);
+
+        /// <summary>S_MOV_B64 (ENC_SOP1, opcode 1): Move scalar input into a scalar register.</summary>
+        public const ulong S_MOV_B64_Bits = 0xBE800100;
+
+        /// <summary>Encodes S_MOV_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_MOV_B64(IsaWriter code, uint sdst, uint ssrc0)
+            => code.Emit(S_MOV_B64_Bits | ENC_SOP1.SDST(sdst) | ENC_SOP1.SSRC0(ssrc0), ENC_SOP1.Dwords);
+
+        /// <summary>S_AND_SAVEEXEC_B64 (ENC_SOP1, opcode 33): Calculate bitwise AND on the scalar input and the EXEC mask, store the calculated result into the EXEC mask, set SCC iff the calculated result is nonzero and store the original value of the EXEC mask into the scalar destination register.</summary>
+        public const ulong S_AND_SAVEEXEC_B64_Bits = 0xBE802100;
+
+        /// <summary>Encodes S_AND_SAVEEXEC_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_AND_SAVEEXEC_B64(IsaWriter code, uint sdst, uint ssrc0)
+            => code.Emit(S_AND_SAVEEXEC_B64_Bits | ENC_SOP1.SDST(sdst) | ENC_SOP1.SSRC0(ssrc0), ENC_SOP1.Dwords);
+
+        /// <summary>S_NOT_B64 (ENC_SOP1, opcode 31): Calculate bitwise negation on a scalar input, store the result into a scalar register and set SCC iff the result is nonzero.</summary>
+        public const ulong S_NOT_B64_Bits = 0xBE801F00;
+
+        /// <summary>Encodes S_NOT_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_NOT_B64(IsaWriter code, uint sdst, uint ssrc0)
+            => code.Emit(S_NOT_B64_Bits | ENC_SOP1.SDST(sdst) | ENC_SOP1.SSRC0(ssrc0), ENC_SOP1.Dwords);
+
+        /// <summary>S_AND_NOT1_B64 (ENC_SOP2, opcode 35): Calculate bitwise AND with the first input and the negation of the second input, store the result into a scalar register and set SCC if the result is nonzero.</summary>
+        public const ulong S_AND_NOT1_B64_Bits = 0x91800000;
+
+        /// <summary>Encodes S_AND_NOT1_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_AND_NOT1_B64(IsaWriter code, uint sdst, uint ssrc0, uint ssrc1)
+            => code.Emit(S_AND_NOT1_B64_Bits | ENC_SOP2.SDST(sdst) | ENC_SOP2.SSRC0(ssrc0) | ENC_SOP2.SSRC1(ssrc1), ENC_SOP2.Dwords);
+
+        /// <summary>S_AND_B64 (ENC_SOP2, opcode 23): Calculate bitwise AND on two scalar inputs, store the result into a scalar register and set SCC iff the result is nonzero.</summary>
+        public const ulong S_AND_B64_Bits = 0x8B800000;
+
+        /// <summary>Encodes S_AND_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_AND_B64(IsaWriter code, uint sdst, uint ssrc0, uint ssrc1)
+            => code.Emit(S_AND_B64_Bits | ENC_SOP2.SDST(sdst) | ENC_SOP2.SSRC0(ssrc0) | ENC_SOP2.SSRC1(ssrc1), ENC_SOP2.Dwords);
+
+        /// <summary>S_OR_B64 (ENC_SOP2, opcode 25): Calculate bitwise OR on two scalar inputs, store the result into a scalar register and set SCC iff the result is nonzero.</summary>
+        public const ulong S_OR_B64_Bits = 0x8C800000;
+
+        /// <summary>Encodes S_OR_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_OR_B64(IsaWriter code, uint sdst, uint ssrc0, uint ssrc1)
+            => code.Emit(S_OR_B64_Bits | ENC_SOP2.SDST(sdst) | ENC_SOP2.SSRC0(ssrc0) | ENC_SOP2.SSRC1(ssrc1), ENC_SOP2.Dwords);
+
+        /// <summary>S_NOR_B64 (ENC_SOP2, opcode 31): Calculate bitwise NOR on two scalar inputs, store the result into a scalar register and set SCC if the result is nonzero.</summary>
+        public const ulong S_NOR_B64_Bits = 0x8F800000;
+
+        /// <summary>Encodes S_NOR_B64 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_NOR_B64(IsaWriter code, uint sdst, uint ssrc0, uint ssrc1)
+            => code.Emit(S_NOR_B64_Bits | ENC_SOP2.SDST(sdst) | ENC_SOP2.SSRC0(ssrc0) | ENC_SOP2.SSRC1(ssrc1), ENC_SOP2.Dwords);
+
+        /// <summary>S_LSHR_B32 (ENC_SOP2, opcode 10): Given a shift count in the second scalar input, calculate the logical shift right of the first scalar input, store the result into a scalar register and set SCC iff the result is nonzero.</summary>
+        public const ulong S_LSHR_B32_Bits = 0x85000000;
+
+        /// <summary>Encodes S_LSHR_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_LSHR_B32(IsaWriter code, uint sdst, uint ssrc0, uint ssrc1)
+            => code.Emit(S_LSHR_B32_Bits | ENC_SOP2.SDST(sdst) | ENC_SOP2.SSRC0(ssrc0) | ENC_SOP2.SSRC1(ssrc1), ENC_SOP2.Dwords);
+
+        /// <summary>S_ADD_U32 (ENC_SOP2, opcode 0): Add two unsigned 32-bit integer inputs, store the result into a scalar register and store the carry-out bit into SCC.</summary>
+        public const ulong S_ADD_U32_Bits = 0x80000000;
+
+        /// <summary>Encodes S_ADD_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_ADD_U32(IsaWriter code, uint sdst, uint ssrc0, uint ssrc1)
+            => code.Emit(S_ADD_U32_Bits | ENC_SOP2.SDST(sdst) | ENC_SOP2.SSRC0(ssrc0) | ENC_SOP2.SSRC1(ssrc1), ENC_SOP2.Dwords);
+
+        /// <summary>S_CMP_GE_U32 (ENC_SOPC, opcode 9): Set SCC to 1 iff the first scalar input is greater than or equal to the second scalar input.</summary>
+        public const ulong S_CMP_GE_U32_Bits = 0xBF090000;
+
+        /// <summary>Encodes S_CMP_GE_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_CMP_GE_U32(IsaWriter code, uint ssrc0, uint ssrc1)
+            => code.Emit(S_CMP_GE_U32_Bits | ENC_SOPC.SSRC0(ssrc0) | ENC_SOPC.SSRC1(ssrc1), ENC_SOPC.Dwords);
+
+        /// <summary>S_LOAD_B128 (ENC_SMEM, opcode 2): Load 128 bits of data from the scalar memory into a scalar register.</summary>
+        public const ulong S_LOAD_B128_Bits = 0x00000000F4080000;
+
+        /// <summary>Encodes S_LOAD_B128 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_LOAD_B128(IsaWriter code, uint sdata, uint sbase, uint soffset, uint dlc = 0, uint glc = 0, uint offset = 0)
+            => code.Emit(S_LOAD_B128_Bits | ENC_SMEM.SDATA(sdata) | ENC_SMEM.SBASE(sbase) | ENC_SMEM.SOFFSET(soffset) | ENC_SMEM.DLC(dlc) | ENC_SMEM.GLC(glc) | ENC_SMEM.OFFSET(offset), ENC_SMEM.Dwords);
+
+        /// <summary>S_LOAD_B256 (ENC_SMEM, opcode 3): Load 256 bits of data from the scalar memory into a scalar register.</summary>
+        public const ulong S_LOAD_B256_Bits = 0x00000000F40C0000;
+
+        /// <summary>Encodes S_LOAD_B256 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void S_LOAD_B256(IsaWriter code, uint sdata, uint sbase, uint soffset, uint dlc = 0, uint glc = 0, uint offset = 0)
+            => code.Emit(S_LOAD_B256_Bits | ENC_SMEM.SDATA(sdata) | ENC_SMEM.SBASE(sbase) | ENC_SMEM.SOFFSET(soffset) | ENC_SMEM.DLC(dlc) | ENC_SMEM.GLC(glc) | ENC_SMEM.OFFSET(offset), ENC_SMEM.Dwords);
+
+        /// <summary>V_LSHL_ADD_U32 (ENC_VOP3, opcode 582): Given a shift count in the second input, calculate the logical shift left of the first input, then add the third input to the intermediate result, then store the final result into a vector register.</summary>
+        public const ulong V_LSHL_ADD_U32_Bits = 0x00000000D6460000;
+
+        /// <summary>Encodes V_LSHL_ADD_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_LSHL_ADD_U32(IsaWriter code, uint vdst, uint src0, uint src1, uint src2, uint abs = 0, uint clamp = 0, uint neg = 0, uint omod = 0, uint op_sel = 0)
+            => code.Emit(V_LSHL_ADD_U32_Bits | ENC_VOP3.VDST(vdst) | ENC_VOP3.SRC0(src0) | ENC_VOP3.SRC1(src1) | ENC_VOP3.SRC2(src2) | ENC_VOP3.ABS(abs) | ENC_VOP3.CLAMP(clamp) | ENC_VOP3.NEG(neg) | ENC_VOP3.OMOD(omod) | ENC_VOP3.OP_SEL(op_sel), ENC_VOP3.Dwords);
+
+        /// <summary>V_ADD_LSHL_U32 (ENC_VOP3, opcode 583): Add the first two integer inputs, then given a shift count in the third input, calculate the logical shift left of the intermediate result, then store the final result into a vector register.</summary>
+        public const ulong V_ADD_LSHL_U32_Bits = 0x00000000D6470000;
+
+        /// <summary>Encodes V_ADD_LSHL_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_ADD_LSHL_U32(IsaWriter code, uint vdst, uint src0, uint src1, uint src2, uint abs = 0, uint clamp = 0, uint neg = 0, uint omod = 0, uint op_sel = 0)
+            => code.Emit(V_ADD_LSHL_U32_Bits | ENC_VOP3.VDST(vdst) | ENC_VOP3.SRC0(src0) | ENC_VOP3.SRC1(src1) | ENC_VOP3.SRC2(src2) | ENC_VOP3.ABS(abs) | ENC_VOP3.CLAMP(clamp) | ENC_VOP3.NEG(neg) | ENC_VOP3.OMOD(omod) | ENC_VOP3.OP_SEL(op_sel), ENC_VOP3.Dwords);
+
+        /// <summary>V_LSHL_OR_B32 (ENC_VOP3, opcode 598): Given a shift count in the second input, calculate the logical shift left of the first input, then calculate the bitwise OR of the intermediate result and the third input, then store the final result into a vector register.</summary>
+        public const ulong V_LSHL_OR_B32_Bits = 0x00000000D6560000;
+
+        /// <summary>Encodes V_LSHL_OR_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_LSHL_OR_B32(IsaWriter code, uint vdst, uint src0, uint src1, uint src2, uint abs = 0, uint clamp = 0, uint neg = 0, uint omod = 0, uint op_sel = 0)
+            => code.Emit(V_LSHL_OR_B32_Bits | ENC_VOP3.VDST(vdst) | ENC_VOP3.SRC0(src0) | ENC_VOP3.SRC1(src1) | ENC_VOP3.SRC2(src2) | ENC_VOP3.ABS(abs) | ENC_VOP3.CLAMP(clamp) | ENC_VOP3.NEG(neg) | ENC_VOP3.OMOD(omod) | ENC_VOP3.OP_SEL(op_sel), ENC_VOP3.Dwords);
+
+        /// <summary>V_ADD3_U32 (ENC_VOP3, opcode 597): Add three unsigned inputs and store the result into a vector register.</summary>
+        public const ulong V_ADD3_U32_Bits = 0x00000000D6550000;
+
+        /// <summary>Encodes V_ADD3_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_ADD3_U32(IsaWriter code, uint vdst, uint src0, uint src1, uint src2, uint abs = 0, uint clamp = 0, uint neg = 0, uint omod = 0, uint op_sel = 0)
+            => code.Emit(V_ADD3_U32_Bits | ENC_VOP3.VDST(vdst) | ENC_VOP3.SRC0(src0) | ENC_VOP3.SRC1(src1) | ENC_VOP3.SRC2(src2) | ENC_VOP3.ABS(abs) | ENC_VOP3.CLAMP(clamp) | ENC_VOP3.NEG(neg) | ENC_VOP3.OMOD(omod) | ENC_VOP3.OP_SEL(op_sel), ENC_VOP3.Dwords);
+
+        /// <summary>V_MAX3_I32 (ENC_VOP3, opcode 541): Select the maximum of three signed 32-bit integer inputs and store the selected value into a vector register.</summary>
+        public const ulong V_MAX3_I32_Bits = 0x00000000D61D0000;
+
+        /// <summary>Encodes V_MAX3_I32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_MAX3_I32(IsaWriter code, uint vdst, uint src0, uint src1, uint src2, uint abs = 0, uint clamp = 0, uint neg = 0, uint omod = 0, uint op_sel = 0)
+            => code.Emit(V_MAX3_I32_Bits | ENC_VOP3.VDST(vdst) | ENC_VOP3.SRC0(src0) | ENC_VOP3.SRC1(src1) | ENC_VOP3.SRC2(src2) | ENC_VOP3.ABS(abs) | ENC_VOP3.CLAMP(clamp) | ENC_VOP3.NEG(neg) | ENC_VOP3.OMOD(omod) | ENC_VOP3.OP_SEL(op_sel), ENC_VOP3.Dwords);
+
+        /// <summary>V_MUL_HI_I32 (ENC_VOP3, opcode 814): Multiply two signed 32-bit integer inputs and store the high 32 bits of the result into a vector register.</summary>
+        public const ulong V_MUL_HI_I32_Bits = 0x00000000D72E0000;
+
+        /// <summary>Encodes V_MUL_HI_I32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_MUL_HI_I32(IsaWriter code, uint vdst, uint src0, uint src1, uint abs = 0, uint clamp = 0, uint neg = 0, uint omod = 0, uint op_sel = 0, uint src2 = 0)
+            => code.Emit(V_MUL_HI_I32_Bits | ENC_VOP3.VDST(vdst) | ENC_VOP3.SRC0(src0) | ENC_VOP3.SRC1(src1) | ENC_VOP3.ABS(abs) | ENC_VOP3.CLAMP(clamp) | ENC_VOP3.NEG(neg) | ENC_VOP3.OMOD(omod) | ENC_VOP3.OP_SEL(op_sel) | ENC_VOP3.SRC2(src2), ENC_VOP3.Dwords);
+
+        /// <summary>V_CMPX_GT_U32 (ENC_VOPC, opcode 204): Set the per-lane condition code to 1 iff the first input is greater than the second input.</summary>
+        public const ulong V_CMPX_GT_U32_Bits = 0x7D980000;
+
+        /// <summary>Encodes V_CMPX_GT_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMPX_GT_U32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMPX_GT_U32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMPX_LE_U32 (ENC_VOPC, opcode 203): Set the per-lane condition code to 1 iff the first input is less than or equal to the second input.</summary>
+        public const ulong V_CMPX_LE_U32_Bits = 0x7D960000;
+
+        /// <summary>Encodes V_CMPX_LE_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMPX_LE_U32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMPX_LE_U32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMPX_EQ_I32 (ENC_VOPC, opcode 194): Set the per-lane condition code to 1 iff the first input is equal to the second input.</summary>
+        public const ulong V_CMPX_EQ_I32_Bits = 0x7D840000;
+
+        /// <summary>Encodes V_CMPX_EQ_I32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMPX_EQ_I32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMPX_EQ_I32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMP_LE_U32 (ENC_VOPC, opcode 75): Set the per-lane condition code to 1 iff the first input is less than or equal to the second input.</summary>
+        public const ulong V_CMP_LE_U32_Bits = 0x7C960000;
+
+        /// <summary>Encodes V_CMP_LE_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMP_LE_U32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMP_LE_U32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMP_LE_U32 in ENC_VOP3 (opcode 75): its identifier bits.</summary>
+        public const ulong V_CMP_LE_U32_ENC_VOP3_Bits = 0x00000000D44B0000;
+
+        /// <summary>V_CMP_LT_I32 (ENC_VOPC, opcode 65): Set the per-lane condition code to 1 iff the first input is less than the second input.</summary>
+        public const ulong V_CMP_LT_I32_Bits = 0x7C820000;
+
+        /// <summary>Encodes V_CMP_LT_I32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMP_LT_I32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMP_LT_I32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMP_LT_I32 in ENC_VOP3 (opcode 65): its identifier bits.</summary>
+        public const ulong V_CMP_LT_I32_ENC_VOP3_Bits = 0x00000000D4410000;
+
+        /// <summary>V_CMP_GT_U32 (ENC_VOPC, opcode 76): Set the per-lane condition code to 1 iff the first input is greater than the second input.</summary>
+        public const ulong V_CMP_GT_U32_Bits = 0x7C980000;
+
+        /// <summary>Encodes V_CMP_GT_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMP_GT_U32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMP_GT_U32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMP_GT_U32 in ENC_VOP3 (opcode 76): its identifier bits.</summary>
+        public const ulong V_CMP_GT_U32_ENC_VOP3_Bits = 0x00000000D44C0000;
+
+        /// <summary>V_CMP_LT_U32 (ENC_VOPC, opcode 73): Set the per-lane condition code to 1 iff the first input is less than the second input.</summary>
+        public const ulong V_CMP_LT_U32_Bits = 0x7C920000;
+
+        /// <summary>Encodes V_CMP_LT_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CMP_LT_U32(IsaWriter code, uint src0, uint vsrc1)
+            => code.Emit(V_CMP_LT_U32_Bits | ENC_VOPC.SRC0(src0) | ENC_VOPC.VSRC1(vsrc1), ENC_VOPC.Dwords);
+
+        /// <summary>V_CMP_LT_U32 in ENC_VOP3 (opcode 73): its identifier bits.</summary>
+        public const ulong V_CMP_LT_U32_ENC_VOP3_Bits = 0x00000000D4490000;
+
+        /// <summary>V_ADD_F32 (ENC_VOP2, opcode 3): Add two floating point inputs and store the result into a vector register.</summary>
+        public const ulong V_ADD_F32_Bits = 0x06000000;
+
+        /// <summary>Encodes V_ADD_F32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_ADD_F32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_ADD_F32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>V_AND_B32 (ENC_VOP2, opcode 27): Calculate bitwise AND on two vector inputs and store the result into a vector register.</summary>
+        public const ulong V_AND_B32_Bits = 0x36000000;
+
+        /// <summary>Encodes V_AND_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_AND_B32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_AND_B32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>V_LSHRREV_B32 (ENC_VOP2, opcode 25): Given a shift count in the first vector input, calculate the logical shift right of the second vector input and store the result into a vector register.</summary>
+        public const ulong V_LSHRREV_B32_Bits = 0x32000000;
+
+        /// <summary>Encodes V_LSHRREV_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_LSHRREV_B32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_LSHRREV_B32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>V_SUB_NC_U32 (ENC_VOP2, opcode 38): Subtract the second unsigned 32-bit integer input from the first input and store the result into a vector register.</summary>
+        public const ulong V_SUB_NC_U32_Bits = 0x4C000000;
+
+        /// <summary>Encodes V_SUB_NC_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_SUB_NC_U32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_SUB_NC_U32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>V_SUBREV_NC_U32 (ENC_VOP2, opcode 39): Subtract the first unsigned 32-bit integer input from the second input and store the result into a vector register.</summary>
+        public const ulong V_SUBREV_NC_U32_Bits = 0x4E000000;
+
+        /// <summary>Encodes V_SUBREV_NC_U32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_SUBREV_NC_U32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_SUBREV_NC_U32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>V_MAX_I32 (ENC_VOP2, opcode 18): Select the maximum of two signed 32-bit integer inputs and store the selected value into a vector register.</summary>
+        public const ulong V_MAX_I32_Bits = 0x24000000;
+
+        /// <summary>Encodes V_MAX_I32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_MAX_I32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_MAX_I32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>V_CNDMASK_B32 (ENC_VOP2, opcode 1): Copy data from one of two inputs based on the per-lane condition code and store the result into a vector register.</summary>
+        public const ulong V_CNDMASK_B32_Bits = 0x02000000;
+
+        /// <summary>Encodes V_CNDMASK_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void V_CNDMASK_B32(IsaWriter code, uint vdst, uint src0, uint vsrc1)
+            => code.Emit(V_CNDMASK_B32_Bits | ENC_VOP2.VDST(vdst) | ENC_VOP2.SRC0(src0) | ENC_VOP2.VSRC1(vsrc1), ENC_VOP2.Dwords);
+
+        /// <summary>BUFFER_LOAD_B32 (ENC_MUBUF, opcode 20): Load 32 bits of data from a buffer surface into a vector register.</summary>
+        public const ulong BUFFER_LOAD_B32_Bits = 0x00000000E0500000;
+
+        /// <summary>Encodes BUFFER_LOAD_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void BUFFER_LOAD_B32(IsaWriter code, uint vdata, uint vaddr, uint srsrc, uint soffset, uint dlc = 0, uint glc = 0, uint idxen = 0, uint offen = 0, uint offset = 0, uint slc = 0, uint tfe = 0)
+            => code.Emit(BUFFER_LOAD_B32_Bits | ENC_MUBUF.VDATA(vdata) | ENC_MUBUF.VADDR(vaddr) | ENC_MUBUF.SRSRC(srsrc) | ENC_MUBUF.SOFFSET(soffset) | ENC_MUBUF.DLC(dlc) | ENC_MUBUF.GLC(glc) | ENC_MUBUF.IDXEN(idxen) | ENC_MUBUF.OFFEN(offen) | ENC_MUBUF.OFFSET(offset) | ENC_MUBUF.SLC(slc) | ENC_MUBUF.TFE(tfe), ENC_MUBUF.Dwords);
+
+        /// <summary>BUFFER_STORE_B32 (ENC_MUBUF, opcode 26): Store 32 bits of data from vector input registers into a buffer surface.</summary>
+        public const ulong BUFFER_STORE_B32_Bits = 0x00000000E0680000;
+
+        /// <summary>Encodes BUFFER_STORE_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void BUFFER_STORE_B32(IsaWriter code, uint vdata, uint vaddr, uint srsrc, uint soffset, uint dlc = 0, uint glc = 0, uint idxen = 0, uint offen = 0, uint offset = 0, uint slc = 0, uint tfe = 0)
+            => code.Emit(BUFFER_STORE_B32_Bits | ENC_MUBUF.VDATA(vdata) | ENC_MUBUF.VADDR(vaddr) | ENC_MUBUF.SRSRC(srsrc) | ENC_MUBUF.SOFFSET(soffset) | ENC_MUBUF.DLC(dlc) | ENC_MUBUF.GLC(glc) | ENC_MUBUF.IDXEN(idxen) | ENC_MUBUF.OFFEN(offen) | ENC_MUBUF.OFFSET(offset) | ENC_MUBUF.SLC(slc) | ENC_MUBUF.TFE(tfe), ENC_MUBUF.Dwords);
+
+        /// <summary>DS_STORE_B32 (ENC_DS, opcode 13): Store 32 bits of data from a vector input register into a data share.</summary>
+        public const ulong DS_STORE_B32_Bits = 0x00000000D8340000;
+
+        /// <summary>Encodes DS_STORE_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void DS_STORE_B32(IsaWriter code, uint addr, uint data0, uint data1 = 0, uint gds = 0, uint offset0 = 0, uint offset1 = 0, uint vdst = 0)
+            => code.Emit(DS_STORE_B32_Bits | ENC_DS.ADDR(addr) | ENC_DS.DATA0(data0) | ENC_DS.DATA1(data1) | ENC_DS.GDS(gds) | ENC_DS.OFFSET0(offset0) | ENC_DS.OFFSET1(offset1) | ENC_DS.VDST(vdst), ENC_DS.Dwords);
+
+        /// <summary>DS_LOAD_B32 (ENC_DS, opcode 54): Load 32 bits of data from a data share into a vector register.</summary>
+        public const ulong DS_LOAD_B32_Bits = 0x00000000D8D80000;
+
+        /// <summary>Encodes DS_LOAD_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void DS_LOAD_B32(IsaWriter code, uint vdst, uint addr, uint data0 = 0, uint data1 = 0, uint gds = 0, uint offset0 = 0, uint offset1 = 0)
+            => code.Emit(DS_LOAD_B32_Bits | ENC_DS.VDST(vdst) | ENC_DS.ADDR(addr) | ENC_DS.DATA0(data0) | ENC_DS.DATA1(data1) | ENC_DS.GDS(gds) | ENC_DS.OFFSET0(offset0) | ENC_DS.OFFSET1(offset1), ENC_DS.Dwords);
+
+        /// <summary>DS_LOAD_2ADDR_B32 (ENC_DS, opcode 55): Load 32 bits of data from one location in a data share and then 32 bits of data from a second location in a data share and store the results into a 64-bit vector register.</summary>
+        public const ulong DS_LOAD_2ADDR_B32_Bits = 0x00000000D8DC0000;
+
+        /// <summary>Encodes DS_LOAD_2ADDR_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void DS_LOAD_2ADDR_B32(IsaWriter code, uint vdst, uint addr, uint data0 = 0, uint data1 = 0, uint gds = 0, uint offset0 = 0, uint offset1 = 0)
+            => code.Emit(DS_LOAD_2ADDR_B32_Bits | ENC_DS.VDST(vdst) | ENC_DS.ADDR(addr) | ENC_DS.DATA0(data0) | ENC_DS.DATA1(data1) | ENC_DS.GDS(gds) | ENC_DS.OFFSET0(offset0) | ENC_DS.OFFSET1(offset1), ENC_DS.Dwords);
+
+        /// <summary>DS_LOAD_2ADDR_STRIDE64_B32 (ENC_DS, opcode 56): Load 32 bits of data from one location in a data share and then 32 bits of data from a second location in a data share and store the results into a 64-bit vector register.</summary>
+        public const ulong DS_LOAD_2ADDR_STRIDE64_B32_Bits = 0x00000000D8E00000;
+
+        /// <summary>Encodes DS_LOAD_2ADDR_STRIDE64_B32 into &lt;paramref name="code"/&gt;; each operand is its field's value.</summary>
+        public static void DS_LOAD_2ADDR_STRIDE64_B32(IsaWriter code, uint vdst, uint addr, uint data0 = 0, uint data1 = 0, uint gds = 0, uint offset0 = 0, uint offset1 = 0)
+            => code.Emit(DS_LOAD_2ADDR_STRIDE64_B32_Bits | ENC_DS.VDST(vdst) | ENC_DS.ADDR(addr) | ENC_DS.DATA0(data0) | ENC_DS.DATA1(data1) | ENC_DS.GDS(gds) | ENC_DS.OFFSET0(offset0) | ENC_DS.OFFSET1(offset1), ENC_DS.Dwords);
     }
 }

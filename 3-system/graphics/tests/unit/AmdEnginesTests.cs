@@ -64,11 +64,11 @@ namespace OsNet.Kernel.HostTests
                     Assert.Equal(4096u, model.Get(model.Regs.Mp0.MP0_SMN_C2PMSG_71));
                     Assert.Contains(log, l => l.Contains("private 0x7fff", StringComparison.Ordinal));
 
-                    // The TMR: LOAD_TOC's 4 MiB, naturally aligned, just below the GART's table under the firmware's top 2 MiB (R4's 0x1f800000).
-                    Assert.Equal(AmdGpuModel.CarveOutGpu + 0x1f800000, model.Tmr.Gpu);
+                    // The TMR: LOAD_TOC's 4 MiB, naturally aligned, just below the GART's 2 MiB table under the firmware's top 2 MiB (R4 suggested 0x1f800000, under R5's 1 MiB table).
+                    Assert.Equal(AmdGpuModel.CarveOutGpu + 0x1f400000, model.Tmr.Gpu);
                     Assert.Equal(0x400000u, model.Tmr.Bytes);
-                    Assert.Equal(AmdGpuModel.CarveOutPhysical + 0x1f800000, model.Tmr.Physical);
-                    Assert.Equal(0x1f800000UL, gpu.Engines.TmrOffset);
+                    Assert.Equal(AmdGpuModel.CarveOutPhysical + 0x1f400000, model.Tmr.Physical);
+                    Assert.Equal(0x1f400000UL, gpu.Engines.TmrOffset);
 
                     // The graphics core: GC hub over the same table as MMHUB, golden settings, VMID 0's SH_MEM_CONFIG, CP and SDMA unhalted.
                     GcRegisters gc = model.Regs.Gc;
@@ -172,7 +172,7 @@ namespace OsNet.Kernel.HostTests
                 using AmdGpu gpu = AmdGpu.Start(model, _ => { }, Engines());
                 Assert.Equal(5u << 20, model.Tmr.Bytes);
                 Assert.Equal(0UL, gpu.Engines.TmrOffset % (1UL << 20));
-                Assert.True(gpu.Engines.TmrOffset + (5UL << 20) <= 0x1fcff000, $"TMR at 0x{gpu.Engines.TmrOffset:x}");
+                Assert.True(gpu.Engines.TmrOffset + (5UL << 20) <= 0x1fbff000, $"TMR at 0x{gpu.Engines.TmrOffset:x}");
             }
             finally
             {

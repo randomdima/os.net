@@ -140,6 +140,12 @@ namespace OsNet.Drivers.Amd
         /// </summary>
         public byte* Translate(ulong gpu)
         {
+            // A 48-bit address space: a shader's 64-bit address is sign-extended from bit 47 (RADV's 32-bit window is
+            // 0xFFFF8000_xxxxxxxx), a packet's is not; the hub sees bits 47-0 either way.
+            ulong high = gpu >> 47;
+            if (high != 0 && high != 0x1FFFF && high != 1)
+                return null;
+            gpu &= 0xFFFF_FFFF_FFFF;
             if (_carveOut != null && gpu >= CarveOutGpu && gpu < CarveOutGpu + CarveOutBytes)
                 return CarveOut(gpu);
             MmhubRegisters mm = Regs.Mmhub;

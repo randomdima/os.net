@@ -163,6 +163,18 @@ internal sealed unsafe class RadvLayouts : IDisposable
         }
     }
 
+    /// <summary>The storage-buffer descriptor RADV writes for <paramref name="range"/> bytes at <paramref name="address"/>.</summary>
+    public uint[] StorageBuffer(ulong address, ulong range)
+    {
+        var words = new uint[_sizes.storageBufferDescriptorSize / 4];
+        var buffer = new VkDescriptorAddressInfoEXT { address = address, range = range };
+        var info = new VkDescriptorGetInfoEXT { type = VkDescriptorType.StorageBuffer };
+        info.data.pStorageBuffer = &buffer;
+        fixed (uint* output = words)
+            _api.vkGetDescriptorEXT(&info, (nuint)(words.Length * 4), output);
+        return words;
+    }
+
     private uint[] Descriptor(VkDescriptorType type, VkSampler sampler, int bytes)
     {
         var words = new uint[bytes / 4];

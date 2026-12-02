@@ -100,7 +100,8 @@ namespace OsNet.Vulkan.Abi
                 if (pCreateInfo == null || pInstance == null || pCreateInfo->sType != VkStructureType.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 VulkanDriver driver = Driver;
-                if (driver?.Backend == null)
+                IGpuBackend backend = driver?.Backend;
+                if (backend == null)
                     return VkResult.VK_ERROR_INCOMPATIBLE_DRIVER;
                 if (pCreateInfo->enabledLayerCount != 0)
                     return VkResult.VK_ERROR_LAYER_NOT_PRESENT;
@@ -111,6 +112,7 @@ namespace OsNet.Vulkan.Abi
                 var instance = new Instance(OsNet.Runtime.App.CurrentId, app != null ? Utf8(app->pApplicationName) : null, requested)
                 {
                     Presentation = pCreateInfo->enabledExtensionCount != 0,
+                    Backend = backend,
                 };
                 driver.Add(instance);
                 try
@@ -120,7 +122,7 @@ namespace OsNet.Vulkan.Abi
                     info.flags = 0;
                     info.enabledExtensionCount = 0;     // the window system is the front end's, not the host's
                     info.ppEnabledExtensionNames = null;
-                    instance.Session = driver.Backend.Open(&info, instance.Handle, driver);
+                    instance.Session = backend.Open(&info, instance.Handle, driver);
                     OpenPhysicalDevices(driver, instance);
                     driver.Register(instance);
                 }

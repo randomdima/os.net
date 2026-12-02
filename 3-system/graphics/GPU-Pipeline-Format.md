@@ -95,7 +95,7 @@ Per set in set order: size `u32` in bytes, then per binding (sorted by binding):
 
 RADV's, kept so that route A's compiler and route B's binaries are interchangeable (D71). The backend provides:
 
-- **The 32-bit window.** A shader makes a 64-bit address from a 32-bit user SGPR with `Address32High` (0xFFFF8000, RADV's `address32_hi`) as the high half: descriptor sets, push-constant buffers and the vertex-buffer table live at `0xFFFF8000_00000000` plus a 32-bit offset.
+- **The 32-bit window.** A shader makes a 64-bit address from a 32-bit user SGPR with `Address32High` (0xFFFF8000, RADV's `address32_hi`) as the high half: descriptor sets, push-constant buffers and the vertex-buffer table live at `0xFFFF8000_00000000` plus a 32-bit offset. The AMD driver maps its pinned system-memory block there a second time, so an allocation's offset in the block is its 32-bit address (GPU-Device-Plan.md R9, `GpuMemory.Address32`).
 - **Descriptors** in the layout of §5.3, in GFX11's hardware formats (a buffer's V#, an image's T#, a sampler's S#).
 - **The vertex-buffer table:** one 16-byte buffer descriptor per vertex binding, by binding number, with the binding's stride. Static vertex input is compiled into the vertex shader.
 - **The ring table.** A 64-bit pointer RADV's preamble writes to SPI_SHADER_PGM_LO/HI_GS and _HS (GFX11 hands merged shaders their s[0:1] from there) and to the pixel shader's user SGPRs 0–1 (RingTableAddress). The census's vertex shaders read GFX11's attribute ring descriptor from it at byte 0xa0 and store their outputs there; the attribute ring itself is SPI_ATTRIBUTE_RING_BASE/SIZE in the graphics queue state.

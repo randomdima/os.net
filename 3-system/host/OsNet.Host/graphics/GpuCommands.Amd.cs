@@ -143,14 +143,17 @@ namespace OsNet.Host
             Out.WriteLine($"gpu: amd bench: TLB flush median {flushes[100]:F1} µs, p90 {flushes[180]:F1} µs");
             SystemMemoryHeap heap = gpu.SystemMemory;
             Gart gart = heap.Gart;
-            ulong agreeing = 0;
+            ulong agreeing = 0, window = 0;
             for (ulong offset = 0; offset < heap.Size; offset += 4096)
             {
                 if (PageTableEntry.AddressOf(gart.Entry(heap.GpuBase + offset)) == heap.PhysicalAt(offset))
                     agreeing++;
+                if (PageTableEntry.AddressOf(gart.Entry(AmdGpu.Address32Window + offset)) == heap.PhysicalAt(offset))
+                    window++;
             }
             Out.WriteLine($"gpu: amd bench: system memory: {heap.Size >> 20} MiB pinned in {heap.CreateMilliseconds:F1} ms ({heap.Runs} physical runs), " +
-                          $"mapped in {heap.MapMilliseconds:F1} ms with one TLB flush; {agreeing} of {heap.Size / 4096} GART entries name the block's frames");
+                          $"mapped in {heap.MapMilliseconds:F1} ms with one TLB flush; {agreeing} of {heap.Size / 4096} GART entries name the block's frames, " +
+                          $"and {window} in the 32-bit window");
             foreach (ulong bytes in (ulong[])[4096, 2UL << 20])
             {
                 long allocated = GC.GetAllocatedBytesForCurrentThread();

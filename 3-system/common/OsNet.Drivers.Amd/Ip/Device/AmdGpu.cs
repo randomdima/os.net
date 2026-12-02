@@ -91,15 +91,30 @@ namespace OsNet.Drivers.Amd
     /// </remarks>
     public sealed unsafe class AmdGpu : IDisposable
     {
-        /// <summary>VMID 0's translated range, amdgpu's 512 MiB (<c>gmc_v11_0_mc_init()</c>).</summary>
+        /// <summary>VMID 0's translated range for the engines, amdgpu's 512 MiB (<c>gmc_v11_0_mc_init()</c>).</summary>
         public const ulong GartSize = 512UL << 20;
 
         /// <summary>
-        /// Where amdgpu places it (<c>amdgpu_gmc_gart_location()</c>, <c>AMDGPU_GART_PLACEMENT_HIGH</c>): ending at the 48-bit
-        /// address space's hole (<c>AMDGPU_GMC_HOLE_START</c> 0x8000_0000_0000 with three page-table levels), its start
-        /// rounded down to 4 GiB.
+        /// RADV's 32-bit window (Tech-Debt S113, GPU-Pipeline-Format.md §6): the 48-bit address space's high half starts
+        /// here (amdgpu's <c>AMDGPU_GMC_HOLE_END</c> less the sign extension, libdrm's <c>high_va_offset</c>), and shaders
+        /// reach its first 4 GiB with a 32-bit pointer and <see cref="SystemMemoryHeap.Address32High"/>. The pinned block is
+        /// mapped here a second time, so descriptor sets, push-constant buffers and vertex-buffer tables in it are
+        /// reachable as RADV's code expects.
         /// </summary>
-        public const ulong GartStart = (0x8000_0000_0000UL - GartSize) & ~((4UL << 30) - 1);
+        public const ulong Address32Window = 0x8000_0000_0000;
+
+        /// <summary>
+        /// The engines' range ends where the window begins, so one flat VMID 0 table of <see cref="GartSize"/> plus the
+        /// window's <see cref="GartSize"/> covers both (2 MiB of entries). amdgpu places its GART the same way, just below
+        /// the hole (<c>amdgpu_gmc_gart_location()</c>, <c>AMDGPU_GART_PLACEMENT_HIGH</c>), but rounds the start down to
+        /// 4 GiB because "VCE doesn't like it when BOs cross a 4GB segment"; os.net drives no VCE or VCN, and the rounding
+        /// would leave 3.5 GiB between the two ranges for the flat table to cover (7 MiB of carve-out for nothing). R5's
+        /// device run had the GART at 0x7fff00000000; only the start's value changed.
+        /// </summary>
+        public const ulong GartStart = Address32Window - GartSize;
+
+        /// <summary>The flat table's whole range: the engines' half and the window's.</summary>
+        public const ulong TranslatedBytes = 2 * GartSize;
 
         /// <summary><c>AMDGPU_VBIOS_VGA_ALLOCATION</c>: what amdgpu reserves for a framebuffer in VGA mode.</summary>
         private const ulong VgaAllocation = 9UL << 20;
@@ -246,19 +261,20 @@ namespace OsNet.Drivers.Amd
 
             _log("amdgpu: VMID 0 (gmc_v11_0_gart_init, gmc_v11_0_hw_init)");
             GpuMemory scratch = _scratch = CarveOut.Allocate(PageTableEntry.PageSize, PageTableEntry.PageSize, "the system aperture's default page");
-            GpuMemory pageTable = CarveOut.Allocate(GartSize / PageTableEntry.PageSize * 8, PageTableEntry.PageSize, "VMID 0's page table");
+            GpuMemory pageTable = CarveOut.Allocate(TranslatedBytes / PageTableEntry.PageSize * 8, PageTableEntry.PageSize, "VMID 0's page table");
             // Every change reaches both hubs once the graphics core's is on (amdgpu_gart_invalidate_tlb() flushes every hub).
-            var gart = new Gart(pageTable, GartStart, GartSize, DummyPhysical, () =>
+            var gart = new Gart(pageTable, GartStart, TranslatedBytes, DummyPhysical, () =>
             {
                 MemoryHub.FlushTlb();
                 Engines?.GfxHub?.FlushTlb();
             });
             gart.Clear();
-            _log($"  GART: {GartSize >> 20} MiB at 0x{gart.Start:x}-0x{gart.End:x}, its table at carve-out 0x{pageTable.GpuAddress - FrameBuffer.Base:x} " +
-                 $"(physical 0x{pageTable.Physical:x}); dummy page at 0x{DummyPhysical:x}, default page at 0x{scratch.Physical:x}");
+            _log($"  GART: {GartSize >> 20} MiB at 0x{gart.Start:x} and the 32-bit window's first {GartSize >> 20} MiB at 0x{Address32Window:x}, to 0x{gart.End:x}; " +
+                 $"its table at carve-out 0x{pageTable.GpuAddress - FrameBuffer.Base:x} (physical 0x{pageTable.Physical:x}); dummy page at 0x{DummyPhysical:x}, " +
+                 $"default page at 0x{scratch.Physical:x}");
             MemoryHub.EnableGart(FrameBuffer, gart, scratch.Physical, DummyPhysical);
-            SystemMemory.Map(gart);
-            _log($"  system memory mapped at GPU 0x{SystemMemory.GpuBase:x} in {SystemMemory.MapMilliseconds:F1} ms, one TLB flush");
+            SystemMemory.Map(gart, Address32Window);
+            _log($"  system memory mapped at GPU 0x{SystemMemory.GpuBase:x} and 0x{Address32Window:x} in {SystemMemory.MapMilliseconds:F1} ms, one TLB flush");
 
             _log("amdgpu: the IH (ih_v6_0_irq_init)");
             _ring = SystemMemory.Allocate(IhV6_0.RingBytes, "the IH's ring");
@@ -348,7 +364,7 @@ namespace OsNet.Drivers.Amd
             foreach ((ulong offset, ulong length, string why) in CarveOut.Reserved)
                 yield return $"  reserved 0x{offset:x}+{length >> 10} KiB: {why}";
             Gart gart = SystemMemory.Gart;
-            yield return $"gart: {gart.Size >> 20} MiB at 0x{gart.Start:x}, {gart.MappedBytes >> 10} KiB mapped; TLB flushes {MemoryHub.Flushes} (last {MemoryHub.LastFlushMicroseconds:F1} µs)";
+            yield return $"gart: {gart.Size >> 20} MiB at 0x{gart.Start:x} (the 32-bit window from 0x{Address32Window:x}), {gart.MappedBytes >> 10} KiB mapped; TLB flushes {MemoryHub.Flushes} (last {MemoryHub.LastFlushMicroseconds:F1} µs)";
             yield return $"system memory: {SystemMemory.Size >> 20} MiB pinned at GPU 0x{SystemMemory.GpuBase:x}, {SystemMemory.Runs} physical runs, " +
                          $"{SystemMemory.FreeBytes >> 10} KiB free, {SystemMemory.Live} allocations";
             yield return $"ih: ring {IhV6_0.RingBytes >> 10} KiB at 0x{_ring.GpuAddress:x}; MSI-X {(Interrupts.Delivered < 0 ? "none (polled)" : Interrupts.Delivered + " delivered")}, " +

@@ -206,94 +206,233 @@ namespace OsNet.Drivers.Amd
             Set(gc.SDMA_STATUS_REG(0).Address, GcRegisters.SDMA_STATUS_REG__IDLE_MASK);
         }
 
+        /// <summary>
+        /// True: a compute queue's doorbell is taken but not acted on, as if the CP were busy with earlier work, until
+        /// <see cref="ReleaseCompute"/>; a dequeue that resets the queue's waves drops what was held and ends the hold.
+        /// Work in flight, for a test that stops an app or waits with a timeout.
+        /// </summary>
+        public bool HoldCompute { get; set; }
+
+        /// <summary>Doorbells taken while <see cref="HoldCompute"/> was set.</summary>
+        public int HeldDoorbells { get; private set; }
+
+        /// <summary>
+        /// The SH registers as each dispatch found them (while <see cref="Recording"/>), by dword address: what a pipeline's
+        /// registers and user data came to on the GPU.
+        /// </summary>
+        public List<Dictionary<uint, uint>> DispatchStates { get; } = [];
+
+        /// <summary>The UCONFIG registers SET_UCONFIG_REG wrote, by dword address.</summary>
+        public Dictionary<uint, uint> Uconfig { get; } = [];
+
+        /// <summary>Each ACQUIRE_MEM's <c>GCR_CNTL</c> and each EVENT_WRITE's type, in order, while <see cref="Recording"/>.</summary>
+        public List<(string Packet, uint Value)> Synchronisation { get; } = [];
+
+        /// <summary>The model's GPU clock: counts at 100 MHz from the model's start (RADV's <c>clock_crystal_freq</c> on GFX11).</summary>
+        public ulong GpuClock => (ulong)(System.Diagnostics.Stopwatch.GetElapsedTime(_clockStart).Ticks * 10);
+
+        private readonly long _clockStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        private (int Key, ulong Write)? _held;
+
+        /// <summary>Acts on the doorbell <see cref="HoldCompute"/> held back, and ends the hold.</summary>
+        public void ReleaseCompute()
+        {
+            HoldCompute = false;
+            if (_held is not { } held)
+                return;
+            _held = null;
+            RunCompute(held.Key, BankOf(held.Key), held.Write);
+        }
+
+        /// <summary>Where a stream of PM4 lies: the HQD's ring (wrapping at <c>Mask</c>) or an indirect buffer (linear).</summary>
+        private readonly record struct Pm4Stream(ulong Base, uint Mask, bool Ring)
+        {
+            public ulong Address(uint at, int k) => Ring ? Base + ((at + (uint)k) & Mask) * 4UL : Base + (at + (ulong)k) * 4UL;
+        }
+
         /// <summary>One HQD runs PM4 from its read pointer to <paramref name="writeDwords"/>, or until a wait it cannot satisfy.</summary>
         private void RunCompute(int key, Dictionary<uint, uint> bank, ulong writeDwords)
         {
             GcRegisters gc = Regs.Gc;
-            int me = key >> 8, pipe = key >> 4 & 0xF, queue = key & 0xF;
             if ((Get(gc.CP_MEC_CNTL) & GcRegisters.CP_MEC_CNTL__MEC_ME1_HALT_MASK) != 0 || _pipeDead)
                 return;
+            if (HoldCompute)
+            {
+                _held = (key, writeDwords);
+                HeldDoorbells++;
+                return;
+            }
             ulong ring = ((ulong)Bank(bank, gc.CP_HQD_PQ_BASE_HI) << 32 | Bank(bank, gc.CP_HQD_PQ_BASE)) << 8;
             uint mask = (2u << (int)Field.Get(Bank(bank, gc.CP_HQD_PQ_CONTROL), GcRegisters.CP_HQD_PQ_CONTROL__QUEUE_SIZE_MASK, GcRegisters.CP_HQD_PQ_CONTROL__QUEUE_SIZE__SHIFT)) - 1;
             ulong report = (ulong)(Bank(bank, gc.CP_HQD_PQ_RPTR_REPORT_ADDR_HI) & 0xFFFF) << 32 | Bank(bank, gc.CP_HQD_PQ_RPTR_REPORT_ADDR);
             (uint rptr, bool _) = _hqds.TryGetValue(key, out var q) ? q : (0u, false);
             uint target = (uint)writeDwords & mask;
+            var stream = new Pm4Stream(ring, mask, Ring: true);
             while (rptr != target)
             {
-                uint at = rptr;
-                uint D(int k) => ReadGpu32(ring + ((at + (uint)k) & mask) * 4UL);
-                uint header = D(0);
-                if (header >> 30 != 3)
+                int length = ComputePacket(key, stream, rptr, inIndirectBuffer: false);
+                if (length <= 0)
                 {
-                    Violations.Add($"compute ring dword {at}: 0x{header:x8} is not a type-3 packet");
                     _hqds[key] = (rptr, true);
                     return;
                 }
-                uint opcode = header >> 8 & 0xFF, length = (header >> 16 & 0x3FFF) + 2;
-                switch (opcode)
-                {
-                    case Pm4.Opcode.NOP:
-                        break;
-                    case Pm4.Opcode.WRITE_DATA:
-                        if ((D(1) & Pm4.Mec.WRITE_DATA.dst_sel_Mask) >> Pm4.Mec.WRITE_DATA.dst_sel_Shift != Pm4.Mec.WRITE_DATA.dst_sel_Values.memory)
-                            Violations.Add("WRITE_DATA to other than memory is not modelled");
-                        for (int k = 4; k < length; k++)
-                            WriteGpu32(Address(D(2) & ~3u, D(3)) + (ulong)(k - 4) * 4, D(k));
-                        if (Recording)
-                            Packets.Add("pm4 WRITE_DATA");
-                        break;
-                    case Pm4.Opcode.RELEASE_MEM:
-                        uint dataSel = D(2) >> Pm4.Mec.RELEASE_MEM.data_sel_Shift & 7, intSel = (D(2) & Pm4.Mec.RELEASE_MEM.int_sel_Mask) >> Pm4.Mec.RELEASE_MEM.int_sel_Shift;
-                        if ((D(1) & Pm4.Mec.RELEASE_MEM.event_index_Mask) >> Pm4.Mec.RELEASE_MEM.event_index_Shift != Pm4.Mec.RELEASE_MEM.event_index_Values.end_of_pipe)
-                            Violations.Add("RELEASE_MEM other than at end of pipe");
-                        ulong fence = Address(D(3) & ~3u, D(4));
-                        if (dataSel == Pm4.Mec.RELEASE_MEM.data_sel_Values.send_32_bit_low)
-                            WriteGpu32(fence, D(5));
-                        else if (dataSel == Pm4.Mec.RELEASE_MEM.data_sel_Values.send_64_bit_data)
-                            WriteGpu64(fence, D(5) | (ulong)D(6) << 32);
-                        if (intSel != 0 && (Get(gc.CP_ME1_PIPE_INT_CNTL(pipe)) & GcRegisters.CP_ME1_PIPE_INT_CNTL__TIME_STAMP_INT_ENABLE_MASK) != 0)
-                            Raise(IhClient.GrbmCp, GfxSources.CP_EOP_INTERRUPT, (uint)(queue << 4 | me << 2 | pipe), 0);
-                        if (Recording)
-                            Packets.Add($"pm4 RELEASE_MEM {D(5)}");
-                        break;
-                    case Pm4.Opcode.ACQUIRE_MEM:
-                        if (Recording)
-                            Packets.Add("pm4 ACQUIRE_MEM");
-                        break;
-                    case Pm4.Opcode.WAIT_REG_MEM:
-                        if ((D(1) & Pm4.Mec.WAIT_REG_MEM.mem_space_Mask) >> Pm4.Mec.WAIT_REG_MEM.mem_space_Shift != 1)
-                            Violations.Add("WAIT_REG_MEM on a register is not modelled");
-                        if (!Compare(ReadGpu32(Address(D(2) & ~3u, D(3))) & D(5), D(4), D(1) & Pm4.Mec.WAIT_REG_MEM.function_Mask))
-                        {
-                            _hqds[key] = (rptr, true);
-                            if (Recording)
-                                Packets.Add("pm4 WAIT_REG_MEM: stalled");
-                            return;
-                        }
-                        if (Recording)
-                            Packets.Add("pm4 WAIT_REG_MEM");
-                        break;
-                    case Pm4.Opcode.SET_SH_REG:
-                        uint offset = D(1) & Pm4.Mec.SET_SH_REG.reg_offset_Mask;
-                        for (int k = 2; k < length; k++)
-                            _sh[Pm4.RegisterWindow.SET_SH_REG_START + offset + (uint)k - 2] = D(k);
-                        if (Recording)
-                            Packets.Add("pm4 SET_SH_REG");
-                        break;
-                    case Pm4.Opcode.DISPATCH_DIRECT:
-                        Dispatch(D(1), D(2), D(3), D(4));
-                        if (Recording)
-                            Packets.Add("pm4 DISPATCH_DIRECT");
-                        break;
-                    default:
-                        Violations.Add($"PM4 opcode 0x{opcode:x2} at compute ring dword {at} is not modelled");
-                        _hqds[key] = (rptr, true);
-                        return;
-                }
-                rptr = (rptr + length) & mask;
+                rptr = (rptr + (uint)length) & mask;
                 WriteGpu32(report, rptr);
                 _hqds[key] = (rptr, false);
             }
+        }
+
+        /// <summary>One PM4 packet of the MEC at dword <paramref name="at"/> of <paramref name="s"/>: its length, or 0 when the queue stalls there (a wait, a violation).</summary>
+        private int ComputePacket(int key, in Pm4Stream s, uint at, bool inIndirectBuffer)
+        {
+            GcRegisters gc = Regs.Gc;
+            int me = key >> 8, pipe = key >> 4 & 0xF, queue = key & 0xF;
+            Pm4Stream stream = s;
+            uint D(int k) => ReadGpu32(stream.Address(at, k));
+            uint header = D(0);
+            if (header >> 30 != 3)
+            {
+                Violations.Add($"compute {(inIndirectBuffer ? "indirect buffer" : "ring")} dword {at}: 0x{header:x8} is not a type-3 packet");
+                return 0;
+            }
+            uint opcode = header >> 8 & 0xFF;
+            // A NOP whose count is 0x3FFF is one dword by itself (amdgpu's ring->funcs->nop).
+            int length = opcode == Pm4.Opcode.NOP && (header >> 16 & 0x3FFF) == 0x3FFF ? 1 : (int)(header >> 16 & 0x3FFF) + 2;
+            switch (opcode)
+            {
+                case Pm4.Opcode.NOP:
+                    break;
+                case Pm4.Opcode.WRITE_DATA:
+                    if ((D(1) & Pm4.Mec.WRITE_DATA.dst_sel_Mask) >> Pm4.Mec.WRITE_DATA.dst_sel_Shift != Pm4.Mec.WRITE_DATA.dst_sel_Values.memory)
+                        Violations.Add("WRITE_DATA to other than memory is not modelled");
+                    for (int k = 4; k < length; k++)
+                        WriteGpu32(Address(D(2) & ~3u, D(3)) + (ulong)(k - 4) * 4, D(k));
+                    if (Recording)
+                        Packets.Add("pm4 WRITE_DATA");
+                    break;
+                case Pm4.Opcode.RELEASE_MEM:
+                    uint dataSel = D(2) >> Pm4.Mec.RELEASE_MEM.data_sel_Shift & 7, intSel = (D(2) & Pm4.Mec.RELEASE_MEM.int_sel_Mask) >> Pm4.Mec.RELEASE_MEM.int_sel_Shift;
+                    if ((D(1) & Pm4.Mec.RELEASE_MEM.event_index_Mask) >> Pm4.Mec.RELEASE_MEM.event_index_Shift != Pm4.Mec.RELEASE_MEM.event_index_Values.end_of_pipe)
+                        Violations.Add("RELEASE_MEM other than at end of pipe");
+                    ulong fence = Address(D(3) & ~3u, D(4));
+                    if (dataSel == Pm4.Mec.RELEASE_MEM.data_sel_Values.send_32_bit_low)
+                        WriteGpu32(fence, D(5));
+                    else if (dataSel == Pm4.Mec.RELEASE_MEM.data_sel_Values.send_64_bit_data)
+                        WriteGpu64(fence, D(5) | (ulong)D(6) << 32);
+                    else if (dataSel == Pm4.Mec.RELEASE_MEM.data_sel_Values.send_gpu_clock_counter)
+                        WriteGpu64(fence, GpuClock);
+                    if (intSel != 0 && (Get(gc.CP_ME1_PIPE_INT_CNTL(pipe)) & GcRegisters.CP_ME1_PIPE_INT_CNTL__TIME_STAMP_INT_ENABLE_MASK) != 0)
+                        Raise(IhClient.GrbmCp, GfxSources.CP_EOP_INTERRUPT, (uint)(queue << 4 | me << 2 | pipe), 0);
+                    if (Recording)
+                        Packets.Add($"pm4 RELEASE_MEM {D(5)}");
+                    break;
+                case Pm4.Opcode.ACQUIRE_MEM:
+                    if (Recording)
+                    {
+                        Packets.Add("pm4 ACQUIRE_MEM");
+                        Synchronisation.Add(("ACQUIRE_MEM", D(7) & Pm4.Mec.ACQUIRE_MEM.gcr_cntl_Mask));
+                    }
+                    break;
+                case Pm4.Opcode.EVENT_WRITE:
+                    if (Recording)
+                    {
+                        Packets.Add("pm4 EVENT_WRITE");
+                        Synchronisation.Add(("EVENT_WRITE", D(1)));
+                    }
+                    break;
+                case Pm4.Opcode.WAIT_REG_MEM:
+                    if ((D(1) & Pm4.Mec.WAIT_REG_MEM.mem_space_Mask) >> Pm4.Mec.WAIT_REG_MEM.mem_space_Shift != 1)
+                        Violations.Add("WAIT_REG_MEM on a register is not modelled");
+                    if (!Compare(ReadGpu32(Address(D(2) & ~3u, D(3))) & D(5), D(4), D(1) & Pm4.Mec.WAIT_REG_MEM.function_Mask))
+                    {
+                        if (inIndirectBuffer)
+                            Violations.Add("a WAIT_REG_MEM that stalls inside an indirect buffer is not modelled");
+                        if (Recording)
+                            Packets.Add("pm4 WAIT_REG_MEM: stalled");
+                        return 0;
+                    }
+                    if (Recording)
+                        Packets.Add("pm4 WAIT_REG_MEM");
+                    break;
+                case Pm4.Opcode.SET_SH_REG:
+                    uint offset = D(1) & Pm4.Mec.SET_SH_REG.reg_offset_Mask;
+                    for (int k = 2; k < length; k++)
+                        _sh[Pm4.RegisterWindow.SET_SH_REG_START + offset + (uint)k - 2] = D(k);
+                    if (Recording)
+                        Packets.Add("pm4 SET_SH_REG");
+                    break;
+                case Pm4.Opcode.SET_UCONFIG_REG:
+                    uint uconfig = D(1) & Pm4.Mec.SET_UCONFIG_REG.reg_offset_Mask;
+                    for (int k = 2; k < length; k++)
+                        Uconfig[Pm4.RegisterWindow.SET_UCONFIG_REG_START + uconfig + (uint)k - 2] = D(k);
+                    if (Recording)
+                        Packets.Add("pm4 SET_UCONFIG_REG");
+                    break;
+                case Pm4.Opcode.DISPATCH_DIRECT:
+                    if (Recording)
+                    {
+                        DispatchStates.Add(new Dictionary<uint, uint>(_sh));
+                        Packets.Add("pm4 DISPATCH_DIRECT");
+                    }
+                    Dispatch(D(1), D(2), D(3), D(4));
+                    break;
+                case Pm4.Opcode.DMA_DATA:
+                    DmaData(D(1), Address(D(2), D(3)), Address(D(4), D(5)), D(6));
+                    if (Recording)
+                        Packets.Add("pm4 DMA_DATA");
+                    break;
+                case Pm4.Opcode.COPY_DATA:
+                    if ((D(1) & Pm4.Mec.COPY_DATA.src_sel_Mask) >> Pm4.Mec.COPY_DATA.src_sel_Shift != Pm4.Mec.COPY_DATA.src_sel_Values.gpu_clock_count
+                        || (D(1) & Pm4.Mec.COPY_DATA.count_sel_Mask) == 0)
+                        Violations.Add($"COPY_DATA 0x{D(1):x8} other than the GPU's clock, 64 bits, is not modelled");
+                    else
+                        WriteGpu64(Address(D(4), D(5)), GpuClock);
+                    if (Recording)
+                        Packets.Add("pm4 COPY_DATA");
+                    break;
+                case Pm4.Opcode.INDIRECT_BUFFER when !inIndirectBuffer:
+                    uint control = D(3);
+                    if ((control & Pm4.Mec.INDIRECT_BUFFER.valid_Mask) == 0 || (control & Pm4.Mec.INDIRECT_BUFFER.vmid_Mask) != 0)
+                        Violations.Add($"INDIRECT_BUFFER 0x{control:x8}: not valid, or not VMID 0");
+                    var ib = new Pm4Stream(Address(D(1) & Pm4.Mec.INDIRECT_BUFFER.ib_base_lo_Mask, D(2) & 0xFFFF), 0, Ring: false);
+                    uint size = control & Pm4.Mec.INDIRECT_BUFFER.ib_size_Mask;
+                    if (Recording)
+                        Packets.Add($"pm4 INDIRECT_BUFFER {size}");
+                    for (uint ibAt = 0; ibAt < size;)
+                    {
+                        int ibLength = ComputePacket(key, ib, ibAt, inIndirectBuffer: true);
+                        if (ibLength <= 0)
+                            return 0;
+                        ibAt += (uint)ibLength;
+                    }
+                    break;
+                default:
+                    Violations.Add($"PM4 opcode 0x{opcode:x2} at compute {(inIndirectBuffer ? "indirect buffer" : "ring")} dword {at} is not modelled");
+                    return 0;
+            }
+            return length;
+        }
+
+        /// <summary>The CP's DMA (<c>DMA_DATA</c>): a copy, or a fill with the source address's low half as data, through L2.</summary>
+        private void DmaData(uint control, ulong source, ulong destination, uint command)
+        {
+            uint sourceSelect = (control & Pm4.Mec.DMA_DATA.src_sel_Mask) >> Pm4.Mec.DMA_DATA.src_sel_Shift;
+            uint destinationSelect = (control & Pm4.Mec.DMA_DATA.dst_sel_Mask) >> Pm4.Mec.DMA_DATA.dst_sel_Shift;
+            uint bytes = (command & Pm4.Mec.DMA_DATA.byte_count_Mask) >> Pm4.Mec.DMA_DATA.byte_count_Shift;
+            if (destinationSelect != Pm4.Mec.DMA_DATA.dst_sel_Values.dst_addr_using_l2 || bytes % 4 != 0)
+            {
+                Violations.Add($"DMA_DATA 0x{control:x8} of {bytes} bytes: only whole dwords to memory through L2 are modelled");
+                return;
+            }
+            if (sourceSelect == Pm4.Mec.DMA_DATA.src_sel_Values.data)
+            {
+                for (uint k = 0; k < bytes; k += 4)
+                    WriteGpu32(destination + k, (uint)source);
+            }
+            else if (sourceSelect == Pm4.Mec.DMA_DATA.src_sel_Values.src_addr_using_l2)
+                CopyGpu(source, destination, bytes);
+            else
+                Violations.Add($"DMA_DATA source select {sourceSelect} is not modelled");
         }
 
         /// <summary>The queue-related registers' side effects; called for every register write.</summary>
@@ -346,6 +485,9 @@ namespace OsNet.Drivers.Amd
                     return;
                 bank[gc.CP_HQD_ACTIVE.Address] = 0;
                 _hqds[key] = (q.Rptr, false);
+                // The waves of what was held back are gone with the queue's.
+                _held = null;
+                HoldCompute = false;
                 if (value == DequeueType.ResetWaves)
                     ComputeQueueResets++;
             }
@@ -359,6 +501,8 @@ namespace OsNet.Drivers.Amd
             _banks.Clear();
             _hqds.Clear();
             _sh.Clear();
+            _held = null;
+            HoldCompute = false;
             _sdmaRptr = 0;
             _sdmaStalled = false;
             _pipeDead = false;

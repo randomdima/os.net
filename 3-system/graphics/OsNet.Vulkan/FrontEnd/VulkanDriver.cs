@@ -21,7 +21,9 @@ namespace OsNet.Vulkan.FrontEnd
         private long _invalidCalls;
         private long _released;
 
-        public VulkanDriver(IGpuBackend backend) => Backend = backend;
+        private IGpuBackend _backend;
+
+        public VulkanDriver(IGpuBackend backend) => _backend = backend;
 
         /// <summary>The driver the C entry points use; the host sets it at start. Without one, there is no GPU.</summary>
         public static VulkanDriver Current
@@ -30,8 +32,45 @@ namespace OsNet.Vulkan.FrontEnd
             set => Volatile.Write(ref s_current, value);
         }
 
-        /// <summary>null when the machine has no GPU a backend drives: vkCreateInstance fails with VK_ERROR_INCOMPATIBLE_DRIVER.</summary>
-        public IGpuBackend Backend { get; }
+        /// <summary>
+        /// null when the machine has no GPU a backend drives: vkCreateInstance fails with VK_ERROR_INCOMPATIBLE_DRIVER. New
+        /// instances open sessions on it; existing ones keep the backend they were made on.
+        /// </summary>
+        public IGpuBackend Backend => Volatile.Read(ref _backend);
+
+        /// <summary>
+        /// Makes <paramref name="backend"/> the one new instances use, when none is (GPU-Device-Plan.md R9): a native driver
+        /// starts after boot (<c>gpu amd start --queues</c>), where Venus's device was there from the start.
+        /// </summary>
+        /// <returns>False when another backend is attached; it stays.</returns>
+        public bool Attach(IGpuBackend backend)
+        {
+            ArgumentNullException.ThrowIfNull(backend);
+            return Interlocked.CompareExchange(ref _backend, backend, null) == null;
+        }
+
+        /// <summary>
+        /// Takes <paramref name="backend"/> away before its driver stops: new instances fail as without a GPU, and every
+        /// instance made on it is released as if its app had stopped (its waiters woken with device loss, its session
+        /// disposed, which for a native backend drains or resets the GPU's work and returns its memory). Returns how many
+        /// instances were released.
+        /// </summary>
+        public int Detach(IGpuBackend backend, string reason)
+        {
+            Interlocked.CompareExchange(ref _backend, null, backend);
+            List<Instance> made = new List<Instance>();
+            lock (_instances)
+            {
+                foreach (Instance instance in _instances)
+                {
+                    if (instance.Backend == backend)
+                        made.Add(instance);
+                }
+            }
+            foreach (Instance instance in made)
+                Release(instance, reason, abort: true);
+            return made.Count;
+        }
 
         /// <summary>The screen VK_KHR_display shows as a display, and swapchains lease as their presentation port; null without one.</summary>
         public IScreen Screen { get; set; }

@@ -8,7 +8,9 @@ namespace OsNet.Drivers.Amd.Memory
     /// <summary>
     /// VMID 0's page table: one flat level (<c>PAGE_TABLE_DEPTH</c> 0) of 8-byte entries in the carve-out, covering
     /// [<see cref="Start"/>, <see cref="End"/>] in 4 KiB pages, as amdgpu's GART (<c>gmc_v11_0_gart_init()</c>,
-    /// <c>amdgpu_gart.c</c>). The carve-out itself needs no entries: the system aperture covers it untranslated.
+    /// <c>amdgpu_gart.c</c>). The carve-out itself needs no entries: the system aperture covers it untranslated. Since
+    /// GPU-Device-Plan.md R9 the range also covers the first part of RADV's 32-bit window, right above it (Tech-Debt S113,
+    /// <see cref="AmdGpu.Address32Window"/>).
     /// </summary>
     /// <remarks>
     /// An entry not in use points at <see cref="InvalidPage"/> with no flags, as <c>amdgpu_gart_unbind()</c> leaves it, so
@@ -107,8 +109,52 @@ namespace OsNet.Drivers.Amd.Memory
             }
         }
 
+        /// <summary>
+        /// Maps <paramref name="runs"/> at exactly <paramref name="gpuAddress"/>, which must be free, without a flush:
+        /// several ranges written, then one <see cref="FlushTlb"/> before the GPU is given any of them.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The range is outside the GART.</exception>
+        /// <exception cref="ArgumentException">The range is not free.</exception>
+        public void MapAt(ulong gpuAddress, IReadOnlyList<PhysicalRun> runs, PteFlags flags, MemoryType type)
+        {
+            ulong bytes = 0;
+            foreach (PhysicalRun run in runs)
+            {
+                if (run.Physical % PageTableEntry.PageSize != 0 || run.Length % PageTableEntry.PageSize != 0 || run.Length == 0)
+                    throw new ArgumentException("only whole pages are mapped", nameof(runs));
+                bytes += run.Length;
+            }
+            if (gpuAddress < Start || gpuAddress % PageTableEntry.PageSize != 0 || bytes > Size - (gpuAddress - Start))
+                throw new InvalidOperationException($"0x{gpuAddress:x}+{bytes >> 10} KiB is not inside the GART (0x{Start:x}-0x{End:x})");
+            ulong offset = gpuAddress - Start;
+            lock (_lock)
+            {
+                _ranges.Reserve(offset, bytes);
+                ulong* entries = (ulong*)_table.At(offset / PageTableEntry.PageSize * 8, bytes / PageTableEntry.PageSize * 8);
+                foreach (PhysicalRun run in runs)
+                {
+                    for (ulong page = 0; page < run.Length; page += PageTableEntry.PageSize)
+                        Volatile.Write(ref *entries++, PageTableEntry.Encode(run.Physical + page, flags, type));
+                }
+                Interlocked.MemoryBarrier();
+            }
+        }
+
+        /// <summary>Invalidates VMID 0's translations, after entries were written without a flush.</summary>
+        public void FlushTlb()
+        {
+            lock (_lock)
+                _flushTlb();
+        }
+
         /// <summary>Takes a range <see cref="Map"/> gave out away from the GPU; when it returns, nothing on the GPU reaches the memory through it.</summary>
-        public void Unmap(ulong gpuAddress, ulong bytes)
+        public void Unmap(ulong gpuAddress, ulong bytes) => Unmap(gpuAddress, bytes, flush: true);
+
+        /// <summary>
+        /// <see cref="Unmap(ulong, ulong)"/>, or without its flush (<paramref name="flush"/> false) when several ranges go:
+        /// the caller then calls <see cref="FlushTlb"/> before the memory is reused.
+        /// </summary>
+        public void Unmap(ulong gpuAddress, ulong bytes, bool flush)
         {
             ulong pages = (bytes + PageTableEntry.PageSize - 1) / PageTableEntry.PageSize;
             ulong offset = gpuAddress - Start;
@@ -119,7 +165,8 @@ namespace OsNet.Drivers.Amd.Memory
                 for (ulong i = 0; i < pages; i++)
                     Volatile.Write(ref entries[i], invalid);
                 Interlocked.MemoryBarrier();
-                _flushTlb();
+                if (flush)
+                    _flushTlb();
                 _ranges.Free(offset, pages * PageTableEntry.PageSize);
             }
         }

@@ -1,0 +1,15 @@
+# RADV's GFX11 storage-buffer descriptors (V#), the AMD backend's oracle (GPU-Device-Plan.md R9): Mesa 26.2.6's RADV,
+# built by dotnet build -t:AmdMesa, on the amdgpu drm-shim's phoenix (gfx1103), asked through VK_EXT_descriptor_buffer.
+# Made once and checked in, as Rdna3Encodings.txt is; to make it again, from the repository's root:
+#   B=$PWD/build/deps/mesa-26.2.6-radv
+#   LD_PRELOAD=$B/src/amd/drm-shim/libamdgpu_noop_drm_shim.so AMDGPU_GPU_ID=phoenix \
+#   VK_DRIVER_FILES=$B/src/amd/vulkan/radeon_devenv_icd.x86_64.json VK_LOADER_LAYERS_DISABLE=~all~ \
+#   dotnet build/host/AmdShaders/Release/net11.0/amd-shaders.dll descriptors --driver="Mesa 26.2.6" --device=PHOENIX
+# Each line: storage ADDRESS RANGE: the four dwords.
+storage 0x00007fffe0001000 4: e0001000 00007fff 00000004 30016fac
+storage 0x00007fffe0100040 4096: e0100040 00007fff 00001000 30016fac
+storage 0xffff800000000100 48: 00000100 00008000 00000030 30016fac
+storage 0x0000008000000000 1048576: 00000000 00000080 00100000 30016fac
+storage 0x0000008012345678 6: 12345678 00000080 00000008 30016fac
+storage 0x00007ffffffff000 4097: fffff000 00007fff 00001004 30016fac
+storage 0x0000000100000000 4294967280: 00000000 00000001 fffffff0 30016fac

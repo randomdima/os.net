@@ -27,11 +27,15 @@ namespace OsNet.Kernel.HostTests
         private static readonly AmdGpuOptions Small = new() { SystemMemoryBytes = SystemMemoryBytes };
 
         [Fact]
-        public void TheGartSitsWhereAmdgpuPutsIt()
+        public void TheGartEndsAtTheHoleAndTheWindowFollows()
         {
-            Assert.Equal(0x7FFF_0000_0000UL, AmdGpu.GartStart);
-            Assert.Equal(0x7FFF_1FFF_FFFFUL, AmdGpu.GartStart + AmdGpu.GartSize - 1);
+            Assert.Equal(0x7FFF_E000_0000UL, AmdGpu.GartStart);
+            Assert.Equal(0x7FFF_FFFF_FFFFUL, AmdGpu.GartStart + AmdGpu.GartSize - 1);
+            Assert.Equal(0x8000_0000_0000UL, AmdGpu.Address32Window);
             Assert.Equal(AmdGpu.GartSize, SystemMemoryHeap.DefaultBytes);
+            Assert.Equal(0xFFFF_8000_0000_1000UL, SystemMemoryHeap.Canonical(AmdGpu.Address32Window + 0x1000));
+            Assert.Equal(AmdGpu.GartStart, SystemMemoryHeap.Canonical(AmdGpu.GartStart));
+            Assert.Equal(SystemMemoryHeap.Address32High, (uint)(SystemMemoryHeap.Canonical(AmdGpu.Address32Window) >> 32));
         }
 
         /// <summary>
@@ -182,8 +186,13 @@ namespace OsNet.Kernel.HostTests
                     ulong entry = gart.Entry(RingGpu);
                     Assert.Equal(SystemMemoryHeap.Flags, PageTableEntry.FlagsOf(entry));
                     Assert.Equal(MemoryType.Uncached, PageTableEntry.TypeOf(entry));
-                    // The block mapped whole, once: the IH's ring and write pointer are its first allocations, the rest free.
-                    Assert.Equal(SystemMemoryBytes, gart.MappedBytes);
+                    // The block mapped whole, twice (the engines' range and the 32-bit window, Tech-Debt S113): the IH's ring
+                    // and write pointer are its first allocations, the rest free.
+                    Assert.Equal(2 * SystemMemoryBytes, gart.MappedBytes);
+                    Assert.Equal(AmdGpu.GartStart, gart.Start);
+                    Assert.Equal(AmdGpu.Address32Window + AmdGpu.GartSize - 1, gart.End);
+                    Assert.Equal(PageTableEntry.AddressOf(entry), PageTableEntry.AddressOf(gart.Entry(AmdGpu.Address32Window)));
+                    Assert.Equal(SystemMemoryHeap.Canonical(AmdGpu.Address32Window), gpu.SystemMemory.WindowBase);
                     Assert.Equal(SystemMemoryBytes - IhV6_0.RingBytes - 2 * 4096UL, gpu.SystemMemory.FreeBytes);
                     Assert.Equal(gpu.SystemMemory.DummyPhysical, PageTableEntry.AddressOf(gart.Entry(gart.End)));
 

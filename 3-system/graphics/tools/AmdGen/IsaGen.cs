@@ -15,8 +15,8 @@ namespace OsNet.Tools.AmdGen
     /// (<c>OPR_WAITCNT</c>). Nothing about an encoding is typed by hand: what the XML does not say is refused.
     /// </summary>
     /// <remarks>
-    /// Selection (<c>[CLASS]</c>): <c>INSTRUCTION ENCODING</c> for an instruction in one of its encodings (one per
-    /// instruction); <c>OPR_TYPE NAME...</c> for named operand values; <c>OPR_TYPE *</c> for a partitioned type's fields.
+    /// Selection (<c>[CLASS]</c>): <c>INSTRUCTION ENCODING [ENCODING...]</c> for an instruction's encoder in its first
+    /// encoding, and the identifier bits of the others; <c>OPR_TYPE NAME...</c> for named operand values; <c>OPR_TYPE *</c> for a partitioned type's fields.
     /// A method's parameters are the instruction's explicit operands in the XML's order, then the encoding's other free
     /// fields, defaulting to 0, which is not always "none" (SMEM's <c>SOFFSET</c> 0 is s0, NULL is 124): the caller says.
     /// </remarks>
@@ -74,15 +74,21 @@ namespace OsNet.Tools.AmdGen
                     members.Add(c => Operands(c, s, type, set));
                     continue;
                 }
-                if (s.Fields.Count != 1)
-                    throw new FormatException($"selection.txt:{s.Line}: [{set.Class}] {s.Name}: name one encoding");
+                if (s.Fields.Count == 0)
+                    throw new FormatException($"selection.txt:{s.Line}: [{set.Class}] {s.Name}: name an encoding");
                 if (!instructions.TryGetValue(s.Name, out XElement instruction))
                     throw new FormatException($"selection.txt:{s.Line}: [{set.Class}] no instruction {s.Name} in {set.Path}");
-                if (!encodings.TryGetValue(s.Fields[0], out Encoding encoding))
-                    throw new FormatException($"selection.txt:{s.Line}: [{set.Class}] no encoding {s.Fields[0]} in {set.Path}");
-                instructionMembers.Add(c => Instruction(c, s, instruction, encoding, set));
-                if (!used.Contains(encoding))
-                    used.Add(encoding);
+                for (int k = 0; k < s.Fields.Count; k++)
+                {
+                    if (!encodings.TryGetValue(s.Fields[k], out Encoding encoding))
+                        throw new FormatException($"selection.txt:{s.Line}: [{set.Class}] no encoding {s.Fields[k]} in {set.Path}");
+                    if (k == 0)
+                        instructionMembers.Add(c => Instruction(c, s, instruction, encoding, set));
+                    else
+                        instructionMembers.Add(c => AlsoEncoded(c, s, instruction, encoding, set));
+                    if (!used.Contains(encoding))
+                        used.Add(encoding);
+                }
             }
             members.AddRange(used.Select(e => (Action<CodeWriter>)(c => EncodingClass(c, e))));
             members.AddRange(instructionMembers);
@@ -150,7 +156,8 @@ namespace OsNet.Tools.AmdGen
             w.Close();
         }
 
-        private static void Instruction(CodeWriter w, Selected s, XElement instruction, Encoding encoding, IsaSet set)
+        /// <summary>The instruction's form in <paramref name="encoding"/>, its opcode there, and the identifier bits that carry it.</summary>
+        private static (XElement Form, uint Opcode, ulong Identifier) Form(Selected s, XElement instruction, Encoding encoding, IsaSet set)
         {
             XElement form = instruction.Element("InstructionEncodings")?.Elements("InstructionEncoding")
                                 .FirstOrDefault(e => Text(e, "EncodingName") == encoding.Name)
@@ -163,7 +170,23 @@ namespace OsNet.Tools.AmdGen
             var matching = encoding.Identifiers.Where(i => ((i & op.Mask) >> op.Ranges[0].Offset) == opcode).Distinct().ToList();
             if (matching.Count != 1)
                 throw new FormatException($"{set.Path}: {encoding.Name} lists {matching.Count} identifiers for {s.Name}'s opcode {opcode}, not one");
-            ulong identifier = matching[0];
+            return (form, opcode, matching[0]);
+        }
+
+        /// <summary>
+        /// A further encoding of a selected instruction (the selection line's second and later): only its identifier bits,
+        /// <c>NAME_ENCODING_Bits</c>, for a decoder (the model's shader core reads RADV's VOP3 forms of VOPC compares).
+        /// </summary>
+        private static void AlsoEncoded(CodeWriter w, Selected s, XElement instruction, Encoding encoding, IsaSet set)
+        {
+            (_, uint opcode, ulong identifier) = Form(s, instruction, encoding, set);
+            w.Summary($"{s.Name} in {encoding.Name} (opcode {opcode}): its identifier bits.");
+            w.Line($"public const ulong {CodeWriter.Identifier(s.Name)}_{CodeWriter.Identifier(encoding.Name)}_Bits = {CodeWriter.Hex(identifier, encoding.Bits == 64 ? 16 : 8)};");
+        }
+
+        private static void Instruction(CodeWriter w, Selected s, XElement instruction, Encoding encoding, IsaSet set)
+        {
+            (XElement form, uint opcode, ulong identifier) = Form(s, instruction, encoding, set);
             var free = encoding.Fields.Where(f => (f.Mask & encoding.IdentifierMask) == 0).ToList();
             EncodingField partial = encoding.Fields.FirstOrDefault(f => (f.Mask & encoding.IdentifierMask) != 0 && (f.Mask & ~encoding.IdentifierMask) != 0);
             if (partial != null)

@@ -16,7 +16,8 @@ using OsNet.Vulkan.Venus;
 namespace OsNet.Host
 {
     /// <summary>
-    /// Puts the Vulkan front end in place (GPU-Plan.md V3, V4): the Venus backend when the GPU offers Venus, the screen its
+    /// Puts the Vulkan front end in place (GPU-Plan.md V3, V4): the Venus backend when the GPU offers Venus (the AMD
+    /// backend attaches itself when its driver's queues run, GPU-Device-Plan.md R9), the screen its
     /// swapchains present to, the loader library apps load by name, and release of an app's Vulkan objects when its scope
     /// ends. Without a GPU the library still loads, and vkCreateInstance answers VK_ERROR_INCOMPATIBLE_DRIVER, as a loader
     /// without drivers does. <c>Vulkan:BlobScanout=false</c> makes swapchains copy their frames instead of scanning them
@@ -50,6 +51,8 @@ namespace OsNet.Host
                 BlobScanout = configuration?.GetValue("Vulkan:BlobScanout", true) ?? true,
             };
             NativeLibraries.Register(VulkanLibrary.Names, VulkanLibrary.GetExport);
+            // An AMD driver already running its queues (Gpu.Amd=queues at boot) gives its backend now (GPU-Device-Plan.md R9).
+            ((AmdGpuService)services.GetService(typeof(AmdGpuService)))?.AttachVulkan(null);
             return Task.CompletedTask;
         }
 
