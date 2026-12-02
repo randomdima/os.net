@@ -267,35 +267,58 @@ namespace OsNet.Kernel.HostTests
         }
 
         /// <summary>
-        /// A GPU an earlier instance ran (GPU-Device-Plan.md §4.3): the second start destroys the ring the PSP still shows,
-        /// resets the core (mode 2) before anything else, runs the whole sequence, and holds GFXOFF off once the core is up.
+        /// A GPU an earlier instance ran since the platform's reset is refused before the PSP or the PMFW is sent anything,
+        /// whether the hand-off says so or only the ring size the PSP keeps does (GPU-Device-Plan.md §4.3): on the device
+        /// neither a mode-2 reset nor the sequence run again brought it back. The state handed on stays what it was.
         /// </summary>
-        [Fact]
-        public void AGpuAnEarlierInstanceRanIsResetFirst()
+        [Theory]
+        [InlineData(GpuHandOff.EnginesStopped, false)]
+        [InlineData(GpuHandOff.Unclean, false)]
+        [InlineData(GpuHandOff.FirmwareState, true)]
+        public void AGpuAnEarlierInstanceRanIsRefused(GpuHandOff previous, bool ringLeft)
         {
             var model = new AmdGpuModel();
             try
             {
-                AmdGpu first = AmdGpu.Start(model, _ => { }, Engines());
-                first.Dispose();
-                Assert.Equal(GpuHandOff.EnginesStopped, first.LeftBehind);
-                int psp = model.PspLog.Count, smu = model.SmuMessagesSent.Count;
-                Assert.Equal(4096u, model.Get(model.Regs.Mp0.MP0_SMN_C2PMSG_71));
-
-                var log = new List<string>();
-                using (AmdGpu second = AmdGpu.Start(model, log.Add, Engines(GpuHandOff.EnginesStopped)))
+                if (ringLeft)
                 {
-                    Assert.True(second.Engines.Reinitialised);
-                    Assert.Equal(["mailbox 0x30000", "mailbox 0x20000", "LOAD_TOC"], model.PspLog.Skip(psp).Take(3));
-                    SmuMessage[] messages = model.SmuMessagesSent.Skip(smu).Select(m => m.Message).ToArray();
-                    Assert.Equal(SmuMessage.GfxDeviceDriverReset, messages[0]);
-                    Assert.Equal(2u, model.SmuMessagesSent[smu].Argument);
-                    Assert.True(Array.IndexOf(messages, SmuMessage.DisallowGfxOff) > Array.IndexOf(messages, SmuMessage.EnableGfxImu));
-                    Assert.Equal(1, model.ModeTwoResets);
-                    Assert.Equal(0, model.UnpoweredAccesses);
-                    Assert.True(second.Engines.Running);
-                    Assert.Contains(log, l => l.Contains("handed EnginesStopped, a ring registered: re-initialise", StringComparison.Ordinal));
+                    AmdGpu first = AmdGpu.Start(model, _ => { }, Engines());
+                    first.Dispose();
+                    Assert.Equal(GpuHandOff.EnginesStopped, first.LeftBehind);
+                    Assert.Equal(4096u, model.Get(model.Regs.Mp0.MP0_SMN_C2PMSG_71));
                 }
+                int psp = model.PspLog.Count, smu = model.SmuMessagesSent.Count;
+                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, Engines(previous)));
+                Assert.Contains("only a platform reset (a reboot)", stopped.Message);
+                Assert.Equal(psp, model.PspLog.Count);
+                Assert.Equal(smu, model.SmuMessagesSent.Count);
+                Assert.Equal(GpuHandOff.FirmwareState, stopped.Left);
+                Assert.Equal(previous, GpuHandOffWord.After(previous, stopped.Left));
+                AssertPutBack(model);
+            }
+            finally
+            {
+                model.Free();
+            }
+        }
+
+        /// <summary>
+        /// A message the PMFW never answers leaves its state unknown, so the stop hands on <see cref="GpuHandOff.Unclean"/>;
+        /// the engines' memory is still freed, since no engine was left running. The model's mode-2 reset without a TMR is
+        /// such a message, as on the device.
+        /// </summary>
+        [Fact]
+        public void AnUnansweredSmuMessageLeavesTheGpuUnclean()
+        {
+            var model = new AmdGpuModel();
+            model.SmuSilent.Add(SmuMessage.EnableGfxImu);
+            var log = new List<string>();
+            try
+            {
+                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, log.Add, Engines()));
+                Assert.Equal(GpuHandOff.Unclean, stopped.Left);
+                Assert.Contains(log, l => l == "amdgpu: engines: stopped, leaving Unclean (failed: a message the SMU never answered)");
+                Assert.Equal(0, model.KeptBlocks);
             }
             finally
             {
@@ -331,12 +354,9 @@ namespace OsNet.Kernel.HostTests
             var model = new AmdGpuModel();
             try
             {
-                using (AmdGpu.Start(model, _ => { }, Engines()))
-                {
-                }
-                using (AmdGpu.Start(model, _ => { }, Engines(GpuHandOff.Unclean)))
-                {
-                }
+                using (AmdGpu gpu = AmdGpu.Start(model, _ => { }, Engines()))
+                    gpu.ResetEngines();
+                Assert.Equal(1, model.ModeTwoResets);
                 Assert.All(model.PspCommands, c => Assert.True(Enum.IsDefined(c), c.ToString()));
                 Assert.All(model.SmuMessagesSent, m => Assert.True(Enum.IsDefined(m.Message), m.Message.ToString()));
                 uint[] never = [0x0C, 0x19, 0x25];

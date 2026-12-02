@@ -71,6 +71,9 @@ namespace OsNet.Drivers.Amd.Firmware
 
         public int Messages { get; private set; }
 
+        /// <summary>True once a message went unanswered: the PMFW's state is unknown from then on.</summary>
+        public bool Unanswered { get; private set; }
+
         /// <summary>
         /// <c>smu_v13_0_check_fw_status()</c>: the PMFW's flags at SMN <c>MP1_Public | smnMP1_V13_0_4_FIRMWARE_FLAGS</c>,
         /// read through NBIO's index pair as amdgpu's <c>RREG32_PCIE</c>, must say its interrupts are on.
@@ -173,6 +176,7 @@ namespace OsNet.Drivers.Amd.Firmware
                 polls++;
                 if (Stopwatch.GetElapsedTime(started) > timeouts.SmuResponse)
                 {
+                    Unanswered = true;
                     log.Line($"  MP1_SMN_C2PMSG_90: 0 after {polls} polls");
                     throw new BringUpStoppedException($"smu: {message}: no answer ({what}) within {timeouts.SmuResponse.TotalMilliseconds} ms");
                 }

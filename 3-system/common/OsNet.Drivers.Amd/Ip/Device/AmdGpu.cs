@@ -313,19 +313,15 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>
         /// The last step of a hung queue's recovery (GPU-Device-Plan.md R7), when its own reset did not bring it back: the
-        /// engines stopped as far as they stop, the graphics core reset by the SMU (mode 2), and the whole of R6's sequence
-        /// run again, R7's queues included, as R6's start does after an unclean hand-off (<see cref="AmdEngines"/>'s
-        /// remarks). amdgpu's own recovery suspends every block, resets and resumes (<c>amdgpu_device_gpu_recover()</c>).
+        /// graphics core reset by the SMU (mode 2) with the PSP's TMR kept, and the core, SDMA and R7's queues started
+        /// again, as amdgpu recovers an APU with an IMU (<see cref="AmdEngines.ResetInPlace"/>).
         /// </summary>
         /// <exception cref="BringUpStoppedException">The engines did not come back; the driver stays up without them.</exception>
         public void ResetEngines()
         {
             AmdEngines engines = Engines ?? throw new InvalidOperationException("the engines are not running");
             _log("amdgpu: resetting the graphics core (mode 2) and starting the engines again");
-            GpuHandOff left = engines.Stop();
-            _log($"amdgpu: the engines' stop left {left}; the start that follows resets regardless");
-            Engines = new AmdEngines(this, _options.After(GpuHandOff.Unclean));
-            Engines.BringUp();
+            engines.ResetInPlace();
         }
 
         /// <summary>

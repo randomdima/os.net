@@ -131,11 +131,14 @@ namespace OsNet.Drivers.Amd
     /// ring, fence and command buffer, the TMR and the SMU's driver table in the carve-out, reached through the system
     /// aperture; the TOC's private buffer and the firmware images in system memory through the GART. The ring in the
     /// carve-out keeps the PSP's own traffic off the GART.</para>
-    /// <para><b>A GPU an earlier instance used</b> (<see cref="GpuHandOff"/>, or a ring the PSP still has): its rings are
-    /// destroyed through the mailbox, the SMU resets the graphics core (mode 2), and the whole sequence runs, with
-    /// <c>DisallowGfxOff</c> once the core is up (Bringup §3, §4). amdgpu's own reset of an APU with an IMU keeps the ring
-    /// and the TMR and lets the PMFW reload the RLC from it (<c>amdgpu_device_ip_suspend_phase2()</c>); a new instance has
-    /// neither the old ring's memory nor its state, so it starts over.</para>
+    /// <para><b>Only from the firmware's state.</b> A start that is handed an earlier instance's state
+    /// (<see cref="GpuHandOff"/>) or finds <c>C2PMSG_71</c> non-zero (which <c>DESTROY_RINGS</c> leaves set, and a platform
+    /// reset clears, on the 780M) is refused: on the device neither way back worked (GPU-Device-Plan.md §10, "R6 on the
+    /// device"). A mode-2 reset after the stop's <c>DESTROY_TMR</c> was never answered, since the PMFW's reset has the PSP
+    /// reload the IMU and RLC from the TMR, which amdgpu keeps registered for it (<c>amdgpu_device_ip_suspend_phase2()</c>);
+    /// and the whole sequence again without a reset, as amdgpu initialises an APU (<c>soc21_need_reset_on_init()</c>), lost
+    /// the PMFW at its first message after <c>AUTOLOAD_RLC</c>, where amdgpu's unload would have sent
+    /// <c>PrepareMp1ForUnload</c>. A platform reset (a reboot) is the way back until that is solved (Tech-Debt S114).</para>
     /// <para><b>Stopping</b>, in <c>amdgpu_device_ip_suspend()</c>'s order: SDMA halted, the CP halted, nothing to the SMU,
     /// then the PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>; R5's stop then puts every register back, the GC hub's
     /// among them. amdgpu's suspend also sends <c>PrepareMp1ForUnload</c> (<c>smu_v13_0_4_system_features_control()</c>),
@@ -178,7 +181,7 @@ namespace OsNet.Drivers.Amd
         /// <summary>R7's kernel queues, when started with <see cref="AmdGpuOptions.Queues"/>; else null.</summary>
         public AmdQueues Queues { get; private set; }
 
-        /// <summary>True when the GPU was found used by an earlier instance and was reset before the sequence.</summary>
+        /// <summary>True once <see cref="ResetInPlace"/> reset the graphics core and started it again.</summary>
         public bool Reinitialised { get; private set; }
 
         public bool Running { get; private set; }
@@ -226,18 +229,11 @@ namespace OsNet.Drivers.Amd
             if (!_psp.SecureOsAlive)
                 throw new BringUpStoppedException("psp: C2PMSG_81 is 0: no secure OS, which amdgpu would load and os.net never does");
             bool ringFound = _psp.RingRegistered;
-            Reinitialised = _options.Previous != GpuHandOff.FirmwareState || ringFound;
-            _log.Line(Reinitialised
-                ? $"  handed {_options.Previous}, {(ringFound ? "a ring registered" : "no ring")}: re-initialise (destroy rings, mode-2 reset, then the whole sequence)"
-                : "  the firmware's state: no ring, nothing handed on");
-            if (Reinitialised)
-            {
-                _smu.CheckFirmware();
-                _changed = true;
-                if (ringFound)
-                    _psp.DestroyRings();
-                _smu.ResetMode2();
-            }
+            if (_options.Previous != GpuHandOff.FirmwareState || ringFound)
+                throw new BringUpStoppedException($"handed {_options.Previous}, {(ringFound ? "a ring registered" : "no ring")}: an earlier instance ran the engines " +
+                                                  "since the platform's last reset, and only a platform reset (a reboot) gives a start the firmware's state " +
+                                                  "(GPU-Device-Plan §4.3, Tech-Debt S114)");
+            _log.Line("  the firmware's state: no ring, nothing handed on");
 
             LoadFirmware(firmware);
             PowerUp();
@@ -303,8 +299,7 @@ namespace OsNet.Drivers.Amd
         /// <summary>Bringup steps 28-31: the PMFW's flags and versions, <c>EnableGfxImu</c>, the driver table's address.</summary>
         private void PowerUp()
         {
-            if (!Reinitialised)
-                _smu.CheckFirmware();
+            _smu.CheckFirmware();
             _smu.ReadVersions();
             _smu.EnableGfxImu();
             _driverTable = _gpu.CarveOut.Allocate(PspPage, PspPage, "the SMU's driver table");
@@ -312,10 +307,10 @@ namespace OsNet.Drivers.Amd
         }
 
         /// <summary>Bringup steps 33-38 and 41's first part, in <c>gfx_v11_0_hw_init()</c>'s and <c>sdma_v6_0_start()</c>'s order.</summary>
-        private void StartGraphics(IpSelection ip)
+        private void StartGraphics(IpSelection ip, bool afterReset = false)
         {
             _gfx.AwaitAutoload();
-            if (Reinitialised)
+            if (Reinitialised || afterReset)
             {
                 _log.Line("amdgpu: GFXOFF held off before the core is touched again (GPU-Device-Bringup §3: an earlier instance may have allowed it)");
                 _smu.DisallowGfxOff();
@@ -401,6 +396,44 @@ namespace OsNet.Drivers.Amd
         }
 
         /// <summary>
+        /// The graphics core reset in place, as amdgpu's recovery resets an APU with an IMU (<c>amdgpu_device_gpu_recover()</c>
+        /// with mode 2): the queues dequeued and SDMA and the CP halted; the PSP left alone, its ring and TMR kept
+        /// (<c>amdgpu_device_ip_suspend_phase2()</c> skips its suspend, <c>amdgpu_device_fw_loading()</c> its reload), so the
+        /// PMFW has the PSP reload the IMU and RLC from the TMR; nothing else to the SMU (<c>smu_disable_dpms()</c> returns
+        /// early for MP1 13.0.4 in a reset); <c>GfxDeviceDriverReset</c>; then the graphics core, SDMA and the queues
+        /// started again without <c>EnableGfxImu</c> (<c>smu_set_gfx_imu_enable()</c> skips it in a reset).
+        /// </summary>
+        /// <exception cref="BringUpStoppedException">A step did not answer; the engines are then stopped as far as they stop.</exception>
+        internal void ResetInPlace()
+        {
+            if (!Running || !_tmrRegistered)
+                throw new BringUpStoppedException("a mode-2 reset needs running engines and the TMR they were loaded into");
+            _log.Line("amdgpu: mode-2 reset in place (amdgpu_device_gpu_recover: the PSP's ring and TMR kept)");
+            Running = false;
+            try
+            {
+                if (Queues != null && !Queues.Stop(_timeouts.Handshake))
+                    _log.Line("amdgpu: the compute queue stayed on its slot: the reset takes it");
+                _sdma.Halt();
+                _gfx.HaltMicroEngines();
+                _smu.ResetMode2();
+                Queues?.Dispose();
+                Queues = null;
+                StartGraphics(_gpu.Ip, afterReset: true);
+                Verify();
+                if (_options.Queues)
+                    StartQueues();
+                Running = true;
+                Reinitialised = true;
+            }
+            catch (BringUpStoppedException)
+            {
+                Stop();
+                throw;
+            }
+        }
+
+        /// <summary>
         /// Stops what was started, in amdgpu's suspend order (see the remarks), and says what it leaves: R5's stop then
         /// puts the registers back. Each step's failure is logged and the next still runs; memory an engine that did not
         /// halt might still write is kept, never freed.
@@ -436,6 +469,8 @@ namespace OsNet.Drivers.Amd
             if (_cpStarted)
                 Step("the CP's halt", _gfx.HaltMicroEngines);
             bool quiet = failed.Count == 0;
+            if (_smu?.Unanswered == true)
+                failed.Add("a message the SMU never answered");
             _log.Line("amdgpu: engines: no PrepareMp1ForUnload (GPU-Device-Bringup §8); the core stays powered, its RLC running");
             if (_tmrRegistered && _psp.HasRing)
                 Step("DESTROY_TMR", () =>
@@ -502,7 +537,7 @@ namespace OsNet.Drivers.Amd
         /// <summary>The engines' state, a line each.</summary>
         public IEnumerable<string> Describe()
         {
-            yield return $"engines: {(Running ? "running" : "stopped, left " + Left)}; found {_options.Previous}{(Reinitialised ? ", re-initialised (mode-2 reset)" : "")}";
+            yield return $"engines: {(Running ? "running" : "stopped, left " + Left)}; found {_options.Previous}{(Reinitialised ? ", re-initialised" : "")}";
             if (_psp != null)
                 yield return $"psp: {(_psp.HasRing ? "ring at GPU 0x" + _ring.GpuAddress.ToString("x") : "no ring")}, {_psp.Commands} commands; TMR {TmrBytes >> 10} KiB at carve-out 0x{TmrOffset:x}; " +
                              $"{_loaded.Count} images ({string.Join(", ", _loaded.Select(l => l.Type))})";

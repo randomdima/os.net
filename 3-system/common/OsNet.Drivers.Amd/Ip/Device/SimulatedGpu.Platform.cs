@@ -12,7 +12,7 @@ namespace OsNet.Drivers.Amd
         /// <summary>What <c>LOAD_TOC</c> answers: amdgpu's default TMR, which the device's TOC may change.</summary>
         public uint TmrAnswer { get; set; } = 0x400000;
 
-        /// <summary>Whether <c>DESTROY_RINGS</c> clears <c>C2PMSG_71</c>; amdgpu's source does not say, so by default it stays.</summary>
+        /// <summary>Whether <c>DESTROY_RINGS</c> clears <c>C2PMSG_71</c>; on the 780M it stays (GPU-Device-Plan.md §10), the default.</summary>
         public bool DestroyClearsRingSize { get; set; }
 
         /// <summary>The PSP's answer status per command; absent is 0.</summary>
@@ -243,8 +243,11 @@ namespace OsNet.Drivers.Amd
                 case SmuMessage.GfxDeviceDriverReset:
                     if (argument != SmuV13_0_4.Mode2Reset)
                         return SmuResults.Failed;
+                    // The device's answer (GPU-Device-Plan.md §10): with no TMR to reload the IMU and RLC from, no answer.
+                    if (!TmrRegistered)
+                        return 0;
                     ModeTwoResets++;
-                    AutoloadRequested = false;
+                    // The PMFW has the PSP reload the IMU and RLC from the TMR (amdgpu_device_ip_suspend_phase2()'s comment).
                     ResetQueues();
                     if (GraphicsPowered)
                         PowerGraphics();
