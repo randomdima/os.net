@@ -14,7 +14,8 @@ namespace Admin;
 /// <remarks>
 /// A write streams into <c>PATH.part</c>, hashing as it goes, and renames it over <c>PATH</c> only once the body has
 /// all arrived: an upload cut short leaves the old file in place. The answer names the bytes and the SHA-256 written, for
-/// the client to compare with its own.
+/// the client to compare with its own, and how much of its time went to the file system (<c>writeMilliseconds</c>) rather
+/// than to waiting for the body.
 /// </remarks>
 internal static class FileRoutes
 {
@@ -66,28 +67,35 @@ internal static class FileRoutes
             limit.MaxRequestBodySize = null;            // Kestrel's 30 MB: an image is larger
         string partial = path + PartialSuffix;
         var clock = Stopwatch.StartNew();
+        var writing = new Stopwatch();
         long bytes = 0;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkBytes);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
             using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            writing.Start();
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
             await using (var file = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 0))
             {
+                writing.Stop();
                 int read;
                 while ((read = await context.Request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, context.RequestAborted)) > 0)
                 {
                     sha256.AppendData(buffer, 0, read);
+                    writing.Start();
                     await file.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted);
+                    writing.Stop();
                     bytes += read;
                 }
+                writing.Start();
             }
             File.Move(partial, path, overwrite: true);
+            writing.Stop();
             string hash = Convert.ToHexStringLower(sha256.GetHashAndReset());
-            long milliseconds = clock.ElapsedMilliseconds;
-            Console.WriteLine($"admin: wrote {path}: {bytes} bytes in {milliseconds} ms");
+            long milliseconds = clock.ElapsedMilliseconds, writeMilliseconds = writing.ElapsedMilliseconds;
+            Console.WriteLine($"admin: wrote {path}: {bytes} bytes in {milliseconds} ms, {writeMilliseconds} ms of it on {WritableRoot}");
             context.Response.ContentType = "application/json; charset=utf-8";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new { path, bytes, sha256 = hash, milliseconds }) + "\n");
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new { path, bytes, sha256 = hash, milliseconds, writeMilliseconds }) + "\n");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
         {

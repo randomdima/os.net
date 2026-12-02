@@ -271,7 +271,8 @@ namespace OsNet.Remote
             {
                 Upload upload = await client.PutAsync(local, remote, cancellationToken);
                 Console.WriteLine($"put {upload.Path}: {upload.Bytes} bytes, SHA-256 {upload.Sha256[..16]}… verified, " +
-                    $"{upload.Elapsed.TotalMilliseconds:F0} ms ({upload.MebibytesPerSecond:F1} MiB/s)");
+                    $"{upload.Elapsed.TotalMilliseconds:F0} ms ({upload.MebibytesPerSecond:F1} MiB/s)" +
+                    (upload.Writing is { } writing ? $", {writing.TotalMilliseconds:F0} ms of it writing /disk" : ""));
             }
         }
 

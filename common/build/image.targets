@@ -131,7 +131,10 @@
     <Exec Command="&quot;$(Dotnet)&quot; $(MetadataGen) --out=$(Metadata) --references=$(FrameworkPack)/lib/net11.0 @(_Framework, ' ') @(ImageAssembly, ' ') @(_DiskAspNet, ' ')" />
   </Target>
 
-  <!-- Data disk (virtio-blk): a FAT32 file system with the disk's apps and the files the storage tests read. -->
+  <!-- Data disk (virtio-blk; the device images' RAM disk): a FAT32 file system with the disk's apps and the files the
+       storage tests read. 256 MiB, so the device's /disk holds its own files (about 47 MiB), a reload image (about 52 MiB)
+       with the .part of its largest file beside it, the code cache and uploads; 128 MiB ran out (Tech-Debt S97). 2 KiB
+       clusters (-s 4), the largest FAT32 allows at this size: a quarter of the allocations and FAT of 512-byte ones. -->
   <Target Name="DataDisk" DependsOnTargets="ImageItems;DiskAspNetList"
           Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
           Outputs="$(DataDisk)">
@@ -140,7 +143,7 @@
       <_Mcopy>mcopy -i $(DataDisk)</_Mcopy>
     </PropertyGroup>
     <Delete Files="$(DataDisk)" />
-    <Exec Command="mkfs.fat -C -F 32 -n OSNET $(DataDisk) 131072 &gt;/dev/null" />
+    <Exec Command="mkfs.fat -C -F 32 -s 4 -n OSNET $(DataDisk) 262144 &gt;/dev/null" />
     <Exec Command="mmd -i $(DataDisk) ::/docs ::/apps ::/apps/fonts ::/shared ::/shared/Microsoft.AspNetCore.App ::/pages" />
     <Exec Command="$(_Mcopy) @(DiskApp, ' ') @(DiskLib, ' ') @(DiskUi, ' ') @(DiskCompiler, ' ') @(DiskAspNetApp, ' ') @(DiskAppManifest, ' ') ::/apps/" />
     <Exec Command="$(_Mcopy) @(UiFont, ' ') ::/apps/fonts/" />

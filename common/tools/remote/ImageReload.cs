@@ -188,6 +188,7 @@ namespace OsNet.Remote
             List<string> changed = sums.Where(file => EveryFile || there?.GetValueOrDefault(file.Key) != file.Value)
                 .Select(file => file.Key).Order(StringComparer.Ordinal).ToList();
             long bytes = 0;
+            TimeSpan? writing = TimeSpan.Zero;
             if (changed.Count > 0 || there == null || there.Count != sums.Count)
             {
                 if (thereText != null)
@@ -196,12 +197,14 @@ namespace OsNet.Remote
                 {
                     Upload upload = await client.PutAsync(Path.Combine(image, path), $"{remote}/{path}", cancellationToken);
                     bytes += upload.Bytes;
+                    writing += upload.Writing;
                 }
             }
             double seconds = clock.Elapsed.TotalSeconds;
             output.WriteLine(FormattableString.Invariant(
                 $"upload: {seconds:F2} s, {changed.Count} of {sums.Count} files sent to {remote} ({bytes / 1048576.0:F1} MiB, {bytes / 1048576.0 / Math.Max(seconds, 1e-3):F1} MiB/s), ") +
-                $"{sums.Count - changed.Count} unchanged");
+                $"{sums.Count - changed.Count} unchanged" +
+                (writing is { } written ? FormattableString.Invariant($"; {written.TotalSeconds:F2} s of it writing /disk") : ""));
         }
 
         /// <summary>

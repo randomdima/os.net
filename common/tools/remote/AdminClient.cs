@@ -28,7 +28,8 @@ namespace OsNet.Remote
     }
 
     /// <summary>One file written by <c>PUT /files/PATH</c>, as the machine and this side counted it.</summary>
-    internal sealed record Upload(string Path, long Bytes, string Sha256, TimeSpan Elapsed)
+    /// <param name="Writing">The machine's time in its file system, the rest being the body's transfer; null from an admin service older than it.</param>
+    internal sealed record Upload(string Path, long Bytes, string Sha256, TimeSpan Elapsed, TimeSpan? Writing)
     {
         public double MebibytesPerSecond => Bytes / 1048576.0 / Math.Max(Elapsed.TotalSeconds, 1e-6);
     }
@@ -155,7 +156,9 @@ namespace OsNet.Remote
             string sha256 = answer.RootElement.GetProperty("sha256").GetString();
             if (bytes != length || sha256 != expected)
                 throw new RemoteFailure(ExitCodes.Transport, $"{remote}: the machine wrote {bytes} bytes with SHA-256 {sha256}; sent {length} bytes with {expected}");
-            return new Upload(remote, bytes, sha256, clock.Elapsed);
+            TimeSpan? writing = answer.RootElement.TryGetProperty("writeMilliseconds", out JsonElement written)
+                ? TimeSpan.FromMilliseconds(written.GetInt64()) : null;
+            return new Upload(remote, bytes, sha256, clock.Elapsed, writing);
         }
 
         /// <summary><c>GET /files/PATH</c> into <paramref name="destination"/>; the bytes copied.</summary>

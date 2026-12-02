@@ -22,7 +22,12 @@ namespace OsNet.Storage
         private const int SlotBytes = 32;
         private const int MaxNameLength = 255;
 
-        private uint _nextFreeHint = 2;
+        /// <summary>
+        /// Where the search for a free cluster starts: past the last one allocated, never moved back when clusters are freed
+        /// (as FAT32's FSInfo hint and Linux's vfat keep it), so a search passes each used cluster once per lap of the volume
+        /// rather than once per allocation after a file is replaced (Tech-Debt S97).
+        /// </summary>
+        private uint _nextFreeCluster;
         private bool _fsInfoInvalidated;
 
         /// <summary>An operation the volume refuses, with the errno the file ABI reports.</summary>
@@ -212,9 +217,10 @@ namespace OsNet.Storage
 
         private void FreeSlots(Entry entry)
         {
-            var freed = new byte[1] { EntryFree };
+            byte[] slots = ReadDirectory(entry.DirectoryCluster).AsSpan(entry.SlotOffset, entry.SlotCount * SlotBytes).ToArray();
             for (int slot = 0; slot < entry.SlotCount; slot++)
-                WriteDirectoryBytes(entry.DirectoryCluster, entry.SlotOffset + slot * SlotBytes, freed);
+                slots[slot * SlotBytes] = EntryFree;
+            WriteDirectoryBytes(entry.DirectoryCluster, entry.SlotOffset, slots);
         }
 
         /// <summary>Removes a file, or an empty directory, and frees its clusters.</summary>
@@ -301,19 +307,16 @@ namespace OsNet.Storage
         /// <summary>Rewrites the short entry's first cluster, size and modification time.</summary>
         private Entry UpdateEntry(Entry file, uint firstCluster, uint size)
         {
-            FlushFat();
-            (ulong sector, int offset) = Locate(file.DirectoryCluster, file.ShortSlotOffset);
-            var bytes = new byte[_bytesPerSector];
-            _device.Read(sector, bytes);
+            var slot = new byte[SlotBytes];
+            ReadDirectory(file.DirectoryCluster).AsSpan(file.ShortSlotOffset, SlotBytes).CopyTo(slot);
             (ushort date, ushort time) = FatNow();
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 20), (ushort)(firstCluster >> 16));
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 26), (ushort)firstCluster);
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 28), size);
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 22), time);
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 24), date);
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 18), date);          // last access date
-            _device.Write(sector, bytes);
-            _directories.Remove(file.DirectoryCluster);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.AsSpan(20), (ushort)(firstCluster >> 16));
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.AsSpan(26), (ushort)firstCluster);
+            BinaryPrimitives.WriteUInt32LittleEndian(slot.AsSpan(28), size);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.AsSpan(22), time);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.AsSpan(24), date);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.AsSpan(18), date);          // last access date
+            WriteDirectoryBytes(file.DirectoryCluster, file.ShortSlotOffset, slot);
             return new Entry(file.Name, file.IsDirectory, file.IsReadOnly, firstCluster, size, UnixNow(), file.DirectoryCluster,
                 file.SlotOffset, file.SlotCount);
         }
@@ -321,38 +324,57 @@ namespace OsNet.Storage
         // ---- clusters ----
 
         /// <summary>
-        /// Sets a FAT entry in the cached sector (one read, none when cached). Every copy of the sector is written when another
-        /// is cached or before a directory entry is (<see cref="FlushFat"/>): an operation's FAT changes reach the disk before
-        /// the entry that uses them, a sector at a time rather than an entry at a time (Tech-Debt S5).
+        /// Sets a FAT entry in the cache. The changed sectors are written to every copy before a directory entry is
+        /// (<see cref="FlushFat"/>): an operation's FAT changes reach the disk before the entry that uses them, a sector at a
+        /// time rather than an entry at a time (Tech-Debt S5).
         /// </summary>
         private void SetFat(uint cluster, uint value)
         {
             InvalidateFsInfo();
-            ulong byteOffset = (ulong)cluster * (_fat32 ? 4UL : 2UL);
-            ulong sectorInFat = byteOffset / (ulong)_bytesPerSector;
-            int offset = (int)(byteOffset % (ulong)_bytesPerSector);
-            LoadFatSector(_fatStart + sectorInFat);
+            Span<byte> entry = FatEntry(cluster);
             if (_fat32)
             {
-                uint reserved = BinaryPrimitives.ReadUInt32LittleEndian(_fatSector.AsSpan(offset)) & 0xF000_0000;     // the top 4 bits are not ours
-                BinaryPrimitives.WriteUInt32LittleEndian(_fatSector.AsSpan(offset), reserved | (value & 0x0FFF_FFFF));
+                uint reserved = BinaryPrimitives.ReadUInt32LittleEndian(entry) & 0xF000_0000;     // the top 4 bits are not ours
+                BinaryPrimitives.WriteUInt32LittleEndian(entry, reserved | (value & 0x0FFF_FFFF));
             }
             else
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(_fatSector.AsSpan(offset), (ushort)value);
+                BinaryPrimitives.WriteUInt16LittleEndian(entry, (ushort)value);
             }
-            _fatSectorDirty = true;
+            uint sector = FatSectorIndex(cluster);
+            if (!_fatSectorDirty[sector])
+            {
+                _fatSectorDirty[sector] = true;
+                _dirtyFatSectors.Add(sector);
+            }
         }
 
-        /// <summary>Writes the cached FAT sector to every copy if it changed.</summary>
+        /// <summary>Writes the changed FAT sectors to every copy.</summary>
         private void FlushFat()
         {
-            if (!_fatSectorDirty)
+            if (_dirtyFatSectors.Count == 0)
                 return;
-            ulong sectorInFat = _fatSectorCached - _fatStart;
-            for (int copy = 0; copy < _fats; copy++)
-                _device.Write(_fatStart + (ulong)copy * _fatSize + sectorInFat, _fatSector);
-            _fatSectorDirty = false;
+            _dirtyFatSectors.Sort();
+            foreach (uint sector in _dirtyFatSectors)
+            {
+                for (int copy = 0; copy < _fats; copy++)
+                    _device.Write(_fatStart + (ulong)copy * _fatSize + sector, _fatSectors[sector]);
+                _fatSectorDirty[sector] = false;
+            }
+            _dirtyFatSectors.Clear();
+        }
+
+        /// <summary>FAT32's FSInfo hint for where free clusters start, when the sector is valid; else the first cluster.</summary>
+        private uint FsInfoNextFree()
+        {
+            if (_fsInfoSector == 0)
+                return 2;
+            var bytes = new byte[_bytesPerSector];
+            _device.Read(_fsInfoSector, bytes);
+            uint hint = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(492));
+            bool valid = BinaryPrimitives.ReadUInt32LittleEndian(bytes) == 0x4161_5252                 // "RRaA"
+                && BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(484)) == 0x6141_7272;           // "rrAa"
+            return valid && hint >= 2 && hint - 2 < _clusterCount ? hint : 2;
         }
 
         /// <summary>Takes a free cluster, ends the chain there, and links it after <paramref name="previous"/> (0: none).</summary>
@@ -360,14 +382,14 @@ namespace OsNet.Storage
         {
             for (uint scanned = 0; scanned < _clusterCount; scanned++)
             {
-                uint candidate = 2 + (_nextFreeHint - 2 + scanned) % _clusterCount;
+                uint candidate = 2 + (_nextFreeCluster - 2 + scanned) % _clusterCount;
                 if (NextCluster(candidate) != FreeCluster)
                     continue;
                 SetFat(candidate, EndOfChain);
                 if (previous != 0)
                     SetFat(previous, candidate);
-                _nextFreeHint = candidate + 1;
-                _directories.Remove(candidate);             // a directory that once started here is gone
+                _nextFreeCluster = candidate + 1;
+                ForgetDirectory(candidate);             // a directory that once started here is gone
                 if (zero)
                     _device.Write(ClusterSector(candidate), new byte[ClusterBytes]);
                 return candidate;
@@ -381,8 +403,6 @@ namespace OsNet.Storage
             {
                 uint next = NextCluster(cluster);
                 SetFat(cluster, FreeCluster);
-                if (cluster < _nextFreeHint)
-                    _nextFreeHint = cluster;
                 cluster = next;
             }
         }
@@ -416,21 +436,22 @@ namespace OsNet.Storage
             return (ClusterSector(cluster) + (ulong)(inCluster / _bytesPerSector), inCluster % _bytesPerSector);
         }
 
+        private void ForgetDirectory(uint firstCluster)
+        {
+            _directories.Remove(firstCluster);
+            _directoryBytes.Remove(firstCluster);
+        }
+
+        /// <summary>Changes a directory's cached bytes and writes the sectors they fall in, after the FAT changes they may use.</summary>
         private void WriteDirectoryBytes(uint directoryCluster, int offset, ReadOnlySpan<byte> bytes)
         {
             FlushFat();
             _directories.Remove(directoryCluster);
-            var sectorBytes = new byte[_bytesPerSector];
-            int done = 0;
-            while (done < bytes.Length)
-            {
-                (ulong sector, int inSector) = Locate(directoryCluster, offset + done);
-                int chunk = Math.Min(_bytesPerSector - inSector, bytes.Length - done);
-                _device.Read(sector, sectorBytes);
-                bytes.Slice(done, chunk).CopyTo(sectorBytes.AsSpan(inSector));
-                _device.Write(sector, sectorBytes);
-                done += chunk;
-            }
+            byte[] contents = ReadDirectory(directoryCluster);
+            bytes.CopyTo(contents.AsSpan(offset));
+            // Clusters are whole sectors, so a sector's bytes in the contents are the sector on the disk.
+            for (int start = offset - offset % _bytesPerSector; start < offset + bytes.Length; start += _bytesPerSector)
+                _device.Write(Locate(directoryCluster, start).Sector, contents.AsSpan(start, _bytesPerSector));
         }
 
         /// <summary>The offset of <paramref name="count"/> consecutive free slots, growing the directory if needed.</summary>
@@ -460,7 +481,7 @@ namespace OsNet.Storage
             int grown = data.Length;
             for (int added = 0; added * ClusterBytes < count * SlotBytes; added++)
                 last = AllocateCluster(last, zero: true);
-            _directories.Remove(directoryCluster);
+            ForgetDirectory(directoryCluster);
             // A free run that reached the old end continues into the new clusters.
             int trailingFree = 0;
             for (int offset = data.Length - SlotBytes; offset >= 0 && (data[offset] == EntryFree || data[offset] == 0); offset -= SlotBytes)

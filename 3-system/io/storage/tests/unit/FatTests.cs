@@ -91,10 +91,75 @@ public sealed class FatTests : IDisposable
     }
 
     /// <summary>The image as the driver left it passes fsck.fat.</summary>
-    private void AssertConsistent()
+    private void AssertConsistent(byte[] image = null)
     {
-        File.WriteAllBytes(_imagePath, _image);
+        File.WriteAllBytes(_imagePath, image ?? _image);
         Run("fsck.fat", "-n", _imagePath);
+    }
+
+    /// <summary>The fixture's image with a file of <paramref name="bytes"/> zeros copied in by mtools, as a new disk.</summary>
+    private MemoryBlockDevice WithFiller(long bytes, out byte[] image)
+    {
+        string filler = Path.Combine(_directory, "filler.bin");
+        using (FileStream file = File.Create(filler))
+            file.SetLength(bytes);
+        Run("mcopy", "-i", _imagePath, filler, "::/filler.bin");
+        image = File.ReadAllBytes(_imagePath);
+        return new MemoryBlockDevice(image);
+    }
+
+    /// <summary>
+    /// Uploads into one directory as the admin service's <c>PUT /files</c> does (a <c>.part</c> file written in pieces,
+    /// then renamed over the name), on a volume three quarters full, until the directory's clusters lie scattered among
+    /// its files': the device requests per file stay as few for the last file as for the first. With one cached FAT
+    /// sector and directories read from the disk at every lookup, each file cost a walk of its directory's chain, a FAT
+    /// sector per cluster, several times per write, and the reload image's upload made 159,219 requests (Tech-Debt S97).
+    /// </summary>
+    [Fact]
+    public void UploadsIntoAFilledVolumeInFewRequestsPerFile()
+    {
+        MemoryBlockDevice device = WithFiller(30L * 1024 * 1024, out byte[] image);
+        var files = new Vfs();
+        files.Mount(new FatFileSystem(FatVolume.Mount(device)!, "disk", device: 2).Root);
+        Assert.Equal(0, files.Resolve("/disk", out _)!.Create("upload", directory: true, out VfsNode upload));
+        var data = new byte[20_000];
+        new Random(9).NextBytes(data);
+        var perFile = new List<int>();
+        for (int round = 0; round < 2; round++)
+        {
+            for (int i = 0; i < 60; i++)
+            {
+                int before = device.Requests;
+                string name = $"System.Some.Assembly.Number{i}.dll";
+                Assert.Equal(0, upload.Create(name + ".part", directory: false, out VfsNode part));
+                for (int offset = 0; offset < data.Length; offset += 4096)
+                    Assert.Equal(0, part.Write(offset, data.AsSpan(offset, Math.Min(4096, data.Length - offset))));
+                Assert.Equal(0, part.MoveTo(upload, name));
+                perFile.Add(device.Requests - before);
+            }
+        }
+        Assert.True(perFile.Max() <= 60, $"requests per file: first {perFile[0]}, most {perFile.Max()}, last {perFile[^1]}");
+
+        var back = new byte[data.Length];
+        Assert.Equal(data.Length, files.Resolve("/disk/upload/System.Some.Assembly.Number59.dll", out _)!.Read(0, back));
+        Assert.True(back.AsSpan().SequenceEqual(data));
+        AssertConsistent(image);
+    }
+
+    /// <summary>
+    /// A fresh mount of a full volume finds free space where FAT32's FSInfo says it starts, instead of reading the FAT's
+    /// entries for every used cluster before its first allocation.
+    /// </summary>
+    [Fact]
+    public void FirstWriteAfterMountStartsAtTheFreeSpaceHint()
+    {
+        MemoryBlockDevice device = WithFiller(30L * 1024 * 1024, out byte[] image);
+        FatVolume volume = FatVolume.Mount(device)!;
+        int before = device.Requests;
+        FatVolume.Entry file = volume.Create(volume.Root, "after.bin", isDirectory: false);
+        volume.Write(file, 0, new byte[3000]);
+        Assert.True(device.Requests - before <= 20, $"{device.Requests - before} requests for a first small file");
+        AssertConsistent(image);
     }
 
     [Fact]

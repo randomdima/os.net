@@ -12,6 +12,11 @@ namespace OsNet.Storage
     /// Format"): BPB, cluster chains, and directories with long file names. Reading here; writing in
     /// FatVolume.Write.cs. One lock serialises all operations on the volume.
     /// </summary>
+    /// <remarks>
+    /// The FAT and the directories' bytes are cached for the volume's life and written through, so the volume must be its
+    /// device's only writer while mounted: a second volume over the same device sees the disk as of each operation's end,
+    /// but neither sees what the other writes.
+    /// </remarks>
     public sealed partial class FatVolume
     {
         private const byte AttributeReadOnly = 0x01;
@@ -34,13 +39,23 @@ namespace OsNet.Storage
         private readonly int _fats;
         private readonly uint _fatSize;
         private readonly ulong _fsInfoSector;       // FAT32: the FSInfo sector, 0 if none
-        private readonly byte[] _fatSector;
-        private ulong _fatSectorCached = ulong.MaxValue;
-        /// <summary>The cached FAT sector has changes not yet on the disk.</summary>
-        private bool _fatSectorDirty;
+        /// <summary>
+        /// The first FAT's sectors by index, each read once on first use and kept for the volume's life (at most the FAT's
+        /// size: 4 bytes a cluster on FAT32). Walking a chain or searching for a free cluster then costs no device request;
+        /// with one cached sector, a directory's scattered chain and a file's growing tail took turns evicting each other.
+        /// </summary>
+        private readonly byte[][] _fatSectors;
+        /// <summary>Indexes into <see cref="_fatSectors"/> changed since the last <see cref="FlushFat"/>, and the same as flags.</summary>
+        private readonly List<uint> _dirtyFatSectors = new List<uint>();
+        private readonly bool[] _fatSectorDirty;
         private readonly byte[] _clusterBuffer;
         /// <summary>Parsed directories by first cluster; dropped whenever the directory's bytes change.</summary>
         private readonly Dictionary<uint, List<Entry>> _directories = new Dictionary<uint, List<Entry>>();
+        /// <summary>
+        /// Directories' bytes by first cluster, as on the disk: changes are written through (<see cref="WriteDirectoryBytes"/>),
+        /// so creating or renaming a file reads its directory once rather than at every lookup, name check and slot search.
+        /// </summary>
+        private readonly Dictionary<uint, byte[]> _directoryBytes = new Dictionary<uint, byte[]>();
         private readonly Lock _lock = new Lock();
 
         private FatVolume(IBlockDevice device, byte[] boot, TimeProvider clock)
@@ -74,7 +89,9 @@ namespace OsNet.Storage
             _fatSize = fatSize;
             ushort fsInfo = _fat32 ? BinaryPrimitives.ReadUInt16LittleEndian(boot.AsSpan(48)) : (ushort)0;
             _fsInfoSector = fsInfo is 0 or 0xFFFF ? 0UL : fsInfo;
-            _fatSector = new byte[_bytesPerSector];
+            _fatSectors = new byte[fatSize][];
+            _fatSectorDirty = new bool[fatSize];
+            _nextFreeCluster = FsInfoNextFree();
             _clusterBuffer = new byte[ClusterBytes];
         }
 
@@ -326,21 +343,28 @@ namespace OsNet.Storage
         }
 
         /// <summary>A directory's contents: FAT16's fixed root when <paramref name="firstCluster"/> is 0, else its cluster chain.</summary>
+        /// <remarks>The array is the cache's: callers must not change it.</remarks>
         private byte[] ReadDirectory(uint firstCluster)
         {
+            if (_directoryBytes.TryGetValue(firstCluster, out byte[] cached))
+                return cached;
+            byte[] data;
             if (!_fat32 && firstCluster == 0)
             {
-                var root = new byte[_rootSectors * _bytesPerSector];
-                _device.Read(_rootStart, root);
-                return root;
+                data = new byte[_rootSectors * _bytesPerSector];
+                _device.Read(_rootStart, data);
             }
-            int clusters = 0;
-            for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster))
-                clusters++;
-            var data = new byte[clusters * ClusterBytes];
-            int offset = 0;
-            for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster), offset += ClusterBytes)
-                _device.Read(ClusterSector(cluster), data.AsSpan(offset, ClusterBytes));
+            else
+            {
+                int clusters = 0;
+                for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster))
+                    clusters++;
+                data = new byte[clusters * ClusterBytes];
+                int offset = 0;
+                for (uint cluster = firstCluster; !IsEndOfChain(cluster); cluster = NextCluster(cluster), offset += ClusterBytes)
+                    _device.Read(ClusterSector(cluster), data.AsSpan(offset, ClusterBytes));
+            }
+            _directoryBytes[firstCluster] = data;
             return data;
         }
 
@@ -350,23 +374,31 @@ namespace OsNet.Storage
 
         private uint NextCluster(uint cluster)
         {
-            ulong byteOffset = (ulong)cluster * (_fat32 ? 4UL : 2UL);
-            ulong sector = _fatStart + byteOffset / (ulong)_bytesPerSector;
-            int offset = (int)(byteOffset % (ulong)_bytesPerSector);
-            LoadFatSector(sector);
-            return _fat32 ? BinaryPrimitives.ReadUInt32LittleEndian(_fatSector.AsSpan(offset)) & 0x0FFF_FFFF
-                : BinaryPrimitives.ReadUInt16LittleEndian(_fatSector.AsSpan(offset));
+            Span<byte> entry = FatEntry(cluster);
+            return _fat32 ? BinaryPrimitives.ReadUInt32LittleEndian(entry) & 0x0FFF_FFFF : BinaryPrimitives.ReadUInt16LittleEndian(entry);
         }
 
-        /// <summary>Makes <see cref="_fatSector"/> hold sector <paramref name="sector"/> of the first FAT.</summary>
-        private void LoadFatSector(ulong sector)
+        /// <summary>The cached bytes of <paramref name="cluster"/>'s entry in the first FAT.</summary>
+        private Span<byte> FatEntry(uint cluster)
         {
-            if (sector == _fatSectorCached)
-                return;
-            FlushFat();
-            _fatSectorCached = ulong.MaxValue;
-            _device.Read(sector, _fatSector);
-            _fatSectorCached = sector;
+            int entryBytes = _fat32 ? 4 : 2;
+            int offset = (int)((ulong)cluster * (ulong)entryBytes % (ulong)_bytesPerSector);
+            return FatSector(FatSectorIndex(cluster)).AsSpan(offset, entryBytes);
+        }
+
+        private uint FatSectorIndex(uint cluster) => (uint)((ulong)cluster * (_fat32 ? 4UL : 2UL) / (ulong)_bytesPerSector);
+
+        /// <summary>Sector <paramref name="index"/> of the first FAT, read on first use.</summary>
+        private byte[] FatSector(uint index)
+        {
+            byte[] sector = _fatSectors[index];
+            if (sector == null)
+            {
+                sector = new byte[_bytesPerSector];
+                _device.Read(_fatStart + index, sector);
+                _fatSectors[index] = sector;
+            }
+            return sector;
         }
 
         /// <summary>Case-insensitive for ASCII letters, exact otherwise, as names compare on the disk.</summary>

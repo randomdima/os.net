@@ -406,7 +406,8 @@ namespace OsNet.Host
             disk.Write(last, pattern);
             var back = new byte[pattern.Length];
             disk.Read(last, back);
-            return Task.FromResult(disk.SectorCount == 128UL * 1024 * 1024 / 512 && signature && back.AsSpan().SequenceEqual(pattern));
+            bool dataDiskSize = disk.SectorCount == 256UL * 1024 * 1024 / 512;              // common/build/image.targets' DataDisk
+            return Task.FromResult(dataDiskSize && signature && back.AsSpan().SequenceEqual(pattern));
         }
 
         /// <summary>A large transfer goes out as several requests at once, completed by MSI-X interrupts.</summary>
