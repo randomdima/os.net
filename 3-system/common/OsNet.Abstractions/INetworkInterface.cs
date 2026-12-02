@@ -28,6 +28,16 @@ namespace OsNet.Devices
         bool LinkUp { get; }
     }
 
+    /// <summary>An interface whose hardware can be started again, for a receive path or link that stalled (Remote-Diagnostics-Plan.md A7).</summary>
+    public interface INetworkReset
+    {
+        /// <summary>
+        /// Asks for the controller to be reset and brought up again (rings refilled, the link negotiated anew); returns at
+        /// once, the reset following on the interface's own thread. Frames in flight are lost; the address is kept.
+        /// </summary>
+        void RequestReset();
+    }
+
     /// <summary>An interface that counts what it did and what its hardware saw (the shell's <c>net</c>).</summary>
     public interface INetworkCounters
     {

@@ -29,8 +29,9 @@
     <_TestCmdline Condition="'$(Cmdline)' != ''">$(_TestCmdline) $(Cmdline)</_TestCmdline>
     <!-- The images people use start the admin service (Remote-Diagnostics-Plan.md A1, 4-apps/web/Admin) from /disk;
          the tiers' own do not, so it adds nothing to their runs and timings. A Cmdline with an Apps.Start of its own
-         replaces this one: list admin in it to keep the service. -->
-    <_HostCmdline>Apps.Start=admin</_HostCmdline>
+         replaces this one: list admin in it to keep the service. The host restarts the service when it ends or stops
+         answering its health check (Remote-Diagnostics-Plan.md A7, OsNet.Host's AppSupervisor). -->
+    <_HostCmdline>Apps.Start=admin Apps.Supervise=admin@8081/health</_HostCmdline>
     <_HostCmdline Condition="'$(Cmdline)' != ''">$(_HostCmdline) $(Cmdline)</_HostCmdline>
     <!-- The system test drives the normal image; its one option makes the shell give up after two failures, not three. -->
     <_SystemCmdline>Shell.MaxFailures=2</_SystemCmdline>
@@ -49,6 +50,10 @@
     <_DeviceSuitesCmdline Condition="'$(Cmdline)' != ''">$(_DeviceSuitesCmdline) $(Cmdline)</_DeviceSuitesCmdline>
     <_DeviceRebootCmdline>test tests=time. test.hold=10 test.end=reboot</_DeviceRebootCmdline>
     <_DeviceRebootCmdline Condition="'$(Cmdline)' != ''">$(_DeviceRebootCmdline) $(Cmdline)</_DeviceRebootCmdline>
+    <!-- Every boot of the device runs the watchdogs, the stick's own included (Remote-Diagnostics-Plan.md A7): no one is
+         there to see a hang, and no power control ends one. Last, so a Cmdline's watchdog= wins (the nucleus takes a
+         name's first value); a reload from these boots carries it to the new one (ImageReload). The QEMU images keep it off. -->
+    <_DeviceWatchdog>watchdog=10</_DeviceWatchdog>
   </PropertyGroup>
 
   <ItemGroup>
@@ -172,9 +177,9 @@
     <BootIso Include="device" Path="$(DeviceIso)" Menu="true" Timeout="5" DefaultEntry="1" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
     <BootIso Include="device-suites" Path="$(DeviceSuitesIso)" Menu="true" Timeout="0" DefaultEntry="2" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
     <BootIso Include="device-reboot" Path="$(DeviceRebootIso)" Menu="true" Timeout="0" DefaultEntry="3" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
-    <DeviceMenuEntry Include="os.net" CommandLine="$(_HostCmdline)" />
-    <DeviceMenuEntry Include="os.net kernel suites, then power off" CommandLine="$(_DeviceSuitesCmdline)" />
-    <DeviceMenuEntry Include="os.net reboot test" CommandLine="$(_DeviceRebootCmdline)" />
+    <DeviceMenuEntry Include="os.net" CommandLine="$(_HostCmdline) $(_DeviceWatchdog)" />
+    <DeviceMenuEntry Include="os.net kernel suites, then power off" CommandLine="$(_DeviceSuitesCmdline) $(_DeviceWatchdog)" />
+    <DeviceMenuEntry Include="os.net reboot test" CommandLine="$(_DeviceRebootCmdline) $(_DeviceWatchdog)" />
   </ItemGroup>
 
   <!-- The ISO named Iso: its paths, and its Limine configuration, rewritten only when its command line changes, so the

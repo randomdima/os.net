@@ -18,6 +18,7 @@
     <Compile Include="../diagnostics/BootRecordFormat.cs" Link="Kernel/Diagnostics/BootRecordFormat.cs" />
     <Compile Include="../diagnostics/WatchdogPolicy.cs" Link="Kernel/Diagnostics/WatchdogPolicy.cs" />
     <Compile Include="../../devices/capabilities/FchWatchdogBits.cs" Link="Kernel/Platform/FchWatchdogBits.cs" />
+    <Compile Include="../../devices/capabilities/I6300EsbBits.cs" Link="Kernel/Platform/I6300EsbBits.cs" />
     <Compile Include="../../machine/acpi/Fadt.cs" Link="Kernel/Platform/Acpi/Fadt.cs" />
     <Compile Include="../../machine/acpi/SleepPackage.cs" Link="Kernel/Platform/Acpi/SleepPackage.cs" />
     <Compile Include="../../machine/acpi/MadtLayout.cs" Link="Kernel/Platform/Acpi/MadtLayout.cs" />

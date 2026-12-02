@@ -14,6 +14,7 @@ const string Usage = """
     os.net admin service (no authentication: trusted LAN only)
       GET  /                   the admin page, for a browser (Accept: text/html); these routes otherwise
       GET  /api                these routes
+      GET  /health             "ok" and the boot ID: what the host's supervision checks
       GET  /status             the machine's state as JSON: boot ID, CPUs, memory, GC, uptime, devices, network, apps,
                                the log's errors so far
       GET  /log?from=N         the log's history from position N (default: the oldest kept), as text; X-Log-Start,
@@ -82,6 +83,9 @@ app.MapGet("/", async context =>
 });
 
 app.MapGet("/api", () => Usage);
+
+// The host's supervision asks here (Apps.Supervise=admin@8081/health): an answer means Kestrel and routing still serve.
+app.MapGet("/health", () => $"ok {bootId}\n");
 
 app.MapGet("/status", async context =>
 {

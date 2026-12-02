@@ -51,8 +51,15 @@ namespace OsNet.SystemTest
 
         /// <param name="remote">osnet-remote against the admin service's forward.</param>
         /// <param name="images">The build's reload images (build/reload): run, and the corrupt-sum and corrupt-elf the tier's disk also holds.</param>
-        public static void Run(Machine machine, double coldBootSeconds, RemoteClient remote, string images, List<string> failures, bool survivalOnly = false)
+        /// <param name="only">"a6": only <see cref="Survival"/>; "a7": only <see cref="Recovery"/>; null: everything.</param>
+        public static void Run(Machine machine, double coldBootSeconds, RemoteClient remote, string images, List<string> failures, string only = null)
         {
+            if (only == "a7")
+            {
+                Recovery(machine, failures);
+                return;
+            }
+            bool survivalOnly = only == "a6";
             if (remote == null)
             {
                 failures.Add("--reload needs --remote=CLIENT (osnet-remote.dll)");
@@ -121,7 +128,7 @@ namespace OsNet.SystemTest
                 Check(machine, "net", [$"address {address} "], failures);
                 Check(machine, "ls /disk/cache/apps", ["hello.jitcache"], failures);
                 // Its last 64 KiB: a suites boot's start has scrolled out, its last words are the reload that ended it.
-                PreviousLog(machine, n.ToString(CultureInfo.InvariantCulture), ["os.net: the previous boot's log", $"reload: command line: Apps.Start=admin reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
+                PreviousLog(machine, n.ToString(CultureInfo.InvariantCulture), ["os.net: the previous boot's log", $"reload: command line: Apps.Start=admin Apps.Supervise=admin@8081/health reload.boot={n} ", $"marker={n}", "os.net: reloading"], failures);
                 Check(machine, "confirm", ["reload: boot confirmed"], failures);
                 Check(machine, "start httpd", ["httpd"], failures);
                 string after = TryGet(machine.HostPort);
@@ -145,6 +152,111 @@ namespace OsNet.SystemTest
             string jumpToPrompt = JumpToPrompt(machine, timed);
             Console.WriteLine(FormattableString.Invariant($"reload-test: reload to the shell {reloadSeconds:F1} s ({jumpToPrompt}); cold boot to the shell {coldBootSeconds:F1} s"));
             Survival(machine, remote, imageSent: true, failures);
+            if (failures.Count == 0)
+                Recovery(machine, failures);
+        }
+
+        /// <summary>
+        /// A7, each layer firing on a reloaded boot (guarded: on trial) of the ISO's machine, which has an i6300esb for the
+        /// device's FCH watchdog: the admin service restarted after a stop and after failed health checks; a stalled receive
+        /// path ended by the interface's reset; a boot that stays unreachable resetting itself; a reset whose ways do nothing
+        /// ended by the hardware watchdog; and every CPU stopped, which only the hardware watchdog ends. Alone with the system
+        /// test's <c>--reload=a7</c>.
+        /// </summary>
+        public static void Recovery(Machine machine, List<string> failures)
+        {
+            double deadline = machine.Deadline;
+            machine.Deadline = Math.Min(deadline, Clock.Seconds + StepSeconds);
+            try
+            {
+                // The admin service and the network, supervised: a health check that cannot pass, and frames dropped from 5 s on.
+                int boot = ReloadIntoWithin(machine, $"reload {Image} --trial=600 marker=supervise Apps.Supervise=admin@8099/health Network.Test.StallReceive=5", "marker=supervise", failures);
+                if (boot < 0 || !Expect(machine, boot, "admin: listening", failures))
+                    return;
+                Check(machine, "watchdog", ["watchdog: on, 10 s;", "passing checks", "i6300esb: running"], failures);
+                double stopped = Clock.Seconds;
+                machine.Send("stop admin");
+                int stop = machine.Transcript.Length;
+                if (!Expect(machine, stop, "App admin ended; started again as", failures) || !Expect(machine, LastIndex(machine, "started again as"), "admin: listening", failures))
+                    return;
+                Console.WriteLine(FormattableString.Invariant($"reload-test: admin stopped, listening again {Clock.Seconds - stopped:F1} s later"));
+                if (!Expect(machine, boot, "no proof of reachability for", failures) || !Expect(machine, boot, "s after its reset", failures))
+                    return;
+                Console.WriteLine($"reload-test: {Line(machine, "no proof of reachability for")}; {Line(machine, "s after its reset")}");
+                if (!Expect(machine, boot, "health checks of http://127.0.0.1:8099/health failed in a row; restarting it", failures)
+                    || !Expect(machine, LastIndex(machine, "failed in a row"), "App admin ended; started again as", failures))
+                    return;
+                Console.WriteLine("reload-test: admin restarted after its failed health checks");
+
+                // Unreachable for good: the machine resets itself into the ISO, the cause sealed in its record.
+                int unreachable = machine.Transcript.Length;
+                machine.Send($"reload {Image} --trial=600 marker=unreachable Network.Test.StallReceive=5,stays Recovery.UnreachableSeconds=45");
+                if (!BackToTheIso(machine, "recovery: network: no proof of reachability for 45 s", unreachable, failures))
+                    return;
+                // Reloaded from the first reloaded boot: reload 2.
+                PreviousLog(machine, "unreachable", ["(reload 2): failed: recovery", "checksum ok: recovery: network: no proof of reachability for 45 s", "resetting the interface"], failures);
+
+                // An app that dies at every start (as the stick's admin.dll does under a newer image's metadata, §9 "A7 on the
+                // device"): five ends, then the machine resets into the ISO.
+                int crashLoop = machine.Transcript.Length;
+                machine.Send($"reload {Image} --trial=600 marker=crashloop Apps.Start=admin,fault Apps.Supervise=fault");
+                if (!BackToTheIso(machine, "recovery: apps: fault ended 5 times within 10 minutes", crashLoop, failures))
+                    return;
+                PreviousLog(machine, "crashloop", ["(reload 1): failed: recovery", "checksum ok: recovery: apps: fault ended 5 times"], failures);
+
+                // A reset whose ways do nothing: the hardware watchdog, armed by the reset itself, resets the machine.
+                boot = ReloadIntoWithin(machine, $"reload {Image} --trial=600 marker=backstop reboot.via=none reboot.backstop=10", "marker=backstop", failures);
+                if (boot < 0)
+                    return;
+                int reboot = machine.Transcript.Length;
+                machine.Send("reboot");
+                if (!BackToTheIso(machine, "only a hardware watchdog resets the machine now", reboot, failures))
+                    return;
+                Console.WriteLine($"reload-test: backstop: {Line(machine, "hardware watchdog armed for the reset")}");
+                if (!Expect(machine, LastIndex(machine, "only a hardware watchdog"), "it reset the machine last", failures))
+                    return;
+                PreviousLog(machine, "backstop", ["(reload 1): ended: reboot", "reboot.via=none", "i6300esb: hardware watchdog armed for the reset: 10 s"], failures);
+
+                // Every CPU stopped with interrupts off: the software watchdog cannot act, the hardware one resets after 30 s.
+                int all = machine.Transcript.Length;
+                machine.Send($"reload {Image} --trial=600 marker=hang-all hang=all");
+                double hung = 0;
+                if (machine.ReadUntil("every CPU stops"u8.ToArray(), start: all) != null)
+                    hung = Clock.Seconds;
+                if (!BackToTheIso(machine, "every CPU stops", all, failures))
+                    return;
+                Console.WriteLine(FormattableString.Invariant($"reload-test: hang=all: the ISO's shell {Clock.Seconds - hung:F1} s after the hang began"));
+                if (!Expect(machine, LastIndex(machine, "every CPU stops"), "it reset the machine last", failures))
+                    return;
+                PreviousLog(machine, "hang-all", ["reset while running, with no record of why", "every CPU stops"], failures);
+            }
+            finally
+            {
+                machine.Deadline = deadline;
+            }
+        }
+
+        private static bool Expect(Machine machine, int from, string text, List<string> failures)
+        {
+            if (machine.ReadUntil(Encoding.ASCII.GetBytes(text), start: from) != null)
+                return true;
+            failures.Add($"no '{text}' ({Tail(machine, from)})");
+            return false;
+        }
+
+        private static int LastIndex(Machine machine, string text) => machine.Transcript.LastIndexOf(Encoding.ASCII.GetBytes(text));
+
+        /// <summary>The transcript's last line holding <paramref name="text"/>.</summary>
+        private static string Line(Machine machine, string text)
+        {
+            int at = LastIndex(machine, text);
+            if (at < 0)
+                return "";
+            string rest = machine.Transcript.Ascii(at, Math.Min(machine.Transcript.Length, at + 400));
+            int start = machine.Transcript.Ascii(Math.Max(0, at - 200), at).LastIndexOf('\n');
+            string before = start < 0 ? "" : machine.Transcript.Ascii(Math.Max(0, at - 200), at)[(start + 1)..];
+            int end = rest.IndexOf('\n');
+            return (before + (end < 0 ? rest : rest[..end])).Trim();
         }
 
         /// <summary>

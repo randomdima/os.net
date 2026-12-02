@@ -80,6 +80,7 @@ namespace OsNet.Host
                     _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
                     _output.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
                     _output.WriteLine("  net         the network's configuration and counters");
+                    _output.WriteLine("  watchdog    the watchdogs: on or off, their passing checks, the hardware one's time left");
                     _output.WriteLine("  ping ADDR   send ICMP echo requests");
                     _output.WriteLine("  host NAME   resolve a name (DNS)");
                     _output.WriteLine("  exit        end this session (a new one starts)");
@@ -126,6 +127,9 @@ namespace OsNet.Host
                     return true;
                 case "status":
                     ShowStatus();
+                    return true;
+                case "watchdog":
+                    _output.WriteLine("  watchdog: " + Nucleus.WatchdogStatus());
                     return true;
                 case "sleep":
                     if (int.TryParse(argument, out int seconds) && seconds >= 0)
@@ -393,6 +397,10 @@ namespace OsNet.Host
             }
             _output.WriteLine($"  MAC {Convert.ToHexString(network.MacAddress).ToLowerInvariant()}, {network.Dropped} frames dropped");
             _output.WriteLine($"  address {IPv4.Format(network.Address)} mask {IPv4.Format(network.SubnetMask)} gateway {IPv4.Format(network.Gateway)} dns {IPv4.Format(network.DnsServer)}");
+            long reachableAt = network.ReachableAt;
+            _output.WriteLine($"  reachable: the gateway last answered a probe {(reachableAt < 0 ? "never" : $"{network.NowMilliseconds - reachableAt} ms ago")}; " +
+                $"{network.ProbesSent} gateway probes, {network.InterfaceResets} interface resets" +
+                (network.StalledFrames != 0 ? $", {network.StalledFrames} frames dropped by Network.Test.StallReceive" : ""));
             TcpCounters tcp = network.Tcp;
             _output.WriteLine($"  tcp: {tcp.DataSegmentsIn} data segments in, {tcp.OutOfOrderIn} out of order, {tcp.DuplicateIn} duplicate, " +
                 $"{tcp.BeyondWindowBytesIn} bytes beyond the window, {tcp.ChecksumErrors} checksum errors, {tcp.PausesIn} pauses of the sender " +

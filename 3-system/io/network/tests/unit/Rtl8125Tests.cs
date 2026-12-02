@@ -357,6 +357,28 @@ public sealed unsafe class Rtl8125Tests : IDisposable
         Assert.Equal(Rtl8125Chip.Interrupts, fake.Read32(Rtl8125Chip.InterruptMask));
     }
 
+    /// <summary>A reset asked from another thread (the network's supervision, A7) happens in the next service round.</summary>
+    [Fact]
+    public void ARequestedResetRestartsTheChipInTheNextRound()
+    {
+        var (fake, port, log) = StartedPort();
+        fake.SetPhyStatus(0x0012 | 0x0001, interrupt: true);
+        port.Service(null, 0);
+        Assert.True(port.LinkUp);
+        int resets = fake.Resets;
+        port.RequestReset();
+        Assert.Equal(0, port.Restarts);
+        port.Service(null, 10);
+        Assert.Equal(1, port.Restarts);
+        Assert.True(fake.Resets > resets);
+        Assert.False(port.LinkUp);                                          // negotiated again
+        Assert.Equal(Rtl8125Chip.Interrupts, fake.Read32(Rtl8125Chip.InterruptMask));
+        Assert.Contains(log.Lines, l => l.Contains("reset requested", StringComparison.Ordinal));
+        port.Service(null, 2000);
+        Assert.True(port.LinkUp);
+        Assert.Equal(1, port.Restarts);
+    }
+
     /// <summary>The tally block comes back by DMA as rge reads it, and the status bits for frames the chip could not take are counted.</summary>
     [Fact]
     public void TheChipsTallyAndLostFrameStatusAreCounted()

@@ -22,6 +22,8 @@ namespace OsNet.Kernel.Diagnostics
         Panic = 4,
         Watchdog = 5,
         TrialExpired = 6,
+        /// <summary>The host's supervision reset the machine (Remote-Diagnostics-Plan.md A7): the boot stayed unreachable.</summary>
+        Recovery = 7,
     }
 
     /// <summary>The boot record's first page (<see cref="BootRecordFormat"/>).</summary>
@@ -170,6 +172,7 @@ namespace OsNet.Kernel.Diagnostics
             BootCause.Panic => "panic",
             BootCause.Watchdog => "watchdog",
             BootCause.TrialExpired => "trial expired",
+            BootCause.Recovery => "recovery",
             _ => "unknown",
         };
 

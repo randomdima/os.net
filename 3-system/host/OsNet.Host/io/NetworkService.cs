@@ -31,6 +31,21 @@ namespace OsNet.Host
         public string PreviousAddress { get; set; }
 
         public DnsResolverOptions Dns { get; set; } = new DnsResolverOptions();
+
+        /// <summary>How long to wait between rounds of DHCP attempts, once a round got no answer and starting did not wait for one.</summary>
+        public int DhcpRetrySeconds { get; set; } = 30;
+
+        public NetworkTestOptions Test { get; set; } = new NetworkTestOptions();
+    }
+
+    /// <summary>The network's test switches (<c>Network.Test.…</c>), for the recovery tier (Remote-Diagnostics-Plan.md A7).</summary>
+    public sealed class NetworkTestOptions
+    {
+        /// <summary>
+        /// <c>SECONDS</c>: from that long after the interface is attached, the stack drops every frame it receives, until the
+        /// interface is reset (<see cref="OsNet.Network.NetworkStack.StallReceive"/>); <c>SECONDS,stays</c>: for good.
+        /// </summary>
+        public string StallReceive { get; set; }
     }
 
     /// <summary>
@@ -66,6 +81,7 @@ namespace OsNet.Host
                 return Task.CompletedTask;
             }
             stack.Attach(_interface);
+            StallReceiveForTest(settings.Test.StallReceive);
             _configuration = new Thread(() => Configure(settings)) { IsBackground = true, Name = "dhcp" };
             _configuration.Start();
             if (settings.WaitForAddress)
@@ -73,28 +89,58 @@ namespace OsNet.Host
             return Task.CompletedTask;
         }
 
+        /// <remarks>
+        /// A round without an answer is logged; in the background, rounds go on every <see cref="NetworkOptions.DhcpRetrySeconds"/>,
+        /// since a boot without an address is unreachable (a DHCP server restarting, a cable plugged in late).
+        /// </remarks>
         private void Configure(NetworkOptions settings)
         {
             ThreadRoles.Set(ThreadRoles.Role.Service);
             WaitForLink(settings);
             uint previous = IPv4.TryParse(settings.PreviousAddress, out uint address) ? address : 0;
-            for (int attempt = 1; attempt <= settings.DhcpAttempts && !_stopping; attempt++)
+            for (int round = 1; !_stopping; round++)
             {
-                if (stack.ConfigureByDhcp(DhcpTimeoutMilliseconds, previous, out bool acknowledged))
+                for (int attempt = 1; attempt <= settings.DhcpAttempts && !_stopping; attempt++)
                 {
-                    if (previous != 0)
+                    if (stack.ConfigureByDhcp(DhcpTimeoutMilliseconds, previous, out bool acknowledged))
                     {
-                        logger.LogInformation(acknowledged ? "{Interface}: the previous address {Address} acknowledged (DHCP INIT-REBOOT)"
-                            : "{Interface}: the previous address {Address} refused; discovered a new one", settings.Interface, settings.PreviousAddress);
+                        if (previous != 0)
+                        {
+                            logger.LogInformation(acknowledged ? "{Interface}: the previous address {Address} acknowledged (DHCP INIT-REBOOT)"
+                                : "{Interface}: the previous address {Address} refused; discovered a new one", settings.Interface, settings.PreviousAddress);
+                        }
+                        logger.LogInformation("{Interface}: {Address}/{Prefix} via DHCP, gateway {Gateway}, DNS {Dns}", settings.Interface,
+                            IPv4.Format(stack.Address), System.Numerics.BitOperations.PopCount(stack.SubnetMask),
+                            IPv4.Format(stack.Gateway), IPv4.Format(stack.DnsServer));
+                        return;
                     }
-                    logger.LogInformation("{Interface}: {Address}/{Prefix} via DHCP, gateway {Gateway}, DNS {Dns}", settings.Interface,
-                        IPv4.Format(stack.Address), System.Numerics.BitOperations.PopCount(stack.SubnetMask),
-                        IPv4.Format(stack.Gateway), IPv4.Format(stack.DnsServer));
-                    return;
                 }
+                if (_stopping)
+                    return;
+                if (round == 1)
+                    logger.LogWarning("{Interface}: no DHCP answer after {Attempts} attempts", settings.Interface, settings.DhcpAttempts);
+                if (settings.WaitForAddress || settings.DhcpRetrySeconds <= 0)
+                    return;
+                for (long resume = Environment.TickCount64 + settings.DhcpRetrySeconds * 1000L; !_stopping && Environment.TickCount64 < resume;)
+                    Thread.Sleep(100);
             }
-            if (!_stopping)
-                logger.LogWarning("{Interface}: no DHCP answer after {Attempts} attempts", settings.Interface, settings.DhcpAttempts);
+        }
+
+        /// <summary><c>Network.Test.StallReceive</c>: the receive path stalls for the recovery tier.</summary>
+        private void StallReceiveForTest(string option)
+        {
+            if (string.IsNullOrEmpty(option))
+                return;
+            string[] parts = option.Split(',');
+            if (!int.TryParse(parts[0], out int seconds) || seconds < 0 || parts.Length > 2 || parts.Length == 2 && parts[1] != "stays")
+            {
+                logger.LogWarning("Network.Test.StallReceive={Option}: SECONDS or SECONDS,stays", option);
+                return;
+            }
+            bool stays = parts.Length == 2;
+            stack.StallReceive(stack.NowMilliseconds + seconds * 1000L, stays);
+            logger.LogWarning("Network test: every received frame dropped from {Seconds} s on, {Until} (Network.Test.StallReceive)", seconds,
+                stays ? "for good" : "until the interface is reset");
         }
 
         private void WaitForLink(NetworkOptions settings)

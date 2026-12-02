@@ -26,6 +26,18 @@ namespace OsNet.Kernel.Diagnostics
         public const ulong HandOverSeconds = 60;
 
         /// <summary>
+        /// The hardware watchdog's timeout once a reset begins (<c>Machine.Reboot</c>, A7): a reset way that hangs or does
+        /// nothing ends in a hardware reset this long after.
+        /// </summary>
+        /// <remarks>
+        /// Short against a person's visit, long enough for an agent to replace a boot that never feeds it, should a reset not
+        /// stop the FCH watchdog (unknown, Tech-Debt S98): the stick answers 26 s after a reset, and a reload of the whole
+        /// image takes about 35 s on the device (A1–A5 on the device), so a nucleus that stops or re-arms it starts about a
+        /// minute after the reset.
+        /// </remarks>
+        public const ulong ResetBackstopSeconds = 120;
+
+        /// <summary>
         /// The software watchdog's timeout for a boot with <paramref name="commandLine"/>, 0 for off: the first
         /// <c>watchdog=SECONDS</c> (a value that is not a number, <c>off</c>, turns it off), else
         /// <see cref="DefaultSeconds"/> on a trial (the first <c>reload.trial=</c> above 0), else off.

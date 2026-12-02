@@ -44,4 +44,20 @@ public sealed class KernelCommandLineTests
     {
         Assert.Equal(new[] { "a", "b", "a" }, KernelCommandLine.Parse("a=1 b a=2").Select(option => option.Key));
     }
+
+    [Theory]
+    [InlineData("watchdog=10 watchdog=off", "10")]
+    [InlineData("watchdogs=5 watchdog", null)]
+    [InlineData("", null)]
+    public void FirstValueReadsAsTheNucleusDoes(string text, string expected)
+        => Assert.Equal(expected, KernelCommandLine.FirstValue(text, "watchdog"));
+
+    /// <summary>A reload keeps this boot's watchdog unless the new line sets its own (Remote-Diagnostics-Plan.md A7).</summary>
+    [Theory]
+    [InlineData("Apps.Start=admin reload.boot=1", "Apps.Start=admin watchdog=10", "Apps.Start=admin reload.boot=1 watchdog=10")]
+    [InlineData("Apps.Start=admin reload.boot=1 watchdog=off", "Apps.Start=admin watchdog=10", "Apps.Start=admin reload.boot=1 watchdog=off")]
+    [InlineData("watchdog=30 reload.boot=1", "watchdog=10", "watchdog=30 reload.boot=1")]
+    [InlineData("Apps.Start=admin reload.boot=2", "Apps.Start=admin reload.boot=1", "Apps.Start=admin reload.boot=2")]
+    public void AReloadInheritsTheWatchdog(string newLine, string currentLine, string expected)
+        => Assert.Equal(expected, KernelCommandLine.WithInheritedWatchdog(newLine, currentLine));
 }

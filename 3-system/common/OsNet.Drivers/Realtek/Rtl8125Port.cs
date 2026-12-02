@@ -30,6 +30,7 @@ namespace OsNet.Drivers.Realtek
         private long _transmitStalledSince = -1;
         private long _sent, _droppedNoLink, _droppedRingFull, _restarts, _interrupts;
         private long _rxUnavailable, _rxFifoOverflows, _rxErrorInterrupts, _mostDrained;
+        private int _resetRequested;
 
         public Rtl8125Port(Rtl8125Chip chip, Rtl8125ReceiveRing receive, Rtl8125TransmitRing transmit, IPciConfiguration configuration,
             string name, ILogger logger)
@@ -114,6 +115,13 @@ namespace OsNet.Drivers.Realtek
         /// <returns>Descriptors handled.</returns>
         public int Service(IFrameReceiver receiver, long nowMilliseconds)
         {
+            if (Interlocked.Exchange(ref _resetRequested, 0) != 0)
+            {
+                _logger.LogWarning("{Name}: reset requested; restarting", Name);
+                Restart();
+                _chip.EnableInterrupts();
+                return 0;
+            }
             uint status = _chip.TakeInterrupts();
             if (status != 0)
             {
@@ -163,6 +171,12 @@ namespace OsNet.Drivers.Realtek
             _chip.EnableInterrupts();
             return received + reclaimed;
         }
+
+        /// <summary>
+        /// The chip restarted by the next <see cref="Service"/> round, on the service thread, as a stalled transmitter is:
+        /// a reset from another thread would race the round's use of the rings.
+        /// </summary>
+        public void RequestReset() => Volatile.Write(ref _resetRequested, 1);
 
         /// <summary>The chip's tally counters, dumped to <paramref name="dump"/> (64-byte aligned, at bus address <paramref name="physical"/>); null if it did not answer.</summary>
         public unsafe Rtl8125Tally? ReadTally(byte* dump, ulong physical)

@@ -76,9 +76,13 @@ namespace OsNet.Qemu
 
         /// <summary>
         /// Whether a reset reboots the guest (its firmware, then the same ISO) instead of ending QEMU: a reload's trial that
-        /// expires must bring the ISO back (Remote-Diagnostics-Plan.md A4).
+        /// expires must bring the ISO back (Remote-Diagnostics-Plan.md A4). Such a machine also has a hardware watchdog, an
+        /// i6300esb that resets it, as the device has the FCH's (A7): resets that hang end there as on the device.
         /// </summary>
         public bool Reboots { get; init; }
+
+        /// <summary>The i6300esb of a machine that <see cref="Reboots"/>, its expiry a reset (QEMU's default action, stated).</summary>
+        private static readonly string[] HardwareWatchdog = ["-device", "i6300esb", "-action", "watchdog=reset"];
 
         /// <summary>QEMU's emulator even where KVM is available.</summary>
         public bool Tcg { get; init; }
@@ -133,6 +137,8 @@ namespace OsNet.Qemu
             };
             if (!Reboots)
                 args.Add("-no-reboot");
+            else
+                args.AddRange(HardwareWatchdog);
             foreach (string device in InputDevices.Where(d => VirtioKeyboard || !d.Contains("keyboard", StringComparison.Ordinal)))
                 args.AddRange(["-device", device]);
             args.AddRange(["-netdev", UserNetwork()]);
@@ -157,7 +163,7 @@ namespace OsNet.Qemu
         private List<string> DeviceArguments() =>
         [
             "-machine", "q35,i8042=off", "-cpu", "max,host-cache-info=on", "-m", Memory, "-smp", Smp,
-            "-cdrom", Image, "-boot", "order=d", .. Reboots ? Array.Empty<string>() : ["-no-reboot"],
+            "-cdrom", Image, "-boot", "order=d", .. Reboots ? HardwareWatchdog : ["-no-reboot"],
             "-serial", "none", "-parallel", "none",
             "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
             "-netdev", UserNetwork(),

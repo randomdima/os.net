@@ -50,6 +50,7 @@ namespace OsNet.Host
             builder.Services.AddRamDisks();
             builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.Section));
             builder.Services.Configure<NetworkOptions>(builder.Configuration.GetSection(NetworkOptions.Section));
+            builder.Services.Configure<RecoveryOptions>(builder.Configuration.GetSection(RecoveryOptions.Section));
             builder.Services.Configure<ShellOptions>(builder.Configuration.GetSection(ShellOptions.Section));
             builder.Services.AddHostedService<NucleusLifetime>();
             builder.Services.AddSingleton<TerminalService>();
@@ -80,7 +81,9 @@ namespace OsNet.Host
             builder.Services.AddHostedService<StorageService>();
             builder.Services.AddHostedService<CodeCacheService>();
             builder.Services.AddHostedService<NetworkService>();
+            builder.Services.AddHostedService<NetworkSupervisor>();
             builder.Services.AddHostedService(services => services.GetRequiredService<AppManager>());
+            builder.Services.AddHostedService<AppSupervisor>();
             builder.Services.AddHostedService<IsolationBroker>();
             builder.Services.AddHostedService<AssemblyResolverService>();
             if (builder.Configuration.GetValue<bool>("test") && builder.Configuration.GetValue("SelfTests", true))

@@ -22,6 +22,19 @@ namespace OsNet.Host
         [DllImport("osnet", EntryPoint = "OsNetHost_Reboot")]
         public static extern void Reboot();
 
+        [DllImport("osnet", EntryPoint = "OsNetHost_RecoveryReset")]
+        private static extern void RecoveryResetNative(char* cause, int length);
+
+        /// <summary>
+        /// Resets the machine now, the host still running, with <paramref name="cause"/> sealed in the boot record as why
+        /// (Remote-Diagnostics-Plan.md A7); does not return.
+        /// </summary>
+        public static void RecoveryReset(string cause)
+        {
+            fixed (char* text = cause)
+                RecoveryResetNative(text, cause.Length);
+        }
+
         // ---- reload (Remote-Diagnostics-Plan.md A4) ----
 
         [DllImport("osnet", EntryPoint = "OsNetHost_ReloadBegin")]
@@ -54,6 +67,17 @@ namespace OsNet.Host
         /// <returns>Milliseconds until the next feed is due; 0 when the watchdog is off.</returns>
         [DllImport("osnet", EntryPoint = "OsNetHost_WatchdogFeed")]
         public static extern int WatchdogFeed();
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_WatchdogStatus")]
+        private static extern int WatchdogStatusNative(char* buffer, int capacity);
+
+        /// <summary>The watchdogs' state, for the shell's <c>watchdog</c> (Remote-Diagnostics-Plan.md A7).</summary>
+        public static string WatchdogStatus()
+        {
+            const int Capacity = 512;
+            char* buffer = stackalloc char[Capacity];
+            return new string(buffer, 0, WatchdogStatusNative(buffer, Capacity));
+        }
 
         /// <returns>Null when the handover is ready; otherwise why the image was refused.</returns>
         public static string ReloadPrepare(string commandLine)

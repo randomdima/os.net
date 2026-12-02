@@ -71,9 +71,12 @@
 
   <!-- The reload tier (common/tests/system/Reload.cs): the normal machine with serial, 3 GiB for the RAM disk and the
        staged image, the echo server for the suites' network tests, resets that reboot the ISO, and osnet-remote through a
-       forward to the admin service for the reloads it drives. -->
+       forward to the admin service for the reloads it drives. -p:ReloadPart=a6 or a7 runs only that stage's part. -->
+  <PropertyGroup>
+    <_ReloadPart Condition="'$(ReloadPart)' != ''">=$(ReloadPart)</_ReloadPart>
+  </PropertyGroup>
   <Target Name="ReloadTest" DependsOnTargets="TestPrerequisites;Images;ReloadIso">
-    <Exec Command="$(SystemTestRunner) $(ReloadIso) --reload --remote=$(RemoteClient) --memory=3G --smp=4 --timeout=2400 $(EchoOption) --log=$(BuildDir)serial-reload.log"
+    <Exec Command="$(SystemTestRunner) $(ReloadIso) --reload$(_ReloadPart) --remote=$(RemoteClient) --memory=3G --smp=4 --timeout=2400 $(EchoOption) --log=$(BuildDir)serial-reload.log"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 

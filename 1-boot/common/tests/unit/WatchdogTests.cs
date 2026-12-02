@@ -49,6 +49,25 @@ public sealed class WatchdogTests
         Assert.Equal(foreign | FchWatchdogBits.Disabled | FchWatchdogBits.Fired, FchWatchdogBits.Stopped(poweringOffAndFired | FchWatchdogBits.Run, clearFired: true));
     }
 
+    /// <summary>The i6300esb, QEMU's stand-in for the FCH (A7): two stages of half the time each, within 20 bits.</summary>
+    [Theory]
+    [InlineData(0UL, 512U)]
+    [InlineData(1UL, 512U)]
+    [InlineData(120UL, 120U << 9)]
+    [InlineData(2047UL, 2047U << 9)]
+    [InlineData(2048UL, I6300EsbBits.MaxPreload)]
+    public void The_i6300esb_preload_is_half_the_time_per_stage(ulong seconds, uint preload)
+        => Assert.Equal(preload, I6300EsbBits.Preload(seconds));
+
+    /// <summary>
+    /// A reset's backstop leaves a stick that never feeds the FCH watchdog time to be reloaded (A7): it answers 26 s after
+    /// a reset, and a reload of the whole image takes about 35 s on the device; half as much again for an agent's reaction
+    /// and a slow upload (Tech-Debt S97).
+    /// </summary>
+    [Fact]
+    public void The_reset_backstop_outlasts_a_stick_boot_and_a_reload()
+        => Assert.InRange(WatchdogPolicy.ResetBackstopSeconds, (26UL + 35) * 3 / 2, WatchdogPolicy.HandOverSeconds * 10);
+
     [Theory]
     [InlineData(0UL, 1U)]
     [InlineData(30UL, 30U)]

@@ -136,6 +136,21 @@ namespace OsNet.Kernel.Execution
         public static void Reboot() => Platform.Machine.Reboot();
 
         /// <summary>
+        /// OsNetHost_RecoveryReset: the host's supervision gives up on this boot (Remote-Diagnostics-Plan.md A7). The cause is
+        /// logged and sealed in the boot record as the failure's line, then the machine resets with the host still running:
+        /// stopping it first could hang, which is what the reset is for.
+        /// </summary>
+        public static void RecoveryReset(char* cause, int length)
+        {
+            ulong position = Log.HistoryEnd;
+            Log.Write("recovery: ");
+            Log.Write(cause, length);
+            Log.WriteChar('\n');
+            BootRecord.Fail(BootCause.Recovery, position);
+            Platform.Machine.Reboot();
+        }
+
+        /// <summary>
         /// OsNetHost_ReturnConsole: the console belongs to the nucleus again, so a host thread blocked reading it
         /// (the shell's) sees end of input and can stop.
         /// </summary>

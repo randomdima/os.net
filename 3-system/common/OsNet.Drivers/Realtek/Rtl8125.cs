@@ -15,7 +15,7 @@ namespace OsNet.Drivers.Realtek
     /// second. RTL8126 and RTL8127, which rge also drives, are refused, as is any MAC version rge does not know.
     /// </summary>
     /// <remarks>Never run on the device (Tech-Debt S90); its logic is tested against a model of the chip (<see cref="Rtl8125Port"/>).</remarks>
-    public sealed unsafe class Rtl8125 : INetworkInterface, INetworkLink, INetworkCounters, IDisposable
+    public sealed unsafe class Rtl8125 : INetworkInterface, INetworkLink, INetworkCounters, INetworkReset, IDisposable
     {
         public const ushort VendorId = 0x10ec;
 
@@ -99,6 +99,9 @@ namespace OsNet.Drivers.Realtek
         public Rtl8125Port Port => _port;
 
         public void Start(IFrameReceiver receiver) => _receiver = receiver;
+
+        /// <summary>The chip restarts within the service thread's next round, a second at most (<see cref="Rtl8125Port.RequestReset"/>).</summary>
+        public void RequestReset() => _port.RequestReset();
 
         public bool Send(ReadOnlySpan<byte> frame)
         {

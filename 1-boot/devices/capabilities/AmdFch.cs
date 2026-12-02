@@ -12,7 +12,8 @@ namespace OsNet.Kernel.Platform
     /// <summary>
     /// The AMD FCH's reset status and hardware watchdog (Remote-Diagnostics-Plan.md A6, §9): at boot, why the last reset
     /// happened (PMxC0), how resets are done (PMx10, PMxBE, PMxC4), whether the watchdog can be used (PMx00, WDTx00) and
-    /// whether memory is encrypted; then the watchdog's driver, which <see cref="Diagnostics.Watchdog"/> runs while it runs.
+    /// whether memory is encrypted; then the watchdog's driver, which <see cref="Diagnostics.Watchdog"/> runs while it runs and
+    /// every reset arms (<see cref="ArmForReset"/>, A7), through <see cref="HardwareWatchdog"/>.
     /// </summary>
     /// <remarks>
     /// <para>Registers from AMD's BKDG #50742 (Family 15h models 60h–6Fh), the FCH family of the Ryzen 7 255's SMBus function
@@ -117,8 +118,28 @@ namespace OsNet.Kernel.Platform
                 StopWatchdogIfRunning("fch.watchdog=off");
                 return false;
             }
+            return Arm(seconds, "armed", waitForLock: true);
+        }
+
+        /// <summary>
+        /// From <see cref="Machine.Reboot"/>, interrupts off, before any reset way: <paramref name="seconds"/> until the
+        /// hardware watchdog resets the machine, so a way that hangs or does nothing still ends in a reset
+        /// (Remote-Diagnostics-Plan.md A7). <c>fch.watchdog=off</c> leaves it as it is; <c>fch.watchdog=SECONDS</c> does not
+        /// change this timeout.
+        /// </summary>
+        /// <remarks>Waits for the driver's lock only a moment: the CPU holding it may be one that stopped.</remarks>
+        /// <returns>Whether it runs.</returns>
+        public static bool ArmForReset(ulong seconds)
+        {
+            if (s_watchdog == null || CommandLine.HasOption("fch.watchdog") && !CommandLine.TryNumber("fch.watchdog", out _))
+                return false;
+            return Arm(seconds, "armed for the reset", waitForLock: false);
+        }
+
+        private static bool Arm(ulong seconds, string what, bool waitForLock)
+        {
             InterruptGuard guard = InterruptGuard.Enter();
-            Lock();
+            bool locked = waitForLock ? Lock() : TryLock();
             WriteByte(s_mmio, Pm + DecodeEn, (byte)(s_foundDecode0 | DecodeTimerEnable));
             WriteByte(s_mmio, Pm + DecodeEn + 3, DecodeByte3(s_foundDecode3));
             uint control = Read(s_watchdog, Control);
@@ -134,7 +155,8 @@ namespace OsNet.Kernel.Platform
                 Volatile.Write(ref s_running, 1);
             }
             uint after = Read(s_watchdog, Control), left = Read(s_watchdog, Count) & 0xFFFF;
-            Unlock();
+            if (locked)
+                Unlock();
             guard.Exit();
             if (disabled)
             {
@@ -143,7 +165,9 @@ namespace OsNet.Kernel.Platform
                 Log.WriteLine(" with PMx00[7] set and bits 27:26 clear)");
                 return false;
             }
-            Log.Write("  fch: hardware watchdog armed: ");
+            Log.Write("  fch: hardware watchdog ");
+            Log.Write(what);
+            Log.Write(": ");
             Log.WriteDecimal(FchWatchdogBits.Count(seconds));
             Log.Write(" s without a feed resets the machine (WDTx00 ");
             Log.WriteHexShort(after);
@@ -218,16 +242,40 @@ namespace OsNet.Kernel.Platform
             Log.WriteLine(why);
         }
 
+        /// <summary>The watchdog as its registers read now: running and the seconds left, or stopped; null without the driver.</summary>
+        public static string WatchdogState()
+        {
+            if (s_watchdog == null)
+                return null;
+            uint control = Read(s_watchdog, Control), left = Read(s_watchdog, Count) & 0xFFFF;
+            bool running = (control & Run) != 0 && (control & Disabled) == 0;
+            return running ? "fch: running, " + left.ToString() + " s left (WDTx00 0x" + control.ToString("x") + ")"
+                : "fch: stopped (WDTx00 0x" + control.ToString("x") + ")";
+        }
+
         private static void RestoreDecode()
         {
             WriteByte(s_mmio, Pm + DecodeEn + 3, s_foundDecode3);
             WriteByte(s_mmio, Pm + DecodeEn, s_foundDecode0);
         }
 
-        private static void Lock()
+        private static bool Lock()
         {
             while (Interlocked.CompareExchange(ref s_lock, 1, 0) != 0)
                 Cpu.Pause();
+            return true;
+        }
+
+        /// <summary>The lock, given up after about a millisecond; the writes then go ahead without it.</summary>
+        private static bool TryLock()
+        {
+            for (int spins = 0; spins < 100_000; spins++)
+            {
+                if (Interlocked.CompareExchange(ref s_lock, 1, 0) == 0)
+                    return true;
+                Cpu.Pause();
+            }
+            return false;
         }
 
         private static void Unlock() => Volatile.Write(ref s_lock, 0);

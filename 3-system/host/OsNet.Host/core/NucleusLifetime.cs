@@ -13,11 +13,19 @@ namespace OsNet.Host
     {
         private const int PollMilliseconds = 1000;
 
+        /// <summary>
+        /// Whether this boot runs the nucleus's watchdog: a guarded boot (every boot of the device, every trial), whose host
+        /// also supervises its network (<see cref="NetworkSupervisor"/>). Known once this service has started, before the
+        /// services after it.
+        /// </summary>
+        public static bool Guarded { get; private set; }
+
         public Task StartAsync(CancellationToken cancellationToken)
         {
             lifetime.ApplicationStarted.Register(Nucleus.Started);
             new Thread(WaitForStopRequest) { IsBackground = true, Name = "stop requests" }.Start();
             int feedMilliseconds = Nucleus.WatchdogFeed();
+            Guarded = feedMilliseconds > 0;
             if (feedMilliseconds > 0)
                 new Thread(() => FeedWatchdog(feedMilliseconds)) { IsBackground = true, Name = "watchdog" }.Start();
             return Task.CompletedTask;

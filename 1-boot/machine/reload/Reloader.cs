@@ -187,7 +187,7 @@ namespace OsNet.Kernel.Reload
             BootRecord.End(BootCause.Reload);
             WritePreviousLog();
             QuiesceDevices();
-            Platform.AmdFch.HandOverWatchdog(s_nextWatchdogSeconds);
+            Platform.HardwareWatchdog.HandOver(s_nextWatchdogSeconds);
             Cpu.DisableInterrupts();
             Smp.HandOver(&Leave);
         }

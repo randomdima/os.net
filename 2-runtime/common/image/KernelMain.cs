@@ -343,6 +343,7 @@ namespace OsNet.Kernel
 
             ReportMachine();
             AmdFch.Report();
+            I6300Esb.Report();
             Log.Write("  boot: kernel entered ");
             Log.WriteDecimal(Tsc.TicksToNanoseconds(s_entryTicks) / 1_000_000);
             Log.Write(" ms after reset (firmware and Limine), devices ready ");

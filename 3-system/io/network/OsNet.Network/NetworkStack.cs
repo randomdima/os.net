@@ -244,6 +244,8 @@ namespace OsNet.Network
 
         void IFrameReceiver.Receive(ReadOnlySpan<byte> frame)
         {
+            if (ReceiveStalled())
+                return;
             Enter();
             try
             {
@@ -458,6 +460,8 @@ namespace OsNet.Network
             byte[] senderMac = arp.Slice(8, 6).ToArray();
             uint senderAddress = BinaryPrimitives.ReadUInt32BigEndian(arp.Slice(14));
             uint targetAddress = BinaryPrimitives.ReadUInt32BigEndian(arp.Slice(24));
+            if (operation == 2 && senderAddress != 0 && senderAddress == Gateway && Address != 0 && targetAddress == Address)
+                GatewayAnswered();
             if (senderAddress != 0)
             {
                 _arpCache[senderAddress] = senderMac;

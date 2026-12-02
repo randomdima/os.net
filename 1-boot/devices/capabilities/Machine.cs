@@ -36,7 +36,7 @@ namespace OsNet.Kernel.Platform
             BootRecord.End(BootCause.PowerOff);
             Log.WriteLine("os.net: powering off");
             Stop();
-            AmdFch.StopWatchdogIfRunning("powering off");
+            HardwareWatchdog.StopIfRunning("powering off");
             if (AcpiPower.TryEnterS5())
             {
                 Tsc.SpinMicroseconds(PowerOffSettleMicroseconds);
@@ -53,18 +53,29 @@ namespace OsNet.Kernel.Platform
         /// <remarks>
         /// <para>A clean end in the boot record unless a failure sealed it first; the caches are written back before the first
         /// attempt, so the record survives.</para>
-        /// <para>A running FCH watchdog is stopped first: whether a reset stops it is not known (Tech-Debt S98), and the next
-        /// boot, the stick's own, may never feed it. The triple fault at the end resets whatever the ways before it did.</para>
+        /// <para>The hardware watchdog is armed first, with <see cref="WatchdogPolicy.ResetBackstopSeconds"/>
+        /// (<c>reboot.backstop=SECONDS</c> for the tiers), whether it ran or not: a way that hangs (an SMI handler that never
+        /// returns) or a triple fault that does not reset still ends in a hardware reset (Remote-Diagnostics-Plan.md A7). Whether
+        /// a reset stops it is not known on the device (Tech-Debt S98); every boot of this nucleus stops or re-arms one it
+        /// finds running (<see cref="Watchdog.Start"/>), and the timeout leaves an older stick's boot time to be reloaded.</para>
         /// <para>Test switches: <c>reboot.via=cf9</c> starts at 0xCF9, <c>reboot.via=triple</c> goes straight to a triple
-        /// fault.</para>
+        /// fault, <c>reboot.via=none</c> tries no way and spins, which only the hardware watchdog ends.</para>
         /// </remarks>
         public static void Reboot()
         {
             BootRecord.End(BootCause.Reboot);
-            bool viaCf9 = CommandLine.HasFlag("reboot.via=cf9"), viaTriple = CommandLine.HasFlag("reboot.via=triple");
-            Log.WriteLine(viaTriple ? "os.net: rebooting (reboot.via=triple)" : viaCf9 ? "os.net: rebooting (reboot.via=cf9)" : "os.net: rebooting");
+            bool viaCf9 = CommandLine.HasFlag("reboot.via=cf9"), viaTriple = CommandLine.HasFlag("reboot.via=triple"), viaNone = CommandLine.HasFlag("reboot.via=none");
+            Log.WriteLine(viaTriple ? "os.net: rebooting (reboot.via=triple)" : viaCf9 ? "os.net: rebooting (reboot.via=cf9)"
+                : viaNone ? "os.net: rebooting (reboot.via=none)" : "os.net: rebooting");
             Stop();
-            AmdFch.StopWatchdogIfRunning("rebooting");
+            HardwareWatchdog.ArmForReset(CommandLine.Number("reboot.backstop", WatchdogPolicy.ResetBackstopSeconds));
+            if (viaNone)
+            {
+                Log.WriteLine("os.net: no reset way tried (reboot.via=none): only a hardware watchdog resets the machine now");
+                Cpu.WriteBackCaches();
+                while (true)
+                    Cpu.Pause();
+            }
             if (!viaCf9 && !viaTriple && AcpiPower.TryReset())
             {
                 Tsc.SpinMicroseconds(SettleMicroseconds);

@@ -18,7 +18,7 @@ namespace OsNet.Kernel.Diagnostics
     /// trial; on any boot with <c>watchdog=SECONDS</c>; off with <c>watchdog=off</c> (<see cref="WatchdogPolicy"/>). A boot
     /// with it on also resets after a panic.</para>
     /// <para>It needs one CPU still taking interrupts. Every CPU stuck with interrupts off, or a stalled memory fabric, is
-    /// the FCH hardware watchdog's case: <see cref="Platform.AmdFch"/> runs it while this one runs, fed by each passing
+    /// the hardware watchdog's case: <see cref="Platform.HardwareWatchdog"/> (the FCH's on the device) runs while this one runs, fed by each passing
     /// check, so it fires only when this one cannot. The host is watched from its first feed until it ends; before that, a
     /// trial's deadline bounds it.</para>
     /// <para>Test switches, a few seconds after boot: <c>hang=cpu</c> spins a CPU with interrupts off, <c>hang=host</c>
@@ -48,6 +48,9 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary><c>hang=all</c>: set once every CPU is to stop in its next timer interrupt.</summary>
         private static int s_stopAll;
         private static int s_feeds;
+        /// <summary>Checks that found every CPU and the host on time, and the TSC at the last; one CPU checks at a time.</summary>
+        private static long s_passes;
+        private static ulong s_passedAt;
 
         public static bool On => Volatile.Read(ref s_timeout) != 0;
 
@@ -60,13 +63,13 @@ namespace OsNet.Kernel.Diagnostics
                 if (!CommandLine.TryNumber("watchdog", out seconds) || seconds == 0)
                 {
                     Log.WriteLine("watchdog: off (watchdog=off)");
-                    Platform.AmdFch.StopWatchdogIfRunning("this boot runs no watchdog");
+                    Platform.HardwareWatchdog.StopIfRunning("this boot runs no watchdog");
                     return;
                 }
             }
             else if (!Reload.TrialBoot.Active)
             {
-                Platform.AmdFch.StopWatchdogIfRunning("this boot runs no watchdog");
+                Platform.HardwareWatchdog.StopIfRunning("this boot runs no watchdog");
                 return;
             }
             ulong now = Tsc.Now;
@@ -77,7 +80,7 @@ namespace OsNet.Kernel.Diagnostics
             Log.Write("watchdog: on: a CPU that takes no timer interrupt, or a host that stops feeding it, for ");
             Log.WriteDecimal(seconds);
             Log.WriteLine(" s resets the machine");
-            Platform.AmdFch.StartWatchdog(WatchdogPolicy.HardwareSeconds(seconds));
+            Platform.HardwareWatchdog.Start(WatchdogPolicy.HardwareSeconds(seconds));
         }
 
         /// <summary>For <see cref="Timer.Arm"/>: no CPU's timer is set beyond the next whole second while the watchdog is on.</summary>
@@ -124,6 +127,32 @@ namespace OsNet.Kernel.Diagnostics
             }
             return (int)PeriodMilliseconds;
         }
+
+        /// <summary>
+        /// OsNetHost_WatchdogStatus, the shell's <c>watchdog</c>: whether it runs, its passing checks (each one feeds the
+        /// hardware watchdog), the host's last feed and the hardware watchdog's own state (A7).
+        /// </summary>
+        /// <returns>The text's length, written to <paramref name="buffer"/> up to <paramref name="capacity"/>.</returns>
+        public static int Status(char* buffer, int capacity)
+        {
+            ulong timeout = Volatile.Read(ref s_timeout), now = Tsc.Now;
+            string text;
+            if (timeout == 0)
+                text = "off";
+            else
+            {
+                ulong fed = Volatile.Read(ref s_hostFed);
+                text = "on, " + (timeout / Tsc.Frequency).ToString() + " s; " + Volatile.Read(ref s_passes).ToString() + " passing checks, the last "
+                    + Milliseconds(now, Volatile.Read(ref s_passedAt)) + " ago; the host fed it " + (fed == 0 ? "never (not watched)" : Milliseconds(now, fed) + " ago");
+            }
+            text += "; " + Platform.HardwareWatchdog.State();
+            int length = text.Length < capacity ? text.Length : capacity;
+            for (int i = 0; i < length; i++)
+                buffer[i] = text[i];
+            return length;
+        }
+
+        private static string Milliseconds(ulong now, ulong at) => at == 0 || at > now ? "never" : (Tsc.TicksToNanoseconds(now - at) / 1_000_000).ToString() + " ms";
 
         /// <summary>The host is starting: it is watched from its first feed.</summary>
         public static void HostStarting()
@@ -211,8 +240,11 @@ namespace OsNet.Kernel.Diagnostics
             return length;
         }
 
+        /// <remarks>Nothing once a reset armed the hardware watchdog: that ends a reset that does not take (Machine.Reboot).</remarks>
         private static void Check(InterruptFrame* frame, ulong now, ulong timeout)
         {
+            if (Platform.HardwareWatchdog.ResetBackstopArmed)
+                return;
             bool stalled = false;
             int cpus = Scheduler.CpuCount;
             for (int i = 0; i < cpus; i++)
@@ -221,7 +253,11 @@ namespace OsNet.Kernel.Diagnostics
             if (stalled)
                 Fire(frame, now, timeout);
             else
-                Platform.AmdFch.FeedWatchdog();
+            {
+                Platform.HardwareWatchdog.Feed();
+                s_passes++;
+                Volatile.Write(ref s_passedAt, now);
+            }
             Reload.TrialBoot.ExpireIfDue();
         }
 

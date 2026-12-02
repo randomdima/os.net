@@ -19,7 +19,8 @@ namespace OsNet.Host
     /// <c>/disk</c> (A3's upload, or the image's own data disk) is what this command reads.</para>
     /// <para>The new command line is the entry's, then <c>reload.boot=N</c> (the boot's number since the firmware started
     /// the machine), <c>reload.trial=SECONDS</c> unless the boot is not on trial, <c>Network.PreviousAddress</c> (DHCP's
-    /// INIT-REBOOT asks for it), then the words given to the command.</para>
+    /// INIT-REBOOT asks for it), then the words given to the command, then this boot's <c>watchdog=</c> when none of those
+    /// sets one (<see cref="KernelCommandLine.WithInheritedWatchdog"/>).</para>
     /// </remarks>
     internal static unsafe class ImageReload
     {
@@ -77,11 +78,12 @@ namespace OsNet.Host
                 commandLine.Append(" Network.PreviousAddress=").Append(previousAddress);
             if (words.Length > 0)
                 commandLine.Append(' ').Append(words);
-            refusal = Nucleus.ReloadPrepare(commandLine.ToString().Trim());
+            string line = KernelCommandLine.WithInheritedWatchdog(commandLine.ToString().Trim(), Nucleus.CommandLine());
+            refusal = Nucleus.ReloadPrepare(line);
             if (refusal != null)
                 return refusal;
             output.WriteLine(FormattableString.Invariant($"reload: {files.Count} files, {bytes / (1024.0 * 1024):F1} MiB checked in {watch.Elapsed.TotalSeconds:F1} s"));
-            output.WriteLine($"reload: command line: {commandLine.ToString().Trim()}");
+            output.WriteLine($"reload: command line: {line}");
             return null;
         }
 
