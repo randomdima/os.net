@@ -485,7 +485,7 @@ namespace OsNet.Kernel.HostTests
             Span<uint> words = stackalloc uint[4];
             foreach (string line in File.ReadAllLines(Path.Combine(AmdFirmwareTests.RepositoryRoot(), "3-system", "graphics", "tests", "unit", "AmdDescriptors.txt")))
             {
-                if (line.StartsWith('#') || line.Length == 0)
+                if (!line.StartsWith("storage ", StringComparison.Ordinal))
                     continue;
                 string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 ulong address = Convert.ToUInt64(parts[1], 16), range = ulong.Parse(parts[2].TrimEnd(':'));

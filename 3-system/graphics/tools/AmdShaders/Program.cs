@@ -19,8 +19,8 @@ internal static class Program
           amd-shaders capture --manifest=FILE --out=DIR --driver=INFO --device=NAME ASSEMBLY...
               (the worker compile starts under the drm-shim)
           amd-shaders descriptors --driver=INFO --device=NAME
-              print RADV's storage-buffer descriptors for a few addresses and ranges, under the drm-shim (the reference
-              table 3-system/graphics/tests/unit/AmdDescriptors.txt; its header has the recipe)
+              print RADV's descriptors of storage buffers, images, samplers and combined image samplers, under the
+              drm-shim (the reference table 3-system/graphics/tests/unit/AmdDescriptors.txt; its header has the recipe)
           amd-shaders addrlib --mesa=BUILD [--out=FILE] [--work=DIR]
               print the pinned Mesa's addrlib's GFX11 surface layouts and addresses (the reference table
               3-system/graphics/tests/unit/AmdAddrlib.txt; its header has the recipe)

@@ -50,7 +50,8 @@ internal static class Capture
 
     /// <summary>
     /// RADV's storage-buffer descriptors (GPU-Device-Plan.md R9's oracle for the backend's V#): addresses in the engines'
-    /// range, the 32-bit window and the carve-out, ranges that are and are not multiples of 4, one line each.
+    /// range, the 32-bit window and the carve-out, ranges that are and are not multiples of 4, one line each; then its
+    /// image and sampler descriptors (R10's, <see cref="DescriptorOracle"/>).
     /// </summary>
     public static int Descriptors(string driver, string device)
     {
@@ -64,6 +65,7 @@ internal static class Capture
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"storage 0x{address:x16} {range}: {string.Join(' ', words.Select(w => w.ToString("x8", CultureInfo.InvariantCulture)))}"));
         }
+        DescriptorOracle.Print(layouts);
         return 0;
     }
 }

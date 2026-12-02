@@ -7,10 +7,14 @@ using static Vortice.Vulkan.Vulkan;
 
 namespace OsNet.Tools.AmdShaders;
 
+/// <summary>An image's address and the descriptors RADV writes for a view of it (null where not asked for).</summary>
+internal sealed record RadvImage(ulong Address, uint[] Sampled, uint[] Storage, uint[] Combined);
+
 /// <summary>
 /// RADV's descriptor set layouts, asked of RADV through VK_EXT_descriptor_buffer on a device of their own (so the
 /// device that compiles has no extension it does not need): each binding's offset, the descriptor sizes, where a
-/// combined image sampler keeps its sampler, and an immutable sampler's descriptor words.
+/// combined image sampler keeps its sampler, and an immutable sampler's descriptor words; and the descriptors RADV
+/// writes for buffers, images and samplers, the backend's oracle (<c>amd-shaders descriptors</c>).
 /// </summary>
 /// <remarks>
 /// RADV places bindings in two passes by alignment, not simply in binding order (<c>radv_CreateDescriptorSetLayout()</c>),
@@ -24,9 +28,17 @@ internal sealed unsafe class RadvLayouts : IDisposable
     private readonly VkDeviceApi _api;
     private readonly VkPhysicalDeviceDescriptorBufferPropertiesEXT _sizes;
     private readonly uint _combinedSamplerOffset;
+    private readonly VkInstanceApi _instanceApi;
+    private readonly VkPhysicalDevice _physical;
+    private readonly VkPhysicalDeviceMemoryProperties _memory;
 
     public RadvLayouts(VkInstance instance, VkInstanceApi instanceApi, VkPhysicalDevice physical, uint family)
     {
+        _instanceApi = instanceApi;
+        _physical = physical;
+        VkPhysicalDeviceMemoryProperties memory;
+        instanceApi.vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+        _memory = memory;
         var sizes = new VkPhysicalDeviceDescriptorBufferPropertiesEXT { sType = VkStructureType.PhysicalDeviceDescriptorBufferPropertiesEXT };
         var properties = new VkPhysicalDeviceProperties2 { pNext = &sizes };
         instanceApi.vkGetPhysicalDeviceProperties2(physical, &properties);
@@ -172,6 +184,140 @@ internal sealed unsafe class RadvLayouts : IDisposable
         info.data.pStorageBuffer = &buffer;
         fixed (uint* output = words)
             _api.vkGetDescriptorEXT(&info, (nuint)(words.Length * 4), output);
+        return words;
+    }
+
+    /// <summary>The sampler descriptor RADV writes for <paramref name="description"/>.</summary>
+    public uint[] SamplerWords(SamplerDescription description)
+    {
+        VkSampler sampler = Sampler(description);
+        try
+        {
+            return Descriptor(VkDescriptorType.Sampler, sampler, (int)_sizes.samplerDescriptorSize);
+        }
+        finally
+        {
+            _api.vkDestroySampler(sampler, null);
+        }
+    }
+
+    /// <summary>
+    /// A 2D image RADV lays out itself, bound at offset 0 of memory a buffer also covers from offset 0, so the image's
+    /// address is the buffer's device address; and the descriptors RADV writes for one view of it: sampled, storage when
+    /// <paramref name="usage"/> allows it, and combined with <paramref name="sampler"/> when one is given.
+    /// </summary>
+    public RadvImage Image(VkFormat format, VkImageTiling tiling, uint width, uint height, uint layers, VkImageUsageFlags usage,
+        VkImageViewType viewType, uint baseLayer, uint layerCount, VkComponentMapping components, SamplerDescription sampler)
+    {
+        var cleanup = new List<Action>();
+        try
+        {
+            var info = new VkImageCreateInfo
+            {
+                imageType = VkImageType.Image2D,
+                format = format,
+                extent = new VkExtent3D(width, height, 1),
+                mipLevels = 1,
+                arrayLayers = layers,
+                samples = VkSampleCountFlags.Count1,
+                tiling = tiling,
+                usage = usage,
+                sharingMode = VkSharingMode.Exclusive,
+                initialLayout = VkImageLayout.Undefined,
+            };
+            VkImage image;
+            Check(_api.vkCreateImage(&info, null, &image), "vkCreateImage");
+            { var kept = image; cleanup.Add(() => _api.vkDestroyImage(kept, null)); }
+            VkMemoryRequirements imageNeeds;
+            _api.vkGetImageMemoryRequirements(image, &imageNeeds);
+
+            var bufferInfo = new VkBufferCreateInfo { size = imageNeeds.size, usage = VkBufferUsageFlags.ShaderDeviceAddress, sharingMode = VkSharingMode.Exclusive };
+            VkBuffer buffer;
+            Check(_api.vkCreateBuffer(&bufferInfo, null, &buffer), "vkCreateBuffer");
+            { var kept = buffer; cleanup.Add(() => _api.vkDestroyBuffer(kept, null)); }
+            VkMemoryRequirements bufferNeeds;
+            _api.vkGetBufferMemoryRequirements(buffer, &bufferNeeds);
+
+            uint types = imageNeeds.memoryTypeBits & bufferNeeds.memoryTypeBits;
+            int type = -1;
+            for (int i = 0; i < _memory.memoryTypeCount && type < 0; i++)
+            {
+                if ((types & (1u << i)) != 0 && (_memory.memoryTypes[i].propertyFlags & VkMemoryPropertyFlags.DeviceLocal) != 0)
+                    type = i;
+            }
+            if (type < 0)
+                throw new InvalidOperationException($"no device-local memory type takes both a {format} image and a buffer");
+            var flags = new VkMemoryAllocateFlagsInfo { flags = VkMemoryAllocateFlags.DeviceAddress };
+            var allocate = new VkMemoryAllocateInfo
+            {
+                pNext = &flags,
+                allocationSize = Math.Max(imageNeeds.size, bufferNeeds.size),
+                memoryTypeIndex = (uint)type,
+            };
+            VkDeviceMemory memory;
+            Check(_api.vkAllocateMemory(&allocate, null, &memory), "vkAllocateMemory");
+            { var kept = memory; cleanup.Add(() => _api.vkFreeMemory(kept, null)); }
+            Check(_api.vkBindImageMemory(image, memory, 0), "vkBindImageMemory");
+            Check(_api.vkBindBufferMemory(buffer, memory, 0), "vkBindBufferMemory");
+            var addressInfo = new VkBufferDeviceAddressInfo { buffer = buffer };
+            ulong address = _api.vkGetBufferDeviceAddress(&addressInfo);
+
+            bool depth = format == VkFormat.D32Sfloat;
+            var viewInfo = new VkImageViewCreateInfo
+            {
+                image = image,
+                viewType = viewType,
+                format = format,
+                components = components,
+                subresourceRange = new VkImageSubresourceRange(depth ? VkImageAspectFlags.Depth : VkImageAspectFlags.Color, 0, 1, baseLayer, layerCount),
+            };
+            VkImageView view;
+            Check(_api.vkCreateImageView(&viewInfo, null, &view), "vkCreateImageView");
+            { var kept = view; cleanup.Add(() => _api.vkDestroyImageView(kept, null)); }
+
+            var imageInfo = new VkDescriptorImageInfo { imageView = view, imageLayout = VkImageLayout.General };
+            uint[] sampled = ImageDescriptor(VkDescriptorType.SampledImage, &imageInfo, (int)_sizes.sampledImageDescriptorSize);
+            uint[] storage = (usage & VkImageUsageFlags.Storage) != 0
+                ? ImageDescriptor(VkDescriptorType.StorageImage, &imageInfo, (int)_sizes.storageImageDescriptorSize)
+                : null;
+            uint[] combined = null;
+            if (sampler != null)
+            {
+                VkSampler handle = Sampler(sampler);
+                cleanup.Add(() => _api.vkDestroySampler(handle, null));
+                imageInfo.sampler = handle;
+                combined = ImageDescriptor(VkDescriptorType.CombinedImageSampler, &imageInfo, (int)_sizes.combinedImageSamplerDescriptorSize);
+            }
+            return new RadvImage(address, sampled, storage, combined);
+        }
+        finally
+        {
+            for (int i = cleanup.Count - 1; i >= 0; i--)
+                cleanup[i]();
+        }
+    }
+
+    /// <summary>Whether RADV offers storage-image use of <paramref name="format"/> with <paramref name="tiling"/>.</summary>
+    public bool StorageImageSupported(VkFormat format, VkImageTiling tiling)
+    {
+        VkFormatProperties properties;
+        _instanceApi.vkGetPhysicalDeviceFormatProperties(_physical, format, &properties);
+        VkFormatFeatureFlags features = tiling == VkImageTiling.Linear ? properties.linearTilingFeatures : properties.optimalTilingFeatures;
+        return (features & VkFormatFeatureFlags.StorageImage) != 0;
+    }
+
+    private uint[] ImageDescriptor(VkDescriptorType type, VkDescriptorImageInfo* image, int bytes)
+    {
+        var words = new uint[bytes / 4];
+        var info = new VkDescriptorGetInfoEXT { type = type };
+        if (type == VkDescriptorType.SampledImage)
+            info.data.pSampledImage = image;
+        else if (type == VkDescriptorType.StorageImage)
+            info.data.pStorageImage = image;
+        else
+            info.data.pCombinedImageSampler = image;
+        fixed (uint* output = words)
+            _api.vkGetDescriptorEXT(&info, (nuint)bytes, output);
         return words;
     }
 

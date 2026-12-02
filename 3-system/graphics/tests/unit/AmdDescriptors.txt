@@ -1,11 +1,18 @@
-# RADV's GFX11 storage-buffer descriptors (V#), the AMD backend's oracle (GPU-Device-Plan.md R9): Mesa 26.2.6's RADV,
-# built by dotnet build -t:AmdMesa, on the amdgpu drm-shim's phoenix (gfx1103), asked through VK_EXT_descriptor_buffer.
+# RADV's GFX11 descriptors, the AMD backend's oracle (GPU-Device-Plan.md R9, R10): storage buffers (V#), sampled and
+# storage images (T#), samplers (S#) and combined image samplers, from Mesa 26.2.6's RADV, built by dotnet build -t:AmdMesa,
+# on the amdgpu drm-shim's phoenix (gfx1103), asked through VK_EXT_descriptor_buffer.
 # Made once and checked in, as Rdna3Encodings.txt is; to make it again, from the repository's root:
 #   B=$PWD/build/deps/mesa-26.2.6-radv
 #   LD_PRELOAD=$B/src/amd/drm-shim/libamdgpu_noop_drm_shim.so AMDGPU_GPU_ID=phoenix \
 #   VK_DRIVER_FILES=$B/src/amd/vulkan/radeon_devenv_icd.x86_64.json VK_LOADER_LAYERS_DISABLE=~all~ \
 #   dotnet build/host/AmdShaders/Release/net11.0/amd-shaders.dll descriptors --driver="Mesa 26.2.6" --device=PHOENIX
-# Each line: storage ADDRESS RANGE: the four dwords.
+# Each line names a descriptor, then gives its dwords:
+#   storage ADDRESS RANGE: a storage buffer's four.
+#   sampled-image or storage-image KEYS: an image view's eight. format is the VkFormat, usage the VkImageUsageFlags,
+#     layer the view's first layer and count, map its components (i identity, 0, 1, r, g, b, a); address is where RADV
+#     bound the image, mode and xor the swizzle mode and pipe-bank XOR (addrlib's units) read back from its words.
+#   sampler KEYS: a sampler's four; the keys are VkSamplerCreateInfo's fields, in Vulkan's numbering.
+#   combined-image-sampler KEYS: sixteen, the image's eight at byte 0 and the sampler's four at byte 48.
 storage 0x00007fffe0001000 4: e0001000 00007fff 00000004 30016fac
 storage 0x00007fffe0100040 4096: e0100040 00007fff 00001000 30016fac
 storage 0xffff800000000100 48: 00000100 00008000 00000030 30016fac
@@ -13,3 +20,68 @@ storage 0x0000008000000000 1048576: 00000000 00000080 00100000 30016fac
 storage 0x0000008012345678 6: 12345678 00000080 00000008 30016fac
 storage 0x00007ffffffff000 4097: fffff000 00007fff 00001004 30016fac
 storage 0x0000000100000000 4294967280: 00000000 00000001 fffffff0 30016fac
+sampled-image format=44 tiling=linear size=640x400 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c2a00080 0063c09f 98000f2e 00000000 00400000 00000000 00000000
+storage-image format=44 tiling=linear size=640x400 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c2a00080 0063c09f 98000f2e 00000000 00400000 00000000 00000000
+sampled-image format=44 tiling=optimal size=640x400 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 c2a00080 0063c09f 99b00f2e 00000000 00400000 00000000 00000000
+storage-image format=44 tiling=optimal size=640x400 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 c2a00080 0063c09f 99b00f2e 00000000 00400000 00000000 00000000
+sampled-image format=44 tiling=optimal size=640x400 layers=1 usage=0x15 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 c2a00080 0063c09f 99b00f2e 00000000 00400000 00000000 00000000
+sampled-image format=44 tiling=optimal size=333x77 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 02a00080 00130053 99b00f2e 00000000 00400000 00000000 00000000
+storage-image format=44 tiling=optimal size=333x77 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 02a00080 00130053 99b00f2e 00000000 00400000 00000000 00000000
+sampled-image format=44 tiling=linear size=1x1 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 02a00080 00000000 98000f2e 00000000 00400000 00000000 00000000
+storage-image format=44 tiling=linear size=1x1 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 02a00080 00000000 98000f2e 00000000 00400000 00000000 00000000
+sampled-image format=44 tiling=linear size=1920x1080 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100200000 mode=0 xor=0: 01002000 c2a00080 010dc1df 98000f2e 00000000 00400000 00000000 00000000
+sampled-image format=44 tiling=optimal size=2560x1600 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100200000 mode=27 xor=0: 01002000 c2a00080 018fc27f 99b00f2e 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=linear size=256x256 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c2a00080 003fc03f 90000fac 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=linear size=256x256 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c2a00080 003fc03f 90000fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=256x256 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 c2a00080 003fc03f 91b00fac 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=optimal size=256x256 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=27 xor=0: 01000400 c2a00080 003fc03f 91b00fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 91600fac 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 91600fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=4x4 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 0000c000 91600fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=1x1 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 02a00080 00000000 90000fac 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=optimal size=1x1 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 02a00080 00000000 90000fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=linear size=333x77 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 02a00080 00130053 90000fac 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=linear size=333x77 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 02a00080 00130053 90000fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d-array layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 91600fac 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d-array layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 91600fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=bgr1 address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 9160032e 00000000 00400000 00000000 00000000
+storage-image format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=bgr1 address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 9160032e 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=64x64 layers=1 usage=0x7 view=2d layer=0+1 map=1r0i address=0xffff800100040000 mode=22 xor=0: 01000400 c2a00080 000fc00f 91600e21 00000000 00400000 00000000 00000000
+sampled-image format=9 tiling=optimal size=2048x2048 layers=2 usage=0x7 view=2d-array layer=0+2 map=iiii address=0xffff800100200000 mode=27 xor=0: 01002000 c0100080 01ffc1ff d3b00204 00000001 00400000 00000000 00000000
+sampled-image format=9 tiling=optimal size=2048x2048 layers=2 usage=0x7 view=2d-array layer=1+1 map=iiii address=0xffff800100200000 mode=27 xor=0: 01002000 c0100080 01ffc1ff d3b00204 00010001 00400000 00000000 00000000
+sampled-image format=9 tiling=optimal size=2048x2048 layers=2 usage=0x7 view=2d layer=1+1 map=iiii address=0xffff800100200000 mode=27 xor=0: 01002000 c0100080 01ffc1ff d3b00204 00010001 00400000 00000000 00000000
+sampled-image format=9 tiling=linear size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c0100080 000fc00f 92000204 00000000 00400000 00000000 00000000
+storage-image format=9 tiling=linear size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c0100080 000fc00f 92000204 00000000 00400000 00000000 00000000
+sampled-image format=9 tiling=optimal size=333x77 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 00100080 00130053 93600204 00000000 00400000 00000000 00000000
+storage-image format=9 tiling=optimal size=333x77 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 00100080 00130053 93600204 00000000 00400000 00000000 00000000
+sampled-image format=9 tiling=optimal size=333x77 layers=1 usage=0x7 view=2d layer=0+1 map=111r address=0xffff800100040000 mode=22 xor=0: 01000400 00100080 00130053 93600849 00000000 00400000 00000000 00000000
+sampled-image format=126 tiling=optimal size=640x400 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=24 xor=0: 01000400 c1600080 0063c09f 93800204 00000000 00400000 00000000 00000000
+sampled-image format=126 tiling=optimal size=64x64 layers=1 usage=0x7 view=2d layer=0+1 map=rrr1 address=0xffff800100040000 mode=24 xor=0: 01000400 c1600080 000fc00f 93800324 00000000 00400000 00000000 00000000
+sampled-image format=50 tiling=optimal size=64x64 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c4200080 000fc00f 99600f2e 00000000 00400000 00000000 00000000
+sampled-image format=43 tiling=optimal size=64x64 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0: 01000400 c4200080 000fc00f 91600fac 00000000 00400000 00000000 00000000
+sampled-image format=43 tiling=linear size=64x64 layers=1 usage=0x7 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0: 01000400 c4200080 000fc00f 90000fac 00000000 00400000 00000000 00000000
+sampled-image format=37 tiling=optimal size=1024x1024 layers=1 usage=0x14 view=2d layer=0+1 map=iiii address=0xffff800100200000 mode=27 xor=0: 01002000 c2a00080 00ffc0ff 91b00fac 00000000 00400000 002b0000 80010060
+sampled-image format=126 tiling=optimal size=640x400 layers=1 usage=0x24 view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=24 xor=0: 01000400 c1600080 0063c09f 93800204 00000000 00400000 00280000 80010018
+sampler flags=0 mag=1 min=1 mip=0 u=2 v=2 w=2 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 08000092 00000000 04500000 00000000
+sampler flags=0 mag=0 min=0 mip=0 u=2 v=2 w=2 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=0 unnormalized=0: 08000092 00000000 04000000 00000000
+sampler flags=0 mag=0 min=0 mip=0 u=0 v=0 w=0 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 08000000 00000000 04000000 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=0 unnormalized=0: 080001b6 00000000 04500000 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=1 unnormalized=0: 080001b6 00000000 04500000 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 080001b6 00000000 04500000 40000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=3 unnormalized=0: 080001b6 00000000 04500000 40000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=4 unnormalized=0: 080001b6 00000000 04500000 80000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=5 unnormalized=0: 080001b6 00000000 04500000 80000000
+sampler flags=0 mag=0 min=0 mip=0 u=1 v=1 w=1 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=4 unnormalized=0: 08000049 00000000 04000000 00000000
+sampler flags=0 mag=0 min=0 mip=0 u=4 v=4 w=4 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=4 unnormalized=0: 080000db 00000000 04000000 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=3 v=3 w=3 bias=0 anisotropy=0 max-anisotropy=0 compare=1 op=3 min-lod=0 max-lod=0 border=4 unnormalized=0: 080031b6 00000000 04500000 80000000
+sampler flags=0 mag=0 min=0 mip=0 u=2 v=2 w=2 bias=0 anisotropy=0 max-anisotropy=0 compare=1 op=4 min-lod=0 max-lod=0 border=2 unnormalized=0: 08004092 00000000 04000000 00000000
+sampler flags=0 mag=1 min=1 mip=1 u=0 v=0 w=0 bias=0 anisotropy=1 max-anisotropy=16 compare=0 op=0 min-lod=0 max-lod=1000 border=2 unnormalized=0: 08820800 0af00000 08f00000 00000000
+sampler flags=0 mag=0 min=1 mip=0 u=0 v=0 w=0 bias=1.5 anisotropy=1 max-anisotropy=4.5 compare=0 op=0 min-lod=1 max-lod=8 border=2 unnormalized=0: 08410400 08800100 04e00180 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=0 v=0 w=0 bias=0 anisotropy=1 max-anisotropy=1 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 08000000 00000000 04500000 00000000
+sampler flags=0 mag=0 min=0 mip=0 u=0 v=0 w=0 bias=0 anisotropy=0 max-anisotropy=8 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 08000000 00000000 04000000 00000000
+sampler flags=0 mag=1 min=1 mip=1 u=2 v=2 w=2 bias=-2.25 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0.3 max-lod=3.5 border=2 unnormalized=0: 08000092 0038004c 08503dc0 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=2 v=2 w=2 bias=40 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=20 max-lod=20 border=2 unnormalized=0: 08000092 00f00f00 04501f00 00000000
+sampler flags=0 mag=1 min=1 mip=0 u=2 v=2 w=2 bias=-40 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=-1 max-lod=15.999 border=2 unnormalized=0: 08000092 00f00000 04502000 00000000
+sampler flags=0 mag=0 min=0 mip=0 u=2 v=2 w=2 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=1: 08008092 00000000 04000000 00000000
+combined-image-sampler format=37 tiling=optimal size=64x64 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=22 xor=0 flags=0 mag=1 min=1 mip=0 u=2 v=2 w=2 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 01000400 c2a00080 000fc00f 91600fac 00000000 00400000 00000000 00000000 00000000 00000000 00000000 00000000 08000092 00000000 04500000 00000000
+combined-image-sampler format=44 tiling=linear size=640x400 layers=1 usage=0xf view=2d layer=0+1 map=iiii address=0xffff800100040000 mode=0 xor=0 flags=0 mag=0 min=0 mip=0 u=0 v=0 w=0 bias=0 anisotropy=0 max-anisotropy=0 compare=0 op=0 min-lod=0 max-lod=0 border=2 unnormalized=0: 01000400 c2a00080 0063c09f 98000f2e 00000000 00400000 00000000 00000000 00000000 00000000 00000000 00000000 08000000 00000000 04000000 00000000
