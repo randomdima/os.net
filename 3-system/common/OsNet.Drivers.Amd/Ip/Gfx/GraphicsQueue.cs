@@ -149,7 +149,7 @@ namespace OsNet.Drivers.Amd.Gfx
         }
 
         /// <summary>The ring test, to memory as the compute queue's (<see cref="ComputeQueue"/>): no register read while the ring runs.</summary>
-        internal void Test()
+        internal override void Test()
         {
             Volatile.Write(ref Scratch, 0xCAFEDEAD);
             using (GraphicsSubmission s = Begin())
@@ -168,11 +168,47 @@ namespace OsNet.Drivers.Amd.Gfx
             _log.Line("gfx: graphics ring 0's ring test passed (0xdeadbeef written through the ring)");
         }
 
-        public GraphicsSubmission Begin()
+        public override string Name => "graphics";
+
+        /// <summary>Takes the ring for one job by <paramref name="owner"/> (null: the driver's own work).</summary>
+        public GraphicsSubmission Begin(object owner = null)
         {
-            Take();
+            Open(owner);
             return new GraphicsSubmission(this);
         }
+
+        /// <summary>
+        /// None: the legacy ring is not an HQD, and amdgpu resets graphics queues through MES, which os.net does not load
+        /// (Tech-Debt S124), so a hung graphics ring is the graphics core's reset. The core's state is logged for the record.
+        /// </summary>
+        protected override string ResetEngine(TimeSpan timeout, RecoveryStep from)
+        {
+            _log.Line($"gfx: graphics ring 0 hung: no reset of its own (the legacy ring); {DescribeHang()}");
+            return null;
+        }
+
+        protected override void Restart() => throw new InvalidOperationException("the graphics ring has no reset of its own");
+
+        /// <summary><c>gfx_v11_0_ring_emit_fence()</c> with 32-bit data and the interrupt.</summary>
+        protected override void EmitFence(uint sequence)
+        {
+            ulong fence = Timeline.GpuAddress;
+            const uint flush = Pm4Gcr.RELEASE_MEM_GCR_SEQ | Pm4Gcr.RELEASE_MEM_GCR_GL2_WB | Pm4Gcr.RELEASE_MEM_GCR_GLM_INV | Pm4Gcr.RELEASE_MEM_GCR_GLM_WB;
+            Reserve(Pm4.Me.RELEASE_MEM.Dwords);
+            EmitRaw(ComputeQueue.Header(Pm4.Opcode.RELEASE_MEM, Pm4.Me.RELEASE_MEM.Dwords - 2));
+            EmitRaw(flush | (3u << Pm4.Me.RELEASE_MEM.cache_policy_Shift & Pm4.Me.RELEASE_MEM.cache_policy_Mask)
+                    | (ComputeQueue.CacheFlushAndInvTsEvent << Pm4.Me.RELEASE_MEM.event_type_Shift & Pm4.Me.RELEASE_MEM.event_type_Mask)
+                    | (Pm4.Me.RELEASE_MEM.event_index_Values.end_of_pipe << Pm4.Me.RELEASE_MEM.event_index_Shift & Pm4.Me.RELEASE_MEM.event_index_Mask));
+            EmitRaw(Pm4.Me.RELEASE_MEM.data_sel_Values.send_32_bit_low << Pm4.Me.RELEASE_MEM.data_sel_Shift
+                    | Pm4.Me.RELEASE_MEM.int_sel_Values.send_interrupt_after_write_confirm << Pm4.Me.RELEASE_MEM.int_sel_Shift);
+            EmitRaw((uint)fence);
+            EmitRaw((uint)(fence >> 32));
+            EmitRaw(sequence);
+            EmitRaw(0);
+            EmitRaw(0);
+        }
+
+        internal void EmitFenceForCommit(uint sequence) => EmitFence(sequence);
 
         /// <summary>"gfx11 is 32bit rptr" (<c>gfx_v11_0_ring_get_rptr_gfx()</c>).</summary>
         protected override ulong ReadPointerDwords() => Volatile.Read(ref *(uint*)Pointers.At(ReadPointerOffset, 4));
@@ -286,22 +322,27 @@ namespace OsNet.Drivers.Amd.Gfx
         {
             Ensure();
             uint sequence = _queue.Timeline.Next();
-            ulong fence = _queue.Timeline.GpuAddress;
-            const uint flush = Pm4Gcr.RELEASE_MEM_GCR_SEQ | Pm4Gcr.RELEASE_MEM_GCR_GL2_WB | Pm4Gcr.RELEASE_MEM_GCR_GLM_INV | Pm4Gcr.RELEASE_MEM_GCR_GLM_WB;
-            _queue.Reserve(Pm4.Me.RELEASE_MEM.Dwords);
-            _queue.EmitRaw(ComputeQueue.Header(Pm4.Opcode.RELEASE_MEM, Pm4.Me.RELEASE_MEM.Dwords - 2));
-            _queue.EmitRaw(flush | (3u << Pm4.Me.RELEASE_MEM.cache_policy_Shift & Pm4.Me.RELEASE_MEM.cache_policy_Mask)
-                           | (ComputeQueue.CacheFlushAndInvTsEvent << Pm4.Me.RELEASE_MEM.event_type_Shift & Pm4.Me.RELEASE_MEM.event_type_Mask)
-                           | (Pm4.Me.RELEASE_MEM.event_index_Values.end_of_pipe << Pm4.Me.RELEASE_MEM.event_index_Shift & Pm4.Me.RELEASE_MEM.event_index_Mask));
-            _queue.EmitRaw(Pm4.Me.RELEASE_MEM.data_sel_Values.send_32_bit_low << Pm4.Me.RELEASE_MEM.data_sel_Shift
-                           | Pm4.Me.RELEASE_MEM.int_sel_Values.send_interrupt_after_write_confirm << Pm4.Me.RELEASE_MEM.int_sel_Shift);
-            _queue.EmitRaw((uint)fence);
-            _queue.EmitRaw((uint)(fence >> 32));
-            _queue.EmitRaw(sequence);
-            _queue.EmitRaw(0);
-            _queue.EmitRaw(0);
+            _queue.EmitFenceForCommit(sequence);
             _queue.CommitRaw();
+            _queue.Record(sequence);
             return sequence;
+        }
+
+        /// <summary>
+        /// <c>WAIT_REG_MEM</c> on memory by the ME: the ring waits until the dword at <paramref name="address"/>, masked,
+        /// equals <paramref name="reference"/>, with no time limit; how R13a's test hangs the graphics ring.
+        /// </summary>
+        public void WaitMemory(ulong address, uint reference, uint mask, uint pollInterval = 4)
+        {
+            const uint equal = 3, memory = 1, wait = 0;
+            _queue.Reserve(Pm4.Pfp.WAIT_REG_MEM.Dwords);
+            _queue.EmitRaw(ComputeQueue.Header(Pm4.Opcode.WAIT_REG_MEM, Pm4.Pfp.WAIT_REG_MEM.Dwords - 2));
+            _queue.EmitRaw(equal << Pm4.Pfp.WAIT_REG_MEM.function_Shift | memory << Pm4.Pfp.WAIT_REG_MEM.mem_space_Shift | wait << Pm4.Pfp.WAIT_REG_MEM.operation_Shift);
+            _queue.EmitRaw((uint)address & 0xFFFFFFFC);
+            _queue.EmitRaw((uint)(address >> 32));
+            _queue.EmitRaw(reference);
+            _queue.EmitRaw(mask);
+            _queue.EmitRaw(pollInterval);
         }
 
         internal void CommitWithoutFence()

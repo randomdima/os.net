@@ -40,6 +40,25 @@ namespace OsNet.Drivers.Amd
         EnginesStopped,
         /// <summary>An instance ran the engines and a step of its stop failed, or it never stopped them.</summary>
         Unclean,
+        /// <summary>
+        /// An instance stopped the engines as amdgpu's unload does (<see cref="EngineStopMode.Unload"/>): the PMFW told
+        /// <c>PrepareMp1ForUnload</c>, then <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c> (Tech-Debt S114's try).
+        /// </summary>
+        Unloaded,
+    }
+
+    /// <summary>How the engines stop (Tech-Debt S114): what the next start in the same boot, or after a reload, may then do.</summary>
+    public enum EngineStopMode
+    {
+        /// <summary>amdgpu's suspend without <c>PrepareMp1ForUnload</c> (Bringup §8): the next start needs a platform reset.</summary>
+        Destroy,
+        /// <summary>amdgpu's unload: <c>PrepareMp1ForUnload</c>, then the PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>.</summary>
+        Unload,
+        /// <summary>
+        /// amdgpu's hibernation: a mode-2 reset first ("to prevent GC/RLC/PMFW from entering an invalid state",
+        /// <c>smu_v13_0_4_system_features_control()</c> under <c>in_s4</c>), then as <see cref="Unload"/>.
+        /// </summary>
+        ResetThenUnload,
     }
 
     /// <summary>The reload's word for <see cref="GpuHandOff"/>: <c>Gpu.Amd.Previous=stopped|unclean</c>; none for the firmware's state.</summary>
@@ -51,14 +70,16 @@ namespace OsNet.Drivers.Amd
         {
             GpuHandOff.EnginesStopped => $"{Key}=stopped",
             GpuHandOff.Unclean => $"{Key}=unclean",
+            GpuHandOff.Unloaded => $"{Key}=unloaded",
             _ => null,
         };
 
-        /// <summary>The configuration's value (<c>Gpu:Amd:Previous</c>); an unknown value counts as unclean, which only adds a reset.</summary>
+        /// <summary>The configuration's value (<c>Gpu:Amd:Previous</c>); an unknown value counts as unclean, which a start refuses.</summary>
         public static GpuHandOff Parse(string value) => value switch
         {
             null or "" or "firmware" => GpuHandOff.FirmwareState,
             "stopped" => GpuHandOff.EnginesStopped,
+            "unloaded" => GpuHandOff.Unloaded,
             _ => GpuHandOff.Unclean,
         };
 
@@ -84,6 +105,13 @@ namespace OsNet.Drivers.Amd
 
         public GpuHandOff Previous { get; init; }
 
+        /// <summary>
+        /// Start the engines after an instance that stopped with <see cref="EngineStopMode.Unload"/>
+        /// (<see cref="GpuHandOff.Unloaded"/>), as amdgpu's next load would: Tech-Debt S114's device try. Off, a start
+        /// handed <see cref="GpuHandOff.Unloaded"/> is refused like any used GPU's until the device has shown it works.
+        /// </summary>
+        public bool AfterUnload { get; init; }
+
         public BringUpTimeouts Timeouts { get; init; } = BringUpTimeouts.Amdgpu;
 
         /// <summary>The pinned system-memory block's size (<see cref="SystemMemoryHeap.DefaultBytes"/>; whole pages, at most the GART's).</summary>
@@ -99,7 +127,7 @@ namespace OsNet.Drivers.Amd
         public AmdGpuOptions After(GpuHandOff previous) => new()
         {
             Engines = Engines, Queues = Queues, Firmware = Firmware, Previous = previous, Timeouts = Timeouts, SystemMemoryBytes = SystemMemoryBytes,
-            Present = Present, MonitorEdid = MonitorEdid,
+            Present = Present, MonitorEdid = MonitorEdid, AfterUnload = AfterUnload,
         };
     }
 
@@ -141,12 +169,15 @@ namespace OsNet.Drivers.Amd
     /// reload the IMU and RLC from the TMR, which amdgpu keeps registered for it (<c>amdgpu_device_ip_suspend_phase2()</c>);
     /// and the whole sequence again without a reset, as amdgpu initialises an APU (<c>soc21_need_reset_on_init()</c>), lost
     /// the PMFW at its first message after <c>AUTOLOAD_RLC</c>, where amdgpu's unload would have sent
-    /// <c>PrepareMp1ForUnload</c>. A platform reset (a reboot) is the way back until that is solved (Tech-Debt S114).</para>
+    /// <c>PrepareMp1ForUnload</c>. A platform reset (a reboot) is the way back until that is solved (Tech-Debt S114). A
+    /// start after an instance that stopped with <see cref="EngineStopMode.Unload"/> is S114's try, taken only when asked
+    /// (<see cref="AmdGpuOptions.AfterUnload"/>).</para>
     /// <para><b>Stopping</b>, in <c>amdgpu_device_ip_suspend()</c>'s order: SDMA halted, the CP halted, nothing to the SMU,
     /// then the PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>; R5's stop then puts every register back, the GC hub's
-    /// among them. amdgpu's suspend also sends <c>PrepareMp1ForUnload</c> (<c>smu_v13_0_4_system_features_control()</c>),
-    /// which os.net never sends (Bringup §8: the firmware's display must stay up). A step that fails is logged, the
-    /// others still run, and the state handed on is <see cref="GpuHandOff.Unclean"/>.</para>
+    /// among them. amdgpu's unload and suspend also send <c>PrepareMp1ForUnload</c>
+    /// (<c>smu_v13_0_4_system_features_control()</c>), which os.net sends only when asked (<see cref="EngineStopMode"/>;
+    /// Bringup §8: the firmware's display must stay up). A step that fails is logged, the others still run, and the state
+    /// handed on is <see cref="GpuHandOff.Unclean"/>.</para>
     /// </remarks>
     public sealed class AmdEngines
     {
@@ -186,6 +217,9 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>True once <see cref="ResetInPlace"/> reset the graphics core and started it again.</summary>
         public bool Reinitialised { get; private set; }
+
+        /// <summary>In-place mode-2 resets that brought the engines back (<see cref="ResetInPlace"/>).</summary>
+        public int ModeTwoResets { get; private set; }
 
         public bool Running { get; private set; }
 
@@ -232,11 +266,16 @@ namespace OsNet.Drivers.Amd
             if (!_psp.SecureOsAlive)
                 throw new BringUpStoppedException("psp: C2PMSG_81 is 0: no secure OS, which amdgpu would load and os.net never does");
             bool ringFound = _psp.RingRegistered;
-            if (_options.Previous != GpuHandOff.FirmwareState || ringFound)
+            if (_options.Previous == GpuHandOff.Unloaded && _options.AfterUnload)
+                _log.Line($"  handed {_options.Previous}, {(ringFound ? "a ring once registered" : "no ring")}: the earlier instance stopped as amdgpu's unload does; " +
+                          "the whole sequence again, as amdgpu's next load (Tech-Debt S114's try)");
+            else if (_options.Previous != GpuHandOff.FirmwareState || ringFound)
                 throw new BringUpStoppedException($"handed {_options.Previous}, {(ringFound ? "a ring registered" : "no ring")}: an earlier instance ran the engines " +
                                                   "since the platform's last reset, and only a platform reset (a reboot) gives a start the firmware's state " +
-                                                  "(GPU-Device-Plan §4.3, Tech-Debt S114)");
-            _log.Line("  the firmware's state: no ring, nothing handed on");
+                                                  "(GPU-Device-Plan §4.3, Tech-Debt S114" +
+                                                  (_options.Previous == GpuHandOff.Unloaded ? "; after an unload, --after-unload tries the start" : "") + ")");
+            else
+                _log.Line("  the firmware's state: no ring, nothing handed on");
 
             LoadFirmware(firmware);
             PowerUp();
@@ -349,7 +388,7 @@ namespace OsNet.Drivers.Amd
         /// ranges, SDMA's context-empty interrupt, then SDMA0's ring, the compute queue and the graphics ring (the legacy
         /// ring after the compute queues, as <c>gfx_v11_0_cp_resume()</c> resumes it), each ring-tested.
         /// </summary>
-        private void StartQueues()
+        private void StartQueues(bool afterReset = false)
         {
             IDoorbells doorbells = _gpu.Doorbells ?? throw new BringUpStoppedException("the nucleus refused to map the doorbell BAR (BAR 2)");
             _gfx.SetDoorbellRanges();
@@ -376,8 +415,8 @@ namespace OsNet.Drivers.Amd
                 compute.Dispose();
                 throw;
             }
-            Queues = new AmdQueues(_log, _gpu.Nbio, sdma, compute, graphics);
-            Queues.Start(_gpu.Interrupts);
+            Queues = new AmdQueues(_log, _gpu.Nbio, _gpu.Incidents, sdma, compute, graphics);
+            Queues.Start(_gpu.Interrupts, afterReset);
         }
 
         /// <summary>The success test: RLC booted, CP unhalted and idle, every SDMA engine unhalted and idle.</summary>
@@ -435,9 +474,10 @@ namespace OsNet.Drivers.Amd
                 StartGraphics(_gpu.Ip, afterReset: true);
                 Verify();
                 if (_options.Queues)
-                    StartQueues();
+                    StartQueues(afterReset: true);
                 Running = true;
                 Reinitialised = true;
+                ModeTwoResets++;
             }
             catch (BringUpStoppedException)
             {
@@ -451,7 +491,7 @@ namespace OsNet.Drivers.Amd
         /// puts the registers back. Each step's failure is logged and the next still runs; memory an engine that did not
         /// halt might still write is kept, never freed.
         /// </summary>
-        internal GpuHandOff Stop()
+        internal GpuHandOff Stop(EngineStopMode mode = EngineStopMode.Destroy)
         {
             if (_stopped)
                 return Left;
@@ -484,7 +524,22 @@ namespace OsNet.Drivers.Amd
             bool quiet = failed.Count == 0;
             if (_smu?.Unanswered == true)
                 failed.Add("a message the SMU never answered");
-            _log.Line("amdgpu: engines: no PrepareMp1ForUnload (GPU-Device-Bringup §8); the core stays powered, its RLC running");
+            bool unloaded = false;
+            if (mode == EngineStopMode.Destroy || _smu == null || !_changed)
+                _log.Line("amdgpu: engines: no PrepareMp1ForUnload (GPU-Device-Bringup §8); the core stays powered, its RLC running");
+            else if (failed.Count > 0)
+                _log.Line("amdgpu: engines: no unload: a step before it failed");
+            else
+            {
+                // smu_hw_fini() before psp_hw_fini(), as amdgpu's unload orders them (Tech-Debt S114's try).
+                _log.Line($"amdgpu: engines: unloading as amdgpu does{(mode == EngineStopMode.ResetThenUnload ? ", after a mode-2 reset as its hibernation does" : "")}");
+                int before = failed.Count;
+                if (mode == EngineStopMode.ResetThenUnload && _tmrRegistered)
+                    Step("the mode-2 reset before the unload", _smu.ResetMode2);
+                if (failed.Count == before)
+                    Step("PrepareMp1ForUnload", _smu.PrepareForUnload);
+                unloaded = failed.Count == before;
+            }
             if (_tmrRegistered && _psp.HasRing)
                 Step("DESTROY_TMR", () =>
                 {
@@ -515,7 +570,7 @@ namespace OsNet.Drivers.Amd
                     _tmr?.Dispose();
             });
             GfxHub?.Disable();
-            Left = !_changed ? GpuHandOff.FirmwareState : failed.Count == 0 ? GpuHandOff.EnginesStopped : GpuHandOff.Unclean;
+            Left = !_changed ? GpuHandOff.FirmwareState : failed.Count > 0 ? GpuHandOff.Unclean : unloaded ? GpuHandOff.Unloaded : GpuHandOff.EnginesStopped;
             _log.Line($"amdgpu: engines: stopped, leaving {Left}{(failed.Count > 0 ? " (failed: " + string.Join(", ", failed) + ")" : "")}");
             return Left;
         }
@@ -553,7 +608,7 @@ namespace OsNet.Drivers.Amd
         /// <summary>The engines' state, a line each.</summary>
         public IEnumerable<string> Describe()
         {
-            yield return $"engines: {(Running ? "running" : "stopped, left " + Left)}; found {_options.Previous}{(Reinitialised ? ", re-initialised" : "")}";
+            yield return $"engines: {(Running ? "running" : "stopped, left " + Left)}; found {_options.Previous}{(Reinitialised ? $", re-initialised by {ModeTwoResets} mode-2 resets" : "")}";
             if (_psp != null)
                 yield return $"psp: {(_psp.HasRing ? "ring at GPU 0x" + _ring.GpuAddress.ToString("x") : "no ring")}, {_psp.Commands} commands; TMR {TmrBytes >> 10} KiB at carve-out 0x{TmrOffset:x}; " +
                              $"{_loaded.Count} images ({string.Join(", ", _loaded.Select(l => l.Type))})";

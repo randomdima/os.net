@@ -55,6 +55,23 @@ namespace OsNet.Drivers.Amd
         public bool GraphicsPowered { get; private set; }
         public int ModeTwoResets { get; private set; }
 
+        /// <summary>True once a second <c>AUTOLOAD_RLC</c> came without <c>PrepareMp1ForUnload</c> between: the PMFW answers nothing more.</summary>
+        public bool PmfwLost { get; private set; }
+
+        /// <summary><c>PrepareMp1ForUnload</c> messages taken.</summary>
+        public int PreparedForUnload { get; private set; }
+
+        private bool _loadedSinceUnload;
+
+        /// <summary>A platform reset (a reboot): the PSP and the PMFW as the firmware leaves them, the graphics core unpowered.</summary>
+        public void PlatformReset()
+        {
+            RingRegistered = TmrRegistered = AutoloadRequested = GraphicsPowered = PmfwLost = _loadedSinceUnload = false;
+            Set(Regs.Mp0.MP0_SMN_C2PMSG_71.Address, 0);
+            Set(Regs.Mp1.MP1_SMN_C2PMSG_90.Address, SmuResults.OK);
+            ResetQueues();
+        }
+
         /// <summary>The temperatures the PMFW's metrics table reports, in centi-°C.</summary>
         public ushort GfxCentiCelsius { get; set; } = 4512;
         public ushort SocCentiCelsius { get; set; } = 4789;
@@ -191,6 +208,10 @@ namespace OsNet.Drivers.Amd
                 case PspCommand.AutoloadRlc:
                     if (Loads.Count == 0 || Loads[^1].Type != PspFirmwareType.RlcG)
                         return Refused;
+                    // The 780M's answer (GPU-Device-Plan.md §10, "R6 on the device"): a second load without an unload
+                    // between loses the PMFW, which answers no message after it.
+                    PmfwLost |= _loadedSinceUnload;
+                    _loadedSinceUnload = true;
                     AutoloadRequested = true;
                     return 0;
                 case PspCommand.DestroyTmr:
@@ -209,7 +230,7 @@ namespace OsNet.Drivers.Amd
             SmuMessagesSent.Add((message, argument));
             if (Get(Regs.Mp1.MP1_SMN_C2PMSG_90) != 0)
                 Violations.Add($"SMU message {message} written before the response was cleared");
-            if (SmuSilent.Contains(message))
+            if (SmuSilent.Contains(message) || PmfwLost)
                 return;
             uint response = SmuAnswers.TryGetValue(message, out uint injected) ? injected : Answer(message, argument);
             Set(Regs.Mp1.MP1_SMN_C2PMSG_90.Address, response);
@@ -261,6 +282,11 @@ namespace OsNet.Drivers.Amd
                     ResetQueues();
                     if (GraphicsPowered)
                         PowerGraphics();
+                    return SmuResults.OK;
+                case SmuMessage.PrepareMp1ForUnload:
+                    // The model's guess, as amdgpu's unload expects (Tech-Debt S114): the next load is a first one again.
+                    PreparedForUnload++;
+                    _loadedSinceUnload = false;
                     return SmuResults.OK;
                 default:
                     return SmuResults.UnknownCmd;

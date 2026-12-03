@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 
@@ -39,8 +40,9 @@ namespace OsNet.Drivers.Amd.Gfx
         // A monitor, not a Lock: waiters block on it with Monitor.Wait.
         private readonly object _gate = new object();
         private uint _emitted;
-        private uint _faultedThrough;
+        private uint _faultedFrom, _faultedThrough;
         private bool _faulted;
+        private HashSet<uint> _faultedOnly;
         private long _signals;
 
         /// <param name="value">The fence's dword, in GPU memory the CPU reads cached (system memory).</param>
@@ -84,10 +86,27 @@ namespace OsNet.Drivers.Amd.Gfx
         {
             lock (_gate)
             {
+                _faultedFrom = Completed + 1;
                 _faultedThrough = _emitted;
                 _faulted = true;
                 Volatile.Write(ref *_value, _emitted);
                 Monitor.PulseAll(_gate);
+            }
+        }
+
+        /// <summary>
+        /// After a queue's reset that runs the innocent submissions again (<see cref="KernelRing.Reemit"/>): the guilty
+        /// ones complete as faulted when the engine passes them, the others as signalled. Allocates; recoveries are rare.
+        /// </summary>
+        internal void MarkFaulted(IEnumerable<uint> sequences)
+        {
+            lock (_gate)
+            {
+                _faultedOnly ??= [];
+                // A sequence passed long ago is nobody's wait any more.
+                _faultedOnly.RemoveWhere(s => (int)(Completed - s) > 0x10000);
+                foreach (uint sequence in sequences)
+                    _faultedOnly.Add(sequence);
             }
         }
 
@@ -119,10 +138,20 @@ namespace OsNet.Drivers.Amd.Gfx
             }
         }
 
+        /// <summary>Whether a completed <paramref name="sequence"/> was completed by a reset rather than by the engine.</summary>
+        public bool IsFaulted(uint sequence)
+        {
+            lock (_gate)
+                return Outcome(sequence) == FenceResult.Faulted;
+        }
+
         private FenceResult Outcome(uint sequence)
         {
             lock (_gate)
-                return _faulted && (int)(_faultedThrough - sequence) >= 0 ? FenceResult.Faulted : FenceResult.Signaled;
+            {
+                bool inRange = _faulted && (int)(_faultedThrough - sequence) >= 0 && (int)(sequence - _faultedFrom) >= 0;
+                return inRange || _faultedOnly?.Contains(sequence) == true ? FenceResult.Faulted : FenceResult.Signaled;
+            }
         }
     }
 }

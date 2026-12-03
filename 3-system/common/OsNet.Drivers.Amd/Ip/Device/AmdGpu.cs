@@ -150,6 +150,12 @@ namespace OsNet.Drivers.Amd
         }
 
         public long Started { get; }
+
+        /// <summary>Hangs and faults, each named by its queue and the submission running then (GPU-Device-Plan.md R13a).</summary>
+        public GpuIncidents Incidents { get; } = new GpuIncidents();
+
+        /// <summary>How <see cref="Dispose"/> stops the engines (Tech-Debt S114); set by <c>gpu amd stop --unload</c>.</summary>
+        public EngineStopMode StopMode { get; set; }
         public IpSelection Ip { get; private set; }
         public AmdMmio Mmio { get; private set; }
         public RegisterLog Exchanges { get; private set; }
@@ -322,11 +328,22 @@ namespace OsNet.Drivers.Amd
         /// again, as amdgpu recovers an APU with an IMU (<see cref="AmdEngines.ResetInPlace"/>).
         /// </summary>
         /// <exception cref="BringUpStoppedException">The engines did not come back; the driver stays up without them.</exception>
-        public void ResetEngines()
+        /// <param name="incident">The hang it answers, which gets the outcome.</param>
+        public void ResetEngines(GpuIncident incident = null)
         {
             AmdEngines engines = Engines ?? throw new InvalidOperationException("the engines are not running");
             _log("amdgpu: resetting the graphics core (mode 2) and starting the engines again");
-            engines.ResetInPlace();
+            try
+            {
+                engines.ResetInPlace();
+            }
+            catch (BringUpStoppedException e)
+            {
+                incident?.Resolve($"mode-2 reset: the engines did not come back ({e.Message})");
+                throw;
+            }
+            string sdma = engines.Queues?.Sdma.Unavailable is { } why ? "; SDMA0 out of use: " + why : "";
+            incident?.Resolve($"mode-2 reset: the engines back, every queue's work in flight faulted{sdma}");
         }
 
         /// <summary>
@@ -353,6 +370,7 @@ namespace OsNet.Drivers.Amd
             return (bytes + (1UL << 20) - 1) & ~((1UL << 20) - 1);
         }
 
+        /// <summary>MMHUB's protection fault: a client outside the graphics core, so no queue's submission is charged.</summary>
         private void OnFault(in IvEntry entry)
         {
             (uint status, ulong address) = MemoryHub.TakeFault();
@@ -361,22 +379,40 @@ namespace OsNet.Drivers.Amd
             string fault = $"VM fault: vmid {entry.Vmid} page 0x{page:x}, MMVM_L2_PROTECTION_FAULT_STATUS 0x{status:x8} at 0x{address:x}";
             LastFault = fault;
             _log($"amdgpu: {fault}");
+            Incidents.Record(GpuIncidentKind.VmFault, null, [], fault);
         }
 
         /// <summary>
         /// A GC hub fault (<c>gmc_v11_0_process_interrupt()</c> for the GFX client's UTCL2 source): the page from the entry,
-        /// the client and kind from <c>GCVM_L2_PROTECTION_FAULT_STATUS</c> once the engines have the hub.
+        /// the client and kind from <c>GCVM_L2_PROTECTION_FAULT_STATUS</c> once the engines have the hub; charged to the
+        /// submissions the client's queues were running (<see cref="GfxhubV3_0.QueuesOf"/>).
         /// </summary>
         private void OnGcFault(in IvEntry entry)
         {
             ulong page = (ulong)entry.Data0 << 12 | (ulong)(entry.Data1 & 0xF) << 44;
             Interlocked.Increment(ref _faults);
-            string status = Engines?.GfxHub is { } hub && hub.TakeFault() is var (bits, address)
-                ? $"GCVM_L2_PROTECTION_FAULT_STATUS 0x{bits:x8} ({GfxhubV3_0.Describe(bits)}) at 0x{address:x}"
-                : "the GC hub not set up";
+            uint? client = null;
+            string status = "the GC hub not set up";
+            if (Engines?.GfxHub is { } hub)
+            {
+                (uint bits, ulong address) = hub.TakeFault();
+                client = GfxhubV3_0.Client(bits);
+                status = $"GCVM_L2_PROTECTION_FAULT_STATUS 0x{bits:x8} ({GfxhubV3_0.Describe(bits)}) at 0x{address:x}";
+            }
             string fault = $"GC VM fault: vmid {entry.Vmid} page 0x{page:x} (src_data 0x{entry.Data0:x8} 0x{entry.Data1:x8}), {status}";
             LastFault = fault;
             _log($"amdgpu: {fault}");
+            AmdQueues queues = Engines?.Queues;
+            KernelRing[] rings = queues == null || client == null ? [] : GfxhubV3_0.QueuesOf(client.Value) switch
+            {
+                GcClientQueues.Sdma => [queues.Sdma],
+                GcClientQueues.Compute => [queues.Compute],
+                GcClientQueues.Graphics => [queues.Graphics],
+                GcClientQueues.Shaders => [queues.Compute, queues.Graphics],
+                _ => [],
+            };
+            string queueName = rings.Length == 1 ? rings[0].Name : rings.Length > 1 ? "compute or graphics" : null;
+            Incidents.Record(GpuIncidentKind.GcFault, queueName, AmdQueues.Suspects(rings), fault);
         }
 
         /// <summary>
@@ -398,6 +434,9 @@ namespace OsNet.Drivers.Amd
             string line = $"SQ interrupt: {what}{wave}";
             LastShaderInterrupt = line;
             _log($"amdgpu: {line}");
+            // An error's wave ran on a queue the entry does not name: every queue running shaders is a suspect.
+            if (encoding == 2 && Engines?.Queues is { } queues)
+                Incidents.Record(GpuIncidentKind.ShaderError, "compute or graphics", AmdQueues.Suspects(queues.Compute, queues.Graphics), line);
         }
 
         private long _shaderInterrupts;
@@ -432,6 +471,10 @@ namespace OsNet.Drivers.Amd
             foreach ((uint client, uint source, long count, IvEntry first) in Interrupts.UnhandledBySource())
                 yield return $"  unhandled client 0x{client:x2} source 0x{source:x2}: {count}, the first {first}";
             yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}; SQ interrupts {Interlocked.Read(ref _shaderInterrupts)}{(LastShaderInterrupt != null ? "; last " + LastShaderInterrupt : "")}";
+            yield return Incidents.Summary();
+            IReadOnlyList<GpuIncident> recent = Incidents.Recent();
+            for (int i = Math.Max(0, recent.Count - 3); i < recent.Count; i++)
+                yield return $"  {recent[i]}";
             if (Display != null)
             {
                 foreach (string line in Display.Describe())
@@ -452,7 +495,7 @@ namespace OsNet.Drivers.Amd
             {
                 // First: the console's framebuffer back on the display before the carve-out's buffers and the IH go.
                 Step(() => Display?.Dispose());
-                Step(() => LeftBehind = Engines?.Stop() ?? GpuHandOff.FirmwareState);
+                Step(() => LeftBehind = Engines?.Stop(StopMode) ?? GpuHandOff.FirmwareState);
                 Step(() =>
                 {
                     Interrupts?.Dispose();

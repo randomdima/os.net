@@ -746,6 +746,84 @@ namespace OsNet.Kernel.HostTests
             }, new AmdBackendOptions { WaitMode = FenceWaitMode.Poll, HangTimeout = TimeSpan.FromMilliseconds(200), DrainTimeout = TimeSpan.FromMilliseconds(50) });
         }
 
+        /// <summary>
+        /// GPU-Device-Plan.md R13a: two apps share the compute queue; the first's submission hangs (the model holds the
+        /// doorbell) with the second's behind it. The hang is charged to the first app, whose device is lost; the second's
+        /// submission runs again after the queue's reset and its fill lands, and its instance goes on.
+        /// </summary>
+        [Fact]
+        public void AHangLosesOnlyTheGuiltyAppsDevice()
+        {
+            WithBackend((model, gpu, backend, driver) =>
+            {
+                var guilty = new Client(app: 21);
+                var innocent = new Client(app: 22);
+                var a = guilty.Buffer(1024, true);
+                var b = innocent.Buffer(1024, true);
+                (nint first, ulong firstFence) = guilty.Recorder();
+                Client.Begin(first);
+                VulkanAbi.vkCmdFillBuffer(first, a.Buffer, 0, 1024, 7);
+                Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEndCommandBuffer(first));
+                (nint second, ulong secondFence) = innocent.Recorder();
+                Client.Begin(second);
+                VulkanAbi.vkCmdFillBuffer(second, b.Buffer, 0, 1024, 9);
+                Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEndCommandBuffer(second));
+                model.HoldCompute = true;
+                Assert.Equal(VkResult.VK_SUCCESS, guilty.Submit(first, firstFence));
+                Assert.Equal(VkResult.VK_SUCCESS, innocent.Submit(second, secondFence));
+
+                Assert.Equal(VkResult.VK_ERROR_DEVICE_LOST, VulkanAbi.vkWaitForFences(guilty.Device, 1, &firstFence, 1, ulong.MaxValue));
+                Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkWaitForFences(innocent.Device, 1, &secondFence, 1, ulong.MaxValue));
+                Assert.Equal(9u, *(uint*)b.Mapped);
+                Assert.Equal(1, backend.QueueResets);
+                Assert.Equal(0, backend.EngineResets);
+                GpuIncident incident = Assert.Single(gpu.Incidents.Recent());
+                Assert.Equal("app amd-test (21)", incident.Guilty?.ToString());
+                Assert.Contains("1 of app amd-test (21)'s submissions faulted, 1 of others run again", incident.Outcome);
+                Assert.Contains("app amd-test (21)'s device lost", incident.Outcome);
+
+                // The innocent app's instance goes on.
+                (nint more, ulong done) = innocent.Recorder();
+                Client.Begin(more);
+                VulkanAbi.vkCmdFillBuffer(more, b.Buffer, 0, 1024, 11);
+                Assert.Equal(VkResult.VK_SUCCESS, innocent.SubmitAndWait(more, done));
+                Assert.Equal(11u, *(uint*)b.Mapped);
+                innocent.Destroy();
+            }, new AmdBackendOptions { WaitMode = FenceWaitMode.Poll, HangTimeout = TimeSpan.FromMilliseconds(200), DrainTimeout = TimeSpan.FromMilliseconds(50) });
+        }
+
+        /// <summary>A GC fault the driver charges to an app's running submission loses that app's device; another app's goes on.</summary>
+        [Fact]
+        public void AFaultLosesTheRunningAppsDevice()
+        {
+            WithBackend((model, gpu, backend, driver) =>
+            {
+                var faulting = new Client(app: 31);
+                var other = new Client(app: 32);
+                var a = faulting.Buffer(1024, true);
+                (nint commands, ulong fence) = faulting.Recorder();
+                Client.Begin(commands);
+                VulkanAbi.vkCmdFillBuffer(commands, a.Buffer, 0, 1024, 7);
+                Assert.Equal(VkResult.VK_SUCCESS, VulkanAbi.vkEndCommandBuffer(commands));
+                model.HoldCompute = true;
+                Assert.Equal(VkResult.VK_SUCCESS, faulting.Submit(commands, fence));
+                model.RaiseGcFault(10, 0x3fffe007a000, write: false);
+                GpuIncident incident = gpu.Incidents.Recent()[^1];
+                Assert.Equal(GpuIncidentKind.GcFault, incident.Kind);
+                Assert.Contains("app amd-test (31)'s device lost", incident.Outcome);
+                model.ReleaseCompute();
+                Assert.Equal(VkResult.VK_ERROR_DEVICE_LOST, VulkanAbi.vkWaitForFences(faulting.Device, 1, &fence, 1, ulong.MaxValue));
+
+                var b = other.Buffer(1024, true);
+                (nint more, ulong done) = other.Recorder();
+                Client.Begin(more);
+                VulkanAbi.vkCmdFillBuffer(more, b.Buffer, 0, 1024, 5);
+                Assert.Equal(VkResult.VK_SUCCESS, other.SubmitAndWait(more, done));
+                Assert.Equal(5u, *(uint*)b.Mapped);
+                other.Destroy();
+            });
+        }
+
         [Fact]
         public void ThePhysicalDeviceIsTheCarveOutAndThePinnedBlock()
         {

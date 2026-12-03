@@ -189,16 +189,50 @@ namespace OsNet.Drivers.Amd.Memory
             return (status, address);
         }
 
+        /// <summary><c>gfxhub_v3_0.c</c>'s <c>gfxhub_client_ids</c>, by <c>CID</c>.</summary>
+        private static readonly string[] s_clients =
+            ["CB/DB", "Reserved", "GE1", "GE2", "CPF", "CPC", "CPG", "RLC", "TCP", "SQC (inst)", "SQC (data)", "SQG", "Reserved", "SDMA0", "SDMA1", "GCR", "SDMA2", "SDMA3"];
+
+        /// <summary>The status's client ID (<c>CID</c>).</summary>
+        public static uint Client(uint status)
+            => Field.Get(status, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID__SHIFT);
+
+        public static string ClientName(uint client) => client < s_clients.Length ? s_clients[client] : "unknown";
+
+        /// <summary>
+        /// Which of os.net's queues a client's access comes from: CPC the compute queue's, CPF and CPG the graphics ring's
+        /// fetches, SDMA0 its ring's; CB/DB and GE only a draw's; TCP, SQC and SQG a shader's, on either queue that runs one.
+        /// </summary>
+        public static GcClientQueues QueuesOf(uint client) => ClientName(client) switch
+        {
+            "CPC" => GcClientQueues.Compute,
+            "CPF" or "CPG" or "CB/DB" or "GE1" or "GE2" => GcClientQueues.Graphics,
+            "SDMA0" => GcClientQueues.Sdma,
+            "TCP" or "SQC (inst)" or "SQC (data)" or "SQG" => GcClientQueues.Shaders,
+            _ => GcClientQueues.None,
+        };
+
         /// <summary>A fault status as amdgpu prints it: the client, read or write, and what kind of fault.</summary>
         public static string Describe(uint status)
         {
             uint Get(uint mask, int shift) => Field.Get(status, mask, shift);
-            return $"CID 0x{Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID__SHIFT):x2}, " +
+            return $"CID 0x{Client(status):x2} ({ClientName(Client(status))}), " +
                    $"{(Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__RW_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__RW__SHIFT) != 0 ? "write" : "read")}, " +
                    $"mapping error {Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR__SHIFT)}, " +
                    $"permission faults 0x{Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__PERMISSION_FAULTS_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__PERMISSION_FAULTS__SHIFT):x}, " +
                    $"walker error {Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__WALKER_ERROR_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__WALKER_ERROR__SHIFT)}, " +
                    $"vmid {Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__VMID_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT)}";
         }
+    }
+
+    /// <summary>The queues a GC hub client's accesses come from (<see cref="GfxhubV3_0.QueuesOf"/>).</summary>
+    public enum GcClientQueues
+    {
+        None,
+        Sdma,
+        Compute,
+        Graphics,
+        /// <summary>A shader's: the compute queue's dispatches or the graphics ring's draws and dispatches.</summary>
+        Shaders,
     }
 }

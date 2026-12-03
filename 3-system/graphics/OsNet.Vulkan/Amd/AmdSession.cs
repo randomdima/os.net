@@ -42,6 +42,28 @@ namespace OsNet.Vulkan.Amd
         /// <summary>Every later call fails with device loss, and fence waits wake within their poll.</summary>
         public void Lose(string reason) => Interlocked.CompareExchange(ref _lost, reason, null);
 
+        /// <summary>The app whose instance this is, as hangs and faults name it (GPU-Device-Plan.md R13a): the calling app's scope when it was opened.</summary>
+        public string App { get; } = OsNet.Runtime.App.Current is { } app ? $"app {app.Name} ({app.Id})" : "an app outside any scope";
+
+        /// <summary>Whether a device of this instance has a submission the GPU has not finished.</summary>
+        internal bool HasWorkInFlight
+        {
+            get
+            {
+                lock (_devices)
+                {
+                    foreach (AmdDevice device in _devices)
+                    {
+                        if (device.Busy)
+                            return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        public override string ToString() => App;
+
         internal void Add(AmdDevice device)
         {
             lock (_devices)

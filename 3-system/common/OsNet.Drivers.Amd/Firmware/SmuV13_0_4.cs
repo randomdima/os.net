@@ -18,6 +18,7 @@ namespace OsNet.Drivers.Amd.Firmware
         GfxDeviceDriverReset = SmuMessages.GfxDeviceDriverReset,
         EnableGfxImu = SmuMessages.EnableGfxImu,
         DisallowGfxOff = SmuMessages.DisallowGfxOff,
+        PrepareMp1ForUnload = SmuMessages.PrepareMp1ForUnload,
     }
 
     /// <summary>The graphics core's and the SoC's temperatures from the PMFW's metrics table, in °C.</summary>
@@ -114,8 +115,9 @@ namespace OsNet.Drivers.Amd.Firmware
     /// the mailbox's response as 1 with no message since power-on, so os.net polls it every time and stops on a mailbox
     /// that still works on someone else's message.</para>
     /// <para>The timeout is amdgpu's: <c>usec_timeout</c> times 20 (<c>smu_v13_0_4_init_msg_ctl()</c>), 2 s. Never sent:
-    /// clock, power-limit, VCN, JPEG, ISP, <c>AllowGfxOff</c>, <c>AllowZstates</c> and <c>PrepareMp1ForUnload</c>
-    /// (Bringup §8: they could power down or reclock what the firmware's display uses).</para>
+    /// clock, power-limit, VCN, JPEG, ISP, <c>AllowGfxOff</c> and <c>AllowZstates</c> (Bringup §8: they could power down
+    /// or reclock what the firmware's display uses). <c>PrepareMp1ForUnload</c> only by a stop asked to unload as amdgpu
+    /// does (Tech-Debt S114's try).</para>
     /// </remarks>
     public sealed class SmuV13_0_4(Mp1Registers mp1, RegisterLog log, BringUpTimeouts timeouts)
     {
@@ -172,6 +174,12 @@ namespace OsNet.Drivers.Amd.Firmware
 
         /// <summary><c>smu_v13_0_4_mode2_reset()</c>: the graphics core reset by the PMFW (Bringup §4).</summary>
         public void ResetMode2() => Send(SmuMessage.GfxDeviceDriverReset, Mode2Reset);
+
+        /// <summary>
+        /// <c>smu_v13_0_4_system_features_control(false)</c> outside S0ix, which amdgpu's unload and suspend send from
+        /// <c>smu_disable_dpms()</c> before the PSP's <c>DESTROY_TMR</c>: the PMFW readied for a driver's next load.
+        /// </summary>
+        public void PrepareForUnload() => Send(SmuMessage.PrepareMp1ForUnload, 0);
 
         /// <summary><c>smu_v13_0_set_driver_table_location()</c>: where <c>TransferTableSmu2Dram</c> writes.</summary>
         public void SetDriverTable(GpuMemory table)

@@ -245,7 +245,7 @@ namespace OsNet.Kernel.HostTests
         {
             WithQueues((model, gpu, log) =>
             {
-                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, compute: false, HangTimeout);
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Sdma, HangTimeout);
                 Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
                 Assert.Equal(1, model.SdmaQueueResets);
                 Assert.Equal(0, model.SdmaSoftResets);
@@ -260,7 +260,7 @@ namespace OsNet.Kernel.HostTests
         {
             WithQueues((model, gpu, _) =>
             {
-                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, compute: false, HangTimeout);
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Sdma, HangTimeout);
                 Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
                 Assert.Equal(1, model.SdmaSoftResets);
                 Assert.Equal(1, gpu.Engines.Queues.Sdma.SoftResets);
@@ -273,7 +273,7 @@ namespace OsNet.Kernel.HostTests
         {
             WithQueues((model, gpu, log) =>
             {
-                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, compute: true, HangTimeout);
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout);
                 Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
                 Assert.Equal(1, model.ComputeQueueResets);
                 Assert.Equal(0, model.PipeResets);
@@ -291,7 +291,7 @@ namespace OsNet.Kernel.HostTests
         {
             WithQueues((model, gpu, _) =>
             {
-                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, compute: true, HangTimeout);
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout);
                 Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
                 Assert.Equal(1, model.PipeResets);
                 Assert.Equal(1, gpu.Engines.Queues.Compute.PipeResets);
@@ -305,17 +305,153 @@ namespace OsNet.Kernel.HostTests
             WithQueues((model, gpu, log) =>
             {
                 AmdQueues before = gpu.Engines.Queues;
-                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, compute: true, HangTimeout);
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout);
                 Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
                 Assert.Equal(1, model.ModeTwoResets);
                 Assert.True(gpu.Engines.Reinitialised);
                 Assert.NotSame(before, gpu.Engines.Queues);
                 Assert.Contains(log, l => l == "amdgpu: resetting the graphics core (mode 2) and starting the engines again");
                 Assert.Contains(log, l => l.StartsWith("amdgpu: queues running", StringComparison.Ordinal));
+                // As on the 780M (GPU-Device-Plan.md §10, "R10 on the device"): SDMA0 does not fetch after the mode-2 reset,
+                // nor after its soft reset; its registers are logged and the CP's queues go on without it.
+                Assert.NotNull(gpu.Engines.Queues.Sdma.Unavailable);
+                Assert.Contains(log, l => l.StartsWith("  SDMA0: F32_CNTL 0x", StringComparison.Ordinal));
+                Assert.Equal(1, model.SdmaSoftResets);
+                Assert.Throws<InvalidOperationException>(() => gpu.Engines.Queues.Sdma.Begin());
+                GpuIncident incident = Assert.Single(gpu.Incidents.Recent());
+                Assert.Contains("mode-2 reset: the engines back", incident.Outcome);
+                Assert.Contains("SDMA0 out of use", incident.Outcome);
             }, m =>
             {
                 m.DequeueNeverCompletes = true;
                 m.PipeResetFails = true;
+            }, putBack: false);
+        }
+
+        // ---- R13a: attribution, the steps on purpose, the innocent work run again ----
+
+        /// <summary>
+        /// A hung queue's incident names the queue and the hung submission's owner, and after the queue's reset the guilty
+        /// owner's submission completes as faulted while the other owner's, queued behind it, runs again (amdgpu's re-emission).
+        /// </summary>
+        [Fact]
+        public void AQueueResetChargesTheHungSubmissionAndRunsTheOthersAgain()
+        {
+            foreach (HangQueue queue in (HangQueue[])[HangQueue.Sdma, HangQueue.Compute])
+            {
+                WithQueues((model, gpu, log) =>
+                {
+                    QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, queue, HangTimeout);
+                    Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
+                    GpuIncident incident = Assert.Single(gpu.Incidents.Recent());
+                    Assert.Equal(GpuIncidentKind.Hang, incident.Kind);
+                    Assert.Equal(queue == HangQueue.Sdma ? "sdma0" : "compute", incident.Queue);
+                    Assert.Equal("the hang check's hung work", incident.Guilty?.ToString());
+                    Assert.Equal("queue reset: back; 1 of the hang check's hung work's submissions faulted, 1 of others run again", incident.Outcome);
+                    Assert.Contains(outcome.Lines, l => l.Contains("the hung fence Faulted, the other work's Signaled, its mark 0x600df00d", StringComparison.Ordinal));
+                    Assert.Equal(0, model.ModeTwoResets);
+                });
+            }
+        }
+
+        /// <summary><c>--from=engine</c> skips the queue's own reset: SDMA's soft reset, the compute pipe's reset, each run on purpose (Tech-Debt S119).</summary>
+        [Fact]
+        public void TheEnginesResetsCanBeAskedForWithoutTheQueuesFailing()
+        {
+            WithQueues((model, gpu, _) =>
+            {
+                Assert.True(QueueChecks.Hang(gpu, HangQueue.Sdma, HangTimeout, RecoveryStep.Engine).Passed);
+                Assert.Equal(0, model.SdmaQueueResets);
+                Assert.Equal(1, model.SdmaSoftResets);
+                Assert.True(QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout, RecoveryStep.Engine).Passed);
+                Assert.Equal(1, model.PipeResets);
+                Assert.Equal(0, model.ModeTwoResets);
+                Assert.Equal(2, gpu.Incidents.CountOf(GpuIncidentKind.Hang));
+            }, putBack: false);
+        }
+
+        /// <summary><c>--from=core</c> goes straight to the mode-2 reset; the compute queue works after it.</summary>
+        [Fact]
+        public void TheModeTwoResetCanBeAskedForDirectly()
+        {
+            WithQueues((model, gpu, _) =>
+            {
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout, RecoveryStep.Core);
+                Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
+                Assert.Equal(0, model.ComputeQueueResets);
+                Assert.Equal(1, model.ModeTwoResets);
+                Assert.Equal(1, gpu.Engines.ModeTwoResets);
+            }, putBack: false);
+        }
+
+        /// <summary>The graphics ring has no reset of its own: its hang is the mode-2 reset, and the ring works after it.</summary>
+        [Fact]
+        public void AHungGraphicsRingIsBroughtBackByTheModeTwoReset()
+        {
+            WithQueues((model, gpu, log) =>
+            {
+                QueueChecks.Outcome outcome = QueueChecks.Hang(gpu, HangQueue.Graphics, HangTimeout);
+                Assert.True(outcome.Passed, string.Join("\n", outcome.Lines));
+                Assert.Equal(1, model.ModeTwoResets);
+                Assert.Contains(log, l => l.StartsWith("gfx: graphics ring 0 hung: no reset of its own", StringComparison.Ordinal));
+                Assert.Contains(outcome.Lines, l => l.StartsWith("graphics: a write through ring 0: fence 1 Signaled", StringComparison.Ordinal));
+            }, putBack: false);
+        }
+
+        /// <summary>Where the device has not answered: if SDMA's soft reset brings it back after a mode-2 reset, the ring is in use again.</summary>
+        [Fact]
+        public void SdmaComesBackAfterTheModeTwoResetWhenItsSoftResetRevivesIt()
+        {
+            WithQueues((model, gpu, _) =>
+            {
+                Assert.True(QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout, RecoveryStep.Core).Passed);
+                Assert.Null(gpu.Engines.Queues.Sdma.Unavailable);
+                Assert.Equal(1, model.SdmaSoftResets);
+                Assert.True(QueueChecks.Sdma(gpu, 64 << 10).Passed);
+            }, m => m.SdmaSoftResetRevives = true, putBack: false);
+        }
+
+        /// <summary>
+        /// A GC hub fault is charged by its client: CPC's to the compute queue's running submission, SDMA0's to SDMA's, a
+        /// shader's to every queue running shaders; an idle queue's last submission when nothing runs.
+        /// </summary>
+        [Fact]
+        public void AGcFaultIsChargedToTheClientsRunningSubmission()
+        {
+            WithQueues((model, gpu, _) =>
+            {
+                var app = new object();
+                using GpuMemory never = gpu.SystemMemory.Allocate(4096, "a dword nothing writes");
+                using (ComputeSubmission s = gpu.Engines.Queues.Compute.Begin(app))
+                {
+                    s.WaitMemory(never.GpuAddress, 1, 0xFFFFFFFF);
+                    s.Commit();
+                }
+                model.RaiseGcFault(5, 0x1234000, write: true);
+                GpuIncident cpc = gpu.Incidents.Recent()[^1];
+                Assert.Equal(GpuIncidentKind.GcFault, cpc.Kind);
+                Assert.Equal("compute", cpc.Queue);
+                Assert.Same(app, cpc.Guilty);
+                Assert.Contains("CID 0x05 (CPC), write", cpc.Detail);
+
+                model.RaiseGcFault(10, 0x5678000, write: false);
+                GpuIncident shader = gpu.Incidents.Recent()[^1];
+                Assert.Equal("compute or graphics", shader.Queue);
+                Assert.Same(app, shader.Guilty);
+
+                model.RaiseGcFault(13, 0x9000000, write: false);
+                GpuIncident sdma = gpu.Incidents.Recent()[^1];
+                Assert.Equal("sdma0", sdma.Queue);
+                Assert.Null(sdma.Guilty);
+                Assert.True(sdma.Suspects.All(s => s.Completed && s.Owner == null));
+
+                model.RaiseShaderError(2);
+                GpuIncident wave = gpu.Incidents.Recent()[^1];
+                Assert.Equal(GpuIncidentKind.ShaderError, wave.Kind);
+                Assert.Same(app, wave.Guilty);
+                Assert.Equal(1, gpu.Incidents.CountOf(GpuIncidentKind.ShaderError));
+                Assert.Contains(gpu.Describe(), l => l.StartsWith("incidents: 4 (3 GC fault, 1 shader error)", StringComparison.Ordinal));
+                Assert.True(gpu.Engines.Queues.Recover(gpu.Engines.Queues.Compute, TimeSpan.FromMilliseconds(100)).Back);
             });
         }
 

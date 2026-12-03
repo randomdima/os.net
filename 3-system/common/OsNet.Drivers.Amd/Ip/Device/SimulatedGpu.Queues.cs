@@ -129,6 +129,8 @@ namespace OsNet.Drivers.Amd
         private void RunSdma(ulong writeBytes)
         {
             GcRegisters gc = Regs.Gc;
+            if (_sdmaDeadAfterModeTwo)
+                return;
             if ((Get(gc.SDMA_F32_CNTL(0)) & GcRegisters.SDMA_F32_CNTL__HALT_MASK) != 0 || (Get(gc.SDMA_QUEUE0_RB_CNTL(0)) & GcRegisters.SDMA_QUEUE0_RB_CNTL__RB_ENABLE_MASK) == 0)
             {
                 Violations.Add("SDMA0 rung while halted or with its ring off");
@@ -455,6 +457,7 @@ namespace OsNet.Drivers.Amd
             {
                 SdmaSoftResets++;
                 _sdmaStalled = false;
+                _sdmaDeadAfterModeTwo &= !SdmaSoftResetRevives;
             }
             else if (address == gc.SDMA_QUEUE0_RB_RPTR(0).Address)
                 _sdmaRptr = _sdmaRptr & ~0xFFFF_FFFFUL | value;
@@ -511,9 +514,21 @@ namespace OsNet.Drivers.Amd
             HoldCompute = false;
             _sdmaRptr = 0;
             _sdmaStalled = false;
+            _sdmaDeadAfterModeTwo = SdmaStallsAfterModeTwo;
             _pipeDead = false;
             ResetGraphics();
         }
+
+        /// <summary>
+        /// True (the default, as the 780M answered on 2026-12-03, GPU-Device-Plan.md §10, "R10 on the device"): after a mode-2
+        /// reset SDMA0 never fetches from its ring, however it is set up again; why is Tech-Debt S119's question.
+        /// </summary>
+        public bool SdmaStallsAfterModeTwo { get; set; } = true;
+
+        /// <summary>Whether SDMA's soft reset brings back an engine <see cref="SdmaStallsAfterModeTwo"/> left stalled: the model's guess, false until the device says.</summary>
+        public bool SdmaSoftResetRevives { get; set; }
+
+        private bool _sdmaDeadAfterModeTwo;
 
         private bool IsBanked(uint address)
         {
@@ -552,8 +567,28 @@ namespace OsNet.Drivers.Amd
 
         private static int Key(int me, int pipe, int queue) => me << 8 | pipe << 4 | queue;
 
+        /// <summary>
+        /// A GC hub protection fault, as a test injects one (GPU-Device-Plan.md R13a): <c>GCVM_L2_PROTECTION_FAULT_STATUS</c>
+        /// with the client's <paramref name="clientId"/> (<c>gfxhub_client_ids</c>' index) and a mapping error, the address
+        /// registers, and the GFX client's <c>UTCL2_FAULT</c> entry with the page.
+        /// </summary>
+        public void RaiseGcFault(uint clientId, ulong address, bool write)
+        {
+            GcRegisters gc = Regs.Gc;
+            uint status = Field.Set(0, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID__SHIFT, clientId)
+                          | GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR_MASK
+                          | (write ? GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__RW_MASK : 0);
+            Set(gc.GCVM_L2_PROTECTION_FAULT_STATUS.Address, status);
+            Set(gc.GCVM_L2_PROTECTION_FAULT_ADDR_LO32.Address, (uint)(address >> 12));
+            Set(gc.GCVM_L2_PROTECTION_FAULT_ADDR_HI32.Address, (uint)(address >> 44) & 0xF);
+            Raise(IhClient.Gfx, GfxSources.UTCL2_FAULT, 0, (uint)(address >> 12), (uint)(address >> 44) & 0xF);
+        }
+
+        /// <summary>The SQ's error interrupt for a wave (<c>SQ_INTERRUPT_WORD_ENCODING_ERROR</c>), of <paramref name="type"/> (2: a memory violation).</summary>
+        public void RaiseShaderError(uint type) => Raise(IhClient.Gfx, GfxSources.SQ_INTERRUPT_ID, 0, type << 21, 2u << 6);
+
         /// <summary>An IV entry in the IH's ring at the write pointer its writeback holds, and the writeback moved on (the IH's own job).</summary>
-        private void Raise(uint client, uint source, uint ringId, uint data0)
+        private void Raise(uint client, uint source, uint ringId, uint data0, uint data1 = 0)
         {
             OsssysRegisters oss = Regs.Osssys;
             uint control = Get(oss.IH_RB_CNTL);
@@ -566,7 +601,7 @@ namespace OsNet.Drivers.Amd
             uint bytes = 4u << (int)Field.Get(control, OsssysRegisters.IH_RB_CNTL__RB_SIZE_MASK, OsssysRegisters.IH_RB_CNTL__RB_SIZE__SHIFT);
             ulong writeBack = (ulong)(Get(oss.IH_RB_WPTR_ADDR_HI) & 0xFFFF) << 32 | Get(oss.IH_RB_WPTR_ADDR_LO);
             uint wptr = ReadGpu32(writeBack) & (bytes - 1);
-            ReadOnlySpan<uint> entry = [client | source << 8 | ringId << 16, (uint)InterruptsRaised, 0, 0, data0, 0, 0, 0];
+            ReadOnlySpan<uint> entry = [client | source << 8 | ringId << 16, (uint)InterruptsRaised, 0, 0, data0, data1, 0, 0];
             for (int k = 0; k < entry.Length; k++)
                 WriteGpu32(ring + wptr + (ulong)k * 4, entry[k]);
             wptr = (wptr + IvEntry.Bytes) & (bytes - 1);

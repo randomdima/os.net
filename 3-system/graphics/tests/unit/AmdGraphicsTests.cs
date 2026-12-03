@@ -431,7 +431,7 @@ namespace OsNet.Kernel.HostTests
             AmdVulkanTests.WithBackend((model, gpu, backend, driver) =>
             {
                 AmdQueues queues = gpu.Engines.Queues;
-                Assert.False(queues.Recover(queues.Graphics, TimeSpan.FromMilliseconds(50)));
+                Assert.False(queues.Recover(queues.Graphics, TimeSpan.FromMilliseconds(50)).Back);
                 Assert.True(backend.Recover("a test's hang", queues.Graphics.Timeline));
                 Assert.Equal(1, backend.EngineResets);
                 Assert.NotNull(gpu.Engines.Queues.Graphics);

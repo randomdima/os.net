@@ -17,13 +17,13 @@ namespace OsNet.Host
         /// <summary>The timing generator the firmware's scanout runs on (R1: pipe 0 follows OTG0).</summary>
         private const int FirmwareTimingGenerator = 0;
 
-        private const string AmdUsage = "usage: gpu amd [status|start [--engines|--queues]|stop|irq [MS]|bench|sdma [check|bench|hang]|compute [check|hang]|metrics [S]|" +
-                                        "dry-run [--engines|--queues] [--fail=WHAT]]";
+        private const string AmdUsage = "usage: gpu amd [status|incidents|start [--engines|--queues] [--after-unload]|stop [--unload|--reset-unload]|irq [MS]|bench|" +
+                                        "sdma [check|bench|hang [--from=engine|core]]|compute [check|hang [--from=engine|core]]|gfx [check|hang]|metrics [S]|" +
+                                        "dry-run [--engines|--queues] [--fail=WHAT] [--unload]]";
 
         /// <summary>
-        /// <c>gpu amd [status|start [--engines|--queues]|stop|irq [MS]|bench|sdma …|compute …|dry-run [--engines|--queues] [--fail=WHAT]]</c>:
-        /// GPU-Device-Plan.md R5's driver, R6's engines and R7's queues; <c>dry-run</c> runs the sequence against the
-        /// driver's model of the 780M, not the GPU.
+        /// <c>gpu amd …</c> (<see cref="AmdUsage"/>): GPU-Device-Plan.md R5's driver, R6's engines, R7's queues and R13a's
+        /// recovery; <c>dry-run</c> runs the sequence against the driver's model of the 780M, not the GPU.
         /// </summary>
         private void Amd(string[] words)
         {
@@ -37,15 +37,20 @@ namespace OsNet.Host
                     foreach (string line in service.Status())
                         Out.WriteLine($"  {line}");
                     return;
+                case "incidents":
+                    Incidents(service.Gpu);
+                    return;
                 case "start":
-                    Out.WriteLine(service.Start(Out, engines, queues) ? $"gpu: amd: running{(queues ? " with its engines and queues" : engines ? " with its engines" : "")}" : "gpu: amd: not started");
+                    bool afterUnload = words.Skip(1).Contains("--after-unload");
+                    Out.WriteLine(service.Start(Out, engines, queues, afterUnload) ? $"gpu: amd: running{(queues ? " with its engines and queues" : engines ? " with its engines" : "")}" : "gpu: amd: not started");
                     return;
                 case "stop":
-                    service.Stop(Out);
+                    service.Stop(Out, words.Skip(1).Contains("--reset-unload") ? EngineStopMode.ResetThenUnload
+                        : words.Skip(1).Contains("--unload") ? EngineStopMode.Unload : EngineStopMode.Destroy);
                     return;
                 case "dry-run":
                     string fault = words.Skip(1).FirstOrDefault(w => w.StartsWith("--fail=", StringComparison.Ordinal))?["--fail=".Length..];
-                    service.DryRun(Out, engines, queues, fault);
+                    service.DryRun(Out, engines, queues, fault, words.Skip(1).Contains("--unload"));
                     return;
             }
             AmdGpu gpu = service.Gpu;
@@ -64,8 +69,10 @@ namespace OsNet.Host
                     case "bench":
                         AmdBench(gpu);
                         break;
-                    case "sdma" or "compute":
-                        Queues(gpu, command == "compute", words.Length > 1 ? words[1] : "check");
+                    case "sdma" or "compute" or "gfx":
+                        string from = words.Skip(2).FirstOrDefault(w => w.StartsWith("--from=", StringComparison.Ordinal))?["--from=".Length..];
+                        Queues(gpu, command switch { "sdma" => HangQueue.Sdma, "compute" => HangQueue.Compute, _ => HangQueue.Graphics },
+                            words.Length > 1 ? words[1] : "check", from);
                         break;
                     case "metrics":
                         Metrics(gpu, words.Length > 1 && int.TryParse(words[1], out int seconds) ? seconds : 1);
@@ -85,18 +92,23 @@ namespace OsNet.Host
         private static readonly TimeSpan HangTimeout = TimeSpan.FromSeconds(1);
 
         /// <summary>
-        /// R7's device checks (<see cref="QueueChecks"/>, Tech-Debt S117): <c>sdma check</c> (fill and copies, fences, traps),
+        /// R7's and R13a's device checks (<see cref="QueueChecks"/>): <c>sdma check</c> (fill and copies, fences, traps),
         /// <c>sdma bench</c> (SDMA's copy bandwidth, pinned block against carve-out), <c>compute check</c> (the hand kernel
-        /// against the CPU), and <c>sdma|compute hang</c> (a queue hung on purpose, found by its fence and recovered).
+        /// against the CPU), <c>gfx check</c> (a write through graphics ring 0), and <c>sdma|compute|gfx hang</c> (a queue
+        /// hung on purpose behind another owner's work, found by its fence and recovered; <c>--from=engine</c> skips the
+        /// queue's own reset, <c>--from=core</c> goes straight to the mode-2 reset, Tech-Debt S119).
         /// </summary>
-        private static void Queues(AmdGpu gpu, bool compute, string what)
+        private static void Queues(AmdGpu gpu, HangQueue queue, string what, string from)
         {
-            QueueChecks.Outcome outcome = (compute, what) switch
+            RecoveryStep start = from switch { null or "queue" => RecoveryStep.Queue, "engine" => RecoveryStep.Engine, "core" => RecoveryStep.Core, _ => (RecoveryStep)(-1) };
+            QueueChecks.Outcome outcome = (queue, what) switch
             {
-                (false, "check") => QueueChecks.Sdma(gpu, 1 << 20),
-                (false, "bench") => QueueChecks.Bandwidth(gpu, 64 << 20),
-                (true, "check") => QueueChecks.VectorAdd(gpu, 1 << 16),
-                (_, "hang") => QueueChecks.Hang(gpu, compute, HangTimeout),
+                _ when start < 0 => null,
+                (HangQueue.Sdma, "check") => QueueChecks.Sdma(gpu, 1 << 20),
+                (HangQueue.Sdma, "bench") => QueueChecks.Bandwidth(gpu, 64 << 20),
+                (HangQueue.Compute, "check") => QueueChecks.VectorAdd(gpu, 1 << 16),
+                (HangQueue.Graphics, "check") => QueueChecks.GraphicsWrite(gpu),
+                (_, "hang") => QueueChecks.Hang(gpu, queue, HangTimeout, start),
                 _ => null,
             };
             if (outcome == null)
@@ -106,7 +118,20 @@ namespace OsNet.Host
             }
             foreach (string line in outcome.Lines)
                 Out.WriteLine($"gpu: amd {line}");
-            Out.WriteLine($"gpu: amd {(compute ? "compute" : "sdma")} {what}: {(outcome.Passed ? "passed" : "FAILED")}");
+            Out.WriteLine($"gpu: amd {queue.ToString().ToLowerInvariant()} {what}: {(outcome.Passed ? "passed" : "FAILED")}");
+        }
+
+        /// <summary>R13a's record: every hang and fault the driver kept, each with its suspects and what was done.</summary>
+        private static void Incidents(AmdGpu gpu)
+        {
+            if (gpu == null)
+            {
+                Out.WriteLine("gpu: amd: not running (gpu amd start)");
+                return;
+            }
+            Out.WriteLine($"gpu: amd {gpu.Incidents.Summary()}");
+            foreach (GpuIncident incident in gpu.Incidents.Recent())
+                Out.WriteLine($"  {Stopwatch.GetElapsedTime(gpu.Started, incident.At).TotalSeconds:F1} s: {incident}");
         }
 
         /// <summary>

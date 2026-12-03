@@ -51,8 +51,11 @@ namespace OsNet.Vulkan.Amd
     /// submission order on each queue; a semaphore between the two queues waits for the other's fence on the CPU
     /// (<see cref="AmdQueue.Submit"/>).</para>
     /// <para><b>A hang</b> (a fence past <see cref="AmdBackendOptions.HangTimeout"/>) resets the queue
-    /// (<see cref="AmdQueues.Recover"/>), else the graphics core (<see cref="AmdGpu.ResetEngines"/>); every session with
-    /// work in flight then reports device loss, as RADV does after amdgpu's reset.</para>
+    /// (<see cref="AmdQueues.Recover"/>): the session whose submission was running loses its device and the others' work
+    /// runs again, as amdgpu's queue reset re-emits the innocent jobs; else the graphics core
+    /// (<see cref="AmdGpu.ResetEngines"/>), after which every session with work in flight reports device loss, as RADV
+    /// does after amdgpu's reset, and idle ones go on. A GC fault, a shader error or a CP fault the driver charges to a
+    /// session's running submission loses that session's device (<see cref="OnIncident"/>).</para>
     /// <para><b>Memory never reaches the GPU after it is freed:</b> a free waits for the last submission that may use it
     /// (deferred to the next submit or wait when that is still running), and an app's teardown drains or resets its work
     /// before its memory goes back (<see cref="AmdSession.Dispose"/>).</para>
@@ -93,6 +96,7 @@ namespace OsNet.Vulkan.Amd
             VgtIndexTypeOffset = gpu.Ip.Registers.Gc.VGT_INDEX_TYPE.Address - Pm4.RegisterWindow.SET_UCONFIG_REG_START;
             BuildPreamble();
             BuildGraphicsPreamble();
+            gpu.Incidents.Raised += OnIncident;
         }
 
         /// <summary>The device whose job the graphics ring ran last: <c>amdgpu_ib_schedule()</c>'s context switch is against it.</summary>
@@ -217,28 +221,42 @@ namespace OsNet.Vulkan.Amd
             => Convert.ToHexString(new PipelineDescription { Kind = PipelineKind.Compute, SetLayouts = [description] }.Canonical());
 
         /// <summary>
-        /// The queue's hang, found by a fence's wait or a teardown's drain: the queue reset, else the graphics core; every
-        /// session with work in flight is lost. False when neither brought the queue back (the driver keeps no engines).
+        /// The queue's hang, found by a fence's wait (<paramref name="sequence"/> on <paramref name="hung"/>) or a
+        /// teardown's drain (<paramref name="guilty"/>, the session torn down): the queue reset by its own engine, the
+        /// guilty session's work faulted and its device lost, every other session's work run again
+        /// (<see cref="AmdQueues.Recover"/>); else the graphics core's mode-2 reset, which loses every session with work in
+        /// flight on any queue, while idle ones go on. False when nothing brought the queues back (the driver keeps no
+        /// engines). A waiter whose submission another waiter's recovery already finished or retired does nothing.
         /// </summary>
-        internal bool Recover(string why, FenceTimeline hung = null)
+        internal bool Recover(string why, FenceTimeline hung, uint? sequence = null, AmdSession guilty = null)
         {
             lock (_lock)
             {
                 AmdQueues queues = Gpu.Engines?.Queues;
-                KernelRing queue = queues == null ? null : hung != null && hung == queues.Graphics.Timeline ? queues.Graphics : queues.Compute;
-                Options.Log?.Invoke($"amd: {why}: resetting the {(queue is GraphicsQueue ? "graphics ring" : "compute queue")}");
-                foreach (AmdSession session in _sessions)
-                    session.Lose("the GPU's queue was reset: " + why);
-                if (queue != null)
+                if (queues == null)
+                    return false;
+                if (!IsCurrent(hung) || sequence is { } s && hung.IsCompleted(s))
+                    return true;
+                KernelRing queue = hung == queues.Graphics.Timeline ? queues.Graphics : queues.Compute;
+                List<AmdSession> busy = _sessions.FindAll(session => session.HasWorkInFlight);
+                Options.Log?.Invoke($"amd: {why}: resetting the {queue.Name} queue");
+                QueueResets++;
+                QueueRecovered recovered = queues.Recover(queue, Drivers.Amd.Registers.RegisterLog.HandshakeTimeout, guilty);
+                if (recovered.Recovery.Guilty is AmdSession culprit && culprit.Backend == this)
                 {
-                    QueueResets++;
-                    if (queues.Recover(queue, Drivers.Amd.Registers.RegisterLog.HandshakeTimeout))
-                        return true;
+                    culprit.Lose($"its work hung the GPU's {queue.Name} queue ({why}; incident {recovered.Incident.Number})");
+                    recovered.Incident.Resolve($"{culprit}'s device lost");
                 }
+                if (recovered.Back)
+                    return true;
+                foreach (AmdSession session in busy)
+                    session.Lose($"the GPU's graphics core was reset with its work in flight ({why}; incident {recovered.Incident.Number})");
+                if (busy.Count > 0)
+                    recovered.Incident.Resolve($"{busy.Count} instances with work in flight lost their devices");
                 try
                 {
                     EngineResets++;
-                    Gpu.ResetEngines();
+                    Gpu.ResetEngines(recovered.Incident);
                     BuildPreamble();
                     BuildGraphicsPreamble();
                     return true;
@@ -246,7 +264,28 @@ namespace OsNet.Vulkan.Amd
                 catch (Exception e) when (e is Drivers.Amd.Registers.BringUpStoppedException or InvalidOperationException)
                 {
                     Options.Log?.Invoke($"amd: the graphics core did not come back: {e.Message}");
+                    foreach (AmdSession session in _sessions)
+                        session.Lose("the GPU's graphics core did not come back after its reset: " + e.Message);
                     return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// A fault the driver charged to running submissions (GPU-Device-Plan.md R13a): each of this backend's sessions
+        /// among their owners loses its device; its work still in the queue runs out against the dummy page. On the IH's
+        /// thread: nothing here blocks.
+        /// </summary>
+        private void OnIncident(GpuIncident incident)
+        {
+            if (incident.Kind is not (GpuIncidentKind.GcFault or GpuIncidentKind.ShaderError or GpuIncidentKind.CpFault))
+                return;
+            foreach (object owner in incident.Owners)
+            {
+                if (owner is AmdSession session && session.Backend == this && !session.IsLost)
+                {
+                    session.Lose($"the GPU reported a {GpuIncident.Name(incident.Kind)} while its work ran (incident {incident.Number}): {incident.Detail}");
+                    incident.Resolve($"{session}'s device lost");
                 }
             }
         }
@@ -405,6 +444,7 @@ namespace OsNet.Vulkan.Amd
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
+            Gpu.Incidents.Raised -= OnIncident;
             AmdSession[] left;
             lock (_lock)
                 left = _sessions.ToArray();

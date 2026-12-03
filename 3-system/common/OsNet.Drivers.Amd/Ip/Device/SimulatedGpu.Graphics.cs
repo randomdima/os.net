@@ -214,6 +214,17 @@ namespace OsNet.Drivers.Amd
                 case Pm4.Opcode.PFP_SYNC_ME:
                     name = "PFP_SYNC_ME";
                     break;
+                case Pm4.Opcode.WAIT_REG_MEM:
+                    if ((D(1) & Pm4.Pfp.WAIT_REG_MEM.mem_space_Mask) >> Pm4.Pfp.WAIT_REG_MEM.mem_space_Shift != 1)
+                        Violations.Add("graphics WAIT_REG_MEM on a register is not modelled");
+                    if (!Compare(ReadGpu32(Address(D(2) & ~3u, D(3))) & D(5), D(4), D(1) & Pm4.Pfp.WAIT_REG_MEM.function_Mask))
+                    {
+                        if (Recording)
+                            Packets.Add("gfx WAIT_REG_MEM: stalled");
+                        return 0;
+                    }
+                    name = "WAIT_REG_MEM";
+                    break;
                 case Pm4.Opcode.INDEX_BASE:
                     _indexBase = Address(D(1) & Pm4.Pfp.INDEX_BASE.index_base_lo_Mask, D(2));
                     name = "INDEX_BASE";

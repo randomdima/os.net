@@ -159,6 +159,21 @@ namespace OsNet.Drivers.Amd.Gfx
             return ((control & GcRegisters.SDMA_F32_CNTL__HALT_MASK) != 0, (status & GcRegisters.SDMA_STATUS_REG__IDLE_MASK) != 0, status);
         }
 
+        /// <summary>Instance <paramref name="i"/>'s state for a ring that does not fetch: the engine, its queue 0's ring and doorbell, as read now.</summary>
+        public string Describe(int i)
+        {
+            AmdMmio mmio = log.Mmio;
+            uint R(Register register) => mmio.Read(register);
+            return $"SDMA{i}: F32_CNTL 0x{R(gc.SDMA_F32_CNTL(i)):x8}, CNTL 0x{R(gc.SDMA_CNTL(i)):x8}, STATUS_REG 0x{R(gc.SDMA_STATUS_REG(i)):x8}, " +
+                   $"FREEZE 0x{R(gc.SDMA_FREEZE(i)):x8}, QUEUE_RESET_REQ 0x{R(gc.SDMA_QUEUE_RESET_REQ(i)):x8}, WATCHDOG_CNTL 0x{R(gc.SDMA_WATCHDOG_CNTL(i)):x8}; " +
+                   $"QUEUE0_RB_CNTL 0x{R(gc.SDMA_QUEUE0_RB_CNTL(i)):x8}, RB_BASE 0x{R(gc.SDMA_QUEUE0_RB_BASE_HI(i)):x}:{R(gc.SDMA_QUEUE0_RB_BASE(i)):x8}, " +
+                   $"RB_RPTR 0x{R(gc.SDMA_QUEUE0_RB_RPTR_HI(i)):x}:{R(gc.SDMA_QUEUE0_RB_RPTR(i)):x8}, RB_WPTR 0x{R(gc.SDMA_QUEUE0_RB_WPTR_HI(i)):x}:{R(gc.SDMA_QUEUE0_RB_WPTR(i)):x8}, " +
+                   $"WPTR_POLL_ADDR 0x{R(gc.SDMA_QUEUE0_RB_WPTR_POLL_ADDR_HI(i)):x}:{R(gc.SDMA_QUEUE0_RB_WPTR_POLL_ADDR_LO(i)):x8}, " +
+                   $"DOORBELL 0x{R(gc.SDMA_QUEUE0_DOORBELL(i)):x8}, DOORBELL_OFFSET 0x{R(gc.SDMA_QUEUE0_DOORBELL_OFFSET(i)):x8}, IB_CNTL 0x{R(gc.SDMA_QUEUE0_IB_CNTL(i)):x8}, " +
+                   $"CONTEXT_STATUS 0x{R(gc.SDMA_QUEUE0_CONTEXT_STATUS(i)):x8}, PREEMPT 0x{R(gc.SDMA_QUEUE0_PREEMPT(i)):x8}; " +
+                   $"UTCL1_CNTL 0x{R(gc.SDMA_UTCL1_CNTL(i)):x8}, UTCL1_PAGE 0x{R(gc.SDMA_UTCL1_PAGE(i)):x8}; GRBM_STATUS2 0x{R(gc.GRBM_STATUS2):x8}";
+        }
+
         private static uint Log2(uint value) => (uint)System.Numerics.BitOperations.Log2(value);
     }
 }

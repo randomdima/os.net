@@ -179,7 +179,7 @@ namespace OsNet.Drivers.Amd.Gfx
         /// A ring test as <c>gfx_v11_0_ring_test_ring()</c> makes one, but to memory (<c>WRITE_DATA</c> to a scratch dword,
         /// write confirmed) rather than to <c>SCRATCH_REG0</c>: memory needs no register access while the queue runs.
         /// </summary>
-        internal void Test()
+        internal override void Test()
         {
             Volatile.Write(ref Scratch, 0xCAFEDEAD);
             using (ComputeSubmission s = Begin())
@@ -198,49 +198,59 @@ namespace OsNet.Drivers.Amd.Gfx
             _log.Line($"gfx: compute queue {Slot}'s ring test passed (0xdeadbeef written through the ring)");
         }
 
-        public ComputeSubmission Begin()
+        public override string Name => "compute";
+
+        /// <summary>Takes the queue for one submission by <paramref name="owner"/> (null: the driver's own work).</summary>
+        public ComputeSubmission Begin(object owner = null)
         {
-            Take();
+            Open(owner);
             return new ComputeSubmission(this);
         }
 
         /// <summary>
-        /// Brings a hung queue back without MES (amdgpu's <c>use_mmio</c> path, <c>mes_v11_0_reset_hw_queue()</c>): the
-        /// queue reset (<see cref="GfxV11_0.ResetComputeQueue"/>), else its pipe's; then the queue bound again from a clean
-        /// MQD and an empty ring, as amdgpu restores its KIQ after a reset (<c>gfx_v11_0_kiq_init_queue()</c>), every
-        /// pending submission completed as faulted, and the ring test.
+        /// Without MES (amdgpu's <c>use_mmio</c> path, <c>mes_v11_0_reset_hw_queue()</c>): the queue reset
+        /// (<see cref="GfxV11_0.ResetComputeQueue"/>), else its pipe's (<see cref="GfxV11_0.ResetComputePipe"/>).
         /// </summary>
-        /// <returns>Whether the ring test passed afterwards; if not, only a reset of the graphics core is left.</returns>
-        internal bool Recover(TimeSpan timeout)
+        protected override string ResetEngine(TimeSpan timeout, RecoveryStep from)
         {
-            Take();
-            try
+            if (from == RecoveryStep.Queue && _gfx.ResetComputeQueue(Slot, timeout))
             {
-                if (!_gfx.ResetComputeQueue(Slot, timeout))
-                {
-                    _log.Line($"gfx: compute queue {Slot} did not go inactive: its pipe is reset");
-                    _gfx.ResetComputePipe(Slot, QueuesPerPipe);
-                    PipeResets++;
-                }
-                Rewind();
-                Timeline.ForceCompletion();
-                _gfx.BindComputeQueue(Slot, InitMqd());
                 Resets++;
+                return "queue reset";
             }
-            finally
-            {
-                Release();
-            }
-            try
-            {
-                Test();
-                return true;
-            }
-            catch (BringUpStoppedException e)
-            {
-                _log.Line($"gfx: after the reset: {e.Message}");
-                return false;
-            }
+            _log.Line(from == RecoveryStep.Queue ? $"gfx: compute queue {Slot} did not go inactive: its pipe is reset" : $"gfx: compute queue {Slot}: the pipe reset, as asked");
+            _gfx.ResetComputePipe(Slot, QueuesPerPipe);
+            PipeResets++;
+            Resets++;
+            return "pipe reset";
+        }
+
+        /// <summary>The queue bound again from a clean MQD, as amdgpu restores its KIQ after a reset (<c>gfx_v11_0_kiq_init_queue()</c>).</summary>
+        protected override void Restart() => _gfx.BindComputeQueue(Slot, InitMqd());
+
+        protected override void EmitFence(uint sequence) => EmitFence(sequence, interrupt: true);
+
+        /// <summary>
+        /// <c>gfx_v11_0_ring_emit_fence()</c> with 32-bit data: at end of pipe, the caches written back, the sequence number
+        /// to the queue's fence, and with <paramref name="interrupt"/> the pipe's EOP interrupt once the write is confirmed
+        /// (<c>INT_SEL</c> 2).
+        /// </summary>
+        internal void EmitFence(uint sequence, bool interrupt)
+        {
+            ulong fence = Timeline.GpuAddress;
+            const uint flush = Pm4Gcr.RELEASE_MEM_GCR_SEQ | Pm4Gcr.RELEASE_MEM_GCR_GL2_WB | Pm4Gcr.RELEASE_MEM_GCR_GLM_INV | Pm4Gcr.RELEASE_MEM_GCR_GLM_WB;
+            Reserve(Pm4.Mec.RELEASE_MEM.Dwords);
+            EmitRaw(Header(Pm4.Opcode.RELEASE_MEM, Pm4.Mec.RELEASE_MEM.Dwords - 2));
+            EmitRaw(flush | (3u << Pm4.Mec.RELEASE_MEM.cache_policy_Shift & Pm4.Mec.RELEASE_MEM.cache_policy_Mask)
+                    | (CacheFlushAndInvTsEvent << Pm4.Mec.RELEASE_MEM.event_type_Shift & Pm4.Mec.RELEASE_MEM.event_type_Mask)
+                    | (Pm4.Mec.RELEASE_MEM.event_index_Values.end_of_pipe << Pm4.Mec.RELEASE_MEM.event_index_Shift & Pm4.Mec.RELEASE_MEM.event_index_Mask));
+            uint intSel = interrupt ? Pm4.Mec.RELEASE_MEM.int_sel_Values.send_interrupt_after_write_confirm : Pm4.Mec.RELEASE_MEM.int_sel_Values.none;
+            EmitRaw(Pm4.Mec.RELEASE_MEM.data_sel_Values.send_32_bit_low << Pm4.Mec.RELEASE_MEM.data_sel_Shift | intSel << Pm4.Mec.RELEASE_MEM.int_sel_Shift);
+            EmitRaw((uint)fence);
+            EmitRaw((uint)(fence >> 32));
+            EmitRaw(sequence);
+            EmitRaw(0);
+            EmitRaw(0);
         }
 
         /// <summary>Takes the queue off its slot (<c>hqd_destroy_v11()</c>, draining): the stop, before the CP halts.</summary>
@@ -391,30 +401,17 @@ namespace OsNet.Drivers.Amd.Gfx
         }
 
         /// <summary>
-        /// <c>gfx_v11_0_ring_emit_fence()</c> with 32-bit data: at end of pipe, the caches written back, the submission's
-        /// sequence number to the queue's fence, and, with <paramref name="interrupt"/>, the pipe's EOP interrupt once the
-        /// write is confirmed (<c>INT_SEL</c> 2); then padding and the doorbell.
+        /// Ends the submission with its fence (<see cref="ComputeQueue.EmitFence(uint, bool)"/>), with the interrupt unless
+        /// <paramref name="interrupt"/> is false; then padding and the doorbell.
         /// </summary>
         /// <returns>The sequence number to wait for.</returns>
         public uint Commit(bool interrupt = true)
         {
             Ensure();
             uint sequence = _queue.Timeline.Next();
-            ulong fence = _queue.Timeline.GpuAddress;
-            const uint flush = Pm4Gcr.RELEASE_MEM_GCR_SEQ | Pm4Gcr.RELEASE_MEM_GCR_GL2_WB | Pm4Gcr.RELEASE_MEM_GCR_GLM_INV | Pm4Gcr.RELEASE_MEM_GCR_GLM_WB;
-            _queue.Reserve(Pm4.Mec.RELEASE_MEM.Dwords);
-            _queue.EmitRaw(ComputeQueue.Header(Pm4.Opcode.RELEASE_MEM, Pm4.Mec.RELEASE_MEM.Dwords - 2));
-            _queue.EmitRaw(flush | (3u << Pm4.Mec.RELEASE_MEM.cache_policy_Shift & Pm4.Mec.RELEASE_MEM.cache_policy_Mask)
-                           | (ComputeQueue.CacheFlushAndInvTsEvent << Pm4.Mec.RELEASE_MEM.event_type_Shift & Pm4.Mec.RELEASE_MEM.event_type_Mask)
-                           | (Pm4.Mec.RELEASE_MEM.event_index_Values.end_of_pipe << Pm4.Mec.RELEASE_MEM.event_index_Shift & Pm4.Mec.RELEASE_MEM.event_index_Mask));
-            uint intSel = interrupt ? Pm4.Mec.RELEASE_MEM.int_sel_Values.send_interrupt_after_write_confirm : Pm4.Mec.RELEASE_MEM.int_sel_Values.none;
-            _queue.EmitRaw(Pm4.Mec.RELEASE_MEM.data_sel_Values.send_32_bit_low << Pm4.Mec.RELEASE_MEM.data_sel_Shift | intSel << Pm4.Mec.RELEASE_MEM.int_sel_Shift);
-            _queue.EmitRaw((uint)fence);
-            _queue.EmitRaw((uint)(fence >> 32));
-            _queue.EmitRaw(sequence);
-            _queue.EmitRaw(0);
-            _queue.EmitRaw(0);
+            _queue.EmitFence(sequence, interrupt);
             _queue.CommitRaw();
+            _queue.Record(sequence);
             return sequence;
         }
 

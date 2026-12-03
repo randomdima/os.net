@@ -73,7 +73,8 @@ namespace OsNet.Host
 
         /// <summary>Brings the driver up, printing each exchange to <paramref name="output"/> too; false if it did not come up.</summary>
         /// <param name="queues">R7's kernel queues too, which need the engines.</param>
-        public bool Start(TextWriter output, bool engines = false, bool queues = false)
+        /// <param name="afterUnload">Start the engines after an instance that unloaded them (Tech-Debt S114's try, <see cref="AmdGpuOptions.AfterUnload"/>).</param>
+        public bool Start(TextWriter output, bool engines = false, bool queues = false, bool afterUnload = false)
         {
             engines |= queues;
             lock (_lock)
@@ -110,7 +111,7 @@ namespace OsNet.Host
                 var options = new AmdGpuOptions
                 {
                     Engines = engines, Queues = queues, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes(), Present = Present(),
-                    MonitorEdid = OsNet.Drivers.Display.FirmwareFramebuffer.ReadEdid(),
+                    MonitorEdid = OsNet.Drivers.Display.FirmwareFramebuffer.ReadEdid(), AfterUnload = afterUnload,
                 };
                 try
                 {
@@ -119,6 +120,8 @@ namespace OsNet.Host
                         _log.LogInformation("{Line}", line);
                         output?.WriteLine(line);
                     }, options);
+                    // A warning, so the admin service lists it among the errors (GPU-Device-Plan.md R13a).
+                    _gpu.Incidents.Raised += incident => _log.LogWarning("amdgpu: {Incident}", incident);
                     _failure = null;
                     _deviceId = found.DeviceId;
                     AttachVulkan(output);
@@ -198,7 +201,8 @@ namespace OsNet.Host
             _log.LogInformation("Vulkan: the AMD backend detached ({Reason}), {Released} instances released", reason, released);
         }
 
-        public void Stop(TextWriter output)
+        /// <param name="mode">How the engines stop: <see cref="EngineStopMode.Unload"/> is Tech-Debt S114's try (<c>gpu amd stop --unload</c>).</param>
+        public void Stop(TextWriter output, EngineStopMode mode = EngineStopMode.Destroy)
         {
             DetachVulkan("the AMD driver stops");
             AmdGpu gpu;
@@ -212,6 +216,7 @@ namespace OsNet.Host
                 output?.WriteLine("gpu: amd: not running");
                 return;
             }
+            gpu.StopMode = mode;
             gpu.Dispose();
             lock (_lock)
                 _handOff = GpuHandOffWord.After(_handOff, gpu.LeftBehind);
@@ -242,7 +247,8 @@ namespace OsNet.Host
         /// exchange as the device would see it, with <paramref name="queues"/> R7's checks (SDMA, the hand kernel, both hung
         /// queues recovered, bandwidth), then the stop. With <paramref name="fault"/>, one answer is made wrong.
         /// </summary>
-        public bool DryRun(TextWriter output, bool engines, bool queues, string fault)
+        /// <param name="unload">Stop with <see cref="EngineStopMode.Unload"/> and start again after it, as Tech-Debt S114's device try does.</param>
+        public bool DryRun(TextWriter output, bool engines, bool queues, string fault, bool unload = false)
         {
             engines |= queues;
             GpuFirmware firmware = null;
@@ -277,9 +283,12 @@ namespace OsNet.Host
                     {
                         outcomes.Add(QueueChecks.Sdma(gpu, 64 << 10));
                         outcomes.Add(QueueChecks.VectorAdd(gpu, 1024));
-                        outcomes.Add(QueueChecks.Hang(gpu, compute: false, DryRunHangTimeout));
-                        outcomes.Add(QueueChecks.Hang(gpu, compute: true, DryRunHangTimeout));
+                        outcomes.Add(QueueChecks.Hang(gpu, HangQueue.Sdma, DryRunHangTimeout));
+                        outcomes.Add(QueueChecks.Hang(gpu, HangQueue.Compute, DryRunHangTimeout));
                         outcomes.Add(QueueChecks.Bandwidth(gpu, 1 << 20));
+                        // Last: the graphics ring has no reset of its own, so its hang is the mode-2 reset, after which
+                        // the model's SDMA0 stays out of use as the 780M's did (Tech-Debt S119).
+                        outcomes.Add(QueueChecks.Hang(gpu, HangQueue.Graphics, DryRunHangTimeout));
                     }
                     catch (Exception e) when (e is BringUpStoppedException or InvalidOperationException or TimeoutException)
                     {
@@ -299,9 +308,38 @@ namespace OsNet.Host
                 }
                 foreach (string line in gpu.Describe())
                     output.WriteLine($"  {line}");
+                if (unload && engines)
+                    gpu.StopMode = EngineStopMode.Unload;
                 gpu.Dispose();
+                string again = "";
+                if (unload && engines)
+                {
+                    try
+                    {
+                        AmdGpu second = AmdGpu.Start(model, output.WriteLine, new AmdGpuOptions
+                        {
+                            Engines = engines, Queues = queues, Firmware = firmware, Previous = gpu.LeftBehind, SystemMemoryBytes = DryRunSystemMemoryBytes, AfterUnload = true,
+                        });
+                        if (queues)
+                        {
+                            model.Interrupted = () => second.Interrupts.Drain();
+                            QueueChecks.Outcome check = QueueChecks.VectorAdd(second, 1024);
+                            foreach (string line in check.Lines)
+                                output.WriteLine($"  {line}");
+                            if (!check.Passed)
+                                model.Violations.Add("the vector add after the second start failed");
+                        }
+                        second.Dispose();
+                        again = $"started again after the unload and stopped, leaving {second.LeftBehind}; ";
+                    }
+                    catch (BringUpStoppedException e)
+                    {
+                        again = $"the start after the unload stopped: {e.Message}; ";
+                        model.Violations.Add("no second start");
+                    }
+                }
                 output.WriteLine($"gpu: amd dry-run: {(queues ? "queues running" : engines ? "engines running" : "running")}; {model.PspCommands.Count} PSP commands, {model.SmuMessagesSent.Count} SMU messages; " +
-                                 $"{checks}stopped, leaving {gpu.LeftBehind}, {model.KeptBlocks} system-memory blocks kept; " +
+                                 $"{checks}stopped, leaving {gpu.LeftBehind}, {model.KeptBlocks} system-memory blocks kept; {again}" +
                                  $"{(model.Violations.Count == 0 ? "no protocol error" : string.Join("; ", model.Violations))}");
                 return model.Violations.Count == 0;
             }
@@ -315,7 +353,8 @@ namespace OsNet.Host
         /// One wrong answer for the dry run: <c>psp:COMMAND</c> (a non-zero status), <c>smu:MESSAGE</c> (rejected),
         /// <c>autoload</c>, <c>cp</c>; for the queues' hang checks, <c>sdma-reset</c> (the queue reset never completes, so
         /// the soft reset), <c>dequeue</c> (the compute queue never leaves its slot, so the pipe reset), <c>pipe</c> (the
-        /// pipe stays dead, so mode 2).
+        /// pipe stays dead, so mode 2). Two change the model's SDMA after a mode-2 reset from the device's answer (it never
+        /// fetches): <c>sdma-after-mode2</c> (it works), <c>sdma-revives</c> (its soft reset brings it back).
         /// </summary>
         private static string Inject(SimulatedGpu model, string fault)
         {
@@ -324,6 +363,12 @@ namespace OsNet.Host
             {
                 case "sdma-reset":
                     model.SdmaQueueResetFails = true;
+                    return null;
+                case "sdma-after-mode2":
+                    model.SdmaStallsAfterModeTwo = false;
+                    return null;
+                case "sdma-revives":
+                    model.SdmaSoftResetRevives = true;
                     return null;
                 case "dequeue":
                     model.DequeueNeverCompletes = true;
@@ -346,7 +391,7 @@ namespace OsNet.Host
                     return null;
                 default:
                     return $"--fail={fault}: one of psp:{string.Join("|", Enum.GetNames<PspCommand>())}, smu:{string.Join("|", Enum.GetNames<SmuMessage>())}, autoload, cp, " +
-                           "sdma-reset, dequeue, pipe";
+                           "sdma-reset, dequeue, pipe, sdma-after-mode2, sdma-revives";
             }
         }
 

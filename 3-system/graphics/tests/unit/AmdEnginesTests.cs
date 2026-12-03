@@ -315,6 +315,78 @@ namespace OsNet.Kernel.HostTests
         }
 
         /// <summary>
+        /// Tech-Debt S114's try: a stop that unloads as amdgpu does (<c>PrepareMp1ForUnload</c> after the halts, before the
+        /// PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>) hands on <see cref="GpuHandOff.Unloaded"/>, which a start takes
+        /// only when asked to (<see cref="AmdGpuOptions.AfterUnload"/>), running the whole sequence again with no reset. In
+        /// the model, as amdgpu expects; the device decides.
+        /// </summary>
+        [Theory]
+        [InlineData(EngineStopMode.Unload)]
+        [InlineData(EngineStopMode.ResetThenUnload)]
+        public void AStopThatUnloadsLetsTheNextStartRunTheSequenceAgain(EngineStopMode mode)
+        {
+            var model = new AmdGpuModel();
+            var log = new List<string>();
+            try
+            {
+                AmdGpu first = AmdGpu.Start(model, _ => { }, Engines());
+                first.StopMode = mode;
+                first.Dispose();
+                Assert.Equal(GpuHandOff.Unloaded, first.LeftBehind);
+                Assert.Equal("Gpu.Amd.Previous=unloaded", GpuHandOffWord.Format(first.LeftBehind));
+                Assert.Equal(GpuHandOff.Unloaded, GpuHandOffWord.Parse("unloaded"));
+                Assert.Equal(1, model.PreparedForUnload);
+                Assert.Equal(mode == EngineStopMode.ResetThenUnload ? 1 : 0, model.ModeTwoResets);
+                // smu_hw_fini() before psp_hw_fini(): the PMFW told before the TMR goes.
+                int unload = model.SmuMessagesSent.FindIndex(m => m.Message == SmuMessage.PrepareMp1ForUnload);
+                Assert.True(unload >= 0);
+                Assert.Equal(PspCommand.DestroyTmr, model.PspCommands[^1]);
+
+                BringUpStoppedException refused = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, Engines(GpuHandOff.Unloaded)));
+                Assert.Contains("--after-unload", refused.Message);
+
+                AmdGpuOptions after = Engines(GpuHandOff.Unloaded);
+                using (AmdGpu second = AmdGpu.Start(model, log.Add, new AmdGpuOptions
+                       {
+                           Engines = true, Firmware = after.Firmware, Previous = GpuHandOff.Unloaded, Timeouts = Fast, SystemMemoryBytes = AmdGpuTests.SystemMemoryBytes,
+                           AfterUnload = true,
+                       }))
+                {
+                    Assert.True(second.Engines.Running);
+                    Assert.False(second.Engines.Reinitialised);
+                }
+                Assert.False(model.PmfwLost);
+                Assert.Contains(log, l => l.Contains("the whole sequence again, as amdgpu's next load", StringComparison.Ordinal));
+                Assert.Empty(model.Violations);
+            }
+            finally
+            {
+                model.Free();
+            }
+        }
+
+        /// <summary>The device's answer, in the model: the sequence again without an unload between loses the PMFW at its first message after <c>AUTOLOAD_RLC</c>.</summary>
+        [Fact]
+        public void TheSequenceAgainWithoutAnUnloadLosesThePmfw()
+        {
+            var model = new AmdGpuModel { DestroyClearsRingSize = true };
+            try
+            {
+                using (AmdGpu.Start(model, _ => { }, Engines()))
+                {
+                }
+                BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, Engines()));
+                Assert.Contains("GetDriverIfVersion: no answer", stopped.Message);
+                Assert.True(model.PmfwLost);
+                Assert.Equal(GpuHandOff.Unclean, stopped.Left);
+            }
+            finally
+            {
+                model.Free();
+            }
+        }
+
+        /// <summary>
         /// A message the PMFW never answers leaves its state unknown, so the stop hands on <see cref="GpuHandOff.Unclean"/>;
         /// the engines' memory is still freed, since no engine was left running. The model's mode-2 reset without a TMR is
         /// such a message, as on the device.
@@ -338,16 +410,17 @@ namespace OsNet.Kernel.HostTests
             }
         }
 
-        /// <summary>A PSP that clears the ring size on DESTROY_RINGS and nothing handed on: the firmware's state, no reset.</summary>
+        /// <summary>After a platform reset, nothing handed on: the firmware's state, no reset.</summary>
         [Fact]
         public void AFreshGpuIsNotReset()
         {
-            var model = new AmdGpuModel { DestroyClearsRingSize = true };
+            var model = new AmdGpuModel();
             try
             {
                 using (AmdGpu.Start(model, _ => { }, Engines()))
                 {
                 }
+                model.PlatformReset();
                 Assert.Equal(0u, model.Get(model.Regs.Mp0.MP0_SMN_C2PMSG_71));
                 using AmdGpu again = AmdGpu.Start(model, _ => { }, Engines());
                 Assert.False(again.Engines.Reinitialised);

@@ -2,11 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Shaders;
 
 namespace OsNet.Drivers.Amd.Gfx
 {
+    /// <summary>The queue a hang check hangs.</summary>
+    public enum HangQueue
+    {
+        Sdma,
+        Compute,
+        Graphics,
+    }
+
     /// <summary>
     /// R7's device checks (GPU-Device-Plan.md R7; Tech-Debt S117's list), each one verdict from what the GPU wrote: SDMA's
     /// fill and copy checked byte for byte with their fences and traps; the hand-assembled kernel's output against the
@@ -130,49 +139,132 @@ namespace OsNet.Drivers.Amd.Gfx
             return new Outcome(bad == 0, lines);
         }
 
+        /// <summary>The owner a hang check's submissions name, so the incident and the re-run can be told apart.</summary>
+        private sealed record CheckOwner(string Name)
+        {
+            public override string ToString() => Name;
+        }
+
         /// <summary>
-        /// A queue hung on purpose: a wait on a dword nothing writes (SDMA's <c>POLL_REGMEM</c>, the CP's
-        /// <c>WAIT_REG_MEM</c>), then a fence behind it. The fence's timeout finds the hang; the queue is reset alone
-        /// (<see cref="AmdQueues.Recover"/>), or, if that fails, the graphics core (<see cref="AmdGpu.ResetEngines"/>); then
-        /// the queue must work again (a fill, or the vector add).
+        /// A queue hung on purpose (GPU-Device-Plan.md R7, R13a): a wait on a dword nothing writes (SDMA's
+        /// <c>POLL_REGMEM</c>, the CP's <c>WAIT_REG_MEM</c>) with its fence, by one owner, and behind it another owner's
+        /// submission that writes a mark. The fence's timeout finds the hang; the queue is reset by its own engine
+        /// (<see cref="AmdQueues.Recover"/>), starting at <paramref name="from"/>, or, when that does not bring it back,
+        /// the graphics core (<see cref="AmdGpu.ResetEngines"/>). After the queue's own reset the hung fence must read
+        /// faulted and the other owner's run again, its mark written; after a mode-2 reset both are gone with their queue.
+        /// Then the queue must work again (a fill, the vector add, a graphics ring write).
         /// </summary>
-        public static Outcome Hang(AmdGpu gpu, bool compute, TimeSpan timeout)
+        /// <param name="from"><see cref="RecoveryStep.Engine"/> skips the queue's own reset, <see cref="RecoveryStep.Core"/> both engine resets: the later steps exercised on purpose (Tech-Debt S119).</param>
+        public static Outcome Hang(AmdGpu gpu, HangQueue which, TimeSpan timeout, RecoveryStep from = RecoveryStep.Queue)
         {
             AmdQueues queues = Queues(gpu);
-            KernelRing ring = compute ? queues.Compute : queues.Sdma;
+            KernelRing ring = which switch { HangQueue.Sdma => queues.Sdma, HangQueue.Compute => queues.Compute, _ => queues.Graphics };
             var lines = new List<string>();
-            using GpuMemory never = gpu.SystemMemory.Allocate(4096, "R7's hang check: a dword nothing writes");
-            uint sequence;
-            if (compute)
+            var guilty = new CheckOwner("the hang check's hung work");
+            var innocent = new CheckOwner("the hang check's other work");
+            using GpuMemory never = gpu.SystemMemory.Allocate(4096, "R13a's hang check: a dword nothing writes");
+            using GpuMemory mark = gpu.SystemMemory.Allocate(4096, "R13a's hang check: the other work's mark");
+            ref uint markWord = ref MemoryMarshal.Cast<byte, uint>(mark.Span(0, 4))[0];
+            const uint Marked = 0x600DF00D;
+            uint sequence, other;
+            switch (which)
             {
-                using ComputeSubmission s = queues.Compute.Begin();
-                s.WaitMemory(never.GpuAddress, 1, 0xFFFFFFFF);
-                sequence = s.Commit();
-            }
-            else
-            {
-                using SdmaSubmission s = queues.Sdma.Begin();
-                s.WaitMemory(never.GpuAddress, 1, 0xFFFFFFFF);
-                sequence = s.Commit();
+                case HangQueue.Sdma:
+                    using (SdmaSubmission s = queues.Sdma.Begin(guilty))
+                    {
+                        s.WaitMemory(never.GpuAddress, 1, 0xFFFFFFFF);
+                        sequence = s.Commit();
+                    }
+                    using (SdmaSubmission s = queues.Sdma.Begin(innocent))
+                    {
+                        s.WriteDword(mark.GpuAddress, Marked);
+                        other = s.Commit();
+                    }
+                    break;
+                case HangQueue.Compute:
+                    using (ComputeSubmission s = queues.Compute.Begin(guilty))
+                    {
+                        s.WaitMemory(never.GpuAddress, 1, 0xFFFFFFFF);
+                        sequence = s.Commit();
+                    }
+                    using (ComputeSubmission s = queues.Compute.Begin(innocent))
+                    {
+                        s.WriteData(mark.GpuAddress, Marked);
+                        other = s.Commit();
+                    }
+                    break;
+                default:
+                    using (GraphicsSubmission s = queues.Graphics.Begin(guilty))
+                    {
+                        s.WaitMemory(never.GpuAddress, 1, 0xFFFFFFFF);
+                        sequence = s.Commit();
+                    }
+                    using (GraphicsSubmission s = queues.Graphics.Begin(innocent))
+                    {
+                        s.WriteData(mark.GpuAddress, Marked);
+                        other = s.Commit();
+                    }
+                    break;
             }
             long started = Stopwatch.GetTimestamp();
             FenceResult hung = ring.Timeline.Wait(sequence, timeout, FenceWaitMode.Interrupt);
-            lines.Add($"hang: {(compute ? "compute" : "sdma")} fence {sequence} {hung} after {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
+            lines.Add($"hang: {ring.Name} fence {sequence} {hung} after {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms; the other work's fence {other} behind it");
             if (hung != FenceResult.TimedOut)
                 return new Outcome(false, lines);
             started = Stopwatch.GetTimestamp();
-            bool alone = queues.Recover(ring, RecoverTimeout);
+            QueueRecovered recovered = queues.Recover(ring, RecoverTimeout, guilty, from);
+            bool alone = recovered.Back;
             if (!alone)
             {
-                lines.Add("hang: the queue's reset did not bring it back: the graphics core is reset (mode 2)");
-                gpu.ResetEngines();
+                lines.Add($"hang: {recovered.Recovery.How}: the graphics core is reset (mode 2)");
+                gpu.ResetEngines(recovered.Incident);
             }
-            // After a mode-2 reset the hung queue and its fence are gone; new ones replaced them.
-            FenceResult after = alone ? ring.Timeline.Wait(sequence, TimeSpan.Zero, FenceWaitMode.Poll) : FenceResult.Faulted;
-            lines.Add($"hang: {(alone ? "queue reset" : "mode-2 reset")} in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; the hung fence now {(alone ? after.ToString() : "gone with its queue")}");
-            Outcome again = compute ? VectorAdd(gpu, 256) : Sdma(gpu, 64 << 10);
-            lines.AddRange(again.Lines);
-            return new Outcome(again.Passed && (!alone || after == FenceResult.Faulted), lines);
+            bool reran = true;
+            if (alone)
+            {
+                FenceResult after = ring.Timeline.Wait(sequence, TimeSpan.Zero, FenceWaitMode.Poll);
+                FenceResult again = ring.Timeline.Wait(other, FenceTimeout, FenceWaitMode.Interrupt);
+                reran = after == FenceResult.Faulted && again == FenceResult.Signaled && Volatile.Read(ref markWord) == Marked;
+                lines.Add($"hang: {recovered.Recovery.How} in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; the hung fence {after}, the other work's {again}, " +
+                          $"its mark 0x{Volatile.Read(ref markWord):x8}");
+            }
+            else
+                lines.Add($"hang: the mode-2 reset in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; both fences gone with their queue");
+            lines.Add($"hang: {recovered.Incident}");
+            Outcome check;
+            try
+            {
+                check = which switch
+                {
+                    HangQueue.Sdma => Sdma(gpu, 64 << 10),
+                    HangQueue.Compute => VectorAdd(gpu, 256),
+                    _ => GraphicsWrite(gpu),
+                };
+            }
+            catch (InvalidOperationException e)
+            {
+                check = new Outcome(false, [$"hang: the queue after the reset: {e.Message}"]);
+            }
+            lines.AddRange(check.Lines);
+            return new Outcome(check.Passed && reran, lines);
+        }
+
+        /// <summary>Graphics ring 0 writes a dword and its fence comes: the ring works (after a reset).</summary>
+        public static Outcome GraphicsWrite(AmdGpu gpu)
+        {
+            GraphicsQueue ring = Queues(gpu).Graphics;
+            using GpuMemory target = gpu.SystemMemory.Allocate(4096, "R13a's graphics ring check");
+            ref uint word = ref MemoryMarshal.Cast<byte, uint>(target.Span(0, 4))[0];
+            uint sequence;
+            long started = Stopwatch.GetTimestamp();
+            using (GraphicsSubmission s = ring.Begin())
+            {
+                s.WriteData(target.GpuAddress, 0x0B5E55ED);
+                sequence = s.Commit();
+            }
+            FenceResult result = ring.Timeline.Wait(sequence, FenceTimeout, FenceWaitMode.Interrupt);
+            bool passed = result == FenceResult.Signaled && Volatile.Read(ref word) == 0x0B5E55ED;
+            return new Outcome(passed, [$"graphics: a write through ring 0: fence {sequence} {result} in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2} ms, the dword 0x{Volatile.Read(ref word):x8}"]);
         }
 
         /// <summary>amdgpu's <c>usec_timeout</c> for a queue to go inactive once asked.</summary>

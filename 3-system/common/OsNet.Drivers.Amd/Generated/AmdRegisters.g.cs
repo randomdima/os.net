@@ -182,6 +182,7 @@ namespace OsNet.Drivers.Amd.Registers
         public const uint GfxDeviceDriverReset = 0x00000011;    // :70
         public const uint EnableGfxImu = 0x00000016;    // :76
         public const uint DisallowGfxOff = 0x0000001A;    // :81
+        public const uint PrepareMp1ForUnload = 0x0000000C;    // :65
     }
 
     /// <summary>Constants from drivers/gpu/drm/amd/pm/swsmu/inc/pmfw_if/smu_v13_0_4_ppsmc.h.</summary>

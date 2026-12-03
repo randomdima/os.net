@@ -127,6 +127,9 @@ namespace OsNet.Vulkan.Amd
 
         private bool IsDone(in LastWork work) => IsDone(work.Compute, work.ComputeSequence) && IsDone(work.Graphics, work.GraphicsSequence);
 
+        /// <summary>Whether the device's last submission on either queue is still running.</summary>
+        internal bool Busy => !IsDone(Last);
+
         internal void Submitted(FenceTimeline timeline, uint sequence, bool graphics)
         {
             lock (_lock)
@@ -169,7 +172,8 @@ namespace OsNet.Vulkan.Amd
             TimeSpan hang = Backend.Options.HangTimeout, step = TimeSpan.FromMilliseconds(50);
             while (true)
             {
-                if (!Backend.IsCurrent(timeline))
+                // A lost device (a hang or a fault charged to it, R13a) reports so to every wait, finished work's included.
+                if (!Backend.IsCurrent(timeline) || Session.IsLost)
                     return GpuWait.Lost;
                 FenceResult result = timeline.Wait(sequence, TimeSpan.Zero, FenceWaitMode.Poll);
                 if (result == FenceResult.Signaled)
@@ -179,15 +183,15 @@ namespace OsNet.Vulkan.Amd
                     Session.Lose("its work was cut short by a queue reset");
                     return GpuWait.Lost;
                 }
-                if (Session.IsLost)
-                    return GpuWait.Lost;
                 TimeSpan waited = Stopwatch.GetElapsedTime(started);
                 if (waited >= limit)
                     return GpuWait.Timeout;
                 if (Stopwatch.GetElapsedTime(submitted) >= hang)
                 {
-                    Backend.Recover($"a submission ran {hang.TotalSeconds:F0} s without its fence", timeline);
-                    return GpuWait.Lost;
+                    // An innocent submission is run again after the queue's reset: its wait goes on, its time from now.
+                    Backend.Recover($"a submission ran {hang.TotalSeconds:F0} s without its fence", timeline, sequence);
+                    submitted = Stopwatch.GetTimestamp();
+                    continue;
                 }
                 TimeSpan left = limit - waited;
                 timeline.Wait(sequence, left < step ? left : step, Backend.Options.WaitMode);
@@ -565,7 +569,7 @@ namespace OsNet.Vulkan.Amd
                 {
                     how = "its work in flight stopped by a queue reset";
                     FenceTimeline hung = !IsDone(last.Graphics, last.GraphicsSequence) ? last.Graphics : last.Compute;
-                    if (!Backend.Recover($"device 0x{Handle:x} was destroyed with work in flight past {Backend.Options.DrainTimeout.TotalMilliseconds:F0} ms", hung))
+                    if (!Backend.Recover($"device 0x{Handle:x} was destroyed with work in flight past {Backend.Options.DrainTimeout.TotalMilliseconds:F0} ms", hung, guilty: Session))
                     {
                         lock (_lock)
                         {
@@ -644,7 +648,7 @@ namespace OsNet.Vulkan.Amd
                 {
                     GraphicsQueue queue = backend.GraphicsQueue;
                     queueTimeline = queue.Timeline;
-                    using GraphicsSubmission s = queue.Begin();
+                    using GraphicsSubmission s = queue.Begin(device.Session);
                     s.AcquireMemory();
                     // amdgpu_ib_schedule(): AMDGPU_HAVE_CTX_SWITCH when the job is another context's than the ring's last.
                     s.ContextControl(backend.LastGraphicsContext != device);
@@ -667,7 +671,7 @@ namespace OsNet.Vulkan.Amd
                 {
                     ComputeQueue queue = backend.Queue;
                     queueTimeline = queue.Timeline;
-                    using ComputeSubmission s = queue.Begin();
+                    using ComputeSubmission s = queue.Begin(device.Session);
                     s.AcquireMemory();
                     s.IndirectBuffer(backend.PreambleAddress, backend.PreambleDwords);
                     foreach (IGpuCommandBuffer buffer in submission.CommandBuffers)
@@ -685,7 +689,7 @@ namespace OsNet.Vulkan.Amd
             catch (TimeoutException e)
             {
                 // The ring stayed full: the CP stopped reading it, which a fence's wait would find as a hang too.
-                backend.Recover(e.Message, graphics ? backend.GraphicsQueue.Timeline : null);
+                backend.Recover(e.Message, graphics ? backend.GraphicsQueue.Timeline : backend.Timeline);
                 throw VulkanException.DeviceLost($"amd: the {(graphics ? "graphics ring" : "compute queue")} hung: " + e.Message);
             }
             long now = System.Diagnostics.Stopwatch.GetTimestamp();

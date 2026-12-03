@@ -509,7 +509,7 @@ PSP_1_MEG
 PSP_TMR_ALIGNMENT
 
 [SmuMessages]
-# The only messages os.net sends the PMFW (steps 29-31; GPU-Device-Bringup.md §3, §4)
+# The only messages os.net sends the PMFW (steps 29-31; GPU-Device-Bringup.md §3, §4; PrepareMp1ForUnload: Tech-Debt S114's stop)
 GetPmfwVersion
 GetDriverIfVersion
 SetDriverDramAddrHigh
@@ -518,6 +518,7 @@ TransferTableSmu2Dram
 GfxDeviceDriverReset
 EnableGfxImu
 DisallowGfxOff
+PrepareMp1ForUnload
 
 [SmuResults]
 # The mailbox's answers (smu_cmn.c smu_msg_v1_decode_response())

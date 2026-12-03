@@ -32,6 +32,7 @@ namespace OsNet.Drivers.Amd.Gfx
         private readonly SdmaV6_0 _engine;
         private readonly IDoorbells _doorbells;
         private readonly RegisterLog _log;
+        private NbioV7_7 _nbio;
 
         private SdmaRing(SdmaV6_0 engine, int instance, IDoorbells doorbells, RegisterLog log, GpuMemory ring, GpuMemory pointers)
             : base(ring, pointers, AlignMask)
@@ -69,19 +70,76 @@ namespace OsNet.Drivers.Amd.Gfx
             }
         }
 
+        public override string Name => $"sdma{Instance}";
+
+        /// <summary>Why the ring is out of use (its engine did not come back after a mode-2 reset), or null.</summary>
+        public string Unavailable { get; private set; }
+
         /// <summary>The ring set up empty and enabled, its trap on, and amdgpu's ring test passed.</summary>
         internal void Start(NbioV7_7 nbio)
         {
+            _nbio = nbio;
             _engine.ResumeQueue(Instance, Place, nbio);
             _engine.EnableTrap(Instance);
             Test();
         }
 
         /// <summary>
+        /// The ring's start after the graphics core's mode-2 reset, which on the 780M left SDMA0 not fetching (read pointer 0,
+        /// GPU-Device-Plan.md §10, "R10 on the device"; Tech-Debt S119): the start; when its ring test fails, the engine's
+        /// registers logged, a second look a second later, then the engine's soft reset (<c>sdma_v6_0_soft_reset()</c>,
+        /// which ends in <c>sdma_v6_0_start()</c>) and the ring again. If none brings it back the ring is marked unavailable
+        /// and the other queues go on without it: the Vulkan backend copies with the CP.
+        /// </summary>
+        /// <returns>Whether the ring runs.</returns>
+        internal bool StartAfterReset(NbioV7_7 nbio)
+        {
+            try
+            {
+                Start(nbio);
+                return true;
+            }
+            catch (BringUpStoppedException e)
+            {
+                _log.Line($"sdma: after the mode-2 reset: {e.Message}");
+                _log.Line($"  {_engine.Describe(Instance)}");
+            }
+            System.Threading.Thread.Sleep(1000);
+            if (Volatile.Read(ref Scratch) == 0xDEADBEEF)
+            {
+                _log.Line($"sdma: SDMA{Instance} wrote the ring test's dword within a second: slow, not dead");
+                return true;
+            }
+            _log.Line($"sdma: SDMA{Instance} still has not fetched a second later (read pointer {ReadPointerDwords()} of {WritePointer}): soft reset");
+            Take();
+            try
+            {
+                _engine.SoftReset(Instance);
+                SoftResets++;
+                _engine.Start();
+                Rewind();
+                Restart();
+                Test();
+                return true;
+            }
+            catch (BringUpStoppedException e)
+            {
+                Unavailable = $"SDMA{Instance} did not come back after the mode-2 reset, nor after its soft reset ({e.Message})";
+                _log.Line($"sdma: {Unavailable}");
+                _log.Line($"  {_engine.Describe(Instance)}");
+                return false;
+            }
+            finally
+            {
+                Release();
+            }
+        }
+
+        /// <summary>
         /// <c>sdma_v6_0_ring_test_ring()</c>: one dword written through the ring, polled for amdgpu's <c>usec_timeout</c>.
         /// </summary>
         /// <exception cref="BringUpStoppedException">The engine did not write it.</exception>
-        internal void Test()
+        internal override void Test()
         {
             Volatile.Write(ref Scratch, 0xCAFEDEAD);
             using (SdmaSubmission s = Begin())
@@ -100,49 +158,54 @@ namespace OsNet.Drivers.Amd.Gfx
             _log.Line($"sdma: SDMA{Instance}'s ring test passed (0xdeadbeef written through the ring)");
         }
 
-        /// <summary>Takes the ring for one submission; dispose the result to let it go.</summary>
-        public SdmaSubmission Begin()
+        /// <summary>Takes the ring for one submission by <paramref name="owner"/>; dispose the result to let it go.</summary>
+        /// <exception cref="InvalidOperationException">The ring is out of use (<see cref="Unavailable"/>).</exception>
+        public SdmaSubmission Begin(object owner = null)
         {
-            Take();
+            if (Unavailable != null)
+                throw new InvalidOperationException("sdma: " + Unavailable);
+            Open(owner);
             return new SdmaSubmission(this);
         }
 
         /// <summary>
-        /// Brings a hung queue back, as amdgpu does without MES's scheduler: the queue reset
-        /// (<see cref="SdmaV6_0.ResetQueue"/>), else the engine's soft reset; then the ring set up again empty, every
-        /// submission still pending completed as faulted, and the ring test.
+        /// As amdgpu resets a hung SDMA queue without MES's scheduler: the queue reset (<see cref="SdmaV6_0.ResetQueue"/>),
+        /// else the engine's soft reset (<see cref="SdmaV6_0.SoftReset"/>).
         /// </summary>
-        /// <returns>Whether the ring test passed afterwards; if not, only a reset of the graphics core is left.</returns>
-        internal bool Recover(TimeSpan timeout, NbioV7_7 nbio)
+        protected override string ResetEngine(TimeSpan timeout, RecoveryStep from)
         {
-            Take();
-            try
+            if (from == RecoveryStep.Queue && _engine.ResetQueue(Instance, timeout))
             {
-                if (!_engine.ResetQueue(Instance, timeout))
-                {
-                    _log.Line($"sdma: SDMA{Instance}'s queue did not reset: soft reset");
-                    _engine.SoftReset(Instance);
-                    SoftResets++;
-                }
-                Rewind();
-                Timeline.ForceCompletion();
-                _engine.ResumeQueue(Instance, Place, nbio);
                 Resets++;
+                return "queue reset";
             }
-            finally
-            {
-                Release();
-            }
-            try
-            {
-                Test();
-                return true;
-            }
-            catch (BringUpStoppedException e)
-            {
-                _log.Line($"sdma: after the reset: {e.Message}");
-                return false;
-            }
+            _log.Line(from == RecoveryStep.Queue ? $"sdma: SDMA{Instance}'s queue did not reset: soft reset" : $"sdma: SDMA{Instance}: the soft reset, as asked");
+            _engine.SoftReset(Instance);
+            _engine.Start();
+            SoftResets++;
+            Resets++;
+            return "soft reset";
+        }
+
+        /// <summary><c>sdma_v6_0_start()</c>'s part for this ring, with the trap amdgpu's interrupt state restores after a reset.</summary>
+        protected override void Restart()
+        {
+            _engine.EnableContextEmptyInterrupt();
+            _engine.EnableTrap(Instance);
+            _engine.ResumeQueue(Instance, Place, _nbio);
+        }
+
+        /// <summary><c>sdma_v6_0_ring_emit_fence()</c> with 32-bit data, then the trap.</summary>
+        protected override void EmitFence(uint sequence)
+        {
+            Reserve(Sdma.FENCE.Dwords + Sdma.TRAP.Dwords);
+            EmitRaw(FenceHeader);
+            ulong fence = Timeline.GpuAddress;
+            EmitRaw((uint)fence);
+            EmitRaw((uint)(fence >> 32));
+            EmitRaw(sequence);
+            EmitRaw(Header(Sdma.Op.TRAP, 0));
+            EmitRaw(0);
         }
 
         protected override ulong ReadPointerDwords() => Volatile.Read(ref ReadPointerShadow) >> 2;
@@ -166,6 +229,19 @@ namespace OsNet.Drivers.Amd.Gfx
         /// Mesa's <c>sid.h</c>). amdgpu leaves it 0, which on the 780M repeats the value's low byte (GPU-Device-Plan.md §10, R7).
         /// </summary>
         internal const uint FillDwords = 2;
+
+        internal void EmitFenceAndTrap(uint sequence) => EmitFence(sequence);
+
+        /// <summary>The fence without its trap: a submission whose wait polls.</summary>
+        internal void EmitFenceOnly(uint sequence)
+        {
+            Reserve(Sdma.FENCE.Dwords);
+            EmitRaw(FenceHeader);
+            ulong fence = Timeline.GpuAddress;
+            EmitRaw((uint)fence);
+            EmitRaw((uint)(fence >> 32));
+            EmitRaw(sequence);
+        }
 
         internal static uint Header(uint op, uint subOp)
             => (op << Sdma.NOP.HEADER_op_Shift & Sdma.NOP.HEADER_op_Mask) | (subOp << Sdma.NOP.HEADER_sub_op_Shift & Sdma.NOP.HEADER_sub_op_Mask);
@@ -265,18 +341,12 @@ namespace OsNet.Drivers.Amd.Gfx
         {
             Ensure();
             uint sequence = _ring.Timeline.Next();
-            _ring.Reserve(Sdma.FENCE.Dwords + Sdma.TRAP.Dwords);
-            _ring.EmitRaw(SdmaRing.FenceHeader);
-            ulong fence = _ring.Timeline.GpuAddress;
-            _ring.EmitRaw((uint)fence);
-            _ring.EmitRaw((uint)(fence >> 32));
-            _ring.EmitRaw(sequence);
             if (interrupt)
-            {
-                _ring.EmitRaw(SdmaRing.Header(Sdma.Op.TRAP, 0));
-                _ring.EmitRaw(0);
-            }
+                _ring.EmitFenceAndTrap(sequence);
+            else
+                _ring.EmitFenceOnly(sequence);
             _ring.CommitRaw();
+            _ring.Record(sequence);
             return sequence;
         }
 
