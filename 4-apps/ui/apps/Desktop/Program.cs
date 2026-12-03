@@ -34,7 +34,7 @@ const string Shell = """
     .line { height: 15px; }
     #command { width: 100%; font-family: monospace; margin-top: 6px; }
     h2 { margin: 0 0 10px 0; font-size: 16px; color: #cbd5e1; }
-    input { width: 220px; margin-bottom: 8px; }
+    #filter { width: 220px; margin-bottom: 8px; }
     .apps { height: 560px; overflow: auto; }
     .launch { display: block; width: 220px; margin-bottom: 4px; text-align: left; padding: 3px 8px; }
     .row { display: flex; gap: 10px; padding: 4px 6px; border-bottom: 1px solid #334155; }
