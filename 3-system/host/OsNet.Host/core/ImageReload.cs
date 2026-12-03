@@ -13,7 +13,7 @@ namespace OsNet.Host
     /// checks and prepares while everything runs; the caller then stops the host, and the nucleus starts the image.
     /// </summary>
     /// <remarks>
-    /// <para>A reload image is a directory as the build emits it (<c>dotnet build -t:ReloadImages</c>, build/reload/NAME): the
+    /// <para>A reload image is a directory as the build emits it (<c>dotnet build -p:Image=NAME</c>, build/reload/NAME): the
     /// files of one ISO's boot entry at their ISO paths, its <c>limine.conf</c> naming them exactly as Limine reads it, and
     /// <c>SHA256SUMS</c> (sha256sum's format) over every file the entry names and the configuration itself. A copy on
     /// <c>/disk</c> (A3's upload, or the image's own data disk) is what this command reads.</para>

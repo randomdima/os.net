@@ -12,9 +12,9 @@ namespace OsNet.Remote
     /// its trial confirmed. Each phase's time goes to standard output.
     /// </summary>
     /// <remarks>
-    /// <para>A reload image is a directory as <c>dotnet build -t:ReloadImages</c> emits it (build/reload/run): the files,
+    /// <para>A reload image is a directory as <c>dotnet build -p:Image=NAME</c> emits it (build/reload/NAME, for an image whose definition says "reload": true): the files,
     /// <c>limine.conf</c>, and <c>SHA256SUMS</c> over them, which is checked here before anything is sent.</para>
-    /// <para>An image with a <c>disk/</c> folder (the build's data disk, <c>dotnet build -t:ReloadImages</c>) first makes
+    /// <para>An image with a <c>disk/</c> folder (the build's data disk) first makes
     /// the machine's <c>/disk</c> match it (<see cref="DiskSet"/>): the image's reflection metadata describes those apps.</para>
     /// <para>A file is sent only when the machine's copy of <c>SHA256SUMS</c> names it with another sum. That copy is
     /// removed before any file is replaced and written after the last, so it names only files that arrived with that
@@ -193,7 +193,7 @@ namespace OsNet.Remote
         {
             string manifest = Path.Combine(image, Manifest);
             if (!File.Exists(manifest))
-                throw new RemoteFailure(ExitCodes.Usage, $"{image}: not a reload image (no {Manifest}; dotnet build -t:ReloadImages emits build/reload/run)");
+                throw new RemoteFailure(ExitCodes.Usage, $"{image}: not a reload image (no {Manifest}; dotnet build -p:Image=run emits build/reload/run)");
             Dictionary<string, string> sums = ParseManifest(File.ReadAllText(manifest))
                 ?? throw new RemoteFailure(ExitCodes.Failed, $"{manifest}: not sha256sum's format");
             foreach ((string path, string sum) in sums)

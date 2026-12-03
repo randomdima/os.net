@@ -16,7 +16,7 @@ namespace OsNet.Remote
         /// <summary>
         /// Defaults, each left out when a caller's word sets the same name: the device's suites, without what needs the
         /// development machine's echo and DNS server or QEMU's own devices. The same list as the device ISO's suites entry,
-        /// <c>_DeviceExcludedTests</c> in common/build/image.targets.
+        /// the device suites entry's <c>tests</c> in common/images/device.json.
         /// </summary>
         /// <remarks>Replaced rather than overridden by order: the nucleus takes a name's first value, the engine's <c>app.*</c> and the host's configuration its last.</remarks>
         private static readonly string[] DefaultWords = ["app.OsNet.Tests.Answer=42", "tests=!pci.enumerates_q35,!caps.refuse_what_is_taken,!host.,!ee.run_net"];

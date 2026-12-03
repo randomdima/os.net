@@ -52,9 +52,10 @@ namespace OsNet.Remote
               wait [--new-boot=ID] [--timeout=S]
                                            until the service answers (with a boot ID other than ID); prints the boot ID;
                                            S defaults to 120
-              reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]
+              reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [--image=NAME|IMAGE-DIR] [-- WORD...]
                                            a new nucleus in place: IMAGE-DIR (default: this build's build/reload/run, from
-                                           dotnet build -t:ReloadImages) checked against its SHA256SUMS and sent to
+                                           dotnet build -p:Image=run), or --image=NAME's (common/images/NAME.json, built
+                                           first unless --no-build: dotnet build -p:Image=NAME), checked against its SHA256SUMS and sent to
                                            /disk/reload/NAME, files the machine already has with the same sum skipped
                                            (--all: sent anyway); the shell's `reload` with the trial (default the machine's,
                                            120 s) and WORDs for the new command line; the new boot awaited (S seconds,
@@ -62,7 +63,7 @@ namespace OsNet.Remote
                                            confirmed (--no-confirm: left on trial). One line per phase with its time;
                                            exit 1 when the image is refused, here or by the machine, or another boot came
                                            back; 3 when no new boot answered
-              test [--trial=S] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]
+              test [--trial=S] [--no-confirm] [--all] [--timeout=S] [--image=NAME|IMAGE-DIR] [-- WORD...]
                                            the kernel suites on the image (A5): `reload` as above with `test test.end=host`,
                                            then WORDs, then the device's suites (app.OsNet.Tests.Answer=42 and the device
                                            ISO's tests=, each left out when a WORD sets its name); the trial
@@ -73,7 +74,7 @@ namespace OsNet.Remote
                                            failed is left up on trial, to be looked at, and resets into the machine's own
                                            image when the trial ends. Exit 0 passed; 1 failed, refused, or another boot
                                            came back; 3 no answer
-              ensure [--trial=S] [--force] [--all] [--timeout=S] [--state=FILE] [IMAGE-DIR]
+              ensure [--trial=S] [--force] [--all] [--timeout=S] [--state=FILE] [--image=NAME|IMAGE-DIR]
                                            the machine runs IMAGE-DIR's build (its image.build=) over that build's /disk,
                                            confirmed (A8): when it runs its own image (golden), another build, or this
                                            one over another /disk, `reload` as above on a trial (default 120 s), the new
@@ -98,7 +99,7 @@ namespace OsNet.Remote
         private const string PreviousBootLog = "/system/previous-boot.log";
 
         /// <summary>Options that take a value, given as <c>--NAME=VALUE</c> or <c>--NAME VALUE</c>.</summary>
-        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial", "scale", "state"];
+        private static readonly string[] ValueOptions = ["device", "from", "until", "timeout", "new-boot", "trial", "scale", "state", "image"];
 
         /// <summary>How long a <c>run</c> waits for an earlier instance of its app to unload before starting another.</summary>
         private static readonly TimeSpan UnloadWait = TimeSpan.FromSeconds(20);
@@ -158,10 +159,10 @@ namespace OsNet.Remote
                 "screen" => await ScreenAsync(client, Allowed(options, "scale"), Positional(arguments, 0, 1, "screen [--scale=N] [LOCAL]"), none),
                 "run" => await RunAppAsync(client, Allowed(options, "start").ContainsKey("start"), Positional(arguments, 1, int.MaxValue, "run [--start] APP [ARG...]"), none),
                 "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
-                "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout"), arguments, separated, suites: false, none),
-                "test" => await ReloadAsync(client, Allowed(options, "trial", "no-confirm", "all", "timeout"), arguments, separated, suites: true, none),
-                "ensure" => await EnsureAsync(client, Allowed(options, "trial", "force", "all", "timeout", "state"),
-                    Positional(arguments, 0, 1, "ensure [--trial=S] [--force] [--all] [--timeout=S] [--state=FILE] [IMAGE-DIR]"), none),
+                "reload" => await ReloadAsync(client, Allowed(options, "trial", "no-trial", "no-confirm", "all", "timeout", "image", "no-build"), arguments, separated, suites: false, none),
+                "test" => await ReloadAsync(client, Allowed(options, "trial", "no-confirm", "all", "timeout", "image", "no-build"), arguments, separated, suites: true, none),
+                "ensure" => await EnsureAsync(client, Allowed(options, "trial", "force", "all", "timeout", "state", "image", "no-build"),
+                    Positional(arguments, 0, 1, "ensure [--trial=S] [--force] [--all] [--timeout=S] [--state=FILE] [--image=NAME|IMAGE-DIR]"), none),
                 _ => throw new RemoteFailure(ExitCodes.Usage, $"no command {command}"),
             };
         }
@@ -488,9 +489,13 @@ namespace OsNet.Remote
         private static async Task<int> ReloadAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, bool separated, bool suites,
             CancellationToken cancellationToken)
         {
-            string form = suites ? "test [--trial=S] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]"
-                : "reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [IMAGE-DIR] [-- WORD...]";
+            string form = suites ? "test [--trial=S] [--no-confirm] [--all] [--timeout=S] [--image=NAME|IMAGE-DIR] [-- WORD...]"
+                : "reload [--trial=S|--no-trial] [--no-confirm] [--all] [--timeout=S] [--image=NAME|IMAGE-DIR] [-- WORD...]";
             string image = separated || arguments.Length == 0 ? null : arguments[0];
+            string named = NamedReloadImage(options);
+            if (named != null && image != null)
+                throw new RemoteFailure(ExitCodes.Usage, "--image=NAME or IMAGE-DIR, not both");
+            image ??= named;
             string[] words = separated ? arguments
                 : arguments.Length <= 1 ? []
                 : arguments[1] == "--" ? arguments[2..]
@@ -498,7 +503,7 @@ namespace OsNet.Remote
             if (options.ContainsKey("trial") && options.ContainsKey("no-trial"))
                 throw new RemoteFailure(ExitCodes.Usage, "--trial and --no-trial together");
             image ??= ImageReload.DefaultImage()
-                ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -t:ReloadImages");
+                ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -p:Image=run");
             int? trialSeconds = options.ContainsKey("no-trial") ? 0
                 : Number(options, "trial") is { } trial ? checked((int)trial)
                 : suites ? SuitesRun.DefaultTrialSeconds : null;
@@ -517,8 +522,11 @@ namespace OsNet.Remote
 
         private static async Task<int> EnsureAsync(AdminClient client, Dictionary<string, string> options, string[] arguments, CancellationToken cancellationToken)
         {
-            string image = arguments.Length == 1 ? arguments[0] : ImageReload.DefaultImage()
-                ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -t:ReloadImages");
+            string named = NamedReloadImage(options);
+            if (named != null && arguments.Length == 1)
+                throw new RemoteFailure(ExitCodes.Usage, "--image=NAME or IMAGE-DIR, not both");
+            string image = named ?? (arguments.Length == 1 ? arguments[0] : ImageReload.DefaultImage())
+                ?? throw new RemoteFailure(ExitCodes.Usage, "no IMAGE-DIR, and no build/reload/run beside this client: dotnet build -p:Image=run");
             var ensure = new Ensure(client, Console.Out)
             {
                 TrialSeconds = Number(options, "trial") is { } trial ? checked((int)trial) : Ensure.DefaultTrialSeconds,
@@ -530,6 +538,29 @@ namespace OsNet.Remote
             if (ensure.TrialSeconds <= 0)
                 throw new RemoteFailure(ExitCodes.Usage, "ensure reloads on a trial: --trial=S with S above 0");
             return await ensure.RunAsync(image, cancellationToken);
+        }
+
+        /// <summary>
+        /// The reload image of <c>--image=NAME</c> (common/images, Build-Plan.md M17), built first with
+        /// <c>dotnet build -p:Image=NAME</c> unless <c>--no-build</c>; null without <c>--image</c>.
+        /// </summary>
+        private static string NamedReloadImage(Dictionary<string, string> options)
+        {
+            if (!options.TryGetValue("image", out string name))
+                return null;
+            string root = OsNet.Qemu.NamedImage.CheckoutOf(AppContext.BaseDirectory)
+                ?? throw new RemoteFailure(ExitCodes.Usage, "--image: this client is not in a checkout's build");
+            if (!options.ContainsKey("no-build") && OsNet.Qemu.NamedImage.Build(root, name, Console.Out) != 0)
+                throw new RemoteFailure(ExitCodes.Failed, $"--image={name}: the build failed");
+            try
+            {
+                return OsNet.Qemu.NamedImage.Read(root, name).Reload
+                    ?? throw new RemoteFailure(ExitCodes.Usage, $"--image={name}: not a reload image (its definition does not say \"reload\": true)");
+            }
+            catch (FileNotFoundException e)
+            {
+                throw new RemoteFailure(ExitCodes.Usage, e.Message);
+            }
         }
 
         /// <summary>

@@ -1,0 +1,15 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "run",
+  "description": "Blazor Native's UI demo (uidemo, a data-disk app from its samples package) started at boot beside the admin service, in QEMU with Venus: dotnet run --project common/tools/qemu -- --image=uidemo (needs KVM, a host GPU and QEMU's virtio-gpu-gl). At 100 %, QEMU's 1280x800 window holds 1280x800 CSS px; the system's default, 200 % (OS-Plan.md D73), suits the device's 2560x1440. Ctrl+Alt+Backspace gives the screen back to the console and ends uidemo; start uidemo in the shell brings it back.",
+  "config": {
+    "Apps": {
+      "Start": ["admin", "uidemo"]
+    },
+    "display.scale": 100
+  },
+  "reload": false,
+  "machine": {
+    "gpu": "venus"
+  }
+}

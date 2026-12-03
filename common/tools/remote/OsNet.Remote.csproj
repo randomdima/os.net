@@ -11,4 +11,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- An image built by name (the image option), as the QEMU runner reads it. -->
+    <Compile Include="../qemu/NamedImage.cs" Link="NamedImage.cs" />
+  </ItemGroup>
 </Project>

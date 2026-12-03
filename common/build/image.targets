@@ -35,12 +35,19 @@
     <DiskFile Include="4-apps/dev/disk/*" />
   </ItemGroup>
 
+  <!-- `dotnet build` builds the run and test images; `-p:Image=NAME` (a definition's name or path) adds that image, and
+       its reload image when the definition asks for one. -->
   <ItemGroup>
     <DefaultImage Include="run;test" />
   </ItemGroup>
   <Target Name="Image" AfterTargets="Build" DependsOnTargets="HostApart;ImageInputs">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=%(DefaultImage.Identity)" />
+    <MSBuild Condition="'$(Image)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="BootImage;_DeclaredReloadImage" Properties="Image=$(Image)">
+      <Output TaskParameter="TargetOutputs" ItemName="_NamedImage" />
+    </MSBuild>
+    <Message Condition="'$(Image)' != ''" Importance="high" Text="image $(Image): @(_NamedImage)" />
   </Target>
+  <Target Name="_DeclaredReloadImage" Condition="'$(ImageReload)' == 'true'" DependsOnTargets="ReloadImage" />
 
   <!-- The image's assemblies (Build-Plan.md M14). A project names its assembly's place with OsNetImage
        (Directory.Build.targets); the layers' targets add what no project of ours builds (Blazor Native's packaged apps,
@@ -127,7 +134,7 @@
   <Target Name="DataDisk" DependsOnTargets="ImageItems;DiskAspNetList"
           Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
           Outputs="$(DataDisk)">
-    <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DiskAspNet" /></ReadLinesFromFile>
+    <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DataDiskAspNet" /></ReadLinesFromFile>
     <PropertyGroup>
       <_Mcopy>mcopy -i $(DataDisk)</_Mcopy>
     </PropertyGroup>
@@ -137,7 +144,7 @@
     <Exec Command="$(_Mcopy) @(DiskApp, ' ') @(DiskLib, ' ') @(DiskUi, ' ') @(DiskCompiler, ' ') @(DiskAspNetApp, ' ') @(DiskAppManifest, ' ') ::/apps/" />
     <Exec Command="$(_Mcopy) @(UiFont, ' ') ::/apps/fonts/" />
     <Exec Command="$(_Mcopy) $(UiPagesDir)* ::/pages/" />
-    <Exec Command="$(_Mcopy) @(_DiskAspNet, ' ') ::/shared/Microsoft.AspNetCore.App/" />
+    <Exec Command="$(_Mcopy) @(_DataDiskAspNet, ' ') ::/shared/Microsoft.AspNetCore.App/" />
     <Exec Command="$(_Mcopy) @(DiskShared, ' ') ::/shared/" />
     <Exec Command="$(_Mcopy) @(DiskFile, ' ') ::/" />
     <Exec Command="$(_Mcopy) 4-apps/dev/disk/readme.txt ::/docs/nested.txt" />
@@ -165,7 +172,6 @@
     <PropertyGroup>
       <ImageName>$([System.IO.Path]::GetFileNameWithoutExtension('$(Image)'))</ImageName>
       <IsoPath>$(BuildDir)osnet-$(ImageName).iso</IsoPath>
-      <IsoPath Condition="'$(ImageName)' == 'run'">$(BuildDir)osnet.iso</IsoPath>
       <IsoConf>$(BuildDir)limine-$(ImageName).conf</IsoConf>
       <IsoStage>$(BuildDir)iso_root-$(ImageName)</IsoStage>
     </PropertyGroup>
@@ -206,12 +212,12 @@
   <Target Name="BootImage" DependsOnTargets="_BootIso;_ImageFirmware;ImageItems;FetchLimine" Returns="$(IsoPath)"
           Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(ImageResolved);$(IsoExtra);$(IsoDisk);$(IsoBuildManifest);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs;$(OsNetTasksDir)ImageBuild.cs"
           Outputs="$(IsoPath)">
-    <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
+    <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_IsoFramework" /></ReadLinesFromFile>
     <RemoveDir Directories="$(IsoStage)" />
     <Copy SourceFiles="$(KernelElf)" DestinationFolder="$(IsoStage)/boot" />
     <Copy SourceFiles="@(RamdiskApp)" DestinationFolder="$(IsoStage)/apps" />
     <!-- In this order: os.net's framework assemblies replace the pack's of the same name. -->
-    <Copy SourceFiles="@(_Framework)" DestinationFolder="$(IsoStage)/system" />
+    <Copy SourceFiles="@(_IsoFramework)" DestinationFolder="$(IsoStage)/system" />
     <Copy SourceFiles="@(SystemAssembly);$(Metadata);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(IsoExtra)" DestinationFolder="$(IsoStage)/system" />
     <OsNetGzip Condition="'$(IsoDisk)' != ''" Source="$(IsoDisk)" Destination="$(IsoStage)/disks/disk0.img" />
     <Copy SourceFiles="$(IsoConf)" DestinationFiles="$(IsoStage)/boot/limine/limine.conf" />

@@ -19,7 +19,10 @@ namespace OsNet.Qemu
 
                 dotnet run --project common/tools/qemu -- [options] [image.iso]
 
-              --uefi               OVMF instead of SeaBIOS ($OVMF overrides where it is found)
+              --image=NAME         an image by name (common/images/NAME.json, or a definition's path; Build-Plan.md M17):
+                                   built first with `dotnet build -p:Image=NAME` (--no-build: as last built), then
+                                   booted on the machine its definition names, which the options below override
+              --uefi              OVMF instead of SeaBIOS ($OVMF overrides where it is found)
               --gpu=2d|venus       virtio-vga, or virtio-gpu-gl with Venus (--hostmem=SIZE, default 1G); standard VGA otherwise;
                                    --size=WxH: the virtio display's preferred mode (QEMU's 1280x800 otherwise)
               --smp=N              CPUs (4)
@@ -60,7 +63,8 @@ namespace OsNet.Qemu
                                    (the test image's is 5555)
               --symbolize=LOG      boots nothing: names the raw frames (`in 0x…`, `at 0x…`) of LOG from --symbols=ELF
 
-            With no image, build/osnet.iso, which `dotnet build` makes. An interactive run gives QEMU the terminal for the
+            With no image, build/osnet-run.iso, which `dotnet build` makes (with --device, build/osnet-device.iso, which
+            `dotnet build -p:Image=device` makes). An interactive run gives QEMU the terminal for the
             serial console and forwards 127.0.0.1:$OSNET_HTTP_PORT (8080) to the guest's 8080, where `run httpd` listens,
             and 127.0.0.1:$OSNET_ADMIN_PORT (8081) to the admin service's 8081.
             """;
@@ -146,6 +150,33 @@ namespace OsNet.Qemu
                 Console.Write(Usage);
                 return 0;
             }
+            if (options.TryGetValue("image", out string named))
+            {
+                if (image != null || named.Length == 0)
+                {
+                    Console.Error.WriteLine(image != null ? "qemu: --image=NAME or an ISO, not both" : "qemu: --image=NAME");
+                    return 2;
+                }
+                string root = RepositoryRoot();
+                if (!options.ContainsKey("no-build") && NamedImage.Build(root, named, Console.Out) != 0)
+                    return 2;
+                NamedImage definition;
+                try
+                {
+                    definition = NamedImage.Read(root, named);
+                }
+                catch (FileNotFoundException e)
+                {
+                    Console.Error.WriteLine($"qemu: {e.Message}");
+                    return 2;
+                }
+                image = definition.Iso;
+                ApplyMachine(definition, options);
+                if (definition.DataDisk == "attached" && !options.ContainsKey("device"))
+                    options.TryAdd("disk", Path.Combine(root, "build/osnet-disk.img"));
+                options.Remove("image");
+                options.Remove("no-build");
+            }
             string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect", "remote", "swap",
                 "loop", "loops", "target", "headless", "size"];
             string unknown = options.Keys.FirstOrDefault(k => !known.Contains(k));
@@ -188,7 +219,7 @@ namespace OsNet.Qemu
             if (image == null)
             {
                 string root = RepositoryRoot();
-                image = Path.Combine(root, device ? "build/osnet-device.iso" : "build/osnet.iso");
+                image = Path.Combine(root, device ? "build/osnet-device.iso" : "build/osnet-run.iso");
                 if (!device)
                     disk ??= Path.Combine(root, "build/osnet-disk.img");
             }
@@ -605,6 +636,22 @@ namespace OsNet.Qemu
         }
 
         /// <summary>The checkout this program was built in: the nearest folder above it with OsNet.proj, else the current one.</summary>
+        /// <summary>The definition's machine (firmware, gpu, size, smp, device) as options, where the command line gives none.</summary>
+        private static void ApplyMachine(NamedImage definition, Dictionary<string, string> options)
+        {
+            if (definition.MachineSetting("device") == "true")
+                options.TryAdd("device", "");
+            if (definition.MachineSetting("firmware") == "uefi")
+                options.TryAdd("uefi", "");
+            string gpu = definition.MachineSetting("gpu");
+            if (gpu is "2d" or "venus" && !options.ContainsKey("device"))
+                options.TryAdd("gpu", gpu);
+            if (definition.MachineSetting("size") is { } size)
+                options.TryAdd("size", size);
+            if (definition.MachineSetting("smp") is { } smp)
+                options.TryAdd("smp", smp);
+        }
+
         private static string RepositoryRoot()
         {
             for (string dir = AppContext.BaseDirectory; dir != null; dir = Path.GetDirectoryName(dir.TrimEnd('/')))

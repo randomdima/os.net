@@ -55,7 +55,7 @@ namespace OsNet.Remote
         public async Task<int> RunAsync(string image, CancellationToken cancellationToken)
         {
             string wanted = ImageReload.BuildOf(image)
-                ?? throw new RemoteFailure(ExitCodes.Usage, $"{image}: its limine.conf has no {ImageReload.BuildKey}=: not an image this build stamped (dotnet build -t:ReloadImages)");
+                ?? throw new RemoteFailure(ExitCodes.Usage, $"{image}: its limine.conf has no {ImageReload.BuildKey}=: not an image this build stamped (dotnet build -p:Image=NAME)");
             Running running = await Running.ReadAsync(client, cancellationToken);
             output.WriteLine($"running: {running}");
             string disk = DiskSet.Of(image);
