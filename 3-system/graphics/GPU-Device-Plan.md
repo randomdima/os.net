@@ -233,7 +233,7 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
     - temperatures under a sustained load;
     - the GPU suites in `dotnet build -t:DeviceTest`, skipping without the 780M (§9's open decision on the tier);
     - Vulkan apps started at boot waiting for a backend that is starting (Tech-Debt B21), and `uidemo-device` booted on the device.
-    - Its desk half is done (2026-12-03, §10, "R13b, apps and load"): the front end's wait, memory accounts per app, the PMFW's metrics and `gpu amd metrics`, the device tier's GPU part with the `device-gpu` image.
+    - Its desk half is done (2026-12-03, §10, "R13b, apps and load"): the front end's wait, memory accounts per app, the PMFW's metrics and `gpu amd metrics`, the device tier's GPU part with the `device-gpu` image. Its device half has not run: the device stopped answering (§10, "R13b on the device"; Tech-Debt B21, S140).
 - **What can run in parallel.**
   - R0 and R3 need nothing from each other.
   - R2 can start on the candidate versions while R1 runs.
@@ -1057,3 +1057,5 @@ S121's step 2 is thereby done but for its `vulkan:` line, which needs the queues
   - **Not in it (a person or a missing reference):** what the monitor shows, on-screen captures against references at the monitor's size, a panic or a reload during a run (S127), the in-place mode-2 reset (S119, R13a's), a second start (S114).
 - **The device lock's form** (§9) was settled by the device loop (Engineering-Notes, "The device loop"): `flock` on the main checkout's `.tmp/device.lock`, whichever worktree runs; the tier runs under it like any device session.
 - Gates: `dotnet build -t:Unit` and `-t:CheckFast`; `-t:DeviceTest -p:DevicePart=gpu` against the device-like machine skips the GPU part as it should.
+
+**R13b on the device (2026-12-03): not run; the device did not answer.** From about 15:45 to 16:09 UTC the device's admin service answered nothing: `osnet-remote status` and `wait --timeout=900` timed out, and no address on its subnet served port 8081 while the gateway answered, so it was off, in firmware, or wedged (Engineering-Notes, "The network as an agent sees it"); no device lock was held then. The R13a session ran on the device beside this stage and may have left it so. Nothing of R13b's device half ran; the device needs a person to power-cycle it. What is left, in order, each from a fresh boot under the device lock: `ensure --image=device`; `dotnet build -t:DeviceTest -p:DevicePart=gpu` (or its runner, `osnet-qemu --loop=… --target=… --gpu-image=build/reload/device-gpu --part=gpu`, so that nothing builds under the lock), its table recorded here; a longer `gpu amd metrics 300` beside `start vkcompute loop` for the temperatures' range; then a reboot and `osnet-remote reload --image=uidemo-device`, with `uidemo` seen on `osnet-remote screen` and the log's `vulkan: an instance waits for the GPU's driver` (Tech-Debt B21, S140).
