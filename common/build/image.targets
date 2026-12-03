@@ -42,12 +42,31 @@
   </ItemGroup>
   <Target Name="Image" AfterTargets="Build" DependsOnTargets="HostApart;ImageInputs">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=%(DefaultImage.Identity)" />
-    <MSBuild Condition="'$(Image)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="BootImage;_DeclaredReloadImage" Properties="Image=$(Image)">
-      <Output TaskParameter="TargetOutputs" ItemName="_NamedImage" />
+    <MSBuild Condition="'$(Image)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="BootImage;_DeclaredReloadImage" Properties="Image=$(Image)" />
+
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_ImageReport" Properties="Image=%(DefaultImage.Identity)">
+      <Output TaskParameter="TargetOutputs" ItemName="_BuiltImage" />
     </MSBuild>
-    <Message Condition="'$(Image)' != ''" Importance="high" Text="image $(Image): @(_NamedImage)" />
+    <MSBuild Condition="'$(Image)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="_ImageReport" Properties="Image=$(Image)">
+      <Output TaskParameter="TargetOutputs" ItemName="_BuiltImage" />
+    </MSBuild>
+    <Message Importance="high" Text="os.net images built (common/Build-And-Run.md):" />
+    <Message Importance="high" Text="  %(_BuiltImage.Identity): %(_BuiltImage.Built)%0A      run: %(_BuiltImage.Run)" />
   </Target>
   <Target Name="_DeclaredReloadImage" Condition="'$(ImageReload)' == 'true'" DependsOnTargets="ReloadImage" />
+
+  <!-- One line of the build's closing report for the image named Image: what was built and the command that runs it. -->
+  <Target Name="_ImageReport" DependsOnTargets="_BootIso" Returns="@(_ImageReportLine)">
+    <PropertyGroup>
+      <_ReportReload Condition="'$(ImageReload)' == 'true' and Exists('$(ReloadDir)$(ImageName)/SHA256SUMS')">, reload image $(ReloadDir)$(ImageName)/</_ReportReload>
+      <_ReportRun>dotnet run --project common/tools/qemu -- --image=$(ImageName)</_ReportRun>
+      <_ReportRun Condition="'$(ImageDevice)' == 'true' and '$(ImageReload)' == 'true'">osnet-remote reload --image=$(ImageName)</_ReportRun>
+      <_ReportRun Condition="'$(ImageDevice)' == 'true' and '$(ImageReload)' != 'true'">write $(IsoPath) to the stick (common/Build-And-Run.md)</_ReportRun>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ImageReportLine Include="$(ImageName)" Built="$(IsoPath)$(_ReportReload)" Run="$(_ReportRun)" />
+    </ItemGroup>
+  </Target>
 
   <!-- The image's assemblies (Build-Plan.md M14). A project names its assembly's place with OsNetImage
        (Directory.Build.targets); the layers' targets add what no project of ours builds (Blazor Native's packaged apps,
@@ -189,6 +208,7 @@
       <Output TaskParameter="DataDisk" PropertyName="_ImageDataDisk" />
       <Output TaskParameter="GpuFirmware" PropertyName="ImageGpuFirmware" />
       <Output TaskParameter="Reload" PropertyName="ImageReload" />
+      <Output TaskParameter="Device" PropertyName="ImageDevice" />
     </OsNetImageDefinition>
     <PropertyGroup Condition="'$(Image)' != 'train'">
       <IsoExtra>$(Jitcache)</IsoExtra>

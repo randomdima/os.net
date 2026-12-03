@@ -45,6 +45,8 @@ public class OsNetImageDefinition : Microsoft.Build.Utilities.Task
     [Output] public string DataDisk { get; set; }
     [Output] public bool GpuFirmware { get; set; }
     [Output] public bool Reload { get; set; }
+    /// <summary>machine.device: the image is for the device, reached with osnet-remote rather than booted in QEMU.</summary>
+    [Output] public bool Device { get; set; }
 
     public override bool Execute()
     {
@@ -84,6 +86,7 @@ public class OsNetImageDefinition : Microsoft.Build.Utilities.Task
             DataDisk = image.Get("dataDisk") as string ?? "attached";
             GpuFirmware = Equals(image.Get("gpuFirmware"), true);
             Reload = Equals(image.Get("reload"), true);
+            Device = image.Get("machine") is JsonObject machine && Equals(machine.Get("device"), true);
 
             var resolved = new JsonObject();
             resolved.Set("name", Path.GetFileNameWithoutExtension(Name));
