@@ -1,6 +1,7 @@
 {
-    // Boots os.net in QEMU from the integrated terminal: serial console there, the screen in QEMU's window. Apps and their
-    // options are chosen in the os.net shell (`run APP ARGS`, `start`, `stop`). Stop with `poweroff` or Ctrl+C.
+    // Boots os.net in QEMU from the integrated terminal: serial console there, the screen in QEMU's window. The image is a
+    // definition in common/images, built first (common/Build-And-Run.md); apps and their options are chosen in the os.net
+    // shell (`run APP ARGS`, `start`, `stop`). Stop with `poweroff` or Ctrl+C.
     // "node-terminal" only runs the command; it needs no extension. Tests are in tasks.json ("os.net: test").
     "version": "0.2.0",
     "configurations": [
@@ -8,7 +9,7 @@
             "name": "os.net: boot",
             "type": "node-terminal",
             "request": "launch",
-            "command": "dotnet build && dotnet run --project common/tools/qemu --no-build -- ${input:firmware} ${input:gpu}",
+            "command": "dotnet run --project common/tools/qemu -- --image=${input:image} ${input:firmware} ${input:gpu}",
             "cwd": "${workspaceFolder}"
         },
         {
@@ -16,17 +17,24 @@
             "name": "Venus reference guest (Linux)",
             "type": "node-terminal",
             "request": "launch",
-            "command": "3-system/graphics/tools/venus-guest/venus-guest.sh --gtk --keep",
+            "command": "3-system/graphics/tools/venus-guest/venus-guest.cs --gtk --keep",
             "cwd": "${workspaceFolder}"
         }
     ],
     "inputs": [
         {
+            "id": "image",
+            "type": "pickString",
+            "description": "Image (common/images)",
+            "options": ["run", "uidemo", "device"],
+            "default": "run"
+        },
+        {
             "id": "firmware",
             "type": "pickString",
             "description": "Firmware",
             "options": [
-                { "label": "BIOS", "value": "" },
+                { "label": "the image's (BIOS unless it names one)", "value": "" },
                 { "label": "UEFI", "value": "--uefi" }
             ],
             "default": ""
@@ -34,13 +42,13 @@
         {
             "id": "gpu",
             "type": "pickString",
-            "description": "GPU: venus (Vulkan, needs KVM and a host GPU), 2d (virtio-gpu), none (standard VGA)",
+            "description": "GPU: the image's (standard VGA unless it names one), venus (Vulkan, needs KVM and a host GPU), 2d (virtio-gpu)",
             "options": [
+                { "label": "the image's", "value": "" },
                 { "label": "venus", "value": "--gpu=venus" },
-                { "label": "2d", "value": "--gpu=2d" },
-                { "label": "none", "value": "" }
+                { "label": "2d", "value": "--gpu=2d" }
             ],
-            "default": "--gpu=venus"
+            "default": ""
         }
     ]
 }

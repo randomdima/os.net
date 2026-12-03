@@ -6,6 +6,7 @@
 | [Status.md](Status.md) | What each milestone and phase delivered |
 | [Tech-Debt.md](Tech-Debt.md) | The tech-debt register: its rules, where each ID is (each layer keeps its own), and the cross-layer items |
 | [OS-Research.md](OS-Research.md) | Background research and measurements |
+| [Build-And-Run.md](Build-And-Run.md) | How to build, boot, run the UI demo, use the device and define an image; every build command |
 | [Engineering-Notes.md](Engineering-Notes.md) | Gotchas, debugging switches, measuring recipes, this machine's facts |
 | [Restructure-Plan.md](Restructure-Plan.md) | The layer and slice layout, its rules and the move |
 | [Hardware-Plan.md](Hardware-Plan.md) | The first real machine (a Ryzen 7 255 mini PC): booting, Ethernet and the admin page first, then the whole device |

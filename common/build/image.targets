@@ -247,12 +247,4 @@
     <Exec Command="mcopy -n -o -i $(_TrainDisk) ::/cache/boot.jitcache $(Jitcache)" />
     <Delete Files="$(_TrainDisk)" />
   </Target>
-
-  <!-- On demand (`dotnet build -t:DeviceIso`), not in the default build: the stick's image and the device-like tier's. -->
-  <ItemGroup>
-    <_DeviceImage Include="device;device-suites;device-reboot" />
-  </ItemGroup>
-  <Target Name="DeviceIso" DependsOnTargets="ImageInputs">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=%(_DeviceImage.Identity)" />
-  </Target>
 </Project>

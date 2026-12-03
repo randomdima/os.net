@@ -323,7 +323,7 @@ namespace OsNet.Kernel.HostTests
         }
 
         /// <summary>
-        /// The firmware the device image carries, as `dotnet build -t:DeviceIso` archived it with GNU tar
+        /// The firmware the device image carries, as `dotnet build -p:Image=device` archived it with GNU tar
         /// (build/amdgpu-firmware.tar); passes without checking anything when no device image has been built. Facts from
         /// GPU-Device-Bringup.md §5 and the files' headers.
         /// </summary>

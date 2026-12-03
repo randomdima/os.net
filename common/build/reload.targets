@@ -21,15 +21,9 @@
     <OsNetReloadImage StageDir="$(IsoStage)" Output="$(ReloadDir)$(ImageName)" DiskDir="$(DataDiskFiles)" />
   </Target>
 
-  <!-- On demand: build/reload/run, the run image as a reload image. -->
+  <!-- build/reload/run, the run image as a reload image, for the reload and device tiers (`dotnet build -p:Image=run` makes it too). -->
   <Target Name="ReloadImages" DependsOnTargets="ImageInputs">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="ReloadImage" Properties="Image=run" />
-  </Target>
-
-  <!-- On demand: build/reload/device, the device image's default entry: the run image's files plus the GPU's firmware,
-       /system/amdgpu-firmware.tar, which only device images carry (OS-Plan.md D70). A GPU bring-up is reloaded with it. -->
-  <Target Name="DeviceReloadImage" DependsOnTargets="ImageInputs">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="ReloadImage" Properties="Image=device" />
   </Target>
 
   <!-- The tier's data disk, 256 MiB: the data disk's files, the run image at /reload/os.net, and two images the reload

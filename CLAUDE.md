@@ -1,6 +1,6 @@
 # os.net — working here
 
-Instructions for agents and contributors. What os.net is: [README.md](README.md). The plan, its phases and decisions: [common/OS-Plan.md](common/OS-Plan.md); where things stand: [common/Status.md](common/Status.md).
+Instructions for agents and contributors. What os.net is: [README.md](README.md); how to build and run it: [common/Build-And-Run.md](common/Build-And-Run.md). The plan, its phases and decisions: [common/OS-Plan.md](common/OS-Plan.md); where things stand: [common/Status.md](common/Status.md).
 
 ## Knowledge lives in the repository
 
@@ -20,6 +20,7 @@ Update the doc in the same commit as the change that taught it. A doc that has g
 
 - **By stages.** OS-Plan's phases (P0–P9) and the tracks' plans (GPU-Plan, GPU-Device-Plan, GPU-Perf-Plan, UI-Plan, System-UI-Plan, Panels-Plan, Input-Plan, Runtime-Perf-Plan, Build-Plan, Hardware-Plan, Remote-Diagnostics-Plan, …) are split into stages. Commit on `master` after each completed stage, once its gate is green, without waiting to be asked. The commit body says in full prose what was done and what was found. `.claude/` and `.tmp/` are never committed.
 - **Optional plans wait.** Interrupt-Path-Plan.md is a list of possible improvements: none of its stages starts, or is folded into other work, unless the user asks.
+- **Images are definitions.** A variation of the OS (what boots, which apps start, what the image carries) is a JSON file in `common/images` (Build-Plan.md M17), built with `-p:Image=NAME` and booted with `--image=NAME`; never a new MSBuild property, target or hard-coded command line. A tier names the image it boots.
 - **Gates.** The test tiers and what to run before a commit are in OS-Plan.md §7. `dotnet build -t:TreeCheck` (folder rules, layer references, links) is part of `dotnet build -t:Unit`.
 - **Layout.** Code goes in its layer and slice (Restructure-Plan.md §4.1): unit tests in `<slice>/tests/unit`, IL fixture apps in `<slice>/tests/apps`, in-image suites in `<slice>/tests/image`. Code that runs on the development machine (tools, generators, scripts, runners, harnesses) goes under a `tools/` or `tests/` folder, never beside image code, and builds into `build/host/` (§4.1 rule 7). A program outside .NET that the build or a tier runs is added to `common/build/prerequisites.targets`, and the build's glue is MSBuild targets and C# tasks (`common/build/tasks`), not shell scripts. A setting many projects share goes in the role that `Directory.Build.props`/`.targets` give them, not into each project file, and a package version in `Directory.Packages.props`. A move is a renames-only commit first, then the path fixes.
 - **Temporary files** go in `.tmp/` (ignored); scripts there are throwaway, so anything worth keeping becomes a build target or a tool in its slice.
