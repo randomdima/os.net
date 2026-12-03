@@ -393,7 +393,21 @@ namespace OsNet.Host
             bool queues = string.Equals(mode, "queues", StringComparison.OrdinalIgnoreCase);
             bool engines = queues || string.Equals(mode, "engines", StringComparison.OrdinalIgnoreCase);
             if (engines || string.Equals(mode, "start", StringComparison.OrdinalIgnoreCase))
-                _ = Task.Run(() => Start(null, engines, queues), CancellationToken.None);
+            {
+                // Apps.Start's Vulkan apps start beside it: their instances wait for the backend (Tech-Debt B21).
+                IDisposable starting = queues && AmdGpuProbe.Find() != null ? VulkanDriver.Current?.BackendStarting() : null;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        Start(null, engines, queues);
+                    }
+                    finally
+                    {
+                        starting?.Dispose();
+                    }
+                }, CancellationToken.None);
+            }
             return Task.CompletedTask;
         }
 

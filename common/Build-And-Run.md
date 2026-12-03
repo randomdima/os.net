@@ -29,7 +29,7 @@ On the device, with its admin service reachable (`export OSNET_DEVICE=ADDRESS`):
 build/host/OsNet.Remote/Release/net11.0/osnet-remote reload --image=uidemo-device
 ```
 
-builds `uidemo-device`, sends it and reloads the device with it, confirmed. The GPU's engines start once per platform reset (Tech-Debt S114): after a boot that ran them, reboot the device first (`osnet-remote exec reboot`, then `osnet-remote wait`). Not yet run on the device (Tech-Debt B21): if `uidemo` started before the GPU was up and ended, `osnet-remote exec "start uidemo"` starts it again.
+builds `uidemo-device`, sends it and reloads the device with it, confirmed. The GPU's engines start once per platform reset (Tech-Debt S114): after a boot that ran them, reboot the device first (`osnet-remote exec reboot`, then `osnet-remote wait`). `uidemo` starts at boot beside the driver and its Vulkan instance waits for the driver's backend (Tech-Debt B21, not yet run on the device); `osnet-remote exec "start uidemo"` starts it again after it ended.
 
 ## 4. Images
 
@@ -42,6 +42,7 @@ Every image is a JSON file in [`common/images`](images/image.schema.json) (Build
 | `uidemo-device` | The device's image starting the AMD driver and the UI demo; a reload image only |
 | `device` | The device's USB stick: a menu of the host, the kernel suites and the reboot test, the data disk inside, the GPU's firmware |
 | `test`, `system` | The tiers' images: the kernel suites, the system test's boot |
+| `device-gpu` | The device image starting the AMD driver's queues at boot, for the device tier's GPU part; a reload image only |
 | `device-suites`, `device-reboot`, `reload` | The device-like and reload tiers' copies |
 
 The ISOs boot under BIOS and UEFI alike: firmware and GPU are the machine's (`osnet-qemu`'s options, or a definition's `machine`), not the image's.
@@ -68,6 +69,7 @@ For one build, `-p:Cmdline="WORD …"` sets command-line words on every image (e
 
 - **The stick:** `dotnet build -p:Image=device`, then `build/osnet-device.iso` written to a USB stick as it is (a hybrid image; Hardware-Plan.md H1).
 - **A build on the device, no stick:** `osnet-remote ensure --image=device` (this build, over its `/disk`, confirmed), `osnet-remote reload --image=NAME [-- WORD…]`, `osnet-remote test` (the kernel suites). Agents share one device: Engineering-Notes.md, "The device loop" and "osnet-remote".
+- **The device tier:** `dotnet build -t:DeviceTest -p:Device=ADDRESS` (or `$OSNET_DEVICE`): the kernel suites' loop, then the GPU part (GPU-Device-Plan.md R13b); `-p:DevicePart=gpu` runs the GPU part alone. Without a device it runs against the device-like machine, where the GPU part is skipped.
 - **The device-like machine in QEMU:** `dotnet run --project common/tools/qemu -- --image=device`.
 
 ## 7. Tests

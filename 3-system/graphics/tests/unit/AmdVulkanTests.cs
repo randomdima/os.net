@@ -90,6 +90,7 @@ namespace OsNet.Kernel.HostTests
                     Assert.Equal(0, backend.KeptBlocks);
                     Assert.Equal(live, gpu.SystemMemory.Live);
                     Assert.Equal(carveOut, gpu.CarveOut.FreeBytes);
+                    Assert.All(gpu.MemoryAccounts.Holding(), account => Assert.Same(gpu.MemoryAccounts.Driver, account));
                     model.Interrupted = null;
                 }
                 Assert.Empty(model.Violations);
@@ -667,7 +668,17 @@ namespace OsNet.Kernel.HostTests
                 Assert.Equal(VkResult.VK_SUCCESS, vk.Submit(commands, fence));
                 Assert.Equal(VkResult.VK_TIMEOUT, VulkanAbi.vkWaitForFences(vk.Device, 1, &fence, 1, 1_000_000));
                 Assert.True(gpu.SystemMemory.Live > 0);
+                // R13b: the app's memory is charged to it, apart from the driver's and the backend's own.
+                GpuMemoryAccount app = gpu.MemoryAccounts.Holding().Single(a => a.App == 7);
+                Assert.Equal("amd-test", app.Name);
+                Assert.Equal(64UL << 10, app.CarveOutBytes);
+                Assert.True(app.SystemBytes >= 64 << 10, $"{app.SystemBytes} B of system memory: the buffer, the pipeline's code, the pool, the command segment");
+                Assert.Contains(gpu.MemoryAccounts.Holding(), a => a.Name == "the Vulkan backend" && a.SystemBytes > 0);
+                Assert.Contains(gpu.MemoryAccounts.Describe(), line => line == "  " + app.Describe());
                 Assert.Equal(1, driver.ReleaseOwnedBy(7));
+                Assert.Equal(0, app.Blocks);
+                Assert.Equal(0UL, app.CarveOutBytes + app.SystemBytes);
+                Assert.DoesNotContain(gpu.MemoryAccounts.Holding(), a => a.App == 7);
                 Assert.Equal(1, backend.QueueResets);
                 Assert.Equal(1, model.ComputeQueueResets);
                 Assert.Equal(0, model.Dispatches);

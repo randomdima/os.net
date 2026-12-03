@@ -1,0 +1,15 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "device",
+  "description": "The device tier's GPU part (GPU-Device-Plan.md R13b, common/tools/qemu/DeviceGpuChecks.cs), as a reload image only: the device image's host boot with the AMD driver's engines, queues and Vulkan backend started at boot (Gpu.Amd=queues), which the checks then drive over the admin service. Reloaded only after a platform reset, since the GPU's engines start once per reset (Tech-Debt S114).",
+  "entries": [
+    {
+      "title": "os.net GPU checks",
+      "extends": "run",
+      "config": {
+        "Gpu.Amd": "queues"
+      }
+    }
+  ],
+  "menu": null
+}

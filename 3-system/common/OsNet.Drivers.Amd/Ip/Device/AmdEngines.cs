@@ -165,8 +165,8 @@ namespace OsNet.Drivers.Amd
         private GpuMemory _ring, _fence, _command, _private, _images, _tmr, _driverTable, _clearState;
         private Registers.GcRegisters _gc;
         private bool _changed, _ringCreated, _tmrRegistered, _cpStarted, _sdmaStarted, _stopped;
-        private SmuTemperatures? _temperatures;
-        private long _temperaturesAt;
+        private SmuMetrics? _metrics;
+        private long _metricsAt;
 
         internal AmdEngines(AmdGpu gpu, AmdGpuOptions options)
         {
@@ -524,26 +524,29 @@ namespace OsNet.Drivers.Amd
         public GpuHandOff Left { get; private set; }
 
         /// <summary>The temperatures, from a metrics table at most 1 s old (amdgpu caches the table the same way).</summary>
-        public SmuTemperatures? Temperatures()
+        public SmuTemperatures? Temperatures() => Metrics(TimeSpan.FromSeconds(1))?.Temperatures;
+
+        /// <summary>The PMFW's metrics, from a table at most <paramref name="maxAge"/> old; null when the engines are not running or the layout is unknown.</summary>
+        public SmuMetrics? Metrics(TimeSpan maxAge)
         {
             lock (_metricsLock)
             {
                 if (!Running || _driverTable == null)
                     return null;
-                if (_temperatures == null || Stopwatch.GetElapsedTime(_temperaturesAt) > TimeSpan.FromSeconds(1))
+                if (_metrics == null || Stopwatch.GetElapsedTime(_metricsAt) > maxAge)
                 {
                     try
                     {
-                        _temperatures = _smu.ReadTemperatures(_driverTable);
-                        _temperaturesAt = Stopwatch.GetTimestamp();
+                        _metrics = _smu.ReadMetrics(_driverTable);
+                        _metricsAt = Stopwatch.GetTimestamp();
                     }
                     catch (BringUpStoppedException e)
                     {
-                        _log.Line($"amdgpu: temperatures: {e.Message}");
+                        _log.Line($"amdgpu: metrics: {e.Message}");
                         return null;
                     }
                 }
-                return _temperatures;
+                return _metrics;
             }
         }
 

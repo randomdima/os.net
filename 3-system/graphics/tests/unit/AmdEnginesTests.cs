@@ -91,6 +91,18 @@ namespace OsNet.Kernel.HostTests
                     Assert.Contains(log, l => l.StartsWith("amdgpu: engines running: 13 images", StringComparison.Ordinal));
                     Assert.Contains(gpu.Describe(), l => l.StartsWith("smu: PMFW 76.42.0, interface 8", StringComparison.Ordinal) && l.Contains("graphics 45.1 °C, SoC 47.9 °C", StringComparison.Ordinal));
                     Assert.Contains(gpu.Describe(), l => l.StartsWith("sdma0: running, idle", StringComparison.Ordinal));
+
+                    // R13b: the metrics read fresh, and their range over readings.
+                    SmuMetrics metrics = gpu.Engines.Metrics(TimeSpan.Zero).Value;
+                    Assert.Equal(new SmuMetrics(new SmuTemperatures(45.12, 47.89), 2700, 98.0, 31.25, 0), metrics);
+                    model.GfxCentiCelsius = 6150;
+                    model.ThrottlerStatus = 0x4;
+                    var range = new SmuMetricsRange();
+                    range.Add(metrics);
+                    range.Add(gpu.Engines.Metrics(TimeSpan.Zero).Value);
+                    Assert.Equal(61.5, range.GraphicsMax);
+                    Assert.Equal(0x4, range.Throttlers);
+                    Assert.StartsWith("2 readings: graphics 45.1-61.5 °C, SoC 47.9-47.9 °C, gfxclk 2700-2700 MHz, activity mean 98 %", range.ToString());
                 }
 
                 // Stopped: SDMA and the CP halted, TMR and rings destroyed, nothing sent the PMFW, every register put back.
@@ -422,6 +434,11 @@ namespace OsNet.Kernel.HostTests
             // Eight clocks and activities, Voltage[2], Current[2], Power[2], CoreFrequency[8], CorePower[8], CoreTemperature[8], L3Frequency, L3Temperature.
             Assert.Equal((8 + 2 + 2 + 2 + 8 + 8 + 8 + 1 + 1) * 2, SmuMetricsLayout.GfxTemperature);
             Assert.Equal(SmuMetricsLayout.GfxTemperature + 2, SmuMetricsLayout.SocTemperature);
+            // GfxclkFrequency first; Gfxclk, Socclk, Vclk, Dclk, Memclk, spare before GfxActivity; ThrottlerStatus, then CurrentSocketPower.
+            Assert.Equal(0, SmuMetricsLayout.GfxClock);
+            Assert.Equal(6 * 2, SmuMetricsLayout.GfxActivity);
+            Assert.Equal(SmuMetricsLayout.SocTemperature + 2, SmuMetricsLayout.ThrottlerStatus);
+            Assert.Equal(SmuMetricsLayout.ThrottlerStatus + 2, SmuMetricsLayout.CurrentSocketPower);
             Assert.Equal(0x20000u, (uint)PspMailboxCommand.CreateKernelRing);
         }
 

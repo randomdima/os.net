@@ -35,7 +35,7 @@ namespace OsNet.Drivers.Amd.Memory
         private int _released;
 
         internal GpuMemory(GpuMemoryKind kind, ulong gpuAddress, ulong physical, ulong length, byte* cpu, MemoryCaching cpuCaching,
-            string owner, Action<GpuMemory> release, Memory<byte> memory = default, ulong windowAddress = 0)
+            string owner, Action<GpuMemory> release, Memory<byte> memory = default, ulong windowAddress = 0, GpuMemoryAccount account = null)
         {
             Kind = kind;
             GpuAddress = gpuAddress;
@@ -47,6 +47,8 @@ namespace OsNet.Drivers.Amd.Memory
             Owner = owner;
             _release = release;
             _memory = memory.IsEmpty && length <= int.MaxValue ? new PointerMemory(cpu, (int)length).Memory : memory;
+            Account = account;
+            account?.Charge(kind, length);
         }
 
         public GpuMemoryKind Kind { get; }
@@ -76,6 +78,9 @@ namespace OsNet.Drivers.Amd.Memory
         /// <summary>Who asked for it, for a debugger or a leak's report.</summary>
         public string Owner { get; }
 
+        /// <summary>Whom it is charged to until disposed (GPU-Device-Plan.md R13b); null for none.</summary>
+        public GpuMemoryAccount Account { get; }
+
         public bool IsReleased => Volatile.Read(ref _released) != 0;
 
         /// <summary>The CPU's view, as managed memory: valid until disposed.</summary>
@@ -102,8 +107,10 @@ namespace OsNet.Drivers.Amd.Memory
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _released, 1) == 0)
-                _release(this);
+            if (Interlocked.Exchange(ref _released, 1) != 0)
+                return;
+            Account?.Credit(Kind, Length);
+            _release(this);
         }
 
         /// <summary>Memory that never moves, by its pointer: the carve-out's mapping.</summary>

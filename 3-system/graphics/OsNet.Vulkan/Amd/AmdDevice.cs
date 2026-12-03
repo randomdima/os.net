@@ -60,7 +60,7 @@ namespace OsNet.Vulkan.Amd
             GpuMemory block;
             try
             {
-                block = Backend.SystemMemory.Allocate(bytes, owner);
+                block = Backend.SystemMemory.Allocate(bytes, owner, account: Session.Account);
             }
             catch (OutOfMemoryException e)
             {
@@ -77,7 +77,7 @@ namespace OsNet.Vulkan.Amd
             GpuMemory block;
             try
             {
-                block = Backend.CarveOut.Allocate(bytes, PageTableEntry.PageSize, owner);
+                block = Backend.CarveOut.Allocate(bytes, PageTableEntry.PageSize, owner, Session.Account);
             }
             catch (OutOfMemoryException e)
             {
@@ -603,7 +603,8 @@ namespace OsNet.Vulkan.Amd
                 _pending.Clear();
             }
             Session.Remove(this);
-            Backend.Options.Log?.Invoke($"amd: device 0x{Handle:x} released ({how}): {blocks} blocks, {bytes >> 10} KiB back to the heaps");
+            Backend.Options.Log?.Invoke($"amd: device 0x{Handle:x} released ({how}): {blocks} blocks, {bytes >> 10} KiB back to the heaps; " +
+                                        Session.Account.Describe());
         }
     }
 

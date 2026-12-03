@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using OsNet.Drivers.Amd;
 using OsNet.Drivers.Amd.Display;
+using OsNet.Drivers.Amd.Firmware;
 using OsNet.Drivers.Amd.Gfx;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Amd.Registers;
@@ -16,7 +17,7 @@ namespace OsNet.Host
         /// <summary>The timing generator the firmware's scanout runs on (R1: pipe 0 follows OTG0).</summary>
         private const int FirmwareTimingGenerator = 0;
 
-        private const string AmdUsage = "usage: gpu amd [status|start [--engines|--queues]|stop|irq [MS]|bench|sdma [check|bench|hang]|compute [check|hang]|" +
+        private const string AmdUsage = "usage: gpu amd [status|start [--engines|--queues]|stop|irq [MS]|bench|sdma [check|bench|hang]|compute [check|hang]|metrics [S]|" +
                                         "dry-run [--engines|--queues] [--fail=WHAT]]";
 
         /// <summary>
@@ -66,6 +67,9 @@ namespace OsNet.Host
                     case "sdma" or "compute":
                         Queues(gpu, command == "compute", words.Length > 1 ? words[1] : "check");
                         break;
+                    case "metrics":
+                        Metrics(gpu, words.Length > 1 && int.TryParse(words[1], out int seconds) ? seconds : 1);
+                        break;
                     default:
                         Out.WriteLine(AmdUsage);
                         break;
@@ -103,6 +107,31 @@ namespace OsNet.Host
             foreach (string line in outcome.Lines)
                 Out.WriteLine($"gpu: amd {line}");
             Out.WriteLine($"gpu: amd {(compute ? "compute" : "sdma")} {what}: {(outcome.Passed ? "passed" : "FAILED")}");
+        }
+
+        /// <summary>
+        /// GPU-Device-Plan.md R13b: the PMFW's metrics once a second for <paramref name="seconds"/> (at most an hour), a
+        /// line each, then their range. Run beside a load (<c>start vkcompute loop</c>) for the temperatures under it.
+        /// </summary>
+        private static void Metrics(AmdGpu gpu, int seconds)
+        {
+            seconds = Math.Clamp(seconds, 1, 3600);
+            var range = new SmuMetricsRange();
+            long started = Stopwatch.GetTimestamp();
+            for (int i = 0; i < seconds; i++)
+            {
+                if (gpu.Engines?.Metrics(TimeSpan.Zero) is not { } metrics)
+                {
+                    Out.WriteLine("gpu: amd metrics: none (the engines are not running, or the PMFW's interface is not amdgpu's)");
+                    return;
+                }
+                range.Add(metrics);
+                Out.WriteLine($"gpu: amd metrics: {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s: {metrics}");
+                TimeSpan next = TimeSpan.FromSeconds(i + 1) - Stopwatch.GetElapsedTime(started);
+                if (i + 1 < seconds && next > TimeSpan.Zero)
+                    System.Threading.Thread.Sleep(next);
+            }
+            Out.WriteLine($"gpu: amd metrics: over {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s, {range}");
         }
 
         /// <summary>The IH proven end to end: the display's line interrupt, through the IH's ring in the GART and MSI-X, to a handler.</summary>

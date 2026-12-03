@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using OsNet.Drivers.Amd.Memory;
 using OsNet.Vulkan.Backend;
 
 namespace OsNet.Vulkan.Amd
@@ -10,7 +11,7 @@ namespace OsNet.Vulkan.Amd
     /// it is an app's teardown (GPU-Plan.md §4.4): the work it left in flight is drained, or the queue reset, and only then
     /// does its memory go back to the heaps.
     /// </summary>
-    internal sealed class AmdSession(AmdBackend backend, IGpuObjects objects) : IGpuSession
+    internal sealed class AmdSession(AmdBackend backend, IGpuObjects objects, GpuMemoryAccount account) : IGpuSession
     {
         private readonly List<AmdDevice> _devices = [];
         private string _lost;
@@ -18,6 +19,9 @@ namespace OsNet.Vulkan.Amd
 
         public AmdBackend Backend => backend;
         public IGpuObjects Objects => objects;
+
+        /// <summary>The app's account, which every block its devices allocate is charged to.</summary>
+        public GpuMemoryAccount Account => account;
 
         public bool IsLost => Volatile.Read(ref _lost) != null;
 

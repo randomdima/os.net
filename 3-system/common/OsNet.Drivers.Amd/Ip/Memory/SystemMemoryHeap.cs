@@ -65,9 +65,10 @@ namespace OsNet.Drivers.Amd.Memory
         private bool _mapped;
         private int _live;
 
-        private SystemMemoryHeap(ISystemMemorySource source, byte[] block, int start, ulong size, PhysicalRun[] runs)
+        private SystemMemoryHeap(ISystemMemorySource source, byte[] block, int start, ulong size, PhysicalRun[] runs, GpuMemoryAccounts accounts)
         {
             _source = source;
+            Accounts = accounts ?? new GpuMemoryAccounts();
             _block = block;
             _start = start;
             _cpu = (byte*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref block[start]);
@@ -85,9 +86,10 @@ namespace OsNet.Drivers.Amd.Memory
         /// Takes a pinned, zeroed array of <paramref name="bytes"/> (whole pages, at most 2 GiB) and finds its frames: the
         /// one call to the nucleus the heap makes.
         /// </summary>
+        /// <param name="accounts">Whom allocations are charged to, shared with the carve-out; a set of its own when null.</param>
         /// <exception cref="OutOfMemoryException">The GC heap has no room for it.</exception>
         /// <exception cref="InvalidOperationException">The nucleus refused to name its frames.</exception>
-        public static SystemMemoryHeap Create(ulong bytes, ISystemMemorySource source)
+        public static SystemMemoryHeap Create(ulong bytes, ISystemMemorySource source, GpuMemoryAccounts accounts = null)
         {
             if (bytes < 2 * Page || bytes % Page != 0 || bytes > int.MaxValue - Page)
                 throw new ArgumentOutOfRangeException(nameof(bytes), "whole pages, at least two, under 2 GiB");
@@ -98,10 +100,12 @@ namespace OsNet.Drivers.Amd.Memory
             PhysicalRun[] runs = source.PhysicalRuns(first + start, bytes);
             if (runs == null)
                 throw new InvalidOperationException($"the nucleus named no frames for the {bytes >> 20} MiB pinned block");
-            return new SystemMemoryHeap(source, block, start, bytes, runs) { CreateMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds };
+            return new SystemMemoryHeap(source, block, start, bytes, runs, accounts) { CreateMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds };
         }
 
         public ulong Size { get; }
+
+        public GpuMemoryAccounts Accounts { get; }
 
         /// <summary>The block's physically contiguous runs: 2 MiB or more each where the GC heap is mapped in large pages.</summary>
         public int Runs => _runs.Length;
@@ -179,8 +183,9 @@ namespace OsNet.Drivers.Amd.Memory
 
         /// <summary><paramref name="bytes"/> at a GPU address aligned to <paramref name="alignment"/> (a power of two, at most 2 MiB), zeroed.</summary>
         /// <param name="alignment">The GPU address's (amdgpu's <c>amdgpu_bo_create_kernel()</c> alignment).</param>
+        /// <param name="account">Whom the block is charged to; the driver when null.</param>
         /// <exception cref="OutOfMemoryException">No free range of the block holds them.</exception>
-        public GpuMemory Allocate(ulong bytes, string owner, ulong alignment = Page)
+        public GpuMemory Allocate(ulong bytes, string owner, ulong alignment = Page, GpuMemoryAccount account = null)
         {
             if (bytes == 0 || bytes > int.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(bytes));
@@ -197,7 +202,7 @@ namespace OsNet.Drivers.Amd.Memory
                 _live++;
             }
             return new GpuMemory(GpuMemoryKind.System, _gpuBase + offset, PhysicalAt(offset), length, _cpu + offset, MemoryCaching.WriteBack,
-                owner, Free, new Memory<byte>(_block, _start + (int)offset, (int)length), _window == 0 ? 0 : Canonical(_window + offset));
+                owner, Free, new Memory<byte>(_block, _start + (int)offset, (int)length), _window == 0 ? 0 : Canonical(_window + offset), account ?? Accounts.Driver);
         }
 
         /// <summary>

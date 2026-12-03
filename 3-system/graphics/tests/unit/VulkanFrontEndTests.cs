@@ -81,6 +81,41 @@ public unsafe class VulkanFrontEndTests : IDisposable
         Assert.Equal(VkConstants.VK_API_VERSION_1_3, version);
     }
 
+    /// <summary>
+    /// Tech-Debt B21: an app started at boot beside a GPU driver that is still starting (<c>Gpu.Amd=queues</c>) gets an
+    /// instance once the driver attaches its backend, and the answer "no driver" only once the start ended without one.
+    /// </summary>
+    [Fact]
+    public void AnInstanceWaitsForABackendThatIsStarting()
+    {
+        var driver = new VulkanDriver(null);
+        VulkanDriver.Current = driver;
+        IDisposable starting = driver.BackendStarting();
+        Assert.True(driver.IsBackendStarting);
+        using (var attach = new Timer(_ =>
+               {
+                   driver.Attach(_backend);
+                   starting.Dispose();
+               }, null, 200, Timeout.Infinite))
+        {
+            long started = Environment.TickCount64;
+            nint instance = CreateInstance();
+            Assert.True(Environment.TickCount64 - started >= 150, "the instance waited for the backend");
+            Assert.True(SpinWait.SpinUntil(() => !driver.IsBackendStarting, 5000));
+            VulkanAbi.vkDestroyInstance(instance, null);
+        }
+
+        var failing = new VulkanDriver(null);
+        VulkanDriver.Current = failing;
+        IDisposable failed = failing.BackendStarting();
+        using var end = new Timer(_ => failed.Dispose(), null, 100, Timeout.Infinite);
+        var info = new VkInstanceCreateInfo { sType = VkStructureType.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
+        nint none;
+        Assert.Equal(VkResult.VK_ERROR_INCOMPATIBLE_DRIVER, VulkanAbi.vkCreateInstance(&info, null, &none));
+        Assert.False(failing.IsBackendStarting);
+        Assert.Null(failing.WaitForBackend(TimeSpan.FromSeconds(5)));
+    }
+
     [Fact]
     public void InstanceRefusesLayersAndExtensions()
     {

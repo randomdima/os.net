@@ -59,6 +59,12 @@ namespace OsNet.Drivers.Amd
         public ushort GfxCentiCelsius { get; set; } = 4512;
         public ushort SocCentiCelsius { get; set; } = 4789;
 
+        /// <summary>The rest of what the metrics table reports (<see cref="SmuMetricsLayout"/>), in its units.</summary>
+        public ushort GfxClockMHz { get; set; } = 2700;
+        public ushort GfxActivityCentiPercent { get; set; } = 9800;
+        public ushort ThrottlerStatus { get; set; }
+        public ushort SocketPowerMilliwatts { get; set; } = 31250;
+
         /// <summary>The model's status for a command it would not take; any non-zero value is a refusal to the driver.</summary>
         public const uint Refused = 0xFFFF0001;
 
@@ -236,9 +242,13 @@ namespace OsNet.Drivers.Amd
                     byte* table = Translate(_driverTable);
                     if (argument != Smu1304DriverIf.TABLE_SMU_METRICS || table == null)
                         return SmuResults.Failed;
-                    var metrics = new Span<byte>(table, SmuMetricsLayout.SocTemperature + 2);
+                    var metrics = new Span<byte>(table, SmuMetricsLayout.Bytes);
                     BinaryPrimitives.WriteUInt16LittleEndian(metrics[SmuMetricsLayout.GfxTemperature..], GfxCentiCelsius);
                     BinaryPrimitives.WriteUInt16LittleEndian(metrics[SmuMetricsLayout.SocTemperature..], SocCentiCelsius);
+                    BinaryPrimitives.WriteUInt16LittleEndian(metrics[SmuMetricsLayout.GfxClock..], GfxClockMHz);
+                    BinaryPrimitives.WriteUInt16LittleEndian(metrics[SmuMetricsLayout.GfxActivity..], GfxActivityCentiPercent);
+                    BinaryPrimitives.WriteUInt16LittleEndian(metrics[SmuMetricsLayout.ThrottlerStatus..], ThrottlerStatus);
+                    BinaryPrimitives.WriteUInt16LittleEndian(metrics[SmuMetricsLayout.CurrentSocketPower..], SocketPowerMilliwatts);
                     return SmuResults.OK;
                 case SmuMessage.GfxDeviceDriverReset:
                     if (argument != SmuV13_0_4.Mode2Reset)

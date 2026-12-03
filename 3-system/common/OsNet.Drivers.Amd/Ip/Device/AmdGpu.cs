@@ -156,6 +156,9 @@ namespace OsNet.Drivers.Amd
         public FrameBufferWindow FrameBuffer { get; private set; }
         public CarveOut CarveOut { get; private set; }
         public SystemMemoryHeap SystemMemory { get; private set; }
+
+        /// <summary>Whom both heaps' blocks are charged to: the driver, the Vulkan backend, each app (GPU-Device-Plan.md R13b).</summary>
+        public GpuMemoryAccounts MemoryAccounts { get; } = new GpuMemoryAccounts();
         public MmhubV3_0_1 MemoryHub { get; private set; }
         public InterruptDispatcher Interrupts { get; private set; }
         public NbioV7_7 Nbio { get; private set; }
@@ -251,7 +254,7 @@ namespace OsNet.Drivers.Amd
 
             DeviceMemory carveOut = _hardware.MapCarveOut(FrameBuffer.Physical, FrameBuffer.Size)
                 ?? throw new BringUpStoppedException($"the nucleus refused to map the carve-out at 0x{FrameBuffer.Physical:x}");
-            CarveOut = new CarveOut(carveOut, FrameBuffer.Base, FrameBuffer.Physical);
+            CarveOut = new CarveOut(carveOut, FrameBuffer.Base, FrameBuffer.Physical, MemoryAccounts);
             FirmwareFramebuffer = FirmwareFramebufferBytes();
             CarveOut.Reserve(0, FirmwareFramebuffer, "the firmware's framebuffer, scanned out");
             CarveOut.Reserve(FrameBuffer.Size - FirmwareTop, FirmwareTop, "the firmware's: the discovery table and what it indexes below");
@@ -265,7 +268,7 @@ namespace OsNet.Drivers.Amd
                 throw new BringUpStoppedException($"system memory of {_options.SystemMemoryBytes >> 20} MiB does not fit the {GartSize >> 20} MiB GART");
             try
             {
-                SystemMemory = SystemMemoryHeap.Create(_options.SystemMemoryBytes, _hardware);
+                SystemMemory = SystemMemoryHeap.Create(_options.SystemMemoryBytes, _hardware, MemoryAccounts);
             }
             catch (Exception e) when (e is OutOfMemoryException or InvalidOperationException or ArgumentOutOfRangeException)
             {
@@ -422,6 +425,8 @@ namespace OsNet.Drivers.Amd
             yield return $"gart: {gart.Size >> 20} MiB at 0x{gart.Start:x} (the 32-bit window from 0x{Address32Window:x}), {gart.MappedBytes >> 10} KiB mapped; TLB flushes {MemoryHub.Flushes} (last {MemoryHub.LastFlushMicroseconds:F1} µs)";
             yield return $"system memory: {SystemMemory.Size >> 20} MiB pinned at GPU 0x{SystemMemory.GpuBase:x}, {SystemMemory.Runs} physical runs, " +
                          $"{SystemMemory.FreeBytes >> 10} KiB free, {SystemMemory.Live} allocations";
+            foreach (string line in MemoryAccounts.Describe())
+                yield return line;
             yield return $"ih: ring {IhV6_0.RingBytes >> 10} KiB at 0x{_ring.GpuAddress:x}; MSI-X {(Interrupts.Delivered < 0 ? "none (polled)" : Interrupts.Delivered + " delivered")}, " +
                          $"entries {Interrupts.Entries} (DCN {Interrupts.CountFor(IhClient.Dcn)}, VMC {Interrupts.CountFor(IhClient.Vmc)}), unhandled {Interrupts.Unhandled}, overflows {Interrupts.Overflows}";
             foreach ((uint client, uint source, long count, IvEntry first) in Interrupts.UnhandledBySource())

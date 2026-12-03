@@ -24,6 +24,12 @@ namespace OsNet.Vulkan.Abi
         /// <summary>The highest version the front end implements (GPU-Plan.md §4.6).</summary>
         public const uint ApiVersion = VkConstants.VK_API_VERSION_1_3;
 
+        /// <summary>
+        /// How long <c>vkCreateInstance</c> waits for a GPU driver that is starting (Tech-Debt B21): the AMD driver's whole
+        /// bring-up, firmware and queues, takes about a second on the 780M; the rest is margin.
+        /// </summary>
+        public static readonly TimeSpan BackendStartTimeout = TimeSpan.FromSeconds(60);
+
         private static VulkanDriver Driver => VulkanDriver.Current;
 
         private static VkResult Failed(Exception e)
@@ -101,6 +107,11 @@ namespace OsNet.Vulkan.Abi
                     return VkResult.VK_ERROR_VALIDATION_FAILED;
                 VulkanDriver driver = Driver;
                 IGpuBackend backend = driver?.Backend;
+                if (backend == null && driver?.IsBackendStarting == true)
+                {
+                    Console.WriteLine("vulkan: an instance waits for the GPU's driver, which is starting");
+                    backend = driver.WaitForBackend(BackendStartTimeout);
+                }
                 if (backend == null)
                     return VkResult.VK_ERROR_INCOMPATIBLE_DRIVER;
                 if (pCreateInfo->enabledLayerCount != 0)

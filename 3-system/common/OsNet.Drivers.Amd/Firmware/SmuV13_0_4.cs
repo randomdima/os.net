@@ -24,11 +24,70 @@ namespace OsNet.Drivers.Amd.Firmware
     public readonly record struct SmuTemperatures(double Graphics, double Soc);
 
     /// <summary>
+    /// One reading of the PMFW's metrics table (GPU-Device-Plan.md R13b): the temperatures, the graphics clock and how busy
+    /// the graphics core was, the whole package's power, and the throttler's status bits as the PMFW reports them.
+    /// </summary>
+    public readonly record struct SmuMetrics(SmuTemperatures Temperatures, int GfxClockMHz, double GfxActivityPercent, double SocketPowerWatts, ushort ThrottlerStatus)
+    {
+        public override string ToString()
+            => $"graphics {Temperatures.Graphics:F1} °C, SoC {Temperatures.Soc:F1} °C, gfxclk {GfxClockMHz} MHz, activity {GfxActivityPercent:F0} %, " +
+               $"socket {SocketPowerWatts:F1} W, throttler 0x{ThrottlerStatus:x4}";
+    }
+
+    /// <summary>The range of the metrics over a run of readings (GPU-Device-Plan.md R13b's temperatures under a sustained load).</summary>
+    public sealed class SmuMetricsRange
+    {
+        private double _gfxMin = double.MaxValue, _gfxMax = double.MinValue, _socMin = double.MaxValue, _socMax = double.MinValue;
+        private double _activitySum, _activityMax, _powerSum, _powerMax;
+        private int _clockMin = int.MaxValue, _clockMax;
+        private ushort _throttlers;
+
+        public int Readings { get; private set; }
+
+        public double GraphicsMax => _gfxMax;
+
+        public double ActivityMean => Readings == 0 ? 0 : _activitySum / Readings;
+
+        /// <summary>Every throttler bit seen set in any reading.</summary>
+        public ushort Throttlers => _throttlers;
+
+        public void Add(SmuMetrics m)
+        {
+            Readings++;
+            _gfxMin = Math.Min(_gfxMin, m.Temperatures.Graphics);
+            _gfxMax = Math.Max(_gfxMax, m.Temperatures.Graphics);
+            _socMin = Math.Min(_socMin, m.Temperatures.Soc);
+            _socMax = Math.Max(_socMax, m.Temperatures.Soc);
+            _clockMin = Math.Min(_clockMin, m.GfxClockMHz);
+            _clockMax = Math.Max(_clockMax, m.GfxClockMHz);
+            _activitySum += m.GfxActivityPercent;
+            _activityMax = Math.Max(_activityMax, m.GfxActivityPercent);
+            _powerSum += m.SocketPowerWatts;
+            _powerMax = Math.Max(_powerMax, m.SocketPowerWatts);
+            _throttlers |= m.ThrottlerStatus;
+        }
+
+        /// <summary>One line: each field's range, the activity's and power's mean and maximum.</summary>
+        public override string ToString()
+            => Readings == 0
+                ? "no readings"
+                : $"{Readings} readings: graphics {_gfxMin:F1}-{_gfxMax:F1} °C, SoC {_socMin:F1}-{_socMax:F1} °C, gfxclk {_clockMin}-{_clockMax} MHz, " +
+                  $"activity mean {ActivityMean:F0} % (max {_activityMax:F0}), socket mean {_powerSum / Readings:F1} W (max {_powerMax:F1}), throttlers seen 0x{_throttlers:x4}";
+    }
+
+    /// <summary>
     /// <c>SmuMetrics_t</c>'s fields os.net reads (smu13_driver_if_v13_0_4.h, Linux v7.3, MIT), ported by hand: their byte
-    /// offsets in the table the PMFW writes. Each field is a <c>uint16_t</c> in centi-°C.
+    /// offsets in the table the PMFW writes. Each field is a <c>uint16_t</c>: temperatures in centi-°C, the activity in
+    /// centi-percent, the clock in MHz, the power in mW.
     /// </summary>
     public static class SmuMetricsLayout
     {
+        /// <summary><c>GfxclkFrequency</c>, the first field.</summary>
+        public const int GfxClock = 0;
+
+        /// <summary>After <c>Gfxclk</c>, <c>Socclk</c>, <c>Vclk</c>, <c>Dclk</c>, <c>Memclk</c>, <c>spare</c> (12 bytes).</summary>
+        public const int GfxActivity = 12;
+
         /// <summary>
         /// Eight clocks and activities (16 bytes), <c>Voltage[2]</c>, <c>Current[2]</c>, <c>Power[2]</c> (12),
         /// <c>CoreFrequency[8]</c>, <c>CorePower[8]</c>, <c>CoreTemperature[8]</c> (48), <c>L3Frequency</c>,
@@ -36,6 +95,11 @@ namespace OsNet.Drivers.Amd.Firmware
         /// </summary>
         public const int GfxTemperature = 80;
         public const int SocTemperature = 82;
+        public const int ThrottlerStatus = 84;
+        public const int CurrentSocketPower = 86;
+
+        /// <summary>The bytes os.net reads, from the table's start.</summary>
+        public const int Bytes = CurrentSocketPower + 2;
     }
 
     /// <summary>
@@ -120,15 +184,21 @@ namespace OsNet.Drivers.Amd.Firmware
         /// <c>smu_cmn_update_table()</c> for <c>TABLE_SMU_METRICS</c> into <paramref name="table"/>, then the two
         /// temperatures (<c>smu_v13_0_4_get_gpu_metrics()</c>); null when the interface is not the one this layout is of.
         /// </summary>
-        public SmuTemperatures? ReadTemperatures(GpuMemory table, bool logIt = false)
+        public SmuTemperatures? ReadTemperatures(GpuMemory table, bool logIt = false) => ReadMetrics(table, logIt)?.Temperatures;
+
+        /// <summary><c>smu_cmn_update_table()</c> for <c>TABLE_SMU_METRICS</c>, then the fields <see cref="SmuMetricsLayout"/> names; null as <see cref="ReadTemperatures"/>.</summary>
+        public SmuMetrics? ReadMetrics(GpuMemory table, bool logIt = false)
         {
             if (!MetricsLayoutKnown)
                 return null;
             Send(SmuMessage.TransferTableSmu2Dram, Smu1304DriverIf.TABLE_SMU_METRICS, logIt: logIt);
-            ReadOnlySpan<byte> metrics = table.Span(0, SmuMetricsLayout.SocTemperature + 2);
-            return new SmuTemperatures(BinaryPrimitives.ReadUInt16LittleEndian(metrics[SmuMetricsLayout.GfxTemperature..]) / 100.0,
-                BinaryPrimitives.ReadUInt16LittleEndian(metrics[SmuMetricsLayout.SocTemperature..]) / 100.0);
+            ReadOnlySpan<byte> metrics = table.Span(0, SmuMetricsLayout.Bytes);
+            return new SmuMetrics(new SmuTemperatures(ReadField(metrics, SmuMetricsLayout.GfxTemperature) / 100.0, ReadField(metrics, SmuMetricsLayout.SocTemperature) / 100.0),
+                ReadField(metrics, SmuMetricsLayout.GfxClock), ReadField(metrics, SmuMetricsLayout.GfxActivity) / 100.0,
+                ReadField(metrics, SmuMetricsLayout.CurrentSocketPower) / 1000.0, ReadField(metrics, SmuMetricsLayout.ThrottlerStatus));
         }
+
+        private static ushort ReadField(ReadOnlySpan<byte> metrics, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(metrics[offset..]);
 
         /// <summary>One message and its answer; returns the argument register when <paramref name="readArgument"/>.</summary>
         private uint Send(SmuMessage message, uint argument, bool readArgument = false, bool logIt = true)

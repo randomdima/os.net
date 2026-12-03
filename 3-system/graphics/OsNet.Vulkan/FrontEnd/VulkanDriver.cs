@@ -21,7 +21,10 @@ namespace OsNet.Vulkan.FrontEnd
         private long _invalidCalls;
         private long _released;
 
+        /// <summary>A monitor, not a <see cref="Lock"/>: waiters for a starting backend use <see cref="Monitor.Wait(object, int)"/>.</summary>
+        private readonly object _startingLock = new object();
         private IGpuBackend _backend;
+        private int _starting;
 
         public VulkanDriver(IGpuBackend backend) => _backend = backend;
 
@@ -46,7 +49,69 @@ namespace OsNet.Vulkan.FrontEnd
         public bool Attach(IGpuBackend backend)
         {
             ArgumentNullException.ThrowIfNull(backend);
-            return Interlocked.CompareExchange(ref _backend, backend, null) == null;
+            if (Interlocked.CompareExchange(ref _backend, backend, null) != null)
+                return false;
+            lock (_startingLock)
+                Monitor.PulseAll(_startingLock);
+            return true;
+        }
+
+        /// <summary>
+        /// Says that a driver which attaches a backend when it is up has begun to start (<c>Gpu.Amd=queues</c> at boot starts
+        /// the AMD driver in the background, Tech-Debt B21). Until the returned scope is disposed, at the start's end whether
+        /// it attached or failed, <see cref="WaitForBackend"/> waits for it instead of answering that there is no GPU.
+        /// </summary>
+        public IDisposable BackendStarting()
+        {
+            lock (_startingLock)
+                _starting++;
+            return new StartingScope(this);
+        }
+
+        /// <summary>Whether a driver said it is starting a backend and has not ended yet.</summary>
+        public bool IsBackendStarting
+        {
+            get
+            {
+                lock (_startingLock)
+                    return _starting > 0;
+            }
+        }
+
+        /// <summary>
+        /// The backend, waiting up to <paramref name="timeout"/> while one is starting (<see cref="BackendStarting"/>);
+        /// null when none is attached by then, or none is starting.
+        /// </summary>
+        public IGpuBackend WaitForBackend(TimeSpan timeout)
+        {
+            long started = Environment.TickCount64;
+            lock (_startingLock)
+            {
+                while (Backend == null && _starting > 0)
+                {
+                    long left = (long)timeout.TotalMilliseconds - (Environment.TickCount64 - started);
+                    if (left <= 0)
+                        break;
+                    Monitor.Wait(_startingLock, (int)Math.Min(left, int.MaxValue));
+                }
+            }
+            return Backend;
+        }
+
+        private sealed class StartingScope(VulkanDriver driver) : IDisposable
+        {
+            private int _ended;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _ended, 1) != 0)
+                    return;
+                lock (driver._startingLock)
+                {
+                    driver._starting--;
+                    Monitor.PulseAll(driver._startingLock);
+                }
+            }
         }
 
         /// <summary>

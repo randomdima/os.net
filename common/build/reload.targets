@@ -88,17 +88,23 @@
        confirmed; then a run that fails on purpose must be left on trial until the machine's own image is back. Device
        (-p:Device=HOST[:PORT], or $OSNET_DEVICE) names the machine; without one the tier boots the device-like machine from
        the device ISO itself, with resets that reboot it, and runs the same loop through a forwarded port. -->
+  <!-- Then its GPU part (GPU-Device-Plan.md R13b, common/tools/qemu/DeviceGpuChecks.cs): a reboot, the device-gpu image
+       reloaded, the GPU checks that run unattended, a reboot; skipped on a machine without an AMD GPU, as the device-like
+       machine is. DevicePart=suites or gpu runs one part only. -->
   <PropertyGroup>
     <Device Condition="'$(Device)' == ''">$(OSNET_DEVICE)</Device>
     <Loops Condition="'$(Loops)' == ''">3</Loops>
+    <_DevicePart Condition="'$(DevicePart)' != ''">--part=$(DevicePart)</_DevicePart>
+    <_DeviceGpu>--gpu-image=$(ReloadDir)device-gpu $(_DevicePart)</_DeviceGpu>
   </PropertyGroup>
   <Target Name="DeviceTest" DependsOnTargets="TestPrerequisites;Images;ReloadImages">
     <MSBuild Condition="'$(Device)' == ''" Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=device">
       <Output TaskParameter="TargetOutputs" PropertyName="_DeviceIso" />
     </MSBuild>
-    <Exec Condition="'$(Device)' != ''" Command="$(QemuRunner) --loop=$(RemoteClient) --loops=$(Loops) --target=$(Device)"
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="ReloadImage" Properties="Image=device-gpu" />
+    <Exec Condition="'$(Device)' != ''" Command="$(QemuRunner) --loop=$(RemoteClient) --loops=$(Loops) --target=$(Device) $(_DeviceGpu)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
-    <Exec Condition="'$(Device)' == ''" Command="$(_DeviceRun) --loop=$(RemoteClient) --loops=$(Loops) --timeout=3600 --log=$(BuildDir)screen-device-loop.log $(_DeviceIso)"
+    <Exec Condition="'$(Device)' == ''" Command="$(_DeviceRun) --loop=$(RemoteClient) --loops=$(Loops) --timeout=3600 --log=$(BuildDir)screen-device-loop.log $(_DeviceGpu) $(_DeviceIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 </Project>

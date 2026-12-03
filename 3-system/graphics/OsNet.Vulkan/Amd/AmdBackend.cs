@@ -154,6 +154,9 @@ namespace OsNet.Vulkan.Amd
 
         internal CarveOut CarveOut => Gpu.CarveOut;
 
+        /// <summary>The backend's own memory (queue state, ring table, attribute ring), apart from the driver's and the apps'.</summary>
+        private GpuMemoryAccount OwnAccount => Gpu.MemoryAccounts.For(0, "the Vulkan backend");
+
         internal ulong PreambleAddress => _preamble.GpuAddress;
 
         internal uint PreambleDwords => _preambleDwords;
@@ -193,7 +196,8 @@ namespace OsNet.Vulkan.Amd
         {
             if (Volatile.Read(ref _disposed) != 0)
                 throw new VulkanException(VkResult.VK_ERROR_INITIALIZATION_FAILED, "amd: the backend is detached");
-            var session = new AmdSession(this, objects);
+            // vkCreateInstance runs on the app's thread: its memory is charged to it (R13b).
+            var session = new AmdSession(this, objects, Gpu.MemoryAccounts.For(OsNet.Runtime.App.CurrentId, OsNet.Runtime.App.Current?.Name));
             lock (_lock)
                 _sessions.Add(session);
             return session;
@@ -262,8 +266,8 @@ namespace OsNet.Vulkan.Amd
         /// </summary>
         private void BuildPreamble()
         {
-            _borderColors ??= SystemMemory.Allocate(4096, "amd backend: border colours");
-            _preamble ??= SystemMemory.Allocate(4096, "amd backend: the compute queue's state");
+            _borderColors ??= SystemMemory.Allocate(4096, "amd backend: border colours", account: OwnAccount);
+            _preamble ??= SystemMemory.Allocate(4096, "amd backend: the compute queue's state", account: OwnAccount);
             QueueState state = null;
             foreach (QueueState q in Bundle.Queues)
             {
@@ -314,9 +318,9 @@ namespace OsNet.Vulkan.Amd
         /// </summary>
         private void BuildGraphicsPreamble()
         {
-            _graphicsPreamble ??= SystemMemory.Allocate(4096, "amd backend: the graphics queue's state");
-            _ringTable ??= SystemMemory.Allocate(4096, "amd backend: the shader ring table");
-            _attributeRing ??= SystemMemory.Allocate(AttributeRingBytes, "amd backend: the attribute ring", 64 << 10);
+            _graphicsPreamble ??= SystemMemory.Allocate(4096, "amd backend: the graphics queue's state", account: OwnAccount);
+            _ringTable ??= SystemMemory.Allocate(4096, "amd backend: the shader ring table", account: OwnAccount);
+            _attributeRing ??= SystemMemory.Allocate(AttributeRingBytes, "amd backend: the attribute ring", 64 << 10, OwnAccount);
             FillRingTable();
             QueueState state = null;
             foreach (QueueState q in Bundle.Queues)

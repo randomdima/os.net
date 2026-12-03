@@ -10,4 +10,8 @@
     <RootNamespace>OsNet.Qemu</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The device tier's GPU part compares its captures with the harness's references (DeviceGpuChecks). -->
+    <ProjectReference Include="../../../4-apps/graphics/tests/harness/OsNet.GpuHarness.csproj" />
+  </ItemGroup>
 </Project>

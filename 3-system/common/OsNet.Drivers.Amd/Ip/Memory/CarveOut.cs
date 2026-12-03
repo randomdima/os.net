@@ -23,13 +23,17 @@ namespace OsNet.Drivers.Amd.Memory
         private readonly List<(ulong Offset, ulong Length, string Why)> _reserved = [];
 
         /// <param name="cpu">The whole carve-out, mapped by the CPU from its first byte.</param>
-        public CarveOut(DeviceMemory cpu, ulong gpuBase, ulong physicalBase)
+        /// <param name="accounts">Whom allocations are charged to, shared with the system-memory heap; a set of its own when null.</param>
+        public CarveOut(DeviceMemory cpu, ulong gpuBase, ulong physicalBase, GpuMemoryAccounts accounts = null)
         {
             _cpu = cpu;
             GpuBase = gpuBase;
             PhysicalBase = physicalBase;
+            Accounts = accounts ?? new GpuMemoryAccounts();
             _ranges = new RangeAllocator(cpu.Length, PageTableEntry.PageSize);
         }
+
+        public GpuMemoryAccounts Accounts { get; }
 
         /// <summary>Offset 0's address in the GPU's address space (<c>MMMC_VM_FB_LOCATION_BASE</c>).</summary>
         public ulong GpuBase { get; }
@@ -68,8 +72,9 @@ namespace OsNet.Drivers.Amd.Memory
         }
 
         /// <summary><paramref name="bytes"/> at an offset aligned to <paramref name="alignment"/> (a power of two, at least a page).</summary>
+        /// <param name="account">Whom the block is charged to; the driver when null.</param>
         /// <exception cref="OutOfMemoryException">No free range holds them.</exception>
-        public GpuMemory Allocate(ulong bytes, ulong alignment, string owner)
+        public GpuMemory Allocate(ulong bytes, ulong alignment, string owner, GpuMemoryAccount account = null)
         {
             ulong offset;
             lock (_lock)
@@ -78,7 +83,7 @@ namespace OsNet.Drivers.Amd.Memory
                 throw new OutOfMemoryException($"no {bytes >> 10} KiB free in the carve-out for {owner}");
             ulong length = (bytes + PageTableEntry.PageSize - 1) & ~(PageTableEntry.PageSize - 1);
             return new GpuMemory(GpuMemoryKind.CarveOut, GpuBase + offset, PhysicalBase + offset, length, _cpu.At(offset, length),
-                MemoryCaching.WriteCombining, owner, Release);
+                MemoryCaching.WriteCombining, owner, Release, account: account ?? Accounts.Driver);
         }
 
         /// <summary>The CPU's view of a carve-out offset that this allocator does not hand out (a reserved range).</summary>

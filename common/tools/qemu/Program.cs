@@ -49,12 +49,14 @@ namespace OsNet.Qemu
                                    (test, --device --expect=prompt) after the admin service's check, the client
                                    (osnet-remote.dll) drives the machine: status, exec, put and get, log --follow,
                                    and the app swap, run APP1 then APP2 (two builds of one app) with no reboot
-              --loop=CLIENT [--loops=N] [--target=HOST[:PORT]]
+              --loop=CLIENT [--loops=N] [--target=HOST[:PORT]] [--gpu-image=DIR] [--part=suites|gpu]
                                    the device tier's gate (Remote-Diagnostics-Plan.md A5): `osnet-remote test` N times
                                    (3), each suites run passed and confirmed, then one that fails on purpose and must
                                    be left on trial until the machine's own image is back. Against --target, the device,
                                    with no QEMU; otherwise (--device --test) on the device-like machine booted here,
-                                   whose resets reboot the image, once its admin service listens
+                                   whose resets reboot the image, once its admin service listens; with
+                                   --gpu-image=DIR (build/reload/device-gpu), then the GPU part (GPU-Device-Plan.md
+                                   R13b), which skips without an AMD GPU; --part=suites|gpu runs one part only
               --timeout=SECONDS    (test) the guest's NMI dump, then QEMU is killed (60)
               --log=FILE           (test) the serial output, also to FILE; with --device, the screen's text as the
                                    runner last read it
@@ -178,7 +180,7 @@ namespace OsNet.Qemu
                 options.Remove("no-build");
             }
             string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect", "remote", "swap",
-                "loop", "loops", "target", "headless", "size"];
+                "loop", "loops", "target", "headless", "size", "gpu-image", "part"];
             string unknown = options.Keys.FirstOrDefault(k => !known.Contains(k));
             string gpuOption = options.GetValueOrDefault("gpu");
             string expect = options.GetValueOrDefault("expect", "poweroff");
@@ -193,6 +195,8 @@ namespace OsNet.Qemu
                 : options.ContainsKey("target") && loopClient == null ? "--target is for --loop"
                 : loopClient != null && !options.ContainsKey("target") && !(device && options.ContainsKey("test")) ? "--loop needs --target=HOST, or --device --test"
                 : !loopsValid ? "--loops=N: a count"
+                : options.GetValueOrDefault("part") is not (null or "" or "suites" or "gpu") ? "--part=suites|gpu"
+                : options.GetValueOrDefault("part") == "gpu" && !options.ContainsKey("gpu-image") ? "--part=gpu needs --gpu-image=DIR"
                 : null;
             if (invalid != null)
             {
@@ -211,8 +215,15 @@ namespace OsNet.Qemu
                     Console.WriteLine(line);
                 return 0;
             }
+            DeviceLoop Loop(RemoteClient client)
+            {
+                string part = options.GetValueOrDefault("part");
+                DeviceGpuChecks gpuChecks = options.TryGetValue("gpu-image", out string gpuImage) && part != "suites"
+                    ? new DeviceGpuChecks(client, gpuImage, Path.Combine(RepositoryRoot(), "build/device-gpu")) : null;
+                return new DeviceLoop(client, loops, gpuChecks, suites: part != "gpu");
+            }
             if (options.TryGetValue("target", out string target))
-                return LoopVerdict(new DeviceLoop(new RemoteClient(loopClient, target), loops).Run(Console.Out));
+                return LoopVerdict(Loop(new RemoteClient(loopClient, target)).Run(Console.Out));
 
             bool test = options.ContainsKey("test");
             string disk = options.GetValueOrDefault("disk");
@@ -272,7 +283,7 @@ namespace OsNet.Qemu
                 args.AddRange(["-serial", "stdio"]);
 
             using EchoServer echo = options.TryGetValue("echo", out string port) ? EchoServer.Start(int.Parse(port, CultureInfo.InvariantCulture), Console.Out) : null;
-            return loopClient != null ? RunLoop(machine, args, options, log, new DeviceLoop(new RemoteClient(loopClient, machine.AdminPort), loops))
+            return loopClient != null ? RunLoop(machine, args, options, log, Loop(new RemoteClient(loopClient, machine.AdminPort)))
                 : test ? RunTest(machine, args, options, log, expect) : RunInteractive(gpu, args, options.ContainsKey("headless"));
         }
 

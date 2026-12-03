@@ -12,9 +12,10 @@ namespace OsNet.Qemu
     /// several times in a row, each a reload whose kernel suites must pass and whose boot must be confirmed; then a run whose
     /// suites fail on purpose (<c>ee.app_context_data</c> given another answer), which must exit 1 naming the test and its
     /// assertion, stay unconfirmed, and give way to the machine's own image when its trial ends. Each run's phases are
-    /// timed from the client's own lines.
+    /// timed from the client's own lines. Then, with <paramref name="gpu"/>, the GPU part (<see cref="DeviceGpuChecks"/>).
     /// </summary>
-    public sealed partial class DeviceLoop(RemoteClient remote, int loops)
+    /// <param name="suites">The kernel suites' part; false runs only the GPU part.</param>
+    public sealed partial class DeviceLoop(RemoteClient remote, int loops, DeviceGpuChecks gpu = null, bool suites = true)
     {
         /// <summary>One <c>osnet-remote test</c>: the reload, the suites (about a minute) and the confirm, with room to spare.</summary>
         private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(20);
@@ -55,7 +56,14 @@ namespace OsNet.Qemu
             if (first.ExitCode != 0)
                 return first.Describe($"wait for {remote.Device}");
             report.WriteLine($"device-loop: {remote.Device} answers, boot {first.Output.Trim()}");
+            if (suites && Suites(report) is { } failed)
+                return failed;
+            return gpu?.Run(report);
+        }
 
+        /// <returns>Null when every suites run held; otherwise the first that did not.</returns>
+        private string Suites(TextWriter report)
+        {
             var rows = new List<string>();
             for (int n = 1; n <= loops; n++)
             {
