@@ -1,0 +1,3 @@
+# The classic console logger: the terminal logger (the SDK default on a terminal) hides the build's own
+# messages, among them the closing list of images built and how to run them (common/Build-And-Run.md).
+-tl:off

@@ -13,7 +13,7 @@ dotnet build                                   # everything: the kernel, the app
 dotnet run --project common/tools/qemu         # boot the run image; its shell on this terminal (help, apps, poweroff)
 ```
 
-The build ends by listing each image it built, where it is (`build/osnet-NAME.iso`, and `build/reload/NAME/` for a reload image) and the command that runs it. The first build fetches the pinned sources and boots the image once, headless, to compile the boot set's code cache (about a minute). `-- --uefi`, `-- --smp=8`, `-- --gpu=2d` and the rest: `dotnet run --project common/tools/qemu -- --help`.
+The build ends by listing each image it built, where it is (`build/osnet-NAME.iso`, and `build/reload/NAME/` for a reload image) and the command that runs it. The repository's `Directory.Build.rsp` turns the SDK's terminal logger off, since that logger hides the list; `-tl:on` brings it back. The first build fetches the pinned sources and boots the image once, headless, to compile the boot set's code cache (about a minute). `-- --uefi`, `-- --smp=8`, `-- --gpu=2d` and the rest: `dotnet run --project common/tools/qemu -- --help`.
 
 ## 3. The UI demo
 

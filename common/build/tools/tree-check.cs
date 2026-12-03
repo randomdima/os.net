@@ -3,7 +3,7 @@
 // The repository's own rules (Restructure-Plan.md §4.1), over the files git tracks or would track:
 //   structure: at most 6 subfolders per folder (dot-folders do not count); a folder with subfolders holds only index
 //              files (README.md, build manifests, NuGet.config) and docs (*.md) of its own level; LICENSE files and
-//              dotfiles are allowed anywhere, and the root also holds global.json;
+//              dotfiles are allowed anywhere, and the root also holds global.json and Directory.Build.rsp;
 //   layers:    no project or imported build file references a layer above its own (1-boot < 2-runtime < 3-system < 4-apps), an error; a slice
 //              references only its layer's common/, itself and lower layers, but the layer's root projects and its test
 //              runner (common/tests) may reference any slice; sibling-slice references are warnings until the assembly
@@ -81,7 +81,7 @@ static class Structure
     const int MaxSubfolders = 6;
     static readonly HashSet<string> IndexNames = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.config"];
     static readonly HashSet<string> IndexSuffixes = [".md", ".csproj", ".proj", ".targets", ".slnf"];
-    static readonly HashSet<string> RootOnly = ["global.json"];
+    static readonly HashSet<string> RootOnly = ["global.json", "Directory.Build.rsp"];
 
     public static List<string> Violations(IEnumerable<string> files)
     {
