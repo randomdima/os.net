@@ -185,6 +185,7 @@ namespace OsNet.Kernel.Execution
             "OsNetCap_PortClose" => (delegate*<nint, void>)&Capabilities.PortClose,
             "OsNetCap_FramebufferClaim" => (delegate*<Console.FramebufferInfo*, int>)&Capabilities.FramebufferClaim,
             "OsNetCap_FramebufferRelease" => (delegate*<void>)&Capabilities.FramebufferRelease,
+            "OsNetCap_FramebufferEdid" => (delegate*<byte*, int, int>)&Capabilities.FramebufferEdid,
             "OsNetCap_RamDisk" => (delegate*<int, byte**, ulong*, int>)&Capabilities.RamDisk,
             "OsNetCap_PhysicalRuns" => (delegate*<void*, ulong, ulong*, int, int>)&Capabilities.PhysicalRuns,
             _ => null,

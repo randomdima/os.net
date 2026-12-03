@@ -198,8 +198,8 @@ namespace OsNet.SystemTest
             new("run desktop 30", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
                                    "desktop: started greetserver as ", "desktop: stopped greetserver (",
                                    "desktop: terminal: [prompt] run hello", "desktop: terminal: Hello from IL on os.net!", "desktop: terminal:   hello exited with 0",
-                                   "desktop: status: up ", "desktop: settings: theme light, layout us (saved)", "desktop: settings: theme light, layout de (saved)",
-                                   "desktop: settings: theme light, layout us (saved)", "desktop: started triangle as ",
+                                   "desktop: status: up ", "desktop: settings: theme light, layout us, scale 100% (saved)", "desktop: settings: theme light, layout de, scale 100% (saved)",
+                                   "desktop: settings: theme light, layout us, scale 100% (saved)", "desktop: started triangle as ",
                                    "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (", ") loses the screen", "desktop exited with "],
                 P, B("first frame presented"), DriveDesktop),
             // Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.

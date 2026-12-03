@@ -347,8 +347,9 @@ namespace OsNet.SystemTest
                 Keys("tab", "tab", "spc", "tab", "ret", "tab", "ret");
                 Sleep(5);
                 // U5.3: the screen handed to a Vulkan sample, which ends by itself and gives it back; then Ctrl+Alt+Backspace
-                // takes it from the desktop, and the console is shown. Tab wraps from the last control to the filter.
-                Keys("tab", "tab", "t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret");
+                // takes it from the desktop, and the console is shown. Tab passes the six scale buttons, then wraps from the
+                // last control to the filter.
+                Keys([.. Enumerable.Repeat("tab", 8), "t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret"]);
                 Sleep(7);
                 Image screen = Vnc.Framebuffer(machine);
                 (int, int, int) header = Screen.At(screen, 5, 5);

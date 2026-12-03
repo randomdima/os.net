@@ -55,6 +55,10 @@ namespace OsNet.Drivers.Amd
             Set(Regs.Dcn.HUBPREQ_DCSURF_SURFACE_PITCH(0).Address, 2559);
             Set(Regs.Dcn.OTG_OTG_CONTROL(0).Address, 0x00010201);
             Set(Regs.Dcn.OTG_OTG_V_TOTAL(0).Address, 1480);
+            Set(Regs.Dcn.OTG_OTG_H_TOTAL(0).Address, 2719);
+            for (int mpcc = 0; mpcc < Regs.Dcn.MPCC_MPCC_OPP_ID_Count; mpcc++)
+                Set(Regs.Dcn.MPCC_MPCC_OPP_ID(mpcc).Address, mpcc == 0 ? 0u : 0xFu);     // pipe 0's tree feeds OPP 0; the rest are in none
+            Set(Regs.Dcn.HUBPREQ_REF_FREQ_TO_PIX_FREQ(0).Address, ReferenceToPixel);
             Set(Regs.Dcn.OTG_OTG_V_BLANK_START_END(0).Address, 1478u | 38u << 16);
             InitPlatform();
             InitDisplay();

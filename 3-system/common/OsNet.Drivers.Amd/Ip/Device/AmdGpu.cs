@@ -310,7 +310,7 @@ namespace OsNet.Drivers.Amd
                 Engines.BringUp();
                 _log($"amdgpu: running with its engines: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
             }
-            Display = AmdDisplay.Open(this, _options.Present, _log);
+            Display = AmdDisplay.Open(this, _options.Present, _log, _options.MonitorEdid);
         }
 
         /// <summary>

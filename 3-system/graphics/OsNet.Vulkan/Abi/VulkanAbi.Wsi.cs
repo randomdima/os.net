@@ -124,31 +124,49 @@ namespace OsNet.Vulkan.Abi
             Display display = DisplayOf(device);
             if (display == null)
                 return Enumerate(ReadOnlySpan<VkDisplayPropertiesKHR>.Empty, pPropertyCount, pProperties);
-            VkExtent2D mode = ScreenMode();
             Span<VkDisplayPropertiesKHR> properties = stackalloc VkDisplayPropertiesKHR[1];
-            properties[0] = new VkDisplayPropertiesKHR
-            {
-                display = display.Handle,
-                displayName = DisplayName(),
-                physicalDimensions = new VkExtent2D { width = mode.width * 254 / 960, height = mode.height * 254 / 960 },     // millimetres at 96 dpi
-                physicalResolution = mode,
-                supportedTransforms = IdentityTransform,
-            };
+            properties[0] = Properties(display.Handle, ScreenMode(), Driver?.Screen?.Display);
             return Enumerate<VkDisplayPropertiesKHR>(properties, pPropertyCount, pProperties);
         }
 
-        private static byte* s_displayName;
-
-        /// <summary>The display's name, in memory that lives as long as the front end (the app keeps the pointer).</summary>
-        private static byte* DisplayName()
+        /// <summary>
+        /// What the display says about itself (its EDID through <see cref="IScreen.Display"/>): its name; its visible area in
+        /// millimetres, (0, 0) when it gives none, as Mesa's <c>wsi_display</c> reports a connector without a size, never a
+        /// made-up density; and its native resolution, else the mode shown.
+        /// </summary>
+        internal static VkDisplayPropertiesKHR Properties(ulong display, VkExtent2D mode, DisplayIdentity identity)
         {
-            if (s_displayName == null)
+            bool sized = identity is { WidthMillimetres: > 0, HeightMillimetres: > 0 };
+            return new VkDisplayPropertiesKHR
             {
-                var name = (byte*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(32);
-                "os.net screen"u8.CopyTo(new Span<byte>(name, 32));
-                s_displayName = name;
+                display = display,
+                displayName = DisplayName(identity?.Name),
+                physicalDimensions = sized ? new VkExtent2D { width = (uint)identity.WidthMillimetres, height = (uint)identity.HeightMillimetres } : default,
+                physicalResolution = identity is { NativeWidth: > 0, NativeHeight: > 0 } ? new VkExtent2D { width = (uint)identity.NativeWidth, height = (uint)identity.NativeHeight } : mode,
+                supportedTransforms = IdentityTransform,
+            };
+        }
+
+        private static readonly Dictionary<string, nint> s_displayNames = new Dictionary<string, nint>();
+
+        /// <summary>
+        /// The display's name, in memory that lives as long as the front end (the app keeps the pointer): one copy per name
+        /// seen, a handful at most.
+        /// </summary>
+        private static byte* DisplayName(string name)
+        {
+            name ??= "os.net screen";
+            lock (s_displayNames)
+            {
+                if (!s_displayNames.TryGetValue(name, out nint copy))
+                {
+                    byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(name);
+                    copy = (nint)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)utf8.Length + 1);
+                    utf8.CopyTo(new Span<byte>((void*)copy, utf8.Length));
+                    s_displayNames[name] = copy;
+                }
+                return (byte*)copy;
             }
-            return s_displayName;
         }
 
         public static VkResult vkGetPhysicalDeviceDisplayPlanePropertiesKHR(nint physicalDevice, uint* pPropertyCount, VkDisplayPlanePropertiesKHR* pProperties)

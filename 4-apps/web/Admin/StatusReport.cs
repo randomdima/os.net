@@ -5,11 +5,11 @@ namespace Admin;
 /// <summary>
 /// The machine's state for <c>GET /status</c>: the host's sample (<see cref="ISystemStatus"/>), the running apps, the
 /// log's errors so far (<see cref="LogErrorCounts"/>), and what the shell's <c>cpu</c>, <c>gc</c>, <c>jitcache</c>,
-/// <c>devices</c>, <c>net</c> and <c>gpu amd status</c> print, a line to an array entry.
+/// <c>devices</c>, <c>net</c>, <c>gpu amd status</c> and <c>display</c> print, a line to an array entry.
 /// </summary>
 internal static class StatusReport
 {
-    private static readonly string[] Commands = ["cpu", "gc", "jitcache", "devices", "net", "gpu amd status"];
+    private static readonly string[] Commands = ["cpu", "gc", "jitcache", "devices", "net", "gpu amd status", "display"];
 
     public static async Task<object> SampleAsync(ISystemStatus status, IAppManager apps, IShell shell, LogErrorCounts errors,
         CancellationToken cancellationToken)
@@ -35,6 +35,7 @@ internal static class StatusReport
             devices = lines[3],
             network = new { up = sample.NetworkUp, address = sample.NetworkAddress, lines = lines[4] },
             gpu = lines[5],
+            display = lines[6],
             log = new { end = logEnd, errors = new { warn, fail, crit } },
             image = new
             {

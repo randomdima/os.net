@@ -49,6 +49,7 @@ namespace OsNet.Drivers.Amd.Display
             // DC writes the pitch less one (dcn20_hubp.c hubp2_program_size()).
             PitchPixels = (int)Field(Read(dcn.HUBPREQ_DCSURF_SURFACE_PITCH(pipe)), DcnRegisters.HUBPREQ_DCSURF_SURFACE_PITCH__PITCH_MASK, DcnRegisters.HUBPREQ_DCSURF_SURFACE_PITCH__PITCH__SHIFT) + 1;
             PixelFormat = Field(Read(dcn.HUBP_DCSURF_SURFACE_CONFIG(pipe)), DcnRegisters.HUBP_DCSURF_SURFACE_CONFIG__SURFACE_PIXEL_FORMAT_MASK, DcnRegisters.HUBP_DCSURF_SURFACE_CONFIG__SURFACE_PIXEL_FORMAT__SHIFT);
+            HorizontalTotal = (int)Field(Read(dcn.OTG_OTG_H_TOTAL(otg)), DcnRegisters.OTG_OTG_H_TOTAL__OTG_H_TOTAL_MASK, DcnRegisters.OTG_OTG_H_TOTAL__OTG_H_TOTAL__SHIFT) + 1;
             uint vBlank = Read(dcn.OTG_OTG_V_BLANK_START_END(otg));
             VerticalTotal = (int)Field(Read(dcn.OTG_OTG_V_TOTAL(otg)), DcnRegisters.OTG_OTG_V_TOTAL__OTG_V_TOTAL_MASK, DcnRegisters.OTG_OTG_V_TOTAL__OTG_V_TOTAL__SHIFT) + 1;
             VerticalBlankStart = (int)Field(vBlank, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_START_MASK, DcnRegisters.OTG_OTG_V_BLANK_START_END__OTG_V_BLANK_START__SHIFT);
@@ -79,6 +80,9 @@ namespace OsNet.Drivers.Amd.Display
 
         /// <summary><c>SURFACE_PIXEL_FORMAT</c>; <see cref="PixelFormatArgb8888"/> on the device.</summary>
         public uint PixelFormat { get; }
+
+        /// <summary>Pixels per line, blanking included (DC writes the total less one, <c>optc1_program_timing()</c>).</summary>
+        public int HorizontalTotal { get; }
 
         /// <summary>Lines per frame, and the lines where the vertical blank starts and ends (it wraps through line 0).</summary>
         public int VerticalTotal { get; }

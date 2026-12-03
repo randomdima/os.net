@@ -58,16 +58,28 @@ namespace OsNet.Drivers.Amd.Display
         private bool _armed;
         private int _disposed;
 
-        private AmdDisplay(AmdGpu gpu, DcnScanout scanout, PresentPath path, Action<string> log)
+        private AmdDisplay(AmdGpu gpu, DcnScanout scanout, PresentPath path, Action<string> log, EdidInfo monitor)
         {
             _gpu = gpu;
             _log = log;
             Scanout = scanout;
             Path = path;
+            Monitor = monitor;
+            MonitorTiming = monitor?.Find(scanout.Width, scanout.Height, scanout.HorizontalTotal, scanout.VerticalTotal);
+            if (monitor != null)
+                log($"amdgpu: display: the monitor: {monitor.Describe()}; " + (MonitorTiming != null
+                    ? $"the pipe runs its {MonitorTiming.Width}x{MonitorTiming.Height} timing ({MonitorTiming.HorizontalTotal}x{MonitorTiming.VerticalTotal} total), {MonitorTiming.RefreshMillihertz / 1000.0:F3} Hz"
+                    : $"none of its timings is the pipe's ({scanout.Width}x{scanout.Height}, {scanout.HorizontalTotal}x{scanout.VerticalTotal} total)"));
+            else
+                log("amdgpu: display: the firmware gave no EDID (or not a valid one): the monitor's size and exact rate are unknown");
+            Cursor = OpenCursor();
         }
 
-        /// <summary>The display of <paramref name="gpu"/>'s inherited pipe; null, logged, when there is none to lend.</summary>
-        public static AmdDisplay Open(AmdGpu gpu, PresentPath path, Action<string> log)
+        /// <summary>
+        /// The display of <paramref name="gpu"/>'s inherited pipe; null, logged, when there is none to lend.
+        /// <paramref name="monitorEdid"/> is what the firmware read from the monitor (<see cref="Monitor"/>).
+        /// </summary>
+        public static AmdDisplay Open(AmdGpu gpu, PresentPath path, Action<string> log, byte[] monitorEdid = null)
         {
             string why = "no display registers";
             DcnScanout scanout = gpu.Ip.Registers.Dcn is { } dcn ? DcnScanout.Inherit(gpu.Registers, dcn, out why) : null;
@@ -80,7 +92,7 @@ namespace OsNet.Drivers.Amd.Display
                 log($"amdgpu: display: pipe {scanout.Pipe} on timing generator {scanout.TimingGenerator}, {scanout.Width}x{scanout.Height} ARGB8888, pitch {scanout.PitchPixels}, " +
                     $"the console's framebuffer at 0x{scanout.FirmwareSurface:x}; flips latch at line {scanout.VerticalUpdateLine} of {scanout.VerticalTotal}; " +
                     $"frames {(path == PresentPath.Flip ? "flipped in place" : "copied into the console's framebuffer")}");
-                return new AmdDisplay(gpu, scanout, path, log);
+                return new AmdDisplay(gpu, scanout, path, log, monitorEdid is { Length: > 0 } ? Edid.Parse(monitorEdid) : null);
             }
             log($"amdgpu: display: no screen to lend: {why}");
             return null;
@@ -100,6 +112,67 @@ namespace OsNet.Drivers.Amd.Display
                 lock (_lock)
                     return _clock;
             }
+        }
+
+        /// <summary>The monitor, as its EDID says (through the firmware); null when the firmware gave none.</summary>
+        public EdidInfo Monitor { get; }
+
+        /// <summary>The monitor's detailed timing that the pipe runs (the same active size and totals); null when it lists none such.</summary>
+        public EdidTiming MonitorTiming { get; }
+
+        /// <summary>
+        /// The rate the monitor runs at: <see cref="MonitorTiming"/>'s exact one, else the frame counter's (os.net's clock
+        /// runs 0.188 % slow on the device, Tech-Debt S126, so that one reads high), else 0 before a port measured it. Not
+        /// the pacing period, which <see cref="Clock"/> keeps in the machine's own clock.
+        /// </summary>
+        public int RefreshMillihertz => MonitorTiming?.RefreshMillihertz ?? Clock?.RefreshMillihertz ?? 0;
+
+        /// <summary>The pipe's hardware cursor (S129); null when it could not be opened (logged).</summary>
+        public DcnCursor Cursor { get; }
+
+        private GpuMemory _cursorImages;
+
+        private DcnCursor OpenCursor()
+        {
+            try
+            {
+                _cursorImages = _gpu.CarveOut.Allocate(2 * DcnCursor.ImageBytes, SurfaceAlignment, "the cursor's images");
+            }
+            catch (OutOfMemoryException)
+            {
+                _log("amdgpu: display: no carve-out for the cursor's images: no pointer");
+                return null;
+            }
+            DcnCursor cursor = DcnCursor.Open(_gpu.Registers, _gpu.Ip.Registers.Dcn, Scanout.Pipe, _cursorImages, out string why);
+            if (cursor == null)
+            {
+                _log($"amdgpu: display: no cursor: {why}");
+                _cursorImages.Dispose();
+                _cursorImages = null;
+            }
+            return cursor;
+        }
+
+        /// <summary>
+        /// Frees the cursor's images once the pipe cannot fetch them: the cursor's disable latches at a vertical update, so
+        /// after two frames; at once if it never showed one, or if the timing generator stopped.
+        /// </summary>
+        private void ReleaseCursorImages()
+        {
+            if (_cursorImages == null)
+                return;
+            if (Cursor is { Images: > 0 })
+            {
+                try
+                {
+                    Scanout.WaitForVerticalBlank(Scanout.WaitForVerticalBlank(Scanout.FrameCount, FlipTimeout), FlipTimeout);
+                }
+                catch (TimeoutException)
+                {
+                }
+            }
+            _cursorImages.Dispose();
+            _cursorImages = null;
         }
 
         /// <summary>VSTARTUP's interrupt wakes the waits (else they poll).</summary>
@@ -269,6 +342,14 @@ namespace OsNet.Drivers.Amd.Display
                          $"{Ports} ports; refresh {(clock == null ? "not measured yet" : $"{clock.RefreshMillihertz / 1000.0:F3} Hz")}; " +
                          $"VSTARTUP interrupt {(Interrupt ? $"on, {Scanout.MissedWakes} slices without one" : "off")}; panic restore {(_armed ? "armed" : "not armed")}; " +
                          $"the pipe asks for 0x{Scanout.RequestedSurface:x}, fetches 0x{Scanout.ScanningSurface:x}";
+            yield return Monitor == null ? "monitor: no EDID from the firmware"
+                : $"monitor: {Monitor.Describe()}; " + (MonitorTiming != null
+                    ? $"the pipe runs its timing at {MonitorTiming.RefreshMillihertz / 1000.0:F3} Hz ({Scanout.HorizontalTotal}x{Scanout.VerticalTotal} total)"
+                    : $"the pipe's timing ({Width}x{Height}, {Scanout.HorizontalTotal}x{Scanout.VerticalTotal} total) is none of its own");
+            foreach (string line in DcnOutput.Describe(_gpu.Registers, _gpu.Ip.Registers.Dcn))
+                yield return line;
+            if (Cursor != null)
+                yield return Cursor.Describe();
         }
 
         /// <summary>
@@ -284,7 +365,9 @@ namespace OsNet.Drivers.Amd.Display
                 ports = _ports.ToArray();
             foreach (AmdScanoutPort port in ports)
                 port.End();
+            Cursor?.Dispose();
             ShowConsole();
+            ReleaseCursorImages();
             foreach (AmdScanoutPort port in ports)
                 port.Release();
             lock (_lock)

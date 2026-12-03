@@ -53,15 +53,16 @@ namespace OsNet.Host
             => Gpu?.Scanout is { } scanout ? Requested(Gpu, scanout) : AmdDisplay is { } display ? (display.Width, display.Height) : (0, 0);
 
         /// <summary>
-        /// The preferred mode's rate from the display's EDID (75 Hz from QEMU 11 under egl-headless), else 60 Hz. virtio-gpu
-        /// reports no vertical blank, so a timer at this rate is the refresh (Tech-Debt S41). Read once.
+        /// virtio-gpu: the preferred mode's rate from the display's EDID (75 Hz from QEMU 11 under egl-headless), else 60 Hz;
+        /// virtio-gpu reports no vertical blank, so a timer at this rate is the refresh (Tech-Debt S41). Read once. The AMD
+        /// driver's display: the monitor's timing that the pipe runs, else the measured rate (<see cref="AmdDisplay.RefreshMillihertz"/>).
         /// </summary>
         public int RefreshMillihertz
         {
             get
             {
-                if (Gpu == null && AmdDisplay?.Clock is { } clock)
-                    return clock.RefreshMillihertz;
+                if (Gpu == null && AmdDisplay is { RefreshMillihertz: > 0 } display)
+                    return display.RefreshMillihertz;
                 int rate = Volatile.Read(ref _refreshMillihertz);
                 if (rate == 0)
                     Volatile.Write(ref _refreshMillihertz, rate = ReadRefreshMillihertz());
@@ -80,6 +81,55 @@ namespace OsNet.Host
             {
             }
             return DefaultRefreshMillihertz;
+        }
+
+        private sealed record ParsedEdid(byte[] Bytes, EdidInfo Info);
+
+        /// <summary>The virtio-gpu display's EDID as last read, parsed again only when it changed (QEMU's follows the window).</summary>
+        private ParsedEdid _virtioEdid;
+
+        /// <summary>The virtio-gpu display's EDID (QEMU's, which follows the window's size), else the monitor the AMD driver's pipe drives.</summary>
+        public DisplayIdentity Display => Monitor?.Identity();
+
+        /// <summary>What the display's EDID says, for <see cref="Display"/> and the shell's <c>display</c>; null when there is none.</summary>
+        public EdidInfo Monitor
+        {
+            get
+            {
+                if (Gpu is { HasEdid: true } gpu)
+                {
+                    try
+                    {
+                        byte[] edid = gpu.GetEdid(gpu.Scanout?.Index ?? 0);
+                        ParsedEdid cached = Volatile.Read(ref _virtioEdid);
+                        if (cached == null || !cached.Bytes.AsSpan().SequenceEqual(edid))
+                            Volatile.Write(ref _virtioEdid, cached = new ParsedEdid(edid, Edid.Parse(edid)));
+                        return cached.Info;
+                    }
+                    catch (VirtioGpuException)
+                    {
+                        return null;
+                    }
+                }
+                return Gpu == null ? AmdDisplay?.Monitor ?? FirmwareMonitor : null;
+            }
+        }
+
+        private EdidInfo _firmwareMonitor;
+        private bool _firmwareMonitorRead;
+
+        /// <summary>The display the firmware lit, from the EDID it read (the nucleus keeps it): what the device's monitor is before a driver runs it.</summary>
+        private EdidInfo FirmwareMonitor
+        {
+            get
+            {
+                if (!Volatile.Read(ref _firmwareMonitorRead))
+                {
+                    _firmwareMonitor = Edid.Parse(FirmwareFramebuffer.ReadEdid());
+                    Volatile.Write(ref _firmwareMonitorRead, true);
+                }
+                return _firmwareMonitor;
+            }
         }
 
         /// <summary>A grid of refreshes at <see cref="RefreshMillihertz"/> from the service's start.</summary>
@@ -476,6 +526,8 @@ namespace OsNet.Host
         public (int Width, int Height) Mode => screen.Mode;
 
         public int RefreshMillihertz => screen.RefreshMillihertz;
+
+        public DisplayIdentity Display => screen.Display;
 
         public IScreenLease TryAcquire()
         {

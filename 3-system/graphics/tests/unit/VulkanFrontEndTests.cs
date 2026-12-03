@@ -1205,6 +1205,7 @@ public unsafe class VulkanFrontEndTests : IDisposable
         public FakePort Lease { get; private set; }
         public (int Width, int Height) Mode => (width, height);
         public int RefreshMillihertz => 60_000;
+        public DisplayIdentity Display { get; set; }
 
         public IScreenLease TryAcquire() => InUse || Lease is { Disposed: false } ? null : Lease = new FakePort(width, height);
     }

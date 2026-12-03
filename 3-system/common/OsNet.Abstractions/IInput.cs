@@ -144,15 +144,28 @@ namespace OsNet.Devices
     /// A pointer image: up to <see cref="MaxSize"/> pixels square, 0xAARRGGBB with straight alpha, rows top down; the hot
     /// spot is the pixel that points. Immutable, so one instance can be shown again without copying.
     /// </summary>
+    /// <remarks>
+    /// The pixels are the display's: an app draws its cursor for the device pixel ratio it renders at and says which
+    /// (<see cref="Scale"/>), as Wayland's buffer scale and Windows' per-monitor cursors have it, because the app can draw
+    /// a shape crisply at its own ratio while a system that enlarges 1× art can only blur it. The system shows an image of
+    /// the display's ratio as it is, and resamples one drawn for another ratio (<see cref="ScaledTo"/>), so a cursor set
+    /// before a scale change still has the right size.
+    /// </remarks>
     public sealed class PointerCursor
     {
-        /// <summary>virtio-gpu's cursor size (virtio 1.2 §5.7.6.10).</summary>
+        /// <summary>
+        /// virtio-gpu's cursor size (virtio 1.2 §5.7.6.10), and the AMD driver's cursor surface (DCN 3.1.4 takes up to
+        /// 256, <c>dcn314_resource.c</c>'s <c>max_cursor_size</c>): a larger shape is drawn at a smaller ratio.
+        /// </summary>
         public const int MaxSize = 64;
 
         private readonly uint[] _pixels;
 
-        public PointerCursor(int width, int height, int hotX, int hotY, ReadOnlySpan<uint> pixels)
+        /// <param name="scale">The device pixel ratio the pixels were drawn for: 1 for one pixel per CSS px, 2 for four.</param>
+        public PointerCursor(int width, int height, int hotX, int hotY, ReadOnlySpan<uint> pixels, float scale = 1)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
+            Scale = scale;
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(width, MaxSize);
@@ -175,5 +188,55 @@ namespace OsNet.Devices
         public int HotX { get; }
         public int HotY { get; }
         public ReadOnlySpan<uint> Pixels => _pixels;
+
+        /// <summary>The device pixel ratio the pixels were drawn for.</summary>
+        public float Scale { get; } = 1;
+
+        /// <summary>
+        /// This shape for device pixel ratio <paramref name="scale"/>: each new pixel the area-weighted mean of the pixels it
+        /// covers (premultiplied, so edges blend toward transparent, not black), the hot spot moved with it; whole-number
+        /// enlargements stay sharp. A shape that would not fit <see cref="MaxSize"/> is drawn as large as fits. This
+        /// instance itself when the ratio is its own, and <see cref="Hidden"/> stays hidden.
+        /// </summary>
+        public PointerCursor ScaledTo(float scale)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
+            if (this == Hidden || Math.Abs(scale - Scale) < 0.001f)
+                return this;
+            double k = Math.Min(scale / (double)Scale, Math.Min(MaxSize / (double)Width, MaxSize / (double)Height));
+            int width = Math.Clamp((int)Math.Round(Width * k), 1, MaxSize), height = Math.Clamp((int)Math.Round(Height * k), 1, MaxSize);
+            double kx = width / (double)Width, ky = height / (double)Height;
+            var pixels = new uint[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                double top = y / ky, bottom = (y + 1) / ky;
+                for (int x = 0; x < width; x++)
+                {
+                    double left = x / kx, right = (x + 1) / kx;
+                    double a = 0, r = 0, g = 0, b = 0;
+                    for (int sy = (int)top; sy < Math.Min(Math.Ceiling(bottom), Height); sy++)
+                    {
+                        double h = Math.Min(bottom, sy + 1) - Math.Max(top, sy);
+                        for (int sx = (int)left; sx < Math.Min(Math.Ceiling(right), Width); sx++)
+                        {
+                            double w = (Math.Min(right, sx + 1) - Math.Max(left, sx)) * h;
+                            uint p = _pixels[sy * Width + sx];
+                            double alpha = (p >> 24) / 255.0 * w;
+                            a += alpha;
+                            r += ((p >> 16) & 0xFF) * alpha;
+                            g += ((p >> 8) & 0xFF) * alpha;
+                            b += (p & 0xFF) * alpha;
+                        }
+                    }
+                    double area = (right - left) * (bottom - top);
+                    if (a <= 0)
+                        continue;
+                    pixels[y * width + x] = (uint)Math.Round(a / area * 255) << 24 | (uint)Math.Round(r / a) << 16 | (uint)Math.Round(g / a) << 8 | (uint)Math.Round(b / a);
+                }
+            }
+            // The hot spot: the new pixel at or before the old one's centre, so the arrow's tip stays its first pixel.
+            return new PointerCursor(width, height, Math.Min((int)Math.Max(0, (HotX + 0.5) * kx - 0.5), width - 1), Math.Min((int)Math.Max(0, (HotY + 0.5) * ky - 0.5), height - 1),
+                pixels, k < scale / (double)Scale ? (float)(Scale * k) : scale);     // the ratio asked for, unless the size limit cut it
+        }
     }
 }

@@ -22,6 +22,9 @@ namespace OsNet.Drivers.Amd
         /// <summary><c>VSTARTUP_START</c> on the device (R4): VSTARTUP, and the vertical update, at line 38 - 13 = 25.</summary>
         public const uint VerticalStartup = 13;
 
+        /// <summary>Pipe 0's <c>REF_FREQ_TO_PIX_FREQ</c> as the device's firmware leaves it: unset (the cursor's x offset scales by it).</summary>
+        public const uint ReferenceToPixel = 0;
+
         private readonly Lock _display = new Lock();
         private ulong _requested, _scanning;
         private uint _requestedHigh, _flipControl, _syncStatus, _frame = FirstFrame;

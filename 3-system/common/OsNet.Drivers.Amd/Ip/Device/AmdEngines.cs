@@ -92,11 +92,14 @@ namespace OsNet.Drivers.Amd
         /// <summary>How the display's ports show frames: flips of the surface address, or copies into the firmware framebuffer (<c>Gpu.Amd.Present</c>).</summary>
         public Display.PresentPath Present { get; init; }
 
+        /// <summary>The EDID the firmware read from the display it lit (the nucleus's framebuffer EDID); null or empty when it gave none.</summary>
+        public byte[] MonitorEdid { get; init; }
+
         /// <summary>These options for a start that finds the GPU as <paramref name="previous"/> says.</summary>
         public AmdGpuOptions After(GpuHandOff previous) => new()
         {
             Engines = Engines, Queues = Queues, Firmware = Firmware, Previous = previous, Timeouts = Timeouts, SystemMemoryBytes = SystemMemoryBytes,
-            Present = Present,
+            Present = Present, MonitorEdid = MonitorEdid,
         };
     }
 

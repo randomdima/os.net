@@ -42,6 +42,20 @@ namespace OsNet.Drivers.Display
             return new FirmwareFramebuffer(info);
         }
 
+        /// <summary>
+        /// The EDID the firmware read from the framebuffer's display (<see cref="Edid.Parse"/> reads it), claimed or not;
+        /// empty when it gave none. The device's firmware, whose display a GPU driver inherits, says here what that display is.
+        /// </summary>
+        public static byte[] ReadEdid()
+        {
+            int size = Nucleus.FramebufferEdid(null, 0);
+            if (size <= 0)
+                return [];
+            var edid = new byte[size];
+            fixed (byte* destination = edid)
+                return Nucleus.FramebufferEdid(destination, size) == size ? edid : [];
+        }
+
         public int Width { get; }
         public int Height { get; }
 

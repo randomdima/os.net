@@ -66,6 +66,10 @@ namespace OsNet.Kernel.Boot
         public byte GreenMaskShift;
         public byte BlueMaskSize;
         public byte BlueMaskShift;
+        private fixed byte _unused[7];
+        /// <summary>The display's EDID as the firmware read it (UEFI's EDID protocols), in bootloader-reclaimable memory; 0 and null when it gave none.</summary>
+        public ulong EdidSize;
+        public byte* Edid;
     }
 
     [StructLayout(LayoutKind.Sequential)]

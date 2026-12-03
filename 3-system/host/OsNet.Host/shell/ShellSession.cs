@@ -76,6 +76,7 @@ namespace OsNet.Host
                     _output.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
                     _output.WriteLine("  devices     PCI functions and the drivers bound to them");
                     GpuCommands.Help(_output);
+                    GpuCommands.DisplayHelp(_output);
                     _output.WriteLine("  input       the input port: open queues, events delivered and unrouted; the devices");
                     _output.WriteLine("  input usb   also every USB device's interfaces and HID report descriptors");
                     _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic event to the input port, past the devices' state");
@@ -170,6 +171,9 @@ namespace OsNet.Host
                     return true;
                 case "gpu":
                     gpu.Run(argument, _output);
+                    return true;
+                case "display":
+                    gpu.Display(argument, _output);
                     return true;
                 case "input":
                     Input(argument);

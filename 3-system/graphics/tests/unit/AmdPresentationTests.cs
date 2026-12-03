@@ -32,13 +32,13 @@ namespace OsNet.Kernel.HostTests
         private static readonly TimeSpan Frame = TimeSpan.FromMilliseconds(5);
 
         /// <summary>The model started to R5's level (the IH on) with its display clock at <paramref name="frame"/>, or still with none; checked clean after.</summary>
-        private static void WithDisplay(Action<AmdGpuModel, AmdGpu> test, TimeSpan? frame = null, PresentPath path = PresentPath.Flip)
+        private static void WithDisplay(Action<AmdGpuModel, AmdGpu> test, TimeSpan? frame = null, PresentPath path = PresentPath.Flip, byte[] monitorEdid = null)
         {
             var model = new AmdGpuModel();
             var log = new List<string>();
             try
             {
-                using (AmdGpu gpu = AmdGpu.Start(model, log.Add, new AmdGpuOptions { SystemMemoryBytes = 16UL << 20, Present = path }))
+                using (AmdGpu gpu = AmdGpu.Start(model, log.Add, new AmdGpuOptions { SystemMemoryBytes = 16UL << 20, Present = path, MonitorEdid = monitorEdid }))
                 {
                     model.Interrupted = () => gpu.Interrupts.Drain();
                     if (frame is { } period)
@@ -440,6 +440,104 @@ namespace OsNet.Kernel.HostTests
             }, TimeSpan.FromMilliseconds(1));
         }
 
+        // ---- the monitor and the hardware cursor (Tech-Debt S129) ----
+
+        [Fact]
+        public void TheMonitorsTimingIsThePipesSoItsExactRateIsTheDisplays()
+        {
+            WithDisplay((model, gpu) =>
+            {
+                AmdDisplay display = gpu.Display;
+                Assert.Equal("Jane 27Q", display.Monitor.Name);
+                Assert.Equal((2560, 1440, 2720, 1481), (display.MonitorTiming.Width, display.MonitorTiming.Height, display.MonitorTiming.HorizontalTotal, display.MonitorTiming.VerticalTotal));
+                Assert.Null(display.Clock);
+                Assert.Equal(59_951, display.RefreshMillihertz);                // before any port measured the frame counter
+                Assert.Contains(display.Describe(), line => line.StartsWith("monitor: Jane 27Q", StringComparison.Ordinal) && line.Contains("59.951 Hz"));
+            }, monitorEdid: DisplayTests.MonitorEdid());
+        }
+
+        [Fact]
+        public void WithoutTheMonitorsTimingTheRateIsTheMeasuredOne()
+        {
+            WithDisplay((model, gpu) =>
+            {
+                Assert.Null(gpu.Display.Monitor);
+                Assert.Equal(0, gpu.Display.RefreshMillihertz);
+                using AmdScanoutPort port = gpu.Display.OpenPort();
+                Assert.InRange(gpu.Display.RefreshMillihertz, 190_000, 210_000);   // the model's 5 ms frames
+            }, Frame);
+        }
+
+        private static readonly PointerCursor Pointer = new PointerCursor(2, 2, 1, 0, [0xFF000000, 0x80FFFFFF, 0x00000000, 0xFFFF0000]);
+
+        [Fact]
+        public void TheCursorIsShownMovedAndHiddenUnderTheLockAndTheStopPutsItBack()
+        {
+            WithDisplay((model, gpu) =>
+            {
+                DcnRegisters dcn = model.Regs.Dcn;
+                DcnCursor cursor = gpu.Display.Cursor;
+                Assert.Equal((0, 0), (cursor.Pipe, cursor.Opp));
+                uint Value(Register register) => model.Values.GetValueOrDefault(register.Address);
+                Register[] cursorRegisters = [dcn.CURSOR0__CURSOR_CONTROL(0), dcn.CURSOR0__CURSOR_SURFACE_ADDRESS(0), dcn.CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH(0),
+                    dcn.CURSOR0__CURSOR_SIZE(0), dcn.CURSOR0__CURSOR_POSITION(0), dcn.CURSOR0__CURSOR_HOT_SPOT(0), dcn.CURSOR0__CURSOR_DST_OFFSET(0),
+                    dcn.HUBPREQ_CURSOR_SETTINGS(0), dcn.CNVC_CUR_CURSOR0_CONTROL(0), dcn.CNVC_CUR_CURSOR0_FP_SCALE_BIAS(0)];
+                Dictionary<uint, uint> found = cursorRegisters.ToDictionary(r => r.Address, Value);
+                int before = model.Writes.Count;
+
+                cursor.Show(Pointer.Pixels, Pointer.Width, Pointer.Height, Pointer.HotX, Pointer.HotY, 100, 200);
+
+                List<(uint Address, uint Value)> writes = model.Writes.Skip(before).ToList();
+                Assert.Equal((dcn.CUR_VUPDATE_LOCK_SET(0).Address, 1u), writes[0]);              // every write between the lock's set and release
+                Assert.Equal((dcn.CUR_VUPDATE_LOCK_SET(0).Address, 0u), writes[^1]);
+                Assert.All(writes.Skip(1).SkipLast(1), w => Assert.Contains(w.Address, found.Keys));
+                ulong image = cursor.ImageAddress;
+                Assert.Equal(image, (ulong)Value(dcn.CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH(0)) << 32 | Value(dcn.CURSOR0__CURSOR_SURFACE_ADDRESS(0)));
+                Assert.Equal(64u << 16 | 64, Value(dcn.CURSOR0__CURSOR_SIZE(0)));
+                uint control = Value(dcn.CURSOR0__CURSOR_CONTROL(0));
+                Assert.Equal((1u, 2u, 0u, 3u), (control & 1, control >> 8 & 7, control >> 16 & 3, control >> 24 & 0x1F));   // on, premultiplied, 64 px pitch, 8 lines a chunk
+                Assert.Equal(100u << 16 | 200, Value(dcn.CURSOR0__CURSOR_POSITION(0)));
+                Assert.Equal(1u << 16 | 0, Value(dcn.CURSOR0__CURSOR_HOT_SPOT(0)));
+                Assert.Equal(0u, Value(dcn.CURSOR0__CURSOR_DST_OFFSET(0)));                // the firmware left no clock ratio, as on the device
+                Assert.Equal(3u << 8, Value(dcn.HUBPREQ_CURSOR_SETTINGS(0)));
+                Assert.Equal(1u | 2u << 4, Value(dcn.CNVC_CUR_CURSOR0_CONTROL(0)) & 0x7F);       // on, premultiplied, no degamma ROM
+                Assert.Equal(0x3c00u, Value(dcn.CNVC_CUR_CURSOR0_FP_SCALE_BIAS(0)));
+                uint* pixels = (uint*)model.CarveOut(image);
+                Assert.Equal((0xFF000000u, 0x80808080u, 0u), (pixels[0], pixels[1], pixels[2]));   // premultiplied, the row's rest clear
+                Assert.Equal((0u, 0xFFFF0000u), (pixels[64], pixels[65]));
+
+                cursor.Move(300, 400);
+                Assert.Equal(300u << 16 | 400, Value(dcn.CURSOR0__CURSOR_POSITION(0)));
+                cursor.Hide();
+                Assert.Equal(0u, Value(dcn.CURSOR0__CURSOR_CONTROL(0)) & 1);
+                Assert.Equal(0u, Value(dcn.CNVC_CUR_CURSOR0_CONTROL(0)) & 1);
+                cursor.Move(10, 10);                                            // hidden: nothing moves
+                Assert.Equal(300u << 16 | 400, Value(dcn.CURSOR0__CURSOR_POSITION(0)));
+
+                cursor.Show(Pointer.Pixels, Pointer.Width, Pointer.Height, 0, 0, 5, 6);
+                Assert.Equal(image + DcnCursor.ImageBytes, cursor.ImageAddress);    // the other image: the one fetched is not rewritten
+                Assert.Equal(1u, Value(dcn.CURSOR0__CURSOR_CONTROL(0)) & 1);
+
+                gpu.Display.Dispose();
+                Assert.All(found, pair => Assert.Equal(pair.Value, model.Values.GetValueOrDefault(pair.Key)));
+                Assert.Equal(0u, Value(dcn.CUR_VUPDATE_LOCK_SET(0)));
+                Assert.Throws<ObjectDisposedException>(() => cursor.Show(Pointer.Pixels, 2, 2, 0, 0, 1, 1));
+            }, Frame);
+        }
+
+        /// <summary><c>REF_FREQ_TO_PIX_FREQ</c> for a 48 MHz reference over a 241.5 MHz pixel clock, 19 fraction bits.</summary>
+        private const uint FortyEightOverPixel = 104_206;
+
+        [Fact]
+        public void TheCursorsOffsetIsInReferenceClocksAndZeroLeftOfTheScreen()
+        {
+            Assert.Equal(0u, DcnCursor.DestinationOffset(-5, FortyEightOverPixel));
+            Assert.Equal(508u, DcnCursor.DestinationOffset(2560, FortyEightOverPixel));     // 2560 px at 48 MHz over 241.5 MHz
+            Assert.Equal(0u, DcnCursor.DestinationOffset(2560, 0));
+            Assert.Equal(0x7F7F7F7Fu, DcnCursor.Premultiply(0x7FFFFFFF));
+            Assert.Equal(0xFF123456u, DcnCursor.Premultiply(0xFF123456));
+        }
+
         // ---- the front end's swapchain through the port ----
 
         /// <summary>The screen as the host lends it, over the display's ports.</summary>
@@ -452,6 +550,8 @@ namespace OsNet.Kernel.HostTests
             public (int Width, int Height) Mode => (display.Width, display.Height);
 
             public int RefreshMillihertz => 60_000;
+
+            public DisplayIdentity Display => null;
         }
 
         private sealed class PortLease(AmdScanoutPort port) : IScreenLease

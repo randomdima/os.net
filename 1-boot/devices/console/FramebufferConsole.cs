@@ -149,6 +149,21 @@ namespace OsNet.Kernel.Console
             return true;
         }
 
+        /// <summary>
+        /// Copies up to <paramref name="capacity"/> bytes of the framebuffer's EDID into <paramref name="destination"/>;
+        /// its whole size, 0 when the firmware gave none. Limine's copy stays: the nucleus never reclaims bootloader
+        /// memory, and a reload carries it over (<see cref="Reload.HandoverResponses"/>).
+        /// </summary>
+        public static int CopyEdid(byte* destination, int capacity)
+        {
+            if (s_framebuffer == null || s_framebuffer->Edid == null || s_framebuffer->EdidSize == 0 || s_framebuffer->EdidSize > int.MaxValue)
+                return 0;
+            int size = (int)s_framebuffer->EdidSize;
+            for (int i = 0; i < size && i < capacity; i++)
+                destination[i] = s_framebuffer->Edid[i];
+            return size;
+        }
+
         /// <summary>The nucleus draws again, on a cleared screen. Callers serialise as for <see cref="Claim"/>.</summary>
         public static void Release()
         {

@@ -57,6 +57,8 @@ namespace OsNet.Host
             builder.Services.AddSingleton<TerminalService>();
             builder.Services.AddHostedService(services => services.GetRequiredService<TerminalService>());
             builder.Services.AddSingleton<ScreenService>();
+            builder.Services.AddSingleton(services => new DisplaySettingsService(builder.Configuration["Display:Scale"], line => Nucleus.Log(line + "\n"),
+                () => services.GetRequiredService<ScreenService>()));
             builder.Services.AddSingleton<ScreenCapture>();
             // A pointer spans the GPU's display, else the console's firmware framebuffer, which the device shows until the AMD driver runs.
             builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent,

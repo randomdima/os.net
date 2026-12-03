@@ -31,4 +31,8 @@ Found in a survey of project references and os.net-specific code on 2026-11-29, 
 
 ## 9. Cross-platform UI
 
-Moved with the UI engine to Blazor Native (2026-11-29), IDs kept: S42, S43, S50, S51 and W1–W22 are in its `docs/Tech-Debt.md` ([ui/README.md](ui/README.md)).
+Moved with the UI engine to Blazor Native (2026-11-29), IDs kept: S42, S43, S50, S51 and W1–W22 are in its `docs/Tech-Debt.md` ([ui/README.md](ui/README.md)). What os.net's platform needs of the engine is kept here until Blazor Native takes it.
+
+| ID | Where | Problem | Fix | Size | Phase |
+|---|---|---|---|---|---|
+| S131 | `4-apps/ui/platforms/BlazorNative.Platform.OsNet/OsNetPlatform.cs` (`DeviceScale`), Blazor Native's `UiHost` (`FollowRatio`, `PassWait`) | A change of the system's display scale (`display scale`, the desktop's settings) reaches a running UI only at its next pass: the engine reads `UiPlatform.DeviceScale` every pass, but an idle page waits up to 250 ms (`IdleWaitMilliseconds`) in the platform's `Wait`, and the platform has no way to end that wait but an input event. Seen on the device (GPU-Device-Plan.md §10, "R12's follow-up"): the restyle follows within a quarter of a second. | Blazor Native: a platform call that wakes the loop (or a ratio-changed notification Wayland's scale events could use too); os.net's platform calls it from `IDisplaySettings.WaitForChangeAsync`. An engine change, not made here. | S | Any |

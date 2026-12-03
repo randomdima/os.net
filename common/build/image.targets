@@ -29,7 +29,9 @@
 
     <!-- irq.stray-test: every CPU starts with an interrupt pending on an unowned device vector, as an AP of the device did
          (Remote-Diagnostics-Plan.md A9); smp.stray_interrupts_at_start checks each was dropped. -->
-    <_TestCmdline>test app.OsNet.Tests.Answer=42 irq.stray-test</_TestCmdline>
+    <!-- display.scale=100: the tiers' UI checks click and read pixels laid out at one device px per CSS px, where the
+         system's default is 200 % (IDisplaySettings.DefaultPercent). -->
+    <_TestCmdline>test app.OsNet.Tests.Answer=42 irq.stray-test display.scale=100</_TestCmdline>
     <_TestCmdline Condition="'$(Tests)' != ''">$(_TestCmdline) tests=$(Tests)</_TestCmdline>
     <_TestCmdline Condition="'$(Profile)' != ''">$(_TestCmdline) profile</_TestCmdline>
     <_TestCmdline Condition="'$(Cmdline)' != ''">$(_TestCmdline) $(Cmdline)</_TestCmdline>
@@ -39,8 +41,9 @@
          answering its health check (Remote-Diagnostics-Plan.md A7, OsNet.Host's AppSupervisor). -->
     <_HostCmdline>Apps.Start=admin Apps.Supervise=admin@8081/health</_HostCmdline>
     <_HostCmdline Condition="'$(Cmdline)' != ''">$(_HostCmdline) $(Cmdline)</_HostCmdline>
-    <!-- The system test drives the normal image; its one option makes the shell give up after two failures, not three. -->
-    <_SystemCmdline>Shell.MaxFailures=2</_SystemCmdline>
+    <!-- The system test drives the normal image; its options make the shell give up after two failures, not three, and
+         keep the UI at 100 %, as its pixel checks are (above). -->
+    <_SystemCmdline>Shell.MaxFailures=2 display.scale=100</_SystemCmdline>
     <_SystemCmdline Condition="'$(Cmdline)' != ''">$(_SystemCmdline) $(Cmdline)</_SystemCmdline>
 
     <!-- The USB stick for the first real machine (Hardware-Plan.md H1), and the device-like machine's copies of it.

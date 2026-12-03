@@ -414,6 +414,30 @@ DMCUB_REGION6_OFFSET_HIGH
 DMCUB_REGION6_TOP_ADDRESS
 # The firmware framebuffer's size, read (step 11; gmc_v11_0_get_vbios_fb_size())
 D1VGA_CONTROL *
+# S129's hardware cursor: HUBP's cursor (dcn20_hubp.c hubp2_cursor_set_attributes(), hubp2_cursor_set_position()), the
+# DPP's (dcn30_dpp.c dpp3_set_cursor_attributes(), dcn10_dpp.c dpp1_set_cursor_position(),
+# dpp1_cnv_set_optional_cursor_attributes()), the MPC tree's cursor lock (dcn10_mpc.c mpc1_cursor_lock()) found by the
+# pipe's OPP, and the reference-to-pixel clock ratio the firmware programmed, which scales the cursor's x offset
+CURSOR0_#_CURSOR_CONTROL *
+CURSOR0_#_CURSOR_SURFACE_ADDRESS *
+CURSOR0_#_CURSOR_SURFACE_ADDRESS_HIGH *
+CURSOR0_#_CURSOR_SIZE *
+CURSOR0_#_CURSOR_POSITION *
+CURSOR0_#_CURSOR_HOT_SPOT *
+CURSOR0_#_CURSOR_DST_OFFSET *
+HUBPREQ#_CURSOR_SETTINGS *
+HUBPREQ#_REF_FREQ_TO_PIX_FREQ *
+CNVC_CUR#_CURSOR0_CONTROL *
+CNVC_CUR#_CURSOR0_FP_SCALE_BIAS *
+MPCC#_MPCC_OPP_ID *
+CUR_VUPDATE_LOCK_SET# *
+# The output the firmware drives, read only: each DIG's back end (enabled, its mode, its front end) and front end (its
+# timing generator), and a DisplayPort encoder's lanes (dcn10_link_encoder.c enc1_setup(), dcn10_is_dig_enabled(),
+# dcn10_stream_encoder.c)
+DIG#_DIG_FE_CNTL *
+DIG#_DIG_BE_CNTL *
+DIG#_DIG_BE_EN_CNTL *
+DP#_DP_CONFIG *
 
 [Gc1100Defaults]
 # The GC hub's L2 starting values (step 34; gfxhub_v3_0_init_cache_regs())

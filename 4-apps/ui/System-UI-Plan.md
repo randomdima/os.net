@@ -245,11 +245,12 @@ Verified against the code on 2026-11-29 (line numbers drift).
 - **Status** (`StatusLine`, in the header). It shows uptime, CPU use (the busy share of all processors since the previous sample), memory used of total, the managed heap, and the network address. It comes from `ISystemStatus.Sample()` once a second, on a delay whose continuation runs on the UI thread. The desktop prints the first two samples for the guest test.
 - **Settings** (a panel under the terminal, last in Tab order):
   - a light theme;
-  - the keyboard layouts the system has, chosen through a new `IInput.Layout`/`Layouts`/`SetLayout` on the host's input contract, for every app and the console.
+  - the keyboard layouts the system has, chosen through a new `IInput.Layout`/`Layouts`/`SetLayout` on the host's input contract, for every app and the console;
+  - the display scale (auto, 100, 125, 150, 175, 200 %; the system's `IDisplaySettings`, 200 % with nothing set, GPU-Device-Plan.md §10, "R12's follow-up"), applied live to every UI, this page too; the app list and the output take what the viewport leaves, so the panel stays on screen at 1280 × 720 CSS px.
 - **Persistence:**
-  - the desktop writes `/disk/config/desktop.conf` (`theme=`, `layout=`) on each change, and applies it when it starts;
+  - the desktop writes `/disk/config/desktop.conf` (`theme=`, `layout=`, `scale=`) on each change, and applies it when it starts;
   - the host's configuration is built before `/disk` is mounted, so the desktop keeps its settings itself (§8's question, answered this way for now).
-- **Venus suite:** the desktop step sets the light theme with Space, then the `de` and `us` layouts with Enter, each saved. After the sample, VNC reads the light theme's header. Five seconds of status ticks alone follow.
+- **Venus suite:** the desktop step sets the light theme with Space, then the `de` and `us` layouts with Enter, each saved, and tabs past the six scale buttons (the tiers boot at `display.scale=100`). After the sample, VNC reads the light theme's header. Five seconds of status ticks alone follow.
 - **That run, guest:**
   - frames on the app thread: median 1.83 ms, p90 9.9 ms over 84;
   - input to presented: median 4.9 ms;

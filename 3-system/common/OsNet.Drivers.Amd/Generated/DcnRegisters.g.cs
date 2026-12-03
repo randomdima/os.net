@@ -161,6 +161,57 @@ namespace OsNet.Drivers.Amd.Registers
         public readonly Register DMCUB_REGION6_OFFSET_HIGH;    // 3.1.4: base 2 0x019B
         public readonly Register DMCUB_REGION6_TOP_ADDRESS;    // 3.1.4: base 2 0x01A3
         public readonly Register D1VGA_CONTROL;    // 3.1.4: base 1 0x000C
+        private readonly Register[] _CURSOR0__CURSOR_CONTROL;    // 3.1.4: units 0-3, the first base 2 0x0678
+        public Register CURSOR0__CURSOR_CONTROL(int unit) => _CURSOR0__CURSOR_CONTROL[unit];
+        public int CURSOR0__CURSOR_CONTROL_Count => _CURSOR0__CURSOR_CONTROL.Length;
+        private readonly Register[] _CURSOR0__CURSOR_SURFACE_ADDRESS;    // 3.1.4: units 0-3, the first base 2 0x0679
+        public Register CURSOR0__CURSOR_SURFACE_ADDRESS(int unit) => _CURSOR0__CURSOR_SURFACE_ADDRESS[unit];
+        public int CURSOR0__CURSOR_SURFACE_ADDRESS_Count => _CURSOR0__CURSOR_SURFACE_ADDRESS.Length;
+        private readonly Register[] _CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH;    // 3.1.4: units 0-3, the first base 2 0x067A
+        public Register CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH(int unit) => _CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH[unit];
+        public int CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH_Count => _CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH.Length;
+        private readonly Register[] _CURSOR0__CURSOR_SIZE;    // 3.1.4: units 0-3, the first base 2 0x067B
+        public Register CURSOR0__CURSOR_SIZE(int unit) => _CURSOR0__CURSOR_SIZE[unit];
+        public int CURSOR0__CURSOR_SIZE_Count => _CURSOR0__CURSOR_SIZE.Length;
+        private readonly Register[] _CURSOR0__CURSOR_POSITION;    // 3.1.4: units 0-3, the first base 2 0x067C
+        public Register CURSOR0__CURSOR_POSITION(int unit) => _CURSOR0__CURSOR_POSITION[unit];
+        public int CURSOR0__CURSOR_POSITION_Count => _CURSOR0__CURSOR_POSITION.Length;
+        private readonly Register[] _CURSOR0__CURSOR_HOT_SPOT;    // 3.1.4: units 0-3, the first base 2 0x067D
+        public Register CURSOR0__CURSOR_HOT_SPOT(int unit) => _CURSOR0__CURSOR_HOT_SPOT[unit];
+        public int CURSOR0__CURSOR_HOT_SPOT_Count => _CURSOR0__CURSOR_HOT_SPOT.Length;
+        private readonly Register[] _CURSOR0__CURSOR_DST_OFFSET;    // 3.1.4: units 0-3, the first base 2 0x067F
+        public Register CURSOR0__CURSOR_DST_OFFSET(int unit) => _CURSOR0__CURSOR_DST_OFFSET[unit];
+        public int CURSOR0__CURSOR_DST_OFFSET_Count => _CURSOR0__CURSOR_DST_OFFSET.Length;
+        private readonly Register[] _HUBPREQ_CURSOR_SETTINGS;    // 3.1.4: units 0-3, the first base 2 0x065C
+        public Register HUBPREQ_CURSOR_SETTINGS(int unit) => _HUBPREQ_CURSOR_SETTINGS[unit];
+        public int HUBPREQ_CURSOR_SETTINGS_Count => _HUBPREQ_CURSOR_SETTINGS.Length;
+        private readonly Register[] _HUBPREQ_REF_FREQ_TO_PIX_FREQ;    // 3.1.4: units 0-3, the first base 2 0x065D
+        public Register HUBPREQ_REF_FREQ_TO_PIX_FREQ(int unit) => _HUBPREQ_REF_FREQ_TO_PIX_FREQ[unit];
+        public int HUBPREQ_REF_FREQ_TO_PIX_FREQ_Count => _HUBPREQ_REF_FREQ_TO_PIX_FREQ.Length;
+        private readonly Register[] _CNVC_CUR_CURSOR0_CONTROL;    // 3.1.4: units 0-3, the first base 2 0x0CF1
+        public Register CNVC_CUR_CURSOR0_CONTROL(int unit) => _CNVC_CUR_CURSOR0_CONTROL[unit];
+        public int CNVC_CUR_CURSOR0_CONTROL_Count => _CNVC_CUR_CURSOR0_CONTROL.Length;
+        private readonly Register[] _CNVC_CUR_CURSOR0_FP_SCALE_BIAS;    // 3.1.4: units 0-3, the first base 2 0x0CF4
+        public Register CNVC_CUR_CURSOR0_FP_SCALE_BIAS(int unit) => _CNVC_CUR_CURSOR0_FP_SCALE_BIAS[unit];
+        public int CNVC_CUR_CURSOR0_FP_SCALE_BIAS_Count => _CNVC_CUR_CURSOR0_FP_SCALE_BIAS.Length;
+        private readonly Register[] _MPCC_MPCC_OPP_ID;    // 3.1.4: units 0-3, the first base 3 0x0002
+        public Register MPCC_MPCC_OPP_ID(int unit) => _MPCC_MPCC_OPP_ID[unit];
+        public int MPCC_MPCC_OPP_ID_Count => _MPCC_MPCC_OPP_ID.Length;
+        private readonly Register[] _CUR_VUPDATE_LOCK_SET;    // 3.1.4: units 0-3, the first base 3 0x0513
+        public Register CUR_VUPDATE_LOCK_SET(int unit) => _CUR_VUPDATE_LOCK_SET[unit];
+        public int CUR_VUPDATE_LOCK_SET_Count => _CUR_VUPDATE_LOCK_SET.Length;
+        private readonly Register[] _DIG_DIG_FE_CNTL;    // 3.1.4: units 0-4, the first base 2 0x208B
+        public Register DIG_DIG_FE_CNTL(int unit) => _DIG_DIG_FE_CNTL[unit];
+        public int DIG_DIG_FE_CNTL_Count => _DIG_DIG_FE_CNTL.Length;
+        private readonly Register[] _DIG_DIG_BE_CNTL;    // 3.1.4: units 0-4, the first base 2 0x20B1
+        public Register DIG_DIG_BE_CNTL(int unit) => _DIG_DIG_BE_CNTL[unit];
+        public int DIG_DIG_BE_CNTL_Count => _DIG_DIG_BE_CNTL.Length;
+        private readonly Register[] _DIG_DIG_BE_EN_CNTL;    // 3.1.4: units 0-4, the first base 2 0x20B2
+        public Register DIG_DIG_BE_EN_CNTL(int unit) => _DIG_DIG_BE_EN_CNTL[unit];
+        public int DIG_DIG_BE_EN_CNTL_Count => _DIG_DIG_BE_EN_CNTL.Length;
+        private readonly Register[] _DP_DP_CONFIG;    // 3.1.4: units 0-4, the first base 2 0x210B
+        public Register DP_DP_CONFIG(int unit) => _DP_DP_CONFIG[unit];
+        public int DP_DP_CONFIG_Count => _DP_DP_CONFIG.Length;
 
         public const uint DCN_VM_FB_LOCATION_BASE__FB_BASE_MASK = 0x00FFFFFF;
         public const int DCN_VM_FB_LOCATION_BASE__FB_BASE__SHIFT = 0;
@@ -494,6 +545,118 @@ namespace OsNet.Drivers.Amd.Registers
         public const int D1VGA_CONTROL__D1VGA_OVERSCAN_COLOR_EN__SHIFT = 16;
         public const uint D1VGA_CONTROL__D1VGA_ROTATE_MASK = 0x03000000;
         public const int D1VGA_CONTROL__D1VGA_ROTATE__SHIFT = 24;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_ENABLE_MASK = 0x00000001;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_ENABLE__SHIFT = 0;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_REQ_MODE_MASK = 0x00000004;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_REQ_MODE__SHIFT = 2;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_2X_MAGNIFY_MASK = 0x00000010;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_2X_MAGNIFY__SHIFT = 4;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_MODE_MASK = 0x00000700;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_MODE__SHIFT = 8;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_TMZ_MASK = 0x00001000;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_TMZ__SHIFT = 12;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_PITCH_MASK = 0x00030000;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_PITCH__SHIFT = 16;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_XY_POSITION_ROTATION_AND_MIRRORING_BYPASS_MASK = 0x00100000;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_XY_POSITION_ROTATION_AND_MIRRORING_BYPASS__SHIFT = 20;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_LINES_PER_CHUNK_MASK = 0x1F000000;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_LINES_PER_CHUNK__SHIFT = 24;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_PERFMON_LATENCY_MEASURE_EN_MASK = 0x40000000;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_PERFMON_LATENCY_MEASURE_EN__SHIFT = 30;
+        public const uint CURSOR0__CURSOR_CONTROL__CURSOR_PERFMON_LATENCY_MEASURE_SEL_MASK = 0x80000000;
+        public const int CURSOR0__CURSOR_CONTROL__CURSOR_PERFMON_LATENCY_MEASURE_SEL__SHIFT = 31;
+        public const uint CURSOR0__CURSOR_SURFACE_ADDRESS__CURSOR_SURFACE_ADDRESS_MASK = 0xFFFFFFFF;
+        public const int CURSOR0__CURSOR_SURFACE_ADDRESS__CURSOR_SURFACE_ADDRESS__SHIFT = 0;
+        public const uint CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH__CURSOR_SURFACE_ADDRESS_HIGH_MASK = 0x0000FFFF;
+        public const int CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH__CURSOR_SURFACE_ADDRESS_HIGH__SHIFT = 0;
+        public const uint CURSOR0__CURSOR_SIZE__CURSOR_HEIGHT_MASK = 0x000001FF;
+        public const int CURSOR0__CURSOR_SIZE__CURSOR_HEIGHT__SHIFT = 0;
+        public const uint CURSOR0__CURSOR_SIZE__CURSOR_WIDTH_MASK = 0x01FF0000;
+        public const int CURSOR0__CURSOR_SIZE__CURSOR_WIDTH__SHIFT = 16;
+        public const uint CURSOR0__CURSOR_POSITION__CURSOR_Y_POSITION_MASK = 0x00003FFF;
+        public const int CURSOR0__CURSOR_POSITION__CURSOR_Y_POSITION__SHIFT = 0;
+        public const uint CURSOR0__CURSOR_POSITION__CURSOR_X_POSITION_MASK = 0x3FFF0000;
+        public const int CURSOR0__CURSOR_POSITION__CURSOR_X_POSITION__SHIFT = 16;
+        public const uint CURSOR0__CURSOR_HOT_SPOT__CURSOR_HOT_SPOT_Y_MASK = 0x000000FF;
+        public const int CURSOR0__CURSOR_HOT_SPOT__CURSOR_HOT_SPOT_Y__SHIFT = 0;
+        public const uint CURSOR0__CURSOR_HOT_SPOT__CURSOR_HOT_SPOT_X_MASK = 0x00FF0000;
+        public const int CURSOR0__CURSOR_HOT_SPOT__CURSOR_HOT_SPOT_X__SHIFT = 16;
+        public const uint CURSOR0__CURSOR_DST_OFFSET__CURSOR_DST_X_OFFSET_MASK = 0x00001FFF;
+        public const int CURSOR0__CURSOR_DST_OFFSET__CURSOR_DST_X_OFFSET__SHIFT = 0;
+        public const uint HUBPREQ_CURSOR_SETTINGS__CURSOR0_DST_Y_OFFSET_MASK = 0x000000FF;
+        public const int HUBPREQ_CURSOR_SETTINGS__CURSOR0_DST_Y_OFFSET__SHIFT = 0;
+        public const uint HUBPREQ_CURSOR_SETTINGS__CURSOR0_CHUNK_HDL_ADJUST_MASK = 0x00000300;
+        public const int HUBPREQ_CURSOR_SETTINGS__CURSOR0_CHUNK_HDL_ADJUST__SHIFT = 8;
+        public const uint HUBPREQ_CURSOR_SETTINGS__CURSOR1_DST_Y_OFFSET_MASK = 0x00FF0000;
+        public const int HUBPREQ_CURSOR_SETTINGS__CURSOR1_DST_Y_OFFSET__SHIFT = 16;
+        public const uint HUBPREQ_CURSOR_SETTINGS__CURSOR1_CHUNK_HDL_ADJUST_MASK = 0x03000000;
+        public const int HUBPREQ_CURSOR_SETTINGS__CURSOR1_CHUNK_HDL_ADJUST__SHIFT = 24;
+        public const uint HUBPREQ_REF_FREQ_TO_PIX_FREQ__REF_FREQ_TO_PIX_FREQ_MASK = 0x001FFFFF;
+        public const int HUBPREQ_REF_FREQ_TO_PIX_FREQ__REF_FREQ_TO_PIX_FREQ__SHIFT = 0;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_ENABLE_MASK = 0x00000001;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_ENABLE__SHIFT = 0;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_EXPANSION_MODE_MASK = 0x00000002;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_EXPANSION_MODE__SHIFT = 1;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_PIX_INV_MODE_MASK = 0x00000004;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_PIX_INV_MODE__SHIFT = 2;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_ROM_EN_MASK = 0x00000008;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_ROM_EN__SHIFT = 3;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_MODE_MASK = 0x00000070;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_MODE__SHIFT = 4;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_PIXEL_ALPHA_MOD_EN_MASK = 0x00000080;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_PIXEL_ALPHA_MOD_EN__SHIFT = 7;
+        public const uint CNVC_CUR_CURSOR0_CONTROL__CUR0_UPDATE_PENDING_MASK = 0x00010000;
+        public const int CNVC_CUR_CURSOR0_CONTROL__CUR0_UPDATE_PENDING__SHIFT = 16;
+        public const uint CNVC_CUR_CURSOR0_FP_SCALE_BIAS__CUR0_FP_SCALE_MASK = 0x0000FFFF;
+        public const int CNVC_CUR_CURSOR0_FP_SCALE_BIAS__CUR0_FP_SCALE__SHIFT = 0;
+        public const uint CNVC_CUR_CURSOR0_FP_SCALE_BIAS__CUR0_FP_BIAS_MASK = 0xFFFF0000;
+        public const int CNVC_CUR_CURSOR0_FP_SCALE_BIAS__CUR0_FP_BIAS__SHIFT = 16;
+        public const uint MPCC_MPCC_OPP_ID__MPCC_OPP_ID_MASK = 0x0000000F;
+        public const int MPCC_MPCC_OPP_ID__MPCC_OPP_ID__SHIFT = 0;
+        public const uint CUR_VUPDATE_LOCK_SET__CUR_VUPDATE_LOCK_SET_MASK = 0x00000001;
+        public const int CUR_VUPDATE_LOCK_SET__CUR_VUPDATE_LOCK_SET__SHIFT = 0;
+        public const uint DIG_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK = 0x00000007;
+        public const int DIG_DIG_FE_CNTL__DIG_SOURCE_SELECT__SHIFT = 0;
+        public const uint DIG_DIG_FE_CNTL__DIG_STEREOSYNC_SELECT_MASK = 0x00000070;
+        public const int DIG_DIG_FE_CNTL__DIG_STEREOSYNC_SELECT__SHIFT = 4;
+        public const uint DIG_DIG_FE_CNTL__DIG_STEREOSYNC_GATE_EN_MASK = 0x00000100;
+        public const int DIG_DIG_FE_CNTL__DIG_STEREOSYNC_GATE_EN__SHIFT = 8;
+        public const uint DIG_DIG_FE_CNTL__DIG_DIGITAL_BYPASS_SELECT_MASK = 0x00007000;
+        public const int DIG_DIG_FE_CNTL__DIG_DIGITAL_BYPASS_SELECT__SHIFT = 12;
+        public const uint DIG_DIG_FE_CNTL__DIG_SPLIT_LINK_PIXEL_GROUPING_MASK = 0x00008000;
+        public const int DIG_DIG_FE_CNTL__DIG_SPLIT_LINK_PIXEL_GROUPING__SHIFT = 15;
+        public const uint DIG_DIG_FE_CNTL__DIG_INPUT_PIXEL_SELECT_MASK = 0x00030000;
+        public const int DIG_DIG_FE_CNTL__DIG_INPUT_PIXEL_SELECT__SHIFT = 16;
+        public const uint DIG_DIG_FE_CNTL__DOLBY_VISION_EN_MASK = 0x00040000;
+        public const int DIG_DIG_FE_CNTL__DOLBY_VISION_EN__SHIFT = 18;
+        public const uint DIG_DIG_FE_CNTL__DOLBY_VISION_METADATA_PACKET_MISSED_MASK = 0x00080000;
+        public const int DIG_DIG_FE_CNTL__DOLBY_VISION_METADATA_PACKET_MISSED__SHIFT = 19;
+        public const uint DIG_DIG_FE_CNTL__DIG_DIGITAL_BYPASS_EN_MASK = 0x00100000;
+        public const int DIG_DIG_FE_CNTL__DIG_DIGITAL_BYPASS_EN__SHIFT = 20;
+        public const uint DIG_DIG_FE_CNTL__DIG_SYMCLK_FE_ON_MASK = 0x01000000;
+        public const int DIG_DIG_FE_CNTL__DIG_SYMCLK_FE_ON__SHIFT = 24;
+        public const uint DIG_DIG_FE_CNTL__TMDS_PIXEL_ENCODING_MASK = 0x10000000;
+        public const int DIG_DIG_FE_CNTL__TMDS_PIXEL_ENCODING__SHIFT = 28;
+        public const uint DIG_DIG_FE_CNTL__TMDS_COLOR_FORMAT_MASK = 0xC0000000;
+        public const int DIG_DIG_FE_CNTL__TMDS_COLOR_FORMAT__SHIFT = 30;
+        public const uint DIG_DIG_BE_CNTL__DIG_DUAL_LINK_ENABLE_MASK = 0x00000001;
+        public const int DIG_DIG_BE_CNTL__DIG_DUAL_LINK_ENABLE__SHIFT = 0;
+        public const uint DIG_DIG_BE_CNTL__DIG_SWAP_MASK = 0x00000002;
+        public const int DIG_DIG_BE_CNTL__DIG_SWAP__SHIFT = 1;
+        public const uint DIG_DIG_BE_CNTL__DIG_RB_SWITCH_EN_MASK = 0x00000004;
+        public const int DIG_DIG_BE_CNTL__DIG_RB_SWITCH_EN__SHIFT = 2;
+        public const uint DIG_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT_MASK = 0x00007F00;
+        public const int DIG_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT = 8;
+        public const uint DIG_DIG_BE_CNTL__DIG_MODE_MASK = 0x00070000;
+        public const int DIG_DIG_BE_CNTL__DIG_MODE__SHIFT = 16;
+        public const uint DIG_DIG_BE_CNTL__DIG_HPD_SELECT_MASK = 0x70000000;
+        public const int DIG_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT = 28;
+        public const uint DIG_DIG_BE_EN_CNTL__DIG_ENABLE_MASK = 0x00000001;
+        public const int DIG_DIG_BE_EN_CNTL__DIG_ENABLE__SHIFT = 0;
+        public const uint DIG_DIG_BE_EN_CNTL__DIG_SYMCLK_BE_ON_MASK = 0x00000100;
+        public const int DIG_DIG_BE_EN_CNTL__DIG_SYMCLK_BE_ON__SHIFT = 8;
+        public const uint DP_DP_CONFIG__DP_UDI_LANES_MASK = 0x00000003;
+        public const int DP_DP_CONFIG__DP_UDI_LANES__SHIFT = 0;
 
         /// <summary>The registers of a Dmu block, or null when there are no definitions for its version.</summary>
         public static DcnRegisters For(IpBlock block)
@@ -570,6 +733,23 @@ namespace OsNet.Drivers.Amd.Registers
             DMCUB_REGION6_OFFSET_HIGH = Register.Resolve(layout[200], bases);
             DMCUB_REGION6_TOP_ADDRESS = Register.Resolve(layout[201], bases);
             D1VGA_CONTROL = Register.Resolve(layout[202], bases);
+            _CURSOR0__CURSOR_CONTROL = Register.Resolve(layout, 203, 4, bases);
+            _CURSOR0__CURSOR_SURFACE_ADDRESS = Register.Resolve(layout, 207, 4, bases);
+            _CURSOR0__CURSOR_SURFACE_ADDRESS_HIGH = Register.Resolve(layout, 211, 4, bases);
+            _CURSOR0__CURSOR_SIZE = Register.Resolve(layout, 215, 4, bases);
+            _CURSOR0__CURSOR_POSITION = Register.Resolve(layout, 219, 4, bases);
+            _CURSOR0__CURSOR_HOT_SPOT = Register.Resolve(layout, 223, 4, bases);
+            _CURSOR0__CURSOR_DST_OFFSET = Register.Resolve(layout, 227, 4, bases);
+            _HUBPREQ_CURSOR_SETTINGS = Register.Resolve(layout, 231, 4, bases);
+            _HUBPREQ_REF_FREQ_TO_PIX_FREQ = Register.Resolve(layout, 235, 4, bases);
+            _CNVC_CUR_CURSOR0_CONTROL = Register.Resolve(layout, 239, 4, bases);
+            _CNVC_CUR_CURSOR0_FP_SCALE_BIAS = Register.Resolve(layout, 243, 4, bases);
+            _MPCC_MPCC_OPP_ID = Register.Resolve(layout, 247, 4, bases);
+            _CUR_VUPDATE_LOCK_SET = Register.Resolve(layout, 251, 4, bases);
+            _DIG_DIG_FE_CNTL = Register.Resolve(layout, 255, 5, bases);
+            _DIG_DIG_BE_CNTL = Register.Resolve(layout, 260, 5, bases);
+            _DIG_DIG_BE_EN_CNTL = Register.Resolve(layout, 265, 5, bases);
+            _DP_DP_CONFIG = Register.Resolve(layout, 270, 5, bases);
         }
 
         // 3.1.4: per register, base index << 24 | dword offset; 0xFFFFFFFF where absent.
@@ -600,7 +780,16 @@ namespace OsNet.Drivers.Amd.Registers
             0x020001A5, 0x020001A6, 0x020001A7, 0x020001A8, 0x020001A9, 0x020001AA, 0x020001AB, 0x020001AC,
             0x020001AD, 0x020001AE, 0x020001AF, 0x020001B0, 0x020001B1, 0x020001B2, 0x020001B3, 0x020001B4,
             0x020001AD, 0x02000196, 0x02000197, 0x020001A1, 0x02000198, 0x02000199, 0x020001A2, 0x0200019A,
-            0x0200019B, 0x020001A3, 0x0100000C,
+            0x0200019B, 0x020001A3, 0x0100000C, 0x02000678, 0x02000754, 0x02000830, 0x0200090C, 0x02000679,
+            0x02000755, 0x02000831, 0x0200090D, 0x0200067A, 0x02000756, 0x02000832, 0x0200090E, 0x0200067B,
+            0x02000757, 0x02000833, 0x0200090F, 0x0200067C, 0x02000758, 0x02000834, 0x02000910, 0x0200067D,
+            0x02000759, 0x02000835, 0x02000911, 0x0200067F, 0x0200075B, 0x02000837, 0x02000913, 0x0200065C,
+            0x02000738, 0x02000814, 0x020008F0, 0x0200065D, 0x02000739, 0x02000815, 0x020008F1, 0x02000CF1,
+            0x02000E5C, 0x02000FC7, 0x02001132, 0x02000CF4, 0x02000E5F, 0x02000FCA, 0x02001135, 0x03000002,
+            0x03000022, 0x03000042, 0x03000062, 0x03000513, 0x03000518, 0x0300051D, 0x03000522, 0x0200208B,
+            0x0200218B, 0x0200228B, 0x0200238B, 0x0200248B, 0x020020B1, 0x020021B1, 0x020022B1, 0x020023B1,
+            0x020024B1, 0x020020B2, 0x020021B2, 0x020022B2, 0x020023B2, 0x020024B2, 0x0200210B, 0x0200220B,
+            0x0200230B, 0x0200240B, 0x0200250B,
         };
     }
 }

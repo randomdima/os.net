@@ -151,19 +151,45 @@ public class DesktopTests
         };
     }
 
-    private static (DomRenderer, IServiceProvider) Desktop(Document document, FakeApps apps, FakeInput input = null)
+    private sealed class FakeDisplay : IDisplaySettings
+    {
+        private TaskCompletionSource _changed = new TaskCompletionSource();
+
+        public int ScalePercent { get; private set; }
+        public long Version { get; private set; }
+        public float Ratio => ScalePercent > 0 ? ScalePercent / 100f : 1;
+
+        public bool SetScale(int percent)
+        {
+            if (percent != IDisplaySettings.Auto && percent is < 100 or > 400)
+                return false;
+            ScalePercent = percent;
+            Version++;
+            TaskCompletionSource changed = _changed;
+            _changed = new TaskCompletionSource();
+            changed.SetResult();
+            return true;
+        }
+
+        public Task WaitForChangeAsync(long version, CancellationToken cancellationToken = default)
+            => version != Version ? Task.CompletedTask : _changed.Task.WaitAsync(cancellationToken);
+    }
+
+    private static (DomRenderer, IServiceProvider) Desktop(Document document, FakeApps apps, FakeInput input = null, FakeDisplay display = null)
     {
         var services = new ServiceCollection().AddUiComponents().AddSingleton<IAppManager>(apps).AddSingleton<IShell>(new FakeShell())
-            .AddSingleton<IInput>(input ?? new FakeInput()).AddSingleton<ISystemStatus>(new FakeStatus()).BuildServiceProvider();
+            .AddSingleton<IInput>(input ?? new FakeInput()).AddSingleton<IDisplaySettings>(display ?? new FakeDisplay())
+            .AddSingleton<ISystemStatus>(new FakeStatus()).BuildServiceProvider();
         return (new DomRenderer(document, services), services);
     }
 
     [Fact]
-    public async Task TheStatusShowsASampleAndSettingsChangeTheLayoutAndTheme()
+    public async Task TheStatusShowsASampleAndSettingsChangeTheLayoutThemeAndScale()
     {
         (Document document, DocumentView view) = Page(Shell);
         var input = new FakeInput();
-        (DomRenderer renderer, _) = Desktop(document, new FakeApps(), input);
+        var display = new FakeDisplay();
+        (DomRenderer renderer, _) = Desktop(document, new FakeApps(), input, display);
         using (renderer)
         {
             await renderer.AddComponentAsync<global::Desktop.DesktopRoot>(document.GetElementById("app"));
@@ -179,6 +205,16 @@ public class DesktopTests
             interaction.KeyDown(UiKey.Space, UiModifiers.None, ' ');
             interaction.KeyUp(UiKey.Space, UiModifiers.None);
             Assert.True(document.GetElementById("app").FirstElementChild.HasClass("light"));
+
+            Assert.True(Elements(document).First(e => e.HasClass("scale") && e.TextContent == "auto").HasClass("chosen"));
+            Element scale = Elements(document).First(e => e.HasClass("scale") && e.TextContent == "150%");
+            interaction.Focus(scale, visible: true);
+            interaction.KeyDown(UiKey.Enter, UiModifiers.None);
+            Assert.Equal(150, display.ScalePercent);
+            Assert.True(scale.HasClass("chosen"));
+            display.SetScale(IDisplaySettings.Auto);                            // the shell's display scale auto
+            renderer.Pump();
+            Assert.True(Elements(document).First(e => e.HasClass("scale") && e.TextContent == "auto").HasClass("chosen"));
         }
     }
 

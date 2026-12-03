@@ -110,6 +110,7 @@ namespace OsNet.Host
                 var options = new AmdGpuOptions
                 {
                     Engines = engines, Queues = queues, Firmware = firmware, Previous = _handOff, SystemMemoryBytes = SystemMemoryBytes(), Present = Present(),
+                    MonitorEdid = OsNet.Drivers.Display.FirmwareFramebuffer.ReadEdid(),
                 };
                 try
                 {

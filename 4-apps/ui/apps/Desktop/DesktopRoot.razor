@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IAppManager Apps
 @inject IInput Input
+@inject IDisplaySettings Display
 @inject IServiceProvider Services
 <div class="@(light ? "desktop light" : "desktop")">
     <header><span class="brand">os.net</span><StatusLine /><span class="summary" id="summary">@RunningCount running</span></header>
@@ -47,6 +48,12 @@
                         <button class="@(keyboard == Input.Layout ? "layout chosen" : "layout")" @key="keyboard" @onclick="() => SetLayout(keyboard)">@keyboard</button>
                     }
                 </div>
+                <div class="setting">Scale
+                    @foreach (int percent in Scales)
+                    {
+                        <button class="@(percent == Display.ScalePercent ? "scale chosen" : "scale")" @key="percent" @onclick="() => SetScale(percent)">@ScaleName(percent)</button>
+                    }
+                </div>
             </section>
         </div>
     </main>
@@ -80,14 +87,26 @@
             Save();
     }
 
+    /// <summary>The display scales offered: the display's own (auto), then the common steps; the shell takes any step to 400 %.</summary>
+    private static readonly int[] Scales = [IDisplaySettings.Auto, 100, 125, 150, 175, 200];
+
+    private static string ScaleName(int percent) => percent == IDisplaySettings.Auto ? "auto" : $"{percent}%";
+
+    /// <summary>The system's scale, which every UI follows (this page too, restyled at its next frame).</summary>
+    private void SetScale(int percent)
+    {
+        if (Display.SetScale(percent))
+            Save();
+    }
+
     /// <summary>Writes the settings as name=value lines; the disk may be read-only or missing, which leaves them for this run.</summary>
     private void Save()
     {
-        string saved = $"theme {(light ? "light" : "dark")}, layout {Input.Layout}";
+        string saved = $"theme {(light ? "light" : "dark")}, layout {Input.Layout}, scale {ScaleName(Display.ScalePercent)}";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
-            File.WriteAllText(SettingsFile, $"theme={(light ? "light" : "dark")}\nlayout={Input.Layout}\n");
+            File.WriteAllText(SettingsFile, $"theme={(light ? "light" : "dark")}\nlayout={Input.Layout}\nscale={ScaleName(Display.ScalePercent).TrimEnd('%')}\n");
             Console.WriteLine($"desktop: settings: {saved} (saved)");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -109,8 +128,10 @@
                     light = theme == "light";
                 else if (pair is ["layout", var layout])
                     Input.SetLayout(layout);
+                else if (pair is ["scale", var scale])
+                    Display.SetScale(scale == "auto" ? IDisplaySettings.Auto : int.TryParse(scale, out int percent) ? percent : -1);
             }
-            Console.WriteLine($"desktop: settings loaded: theme {(light ? "light" : "dark")}, layout {Input.Layout}");
+            Console.WriteLine($"desktop: settings loaded: theme {(light ? "light" : "dark")}, layout {Input.Layout}, scale {ScaleName(Display.ScalePercent)}");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -125,6 +146,7 @@
         Console.WriteLine($"desktop: {installed.Count} apps installed");
         Refresh();
         _ = WatchAppsAsync();
+        _ = WatchScaleAsync();
         if (Desktop.Measure.Enabled)
             _ = MeasureScriptAsync();
     }
@@ -162,6 +184,22 @@
                 await Apps.WaitForChangeAsync(version, stopping.Token);
                 Refresh();
                 Desktop.Measure.Cause = "apps";
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Follows the scale when the shell sets it: the chosen button moves with it.</summary>
+    private async Task WatchScaleAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await Display.WaitForChangeAsync(Display.Version, stopping.Token);
                 StateHasChanged();
             }
         }

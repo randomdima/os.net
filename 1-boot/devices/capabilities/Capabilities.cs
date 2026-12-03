@@ -438,6 +438,14 @@ namespace OsNet.Kernel.Platform
         /// <summary>OsNetCap_FramebufferRelease: the nucleus draws its log on the framebuffer again.</summary>
         public static void FramebufferRelease() => Diagnostics.Log.ReleaseScreen();
 
+        /// <summary>
+        /// OsNetCap_FramebufferEdid: the EDID the firmware read from the framebuffer's display, as bytes: up to
+        /// <paramref name="capacity"/> copied to <paramref name="destination"/>. Claimed or not, and the nucleus reads none
+        /// of it: the host's display services parse it.
+        /// </summary>
+        /// <returns>The EDID's whole size; 0 when the firmware gave none.</returns>
+        public static int FramebufferEdid(byte* destination, int capacity) => capacity < 0 ? 0 : Console.FramebufferConsole.CopyEdid(destination, capacity);
+
         // ---- RAM disks ----
 
         /// <summary>
