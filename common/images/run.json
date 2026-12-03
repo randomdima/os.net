@@ -1,0 +1,11 @@
+{
+  "$schema": "./image.schema.json",
+  "description": "The image people boot in QEMU, and the one the device reloads into (build/reload/run). It starts the admin service (4-apps/web/Admin, Remote-Diagnostics-Plan.md A1) from /disk, and the host restarts it when it ends or stops answering its health check (A7). An Apps.Start set over this one replaces it: list admin in it to keep the service.",
+  "config": {
+    "Apps": {
+      "Start": ["admin"],
+      "Supervise": ["admin@8081/health"]
+    }
+  },
+  "reload": true
+}

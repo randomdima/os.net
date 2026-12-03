@@ -183,13 +183,17 @@ Every image keeps the one data disk with every app: images choose what starts, n
 - **M17b — by name.** `-p:Image=`, `build/images/NAME.json`, `osnet-qemu --image`, `osnet-remote --image`, `build/osnet-run.iso`; `uidemo` and `uidemo-device`. Gate: `Unit`, `CheckFast`, `KernelDevice`, `DeviceTest` against QEMU; `uidemo` reaches its first frame under Venus from the one-liner; `uidemo-device` on the device when its engines can start (a confirmed reload; "never run" until then).
 - **M17c — the page.** `common/Build-And-Run.md`; the README, Engineering-Notes, CLAUDE.md, OS-Plan §7 and D74, `launch.json` brought to it. Gate: `TreeCheck` (links).
 
-### 9.5 Risks
+### 9.5 Results
+
+- **M17a (done).** `common/images` holds `run`, `test`, `system`, `device`, `device-suites`, `device-reboot` and `reload`, with `image.schema.json`; `OsNetImageDefinition` (`common/build/tasks/ImageDefinition.cs`, with a JSON reader of about 200 lines) resolves one and writes it to `build/images/NAME.json`. `BootImage` builds the image named by `Image` in an instance of its own and returns its ISO's path; `Image` builds `run` and `test`, and each tier asks for its images by name (`Kernel` for `test`, `KernelDevice` for the three device images, …). The six `_*Cmdline` properties, the `BootIso` and `DeviceMenuEntry` items and the `RunIso`, `TestIso` and `SystemIso` targets are gone; `DeviceIso`, `ReloadImages` and `DeviceReloadImage` remain as names for the same requests. Every Limine configuration the build writes (`build/limine-NAME.conf`, all eight) is byte for byte the one before, and so is every ISO's file list; the staged configurations differ only in `image.build=`, because editing `image.targets` retrains the JIT cache, whose bytes differ from one training to the next (two trainings of the same tree gave different caches and IDs, nothing else). A no-op build takes 4–6 s, as before. A definition with an unknown key, a word with a space, a syntax error, two entries and no menu, a missing base or a cycle fails the build naming the file and the key. Gate: `Check` (4 min 51 s, the lock's wait included), `KernelDevice`, `ReloadTest` (11 min 51 s).
+
+### 9.6 Risks
 
 - **The command lines must not move.** The nucleus reads a name's first value and the host its last; a definition writes each name once, and an override replaces in place, so neither can repeat a name. The gate compares every Limine configuration with the last build's.
 - **A new global property re-evaluates the projects:** `Image` must join the properties `ImageItems` removes before it asks the projects (M14), or each image re-evaluates the graph.
 - **A JSON reader of our own** must refuse what it does not understand rather than guess.
 
-### 9.6 Open
+### 9.7 Open
 
 - Whether `osnet-remote` reads the device suites' exclusions from the built definition when it runs beside a build; it keeps its own copy (`SuitesRun.DefaultWords`), since it also runs where no build is.
 - Whether QEMU's display modules join the prerequisites manifest (they are files, not programs on `PATH`); until then the page names the packages.

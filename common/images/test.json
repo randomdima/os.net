@@ -1,0 +1,10 @@
+{
+  "$schema": "./image.schema.json",
+  "description": "The kernel suites' image (the Kernel tiers): test runs the in-kernel suites and reports to the host. irq.stray-test starts every CPU with an interrupt pending on an unowned device vector, as an AP of the device did (Remote-Diagnostics-Plan.md A9), which smp.stray_interrupts_at_start checks was dropped. display.scale=100: the tiers' UI checks click and read pixels at one device px per CSS px, where the system's default is 200 % (OS-Plan.md D73). -p:Tests= and -p:Profile=1 add tests= and profile.",
+  "config": {
+    "test": true,
+    "app.OsNet.Tests.Answer": 42,
+    "irq.stray-test": true,
+    "display.scale": 100
+  }
+}

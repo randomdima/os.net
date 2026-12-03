@@ -16,7 +16,7 @@
          guest reaches as 10.0.2.2:5555-5557. The port is fixed in the test image, so runs needing it take turns. -->
     <EchoOption>--echo=5555</EchoOption>
     <_Qemu>$(QemuRunner) --smp=$(Smp) --timeout=$(QemuTimeout)</_Qemu>
-    <_SystemTest>$(SystemTestRunner) $(SystemIso) --smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTest>
+    <_SystemTestOptions>--smp=$(Smp) --timeout=$(QemuTimeout)</_SystemTestOptions>
   </PropertyGroup>
 
   <ItemGroup>
@@ -116,21 +116,27 @@
   </PropertyGroup>
 
   <!-- BIOS. This run keeps its writes, which fsck.fat then checks: the FAT driver must leave a consistent file system behind. -->
-  <Target Name="Kernel" DependsOnTargets="TestPrerequisites;Images;TestIso">
+  <Target Name="Kernel" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=test">
+      <Output TaskParameter="TargetOutputs" PropertyName="_TestIso" />
+    </MSBuild>
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)test-disk.img" />
-    <Exec Command="$(_KernelSuites) --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --disk=$(BuildDir)test-disk.img --keep-disk-writes $(TestIso)"
+    <Exec Command="$(_KernelSuites) --gpu=2d --log=$(BuildDir)serial-bios$(SmpSuffix).log --disk=$(BuildDir)test-disk.img --keep-disk-writes $(_TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
     <Exec Command="fsck.fat -n $(BuildDir)test-disk.img" />
   </Target>
 
-  <Target Name="KernelUefi" DependsOnTargets="TestPrerequisites;Images;TestIso">
-    <Exec Command="$(_KernelSuites) --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --disk=$(DataDisk) $(TestIso)"
+  <Target Name="KernelUefi" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=test">
+      <Output TaskParameter="TargetOutputs" PropertyName="_TestIso" />
+    </MSBuild>
+    <Exec Command="$(_KernelSuites) --uefi --gpu=2d --log=$(BuildDir)serial-uefi$(SmpSuffix).log --disk=$(DataDisk) $(_TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <!-- The device-like machine (Hardware-Plan.md §4 and H1), the rehearsal before every run on the Ryzen 7 255 mini PC:
        UEFI, 16 CPUs, 24 GiB, no serial port, no i8042, no disk (the image's own is a RAM disk), virtio-net in the
-       RTL8125's place, 2560x1440. It boots the USB stick's image (DeviceIso) three times, once per menu entry: the
+       RTL8125's place, 2560x1440. It boots the USB stick's image (common/images/device.json) three times, once per menu entry: the
        suites, which must power off through ACPI S5; the reboot test, which must reset; and the host, whose prompt must
        show and stay beside the boot's log, which must answer "input" typed on the USB keyboard behind a hub
        (Hardware-Plan.md H2), and whose "start web" must serve 4-apps/web/Web's page through a forwarded port (H4); the admin
@@ -141,12 +147,21 @@
     <_DeviceRun>$(QemuRunner) --device --test</_DeviceRun>
     <_SwapApps>$(BuildDir)bin/SwapApp/$(BinTfm)/swapapp.dll,$(BuildDir)bin/SwapAppChanged/$(BinTfm)/swapapp.dll</_SwapApps>
   </PropertyGroup>
-  <Target Name="KernelDevice" DependsOnTargets="TestPrerequisites;Images;DeviceIso">
-    <Exec Command="$(_DeviceRun) --timeout=$(QemuTimeout) --log=$(BuildDir)screen-device-suites.log $(DeviceSuitesIso)"
+  <Target Name="KernelDevice" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=device">
+      <Output TaskParameter="TargetOutputs" PropertyName="_DeviceIso" />
+    </MSBuild>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=device-suites">
+      <Output TaskParameter="TargetOutputs" PropertyName="_DeviceSuitesIso" />
+    </MSBuild>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=device-reboot">
+      <Output TaskParameter="TargetOutputs" PropertyName="_DeviceRebootIso" />
+    </MSBuild>
+    <Exec Command="$(_DeviceRun) --timeout=$(QemuTimeout) --log=$(BuildDir)screen-device-suites.log $(_DeviceSuitesIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
-    <Exec Command="$(_DeviceRun) --timeout=300 --expect=reboot --log=$(BuildDir)screen-device-reboot.log $(DeviceRebootIso)"
+    <Exec Command="$(_DeviceRun) --timeout=300 --expect=reboot --log=$(BuildDir)screen-device-reboot.log $(_DeviceRebootIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
-    <Exec Command="$(_DeviceRun) --timeout=300 --expect=prompt --remote=$(RemoteClient) --swap=$(_SwapApps) --log=$(BuildDir)screen-device-host.log $(DeviceIso)"
+    <Exec Command="$(_DeviceRun) --timeout=300 --expect=prompt --remote=$(RemoteClient) --swap=$(_SwapApps) --log=$(BuildDir)screen-device-host.log $(_DeviceIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -169,21 +184,30 @@
   </Target>
 
   <!-- The normal image, driven through the host's shell and the recovery shell over serial. -->
-  <Target Name="SystemTest" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Exec Command="$(_SystemTest) --log=$(BuildDir)serial-system.log $(OnlyOption) --disk=$(DataDisk)"
+  <Target Name="SystemTest" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=system">
+      <Output TaskParameter="TargetOutputs" PropertyName="_SystemIso" />
+    </MSBuild>
+    <Exec Command="$(SystemTestRunner) $(_SystemIso) $(_SystemTestOptions) --log=$(BuildDir)serial-system.log $(OnlyOption) --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
-  <Target Name="SystemTestUefi" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Exec Command="$(_SystemTest) --uefi --log=$(BuildDir)serial-system-uefi.log $(OnlyOption) --disk=$(DataDisk)"
+  <Target Name="SystemTestUefi" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=system">
+      <Output TaskParameter="TargetOutputs" PropertyName="_SystemIso" />
+    </MSBuild>
+    <Exec Command="$(SystemTestRunner) $(_SystemIso) $(_SystemTestOptions) --uefi --log=$(BuildDir)serial-system-uefi.log $(OnlyOption) --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <!-- The virtio-gpu driver on the normal image with virtio-vga (GPU-Plan.md V1, the system test in its gpu mode): the console and a
        test image checked through QEMU's screendump, the cursor, a mode change asked for through QEMU's VNC server, and
        present timings. QEMU's virtio-gpu 2D needs no host GPU, so it is part of Check. -->
-  <Target Name="GpuTest" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Exec Command="$(_SystemTest) --gpu --log=$(BuildDir)serial-gpu.log $(OnlyOption) --disk=$(DataDisk)"
+  <Target Name="GpuTest" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=system">
+      <Output TaskParameter="TargetOutputs" PropertyName="_SystemIso" />
+    </MSBuild>
+    <Exec Command="$(SystemTestRunner) $(_SystemIso) $(_SystemTestOptions) --gpu --log=$(BuildDir)serial-gpu.log $(OnlyOption) --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -202,15 +226,21 @@
     <CallTarget Targets="_VenusSystem" Condition="'$(_Preflight)' == '0'" />
   </Target>
 
-  <Target Name="_VenusSystem" DependsOnTargets="TestPrerequisites;Images;TestIso;SystemIso">
+  <Target Name="_VenusSystem" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=test">
+      <Output TaskParameter="TargetOutputs" PropertyName="_TestIso" />
+    </MSBuild>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=system">
+      <Output TaskParameter="TargetOutputs" PropertyName="_SystemIso" />
+    </MSBuild>
     <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)venus-disk.img" />
-    <Exec Command="$(_SystemTest) --venus --log=$(BuildDir)serial-venus-system.log $(OnlyOption) --disk=$(BuildDir)venus-disk.img --keep-disk-writes"
+    <Exec Command="$(SystemTestRunner) $(_SystemIso) $(_SystemTestOptions) --venus --log=$(BuildDir)serial-venus-system.log $(OnlyOption) --disk=$(BuildDir)venus-disk.img --keep-disk-writes"
           IgnoreExitCode="true" StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_VenusStatus" />
     </Exec>
     <Error Condition="'$(_VenusStatus)' != '0' and '$(_VenusStatus)' != '77'" Text="Venus system test failed (exit $(_VenusStatus))." />
     <Exec Condition="'$(_VenusStatus)' == '0' and '$(Only)' == ''"
-          Command="$(_KernelSuites) --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --disk=$(DataDisk) $(TestIso)"
+          Command="$(_KernelSuites) --gpu=venus --log=$(BuildDir)serial-venus$(SmpSuffix).log --disk=$(DataDisk) $(_TestIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -218,8 +248,11 @@
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
        Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report/profile-report.cs build/serial-bench.log
        build/kernel/osnet-kernel.elf). -->
-  <Target Name="NetBench" DependsOnTargets="TestPrerequisites;Images;SystemIso">
-    <Exec Command="$(_SystemTest) --bench $(EchoOption) $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(DataDisk)"
+  <Target Name="NetBench" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=system">
+      <Output TaskParameter="TargetOutputs" PropertyName="_SystemIso" />
+    </MSBuild>
+    <Exec Command="$(SystemTestRunner) $(_SystemIso) $(_SystemTestOptions) --bench $(EchoOption) $(_ProfileOption) --log=$(BuildDir)serial-bench.log --disk=$(DataDisk)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
@@ -367,6 +400,9 @@
       <_ImageFile Include="$(BuildDir)*.iso;$(Jitcache);$(BuildDir)limine-*.conf;$(BuildDir)*.log;$(BuildDir)*.img;$(BuildDir)*.ppm;$(Metadata);$(FrameworkList);$(DiskAspNetList);$(DiskAspNetList).stamp" />
     </ItemGroup>
     <Delete Files="@(_ImageFile)" />
-    <RemoveDir Directories="$(KernelOut);@(BootIso->'$(BuildDir)iso_root-%(Identity)')" />
+    <PropertyGroup>
+      <_IsoStages Condition="Exists('$(BuildDir)')">$([System.IO.Directory]::GetDirectories('$(BuildDir)', 'iso_root-*'))</_IsoStages>
+    </PropertyGroup>
+    <RemoveDir Directories="$(KernelOut);$(ResolvedImages);$(_IsoStages)" />
   </Target>
 </Project>

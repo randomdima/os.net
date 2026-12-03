@@ -1,0 +1,7 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "run",
+  "description": "The reload tier's stand-in for the device's stick (ReloadTest; Remote-Diagnostics-Plan.md A4, A8): the run image's boot, starting the admin service as the stick's does, with a data disk inside, which the tier gives as its own (common/build/reload.targets, ReloadDisk: the run image at /reload/os.net and two images the reload must refuse), so its build ID is not the run image's.",
+  "dataDisk": "embedded",
+  "reload": false
+}

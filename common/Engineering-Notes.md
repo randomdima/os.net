@@ -164,7 +164,7 @@ Then the work: `reload`/`test` of other images, `run`, `exec`. `ensure` says wha
 | `jitcache=off`, `jitcache-trace` | a cold boot without the code cache; why a unit was refused or a method uncacheable. Shell `jitcache` prints statistics |
 | `gcstress=N gc.HeapVerify=1` | a collection every N allocations with heap verification (`dotnet build -t:GcStress`); any GC knob as `gc.<Key>=n`, the reserve as `gc.Reserve=MiB`. Shell `gc [reset]` prints pauses and fragmentation |
 | `profile start; …; profile report` | guest sampling profiler through the shell; `common/tools/profile-report/profile-report.cs LOG build/kernel/osnet-kernel.elf` symbolises |
-| `tests=!PREFIX,…`, `test.hold=S`, `test.end=reboot` | a `!` prefix leaves tests out (the device's suites, `_DeviceExcludedTests` in `common/build/image.targets`); after a pass, keep the verdict on screen S seconds, then reboot instead of powering off. A failed run on a machine other than QEMU stays halted with its failures listed after the summary |
+| `tests=!PREFIX,…`, `test.hold=S`, `test.end=reboot` | a `!` prefix leaves tests out (the device's suites, in `common/images/device.json`); after a pass, keep the verdict on screen S seconds, then reboot instead of powering off. A failed run on a machine other than QEMU stays halted with its failures listed after the summary |
 
 ## Runtime invariants
 

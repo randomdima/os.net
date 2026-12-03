@@ -1,11 +1,14 @@
 <Project>
   <!-- The images: the data disk, the reflection metadata, the boot image's JIT cache and the ISOs. Imported by OsNet.proj,
-       after the layers. `dotnet build` builds the run and test ISOs and the data disk; SystemIso adds the system test's ISO.
+       after the layers. `dotnet build` builds the run and test images and the data disk.
 
-       Kernel command-line words: Cmdline adds to every image's (`-p:Cmdline=eh-trace`); the test image takes Tests, a
-       prefix filter of the in-kernel suites (`-p:Tests=ee.`), and Profile=1, which samples every CPU and reports at the
-       end (common/tools/profile-report/profile-report.cs). Each Limine configuration is rewritten only when its command line changes,
-       so an image is rebuilt only then. -->
+       Each image is a definition in common/images (Build-Plan.md M17): its boot entries' command lines, the menu, what it
+       carries. The ISO of image NAME is built by BootImage in an instance of its own (Image=NAME), which returns its path,
+       so its up-to-date check is its own; the tiers ask for theirs by name. Overrides for a build: Cmdline's words replace a
+       name's value in every image or follow its words (`-p:Cmdline=eh-trace`); a test image (config `test`) also takes
+       Tests, a prefix filter of the in-kernel suites (`-p:Tests=ee.`), and Profile=1, which samples every CPU and reports
+       at the end (common/tools/profile-report/profile-report.cs). Each Limine configuration is rewritten only when its
+       command line changes, so an image is rebuilt only then. -->
   <PropertyGroup>
     <!-- Reflection metadata for every assembly in the image and the data disk's apps, built on the host as ILC builds it
          into a NativeAOT app (2-runtime/types/tools/MetadataGen); the kernel serves it to the app world
@@ -22,54 +25,22 @@
          /system. -->
     <Jitcache>$(BuildDir)osnet.jitcache</Jitcache>
     <TrainIso>$(BuildDir)osnet-train.iso</TrainIso>
-    <RunIso>$(BuildDir)osnet.iso</RunIso>
-    <TestIso>$(BuildDir)osnet-test.iso</TestIso>
-    <SystemIso>$(BuildDir)osnet-system.iso</SystemIso>
     <LimineTemplate>1-boot/machine/boot/limine.conf</LimineTemplate>
-
-    <!-- irq.stray-test: every CPU starts with an interrupt pending on an unowned device vector, as an AP of the device did
-         (Remote-Diagnostics-Plan.md A9); smp.stray_interrupts_at_start checks each was dropped. -->
-    <!-- display.scale=100: the tiers' UI checks click and read pixels laid out at one device px per CSS px, where the
-         system's default is 200 % (IDisplaySettings.DefaultPercent). -->
-    <_TestCmdline>test app.OsNet.Tests.Answer=42 irq.stray-test display.scale=100</_TestCmdline>
-    <_TestCmdline Condition="'$(Tests)' != ''">$(_TestCmdline) tests=$(Tests)</_TestCmdline>
-    <_TestCmdline Condition="'$(Profile)' != ''">$(_TestCmdline) profile</_TestCmdline>
-    <_TestCmdline Condition="'$(Cmdline)' != ''">$(_TestCmdline) $(Cmdline)</_TestCmdline>
-    <!-- The images people use start the admin service (Remote-Diagnostics-Plan.md A1, 4-apps/web/Admin) from /disk;
-         the tiers' own do not, so it adds nothing to their runs and timings. A Cmdline with an Apps.Start of its own
-         replaces this one: list admin in it to keep the service. The host restarts the service when it ends or stops
-         answering its health check (Remote-Diagnostics-Plan.md A7, OsNet.Host's AppSupervisor). -->
-    <_HostCmdline>Apps.Start=admin Apps.Supervise=admin@8081/health</_HostCmdline>
-    <_HostCmdline Condition="'$(Cmdline)' != ''">$(_HostCmdline) $(Cmdline)</_HostCmdline>
-    <!-- The system test drives the normal image; its options make the shell give up after two failures, not three, and
-         keep the UI at 100 %, as its pixel checks are (above). -->
-    <_SystemCmdline>Shell.MaxFailures=2 display.scale=100</_SystemCmdline>
-    <_SystemCmdline Condition="'$(Cmdline)' != ''">$(_SystemCmdline) $(Cmdline)</_SystemCmdline>
-
-    <!-- The USB stick for the first real machine (Hardware-Plan.md H1), and the device-like machine's copies of it.
-         They carry the data disk as a gzip-compressed Limine module, which the host mounts at /disk as a RAM disk
-         (Hardware-Plan.md H4). Its suites leave out the tests that need what the device lacks or QEMU's own devices:
-         the host's echo server and DNS, virtio's devices and q35's PCI layout. osnet-remote test runs the same list
-         (common/tools/remote/SuitesRun.cs, DefaultWords): change both. -->
-    <DeviceIso>$(BuildDir)osnet-device.iso</DeviceIso>
-    <DeviceSuitesIso>$(BuildDir)osnet-device-suites.iso</DeviceSuitesIso>
-    <DeviceRebootIso>$(BuildDir)osnet-device-reboot.iso</DeviceRebootIso>
-    <_DeviceExcludedTests>!pci.enumerates_q35,!caps.refuse_what_is_taken,!host.,!ee.run_net</_DeviceExcludedTests>
-    <_DeviceSuitesCmdline>test app.OsNet.Tests.Answer=42 test.hold=20 tests=$(_DeviceExcludedTests)</_DeviceSuitesCmdline>
-    <_DeviceSuitesCmdline Condition="'$(Cmdline)' != ''">$(_DeviceSuitesCmdline) $(Cmdline)</_DeviceSuitesCmdline>
-    <_DeviceRebootCmdline>test tests=time. test.hold=10 test.end=reboot</_DeviceRebootCmdline>
-    <_DeviceRebootCmdline Condition="'$(Cmdline)' != ''">$(_DeviceRebootCmdline) $(Cmdline)</_DeviceRebootCmdline>
-    <!-- Every boot of the device runs the watchdogs, the stick's own included (Remote-Diagnostics-Plan.md A7): no one is
-         there to see a hang, and no power control ends one. Last, so a Cmdline's watchdog= wins (the nucleus takes a
-         name's first value); a reload from these boots carries it to the new one (ImageReload). The QEMU images keep it off. -->
-    <_DeviceWatchdog>watchdog=10</_DeviceWatchdog>
+    <ImageDefinitions>common/images/</ImageDefinitions>
+    <!-- Each image's definition resolved (OsNetImageDefinition), which osnet-qemu and osnet-remote read. -->
+    <ResolvedImages>$(BuildDir)images/</ResolvedImages>
   </PropertyGroup>
 
   <ItemGroup>
     <DiskFile Include="4-apps/dev/disk/*" />
   </ItemGroup>
 
-  <Target Name="Image" AfterTargets="Build" DependsOnTargets="HostApart;DataDisk;RunIso;TestIso" />
+  <ItemGroup>
+    <DefaultImage Include="run;test" />
+  </ItemGroup>
+  <Target Name="Image" AfterTargets="Build" DependsOnTargets="HostApart;ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=%(DefaultImage.Identity)" />
+  </Target>
 
   <!-- The image's assemblies (Build-Plan.md M14). A project names its assembly's place with OsNetImage
        (Directory.Build.targets); the layers' targets add what no project of ours builds (Blazor Native's packaged apps,
@@ -90,7 +61,7 @@
   </PropertyGroup>
   <Target Name="ImageItems">
     <MSBuild Projects="@(ProjectReference)" Targets="OsNetImageItems" BuildInParallel="true"
-             RemoveProperties="_ImagesBuilt;Smp;Tests;Cmdline;Iso">
+             RemoveProperties="_ImagesBuilt;Smp;Tests;Cmdline;Image;ImageDisk;ImageDiskManifest">
       <Output TaskParameter="TargetOutputs" ItemName="_ProjectImageItem" />
     </MSBuild>
     <ItemGroup>
@@ -182,53 +153,58 @@
     <Copy SourceFiles="$(DataDiskManifest)" DestinationFiles="$(DataDiskFiles)SHA256SUMS" />
   </Target>
 
-  <!-- The ISOs: one kernel, each with its own command line (CommandLine) and extra /system files (Extra). Each is built in
-       an instance of its own (Iso=NAME), so BootImage's up-to-date check is per ISO. -->
-  <ItemGroup>
-    <!-- Every ISO but the training one is stamped with its entries' build IDs (OsNetImageBuild), over the manifest of the
-         data disk it carries or is reloaded over (DiskManifest, the data disk's by default); the training ISO is not, so
-         a change to the data disk alone does not train the boot image's code cache again. -->
-    <BootIso Include="train" Path="$(TrainIso)" CommandLine="jitcache.train" Extra="" ImageBuild="false" />
-    <BootIso Include="run" Path="$(RunIso)" CommandLine="$(_HostCmdline)" Extra="$(Jitcache)" />
-    <!-- Same kernel; the `test` command-line flag makes it run the in-kernel suites and report to the host. -->
-    <BootIso Include="test" Path="$(TestIso)" CommandLine="$(_TestCmdline)" Extra="$(Jitcache)" />
-    <BootIso Include="system" Path="$(SystemIso)" CommandLine="$(_SystemCmdline)" Extra="$(Jitcache)" />
-    <!-- A Limine menu (Menu): the host by default after 5 s, chosen with a USB keyboard. The device-like machine has no
-         one to choose, so it boots copies that differ only in their default entry and timeout. Only these carry the GPU's
-         firmware, one archive in /system (3-system/layer.targets, AmdFirmware; OS-Plan.md D70). -->
-    <BootIso Include="device" Path="$(DeviceIso)" Menu="true" Timeout="5" DefaultEntry="1" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
-    <BootIso Include="device-suites" Path="$(DeviceSuitesIso)" Menu="true" Timeout="0" DefaultEntry="2" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
-    <BootIso Include="device-reboot" Path="$(DeviceRebootIso)" Menu="true" Timeout="0" DefaultEntry="3" Extra="$(Jitcache);$(AmdFirmwareArchive)" Disk="$(DataDisk)" />
-    <DeviceMenuEntry Include="os.net" CommandLine="$(_HostCmdline) $(_DeviceWatchdog)" />
-    <DeviceMenuEntry Include="os.net kernel suites, then power off" CommandLine="$(_DeviceSuitesCmdline) $(_DeviceWatchdog)" />
-    <DeviceMenuEntry Include="os.net reboot test" CommandLine="$(_DeviceRebootCmdline) $(_DeviceWatchdog)" />
-  </ItemGroup>
 
-  <!-- The ISO named Iso: its paths, and its Limine configuration, rewritten only when its command line changes, so the
-       ISO is rebuilt only then. -->
+  <!-- The image named Image (a definition in common/images, or a definition's path): its definition resolved into
+       ResolvedImages, its paths, and its Limine configuration, rewritten only when its command lines change. Every image
+       carries the JIT cache and is stamped with its entries' build IDs (OsNetImageBuild), over the manifest of the data
+       disk it carries or is reloaded over (ImageDiskManifest, the data disk's by default). An embedded data disk is the
+       build's, or ImageDisk. The training image is the build's own step, not a definition: it carries no cache, since it
+       makes it, and no build ID, so a change to the data disk alone does not train the cache again. -->
   <Target Name="_BootIso">
-    <ItemGroup>
-      <_BootIso Include="@(BootIso)" Condition="'%(Identity)' == '$(Iso)'" />
-    </ItemGroup>
-    <Error Condition="'@(_BootIso)' == ''" Text="no ISO named '$(Iso)'" />
+    <Error Condition="'$(Image)' == ''" Text="BootImage needs Image=NAME" />
     <PropertyGroup>
-      <IsoPath>@(_BootIso->'%(Path)')</IsoPath>
-      <IsoExtra>@(_BootIso->'%(Extra)')</IsoExtra>
-      <IsoDisk>@(_BootIso->'%(Disk)')</IsoDisk>
-      <IsoConf>$(BuildDir)limine-$(Iso).conf</IsoConf>
-      <IsoStage>$(BuildDir)iso_root-$(Iso)</IsoStage>
-      <IsoBuildManifest Condition="'@(_BootIso->'%(ImageBuild)')' != 'false'">@(_BootIso->'%(DiskManifest)')</IsoBuildManifest>
-      <IsoBuildManifest Condition="'@(_BootIso->'%(ImageBuild)')' != 'false' and '$(IsoBuildManifest)' == ''">$(DataDiskManifest)</IsoBuildManifest>
+      <ImageName>$([System.IO.Path]::GetFileNameWithoutExtension('$(Image)'))</ImageName>
+      <IsoPath>$(BuildDir)osnet-$(ImageName).iso</IsoPath>
+      <IsoPath Condition="'$(ImageName)' == 'run'">$(BuildDir)osnet.iso</IsoPath>
+      <IsoConf>$(BuildDir)limine-$(ImageName).conf</IsoConf>
+      <IsoStage>$(BuildDir)iso_root-$(ImageName)</IsoStage>
     </PropertyGroup>
-    <OsNetLimineConf Condition="'@(_BootIso->'%(Menu)')' != 'true'" Template="$(LimineTemplate)" CommandLine="@(_BootIso->'%(CommandLine)')" Output="$(IsoConf)" />
-    <OsNetLimineConf Condition="'@(_BootIso->'%(Menu)')' == 'true'" Template="$(LimineTemplate)" Entries="@(DeviceMenuEntry)"
-                     Timeout="@(_BootIso->'%(Timeout)')" DefaultEntry="@(_BootIso->'%(DefaultEntry)')" Output="$(IsoConf)" />
+    <OsNetLimineConf Condition="'$(Image)' == 'train'" Template="$(LimineTemplate)" CommandLine="jitcache.train" Output="$(IsoConf)" />
+
+    <PropertyGroup Condition="'$(Image)' != 'train'">
+      <ImageResolved>$(ResolvedImages)$(ImageName).json</ImageResolved>
+    </PropertyGroup>
+    <OsNetImageDefinition Condition="'$(Image)' != 'train'" Name="$(Image)" DefinitionDirectory="$(ImageDefinitions)" Resolved="$(ImageResolved)"
+                          Iso="$(IsoPath)" ReloadDirectory="$(ReloadDir)$(ImageName)" Tests="$(Tests)" Profile="$(Profile)" Cmdline="$(Cmdline)">
+      <Output TaskParameter="Entries" ItemName="_ImageEntry" />
+      <Output TaskParameter="Menu" PropertyName="_ImageMenu" />
+      <Output TaskParameter="Timeout" PropertyName="_ImageTimeout" />
+      <Output TaskParameter="DefaultEntry" PropertyName="_ImageDefaultEntry" />
+      <Output TaskParameter="DataDisk" PropertyName="_ImageDataDisk" />
+      <Output TaskParameter="GpuFirmware" PropertyName="ImageGpuFirmware" />
+      <Output TaskParameter="Reload" PropertyName="ImageReload" />
+    </OsNetImageDefinition>
+    <PropertyGroup Condition="'$(Image)' != 'train'">
+      <IsoExtra>$(Jitcache)</IsoExtra>
+      <IsoExtra Condition="'$(ImageGpuFirmware)' == 'true'">$(Jitcache);$(AmdFirmwareArchive)</IsoExtra>
+      <IsoDisk Condition="'$(_ImageDataDisk)' == 'embedded'">$([MSBuild]::ValueOrDefault('$(ImageDisk)', '$(DataDisk)'))</IsoDisk>
+      <IsoBuildManifest>$([MSBuild]::ValueOrDefault('$(ImageDiskManifest)', '$(DataDiskManifest)'))</IsoBuildManifest>
+    </PropertyGroup>
+    <OsNetLimineConf Condition="'$(Image)' != 'train' and '$(_ImageMenu)' != 'true'" Template="$(LimineTemplate)"
+                     CommandLine="@(_ImageEntry->'%(CommandLine)')" Output="$(IsoConf)" />
+    <OsNetLimineConf Condition="'$(Image)' != 'train' and '$(_ImageMenu)' == 'true'" Template="$(LimineTemplate)" Entries="@(_ImageEntry)"
+                     Timeout="$(_ImageTimeout)" DefaultEntry="$(_ImageDefaultEntry)" Output="$(IsoConf)" />
   </Target>
 
-  <!-- One ISO: the kernel, the ramdisk's apps and /system, the Limine configuration with a module line for each, the
-       ISO's extra files in /system, and its disk image (Disk) compressed as /disks/disk0.img. -->
-  <Target Name="BootImage" DependsOnTargets="_BootIso;ImageItems;FetchLimine"
-          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(IsoExtra);$(IsoDisk);$(IsoBuildManifest);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs;$(OsNetTasksDir)ImageBuild.cs"
+  <!-- The GPU's firmware, one archive in /system (3-system/layer.targets, AmdFirmware; OS-Plan.md D70), for an image that
+       carries it. -->
+  <Target Name="_ImageFirmware" Condition="'$(ImageGpuFirmware)' == 'true'" DependsOnTargets="AmdFirmware" />
+
+  <!-- One image's ISO, built in an instance of its own (Image=NAME), which returns its path: the kernel, the ramdisk's
+       apps and /system, the Limine configuration with a module line for each, the image's extra files in /system, and
+       an embedded data disk compressed as /disks/disk0.img. Run after ImageInputs. -->
+  <Target Name="BootImage" DependsOnTargets="_BootIso;_ImageFirmware;ImageItems;FetchLimine" Returns="$(IsoPath)"
+          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(ImageResolved);$(IsoExtra);$(IsoDisk);$(IsoBuildManifest);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs;$(OsNetTasksDir)ImageBuild.cs"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_Framework" /></ReadLinesFromFile>
     <RemoveDir Directories="$(IsoStage)" />
@@ -247,12 +223,11 @@
     <Exec Command="$(LimineDir)limine bios-install $(IsoPath) 2&gt;/dev/null" />
   </Target>
 
-  <PropertyGroup>
-    <_IsoInputsReady>KernelElf;Metadata;DataDisk;FetchLimine</_IsoInputsReady>
-  </PropertyGroup>
+  <!-- What every image is built from, in the build's own instance: a target that asks BootImage for an image depends on it. -->
+  <Target Name="ImageInputs" DependsOnTargets="KernelElf;Metadata;DataDisk;FetchLimine;Jitcache" />
 
-  <Target Name="TrainIso" DependsOnTargets="$(_IsoInputsReady)">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=train" />
+  <Target Name="TrainIso" DependsOnTargets="KernelElf;Metadata;DataDisk;FetchLimine">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=train" />
   </Target>
 
   <Target Name="Jitcache" DependsOnTargets="TrainIso" Inputs="$(TrainIso)" Outputs="$(Jitcache)">
@@ -267,22 +242,11 @@
     <Delete Files="$(_TrainDisk)" />
   </Target>
 
-  <Target Name="RunIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=run" />
-  </Target>
-
-  <Target Name="TestIso" DependsOnTargets="$(_IsoInputsReady);Jitcache">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=test" />
-  </Target>
-
-  <Target Name="SystemIso" DependsOnTargets="Images;$(_IsoInputsReady);Jitcache">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=system" />
-  </Target>
-
   <!-- On demand (`dotnet build -t:DeviceIso`), not in the default build: the stick's image and the device-like tier's. -->
-  <Target Name="DeviceIso" DependsOnTargets="$(_IsoInputsReady);Jitcache;DataDisk;AmdFirmware">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device-suites" />
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=device-reboot" />
+  <ItemGroup>
+    <_DeviceImage Include="device;device-suites;device-reboot" />
+  </ItemGroup>
+  <Target Name="DeviceIso" DependsOnTargets="ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=%(_DeviceImage.Identity)" />
   </Target>
 </Project>

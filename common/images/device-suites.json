@@ -1,0 +1,10 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "device",
+  "description": "The device image booting its kernel suites at once: the device-like tier's (KernelDevice), where no one is at the menu.",
+  "menu": {
+    "timeout": 0,
+    "default": 2
+  },
+  "reload": false
+}

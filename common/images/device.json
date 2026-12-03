@@ -1,0 +1,42 @@
+{
+  "$schema": "./image.schema.json",
+  "description": "The device's USB stick (Hardware-Plan.md H1), its golden image, written with build/osnet-device.iso: a Limine menu, the host after 5 s, chosen with a USB keyboard. The data disk rides inside as a RAM disk (H4), and only the device images carry the GPU's firmware (OS-Plan.md D70). Every boot of the device runs the watchdogs (Remote-Diagnostics-Plan.md A7): no one is there to see a hang, and a reload from these boots carries watchdog= to the new one. The QEMU images stay without, for debuggers' pauses.",
+  "config": {
+    "watchdog": 10
+  },
+  "entries": [
+    {
+      "title": "os.net",
+      "extends": "run"
+    },
+    {
+      "title": "os.net kernel suites, then power off",
+      "description": "The suites without the tests that need what the device lacks or QEMU's own devices: the host's echo server and DNS, virtio's devices and q35's PCI layout. osnet-remote test runs the same list (common/tools/remote/SuitesRun.cs, DefaultWords): change both.",
+      "config": {
+        "test": true,
+        "app.OsNet.Tests.Answer": 42,
+        "test.hold": 20,
+        "tests": ["!pci.enumerates_q35", "!caps.refuse_what_is_taken", "!host.", "!ee.run_net"]
+      }
+    },
+    {
+      "title": "os.net reboot test",
+      "config": {
+        "test": true,
+        "tests": "time.",
+        "test.hold": 10,
+        "test.end": "reboot"
+      }
+    }
+  ],
+  "menu": {
+    "timeout": 5,
+    "default": 1
+  },
+  "dataDisk": "embedded",
+  "gpuFirmware": true,
+  "reload": true,
+  "machine": {
+    "device": true
+  }
+}

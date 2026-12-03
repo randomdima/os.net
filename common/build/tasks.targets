@@ -25,6 +25,9 @@
   <UsingTask TaskName="OsNetSums" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
     <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)Sums.cs" /></Task>
   </UsingTask>
+  <UsingTask TaskName="OsNetImageDefinition" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
+    <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)ImageDefinition.cs" /></Task>
+  </UsingTask>
   <UsingTask TaskName="OsNetGzip" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(OsNetTaskFactoryAssembly)">
     <Task><Code Type="Class" Language="cs" Source="$(OsNetTasksDir)Gzip.cs" /></Task>
   </UsingTask>

@@ -1,0 +1,8 @@
+{
+  "$schema": "./image.schema.json",
+  "description": "The system test's image (SystemTest, GpuTest, NetBench, the Venus tier): the normal boot without the admin service, so it adds nothing to the tiers' timings; the shell gives up after two failures, not three, and the UI stays at 100 % for the pixel checks (as test).",
+  "config": {
+    "Shell.MaxFailures": 2,
+    "display.scale": 100
+  }
+}

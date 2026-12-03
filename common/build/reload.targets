@@ -13,25 +13,23 @@
   <PropertyGroup>
     <ReloadDir>$(BuildDir)reload/</ReloadDir>
     <ReloadDisk>$(BuildDir)reload-disk.img</ReloadDisk>
-    <ReloadIso>$(BuildDir)osnet-reload.iso</ReloadIso>
     <ReloadDiskManifest>$(BuildDir)reload-disk.sha256sums</ReloadDiskManifest>
   </PropertyGroup>
 
-  <!-- The tier's stand-in for the device's golden stick (A8): its own boot starts the admin service, as the stick's does,
-       and its build ID covers the disk it carries, so it is not the run image's build. -->
-  <ItemGroup>
-    <BootIso Include="reload" Path="$(ReloadIso)" CommandLine="$(_HostCmdline)" Extra="$(Jitcache)" Disk="$(ReloadDisk)" DiskManifest="$(ReloadDiskManifest)" />
-  </ItemGroup>
-
-  <!-- On demand: build/reload/run, the run ISO's entry as a reload image. -->
-  <Target Name="ReloadImages" DependsOnTargets="RunIso" Inputs="$(RunIso);$(DataDiskManifest);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)run/SHA256SUMS">
-    <OsNetReloadImage StageDir="$(BuildDir)iso_root-run" Output="$(ReloadDir)run" DiskDir="$(DataDiskFiles)" />
+  <!-- The image named Image as a reload image, build/reload/NAME: its ISO's default entry. In BootImage's instance. -->
+  <Target Name="ReloadImage" DependsOnTargets="BootImage" Inputs="$(IsoPath);$(DataDiskManifest);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)$(ImageName)/SHA256SUMS">
+    <OsNetReloadImage StageDir="$(IsoStage)" Output="$(ReloadDir)$(ImageName)" DiskDir="$(DataDiskFiles)" />
   </Target>
 
-  <!-- On demand: build/reload/device, the device ISO's default entry: the run image's files plus the GPU's firmware,
+  <!-- On demand: build/reload/run, the run image as a reload image. -->
+  <Target Name="ReloadImages" DependsOnTargets="ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="ReloadImage" Properties="Image=run" />
+  </Target>
+
+  <!-- On demand: build/reload/device, the device image's default entry: the run image's files plus the GPU's firmware,
        /system/amdgpu-firmware.tar, which only device images carry (OS-Plan.md D70). A GPU bring-up is reloaded with it. -->
-  <Target Name="DeviceReloadImage" DependsOnTargets="DeviceIso" Inputs="$(DeviceIso);$(DataDiskManifest);$(OsNetTasksDir)ReloadImage.cs" Outputs="$(ReloadDir)device/SHA256SUMS">
-    <OsNetReloadImage StageDir="$(BuildDir)iso_root-device" Output="$(ReloadDir)device" DiskDir="$(DataDiskFiles)" />
+  <Target Name="DeviceReloadImage" DependsOnTargets="ImageInputs">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="ReloadImage" Properties="Image=device" />
   </Target>
 
   <!-- The tier's data disk, 256 MiB: the data disk's files, the run image at /reload/os.net, and two images the reload
@@ -72,8 +70,11 @@
     <RemoveDir Directories="$(_ReloadStage)" />
   </Target>
 
-  <Target Name="ReloadIso" DependsOnTargets="$(_IsoInputsReady);Jitcache;ReloadDisk">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Iso=reload" />
+  <!-- The tier's stand-in for the device's golden stick (common/images/reload.json), carrying the tier's disk. -->
+  <Target Name="ReloadIso" DependsOnTargets="ImageInputs;ReloadDisk">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=reload;ImageDisk=$(ReloadDisk);ImageDiskManifest=$(ReloadDiskManifest)">
+      <Output TaskParameter="TargetOutputs" PropertyName="ReloadIso" />
+    </MSBuild>
   </Target>
 
   <!-- The reload tier (common/tests/system/Reload.cs): the normal machine with serial, 3 GiB for the RAM disk and the
@@ -96,12 +97,14 @@
   <PropertyGroup>
     <Device Condition="'$(Device)' == ''">$(OSNET_DEVICE)</Device>
     <Loops Condition="'$(Loops)' == ''">3</Loops>
-    <_DeviceTestIso Condition="'$(Device)' == ''">DeviceIso</_DeviceTestIso>
   </PropertyGroup>
-  <Target Name="DeviceTest" DependsOnTargets="TestPrerequisites;Images;ReloadImages;$(_DeviceTestIso)">
+  <Target Name="DeviceTest" DependsOnTargets="TestPrerequisites;Images;ReloadImages">
+    <MSBuild Condition="'$(Device)' == ''" Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=device">
+      <Output TaskParameter="TargetOutputs" PropertyName="_DeviceIso" />
+    </MSBuild>
     <Exec Condition="'$(Device)' != ''" Command="$(QemuRunner) --loop=$(RemoteClient) --loops=$(Loops) --target=$(Device)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
-    <Exec Condition="'$(Device)' == ''" Command="$(_DeviceRun) --loop=$(RemoteClient) --loops=$(Loops) --timeout=3600 --log=$(BuildDir)screen-device-loop.log $(DeviceIso)"
+    <Exec Condition="'$(Device)' == ''" Command="$(_DeviceRun) --loop=$(RemoteClient) --loops=$(Loops) --timeout=3600 --log=$(BuildDir)screen-device-loop.log $(_DeviceIso)"
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 </Project>

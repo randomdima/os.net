@@ -16,6 +16,7 @@
 | `build/` | The host's programs outside .NET and their packages (`prerequisites.targets`), the fetches (`fetch.targets`), the build's tasks (C# files in `tasks/`, declared in `tasks.targets`), the images' targets (`image.targets`, imported by `OsNet.proj` after each layer's `layer.targets`), the test tiers (`tests.targets`); repository checks (`tools/tree-check.cs`: folder structure, layer references, Markdown links, the prerequisites' package lists) |
 | `tools/` | The QEMU runner (`qemu/`, `OsNet.Qemu`: the machine, interactive and test runs, the symbolised stack, the network tests' echo server; the system test builds its machine from it), the profile report (`profile-report/`) |
 | `tests/` | The system test (`system/`, `OsNet.SystemTest`): boots an image and drives its shells over serial |
+| `images/` | The images' definitions (Build-Plan.md M17): one JSON file per image, its boot entries' kernel command lines and what it carries, checked against `image.schema.json` |
 | `third_party/` | The Terminus console font (the nucleus's console and the host's text screen) |
 
 Doc names are unique in the repository and stay stable when a doc moves, so code cites them by name and ID (`OS-Plan.md D64`, `Tech-Debt C28`).

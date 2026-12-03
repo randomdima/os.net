@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "os.net image definition",
+  "description": "One image of os.net (Build-Plan.md M17): its boot entries' kernel command lines, what it carries and how QEMU boots it. Built with dotnet build -p:Image=NAME; read by common/build/tasks/ImageDefinition.cs, which checks the same rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "description": {
+      "type": "string",
+      "description": "What the image is for, and why its settings are what they are. Not inherited."
+    },
+    "extends": {
+      "type": "string",
+      "description": "An image in this folder merged under this one: objects by key, a key keeping its place; null removes a key; anything else replaces."
+    },
+    "config": { "$ref": "#/$defs/config" },
+    "entries": {
+      "type": ["array", "null"],
+      "description": "A Limine menu's entries; without them the image has one entry, its config. The image's config follows each entry's.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "extends": {
+            "type": "string",
+            "description": "An image without entries whose config this entry starts from."
+          },
+          "config": { "$ref": "#/$defs/config" }
+        }
+      }
+    },
+    "menu": {
+      "type": ["object", "null"],
+      "description": "Shows the entries as a menu: needed for more than one entry.",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": { "type": "integer", "minimum": 0, "description": "Seconds before the default entry boots (5)." },
+        "default": { "type": "integer", "minimum": 1, "description": "The entry booted at the timeout, from 1 (1)." }
+      }
+    },
+    "dataDisk": {
+      "enum": ["attached", "embedded"],
+      "description": "attached (the default): QEMU's virtio disk, given when it boots. embedded: the data disk inside the image, a RAM disk at /disk, for a machine without a disk (the device)."
+    },
+    "gpuFirmware": {
+      "type": "boolean",
+      "description": "Carry the AMD GPU's firmware (/system/amdgpu-firmware.tar; OS-Plan.md D70: device images only)."
+    },
+    "reload": {
+      "type": "boolean",
+      "description": "Also write the default entry as a reload image, build/reload/NAME, for osnet-remote reload, test and ensure."
+    },
+    "machine": {
+      "type": "object",
+      "description": "How osnet-qemu --image=NAME boots it; its own options override these.",
+      "additionalProperties": false,
+      "properties": {
+        "firmware": { "enum": ["bios", "uefi"] },
+        "gpu": { "enum": ["none", "2d", "venus"], "description": "venus needs KVM, a host GPU and QEMU's virtio-gpu-gl." },
+        "size": { "type": "string", "pattern": "^[0-9]+x[0-9]+$", "description": "The virtio display's preferred mode, WIDTHxHEIGHT." },
+        "smp": { "type": "integer", "minimum": 1 },
+        "device": { "type": "boolean", "description": "The device-like machine (Hardware-Plan.md §4): UEFI, 16 CPUs, 24 GiB, no serial, no disk." }
+      }
+    }
+  },
+  "$defs": {
+    "config": {
+      "type": ["object", "null"],
+      "description": "The kernel command line: each key a name the nucleus or the host reads (the host as configuration, Apps.Start for Apps:Start); nested objects join names with '.'. true writes the bare name, false and null leave it out, a list joins with ','. Each name is written once, in order.",
+      "additionalProperties": { "$ref": "#/$defs/value" }
+    },
+    "value": {
+      "anyOf": [
+        { "type": "string", "pattern": "^\\S*$" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "type": "array", "items": { "type": ["string", "number"] } },
+        { "type": "object", "additionalProperties": { "$ref": "#/$defs/value" } }
+      ]
+    }
+  }
+}
