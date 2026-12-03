@@ -15,17 +15,23 @@ using Microsoft.Build.Framework;
 /// </summary>
 /// <remarks>
 /// A content hash, not the commit: agents build and reload uncommitted trees, and two builds of one commit with different
-/// changes must not compare equal. The stamp goes first so that the entry's words keep their order after it.
+/// changes must not compare equal. The commit rides beside it as <c>image.source=</c>, outside the hash, so that a running
+/// image names where it came from. The stamps go first so that the entry's words keep their order after them.
 /// </remarks>
 public class OsNetImageBuild : Microsoft.Build.Utilities.Task
 {
     public const string Word = "image.build=";
+
+    public const string SourceWord = "image.source=";
 
     [Required] public string Conf { get; set; }
 
     [Required] public string StageDir { get; set; }
 
     public string DiskManifest { get; set; }
+
+    /// <summary>The commit the image is built from, with <c>+dirty</c> for uncommitted changes; none when empty.</summary>
+    public string Source { get; set; }
 
     private readonly Dictionary<string, string> _sums = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -61,7 +67,8 @@ public class OsNetImageBuild : Microsoft.Build.Utilities.Task
             }
             string indent = lines[commandLine].Substring(0, lines[commandLine].IndexOf("cmdline:", StringComparison.Ordinal));
             string words = string.Join(" ", lines[commandLine].Trim().Substring("cmdline:".Length)
-                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Where(w => !w.StartsWith(Word, StringComparison.Ordinal)));
+                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(w => !w.StartsWith(Word, StringComparison.Ordinal) && !w.StartsWith(SourceWord, StringComparison.Ordinal)));
             var text = new StringBuilder();
             foreach (string file in files.OrderBy(f => f, StringComparer.Ordinal))
                 text.Append(Sum(file)).Append("  ").Append(file).Append('\n');
@@ -69,7 +76,8 @@ public class OsNetImageBuild : Microsoft.Build.Utilities.Task
             string id;
             using (SHA256 sha = SHA256.Create())
                 id = Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(text.ToString()))).Substring(0, 16);
-            lines[commandLine] = (indent + "cmdline: " + Word + id + " " + words).TrimEnd();
+            string source = string.IsNullOrWhiteSpace(Source) ? "" : SourceWord + Source.Trim() + " ";
+            lines[commandLine] = (indent + "cmdline: " + Word + id + " " + source + words).TrimEnd();
             start = end - 1;
         }
         File.WriteAllLines(Conf, lines);

@@ -41,6 +41,7 @@ internal static class StatusReport
             {
                 kind = sample.ReloadBoot == 0 ? "golden" : "reloaded",
                 build = sample.ImageBuild,
+                source = sample.ImageSource,
                 reloadBoot = sample.ReloadBoot,
                 trial = new
                 {

@@ -226,7 +226,7 @@ namespace OsNet.Remote
             => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(address.Authority)))[..16];
 
         /// <summary>Which image a boot runs, from <c>/status</c>, or from the shell's <c>config</c> on an admin service older than A8.</summary>
-        internal sealed record Running(bool Golden, string Build, int ReloadBoot, string Trial, int TrialSecondsLeft)
+        internal sealed record Running(bool Golden, string Build, int ReloadBoot, string Trial, int TrialSecondsLeft, string Source = null)
         {
             public bool TrialOn => Trial == "on";
 
@@ -241,7 +241,8 @@ namespace OsNet.Remote
                 Dictionary<string, string> keys = ConfigLine().Matches(config.Replace("\r", "")).ToDictionary(
                     match => match.Groups["key"].Value.ToLowerInvariant(), match => match.Groups["value"].Value.Trim());
                 int boot = int.TryParse(keys.GetValueOrDefault("reload:boot"), NumberStyles.None, CultureInfo.InvariantCulture, out int n) ? n : 0;
-                return new Running(boot == 0, keys.GetValueOrDefault("image:build"), boot, boot == 0 ? "none" : "unknown", -1);
+                return new Running(boot == 0, keys.GetValueOrDefault("image:build"), boot, boot == 0 ? "none" : "unknown", -1,
+                    keys.GetValueOrDefault("image:source"));
             }
 
             /// <summary>From <c>/status</c>'s <c>image</c>; null from an admin service older than A8, which has none.</summary>
@@ -251,12 +252,13 @@ namespace OsNet.Remote
                     return null;
                 JsonElement trial = image.GetProperty("trial");
                 return new Running(image.GetProperty("kind").GetString() == "golden", image.GetProperty("build").GetString(),
-                    image.GetProperty("reloadBoot").GetInt32(), trial.GetProperty("state").GetString(), trial.GetProperty("secondsLeft").GetInt32());
+                    image.GetProperty("reloadBoot").GetInt32(), trial.GetProperty("state").GetString(), trial.GetProperty("secondsLeft").GetInt32(),
+                    image.TryGetProperty("source", out JsonElement source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null);
             }
 
             public override string ToString()
             {
-                string build = $"build {Build ?? "unknown (an image older than A8)"}";
+                string build = $"build {Build ?? "unknown (an image older than A8)"}, source {Source ?? "unknown (an image older than its image.source=)"}";
                 if (Golden)
                     return $"the machine's own image (golden), {build}";
                 string trial = Trial switch

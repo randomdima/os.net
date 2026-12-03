@@ -215,7 +215,11 @@
       <IsoExtra Condition="'$(ImageGpuFirmware)' == 'true'">$(Jitcache);$(AmdFirmwareArchive)</IsoExtra>
       <IsoDisk Condition="'$(_ImageDataDisk)' == 'embedded'">$([MSBuild]::ValueOrDefault('$(ImageDisk)', '$(DataDisk)'))</IsoDisk>
       <IsoBuildManifest>$([MSBuild]::ValueOrDefault('$(ImageDiskManifest)', '$(DataDiskManifest)'))</IsoBuildManifest>
+      <IsoSourceInput Condition="Exists('$(ImageSourceFile)')">$(ImageSourceFile)</IsoSourceInput>
     </PropertyGroup>
+    <ReadLinesFromFile Condition="'$(IsoSourceInput)' != ''" File="$(IsoSourceInput)">
+      <Output TaskParameter="Lines" PropertyName="IsoSource" />
+    </ReadLinesFromFile>
     <OsNetLimineConf Condition="'$(Image)' != 'train' and '$(_ImageMenu)' != 'true'" Template="$(LimineTemplate)"
                      CommandLine="@(_ImageEntry->'%(CommandLine)')" Output="$(IsoConf)" />
     <OsNetLimineConf Condition="'$(Image)' != 'train' and '$(_ImageMenu)' == 'true'" Template="$(LimineTemplate)" Entries="@(_ImageEntry)"
@@ -230,7 +234,7 @@
        apps and /system, the Limine configuration with a module line for each, the image's extra files in /system, and
        an embedded data disk compressed as /disks/disk0.img. Run after ImageInputs. -->
   <Target Name="BootImage" DependsOnTargets="_BootIso;_ImageFirmware;ImageItems;FetchLimine" Returns="$(IsoPath)"
-          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(ImageResolved);$(IsoExtra);$(IsoDisk);$(IsoBuildManifest);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs;$(OsNetTasksDir)ImageBuild.cs"
+          Inputs="$(KernelElf);@(RamdiskApp);@(SystemAssembly);$(ConsoleFont);@(LayoutFile);@(SystemFile);$(Metadata);$(FrameworkList);$(IsoConf);$(ImageResolved);$(IsoExtra);$(IsoDisk);$(IsoBuildManifest);$(IsoSourceInput);$(LimineDir)limine;$(MSBuildThisFileFullPath);$(OsNetTasksDir)LimineModules.cs;$(OsNetTasksDir)ImageBuild.cs"
           Outputs="$(IsoPath)">
     <ReadLinesFromFile File="$(FrameworkList)"><Output TaskParameter="Lines" ItemName="_IsoFramework" /></ReadLinesFromFile>
     <RemoveDir Directories="$(IsoStage)" />
@@ -242,7 +246,7 @@
     <OsNetGzip Condition="'$(IsoDisk)' != ''" Source="$(IsoDisk)" Destination="$(IsoStage)/disks/disk0.img" />
     <Copy SourceFiles="$(IsoConf)" DestinationFiles="$(IsoStage)/boot/limine/limine.conf" />
     <OsNetLimineModules Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" />
-    <OsNetImageBuild Condition="'$(IsoBuildManifest)' != ''" Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" DiskManifest="$(IsoBuildManifest)" />
+    <OsNetImageBuild Condition="'$(IsoBuildManifest)' != ''" Conf="$(IsoStage)/boot/limine/limine.conf" StageDir="$(IsoStage)" DiskManifest="$(IsoBuildManifest)" Source="$(IsoSource)" />
     <Copy SourceFiles="$(LimineDir)limine-bios.sys;$(LimineDir)limine-bios-cd.bin;$(LimineDir)limine-uefi-cd.bin" DestinationFolder="$(IsoStage)/boot/limine" />
     <Copy SourceFiles="$(LimineDir)BOOTX64.EFI" DestinationFolder="$(IsoStage)/EFI/BOOT" />
     <Exec Command="xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus -apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(IsoStage) -o $(IsoPath)" />
@@ -250,7 +254,29 @@
   </Target>
 
   <!-- What every image is built from, in the build's own instance: a target that asks BootImage for an image depends on it. -->
-  <Target Name="ImageInputs" DependsOnTargets="KernelElf;Metadata;DataDisk;FetchLimine;Jitcache" />
+  <Target Name="ImageInputs" DependsOnTargets="KernelElf;Metadata;DataDisk;FetchLimine;Jitcache;_ImageSource" />
+
+  <!-- The commit the images are built from, "+dirty" when tracked files differ from it, "unknown" outside a git checkout:
+       ImageSourceFile, rewritten only when it changes, so a new commit restages the images (not the training ISO) and
+       stamps them anew, while edits on a dirty tree do not. -->
+  <PropertyGroup>
+    <ImageSourceFile>$(BuildDir)image-source.txt</ImageSourceFile>
+  </PropertyGroup>
+  <Target Name="_ImageSource">
+    <Exec Command="git rev-parse --short=12 HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" EchoOff="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_SourceCommit" />
+      <Output TaskParameter="ExitCode" PropertyName="_SourceExit" />
+    </Exec>
+    <Exec Condition="'$(_SourceExit)' == '0'" Command="git status --porcelain --untracked-files=no" ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_SourceChanges" />
+    </Exec>
+    <PropertyGroup>
+      <_Source>unknown</_Source>
+      <_Source Condition="'$(_SourceExit)' == '0'">$(_SourceCommit)</_Source>
+      <_Source Condition="'$(_SourceExit)' == '0' and '$(_SourceChanges)' != ''">$(_SourceCommit)+dirty</_Source>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(ImageSourceFile)" Lines="$(_Source)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
 
   <Target Name="TrainIso" DependsOnTargets="KernelElf;Metadata;DataDisk;FetchLimine">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=train" />

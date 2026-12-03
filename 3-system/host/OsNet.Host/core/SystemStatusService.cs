@@ -32,6 +32,7 @@ namespace OsNet.Host
                 NetworkUp = networkUp,
                 NetworkAddress = networkUp ? IPv4.Format(network.Address) : null,
                 ImageBuild = configuration["image:build"],
+                ImageSource = configuration["image:source"],
                 ReloadBoot = configuration.GetValue("reload:boot", 0),
                 TrialSeconds = configuration.GetValue("reload:trial", 0),
                 TrialSecondsLeft = Nucleus.ReloadTrial(),

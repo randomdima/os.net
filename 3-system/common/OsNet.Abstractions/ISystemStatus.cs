@@ -47,6 +47,12 @@ namespace OsNet.Apps
         /// </summary>
         public string ImageBuild { get; init; }
 
+        /// <summary>
+        /// The commit the running image was built from, its boot entry's <c>image.source=</c>, with <c>+dirty</c> when the
+        /// tree had uncommitted changes; null for an image built before that stamp.
+        /// </summary>
+        public string ImageSource { get; init; }
+
         /// <summary>Reloads since the firmware started the machine (<c>reload.boot=</c>): 0 for the bootloader's own image, the stick's on the device.</summary>
         public int ReloadBoot { get; init; }
 
