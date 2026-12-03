@@ -128,6 +128,7 @@ Each stage keeps the build working and is committed when its gate is green.
 - Whether the three ISOs stay three (Tech-Debt B8 is independent of this plan).
 - Whether a short wrapper (a shell alias, a `Directory.Build.rsp` with logger defaults) is worth having for the long `-t:`/`-p:` command lines.
 - Whether Blazor Native's own `make pack` follows; it is that project's decision.
+- **A spike for later (the user, 2026-12-03): a plain C# build script in front of MSBuild.** The user finds the build's surface janky: the `-t:`/`-p:` vocabulary, the console loggers (the terminal logger hides the build's own messages, so `Directory.Build.rsp` turns it off and the classic logger prints a line per project), and the closing image list squeezed into MSBuild messages. The spike would try a single-file C# program (`dotnet run --file`, as `tree-check.cs`) as the one front door: `build`, `build IMAGE`, `run IMAGE`, `test TIER`, `device …`, with output written for people (what was built, where, how to run it) while MSBuild keeps the graph, incrementality and the tasks underneath. Questions it answers: whether it stays a thin driver or starts duplicating the graph; how tiers and the agents' recipes move to it; what a failure looks like through it; whether it replaces `osnet-qemu`'s and `osnet-remote`'s building of images. Not started; nothing changes until the user asks.
 
 ## 9. M17 — images as JSON definitions
 
