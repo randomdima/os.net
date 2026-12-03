@@ -10,6 +10,7 @@
     <Compile Include="../../host/OsNet.Host/io/ReachabilityWatch.cs" Link="Host/ReachabilityWatch.cs" />
     <Compile Include="../../host/OsNet.Host/apps/SupervisedApp.cs" Link="Host/SupervisedApp.cs" />
     <Compile Include="../../host/OsNet.Host/input/InputService.cs" Link="Host/InputService.cs" />
+    <Compile Include="../../host/OsNet.Host/input/VirtualHid.cs" Link="Host/VirtualHid.cs" />
   </ItemGroup>
 
   <ItemGroup>

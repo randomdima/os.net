@@ -39,6 +39,12 @@ namespace OsNet.Host
 
         public string Layout => _layout.Name;
 
+        /// <summary>The layout keys type through now (the virtual HID finds a character's key in it).</summary>
+        internal KeyboardLayout KeyboardLayout => _layout;
+
+        /// <summary>The screen's size in pixels, which absolute pointers span.</summary>
+        internal (int Width, int Height) ScreenSize => mode();
+
         /// <summary>The app holding the screen (ScreenService.Owner); 0 when unknown.</summary>
         public Func<int> ScreenOwner { get; init; } = () => 0;
 

@@ -20,11 +20,13 @@ namespace OsNet.Qemu
                 dotnet run --project common/tools/qemu -- [options] [image.iso]
 
               --uefi               OVMF instead of SeaBIOS ($OVMF overrides where it is found)
-              --gpu=2d|venus       virtio-vga, or virtio-gpu-gl with Venus (--hostmem=SIZE, default 1G); standard VGA otherwise
+              --gpu=2d|venus       virtio-vga, or virtio-gpu-gl with Venus (--hostmem=SIZE, default 1G); standard VGA otherwise;
+                                   --size=WxH: the virtio display's preferred mode (QEMU's 1280x800 otherwise)
               --smp=N              CPUs (4)
               --disk=FILE          the data disk; with no image, build/osnet-disk.img
               --gdb                start paused, with the GDB stub on :1234
               --tcg                QEMU's emulator even where KVM is usable
+              --headless           (interactive) no window: the screen on VNC localhost:5900, as without a gtk display
               --device             the device-like machine (Hardware-Plan.md §4): UEFI, 16 CPUs, 24 GiB, no serial
                                    port, no i8042, no disk (the image brings its own as a RAM disk), virtio-net for
                                    the device's NIC, 2560x1440; --smp overrides the CPUs
@@ -145,7 +147,7 @@ namespace OsNet.Qemu
                 return 0;
             }
             string[] known = ["test", "uefi", "gdb", "smp", "timeout", "log", "symbols", "disk", "keep-disk-writes", "gpu", "hostmem", "tcg", "echo", "symbolize", "device", "expect", "remote", "swap",
-                "loop", "loops", "target"];
+                "loop", "loops", "target", "headless", "size"];
             string unknown = options.Keys.FirstOrDefault(k => !known.Contains(k));
             string gpuOption = options.GetValueOrDefault("gpu");
             string expect = options.GetValueOrDefault("expect", "poweroff");
@@ -208,6 +210,7 @@ namespace OsNet.Qemu
                 Uefi = device || options.ContainsKey("uefi"),
                 Gpu = gpu,
                 HostMem = options.GetValueOrDefault("hostmem", "1G"),
+                DisplaySize = options.GetValueOrDefault("size"),
                 Disk = disk,
                 KeepDiskWrites = !test || options.ContainsKey("keep-disk-writes"),
                 HttpPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_HTTP_PORT") ?? "8080", CultureInfo.InvariantCulture)
@@ -239,7 +242,7 @@ namespace OsNet.Qemu
 
             using EchoServer echo = options.TryGetValue("echo", out string port) ? EchoServer.Start(int.Parse(port, CultureInfo.InvariantCulture), Console.Out) : null;
             return loopClient != null ? RunLoop(machine, args, options, log, new DeviceLoop(new RemoteClient(loopClient, machine.AdminPort), loops))
-                : test ? RunTest(machine, args, options, log, expect) : RunInteractive(gpu, args);
+                : test ? RunTest(machine, args, options, log, expect) : RunInteractive(gpu, args, options.ContainsKey("headless"));
         }
 
         /// <summary>
@@ -305,13 +308,14 @@ namespace OsNet.Qemu
         }
 
         /// <summary>QEMU in this terminal: its serial console on stdio, its window (or VNC), its exit status.</summary>
-        private static int RunInteractive(Gpu gpu, List<string> args)
+        private static int RunInteractive(Gpu gpu, List<string> args, bool headless)
         {
             // A QEMU without its GUI modules (e.g. Fedora's qemu-system-x86-core alone, as in a Toolbx) falls back to VNC silently.
             string displays = Capture([QemuMachine.Program, "-display", "help"]);
-            if (!displays.Split('\n').Any(line => line.Trim() is "gtk" or "sdl"))
+            if (headless || !displays.Split('\n').Any(line => line.Trim() is "gtk" or "sdl"))
             {
-                Console.Error.WriteLine("qemu: no gtk/sdl display in this QEMU (install qemu-ui-gtk); screen on VNC localhost:5900, serial console here");
+                Console.Error.WriteLine(headless ? "qemu: headless; screen on VNC localhost:5900, serial console here"
+                    : "qemu: no gtk/sdl display in this QEMU (install qemu-ui-gtk); screen on VNC localhost:5900, serial console here");
                 args.AddRange(["-display", gpu == Gpu.Venus ? "egl-headless" : "none", "-vnc", "127.0.0.1:0"]);
             }
             else if (gpu == Gpu.Venus)
@@ -402,7 +406,7 @@ namespace OsNet.Qemu
                                     () => DumpScreen(monitor, screenDump), screen, Console.Out);
                                 if (adminFailure == null && options.TryGetValue("remote", out string client))
                                 {
-                                    var remote = new RemoteCheck(client, machine.AdminPort, options["swap"].Split(','), stem + ".remote-check.bin");
+                                    var remote = new RemoteCheck(client, machine.AdminPort, options["swap"].Split(','), stem + ".remote-check.bin", screen);
                                     adminFailure = remote.Run(Console.Out) is { } remoteFailure ? "osnet-remote: " + remoteFailure : null;
                                 }
                                 adminChecked = true;

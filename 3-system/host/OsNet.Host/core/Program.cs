@@ -58,8 +58,11 @@ namespace OsNet.Host
             builder.Services.AddHostedService(services => services.GetRequiredService<TerminalService>());
             builder.Services.AddSingleton<ScreenService>();
             builder.Services.AddSingleton<ScreenCapture>();
+            // A pointer spans the GPU's display, else the console's firmware framebuffer, which the device shows until the AMD driver runs.
             builder.Services.AddSingleton(services => new InputService(() => services.GetRequiredService<ScreenService>().IsLent,
-                () => services.GetRequiredService<ScreenService>().Mode, Nucleus.ConsoleType)
+                () => services.GetRequiredService<ScreenService>().Mode is { Width: > 0 } mode ? mode
+                    : services.GetRequiredService<TerminalService>().Framebuffer is { } console ? (console.Width, console.Height) : (0, 0),
+                Nucleus.ConsoleType)
             {
                 InitialLayout = builder.Configuration["Input:Layout"],
                 ScreenOwner = () => services.GetRequiredService<ScreenService>().Owner,
@@ -67,6 +70,7 @@ namespace OsNet.Host
                 ReturnRequested = () => services.GetRequiredService<ScreenService>().Back(),
             });
             builder.Services.AddSingleton<OsNet.Drivers.Input.IInputSink>(services => services.GetRequiredService<InputService>());
+            builder.Services.AddSingleton(services => new VirtualHid(services.GetRequiredService<InputService>(), line => Nucleus.Log(line + "\n")));
             builder.Services.AddSingleton<InputDevices>();
             builder.Services.AddHostedService(services => services.GetRequiredService<InputDevices>());
             builder.Services.AddSingleton<PointerCursorService>();

@@ -39,6 +39,11 @@ namespace OsNet.Qemu
 
         public string Memory { get; init; } = "512M";
 
+        /// <summary>The virtio-gpu display's preferred size, <c>WxH</c> (QEMU's default 1280x800 when null).</summary>
+        public string DisplaySize { get; init; }
+
+        private string DisplayOptions => DisplaySize?.Split('x') is [string width, string height] ? $",xres={width},yres={height}" : "";
+
         public string Smp { get; init; } = "4";
 
         public bool Uefi { get; init; }
@@ -149,11 +154,11 @@ namespace OsNet.Qemu
                                "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"]);
             }
             if (Gpu == Gpu.TwoD)
-                args.AddRange(["-vga", "none", "-device", "virtio-vga,disable-legacy=on"]);
+                args.AddRange(["-vga", "none", "-device", $"virtio-vga,disable-legacy=on{DisplayOptions}"]);
             else if (Gpu == Gpu.Venus)
             {
                 args.AddRange(["-object", $"memory-backend-memfd,id=ram,size={Memory}", "-vga", "none",
-                               "-device", $"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={HostMem}"]);
+                               "-device", $"virtio-gpu-gl-pci,blob=true,venus=true,hostmem={HostMem}{DisplayOptions}"]);
             }
             if (Uefi)
                 args.AddRange(["-bios", FindOvmf() ?? throw new InvalidOperationException("no OVMF firmware found; set OVMF=<path>")]);

@@ -167,7 +167,7 @@ The PS/2 mouse is not a stage unless the open decision adds it.
   - A key's release goes only where its press went. A queue that stops receiving gets releases for the keys still down, and their physical releases later go nowhere.
   - Each app gets an `IInput` facade whose queues close with the app.
 - **Routing simplification:** U2 routes to the newest queue while the screen is lent, not to the lease's own holder. One app shows UI at a time, and a Vulkan swapchain's lease belongs to the front end. U5 ties them exactly.
-- **Shell:** `input` shows the counters; `input send key USAGE [CHAR]` and `input send click X Y` post events as a driver would.
+- **Shell:** `input` shows the counters; `input send key USAGE [CHAR]` and `input send click X Y` post events to the port directly. Since GPU-Device-Plan.md R12 the virtual HID (`input key|type|move|click|…`, `POST /input`, `osnet-remote key|type|move|click|wheel|input`) delivers through `IInputSink` as a driver does, modifiers, layout and pointer state included (Engineering-Notes.md, "Input").
 - **Tests:**
   - **In the guest:** in the GPU suite, `3-system/input/tests/apps/InputEcho` takes the screen, and a key and a click posted from the shell arrive as their five events.
   - **Host tests** (`InputServiceTests`) cover routing, releases on a focus change, and overflow. They caught a stray release reaching the new queue, now fixed.

@@ -15,14 +15,15 @@ namespace OsNet.Qemu
     /// run as an agent runs it, through the forwarded admin port. <c>status</c>; <c>exec</c> of a command and of one that
     /// fails; a file <c>put</c>, read back with <c>get</c> and removed, and one refused outside <c>/disk</c>; <c>log --follow</c>
     /// seeing a line that an <c>exec</c> logs; and the app swap: two builds of an app, uploaded and run one after the other
-    /// on one boot, each answering with its own code, each instance unloaded after; <c>screen</c> saving a PNG; and
-    /// <c>exec "gpu firmware"</c> reading the device image's GPU firmware; and <c>exec "gpu amd dry-run --queues"</c>
+    /// on one boot, each answering with its own code, each instance unloaded after; <c>screen</c> saving a PNG; the
+    /// virtual HID typing a command into the console, read back from the screen; <c>exec "gpu firmware"</c> reading the device image's GPU firmware; and <c>exec "gpu amd dry-run --queues"</c>
     /// running the AMD driver's sequence, engines and queues, against its model with that firmware.
     /// </summary>
     /// <param name="client">osnet-remote.dll, run with this process's dotnet.</param>
     /// <param name="swapApps">The app's two builds (4-apps/web/tests/apps/SwapApp, SwapAppChanged): one assembly name, other code.</param>
     /// <param name="scratch">A file name this check may write and its <c>.back</c> beside it; both deleted after.</param>
-    public sealed partial class RemoteCheck(string client, int port, string[] swapApps, string scratch)
+    /// <param name="text">Reads the console's text from a screen capture.</param>
+    public sealed partial class RemoteCheck(string client, int port, string[] swapApps, string scratch, ScreenText text)
     {
         private readonly RemoteClient remote = new(client, port);
 
@@ -44,7 +45,7 @@ namespace OsNet.Qemu
             try
             {
                 return CheckStatus(report) ?? CheckExec(token) ?? CheckFiles(report) ?? CheckFollow(token) ?? CheckSwap(report) ?? CheckScreen(report)
-                       ?? CheckFirmware(report) ?? CheckGpuDryRun(report);
+                       ?? CheckInput(token, report) ?? CheckFirmware(report) ?? CheckGpuDryRun(report);
             }
             finally
             {
@@ -62,6 +63,45 @@ namespace OsNet.Qemu
             report.WriteLine($"qemu: osnet-remote: {screen.Output.Trim()}");
             PngImage image = PngImage.DecodePng(File.ReadAllBytes(scratch));
             return (image.Width, image.Height) == (1280, 720) ? null : $"screen --scale=2: a PNG of {image.Width}x{image.Height}";
+        }
+
+        /// <summary>
+        /// The virtual HID (GPU-Device-Plan.md R12) as an agent drives it: <c>type</c> and <c>key enter</c> run a command in
+        /// the console's shell, whose output is then read back from <c>screen</c>'s PNG; <c>move</c> answers where the pointer
+        /// went; a character the layout lacks is refused (exit 1); and the log marks the events as injected.
+        /// </summary>
+        private string CheckInput(string token, TextWriter report)
+        {
+            string mark = $"hid-{token}";
+            RemoteClient.Result type = Client("type", $"echo {mark}");
+            if (type.ExitCode != 0 || !type.Output.StartsWith("input: typed ", StringComparison.Ordinal))
+                return type.Describe("type");
+            RemoteClient.Result enter = Client("key", "enter");
+            if (enter.ExitCode != 0 || enter.Output != "input: key enter: 2 events injected\n")
+                return enter.Describe("key enter");
+            string lines = "";
+            for (int attempt = 0; attempt < 10 && !lines.Split('\n').Contains(mark); attempt++)
+            {
+                Thread.Sleep(500);
+                RemoteClient.Result screen = Client("screen", scratch);
+                if (screen.ExitCode != 0)
+                    return screen.Describe("screen");
+                lines = text.Read(PngImage.DecodePng(File.ReadAllBytes(scratch)));
+            }
+            if (!lines.Split('\n').Contains(mark))
+                return $"type, key enter: the screen never showed the echoed line \"{mark}\": {lines.Trim().Split('\n')[^1]}";
+            RemoteClient.Result move = Client("move", "1000", "600");
+            if (move.ExitCode != 0 || move.Output != "input: pointer at 1000,600\n")
+                return move.Describe("move");
+            RemoteClient.Result refused = Client("type", "€");
+            if (refused.ExitCode != 1 || !refused.Output.StartsWith("input: refused: layout us has no key for '€'", StringComparison.Ordinal))
+                return refused.Describe("type of a character the layout lacks (exit 1 expected)");
+            RemoteClient.Result log = Client("log");
+            if (log.ExitCode != 0 || !log.Output.Contains("input: injected: key 0x28 down, key 0x28 up\n", StringComparison.Ordinal)
+                || !log.Output.Contains("input: injected: pointer to 1000,600\n", StringComparison.Ordinal))
+                return "log: the injected events are not logged as such";
+            report.WriteLine($"qemu: osnet-remote: type \"echo {mark}\", key enter: the screen shows \"{mark}\"; move: {move.Output.Trim()}");
+            return null;
         }
 
         /// <summary>

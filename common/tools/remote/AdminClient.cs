@@ -117,9 +117,16 @@ namespace OsNet.Remote
         /// <c>POST /shell</c>: <paramref name="commands"/> in one session, their output handed to <paramref name="output"/>
         /// as it arrives. Returns the whole output.
         /// </summary>
-        public async Task<string> ShellAsync(IEnumerable<string> commands, Action<string> output, CancellationToken cancellationToken)
+        public Task<string> ShellAsync(IEnumerable<string> commands, Action<string> output, CancellationToken cancellationToken)
+            => PostLinesAsync("shell", commands, output, cancellationToken);
+
+        /// <summary><c>POST /input</c>: the virtual HID's event lines, injected in order; their answers as <see cref="ShellAsync"/>'s.</summary>
+        public Task<string> InputAsync(IEnumerable<string> events, Action<string> output, CancellationToken cancellationToken)
+            => PostLinesAsync("input", events, output, cancellationToken);
+
+        private async Task<string> PostLinesAsync(string route, IEnumerable<string> lines, Action<string> output, CancellationToken cancellationToken)
         {
-            var request = new HttpRequestMessage(HttpMethod.Post, "shell") { Content = new StringContent(string.Join('\n', commands), Encoding.UTF8) };
+            var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = new StringContent(string.Join('\n', lines), Encoding.UTF8) };
             using HttpResponseMessage response = await SendAsync(request, cancellationToken);
             using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken), Encoding.UTF8);
             var all = new StringBuilder();

@@ -37,6 +37,18 @@ namespace OsNet.Remote
                                            its deps.json lists go to /disk/apps; a running instance is stopped first,
                                            then `run APP ARG...` (--start: `start`) on the machine, its output streamed;
                                            exit 1 when the app exits with other than 0
+              key [--down|--up] CHORD...   the virtual keyboard (GPU-Device-Plan.md R12): each CHORD (keys joined by +, each
+                                           a name such as enter, tab, esc, up, f5, ctrl, shift, alt, altgr, meta; 0xUSAGE;
+                                           or a character) pressed and released in turn, routed as a plugged-in keyboard's
+                                           (to the app holding the screen; ctrl+alt+backspace takes it back)
+              type TEXT...                 the words typed through the machine's layout; \n is Enter, \t Tab
+              move [--by] X Y              the virtual pointer to pixel X,Y of the screen (--by: moved by X,Y)
+              click [X Y] [BUTTON]         a click (left, right, middle, back, forward; default left), at X,Y if given
+              wheel DY [DX]                wheel notches, positive down and right
+              input [SCRIPT|-]             a script's event lines (key CHORD [down|up], type TEXT, move X Y, move-by DX DY,
+                                           click [X Y] [BUTTON], button BUTTON down|up, wheel DY [DX], wait MS; # comments),
+                                           from a file or standard input, injected in order in one request. The input
+                                           commands print each line's answer; exit 1 when one was refused
               wait [--new-boot=ID] [--timeout=S]
                                            until the service answers (with a boot ID other than ID); prints the boot ID;
                                            S defaults to 120
@@ -137,6 +149,12 @@ namespace OsNet.Remote
                 "put" => await PutAsync(client, Positional(arguments, 2, 2, "put LOCAL REMOTE"), none),
                 "get" => await GetAsync(client, Positional(arguments, 1, 2, "get REMOTE [LOCAL]"), none),
                 "rm" => await RemoveAsync(client, Positional(arguments, 1, 1, "rm REMOTE"), none),
+                "key" => await InputAsync(client, KeyEvents(Allowed(options, "down", "up"), Positional(arguments, 1, int.MaxValue, "key [--down|--up] CHORD...")), none),
+                "type" => await InputAsync(client, [TypeEvent(Positional(arguments, 1, int.MaxValue, "type TEXT..."))], none),
+                "move" => await InputAsync(client, [$"{(Allowed(options, "by").ContainsKey("by") ? "move-by" : "move")} {string.Join(' ', Positional(arguments, 2, 2, "move [--by] X Y"))}"], none),
+                "click" => await InputAsync(client, [$"click {string.Join(' ', Positional(arguments, 0, 3, "click [X Y] [BUTTON]"))}".TrimEnd()], none),
+                "wheel" => await InputAsync(client, [$"wheel {string.Join(' ', Positional(arguments, 1, 2, "wheel DY [DX]"))}"], none),
+                "input" => await InputAsync(client, await ScriptAsync(Positional(arguments, 0, 1, "input [SCRIPT|-]")), none),
                 "screen" => await ScreenAsync(client, Allowed(options, "scale"), Positional(arguments, 0, 1, "screen [--scale=N] [LOCAL]"), none),
                 "run" => await RunAppAsync(client, Allowed(options, "start").ContainsKey("start"), Positional(arguments, 1, int.MaxValue, "run [--start] APP [ARG...]"), none),
                 "wait" => await WaitAsync(client, Allowed(options, "new-boot", "timeout"), none),
@@ -268,6 +286,50 @@ namespace OsNet.Remote
                 return ExitCodes.Ok;
             Console.Error.WriteLine($"osnet-remote: the shell reported a failure: {failure.Trim()}");
             return ExitCodes.Failed;
+        }
+
+        /// <summary>The virtual HID's event lines (GPU-Device-Plan.md R12), injected in order by <c>POST /input</c>; exit 1 when a line was refused.</summary>
+        private static async Task<int> InputAsync(AdminClient client, IReadOnlyList<string> events, CancellationToken cancellationToken)
+        {
+            if (events.Count == 0)
+                throw new RemoteFailure(ExitCodes.Usage, "no event lines");
+            string output = await client.InputAsync(events, Write, cancellationToken);
+            string failure = ShellVerdict.Failure(Lines(output));
+            if (failure == null)
+                return ExitCodes.Ok;
+            Console.Error.WriteLine($"osnet-remote: the input was refused: {failure.Trim()}");
+            return ExitCodes.Failed;
+        }
+
+        /// <summary>Each chord pressed and released in turn; <c>--down</c> or <c>--up</c> only presses or releases them.</summary>
+        private static string[] KeyEvents(Dictionary<string, string> options, string[] chords)
+        {
+            if (options.ContainsKey("down") && options.ContainsKey("up"))
+                throw new RemoteFailure(ExitCodes.Usage, "--down or --up, not both");
+            string hold = options.ContainsKey("down") ? " down" : options.ContainsKey("up") ? " up" : "";
+            return chords.Select(chord => $"key {chord}{hold}").ToArray();
+        }
+
+        /// <summary>
+        /// The words as one text to type: a newline in them becomes the machine's <c>\n</c> and a space at either end
+        /// <c>\s</c>, since the machine's shell trims its lines; other backslash escapes pass through.
+        /// </summary>
+        internal static string TypeEvent(string[] words)
+        {
+            string text = string.Join(' ', words).Replace("\r", "").Replace("\n", "\\n");
+            string core = text.Trim(' ');
+            int leading = core.Length == 0 ? text.Length : text.Length - text.TrimStart(' ').Length;
+            int trailing = core.Length == 0 ? 0 : text.Length - text.TrimEnd(' ').Length;
+            return "type " + string.Concat(Enumerable.Repeat("\\s", leading)) + core + string.Concat(Enumerable.Repeat("\\s", trailing));
+        }
+
+        /// <summary>A script's event lines, from a file or standard input (<c>-</c>, or none given); <c>#</c> starts a comment line.</summary>
+        private static async Task<string[]> ScriptAsync(string[] arguments)
+        {
+            string text = arguments.Length == 0 || arguments[0] == "-" ? await Console.In.ReadToEndAsync()
+                : File.Exists(arguments[0]) ? await File.ReadAllTextAsync(arguments[0])
+                : throw new RemoteFailure(ExitCodes.Usage, $"{arguments[0]}: no such file");
+            return Lines(text).Select(line => line.Trim()).Where(line => line.Length != 0 && line[0] != '#').ToArray();
         }
 
         private static async Task<int> PutAsync(AdminClient client, string[] arguments, CancellationToken cancellationToken)

@@ -27,6 +27,10 @@ const string Usage = """
            &errors=mark        on the live log: every line, the errors' entries as those events
       POST /shell              the body's command line (or lines) in a session of the host's shell; the output streams
       GET  /shell/ws           a WebSocket: one interactive session, a text message per line typed, its output back
+      POST /input              the virtual keyboard and pointer: the body's lines, one event command each (key CHORD
+                               [down|up], type TEXT, move X Y, move-by DX DY, click [X Y] [BUTTON], button BUTTON
+                               down|up, wheel DY [DX], wait MS), injected in order as the shell's `input` does;
+                               a line's answer streams; the log marks every event injected
       PUT  /files/PATH         the body written to /PATH, under /disk only; answers its bytes and SHA-256 as JSON
       GET  /files/PATH         the file /PATH;  DELETE /files/PATH  removes it, under /disk only
       GET  /screen?scale=N     what the display shows, as a PNG, read from the memory scanned out; scale 2 to 8 gives
@@ -213,6 +217,37 @@ app.MapPost("/shell", async context =>
     try
     {
         await ShellCommands.RunAsync(shell, commands, async (_, text) =>
+        {
+            await context.Response.WriteAsync(text, stopping);
+            await context.Response.Body.FlushAsync(stopping);
+        }, stopping);
+    }
+    catch (OperationCanceledException)
+    {
+    }
+    catch (Exception e) when (!stopping.IsCancellationRequested)
+    {
+        await context.Response.WriteAsync($"shell: {e.Message}\n", stopping);
+    }
+});
+
+// The virtual HID (GPU-Device-Plan.md R12): each line is the shell's `input LINE`, all in one session so they keep their order.
+app.MapPost("/input", async context =>
+{
+    string body = await new StreamReader(context.Request.Body).ReadToEndAsync(context.RequestAborted);
+    string[] events = body.Split('\n').Select(line => line.Trim()).Where(line => line.Length != 0 && line[0] != '#').ToArray();
+    if (body.Length > MaxCommandCharacters || events.Length == 0)
+    {
+        await BadRequest(context, $"the body is event lines (at most {MaxCommandCharacters} characters): curl --data-binary 'key ctrl+alt+backspace' http://ADDRESS:PORT/input");
+        return;
+    }
+    Console.WriteLine($"admin: input: {events.Length} lines");
+    using CancellationTokenSource stoppingSource = Stopping(context);
+    CancellationToken stopping = stoppingSource.Token;
+    context.Response.ContentType = "text/plain; charset=utf-8";
+    try
+    {
+        await ShellCommands.RunAsync(shell, events.Select(line => "input " + line).ToArray(), async (_, text) =>
         {
             await context.Response.WriteAsync(text, stopping);
             await context.Response.Body.FlushAsync(stopping);

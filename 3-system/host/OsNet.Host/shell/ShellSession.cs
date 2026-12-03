@@ -20,7 +20,7 @@ namespace OsNet.Host
     /// </summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
         PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
-        ISystemStatus status, ReloadParticipants reload, TextReader reader = null, TextWriter writer = null)
+        VirtualHid virtualHid, ISystemStatus status, ReloadParticipants reload, TextReader reader = null, TextWriter writer = null)
     {
         public const string Prompt = "os.net> ";
 
@@ -78,7 +78,10 @@ namespace OsNet.Host
                     GpuCommands.Help(_output);
                     _output.WriteLine("  input       the input port: open queues, events delivered and unrouted; the devices");
                     _output.WriteLine("  input usb   also every USB device's interfaces and HID report descriptors");
-                    _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic key (HID usage) or click");
+                    _output.WriteLine("  input send key USAGE [CHAR] | click X Y   post a synthetic event to the input port, past the devices' state");
+                    _output.WriteLine("  input key CHORD [down|up]   the virtual HID: keys as a keyboard sends them (ctrl+alt+backspace, enter, a, 0x28)");
+                    _output.WriteLine("  input type TEXT             type through the layout (\\n Enter, \\t Tab, \\s space)");
+                    _output.WriteLine("  input move X Y | move-by DX DY | click [X Y] [BUTTON] | button BUTTON down|up | wheel DY [DX] | wait MS");
                     _output.WriteLine("  input layout [NAME]   the keyboard layout (us, de)");
                     _output.WriteLine("  net         the network's configuration and counters");
                     _output.WriteLine("  watchdog    the watchdogs: on or off, their passing checks, the hardware one's time left");
@@ -341,6 +344,11 @@ namespace OsNet.Host
         private void Input(string argument)
         {
             string[] words = (argument ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length > 0 && VirtualHid.IsCommand(words[0]))
+            {
+                _output.WriteLine(virtualHid.Run(argument));
+                return;
+            }
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             if (words.Length >= 3 && words[0] == "send" && words[1] == "key" && TryNumber(words[2], out int usage))
             {
@@ -370,7 +378,7 @@ namespace OsNet.Host
             bool usb = words is ["usb"];
             if (words.Length > 0 && !usb)
             {
-                _output.WriteLine("input: usage: input [usb | send key USAGE [CHAR] | send click X Y | layout [NAME]]");
+                _output.WriteLine("input: usage: input [usb | send key USAGE [CHAR] | send click X Y | layout [NAME]] | " + VirtualHid.Usage);
                 return;
             }
             _output.WriteLine($"input: {input.OpenQueues} queues open, {input.Delivered} events delivered, {input.Unrouted} unrouted; " +
