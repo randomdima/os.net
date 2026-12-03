@@ -28,7 +28,7 @@ namespace OsNet.Host
 
             public override void Start()
             {
-                _port = display.OpenPort();
+                Volatile.Write(ref _port, display.OpenPort());
                 if (display.Path == PresentPath.Copy)
                     owner.Terminal?.PauseConsole();
             }
@@ -45,7 +45,8 @@ namespace OsNet.Host
                     owner.Terminal?.ResumeConsole();
             }
 
-            public override ScreenCaptureResult? Capture(Span<uint> pixels, string source) => _port.Capture(pixels, source);
+            /// <remarks>A capture can come between the lease's registration and its <see cref="Start"/>: nothing to read yet.</remarks>
+            public override ScreenCaptureResult? Capture(Span<uint> pixels, string source) => Volatile.Read(ref _port)?.Capture(pixels, source);
 
             public override int Width => _port.Width;
             public override int Height => _port.Height;
