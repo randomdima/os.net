@@ -520,10 +520,10 @@ namespace OsNet.Drivers.Amd
         }
 
         /// <summary>
-        /// True (the default, as the 780M answered on 2026-12-03, GPU-Device-Plan.md §10, "R10 on the device"): after a mode-2
-        /// reset SDMA0 never fetches from its ring, however it is set up again; why is Tech-Debt S119's question.
+        /// True: after a mode-2 reset SDMA0 never fetches from its ring, however it is set up again, as the 780M looked before
+        /// the cleared doorbell aperture was found (GPU-Device-Plan.md §10, "R13a on the device"); for the fallback's tests.
         /// </summary>
-        public bool SdmaStallsAfterModeTwo { get; set; } = true;
+        public bool SdmaStallsAfterModeTwo { get; set; }
 
         /// <summary>Whether SDMA's soft reset brings back an engine <see cref="SdmaStallsAfterModeTwo"/> left stalled: the model's guess, false until the device says.</summary>
         public bool SdmaSoftResetRevives { get; set; }

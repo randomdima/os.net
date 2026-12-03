@@ -105,19 +105,19 @@ namespace OsNet.Kernel.HostTests
                     Assert.StartsWith("2 readings: graphics 45.1-61.5 °C, SoC 47.9-47.9 °C, gfxclk 2700-2700 MHz, activity mean 98 %", range.ToString());
                 }
 
-                // Stopped: SDMA and the CP halted, TMR and rings destroyed, nothing sent the PMFW, every register put back.
+                // Stopped: SDMA and the CP halted, the PMFW told PrepareMp1ForUnload, TMR and rings destroyed, every register put back.
                 Assert.False(model.TmrRegistered);
                 Assert.False(model.RingRegistered);
                 Assert.Equal("mailbox 0x30000", model.PspLog[^1]);
                 Assert.Equal(PspCommand.DestroyTmr, model.PspCommands[^1]);
-                Assert.Equal(SmuMessage.TransferTableSmu2Dram, model.SmuMessagesSent[^1].Message);
+                Assert.Equal(SmuMessage.PrepareMp1ForUnload, model.SmuMessagesSent[^1].Message);
                 GcRegisters g = model.Regs.Gc;
                 Assert.NotEqual(0u, model.Get(g.CP_ME_CNTL) & GcRegisters.CP_ME_CNTL__ME_HALT_MASK);
                 Assert.NotEqual(0u, model.Get(g.CP_MEC_CNTL) & GcRegisters.CP_MEC_CNTL__MEC_ME1_HALT_MASK);
                 Assert.NotEqual(0u, model.Get(g.SDMA_F32_CNTL(0)) & GcRegisters.SDMA_F32_CNTL__HALT_MASK);
                 Assert.Equal(0, model.KeptBlocks);
                 AssertPutBack(model);
-                Assert.Contains(log, l => l == "amdgpu: engines: stopped, leaving EnginesStopped");
+                Assert.Contains(log, l => l == "amdgpu: engines: stopped, leaving Unloaded");
             }
             finally
             {
@@ -148,7 +148,8 @@ namespace OsNet.Kernel.HostTests
                     "amdgpu: the TMR", "psp: SETUP_TMR", "psp: LOAD_IP_FW", "psp: AUTOLOAD_RLC", "smu: the PMFW's flags", "smu: GetDriverIfVersion", "smu: EnableGfxImu",
                     "smu: SetDriverDramAddrHigh", "gfx: the RLC's autoload", "gfxhub: VMID 0 page table", "gfx: golden settings", "gfx: constants", "gfx: the RLC's save/restore",
                     "gfx: the CP's micro engines", "sdma: 1 engine unhalted", "amdgpu: the engines' status", "amdgpu: engines running", "amdgpu: engines: stopping",
-                    "sdma: halt", "gfx: halt the CP", "psp: DESTROY_TMR", "psp: destroy the rings", "amdgpu: engines: stopped, leaving EnginesStopped", "amdgpu: putting back",
+                    "sdma: halt", "gfx: halt the CP", "smu: PrepareMp1ForUnload", "psp: DESTROY_TMR", "psp: destroy the rings", "amdgpu: engines: stopped, leaving Unloaded",
+                    "amdgpu: putting back",
                 ];
                 int at = 0;
                 foreach (string step in steps)
@@ -295,6 +296,7 @@ namespace OsNet.Kernel.HostTests
                 if (ringLeft)
                 {
                     AmdGpu first = AmdGpu.Start(model, _ => { }, Engines());
+                    first.StopMode = EngineStopMode.Destroy;
                     first.Dispose();
                     Assert.Equal(GpuHandOff.EnginesStopped, first.LeftBehind);
                     Assert.Equal(4096u, model.Get(model.Regs.Mp0.MP0_SMN_C2PMSG_71));
@@ -315,10 +317,9 @@ namespace OsNet.Kernel.HostTests
         }
 
         /// <summary>
-        /// Tech-Debt S114's try: a stop that unloads as amdgpu does (<c>PrepareMp1ForUnload</c> after the halts, before the
-        /// PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>) hands on <see cref="GpuHandOff.Unloaded"/>, which a start takes
-        /// only when asked to (<see cref="AmdGpuOptions.AfterUnload"/>), running the whole sequence again with no reset. In
-        /// the model, as amdgpu expects; the device decides.
+        /// Tech-Debt S114: a stop that unloads as amdgpu does (<c>PrepareMp1ForUnload</c> after the halts, before the PSP's
+        /// <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>; the default) hands on <see cref="GpuHandOff.Unloaded"/>, and the next
+        /// start runs the whole sequence again with no reset, as on the 780M (GPU-Device-Plan.md §10, "R13a on the device").
         /// </summary>
         [Theory]
         [InlineData(EngineStopMode.Unload)]
@@ -342,15 +343,7 @@ namespace OsNet.Kernel.HostTests
                 Assert.True(unload >= 0);
                 Assert.Equal(PspCommand.DestroyTmr, model.PspCommands[^1]);
 
-                BringUpStoppedException refused = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, Engines(GpuHandOff.Unloaded)));
-                Assert.Contains("--after-unload", refused.Message);
-
-                AmdGpuOptions after = Engines(GpuHandOff.Unloaded);
-                using (AmdGpu second = AmdGpu.Start(model, log.Add, new AmdGpuOptions
-                       {
-                           Engines = true, Firmware = after.Firmware, Previous = GpuHandOff.Unloaded, Timeouts = Fast, SystemMemoryBytes = AmdGpuTests.SystemMemoryBytes,
-                           AfterUnload = true,
-                       }))
+                using (AmdGpu second = AmdGpu.Start(model, log.Add, Engines(GpuHandOff.Unloaded)))
                 {
                     Assert.True(second.Engines.Running);
                     Assert.False(second.Engines.Reinitialised);
@@ -372,9 +365,8 @@ namespace OsNet.Kernel.HostTests
             var model = new AmdGpuModel { DestroyClearsRingSize = true };
             try
             {
-                using (AmdGpu.Start(model, _ => { }, Engines()))
-                {
-                }
+                using (AmdGpu first = AmdGpu.Start(model, _ => { }, Engines()))
+                    first.StopMode = EngineStopMode.Destroy;
                 BringUpStoppedException stopped = Assert.Throws<BringUpStoppedException>(() => AmdGpu.Start(model, _ => { }, Engines()));
                 Assert.Contains("GetDriverIfVersion: no answer", stopped.Message);
                 Assert.True(model.PmfwLost);
@@ -432,7 +424,7 @@ namespace OsNet.Kernel.HostTests
             }
         }
 
-        /// <summary>The PSP and the PMFW see only the closed lists (GPU-Device-Bringup.md §8), never PrepareMp1ForUnload, AllowGfxOff or AllowZstates.</summary>
+        /// <summary>The PSP and the PMFW see only the closed lists (GPU-Device-Bringup.md §8), never AllowGfxOff or AllowZstates; PrepareMp1ForUnload only from the stop.</summary>
         [Fact]
         public void OnlyTheClosedListsReachThePspAndThePmfw()
         {
@@ -442,9 +434,10 @@ namespace OsNet.Kernel.HostTests
                 using (AmdGpu gpu = AmdGpu.Start(model, _ => { }, Engines()))
                     gpu.ResetEngines();
                 Assert.Equal(1, model.ModeTwoResets);
+                Assert.Equal(SmuMessage.PrepareMp1ForUnload, Assert.Single(model.SmuMessagesSent, m => (uint)m.Message == 0x0C).Message);
                 Assert.All(model.PspCommands, c => Assert.True(Enum.IsDefined(c), c.ToString()));
                 Assert.All(model.SmuMessagesSent, m => Assert.True(Enum.IsDefined(m.Message), m.Message.ToString()));
-                uint[] never = [0x0C, 0x19, 0x25];
+                uint[] never = [0x19, 0x25];
                 Assert.DoesNotContain(model.SmuMessagesSent, m => never.Contains((uint)m.Message));
                 Assert.Empty(model.Violations);
             }

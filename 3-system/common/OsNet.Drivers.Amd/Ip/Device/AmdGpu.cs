@@ -241,7 +241,15 @@ namespace OsNet.Drivers.Amd
             ulong carveOutBytes = (ulong)memSize << 20;
             byte[] table = new MmIndexWindow(bar).Read(carveOutBytes - IpDiscoveryTable.OffsetFromTop, IpDiscoveryTable.ReservedBytes);
             if (!IpDiscoveryTable.HasSignature(table))
-                throw new BringUpStoppedException($"no discovery table at the carve-out's top (0x{BitConverter.ToUInt32(table):x8})");
+            {
+                // On the 780M, after a mode-2 reset the window reads the carve-out's top as all-ones until a platform reset
+                // (GPU-Device-Plan.md §10, "R13a on the device"); an unloaded earlier instance of this driver read the real
+                // table, which R1 captured, so it stands in.
+                if (_options.Previous != GpuHandOff.Unloaded || BitConverter.ToUInt32(table) != uint.MaxValue)
+                    throw new BringUpStoppedException($"no discovery table at the carve-out's top (0x{BitConverter.ToUInt32(table):x8})");
+                _log("  the window reads the carve-out's top as all-ones, as after a mode-2 reset since the platform's: the 780M's table R1 captured stands in");
+                table = SimulatedGpu.Discovery780m();
+            }
             Ip = IpSelection.Select(IpDiscoveryTable.Parse(table));
             foreach (string line in Ip.Lines)
                 _log($"  {line}");
@@ -344,6 +352,45 @@ namespace OsNet.Drivers.Amd
             }
             string sdma = engines.Queues?.Sdma.Unavailable is { } why ? "; SDMA0 out of use: " + why : "";
             incident?.Resolve($"mode-2 reset: the engines back, every queue's work in flight faulted{sdma}");
+        }
+
+        /// <summary>
+        /// The registers outside the graphics core that its queues depend on (the doorbell aperture, HDP's remap, MMHUB's
+        /// VMID 0, the IH's ring), as read now: what a mode-2 reset is compared by (Tech-Debt S119).
+        /// </summary>
+        internal (string Name, uint Value)[] OutsideTheCore()
+        {
+            AmdRegisters regs = Ip.Registers;
+            return
+            [
+                ("RCC_DOORBELL_APER_EN", Mmio.Read(regs.Nbio.RCC_DEV0_EPF0_0_RCC_DOORBELL_APER_EN)),
+                ("REMAP_HDP_MEM_FLUSH_CNTL", Mmio.Read(regs.Nbio.BIF_BX0_REMAP_HDP_MEM_FLUSH_CNTL)),
+                ("MMVM_CONTEXT0_CNTL", Mmio.Read(regs.Mmhub.MMVM_CONTEXT_CNTL(0))),
+                ("MMMC_VM_MX_L1_TLB_CNTL", Mmio.Read(regs.Mmhub.MMMC_VM_MX_L1_TLB_CNTL)),
+                ("MMVM_L2_CNTL", Mmio.Read(regs.Mmhub.MMVM_L2_CNTL)),
+                ("IH_RB_CNTL", Mmio.Read(regs.Osssys.IH_RB_CNTL)),
+                ("IH_RB_BASE", Mmio.Read(regs.Osssys.IH_RB_BASE)),
+            ];
+        }
+
+        /// <summary>
+        /// After a mode-2 reset, what <c>amdgpu_device_ip_resume_phase1()</c> resumes before the graphics core: COMMON
+        /// (NBIO's init, the doorbell aperture) and GMC (MMHUB's VMID 0), written again as at the start; the IH only
+        /// reported, since its ring's pointers are the dispatcher's.
+        /// </summary>
+        internal void ResumeOutsideTheCore((string Name, uint Value)[] before)
+        {
+            (string Name, uint Value)[] after = OutsideTheCore();
+            var changed = new List<string>();
+            for (int i = 0; i < after.Length; i++)
+            {
+                if (after[i].Value != before[i].Value)
+                    changed.Add($"{after[i].Name} 0x{before[i].Value:x8} -> 0x{after[i].Value:x8}");
+            }
+            _log($"amdgpu: after the mode-2 reset, outside the graphics core: {(changed.Count == 0 ? "nothing changed" : string.Join(", ", changed))}");
+            _log("amdgpu: COMMON and GMC resumed as amdgpu_device_ip_resume_phase1() does");
+            Nbio.Init();
+            MemoryHub.EnableGart(FrameBuffer, SystemMemory.Gart, ScratchPhysical, DummyPhysical);
         }
 
         /// <summary>

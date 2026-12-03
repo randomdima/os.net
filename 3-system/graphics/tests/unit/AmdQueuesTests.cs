@@ -312,20 +312,36 @@ namespace OsNet.Kernel.HostTests
                 Assert.NotSame(before, gpu.Engines.Queues);
                 Assert.Contains(log, l => l == "amdgpu: resetting the graphics core (mode 2) and starting the engines again");
                 Assert.Contains(log, l => l.StartsWith("amdgpu: queues running", StringComparison.Ordinal));
-                // As on the 780M (GPU-Device-Plan.md §10, "R10 on the device"): SDMA0 does not fetch after the mode-2 reset,
-                // nor after its soft reset; its registers are logged and the CP's queues go on without it.
-                Assert.NotNull(gpu.Engines.Queues.Sdma.Unavailable);
-                Assert.Contains(log, l => l.StartsWith("  SDMA0: F32_CNTL 0x", StringComparison.Ordinal));
-                Assert.Equal(1, model.SdmaSoftResets);
-                Assert.Throws<InvalidOperationException>(() => gpu.Engines.Queues.Sdma.Begin());
+                // As on the 780M (GPU-Device-Plan.md §10, "R13a on the device"): the reset clears the doorbell aperture,
+                // which COMMON's resume writes again, so SDMA0 comes back too.
+                Assert.Contains(log, l => l.StartsWith("amdgpu: after the mode-2 reset, outside the graphics core: RCC_DOORBELL_APER_EN 0x00000001 -> 0x00000000", StringComparison.Ordinal));
+                Assert.Null(gpu.Engines.Queues.Sdma.Unavailable);
+                Assert.True(QueueChecks.Sdma(gpu, 64 << 10).Passed);
                 GpuIncident incident = Assert.Single(gpu.Incidents.Recent());
                 Assert.Contains("mode-2 reset: the engines back", incident.Outcome);
-                Assert.Contains("SDMA0 out of use", incident.Outcome);
             }, m =>
             {
                 m.DequeueNeverCompletes = true;
                 m.PipeResetFails = true;
-            }, putBack: false);
+            });
+        }
+
+        /// <summary>
+        /// SDMA's fallback after a mode-2 reset, for an engine that never fetches again however it is set up: its registers
+        /// logged, its soft reset tried, then out of use while the CP's queues go on.
+        /// </summary>
+        [Fact]
+        public void AnSdmaThatStaysDeadAfterTheModeTwoResetIsLeftOutOfUse()
+        {
+            WithQueues((model, gpu, log) =>
+            {
+                Assert.True(QueueChecks.Hang(gpu, HangQueue.Compute, HangTimeout, RecoveryStep.Core).Passed);
+                Assert.NotNull(gpu.Engines.Queues.Sdma.Unavailable);
+                Assert.Contains(log, l => l.StartsWith("  SDMA0: F32_CNTL 0x", StringComparison.Ordinal));
+                Assert.Equal(1, model.SdmaSoftResets);
+                Assert.Throws<InvalidOperationException>(() => gpu.Engines.Queues.Sdma.Begin());
+                Assert.Contains("SDMA0 out of use", Assert.Single(gpu.Incidents.Recent()).Outcome);
+            }, m => m.SdmaStallsAfterModeTwo = true, putBack: false);
         }
 
         // ---- R13a: attribution, the steps on purpose, the innocent work run again ----
@@ -408,7 +424,11 @@ namespace OsNet.Kernel.HostTests
                 Assert.Null(gpu.Engines.Queues.Sdma.Unavailable);
                 Assert.Equal(1, model.SdmaSoftResets);
                 Assert.True(QueueChecks.Sdma(gpu, 64 << 10).Passed);
-            }, m => m.SdmaSoftResetRevives = true, putBack: false);
+            }, m =>
+            {
+                m.SdmaStallsAfterModeTwo = true;
+                m.SdmaSoftResetRevives = true;
+            }, putBack: false);
         }
 
         /// <summary>

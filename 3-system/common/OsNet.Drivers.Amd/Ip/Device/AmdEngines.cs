@@ -41,8 +41,9 @@ namespace OsNet.Drivers.Amd
         /// <summary>An instance ran the engines and a step of its stop failed, or it never stopped them.</summary>
         Unclean,
         /// <summary>
-        /// An instance stopped the engines as amdgpu's unload does (<see cref="EngineStopMode.Unload"/>): the PMFW told
-        /// <c>PrepareMp1ForUnload</c>, then <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c> (Tech-Debt S114's try).
+        /// An instance stopped the engines as amdgpu's unload does (<see cref="EngineStopMode.Unload"/>, the default): the
+        /// PMFW told <c>PrepareMp1ForUnload</c>, then <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>; the next start runs the
+        /// whole sequence again, as amdgpu's next load does (on the 780M since 2026-12-03, GPU-Device-Plan.md §10).
         /// </summary>
         Unloaded,
     }
@@ -50,10 +51,10 @@ namespace OsNet.Drivers.Amd
     /// <summary>How the engines stop (Tech-Debt S114): what the next start in the same boot, or after a reload, may then do.</summary>
     public enum EngineStopMode
     {
-        /// <summary>amdgpu's suspend without <c>PrepareMp1ForUnload</c> (Bringup §8): the next start needs a platform reset.</summary>
-        Destroy,
         /// <summary>amdgpu's unload: <c>PrepareMp1ForUnload</c>, then the PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>.</summary>
         Unload,
+        /// <summary>R6's stop, amdgpu's suspend without <c>PrepareMp1ForUnload</c>: the next start needs a platform reset.</summary>
+        Destroy,
         /// <summary>
         /// amdgpu's hibernation: a mode-2 reset first ("to prevent GC/RLC/PMFW from entering an invalid state",
         /// <c>smu_v13_0_4_system_features_control()</c> under <c>in_s4</c>), then as <see cref="Unload"/>.
@@ -105,13 +106,6 @@ namespace OsNet.Drivers.Amd
 
         public GpuHandOff Previous { get; init; }
 
-        /// <summary>
-        /// Start the engines after an instance that stopped with <see cref="EngineStopMode.Unload"/>
-        /// (<see cref="GpuHandOff.Unloaded"/>), as amdgpu's next load would: Tech-Debt S114's device try. Off, a start
-        /// handed <see cref="GpuHandOff.Unloaded"/> is refused like any used GPU's until the device has shown it works.
-        /// </summary>
-        public bool AfterUnload { get; init; }
-
         public BringUpTimeouts Timeouts { get; init; } = BringUpTimeouts.Amdgpu;
 
         /// <summary>The pinned system-memory block's size (<see cref="SystemMemoryHeap.DefaultBytes"/>; whole pages, at most the GART's).</summary>
@@ -127,7 +121,7 @@ namespace OsNet.Drivers.Amd
         public AmdGpuOptions After(GpuHandOff previous) => new()
         {
             Engines = Engines, Queues = Queues, Firmware = Firmware, Previous = previous, Timeouts = Timeouts, SystemMemoryBytes = SystemMemoryBytes,
-            Present = Present, MonitorEdid = MonitorEdid, AfterUnload = AfterUnload,
+            Present = Present, MonitorEdid = MonitorEdid,
         };
     }
 
@@ -169,14 +163,13 @@ namespace OsNet.Drivers.Amd
     /// reload the IMU and RLC from the TMR, which amdgpu keeps registered for it (<c>amdgpu_device_ip_suspend_phase2()</c>);
     /// and the whole sequence again without a reset, as amdgpu initialises an APU (<c>soc21_need_reset_on_init()</c>), lost
     /// the PMFW at its first message after <c>AUTOLOAD_RLC</c>, where amdgpu's unload would have sent
-    /// <c>PrepareMp1ForUnload</c>. A platform reset (a reboot) is the way back until that is solved (Tech-Debt S114). A
-    /// start after an instance that stopped with <see cref="EngineStopMode.Unload"/> is S114's try, taken only when asked
-    /// (<see cref="AmdGpuOptions.AfterUnload"/>).</para>
+    /// <c>PrepareMp1ForUnload</c>. A start after an instance that unloaded (<see cref="GpuHandOff.Unloaded"/>) runs the
+    /// whole sequence again with no reset, which works on the 780M, in the same boot and after a reload (Tech-Debt S114).</para>
     /// <para><b>Stopping</b>, in <c>amdgpu_device_ip_suspend()</c>'s order: SDMA halted, the CP halted, nothing to the SMU,
     /// then the PSP's <c>DESTROY_TMR</c> and <c>DESTROY_RINGS</c>; R5's stop then puts every register back, the GC hub's
-    /// among them. amdgpu's unload and suspend also send <c>PrepareMp1ForUnload</c>
-    /// (<c>smu_v13_0_4_system_features_control()</c>), which os.net sends only when asked (<see cref="EngineStopMode"/>;
-    /// Bringup §8: the firmware's display must stay up). A step that fails is logged, the others still run, and the state
+    /// among them. By default (<see cref="EngineStopMode.Unload"/>) the PMFW is first told <c>PrepareMp1ForUnload</c>, as
+    /// amdgpu's unload does from <c>smu_hw_fini()</c> (<c>smu_v13_0_4_system_features_control()</c>); on the 780M the
+    /// firmware's display kept scanning through it (Bringup §8's concern). A step that fails is logged, the others still run, and the state
     /// handed on is <see cref="GpuHandOff.Unclean"/>.</para>
     /// </remarks>
     public sealed class AmdEngines
@@ -217,6 +210,9 @@ namespace OsNet.Drivers.Amd
 
         /// <summary>True once <see cref="ResetInPlace"/> reset the graphics core and started it again.</summary>
         public bool Reinitialised { get; private set; }
+
+        /// <summary>How long <see cref="ResetInPlace"/> waits after the PMFW answered the mode-2 reset before touching the core: a quarter of the engines' poll, 500 ms with amdgpu's timeouts.</summary>
+        private TimeSpan ModeTwoSettle => _timeouts.EnginePoll / 4;
 
         /// <summary>In-place mode-2 resets that brought the engines back (<see cref="ResetInPlace"/>).</summary>
         public int ModeTwoResets { get; private set; }
@@ -266,14 +262,13 @@ namespace OsNet.Drivers.Amd
             if (!_psp.SecureOsAlive)
                 throw new BringUpStoppedException("psp: C2PMSG_81 is 0: no secure OS, which amdgpu would load and os.net never does");
             bool ringFound = _psp.RingRegistered;
-            if (_options.Previous == GpuHandOff.Unloaded && _options.AfterUnload)
+            if (_options.Previous == GpuHandOff.Unloaded)
                 _log.Line($"  handed {_options.Previous}, {(ringFound ? "a ring once registered" : "no ring")}: the earlier instance stopped as amdgpu's unload does; " +
-                          "the whole sequence again, as amdgpu's next load (Tech-Debt S114's try)");
+                          "the whole sequence again, as amdgpu's next load (Tech-Debt S114)");
             else if (_options.Previous != GpuHandOff.FirmwareState || ringFound)
                 throw new BringUpStoppedException($"handed {_options.Previous}, {(ringFound ? "a ring registered" : "no ring")}: an earlier instance ran the engines " +
                                                   "since the platform's last reset, and only a platform reset (a reboot) gives a start the firmware's state " +
-                                                  "(GPU-Device-Plan §4.3, Tech-Debt S114" +
-                                                  (_options.Previous == GpuHandOff.Unloaded ? "; after an unload, --after-unload tries the start" : "") + ")");
+                                                  "(GPU-Device-Plan §4.3, Tech-Debt S114; a stop that unloads, the default, avoids it)");
             else
                 _log.Line("  the firmware's state: no ring, nothing handed on");
 
@@ -468,7 +463,13 @@ namespace OsNet.Drivers.Amd
                         _log.Line($"amdgpu: {what} did not halt ({e.Message}); the reset takes it");
                     }
                 }
+                (string, uint)[] outside = _gpu.OutsideTheCore();
                 _smu.ResetMode2();
+                // Not amdgpu's: its resume runs other blocks first. On the 780M every queue the reset found was dead after
+                // a start right behind the PMFW's answer (Tech-Debt S119), so the core is given time to come back.
+                _log.Line($"amdgpu: {ModeTwoSettle.TotalMilliseconds:F0} ms for the graphics core after the PMFW's answer");
+                Thread.Sleep(ModeTwoSettle);
+                _gpu.ResumeOutsideTheCore(outside);
                 Queues?.Dispose();
                 Queues = null;
                 StartGraphics(_gpu.Ip, afterReset: true);
@@ -491,7 +492,7 @@ namespace OsNet.Drivers.Amd
         /// puts the registers back. Each step's failure is logged and the next still runs; memory an engine that did not
         /// halt might still write is kept, never freed.
         /// </summary>
-        internal GpuHandOff Stop(EngineStopMode mode = EngineStopMode.Destroy)
+        internal GpuHandOff Stop(EngineStopMode mode = EngineStopMode.Unload)
         {
             if (_stopped)
                 return Left;

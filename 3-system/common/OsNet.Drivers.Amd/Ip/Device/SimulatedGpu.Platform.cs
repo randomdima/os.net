@@ -282,6 +282,10 @@ namespace OsNet.Drivers.Amd
                     ResetQueues();
                     if (GraphicsPowered)
                         PowerGraphics();
+                    // As the 780M answered (GPU-Device-Plan.md §10, "R13a on the device"): the reset also clears NBIO's doorbell
+                    // aperture and HDP's flush remap, which amdgpu's COMMON resume writes again.
+                    Set(Regs.Nbio.RCC_DEV0_EPF0_0_RCC_DOORBELL_APER_EN.Address, 0);
+                    Set(Regs.Nbio.BIF_BX0_REMAP_HDP_MEM_FLUSH_CNTL.Address, 0x385c);
                     return SmuResults.OK;
                 case SmuMessage.PrepareMp1ForUnload:
                     // The model's guess, as amdgpu's unload expects (Tech-Debt S114): the next load is a first one again.

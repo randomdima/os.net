@@ -13,10 +13,10 @@ namespace OsNet.Qemu
     /// against a machine with the 780M; skipped, and said so, on one without an AMD GPU (the device-like machine).
     /// </summary>
     /// <remarks>
-    /// <para>The GPU's engines start once per platform reset (Tech-Debt S114), so the part starts with a reboot, reloads
-    /// <c>device-gpu</c> (<c>Gpu.Amd=queues</c> at boot), drives the checks through the admin service, and ends with a
-    /// reboot, leaving the machine's own image with the GPU as its firmware left it; or, when that image starts the GPU
-    /// itself, runs them on it (<see cref="Target"/>).</para>
+    /// <para>The part starts with a reboot, reloads <c>device-gpu</c> (<c>Gpu.Amd=queues</c> at boot), drives the checks
+    /// through the admin service, and ends with a reboot, leaving the machine's own image. When that image starts the GPU
+    /// itself, its driver is first stopped as amdgpu unloads (Tech-Debt S114), so the reloaded build's start is taken
+    /// (<see cref="Target"/>).</para>
     /// <para>Not here, since they need a person or a reference that does not exist: what the monitor shows, the on-screen
     /// captures at the monitor's size, a panic or a reload during a run, the in-place mode-2 reset (Tech-Debt S119, S127).</para>
     /// </remarks>
@@ -66,7 +66,7 @@ namespace OsNet.Qemu
                 report.WriteLine("device-loop: gpu: SKIPPED: no AMD GPU on this machine (the device-like machine has none); the GPU part runs on the device");
                 return null;
             }
-            report.WriteLine("device-loop: gpu: a reboot first, since the GPU's engines start once per platform reset (Tech-Debt S114)");
+            report.WriteLine("device-loop: gpu: a reboot first, from the machine's own image");
             string failure = Reboot(report)
                 ?? Target(report)
                 ?? Exec(report, "gpu amd sdma check", "gpu: amd sdma check: passed")
@@ -78,7 +78,7 @@ namespace OsNet.Qemu
                 ?? Exec(report, "gpu amd sdma hang", "gpu: amd sdma hang: passed")
                 ?? Exec(report, "gpu amd compute hang", "gpu: amd compute hang: passed")
                 ?? Exec(report, "run vkcompute add", "matches the CPU")
-                ?? Exec(report, "gpu amd stop", "the engines left EnginesStopped");
+                ?? Exec(report, "gpu amd stop", "the engines left Unloaded");
             string back = Reboot(report);
             report.WriteLine("device-loop: gpu: | check | result | measured |");
             report.WriteLine("device-loop: gpu: |---|---|---|");
@@ -102,9 +102,10 @@ namespace OsNet.Qemu
         }
 
         /// <summary>
-        /// The boot the checks run on: this build's <c>device-gpu</c>, reloaded; or, when the machine's own image already
-        /// starts the GPU's engines at boot (a stick written from an image with <c>Gpu.Amd=queues</c>), that boot, since a
-        /// reload after it would be refused the engines (Tech-Debt S114). The table says which build was checked.
+        /// The boot the checks run on: this build's <c>device-gpu</c>, reloaded. When the machine's own image already starts
+        /// the GPU's engines at boot (a stick written from an image with <c>Gpu.Amd=queues</c>), its apps are stopped and its
+        /// driver stopped with the unload (<c>gpu amd stop --unload</c>, which a stick's build before R13a's device half
+        /// needs said), so the reload hands on <c>Gpu.Amd.Previous=unloaded</c> and its start is taken (Tech-Debt S114).
         /// </summary>
         private string Target(TextWriter report)
         {
@@ -114,15 +115,14 @@ namespace OsNet.Qemu
             if (Started(report, TimeSpan.FromSeconds(30), quiet: true) == null)
             {
                 string build = BuildLine().Match(status.Output) is { Success: true } line ? line.Groups["id"].Value : "unknown";
-                report.WriteLine($"device-loop: gpu: the machine's own image starts the GPU at boot: the checks run on it, build {build}, not on device-gpu (Tech-Debt S114)");
-                Row("the machine's own image's GPU at boot", true, $"build {build}, golden: a reload would be refused the engines (S114)");
-                // Its apps (uidemo on such a stick) would hold Blazor Native's assemblies and the GPU's memory the checks count.
+                report.WriteLine($"device-loop: gpu: the machine's own image (build {build}) starts the GPU at boot: its driver is stopped with the unload first (Tech-Debt S114)");
                 foreach (Match app in RunningApp().Matches(status.Output))
                 {
                     if (app.Groups["name"].Value != "admin" && Exec(report, $"stop {app.Groups["name"].Value}", "") is { } notStopped)
                         return notStopped;
                 }
-                return null;
+                if (Exec(report, "gpu amd stop --unload", "the engines left Unloaded") is { } notUnloaded)
+                    return notUnloaded;
             }
             return Step(report, "reload device-gpu", remote.Run(TimeSpan.FromMinutes(20), report, "reload", image), "confirm:")
                 ?? Started(report, TimeSpan.FromMinutes(2));

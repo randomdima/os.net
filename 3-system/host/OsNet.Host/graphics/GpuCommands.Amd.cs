@@ -17,7 +17,7 @@ namespace OsNet.Host
         /// <summary>The timing generator the firmware's scanout runs on (R1: pipe 0 follows OTG0).</summary>
         private const int FirmwareTimingGenerator = 0;
 
-        private const string AmdUsage = "usage: gpu amd [status|incidents|start [--engines|--queues] [--after-unload]|stop [--unload|--reset-unload]|irq [MS]|bench|" +
+        private const string AmdUsage = "usage: gpu amd [status|incidents|start [--engines|--queues]|stop [--destroy|--reset-unload]|irq [MS]|bench|" +
                                         "sdma [check|bench|hang [--from=engine|core]]|compute [check|hang [--from=engine|core]]|gfx [check|hang]|metrics [S]|" +
                                         "dry-run [--engines|--queues] [--fail=WHAT] [--unload]]";
 
@@ -41,12 +41,11 @@ namespace OsNet.Host
                     Incidents(service.Gpu);
                     return;
                 case "start":
-                    bool afterUnload = words.Skip(1).Contains("--after-unload");
-                    Out.WriteLine(service.Start(Out, engines, queues, afterUnload) ? $"gpu: amd: running{(queues ? " with its engines and queues" : engines ? " with its engines" : "")}" : "gpu: amd: not started");
+                    Out.WriteLine(service.Start(Out, engines, queues) ? $"gpu: amd: running{(queues ? " with its engines and queues" : engines ? " with its engines" : "")}" : "gpu: amd: not started");
                     return;
                 case "stop":
                     service.Stop(Out, words.Skip(1).Contains("--reset-unload") ? EngineStopMode.ResetThenUnload
-                        : words.Skip(1).Contains("--unload") ? EngineStopMode.Unload : EngineStopMode.Destroy);
+                        : words.Skip(1).Contains("--destroy") ? EngineStopMode.Destroy : EngineStopMode.Unload);
                     return;
                 case "dry-run":
                     string fault = words.Skip(1).FirstOrDefault(w => w.StartsWith("--fail=", StringComparison.Ordinal))?["--fail=".Length..];

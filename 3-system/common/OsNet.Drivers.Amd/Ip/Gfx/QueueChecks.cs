@@ -222,8 +222,10 @@ namespace OsNet.Drivers.Amd.Gfx
             bool reran = true;
             if (alone)
             {
-                FenceResult after = ring.Timeline.Wait(sequence, TimeSpan.Zero, FenceWaitMode.Poll);
+                // The guilty fence-only stub is in the ring again, ahead of the other work: the engine writes it when it
+                // gets there, not by the reset (the 780M's compute queue had not, 1 ms after its reset).
                 FenceResult again = ring.Timeline.Wait(other, FenceTimeout, FenceWaitMode.Interrupt);
+                FenceResult after = ring.Timeline.Wait(sequence, FenceTimeout, FenceWaitMode.Poll);
                 reran = after == FenceResult.Faulted && again == FenceResult.Signaled && Volatile.Read(ref markWord) == Marked;
                 lines.Add($"hang: {recovered.Recovery.How} in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; the hung fence {after}, the other work's {again}, " +
                           $"its mark 0x{Volatile.Read(ref markWord):x8}");

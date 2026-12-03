@@ -132,7 +132,7 @@ namespace OsNet.Qemu
             string last = run.Output.TrimEnd('\n').Split('\n')[^1];
             if (run.ExitCode != 0 || !last.StartsWith("gpu: amd dry-run: queues running; ", StringComparison.Ordinal)
                 || !last.Contains("queue checks 6 of 6 passed", StringComparison.Ordinal)
-                || !last.Contains("stopped, leaving EnginesStopped, 0 system-memory blocks kept; no protocol error", StringComparison.Ordinal))
+                || !last.Contains("stopped, leaving Unloaded, 0 system-memory blocks kept; no protocol error", StringComparison.Ordinal))
                 return run.Describe("exec gpu amd dry-run --queues");
             report.WriteLine($"qemu: osnet-remote: {last}");
             return null;
