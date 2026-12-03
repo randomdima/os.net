@@ -22,6 +22,7 @@ namespace OsNet.Kernel.Arch.X64
         private const uint RegisterInService = 0x100;
         private const uint RegisterInterruptRequest = 0x200;
         private const uint RegisterLvtTimer = 0x320;
+        private const uint RegisterLvtPerformanceCounter = 0x340;
         private const uint RegisterLvtLint1 = 0x360;
         private const uint RegisterTimerInitialCount = 0x380;
         private const uint RegisterTimerCurrentCount = 0x390;
@@ -127,6 +128,12 @@ namespace OsNet.Kernel.Arch.X64
             Write(RegisterInterruptCommandLow, IcrSelf | vector);
         }
 
+        /// <summary>
+        /// The calling CPU's performance-counter entry delivers an NMI, unmasked (<see cref="CycleCounterNmi"/>); written again
+        /// after each such NMI, since some local APICs mask the entry when they deliver it.
+        /// </summary>
+        public static void RoutePerformanceCounterToNmi() => Write(RegisterLvtPerformanceCounter, LvtDeliveryNmi);
+
         /// <summary>Sends an NMI to every other CPU; it arrives even with their interrupts disabled.</summary>
         public static void SendNmiToOthers() => SendCommandToOthers(IcrDeliveryNmi);
 
@@ -158,15 +165,14 @@ namespace OsNet.Kernel.Arch.X64
         /// </remarks>
         public static void QuiesceForReload()
         {
-            const uint RegisterVersion = 0x030, RegisterLvtThermal = 0x330, RegisterLvtPerformance = 0x340,
-                RegisterLvtLint0 = 0x350, RegisterLvtError = 0x370;
+            const uint RegisterVersion = 0x030, RegisterLvtThermal = 0x330, RegisterLvtLint0 = 0x350, RegisterLvtError = 0x370;
             Write(RegisterTimerInitialCount, 0);
             uint lastLvt = (Read(RegisterVersion) >> 16) & 0xFF;
             Write(RegisterLvtTimer, Read(RegisterLvtTimer) | LvtMasked);
             if (lastLvt >= 5)
                 Write(RegisterLvtThermal, Read(RegisterLvtThermal) | LvtMasked);
             if (lastLvt >= 4)
-                Write(RegisterLvtPerformance, Read(RegisterLvtPerformance) | LvtMasked);
+                Write(RegisterLvtPerformanceCounter, Read(RegisterLvtPerformanceCounter) | LvtMasked);
             Write(RegisterLvtLint0, Read(RegisterLvtLint0) | LvtMasked);
             Write(RegisterLvtLint1, Read(RegisterLvtLint1) | LvtMasked);
             Write(RegisterLvtError, Read(RegisterLvtError) | LvtMasked);

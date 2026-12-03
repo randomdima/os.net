@@ -17,15 +17,16 @@ namespace OsNet.Kernel.Diagnostics
     /// <para>On for a reloaded boot on trial (<see cref="WatchdogPolicy.DefaultSeconds"/>), for its whole run, not just the
     /// trial; on any boot with <c>watchdog=SECONDS</c>; off with <c>watchdog=off</c> (<see cref="WatchdogPolicy"/>). A boot
     /// with it on also resets after a panic.</para>
-    /// <para>It needs one CPU still taking interrupts. Every CPU stuck with interrupts off, or a stalled memory fabric, is
-    /// the hardware watchdog's case: <see cref="Platform.HardwareWatchdog"/> (the FCH's on the device) runs while this one runs, fed by each passing
-    /// check, so it fires only when this one cannot. The host is watched from its first feed until it ends; before that, a
-    /// trial's deadline bounds it.</para>
+    /// <para>Its check needs one CPU still taking interrupts. Every CPU stuck with interrupts off is the NMI check's case
+    /// (Watchdog.Nmi.cs, A10): each CPU's performance counter raises an NMI, which resets the machine when no CPU has run
+    /// the check for the timeout. A stalled memory fabric stops NMIs too, and is the hardware watchdog's alone:
+    /// <see cref="Platform.HardwareWatchdog"/> (the FCH's on the device) runs while this one runs, fed by each passing
+    /// check. The host is watched from its first feed until it ends; before that, a trial's deadline bounds it.</para>
     /// <para>Test switches, a few seconds after boot: <c>hang=cpu</c> spins a CPU with interrupts off, <c>hang=host</c>
     /// blocks the host's feeding thread, and <c>hang=all</c> stops every CPU with interrupts off in its next timer
-    /// interrupt, which only the hardware watchdog can end.</para>
+    /// interrupt, which only the NMI check (or, with <c>watchdog.nmi=off</c>, the hardware watchdog) can end.</para>
     /// </remarks>
-    internal static unsafe class Watchdog
+    internal static unsafe partial class Watchdog
     {
         private const ulong PeriodNanoseconds = 1_000_000_000;
         private const ulong PeriodMilliseconds = PeriodNanoseconds / 1_000_000;
@@ -40,6 +41,8 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>The timeout in TSC ticks; 0 while off.</summary>
         private static ulong s_timeout;
         private static ulong s_nextCheck;
+        /// <summary>The TSC when a CPU last ran <see cref="Check"/>; the NMI check resets when it falls a timeout behind.</summary>
+        private static ulong s_checkedAt;
         /// <summary>The TSC at the host's last feed; 0 while the host is not watched.</summary>
         private static ulong s_hostFed;
         private static int s_hostRunning;
@@ -96,6 +99,8 @@ namespace OsNet.Kernel.Diagnostics
             for (int i = 0; i < Scheduler.MaxCpus; i++)
                 s_beats.At[i] = now;
             Volatile.Write(ref s_nextCheck, now + PeriodNanoseconds * Tsc.Frequency / 1_000_000_000);
+            Volatile.Write(ref s_checkedAt, now);
+            StartNmiCheck();
             Volatile.Write(ref s_timeout, seconds * Tsc.Frequency);
             Log.Write("watchdog: on: a CPU that takes no timer interrupt, or a host that stops feeding it, for ");
             Log.WriteDecimal(seconds);
@@ -120,6 +125,7 @@ namespace OsNet.Kernel.Diagnostics
                 return;
             ulong now = Tsc.Now;
             Volatile.Write(ref s_beats.At[PerCpu.This->Index], now);
+            ArmNmiCheckOnThisCpu();
             if (Volatile.Read(ref s_stopAll) != 0)
                 StopThisCpu();
             ulong due = Volatile.Read(ref s_nextCheck);
@@ -165,6 +171,8 @@ namespace OsNet.Kernel.Diagnostics
                 text = "on, " + (timeout / Tsc.Frequency).ToString() + " s; " + Volatile.Read(ref s_passes).ToString() + " passing checks, the last "
                     + Milliseconds(now, Volatile.Read(ref s_passedAt)) + " ago; the host fed it " + (fed == 0 ? "never (not watched)" : Milliseconds(now, fed) + " ago");
             }
+            if (timeout != 0)
+                text += "; " + NmiCheckState();
             text += "; " + Platform.HardwareWatchdog.State();
             int length = text.Length < capacity ? text.Length : capacity;
             for (int i = 0; i < length; i++)
@@ -263,6 +271,7 @@ namespace OsNet.Kernel.Diagnostics
         /// <remarks>Nothing once a reset armed the hardware watchdog: that ends a reset that does not take (Machine.Reboot).</remarks>
         private static void Check(InterruptFrame* frame, ulong now, ulong timeout)
         {
+            Volatile.Write(ref s_checkedAt, now);
             if (Platform.HardwareWatchdog.ResetBackstopArmed)
                 return;
             bool stalled = false;
@@ -281,7 +290,7 @@ namespace OsNet.Kernel.Diagnostics
             Reload.TrialBoot.ExpireIfDue();
         }
 
-        private static bool Late(ulong at, ulong now, ulong timeout) => at != 0 && now > at && now - at > timeout;
+        private static bool Late(ulong at, ulong now, ulong timeout) => WatchdogPolicy.Late(at, now, timeout);
 
         /// <summary>Logs what stalled, dumps every CPU and thread, seals the boot record and resets; once.</summary>
         /// <remarks>
@@ -296,16 +305,7 @@ namespace OsNet.Kernel.Diagnostics
             ulong stuck = 2 * PeriodNanoseconds * Tsc.Frequency / 1_000_000_000;
             int cpus = Scheduler.CpuCount;
             for (int i = 0; i < cpus; i++)
-            {
-                ulong beat = Volatile.Read(ref s_beats.At[i]);
-                if (!Late(beat, now, stuck < timeout ? stuck : timeout))
-                    continue;
-                Log.Write("watchdog: cpu ");
-                Log.WriteDecimal((ulong)i);
-                Log.Write(" has taken no timer interrupt for ");
-                Log.WriteDecimal(Tsc.TicksToNanoseconds(now - beat) / 1_000_000);
-                Log.WriteLine(" ms");
-            }
+                ReportLateCpu(i, now, stuck < timeout ? stuck : timeout);
             ulong fed = Volatile.Read(ref s_hostFed);
             if (Late(fed, now, timeout))
             {

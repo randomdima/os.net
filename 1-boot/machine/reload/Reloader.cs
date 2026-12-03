@@ -474,9 +474,10 @@ namespace OsNet.Kernel.Reload
             IoApic.MaskAll();
         }
 
-        /// <summary>Every CPU, interrupts off: its APIC quiet, then the trampoline: the parking loop, or on the BSP the jump.</summary>
+        /// <summary>Every CPU, interrupts off: its NMI check's counter stopped and its APIC quiet, then the trampoline: the parking loop, or on the BSP the jump.</summary>
         private static void Leave()
         {
+            Watchdog.StopNmiCheckOnThisCpu();
             LocalApic.QuiesceForReload();
             uint id = LocalApic.Id;
             if (id != s_bspLapicId)

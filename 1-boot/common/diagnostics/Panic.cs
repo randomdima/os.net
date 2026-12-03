@@ -31,6 +31,17 @@ namespace OsNet.Kernel.Diagnostics
         /// <summary>Whether a CPU has begun reporting a panic: an NMI then means "halt", not a hang dump.</summary>
         public static bool InProgress => System.Threading.Volatile.Read(ref s_owner) != 0;
 
+        /// <summary>Whether this CPU reports the panic in progress.</summary>
+        public static bool ReportingHere => System.Threading.Volatile.Read(ref s_owner) == PerCpu.This->Index + 1;
+
+        /// <summary>
+        /// Whether the report is done and the other CPUs are being halted: an NMI of the watchdog's counter then halts its
+        /// CPU too, since it may have carried the panic's NMI (two pending NMIs become one).
+        /// </summary>
+        public static bool HaltingOthers => System.Threading.Volatile.Read(ref s_haltingOthers) != 0;
+
+        private static int s_haltingOthers;
+
         [DoesNotReturn]
         public static void Halt(string message)
         {
@@ -113,6 +124,7 @@ namespace OsNet.Kernel.Diagnostics
         [DoesNotReturn]
         private static void Stop()
         {
+            System.Threading.Volatile.Write(ref s_haltingOthers, 1);
             if (Smp.OnlineCount > 1)
                 LocalApic.SendNmiToOthers();
             Platform.PanicWrites.Run();

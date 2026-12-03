@@ -1,5 +1,6 @@
 using System.Threading;
 using OsNet.Kernel.Arch.X64;
+using OsNet.Kernel.Boot;
 using OsNet.Kernel.Diagnostics;
 using OsNet.Kernel.Drivers.Pci;
 using OsNet.Kernel.Threading;
@@ -56,10 +57,21 @@ namespace OsNet.Kernel.Platform
         }
 
         /// <summary>Arms it: <paramref name="seconds"/> without a <see cref="Feed"/> resets the machine; restarts the count if it runs.</summary>
+        /// <remarks>
+        /// As the FCH's stand-in it obeys <c>fch.watchdog=off</c> as <see cref="AmdFch"/> does: never armed, and stopped if
+        /// the nucleus before a reload handed it over, so a tier can show what resets the machine without a hardware watchdog
+        /// (the NMI check, A10), as on the device, whose FCH watchdog resets nothing (Tech-Debt S98). A number there does
+        /// not change its timeouts.
+        /// </remarks>
         public static bool Start(ulong seconds, string what)
         {
             if (s_registers == null)
                 return false;
+            if (CommandLine.HasOption("fch.watchdog") && !CommandLine.TryNumber("fch.watchdog", out _))
+            {
+                StopIfRunning("fch.watchdog=off");
+                return false;
+            }
             InterruptGuard guard = InterruptGuard.Enter();
             bool locked = TryLock();
             s_device.WriteWord(ConfigRegister, ConfigResetNoInterrupt);

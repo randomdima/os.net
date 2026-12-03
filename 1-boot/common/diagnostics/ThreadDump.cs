@@ -232,16 +232,45 @@ namespace OsNet.Kernel.Diagnostics
         private static int s_arrived;
         /// <summary>Bumped when a report ends; a CPU waits for the report it arrived for.</summary>
         private static int s_generation;
+        /// <summary>The index + 1 of the CPU whose <see cref="DumpEveryCpu"/> sent its NMIs, until its report ends.</summary>
+        private static int s_dumpBy;
 
         /// <remarks>
-        /// Every CPU gets QEMU's `nmi` at once. Each records its own frame and local APIC, the first to arrive reports, the
+        /// <para>The watchdog's NMI check takes its counter's NMIs first (<see cref="Watchdog.TakeNmi"/>); they dump nothing
+        /// unless another CPU's dump wants this CPU, and halt nothing during a panic's report, which may need the kernel lock
+        /// a CPU holds, unless the report is done and its NMI may have merged with theirs.</para>
+        /// <para>Every CPU gets QEMU's `nmi` at once. Each records its own frame and local APIC, the first to arrive reports, the
         /// others wait until it is done, so nothing moves while it reads. NMI context: no lock but the log's bounded one, no
         /// allocation, raw frames only; it then asks for <see cref="All"/> by a self-IPI, which names JIT-compiled frames
-        /// if threads still run. A panic's NMI to the other CPUs halts them as before.
+        /// if threads still run. A panic's NMI to the other CPUs halts them as before.</para>
         /// </remarks>
         private static void OnNmi(InterruptFrame* frame)
         {
-            if (Panic.InProgress || s_cpus == null)
+            NmiSource source = Watchdog.TakeNmi(frame);
+            if (Panic.InProgress)
+            {
+                if (source == NmiSource.Other || Panic.HaltingOthers && !Panic.ReportingHere)
+                    Panic.Interrupt(frame);
+                return;
+            }
+            if (source == NmiSource.Other || DumpWants(PerCpu.This->Index))
+                Dump(frame);
+            Watchdog.NmiEnding(source);
+        }
+
+        /// <summary>
+        /// Whether a dump another CPU started waits for this one: an NMI of the watchdog's counter may have carried its IPI
+        /// too (two NMIs pending become one).
+        /// </summary>
+        private static bool DumpWants(int index)
+        {
+            int by = Volatile.Read(ref s_dumpBy);
+            return by != 0 && by != index + 1;
+        }
+
+        private static void Dump(InterruptFrame* frame)
+        {
+            if (s_cpus == null)
                 Panic.Interrupt(frame);
             PerCpu* cpu = PerCpu.This;
             CpuSnapshot* mine = &s_cpus[cpu->Index];
@@ -278,6 +307,7 @@ namespace OsNet.Kernel.Diagnostics
             while (Volatile.Read(ref s_arrived) < Scheduler.CpuCount && Tsc.NanosecondsSinceBoot < arrivalDeadline)
                 Cpu.Pause();
             Report(cpu->Index, generation + 1);
+            Volatile.Write(ref s_dumpBy, 0);
             Volatile.Write(ref s_arrived, 0);
             Volatile.Write(ref s_reporter, 0);
             Interlocked.Increment(ref s_generation);
@@ -292,8 +322,9 @@ namespace OsNet.Kernel.Diagnostics
         {
             if (s_cpus == null)
                 return;
+            Volatile.Write(ref s_dumpBy, PerCpu.This->Index + 1);
             LocalApic.SendNmiToOthers();
-            OnNmi(frame);
+            Dump(frame);
         }
 
         private static void Report(int reporter, int generation)

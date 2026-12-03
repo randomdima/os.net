@@ -51,7 +51,8 @@ namespace OsNet.SystemTest
 
         /// <param name="remote">osnet-remote against the admin service's forward.</param>
         /// <param name="images">The build's reload images (build/reload): run, and the corrupt-sum and corrupt-elf the tier's disk also holds.</param>
-        /// <param name="only">"a6": only <see cref="Survival"/>; "a7": only <see cref="Recovery"/>; null: everything.</param>
+        /// <param name="only">"a6": only <see cref="Survival"/>; "a7": only <see cref="Recovery"/>; "a8": only
+        /// <see cref="Golden"/>; "a10": only <see cref="NmiBackstop"/>; null: everything.</param>
         public static void Run(Machine machine, double coldBootSeconds, RemoteClient remote, string images, List<string> failures, string only = null)
         {
             if (only == "a7")
@@ -62,6 +63,11 @@ namespace OsNet.SystemTest
             if (only == "a8")
             {
                 Golden(machine, remote, images, failures);
+                return;
+            }
+            if (only == "a10")
+            {
+                NmiBackstop(machine, failures);
                 return;
             }
             bool survivalOnly = only == "a6";
@@ -167,6 +173,30 @@ namespace OsNet.SystemTest
                 Recovery(machine, failures);
             if (failures.Count == 0)
                 Golden(machine, remote, images, failures);
+            if (failures.Count == 0)
+                NmiBackstop(machine, failures);
+        }
+
+        /// <summary>
+        /// A10, the NMI check: armed on every CPU of a guarded boot, and what resets a machine whose every CPU stopped with
+        /// interrupts off when no hardware watchdog runs (<c>fch.watchdog=off</c> keeps the i6300esb, the FCH's stand-in,
+        /// unarmed and stops the one the reload handed over, as the device's FCH watchdog resets nothing). The NMI check's
+        /// line is the record's cause, and the ISO's boot finds that the i6300esb did not reset it. Alone with the system
+        /// test's <c>--reload=a10</c>.
+        /// </summary>
+        public static void NmiBackstop(Machine machine, List<string> failures)
+        {
+            int from = machine.Transcript.Length;
+            if (!HangResets(machine, "all", "watchdog: NMI check: no CPU has run the watchdog's check for", failures, "fch.watchdog=off"))
+                return;
+            if (!Expect(machine, from, "watchdog: NMI check armed on 4 of 4 CPUs", failures)
+                || !Expect(machine, from, "i6300esb: hardware watchdog stopped: fch.watchdog=off", failures))
+                return;
+            int isoBoot = LastIndex(machine, "os.net: kernel entered");
+            if (machine.Transcript.Ascii(isoBoot, machine.Transcript.Length).Contains("it reset the machine last", StringComparison.Ordinal))
+                failures.Add("hang=all with fch.watchdog=off: the i6300esb reset the machine, not the NMI check");
+            PreviousLog(machine, "hang-all-nmi", ["): failed: watchdog", "checksum ok: watchdog: NMI check: no CPU has run the watchdog's check for",
+                "ms ago found interrupts off, at rip", "os.net: NMI hang dump", "i6300esb: hardware watchdog stopped: fch.watchdog=off"], failures);
         }
 
         /// <summary>
@@ -314,7 +344,8 @@ namespace OsNet.SystemTest
                 int boot = ReloadIntoWithin(machine, $"reload {Image} --trial=600 marker=supervise Apps.Supervise=admin@8099/health Network.Test.StallReceive=5", "marker=supervise", failures);
                 if (boot < 0 || !Expect(machine, boot, "admin: listening", failures))
                     return;
-                Check(machine, "watchdog", ["watchdog: on, 10 s;", "passing checks", "i6300esb: running"], failures);
+                Check(machine, "watchdog", ["watchdog: on, 10 s;", "passing checks", "nmi check: armed on 4 of 4 CPUs, NMIs per CPU", "i6300esb: running"], failures);
+                Console.WriteLine($"reload-test: {Line(machine, "nmi check: armed on")}");
                 double stopped = Clock.Seconds;
                 machine.Send("stop admin");
                 int stop = machine.Transcript.Length;
@@ -366,9 +397,10 @@ namespace OsNet.SystemTest
                     return;
                 PreviousLog(machine, "backstop", ["(reload 1): ended: reboot", "reboot.via=none", "i6300esb: hardware watchdog armed for the reset: 10 s"], failures);
 
-                // Every CPU stopped with interrupts off: the software watchdog cannot act, the hardware one resets after 30 s.
+                // Every CPU stopped with interrupts off: the software watchdog cannot act, the hardware one resets after 30 s
+                // (the NMI check, which would reset first, is A10's).
                 int all = machine.Transcript.Length;
-                machine.Send($"reload {Image} --trial=600 marker=hang-all hang=all");
+                machine.Send($"reload {Image} --trial=600 marker=hang-all hang=all watchdog.nmi=off");
                 double hung = 0;
                 if (machine.ReadUntil("every CPU stops"u8.ToArray(), start: all) != null)
                     hung = Clock.Seconds;
@@ -465,14 +497,14 @@ namespace OsNet.SystemTest
         /// Reloads with <c>hang=WHAT</c> on trial, whose deadline is far off: the watchdog must log <paramref name="stall"/>
         /// and reset into the ISO. Prints the times from the hang to the reset and to the ISO's shell.
         /// </summary>
-        private static bool HangResets(Machine machine, string what, string stall, List<string> failures)
+        private static bool HangResets(Machine machine, string what, string stall, List<string> failures, string words = "")
         {
             double deadline = machine.Deadline;
             machine.Deadline = Math.Min(deadline, Clock.Seconds + StepSeconds);
             try
             {
                 int from = machine.Transcript.Length;
-                machine.Send($"reload {Image} --trial=600 marker=hang-{what} hang={what}");
+                machine.Send($"reload {Image} --trial=600 marker=hang-{what} hang={what} {words}".TrimEnd());
                 if (machine.ReadUntil("watchdog test: "u8.ToArray(), start: from) == null)
                 {
                     failures.Add($"hang={what}: the hang did not start ({Tail(machine, from)})");
@@ -487,14 +519,17 @@ namespace OsNet.SystemTest
                 }
                 double fired = Clock.Seconds;
                 int resets = machine.Transcript.LastIndexOf(" resets the machine"u8.ToArray());
-                if (!machine.Transcript.Ascii(start, resets).Contains(stall, StringComparison.Ordinal))
-                    failures.Add($"hang={what}: the watchdog did not log '{stall}'");
                 if (machine.ReadUntil("os.net: kernel entered"u8.ToArray(), start: resets) == null)
                 {
                     failures.Add($"hang={what}: no boot after the watchdog's reset");
                     return false;
                 }
                 double entered = Clock.Seconds;
+                // The NMI check names itself first and the late CPUs after (a hang=cpu that a collection's stop of the other
+                // CPUs made total, as on the device): the stall is looked for up to the next boot.
+                int next = machine.Transcript.LastIndexOf("os.net: kernel entered"u8.ToArray());
+                if (!machine.Transcript.Ascii(start, next).Contains(stall, StringComparison.Ordinal))
+                    failures.Add($"hang={what}: the watchdog did not log '{stall}'");
                 if (machine.ReadUntil(Prompt, start: resets) == null)
                 {
                     failures.Add($"hang={what}: the ISO did not boot to the shell after the watchdog's reset");

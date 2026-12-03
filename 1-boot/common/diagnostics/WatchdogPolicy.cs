@@ -6,7 +6,8 @@ namespace OsNet.Kernel.Diagnostics
     /// </summary>
     /// <remarks>
     /// The hardware watchdog runs exactly while the software one does and is fed by the software one's passing checks, so
-    /// it fires only when the software one cannot: every CPU stuck with interrupts off, or a stalled memory fabric.
+    /// it fires only when the software one cannot: every CPU stuck with interrupts off (which the NMI check resets first,
+    /// A10), or a stalled memory fabric.
     /// </remarks>
     internal static class WatchdogPolicy
     {
@@ -54,6 +55,18 @@ namespace OsNet.Kernel.Diagnostics
 
         /// <summary>The hardware watchdog's timeout while the software one runs with <paramref name="softwareSeconds"/>.</summary>
         public static ulong HardwareSeconds(ulong softwareSeconds) => softwareSeconds + HardwareMarginSeconds;
+
+        /// <summary>
+        /// Whether <paramref name="at"/> (a TSC; 0 for never) lies more than <paramref name="timeout"/> before
+        /// <paramref name="now"/>. A time after <paramref name="now"/>, written by another CPU since it read the TSC, is not late.
+        /// </summary>
+        public static bool Late(ulong at, ulong now, ulong timeout) => at != 0 && now > at && now - at > timeout;
+
+        /// <summary>
+        /// How long after the NMI check's counter NMI an NMI without an overflow is taken for that counter's own, arriving
+        /// late (A10): as Linux's <c>perf_nmi_window</c> on AMD (<c>amd_pmu_adjust_nmi_window</c>), so it starts no hang dump.
+        /// </summary>
+        public const ulong LateCounterNmiMilliseconds = 100;
 
         private static bool TryFirst(string commandLine, string name, out string value)
         {

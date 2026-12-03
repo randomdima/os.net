@@ -78,6 +78,7 @@ namespace OsNet.Kernel.Platform
             Log.Write(" PMxC4 ");
             Log.WriteHexShort(Read(mmio, Pm + ResetControl1));
             Log.WriteChar('\n');
+            ReportResetRouting(mmio);
             Log.Write("  fch: last reset (PMxC0 ");
             Log.WriteHexShort(status);
             Log.Write("):");
@@ -279,6 +280,51 @@ namespace OsNet.Kernel.Platform
         }
 
         private static void Unlock() => Volatile.Write(ref s_lock, 0);
+
+        /// <summary>
+        /// Read only: the PM registers public sources tie to how resets are routed, for why the watchdog's expiry resets
+        /// nothing on the device (Remote-Diagnostics-Plan.md §9, A9 and A10; Tech-Debt S98).
+        /// </summary>
+        /// <remarks>
+        /// PMx08 (coreboot's <c>PM_PCI_CTRL</c>), PMx74 (<c>PM_ACPI_CONF</c>, with the reset and power-good bits coreboot
+        /// names for Phoenix, without their <c>PM_ACPI_</c> prefix), and PMx44 to PMx4C, where the SB800 kept its watchdog's
+        /// configuration (Linux's <c>SB800_PM_WATCHDOG_CONTROL</c>, 0x48, and <c>_CONFIG</c>, 0x4C), in case the EFCH still
+        /// does. None is written anywhere in os.net.
+        /// </remarks>
+        private static void ReportResetRouting(byte* mmio)
+        {
+            const int PciControl = 0x08, AcpiConfig = 0x74;
+            uint acpi = Read(mmio, Pm + AcpiConfig);
+            Log.Write("  fch: reset routing: PMx08 ");
+            Log.WriteHexShort(Read(mmio, Pm + PciControl));
+            Log.Write(" PMx44 ");
+            Log.WriteHexShort(Read(mmio, Pm + 0x44));
+            Log.Write(" PMx48 ");
+            Log.WriteHexShort(Read(mmio, Pm + 0x48));
+            Log.Write(" PMx4C ");
+            Log.WriteHexShort(Read(mmio, Pm + 0x4C));
+            Log.Write(" PMx74 ");
+            Log.WriteHexShort(acpi);
+            Log.Write(":");
+            WriteBit(acpi, 12, "LPC_RST_DIS");
+            WriteBit(acpi, 13, "SEL_PWRGD_PAD");
+            WriteBit(acpi, 14, "SEL_SMU_THERMTRIP");
+            WriteBit(acpi, 17, "EN_SHUTDOWN_MSG");
+            WriteBit(acpi, 18, "EN_SYNC_FLOOD");
+            WriteBit(acpi, 21, "MASK_USB_S5_RST");
+            WriteBit(acpi, 22, "USE_RSMU_RESET");
+            WriteBit(acpi, 23, "RST_USB_S5");
+            Log.WriteChar('\n');
+        }
+
+        private static void WriteBit(uint value, int bit, string name)
+        {
+            Log.Write(" [");
+            Log.WriteDecimal((ulong)bit);
+            Log.Write("] ");
+            Log.Write(name);
+            Log.Write((value & (1u << bit)) != 0 ? " set" : " clear");
+        }
 
         private static void ReportWatchdog(byte* mmio, bool mmioDecoded, bool timerEnabled)
         {

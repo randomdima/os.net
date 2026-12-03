@@ -78,7 +78,7 @@
 
   <!-- The reload tier (common/tests/system/Reload.cs): the normal machine with serial, 3 GiB for the RAM disk and the
        staged image, the echo server for the suites' network tests, resets that reboot the ISO, and osnet-remote through a
-       forward to the admin service for the reloads it drives. -p:ReloadPart=a6, a7 or a8 runs only that stage's part. -->
+       forward to the admin service for the reloads it drives. -p:ReloadPart=a6, a7, a8 or a10 runs only that stage's part. -->
   <PropertyGroup>
     <_ReloadPart Condition="'$(ReloadPart)' != ''">=$(ReloadPart)</_ReloadPart>
   </PropertyGroup>
