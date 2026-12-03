@@ -222,6 +222,17 @@ This is the plan's largest open choice, and R3 measures it before anyone chooses
 - **R10 is done in two parts.** Its desk part is done (2026-12-02, §10, "R10, graphics"): the graphics ring bound as amdgpu binds its legacy ring, with the clear state; images laid out by a port of addrlib's GFX11 code, views, samplers and their descriptors; graphics pipelines from the bundle with RADV's draw-time registers, draws, barriers, clears and copies; the samples' frames run through the unchanged front end on the driver's model, every draw's registers equal to RADV's. Its device part ran on 2026-12-03 (§10, "R10 on the device"): the three samples' captures equal their references pixel for pixel.
 - **R11 is done in two parts.** Its desk part is done (2026-12-02, §10, "R11, presentation"): the presentation port on the inherited pipe (swapchain images in the carve-out flipped to at the vertical update, a refresh grid from the frame counter, VSTARTUP's interrupt through the IH waking the waits), the copy paths with `Gpu.Amd.Present=copy` as the first step and fallback, `/screen` reading the frame shown, and the console's framebuffer back on every end, a panic's included through a nucleus capability, all over the driver's model. Its device part ran on 2026-12-03 (§10, "R11 on the device"): the samples on the monitor by copies and by flips.
 - **R12 ran on the device on 2026-12-03** (§10, "R12, the virtual HID" and "R12 on the device"): the user approved a virtual HID in place of the USB mouse and keyboard the stage first named, since none is plugged in. Its follow-up the same day (§10, "R12's follow-up: the display's facts, the scale and the pointer"): the monitor's EDID reported through Vulkan, the system's display scale, and the pointer on DCN's hardware cursor.
+- **R13 is done in two parts, each with a desk half and a device half,** built side by side (2026-12-03, the user's instruction to continue the plan with an agent per stage). Their device halves take turns under the device lock (§4.3).
+  - **R13a, recovery:**
+    - hangs and faults named by the queue and the app that caused them (the IH's VM-fault and hang sources, the submission that was running);
+    - a hung queue recovered without a reboot, down to the in-place mode-2 reset and SDMA after it (Tech-Debt S119);
+    - a second start of the engines in the same boot, or the reason it cannot be had (S114).
+  - **R13b, apps and load:**
+    - an app stopped with work in flight on the device, releasing its memory and queues;
+    - GPU memory per app, shown by `gpu` and the admin service;
+    - temperatures under a sustained load;
+    - the GPU suites in `dotnet build -t:DeviceTest`, skipping without the 780M (§9's open decision on the tier);
+    - Vulkan apps started at boot waiting for a backend that is starting (Tech-Debt B21), and `uidemo-device` booted on the device.
 - **What can run in parallel.**
   - R0 and R3 need nothing from each other.
   - R2 can start on the candidate versions while R1 runs.
