@@ -1,7 +1,7 @@
 {
   "$schema": "./image.schema.json",
   "extends": "device",
-  "description": "The UI demo on the device's monitor, as a reload image only: osnet-remote reload --image=uidemo-device. The device image's host boot with the AMD driver's queues and Vulkan backend started at boot (Gpu.Amd=queues; GPU-Device-Plan.md R7, R9), starting uidemo too, at the system's 200 %. Never the stick's: the GPU's engines start once per platform reset (Tech-Debt S114), so a reload after a boot that ran them gets no GPU until the machine is rebooted, and on the device they start only with the user present (GPU-Device-Plan.md §4.3). The driver starts in the background, and uidemo's vkCreateInstance waits for its Vulkan backend (Tech-Debt B21).",
+  "description": "The UI demo on the device's monitor, as a reload image only: osnet-remote reload --image=uidemo-device. The device image's host boot with the AMD driver's queues and Vulkan backend started at boot (Gpu.Amd=queues; GPU-Device-Plan.md R7, R9), starting uidemo too, at the system's 200 %. Never the stick's: the GPU's engines start once per platform reset (Tech-Debt S114), so a reload after a boot that ran them gets no GPU until the machine is rebooted, and on the device they start only with the user present (GPU-Device-Plan.md §4.3). The driver starts in the background, and uidemo's vkCreateInstance waits for its Vulkan backend (GPU-Device-Plan.md R13b).",
   "entries": [
     {
       "title": "os.net uidemo",

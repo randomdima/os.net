@@ -15,7 +15,8 @@ namespace OsNet.Qemu
     /// <remarks>
     /// <para>The GPU's engines start once per platform reset (Tech-Debt S114), so the part starts with a reboot, reloads
     /// <c>device-gpu</c> (<c>Gpu.Amd=queues</c> at boot), drives the checks through the admin service, and ends with a
-    /// reboot, leaving the machine's own image with the GPU as its firmware left it.</para>
+    /// reboot, leaving the machine's own image with the GPU as its firmware left it; or, when that image starts the GPU
+    /// itself, runs them on it (<see cref="Target"/>).</para>
     /// <para>Not here, since they need a person or a reference that does not exist: what the monitor shows, the on-screen
     /// captures at the monitor's size, a panic or a reload during a run, the in-place mode-2 reset (Tech-Debt S119, S127).</para>
     /// </remarks>
@@ -67,8 +68,7 @@ namespace OsNet.Qemu
             }
             report.WriteLine("device-loop: gpu: a reboot first, since the GPU's engines start once per platform reset (Tech-Debt S114)");
             string failure = Reboot(report)
-                ?? Step(report, "reload device-gpu", remote.Run(TimeSpan.FromMinutes(20), report, "reload", image), "confirm:")
-                ?? Started(report)
+                ?? Target(report)
                 ?? Exec(report, "gpu amd sdma check", "gpu: amd sdma check: passed")
                 ?? Exec(report, "gpu amd compute check", "gpu: amd compute check: passed")
                 ?? Exec(report, "gpu amd sdma bench", "gpu: amd sdma bench: passed")
@@ -101,23 +101,58 @@ namespace OsNet.Qemu
             return null;
         }
 
+        /// <summary>
+        /// The boot the checks run on: this build's <c>device-gpu</c>, reloaded; or, when the machine's own image already
+        /// starts the GPU's engines at boot (a stick written from an image with <c>Gpu.Amd=queues</c>), that boot, since a
+        /// reload after it would be refused the engines (Tech-Debt S114). The table says which build was checked.
+        /// </summary>
+        private string Target(TextWriter report)
+        {
+            RemoteClient.Result status = remote.Run(Command, "status");
+            if (status.ExitCode != 0)
+                return status.Describe("status after the reboot");
+            if (Started(report, TimeSpan.FromSeconds(30), quiet: true) == null)
+            {
+                string build = BuildLine().Match(status.Output) is { Success: true } line ? line.Groups["id"].Value : "unknown";
+                report.WriteLine($"device-loop: gpu: the machine's own image starts the GPU at boot: the checks run on it, build {build}, not on device-gpu (Tech-Debt S114)");
+                Row("the machine's own image's GPU at boot", true, $"build {build}, golden: a reload would be refused the engines (S114)");
+                // Its apps (uidemo on such a stick) would hold Blazor Native's assemblies and the GPU's memory the checks count.
+                foreach (Match app in RunningApp().Matches(status.Output))
+                {
+                    if (app.Groups["name"].Value != "admin" && Exec(report, $"stop {app.Groups["name"].Value}", "") is { } notStopped)
+                        return notStopped;
+                }
+                return null;
+            }
+            return Step(report, "reload device-gpu", remote.Run(TimeSpan.FromMinutes(20), report, "reload", image), "confirm:")
+                ?? Started(report, TimeSpan.FromMinutes(2));
+        }
+
+        [GeneratedRegex(@"^image .*build (?<id>[0-9a-f]{16})", RegexOptions.Multiline)]
+        private static partial Regex BuildLine();
+
+        [GeneratedRegex(@"^app [0-9]+ (?<name>\S+) Running", RegexOptions.Multiline)]
+        private static partial Regex RunningApp();
+
         /// <summary>The driver started at boot in the background: its backend attached, or why not.</summary>
-        private string Started(TextWriter report)
+        /// <param name="quiet">Only asks: no row, and "not started" ends the wait at once.</param>
+        private string Started(TextWriter report, TimeSpan timeout, bool quiet = false)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.Elapsed < TimeSpan.FromMinutes(2))
+            while (clock.Elapsed < timeout)
             {
                 RemoteClient.Result status = remote.Run(Command, "exec", "gpu amd status");
                 if (status.Output.Contains("vulkan: the AMD backend", StringComparison.Ordinal))
                 {
-                    Row("the driver's start at boot", true, $"backend attached within {clock.Elapsed.TotalSeconds:F0} s of the reload");
+                    if (!quiet)
+                        Row("the driver's start at boot", true, $"backend attached within {clock.Elapsed.TotalSeconds:F0} s of the reload");
                     return null;
                 }
-                if (status.Output.Contains("the last start stopped", StringComparison.Ordinal))
-                    return Failed(report, "the driver's start at boot", status.Output);
+                if (status.Output.Contains("the last start stopped", StringComparison.Ordinal) || quiet && status.Output.Contains("not started", StringComparison.Ordinal))
+                    return quiet ? "not started" : Failed(report, "the driver's start at boot", status.Output);
                 System.Threading.Thread.Sleep(2000);
             }
-            return Failed(report, "the driver's start at boot", "no Vulkan backend within 2 minutes");
+            return quiet ? "not started" : Failed(report, "the driver's start at boot", $"no Vulkan backend within {timeout.TotalSeconds:F0} s");
         }
 
         /// <summary>Each scene rendered off screen at the references' size, fetched and compared with its reference.</summary>

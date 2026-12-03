@@ -29,7 +29,7 @@ On the device, with its admin service reachable (`export OSNET_DEVICE=ADDRESS`):
 build/host/OsNet.Remote/Release/net11.0/osnet-remote reload --image=uidemo-device
 ```
 
-builds `uidemo-device`, sends it and reloads the device with it, confirmed. The GPU's engines start once per platform reset (Tech-Debt S114): after a boot that ran them, reboot the device first (`osnet-remote exec reboot`, then `osnet-remote wait`). `uidemo` starts at boot beside the driver and its Vulkan instance waits for the driver's backend (Tech-Debt B21, not yet run on the device); `osnet-remote exec "start uidemo"` starts it again after it ended.
+builds `uidemo-device`, sends it and reloads the device with it, confirmed. The GPU's engines start once per platform reset (Tech-Debt S114): after a boot that ran them, reboot the device first (`osnet-remote exec reboot`, then `osnet-remote wait`). `uidemo` starts at boot beside the driver and its Vulkan instance waits for the driver's backend (GPU-Device-Plan.md R13b). The stick written for R13 (2026-12-03) starts the GPU and `uidemo` in its own default entry, so every reset already ran the engines and a reload's start is refused: with that stick the demo is what the device boots into, and `uidemo-device` gets no GPU (`uidemo` ends with `missing: a Vulkan device`).
 
 ## 4. Images
 
