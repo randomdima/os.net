@@ -1,6 +1,6 @@
 # os.net — Build Plan: MSBuild instead of make, .NET instead of Python
 
-The build moves from GNU make to MSBuild, so `dotnet build` at the repository's root builds everything `make` built, and the test tiers are MSBuild targets (M1–M3). Then os.net's own Python (the checks, generators, harnesses and tools) moves to .NET, so the SDK is the only language runtime the project needs (M4–M6). Then the glue around the external tools shrinks: the host's tools are declared in one manifest, the shell scripts become MSBuild steps and one C# QEMU runner, and the code that runs on the development machine is kept apart from the code in the image (M7–M11). Then what is still written out many times is said once: the projects' settings by role and the package versions, the image's contents by the projects, the tiers' runs, and the last two scripts (M12–M16). Where it stands: [Status.md](Status.md).
+The build moves from GNU make to MSBuild, so `dotnet build` at the repository's root builds everything `make` built, and the test tiers are MSBuild targets (M1–M3). Then os.net's own Python (the checks, generators, harnesses and tools) moves to .NET, so the SDK is the only language runtime the project needs (M4–M6). Then the glue around the external tools shrinks: the host's tools are declared in one manifest, the shell scripts become MSBuild steps and one C# QEMU runner, and the code that runs on the development machine is kept apart from the code in the image (M7–M11). Then what is still written out many times is said once: the projects' settings by role and the package versions, the image's contents by the projects, the tiers' runs, and the last two scripts (M12–M16). Then the images are defined in JSON files, one per variation, built and booted by name (M17, §9). Where it stands: [Status.md](Status.md).
 
 ## 1. Why
 
@@ -78,6 +78,7 @@ Each stage keeps the build working and is committed when its gate is green.
 - **M14 — the image's contents from the projects.** An image project says where its assembly goes (`OsNetImage`: ramdisk app, disk app, shared library, system assembly, …); `OsNet.proj` collects the paths from the projects instead of the layers' lists; Blazor Native's packaged outputs stay listed. Gate: the ISOs' and the disk's file lists unchanged; a renamed `AssemblyName` needs no other edit; `CheckFast`.
 - **M15 — the tiers' runs.** The boots' shared steps are said once, and a disk is copied only for a run that keeps its writes; `KernelSmp` and the ISOs are batched. Gate: `Check`, `Matrix`'s SMP runs.
 - **M16 — the last scripts.** `venus-guest.sh` becomes a file-based C# program, `venus-vectors/run.sh` a `VenusVectors` target beside `VenusProtocol`; `curl` leaves the prerequisites. Gate: `VenusVectors` rewrites nothing; the reference guest boots (needs KVM and a GPU with Venus); `Unit`.
+- **M17a–M17c — images as JSON definitions** (§9): the definitions and their reader, with every image as before (M17a); building and booting one by name, and the UI demo's images (M17b); one build-and-run page (M17c).
 
 ## 6. Results
 
@@ -127,3 +128,68 @@ Each stage keeps the build working and is committed when its gate is green.
 - Whether the three ISOs stay three (Tech-Debt B8 is independent of this plan).
 - Whether a short wrapper (a shell alias, a `Directory.Build.rsp` with logger defaults) is worth having for the long `-t:`/`-p:` command lines.
 - Whether Blazor Native's own `make pack` follows; it is that project's decision.
+
+## 9. M17 — images as JSON definitions
+
+### 9.1 Why
+
+The user could not build an image that runs the UI demo (2026-12-03): "its all one OS. Lets make params cleaner — lets make build use json file param. And have build variations be clean json files." What a newcomer had to know, following the docs and the code at fd131ac:
+
+- **In QEMU.** Install the README's packages, though on Fedora 45 `qemu-system-x86-core` does not pull QEMU's virtio-gpu-gl, GTK and OpenGL modules (`rpm -q --requires`), which `--gpu=venus` needs. Pack Blazor Native (`make -C ../blazor-native pack`, with make). `dotnet build`. Know that `uidemo` is a data-disk app (`4-apps/layer.targets:44`), which no user doc says. Boot `dotnet run --project common/tools/qemu -- --gpu=venus`, whose window stays blank until the host draws, and type `start uidemo` into the serial terminal, not the window. To start it at boot instead: `dotnet build -p:Cmdline=Apps.Start=admin%2Cuidemo`, with `%2C` because MSBuild splits at commas (README), `admin` listed again because the word replaces the image's (`image.targets:36-40`), and knowing that the next plain `dotnet build` rebuilds the image without it. The run image's UI scale is 200 % (OS-Plan D73), so at QEMU's 1280×800 the demo is laid out at 640×400 CSS px.
+- **On the device.** `dotnet build && dotnet build -t:DeviceReloadImage`, not `-t:ReloadImages`, whose `build/reload/run` has no GPU firmware (Engineering-Notes, "The GPU's firmware"); a platform reset since the GPU's engines last ran (Tech-Debt S114); `build/host/OsNet.Remote/Release/net11.0/osnet-remote reload build/reload/device -- Gpu.Amd=queues`; then `osnet-remote exec "start uidemo"`.
+- **Where it is written.** The README's table names neither the device image, the reload images, `Apps.Start`, the desktop nor the UI demo; Engineering-Notes holds `-p:Cmdline=Apps.Start=…` and the device recipes; the nucleus takes a command-line name's first value and the host its last (Engineering-Notes, osnet-remote), so where a word lands on the line matters. `-p:Profile` already means the sampling profiler (`image.targets:6`). `.vscode/launch.json` still names `venus-guest.sh`, gone since M16.
+
+The images are MSBuild properties and items in `common/build/image.targets` (`_TestCmdline`, `_HostCmdline`, `_SystemCmdline`, `_DeviceSuitesCmdline`, `_DeviceRebootCmdline`, `_DeviceWatchdog`; the `BootIso` and `DeviceMenuEntry` items) and `reload.targets` (the reload ISO; `ReloadImages`, `DeviceReloadImage`), with a target per ISO.
+
+### 9.2 What differs between the images, and why
+
+It is one OS for one architecture, and the ISO is hybrid, booting under BIOS and UEFI alike: "platform" is not a property of an image. What really differs:
+
+| Difference | Images | Kept as |
+|---|---|---|
+| A test boot (`test`, its filters, `app.OsNet.Tests.Answer=42`, `irq.stray-test`, `test.hold`, `test.end`) | test, the device's suites and reboot entries | their config |
+| The admin service at boot, supervised | run, the device's host entry, reload | `run`'s config, which others extend; the tiers' images leave it out, so it costs their timings nothing |
+| `display.scale=100` | test, system | their config: the tiers' UI checks read pixels at ratio 1 |
+| `Shell.MaxFailures=2` | system | its config |
+| `watchdog=10` | the device's entries | `device`'s config: nobody is there to see a hang; QEMU images stay without, for debuggers' pauses |
+| The data disk inside the image, as a RAM disk | device images, reload | `"dataDisk": "embedded"`: the device has no disk; the QEMU machines are sized for an attached one (512 MiB) |
+| The GPU's firmware | device images | `"gpuFirmware": true`, only there (D70) |
+| A Limine menu, and copies that change only its default | device, device-suites, device-reboot | `menu`, `entries` and `extends` |
+| The JIT cache's training image | train | not a definition: one per build, the build's own step |
+
+Accidental, and dropped: a `-p:Cmdline` word appended after the image's, so that a repeated name kept the image's value for the nucleus and took the override's for the host (§9.3: an override now replaces the name's value in place); and each ISO, Limine configuration and reload image wired by hand in a target of its own.
+
+Every image keeps the one data disk with every app: images choose what starts, not what exists. One disk keeps one reflection metadata, one `/disk` manifest for `osnet-remote`'s sync (Remote-Diagnostics-Plan A8) and one build ID input.
+
+### 9.3 Decisions (the user, 2026-12-03, taking this section's recommendations: "Apply simplifications")
+
+- **Definitions are JSON files in `common/images/`**, one per image and named by the file (`run.json` is `run`), beside `image.schema.json` (JSON Schema, for editors, named by each file's `$schema`). Not at the root, which would spend its last free folder (Restructure-Plan §4.1 rule 1), and not in `common/build`, the build's glue: these are the OS's variations, which people edit. Plain JSON, no comments: an image and an entry have a `description`, which is where a setting's reason goes.
+- **The schema, by intent:**
+  - `extends`: an image merged under this one (objects by key, a key's value replaced in place and new keys after; lists and values replaced; `null` removes);
+  - `config`: the kernel command line as structure, each key a command-line name (nested objects join with `.`, so `{"Apps": {"Start": …}}` is `Apps.Start=`); `true` is a bare word, `false` and `null` leave it out, a list joins with `,`; each name is written once, in order;
+  - `entries`: a Limine menu's, each with a `title`, optionally `extends` (an image whose command line it starts from) and its own `config`; the image's `config` follows every entry's. `menu`: `timeout` and `default`;
+  - `dataDisk`: `attached` (the QEMU machines' virtio disk; the default) or `embedded`; `gpuFirmware`; `reload`: also write its reload image (`build/reload/NAME`) for `osnet-remote`;
+  - `machine`: how `osnet-qemu --image` boots it (`firmware`, `gpu`, `size`, `smp`, `device`); the runner's own options still override.
+- **The reader is a C# task** in `common/build/tasks` (the build's rule) with its own small JSON reader: RoslynCodeTaskFactory compiles against .NET Standard 2.0, which has no System.Text.Json, and a definition is a few dozen lines. It fails naming the file and key on an unknown key, a wrong type, a cycle or a missing image. It writes the resolved image to `build/images/NAME.json` only when that changes, and the ISO is built from it, so editing a definition rebuilds that image only and does not retrain the JIT cache, as editing `image.targets` does.
+- **One entry point, `-p:Image=NAME`** (or a definition's path), builds that image beside the default ones. `Profile` stays the profiler's. Every image is `build/osnet-NAME.iso` (the run image's `build/osnet.iso` becomes `build/osnet-run.iso`) and a reload image `build/reload/NAME`. `osnet-qemu --image=NAME` and `osnet-remote reload|test|ensure --image=NAME` build that image first (`--no-build` skips), then boot or reload it: the one-liners. The tiers' targets name their images (`test`, `system`, `device`, …) instead of command-line properties.
+- **Overrides stay, for a run:** `-p:Cmdline=` (words replacing a name's value in place, else following), `-p:Tests=` and `-p:Profile=1` (the `tests` and `profile` words, for an image whose own `config` has `test`), `-p:Smp` (the runner's, never the image's); at run time, `osnet-remote reload -- WORDS` as before.
+- **Boot defaults in the definition, a person's choices on `/disk`.** A definition sets the boot's configuration (the host reads the command line as configuration, `KernelCommandLineConfiguration.cs`); what a person changes at run time stays the app's (the desktop's `/disk/config/desktop.conf`, applied when it starts). A definition writes nothing on `/disk`, the build's one disk.
+- **The UI demo's images:** `uidemo`, the run image also starting `uidemo`, at 100 %, under Venus in QEMU; and `uidemo-device`, the device's with `Gpu.Amd=queues`, a reload image only. It is never the stick's: the engines start once per platform reset (S114), and on the device only with the user present (GPU-Device-Plan §4.3).
+- **Docs:** one page, `common/Build-And-Run.md`, a newcomer's path (prerequisites, build, boot, the UI demo, the device, an image of one's own), with the README's command table moved there; the README keeps the prerequisites and points to it. OS-Plan D74 records the decision.
+
+### 9.4 Stages
+
+- **M17a — the definitions and their reader, every image as before.** `common/images` with the schema and today's images (`run`, `test`, `system`, `device`, `device-suites`, `device-reboot`, `reload`); the task; `image.targets` and `reload.targets` build each ISO from its definition, and the tiers name images; the `_*Cmdline` properties and the `BootIso` and `DeviceMenuEntry` items go. Gate: every Limine configuration byte for byte as before (so every build ID too) and the ISOs' file lists unchanged; a no-op build no slower; `Unit`, `Check`, `KernelDevice`, `ReloadTest`; a broken definition fails naming its file.
+- **M17b — by name.** `-p:Image=`, `build/images/NAME.json`, `osnet-qemu --image`, `osnet-remote --image`, `build/osnet-run.iso`; `uidemo` and `uidemo-device`. Gate: `Unit`, `CheckFast`, `KernelDevice`, `DeviceTest` against QEMU; `uidemo` reaches its first frame under Venus from the one-liner; `uidemo-device` on the device when its engines can start (a confirmed reload; "never run" until then).
+- **M17c — the page.** `common/Build-And-Run.md`; the README, Engineering-Notes, CLAUDE.md, OS-Plan §7 and D74, `launch.json` brought to it. Gate: `TreeCheck` (links).
+
+### 9.5 Risks
+
+- **The command lines must not move.** The nucleus reads a name's first value and the host its last; a definition writes each name once, and an override replaces in place, so neither can repeat a name. The gate compares every Limine configuration with the last build's.
+- **A new global property re-evaluates the projects:** `Image` must join the properties `ImageItems` removes before it asks the projects (M14), or each image re-evaluates the graph.
+- **A JSON reader of our own** must refuse what it does not understand rather than guess.
+
+### 9.6 Open
+
+- Whether `osnet-remote` reads the device suites' exclusions from the built definition when it runs beside a build; it keeps its own copy (`SuitesRun.DefaultWords`), since it also runs where no build is.
+- Whether QEMU's display modules join the prerequisites manifest (they are files, not programs on `PATH`); until then the page names the packages.
