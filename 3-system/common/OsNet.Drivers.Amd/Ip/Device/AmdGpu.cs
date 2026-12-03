@@ -380,8 +380,8 @@ namespace OsNet.Drivers.Amd
                          $"{SystemMemory.FreeBytes >> 10} KiB free, {SystemMemory.Live} allocations";
             yield return $"ih: ring {IhV6_0.RingBytes >> 10} KiB at 0x{_ring.GpuAddress:x}; MSI-X {(Interrupts.Delivered < 0 ? "none (polled)" : Interrupts.Delivered + " delivered")}, " +
                          $"entries {Interrupts.Entries} (DCN {Interrupts.CountFor(IhClient.Dcn)}, VMC {Interrupts.CountFor(IhClient.Vmc)}), unhandled {Interrupts.Unhandled}, overflows {Interrupts.Overflows}";
-            if (Interrupts.LastUnhandled is { } unhandled)
-                yield return $"  last unhandled: {unhandled}";
+            foreach ((uint client, uint source, long count, IvEntry first) in Interrupts.UnhandledBySource())
+                yield return $"  unhandled client 0x{client:x2} source 0x{source:x2}: {count}, the first {first}";
             yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}";
             if (Display != null)
             {

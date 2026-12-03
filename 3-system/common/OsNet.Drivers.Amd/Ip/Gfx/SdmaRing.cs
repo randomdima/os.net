@@ -161,6 +161,12 @@ namespace OsNet.Drivers.Amd.Gfx
             _doorbells.Ring64(DoorbellDword, bytes);
         }
 
+        /// <summary>
+        /// <c>CONSTANT_FILL</c>'s <c>fillsize</c> for whole dwords, as RADV writes it (<c>SDMA_CONSTANT_FILL_EXTRA_SIZE(2)</c>,
+        /// Mesa's <c>sid.h</c>). amdgpu leaves it 0, which on the 780M repeats the value's low byte (GPU-Device-Plan.md §10, R7).
+        /// </summary>
+        internal const uint FillDwords = 2;
+
         internal static uint Header(uint op, uint subOp)
             => (op << Sdma.NOP.HEADER_op_Shift & Sdma.NOP.HEADER_op_Mask) | (subOp << Sdma.NOP.HEADER_sub_op_Shift & Sdma.NOP.HEADER_sub_op_Mask);
 
@@ -190,7 +196,7 @@ namespace OsNet.Drivers.Amd.Gfx
             {
                 uint chunk = (uint)Math.Min(bytes, SdmaRing.MaxPacketBytes);
                 _ring.Reserve(Sdma.CONSTANT_FILL.Dwords);
-                _ring.EmitRaw(SdmaRing.Header(Sdma.Op.CONST_FILL, 0));
+                _ring.EmitRaw(SdmaRing.Header(Sdma.Op.CONST_FILL, 0) | SdmaRing.FillDwords << Sdma.CONSTANT_FILL.HEADER_fillsize_Shift);
                 _ring.EmitRaw((uint)destination);
                 _ring.EmitRaw((uint)(destination >> 32));
                 _ring.EmitRaw(value);

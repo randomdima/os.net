@@ -165,8 +165,10 @@ namespace OsNet.Drivers.Amd
                         break;
                     case Sdma.Op.CONST_FILL:
                         ulong fill = Address(D(1), D(2)), bytes = (D(4) & Sdma.CONSTANT_FILL.COUNT_count_Mask) + 1UL;
+                        // As the 780M answered: fillsize 0 repeats the value's low byte, 2 writes it whole.
+                        uint value = (D(0) & Sdma.CONSTANT_FILL.HEADER_fillsize_Mask) >> Sdma.CONSTANT_FILL.HEADER_fillsize_Shift == 2 ? D(3) : (D(3) & 0xFF) * 0x01010101u;
                         for (ulong k = 0; k < bytes; k += 4)
-                            WriteGpu32(fill + k, D(3));
+                            WriteGpu32(fill + k, value);
                         length = 5;
                         if (Recording)
                             Packets.Add("sdma CONSTANT_FILL");

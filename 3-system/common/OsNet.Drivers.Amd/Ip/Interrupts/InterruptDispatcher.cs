@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using OsNet.Drivers.Amd.Memory;
 using OsNet.Drivers.Hardware;
@@ -54,6 +55,15 @@ namespace OsNet.Drivers.Amd.Interrupts
 
         /// <summary>The last entry no handler took, if any.</summary>
         public IvEntry? LastUnhandled { get; private set; }
+
+        /// <summary>Entries no handler took, by client and source: how many, and the first (for its data).</summary>
+        public IReadOnlyList<(uint Client, uint Source, long Count, IvEntry First)> UnhandledBySource()
+        {
+            lock (_unhandled)
+                return [.. _unhandled.OrderBy(u => u.Key).Select(u => (u.Key >> 8, u.Key & 0xFF, u.Value.Count, u.Value.First))];
+        }
+
+        private readonly Dictionary<uint, (long Count, IvEntry First)> _unhandled = [];
 
         public long CountFor(uint client) => Volatile.Read(ref _byClient[client & 0xFF]);
 
@@ -138,6 +148,11 @@ namespace OsNet.Drivers.Amd.Interrupts
             }
             Unhandled++;
             LastUnhandled = entry;
+            lock (_unhandled)
+            {
+                uint key = entry.ClientId << 8 | entry.SourceId & 0xFF;
+                _unhandled[key] = _unhandled.TryGetValue(key, out var seen) ? (seen.Count + 1, seen.First) : (1, entry);
+            }
         }
 
         private sealed class Registration(InterruptDispatcher owner, IvHandler handler) : IDisposable
