@@ -474,6 +474,18 @@ namespace OsNet.Drivers.Amd.Gfx
         /// <summary>amdgpu's <c>srbm_mutex</c>: one <c>GRBM_GFX_CNTL</c> selection at a time.</summary>
         private readonly System.Threading.Lock _selection = new System.Threading.Lock();
 
+        /// <summary>
+        /// What a hung queue left, as amdgpu's devcoredump reads it first: which blocks the GRBM sees busy, what the CP waits
+        /// on, and where graphics ring 0's read pointer stopped against its write pointer.
+        /// </summary>
+        public string DescribeHang()
+        {
+            AmdMmio mmio = log.Mmio;
+            return $"GRBM_STATUS 0x{mmio.Read(gc.GRBM_STATUS):x8}, GRBM_STATUS2 0x{mmio.Read(gc.GRBM_STATUS2):x8}, CP_STAT 0x{mmio.Read(gc.CP_STAT):x8}, " +
+                   $"CP_BUSY_STAT 0x{mmio.Read(gc.CP_BUSY_STAT):x8}, CP_CPF_STATUS 0x{mmio.Read(gc.CP_CPF_STATUS):x8}, CP_CPC_STATUS 0x{mmio.Read(gc.CP_CPC_STATUS):x8}, " +
+                   $"CP_RB0_RPTR 0x{mmio.Read(gc.CP_RB0_RPTR):x}, CP_RB0_WPTR 0x{mmio.Read(gc.CP_RB0_WPTR):x}";
+        }
+
         /// <summary>The success test: the CP idle and unhalted, the RLC booted, the GRBM quiet.</summary>
         public GfxState ReadState()
         {

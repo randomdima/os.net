@@ -77,6 +77,7 @@ namespace OsNet.Drivers.Amd.Gfx
             if (queue == Graphics)
             {
                 _log.Line($"amdgpu: queues: the graphics ring hung (fence {Graphics.Timeline.Completed} of {Graphics.Timeline.Emitted}): no queue reset for the legacy ring; the graphics core must be reset");
+                _log.Line($"  {Graphics.DescribeHang()}");
                 return false;
             }
             _log.Line($"amdgpu: queues: recovering {(queue == Sdma ? "SDMA0's ring" : "the compute queue")}: fence {queue.Timeline.Completed} of {queue.Timeline.Emitted}");

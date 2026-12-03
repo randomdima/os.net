@@ -492,6 +492,9 @@ namespace OsNet.Kernel.HostTests
                     return ours == (uint)(backend.AttributeRingWindowAddress >> 16) ? null : $"0x{ours:x8}, not the attribute ring's";
                 case "rings":
                     ulong rings = backend.RingTableAddress;
+                    // RADV's NGG code clears bit 46 before loading through it (s_bitset0_b32 s1, 14); the 780M faulted when it was set.
+                    if ((rings & (1UL << 46)) != 0 || model.Translate(rings & 0x0000_FFFF_FFFF_FFFFUL) == null)
+                        return $"the ring table's address 0x{rings:x} has bit 46 set or is nothing the GPU reaches";
                     return ours == (uint)rings || ours == (uint)(rings >> 32) ? null : $"0x{ours:x8}, not the ring table's";
                 case "window":
                     return model.Translate(0xFFFF_8000_0000_0000UL & 0x0000_FFFF_FFFF_FFFFUL | ours) != null ? null : $"0x{ours:x8} is nothing in the 32-bit window";

@@ -174,5 +174,31 @@ namespace OsNet.Drivers.Amd.Memory
 
         /// <summary>The hub's registers are about to be put back: no more flushes.</summary>
         public void Disable() => _on = false;
+
+        /// <summary>
+        /// The protection fault the hub recorded, and clears it for the next (<c>gmc_v11_0_process_interrupt()</c>,
+        /// <c>gfxhub_v3_0_print_l2_protection_fault_status()</c>); the status's <c>CID</c> names the client.
+        /// </summary>
+        public (uint Status, ulong Address) TakeFault()
+        {
+            AmdMmio mmio = log.Mmio;
+            uint status = mmio.Read(gc.GCVM_L2_PROTECTION_FAULT_STATUS);
+            ulong address = (ulong)mmio.Read(gc.GCVM_L2_PROTECTION_FAULT_ADDR_LO32) << 12 | (ulong)(mmio.Read(gc.GCVM_L2_PROTECTION_FAULT_ADDR_HI32) & 0xF) << 44;
+            Register control = gc.GCVM_L2_PROTECTION_FAULT_CNTL;
+            mmio.Write(control, mmio.Read(control) | GcRegisters.GCVM_L2_PROTECTION_FAULT_CNTL__CLEAR_PROTECTION_FAULT_STATUS_ADDR_MASK);
+            return (status, address);
+        }
+
+        /// <summary>A fault status as amdgpu prints it: the client, read or write, and what kind of fault.</summary>
+        public static string Describe(uint status)
+        {
+            uint Get(uint mask, int shift) => Field.Get(status, mask, shift);
+            return $"CID 0x{Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__CID__SHIFT):x2}, " +
+                   $"{(Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__RW_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__RW__SHIFT) != 0 ? "write" : "read")}, " +
+                   $"mapping error {Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR__SHIFT)}, " +
+                   $"permission faults 0x{Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__PERMISSION_FAULTS_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__PERMISSION_FAULTS__SHIFT):x}, " +
+                   $"walker error {Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__WALKER_ERROR_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__WALKER_ERROR__SHIFT)}, " +
+                   $"vmid {Get(GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__VMID_MASK, GcRegisters.GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT)}";
+        }
     }
 }

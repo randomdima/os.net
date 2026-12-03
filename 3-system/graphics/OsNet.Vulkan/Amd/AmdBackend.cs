@@ -165,8 +165,17 @@ namespace OsNet.Vulkan.Amd
 
         internal uint GraphicsPreambleDwords => _graphicsPreambleDwords;
 
-        /// <summary>RADV's ring table (<c>radv_fill_shader_rings()</c>): what a pixel shader's RingTableAddress slot takes.</summary>
-        internal ulong RingTableAddress => _ringTable.GpuAddress;
+        /// <summary>
+        /// RADV's ring table (<c>radv_fill_shader_rings()</c>): what a pixel shader's RingTableAddress slot and the preamble's
+        /// <c>SPI_SHADER_PGM_LO/HI_GS</c> and <c>_HS</c> take, through the 32-bit window as <c>Address32High:Address32</c>.
+        /// </summary>
+        /// <remarks>
+        /// Not the pinned block's own range: RADV's NGG code clears bit 46 of the pointer before it loads the attribute
+        /// ring's descriptor (<c>s_bitset0_b32 s1, 14</c> in the bundle's vertex shaders), since RADV's VA never reaches
+        /// that bit, and the block's range at <c>0x7fffe0000000</c> has it set. On the 780M that load faulted (SQC data,
+        /// <c>0x3fffe007a000</c>) and hung the first draw (GPU-Device-Plan.md §10, "R10 on the device").
+        /// </remarks>
+        internal ulong RingTableAddress => (ulong)SystemMemoryHeap.Address32High << 32 | _ringTable.Address32;
 
         internal ulong BorderColorsAddress => _borderColors.GpuAddress;
 
@@ -329,8 +338,8 @@ namespace OsNet.Vulkan.Amd
                         throw new NotSupportedException($"amd: the graphics queue's state has a runtime register {name} the backend does not set");
                     value = kind switch
                     {
-                        RuntimeRegister.RingTableLo => (uint)_ringTable.GpuAddress,
-                        RuntimeRegister.RingTableHi => (uint)(_ringTable.GpuAddress >> 32),
+                        RuntimeRegister.RingTableLo => (uint)RingTableAddress,
+                        RuntimeRegister.RingTableHi => (uint)(RingTableAddress >> 32),
                         RuntimeRegister.CodeAddressHi => (uint)(SystemMemory.GpuBase >> 40) & 0xFF,
                         RuntimeRegister.BorderColorsLo => (uint)(_borderColors.GpuAddress >> 8),
                         RuntimeRegister.BorderColorsHi => (uint)(_borderColors.GpuAddress >> 40) & 0xFF,

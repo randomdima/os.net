@@ -101,6 +101,8 @@ namespace OsNet.Drivers.Amd.Registers
     /// <summary>Constants from drivers/gpu/drm/amd/include/ivsrcid/gfx/irqsrcs_gfx_11_0_0.h.</summary>
     public static class GfxSources
     {
+        public const uint UTCL2_FAULT = 0x00000000;    // :27
+        public const uint SQ_INTERRUPT_ID = 0x000000EF;    // :77
         public const uint SDMA_TRAP = 0x00000031;    // :33
         public const uint SDMA_QUEUE_HANG = 0x00000037;    // :39
         public const uint CP_EOP_INTERRUPT = 0x000000B5;    // :57

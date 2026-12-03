@@ -300,6 +300,8 @@ namespace OsNet.Drivers.Amd
             ih.Enable(_ring.GpuAddress, IhV6_0.RingBytes, _writePointer.GpuAddress, nbio, DummyPhysical);
             Interrupts = new InterruptDispatcher(ih, _ring, _writePointer, _line);
             _registrations.Add(Interrupts.Register(IhClient.Vmc, VmcSources.VM_FAULT, OnFault));
+            _registrations.Add(Interrupts.Register(IhClient.Gfx, GfxSources.UTCL2_FAULT, OnGcFault));
+            _registrations.Add(Interrupts.Register(IhClient.Gfx, GfxSources.SQ_INTERRUPT_ID, OnShaderInterrupt));
             Interrupts.Start();
             _log($"amdgpu: running: {Exchanges.Writes} register writes, {Exchanges.Touched} registers to put back on stop");
             if (_options.Engines || _options.Queues)
@@ -358,6 +360,48 @@ namespace OsNet.Drivers.Amd
             _log($"amdgpu: {fault}");
         }
 
+        /// <summary>
+        /// A GC hub fault (<c>gmc_v11_0_process_interrupt()</c> for the GFX client's UTCL2 source): the page from the entry,
+        /// the client and kind from <c>GCVM_L2_PROTECTION_FAULT_STATUS</c> once the engines have the hub.
+        /// </summary>
+        private void OnGcFault(in IvEntry entry)
+        {
+            ulong page = (ulong)entry.Data0 << 12 | (ulong)(entry.Data1 & 0xF) << 44;
+            Interlocked.Increment(ref _faults);
+            string status = Engines?.GfxHub is { } hub && hub.TakeFault() is var (bits, address)
+                ? $"GCVM_L2_PROTECTION_FAULT_STATUS 0x{bits:x8} ({GfxhubV3_0.Describe(bits)}) at 0x{address:x}"
+                : "the GC hub not set up";
+            string fault = $"GC VM fault: vmid {entry.Vmid} page 0x{page:x} (src_data 0x{entry.Data0:x8} 0x{entry.Data1:x8}), {status}";
+            LastFault = fault;
+            _log($"amdgpu: {fault}");
+        }
+
+        /// <summary>
+        /// The SQ's interrupt (<c>kfd_int_process_v11.c</c>'s <c>SQ_INTERRUPT_WORD_*</c>): an error's type (0 EDC_FUE,
+        /// 1 illegal instruction, 2 memory violation, 3 EDC_FED) and the wave's place; logged, since nothing traps a wave yet.
+        /// </summary>
+        private void OnShaderInterrupt(in IvEntry entry)
+        {
+            uint encoding = (entry.Data1 >> 6) & 3;
+            string what = encoding switch
+            {
+                2 => $"error type {(entry.Data0 >> 21) & 0xF} ({((entry.Data0 >> 21) & 0xF) switch { 0 => "EDC_FUE", 1 => "illegal instruction", 2 => "memory violation", 3 => "EDC_FED", _ => "?" }}), " +
+                     $"detail 0x{entry.Data0 & 0x1FFFFF:x}",
+                1 => $"wave message, data 0x{entry.Data0 & 0xFFFFFF:x}",
+                _ => $"auto, 0x{entry.Data0 & 0x1FF:x}",
+            };
+            string wave = encoding == 0 ? "" : $"; SH {(entry.Data0 >> 25) & 1}, wave {entry.Data0 >> 27}, SIMD {entry.Data1 & 3}, WGP {(entry.Data1 >> 2) & 0xF}";
+            Interlocked.Increment(ref _shaderInterrupts);
+            string line = $"SQ interrupt: {what}{wave}";
+            LastShaderInterrupt = line;
+            _log($"amdgpu: {line}");
+        }
+
+        private long _shaderInterrupts;
+
+        /// <summary>The last SQ interrupt, decoded, if any.</summary>
+        public string LastShaderInterrupt { get; private set; }
+
         /// <summary>The driver's state, a line each, for <c>gpu amd status</c> and the admin service.</summary>
         public IEnumerable<string> Describe()
         {
@@ -382,7 +426,7 @@ namespace OsNet.Drivers.Amd
                          $"entries {Interrupts.Entries} (DCN {Interrupts.CountFor(IhClient.Dcn)}, VMC {Interrupts.CountFor(IhClient.Vmc)}), unhandled {Interrupts.Unhandled}, overflows {Interrupts.Overflows}";
             foreach ((uint client, uint source, long count, IvEntry first) in Interrupts.UnhandledBySource())
                 yield return $"  unhandled client 0x{client:x2} source 0x{source:x2}: {count}, the first {first}";
-            yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}";
+            yield return $"faults: {Faults}{(LastFault != null ? "; last " + LastFault : "")}; SQ interrupts {Interlocked.Read(ref _shaderInterrupts)}{(LastShaderInterrupt != null ? "; last " + LastShaderInterrupt : "")}";
             if (Display != null)
             {
                 foreach (string line in Display.Describe())

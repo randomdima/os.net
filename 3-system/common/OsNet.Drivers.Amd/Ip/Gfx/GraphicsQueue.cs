@@ -99,6 +99,9 @@ namespace OsNet.Drivers.Amd.Gfx
         /// <summary>The ring's slot as the EOP interrupt names it: ME 0, pipe 0, queue 0.</summary>
         public static readonly QueueSlot Slot = new(0, 0, 0);
 
+        /// <summary>The core's state with this ring hung (<see cref="GfxV11_0.DescribeHang"/>).</summary>
+        internal string DescribeHang() => _gfx.DescribeHang();
+
         internal static GraphicsQueue Create(SystemMemoryHeap heap, GfxV11_0 gfx, IDoorbells doorbells, RegisterLog log, Register tileSteeringOverride)
         {
             GpuMemory ring = null, pointers = null;

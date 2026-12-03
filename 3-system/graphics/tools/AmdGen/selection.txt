@@ -430,7 +430,10 @@ CP_HQD_PERSISTENT_STATE_DEFAULT
 CP_HQD_IB_CONTROL_DEFAULT
 
 [GfxSources]
-# The IH's source IDs on the GFX and GRBM_CP clients (R7; sdma_v6_0_sw_init(), gfx_v11_0_sw_init())
+# The IH's source IDs on the GFX and GRBM_CP clients (R7; sdma_v6_0_sw_init(), gfx_v11_0_sw_init()), and the GC hub's
+# faults and the SQ's errors (R10's device run; gmc_v11_0_sw_init(), kfd_int_process_v11.c)
+UTCL2_FAULT
+SQ_INTERRUPT_ID
 SDMA_TRAP
 SDMA_QUEUE_HANG
 CP_EOP_INTERRUPT

@@ -414,8 +414,18 @@ namespace OsNet.Drivers.Amd
             {
                 if (Queues != null && !Queues.Stop(_timeouts.Handshake))
                     _log.Line("amdgpu: the compute queue stayed on its slot: the reset takes it");
-                _sdma.Halt();
-                _gfx.HaltMicroEngines();
+                // A hung engine does not go idle; amdgpu logs that and resets anyway (gfx_v11_0_cp_gfx_enable()).
+                foreach ((string what, Action halt) in (ReadOnlySpan<(string, Action)>)[("SDMA", _sdma.Halt), ("the CP", _gfx.HaltMicroEngines)])
+                {
+                    try
+                    {
+                        halt();
+                    }
+                    catch (BringUpStoppedException e)
+                    {
+                        _log.Line($"amdgpu: {what} did not halt ({e.Message}); the reset takes it");
+                    }
+                }
                 _smu.ResetMode2();
                 Queues?.Dispose();
                 Queues = null;
