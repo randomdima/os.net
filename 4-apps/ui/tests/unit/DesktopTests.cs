@@ -105,7 +105,7 @@ public class DesktopTests
             Fakes = new FakeSystem(Apps, Status, settings);
             _app = OsNet.Runtime.App.Enter(Fakes);
             BlazorNativeHostBuilder builder = BlazorNativeHostBuilder.CreateDefault(["--Manifests=" + _manifests, .. configuration]);
-            DesktopStartup.Configure(builder, Apps, Status, Fakes.Settings, time: Time);
+            DesktopStartup.Configure(builder, Apps, Status, Fakes.Settings, time: Time, metrics: Fakes.Metrics);
             Host = builder.Build();
             Host.Start(Fonts, new GlyphCache(Fonts));
             Frames(3);
@@ -399,7 +399,8 @@ public class DesktopTests
         Assert.Equal("12:34:57", desk.Within(desk.Class("clock").Single(), "value").Single().TextContent);
         Assert.Equal("50%", desk.Within(desk.Class("cpu").Single(), "value").Single().TextContent);
         Assert.Contains("scaleX(0.5)", Attribute(desk.Within(desk.Class("cpu").Single(), "fill").Single(), "style"));
-        Assert.Equal("hello, admin", desk.Within(desk.Class("apps").Single(), "detail").Single().TextContent);
+        // Busiest first by their own threads' CPU since the tick before (none here), newest first among equals.
+        Assert.Equal("hello 0%, admin 0%", desk.Within(desk.Class("apps").Single(), "detail").Single().TextContent);
 
         desk.Ctrl('t');
         desk.Ctrl('b');
@@ -666,6 +667,11 @@ public class DesktopTests
         desk.Sample();
         desk.Until(() => desk.InView(Monitor, "cpu").Any(e => e.Parent is Element r && Attribute(r, "data-app") == "7" && e.TextContent == "50%"),
             "the worker's CPU share: 2 s of 4 processors' second");
+        desk.Widgets.Tick();
+        worker.CpuNanoseconds += 2_000_000_000;
+        desk.Status.Uptime += 1_000_000_000;
+        desk.Widgets.Tick();
+        desk.Until(() => desk.Class("apps").Single().TextContent.Contains("worker 50%"), "the sidebar's apps widget, busiest first with its share");
         Assert.Contains(desk.InView(Monitor, "row"), e => e.HasClass("system"));
 
         // Its row chosen: its captured output, following what it writes; then Stop.
@@ -826,7 +832,7 @@ public class DesktopTests
         desk.Until(() => Widget("value") == "mirror · 1 viewer", "the widget to count the viewer");
 
         desk.Ctrl('b');
-        Assert.Equal("1 viewer", desk.Elements().Single(e => e.HasClass("remote") && e.Parent is Element p && p.HasClass("readouts")).TextContent);
+        Assert.Equal("1viewer", desk.Elements().Single(e => e.HasClass("remote") && e.Parent is Element p && p.HasClass("readouts")).TextContent);
         desk.Ctrl('b');
 
         settings.Set("remote.mode", "local");

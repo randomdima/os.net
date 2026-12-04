@@ -28,7 +28,7 @@
     <section class="group remote">
         <h2>Remote access</h2>
         <ChoiceRow Key="@SettingKeys.RemoteMode" Label="Mode" Values="Choices.RemoteModes" Version="version" OnResult="Said"
-                   Note="Mirror: a browser shows and drives this desktop. Web: a browser runs a desktop of its own against this machine. Kept now; the desktop applies it once its remote modes exist." />
+                   Note="Mirror: a browser shows and drives this desktop. Web: a browser runs a desktop of its own against this machine. The desktop applies a change at its next start; the web desktop does not exist yet (Desktop-Plan DT9)." />
         <TextRow Key="@SettingKeys.RemoteMirrorAddress" Label="Mirror address" Version="version" OnResult="Said" />
         <TextRow Key="@SettingKeys.RemoteMirrorPort" Label="Mirror port" Version="version" OnResult="Said" />
         <TextRow Key="@SettingKeys.RemoteWebAddress" Label="Web desktop address" Version="version" OnResult="Said" />

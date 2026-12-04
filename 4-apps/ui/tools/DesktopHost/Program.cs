@@ -23,7 +23,7 @@ system.History.StartSampling(system.Status);
 system.Log.Append($"desktop-host: started {DateTime.UtcNow:O}\nwarn: Desktop.Development[0] a warning, as the host's loggers write one\n");
 // The fakes are the app the desktop runs as: its views' guests, started from this flow, find them as os.net's guests find the host's.
 using var app = OsNet.Runtime.App.Enter(system);
-DesktopStartup.Configure(builder, system.Apps, system.Status, system.Settings, system);
+DesktopStartup.Configure(builder, system.Apps, system.Status, system.Settings, system, metrics: system.Metrics);
 int seconds = builder.Configuration.GetValue("Seconds", 0);
 BlazorNativeHost desktop = builder.Build();
 DesktopStartup.Report(desktop.Services);

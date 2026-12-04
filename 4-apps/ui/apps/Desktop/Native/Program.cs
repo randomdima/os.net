@@ -10,7 +10,8 @@ using OsNet.Devices;
 IServiceProvider host = OsNet.Runtime.App.Services;
 BlazorNativeHostBuilder builder = BlazorNativeHostBuilder.CreateDefault(args);
 DesktopStartup.Configure(builder, (IAppManager)host.GetService(typeof(IAppManager)), (ISystemStatus)host.GetService(typeof(ISystemStatus)),
-    (ISettingsStore)host.GetService(typeof(ISettingsStore)), host.GetService(typeof(IAppEnvironment)) as IAppEnvironment);
+    (ISettingsStore)host.GetService(typeof(ISettingsStore)), host.GetService(typeof(IAppEnvironment)) as IAppEnvironment,
+    metrics: host.GetService(typeof(IAppMetrics)) as IAppMetrics);
 int seconds = args.Length > 0 && int.TryParse(args[0], out int s) ? s : builder.Configuration.GetValue("Seconds", 0);
 BlazorNativeHost desktop = builder.Build();
 DesktopStartup.Report(desktop.Services);

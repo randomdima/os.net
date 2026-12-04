@@ -276,6 +276,36 @@
     <Error Condition="'$(_MirrorStatus)' != '0' and '$(_MirrorStatus)' != '77'" Text="Mirror test failed (exit $(_MirrorStatus))." />
   </Target>
 
+  <!-- The desktop tier (Desktop-Plan.md DT5, DT6, DT8), opt-in: the desktop-mirror image under Venus, booted into the
+       desktop and driven through a viewer in headless Chromium (a Mirror tool of prerequisites.targets), the guest's
+       keyboard and the shell, read back through VNC; the machine reboots its ISO on a reboot, with a copy of the data
+       disk whose writes are kept. DesktopPart names its parts (apps: System Monitor and Settings as views, across a
+       reboot), comma-separated as %2C; all by default. -->
+  <Target Name="DesktopTest">
+    <Exec Command="$(GpuHarnessRunner) preflight" IgnoreExitCode="true" StandardOutputImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_Preflight" />
+    </Exec>
+    <Error Condition="'$(_Preflight)' != '0' and '$(_Preflight)' != '77'" Text="Venus preflight failed (exit $(_Preflight))." />
+    <CallTarget Targets="_DesktopTest" Condition="'$(_Preflight)' == '0'" />
+  </Target>
+
+  <Target Name="_DesktopTest" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <OsNetFindTools Tools="@(HostTool->WithMetadataValue('Mirror', 'true'))" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=desktop-mirror">
+      <Output TaskParameter="TargetOutputs" PropertyName="_DesktopIso" />
+    </MSBuild>
+    <PropertyGroup>
+      <_DesktopPart>--desktop</_DesktopPart>
+      <_DesktopPart Condition="'$(DesktopPart)' != ''">--desktop=$(DesktopPart)</_DesktopPart>
+    </PropertyGroup>
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)desktop-disk.img" />
+    <Exec Command="$(SystemTestRunner) $(_DesktopIso) --smp=$(Smp) --timeout=$(QemuTimeout) --venus $(_DesktopPart) --fonts=$(BuildDir)data-disk/apps/fonts --capture=$(BuildDir)desktop --log=$(BuildDir)serial-desktop.log --disk=$(BuildDir)desktop-disk.img --keep-disk-writes"
+          IgnoreExitCode="true" StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="_DesktopStatus" />
+    </Exec>
+    <Error Condition="'$(_DesktopStatus)' != '0' and '$(_DesktopStatus)' != '77'" Text="Desktop test failed (exit $(_DesktopStatus))." />
+  </Target>
+
   <!-- Network and HTTP measurements on the normal image (the system test in its bench mode): boot time to the host's shell,
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
        Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report/profile-report.cs build/serial-bench.log

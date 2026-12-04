@@ -7,9 +7,12 @@ namespace Desktop;
 /// <param name="Now">Wall time in <see cref="Zone"/>'s offset.</param>
 /// <param name="Zone"><c>UTC</c>, or <c>UTC+01:00</c> and the like: the offset the clock shows.</param>
 /// <param name="CpuPercent">Busy share of every processor since the tick before.</param>
-/// <param name="Newest">The newest running apps' names, at most three, newest first (per-app CPU comes with DT5).</param>
+/// <param name="Busiest">
+/// At most three running apps, busiest first: by CPU share since the tick before with the host's per-app metrics
+/// (<c>busy 48%</c>), newest first without them (names alone).
+/// </param>
 public sealed record WidgetReadings(DateTimeOffset Now, string Zone, double CpuPercent, long MemoryUsedBytes, long MemoryBytes,
-    int AppsRunning, IReadOnlyList<string> Newest, bool NetworkUp, string NetworkAddress)
+    int AppsRunning, IReadOnlyList<string> Busiest, bool NetworkUp, string NetworkAddress)
 {
     public string Clock => Now.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -36,15 +39,17 @@ public sealed class DesktopStatus : IDisposable
 {
     private readonly ISystemStatus _status;
     private readonly IAppManager _apps;
+    private readonly IAppMetrics _metrics;
     private readonly int _self;
     private readonly TimeProvider _time;
     private readonly CancellationTokenSource _stopping = new CancellationTokenSource();
     private SystemStatus _previous;
+    private Dictionary<int, long> _previousCpu = [];
     private bool _started;
 
-    public DesktopStatus(ISystemStatus status, IAppManager apps, TimeProvider time, IAppEnvironment self = null)
+    public DesktopStatus(ISystemStatus status, IAppManager apps, TimeProvider time, IAppEnvironment self = null, IAppMetrics metrics = null)
     {
-        (_status, _apps, _time, _self) = (status, apps, time, self?.Id ?? 0);
+        (_status, _apps, _time, _self, _metrics) = (status, apps, time, self?.Id ?? 0, metrics);
         Sample();
     }
 
@@ -97,7 +102,27 @@ public sealed class DesktopStatus : IDisposable
         TimeZoneInfo zone = _time.LocalTimeZone;
         DateTimeOffset wall = TimeZoneInfo.ConvertTime(_time.GetUtcNow(), zone);
         Current = new WidgetReadings(wall, ZoneName(wall.Offset), cpu, now.MemoryBytes - now.MemoryFreeBytes, now.MemoryBytes,
-            running.Count, [.. running.OrderByDescending(app => app.StartedAt).Take(3).Select(app => app.Name)], now.NetworkUp, now.NetworkAddress);
+            running.Count, Busiest(running, elapsed), now.NetworkUp, now.NetworkAddress);
+    }
+
+    /// <summary>The three busiest apps by their own threads' CPU time since the sample before (Desktop-Plan DT5), or the newest.</summary>
+    private IReadOnlyList<string> Busiest(List<IRunningApp> running, long elapsedNanoseconds)
+    {
+        if (_metrics == null)
+            return [.. running.OrderByDescending(app => app.StartedAt).Take(3).Select(app => app.Name)];
+        var cpu = new Dictionary<int, long>();
+        var shares = new List<(AppUsage App, double Percent)>();
+        foreach (AppUsage app in _metrics.Sample().Apps)
+        {
+            cpu[app.Id] = app.CpuNanoseconds;
+            if (app.Id == _self || app.State != AppState.Running)
+                continue;
+            long used = _previousCpu.TryGetValue(app.Id, out long before) ? app.CpuNanoseconds - before : 0;
+            shares.Add((app, elapsedNanoseconds <= 0 ? 0 : Math.Clamp(100.0 * used / elapsedNanoseconds, 0, 100)));
+        }
+        _previousCpu = cpu;
+        return [.. shares.OrderByDescending(s => s.Percent).ThenByDescending(s => s.App.StartedAt).Take(3)
+            .Select(s => FormattableString.Invariant($"{s.App.Name} {s.Percent:F0}%"))];
     }
 
     public static string ZoneName(TimeSpan offset)

@@ -120,7 +120,7 @@ namespace OsNet.SystemTest
                 steps.Calculator();
             }
             steps.Check("the sidebar collapsed", () => steps.Click("aside .toggle"), "desktop: sidebar collapsed",
-                "document.querySelector('aside.rail .readouts .remote')?.textContent === '1 viewer'");
+                "document.querySelector('aside.rail .readouts .remote b')?.textContent === '1' && document.querySelector('aside.rail .readouts .remote .unit')?.textContent === 'viewer'");
             steps.Check("the sidebar expanded", () => steps.Click("aside .toggle"), "desktop: sidebar expanded",
                 "!document.querySelector('aside.rail')");
 
@@ -160,15 +160,15 @@ namespace OsNet.SystemTest
         }
 
         /// <summary>The viewer's steps, each checked in the guest's log, the viewer's DOM and both frames.</summary>
-        private sealed class Steps(Machine machine, ChromiumPage viewer, string captures, List<string> failures)
+        internal sealed class Steps(Machine machine, ChromiumPage viewer, string captures, List<string> failures)
         {
             private int _count;
 
             /// <summary>
             /// <paramref name="act"/>, then <paramref name="logged"/> in the guest's log (when given), <paramref name="dom"/> true
-            /// in the viewer, and the two frames agreeing; each within 15 s.
+            /// in the viewer, and the two frames agreeing unless <paramref name="agree"/> is false; each within 15 s.
             /// </summary>
-            public void Check(string step, Action act, string logged, string dom)
+            public void Check(string step, Action act, string logged, string dom, bool agree = true)
             {
                 if (QemuGone(step))
                     return;
@@ -192,7 +192,8 @@ namespace OsNet.SystemTest
                     failures.Add($"{step}: the viewer's DOM never showed {dom}");
                     return;
                 }
-                Agree(step);
+                if (agree)
+                    Agree(step);
             }
 
             /// <summary>The centre of the first element <paramref name="selector"/> matches, clicked in the viewer.</summary>
@@ -202,6 +203,16 @@ namespace OsNet.SystemTest
                 if (viewer.Evaluate($"(() => {{ const e = document.querySelector({find}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
                     is not JsonArray { Count: 2 } point)
                     throw new InvalidOperationException($"nothing in the viewer matches {selector}");
+                viewer.Click(point[0].GetValue<double>(), point[1].GetValue<double>());
+            }
+
+            /// <summary>The centre of the first element <paramref name="selector"/> matches in the document of the frame <paramref name="frame"/> matches, clicked in the viewer.</summary>
+            public void ClickIn(string frame, string selector)
+            {
+                string inFrame = JsonValue.Create(frame).ToJsonString(), find = JsonValue.Create(selector).ToJsonString();
+                if (viewer.Evaluate($"(() => {{ const f = document.querySelector({inFrame}), e = f && f.contentDocument && f.contentDocument.querySelector({find}); if (!e) return null; const o = f.getBoundingClientRect(), r = e.getBoundingClientRect(); return [o.x + r.x + r.width / 2, o.y + r.y + r.height / 2]; }})()")
+                    is not JsonArray { Count: 2 } point)
+                    throw new InvalidOperationException($"nothing in the viewer's frame {frame} matches {selector}");
                 viewer.Click(point[0].GetValue<double>(), point[1].GetValue<double>());
             }
 

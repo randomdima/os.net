@@ -29,7 +29,7 @@ public static class DesktopStartup
     public const string Manifests = "/disk/apps/";
 
     public static void Configure(BlazorNativeHostBuilder builder, IAppManager apps, ISystemStatus status, ISettingsStore settings,
-        IAppEnvironment self = null, TimeProvider time = null)
+        IAppEnvironment self = null, TimeProvider time = null, IAppMetrics metrics = null)
     {
         builder.AppName = "desktop";
         builder.RootComponents.AddDocument<DesktopPage>();
@@ -37,7 +37,7 @@ public static class DesktopStartup
         string folder = configuration["Manifests"] ?? Manifests;
         var catalog = new NativeAppCatalog(apps, folder);
         builder.Services.AddSingleton(apps).AddSingleton(status).AddSingleton(settings).AddSingleton(time ?? TimeProvider.System)
-            .AddSingleton(provider => new DesktopStatus(status, apps, provider.GetRequiredService<TimeProvider>(), self))
+            .AddSingleton(provider => new DesktopStatus(status, apps, provider.GetRequiredService<TimeProvider>(), self, metrics))
             .AddSingleton<DesktopSettings>()
             .AddSingleton<IAppCatalog>(catalog)
             .AddSingleton(AddViews(builder, catalog, folder))

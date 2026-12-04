@@ -21,7 +21,8 @@
             <span>mem @readings.MemoryPercent%</span>
             @if (remote.Serving)
             {
-                <span class="remote" title="@remote.Url">@ViewerCount</span>
+                @* The count over its unit: "0 viewers" on one line wraps in the rail's 44 px. *@
+                <span class="remote" title="@($"{ViewerCount}, {remote.Url}")"><b>@remote.Viewers</b><span class="unit">@(remote.Viewers == 1 ? "viewer" : "viewers")</span></span>
             }
         </div>
     </aside>
@@ -50,9 +51,9 @@ else
         <section class="widget apps link" tabindex="0" title="@Hint("apps")" @onclick='() => Open("apps")' @onkeydown='e => Key(e, "apps")'>
             <div class="label">Running apps</div>
             <div class="value">@readings.AppsRunning</div>
-            @if (readings.Newest.Count > 0)
+            @if (readings.Busiest.Count > 0)
             {
-                <div class="detail">@string.Join(", ", readings.Newest)</div>
+                <div class="detail">@string.Join(", ", readings.Busiest)</div>
             }
         </section>
         <section class="widget network link" tabindex="0" title="@Hint("network")" @onclick='() => Open("network")' @onkeydown='e => Key(e, "network")'>

@@ -24,6 +24,7 @@ namespace OsNet.SystemTest
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
                             [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload[=a6|a7|a8|a10] --remote=CLIENT] [--venus --mirror[=views] [--fonts=DIR]]
+                            [--venus --desktop[=PART,...] [--fonts=DIR]]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -56,7 +57,10 @@ namespace OsNet.SystemTest
             DT7; Mirror.cs, `dotnet build -t:MirrorTest`) on the desktop-mirror image: headless Chromium on this machine drives the
             desktop through a port forwarded to the guest's 8082, the guest's VNC frame and the viewer compared after each step;
             --fonts=DIR gives Chromium the guest's fonts (build/data-disk/apps/fonts); =views also opens Calculator from the viewer
-            and computes in its view (once views run in the guest, Desktop-Plan.md DT3). --memory sets the
+            and computes in its view (once views run in the guest, Desktop-Plan.md DT3). --venus --desktop runs the desktop tier
+            instead (Desktop-Plan.md DT5, DT6, DT8; Desktop.cs, `dotnet build -t:DesktopTest`) on the desktop-mirror image, driven
+            through a viewer in headless Chromium, the guest's keyboard and the shell, read through VNC, the machine rebooting
+            its ISO on a reboot with the disk's writes kept; PART names parts to run (apps). --memory sets the
             guest's RAM (QEMU's size syntax, default 512M).
 
             """;
@@ -133,14 +137,14 @@ namespace OsNet.SystemTest
             string vncPath = Path.Combine(work, "vnc.sock");
             int hostPort = FreePort();
             int adminPort = options.ContainsKey("reload") ? FreePort() : 0;
-            int mirrorPort = options.ContainsKey("mirror") ? FreePort() : 0;
+            int mirrorPort = options.ContainsKey("mirror") || options.ContainsKey("desktop") ? FreePort() : 0;
             options.TryGetValue("disk", out string disk);
             var qemuMachine = new QemuMachine
             {
                 Image = args[0],
                 Smp = smp,
                 Memory = options.GetValueOrDefault("memory", "512M"),
-                Reboots = options.ContainsKey("reload"),
+                Reboots = options.ContainsKey("reload") || options.ContainsKey("desktop"),
                 Uefi = options.ContainsKey("uefi"),
                 Gpu = hostmem != null ? Gpu.Venus : gpu ? Gpu.TwoD : Gpu.Standard,
                 HostMem = hostmem ?? "1G",
@@ -245,6 +249,12 @@ namespace OsNet.SystemTest
                     if (skipped == null)
                         Mirror.Run(machine, mirrorPort, options.GetValueOrDefault("fonts", Path.Combine(Paths.Root, "build", "data-disk", "apps", "fonts")), captures,
                                    views: options["mirror"] == "views", failures);
+                }
+                else if (options.ContainsKey("desktop"))
+                {
+                    if (skipped == null)
+                        Desktop.Run(machine, mirrorPort, options.GetValueOrDefault("fonts", Path.Combine(Paths.Root, "build", "data-disk", "apps", "fonts")), captures,
+                                    options["desktop"] == "1" ? null : options["desktop"], failures);
                 }
                 else
                     RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);

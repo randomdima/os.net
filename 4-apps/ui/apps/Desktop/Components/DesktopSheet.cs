@@ -38,6 +38,9 @@ public static class DesktopSheet
         .rail-tab img { width: 24px; height: 24px; }
         .readouts { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: auto; color: var(--os-muted); font-size: 12px; }
         .readouts .now { color: var(--os-text); font-size: 13px; }
+        .readouts .remote { display: flex; flex-direction: column; align-items: center; }
+        .readouts .remote b { color: var(--os-text); font-size: 13px; }
+        .readouts .remote .unit { font-size: 10px; }
 
         .main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
         .tabs { display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px 0 8px; background: var(--os-surface); border-bottom: 1px solid var(--os-border); }

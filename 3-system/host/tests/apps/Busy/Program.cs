@@ -5,7 +5,7 @@ namespace OsNet.Apps.Busy
     /// <summary>
     /// <c>busy MILLISECONDS THREADS MEBIBYTES HOLD_SECONDS</c>: THREADS threads of its own each spin for MILLISECONDS and
     /// allocate MEBIBYTES; then one pool work item does the same once; then it holds for HOLD_SECONDS, so its metrics can
-    /// be read while it runs, and ends.
+    /// be read while it runs, and ends: at once when the host stops it (System Monitor's Stop, Desktop-Plan.md DT5).
     /// </summary>
     public static class Program
     {
@@ -35,7 +35,9 @@ namespace OsNet.Apps.Busy
                 done.Wait();
             }
             Console.WriteLine($"busy: {threads} threads and a pool work item, {milliseconds} ms and {mebibytes} MiB each; holding {hold} s");
-            Thread.Sleep(hold * 1000);
+            bool stopped = OsNet.Runtime.App.Current?.Stopping.WaitHandle.WaitOne(hold * 1000) ?? false;
+            if (stopped)
+                Console.WriteLine("busy: stopped by the host");
             return 0;
         }
 
