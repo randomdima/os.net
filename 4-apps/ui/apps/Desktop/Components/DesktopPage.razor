@@ -10,7 +10,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8" />
-    <style>@ThemeSheet.Css(theme)</style>
+    <style>@ThemeSheet.Css(theme, accent)</style>
     <style>@DesktopSheet.Css</style>
 </head>
 <body>
@@ -43,19 +43,21 @@
 @code {
     private readonly DesktopTabs tabs = new DesktopTabs();
     private DesktopTheme theme;
+    private DesktopAccent accent;
     private bool collapsed;
 
     protected override void OnInitialized()
     {
         theme = Settings.Theme;
+        accent = Settings.Accent;
         collapsed = Settings.SidebarCollapsed;
-        Host.SetTheme(theme);
+        Host.SetTheme(theme, accent);
         Host.Shortcut += OnShortcut;
         Views.Changed += OnViewChanged;
         Settings.Changed += OnSettingsChanged;
         Settings.Start();
         Status.Start();
-        Console.WriteLine($"desktop: tab {tabs.Active.Id} opened (home), theme {theme.ToString().ToLowerInvariant()}");
+        Console.WriteLine($"desktop: tab {tabs.Active.Id} opened (home), theme {theme.ToString().ToLowerInvariant()}, accent {ThemeSheet.Name(accent)}");
     }
 
     private void Activate(DesktopTab tab)
@@ -106,18 +108,18 @@
         Console.WriteLine($"desktop: sidebar {(collapsed ? "collapsed" : "expanded")}");
     }
 
-    /// <summary>The store changed: the theme and the sidebar follow it, whoever set them (Settings, the shell).</summary>
+    /// <summary>The store changed: the theme, its accent and the sidebar follow it, whoever set them (Settings, the shell).</summary>
     private void OnSettingsChanged() => InvokeAsync(() =>
     {
-        DesktopTheme now = Settings.Theme;
+        (DesktopTheme now, DesktopAccent nowAccent) = (Settings.Theme, Settings.Accent);
         bool rail = Settings.SidebarCollapsed;
-        if (now == theme && rail == collapsed)
+        if (now == theme && nowAccent == accent && rail == collapsed)
             return;
-        if (now != theme)
+        if (now != theme || nowAccent != accent)
         {
-            theme = now;
-            Host.SetTheme(theme);
-            Console.WriteLine($"desktop: theme {theme.ToString().ToLowerInvariant()}");
+            (theme, accent) = (now, nowAccent);
+            Host.SetTheme(theme, accent);
+            Console.WriteLine($"desktop: theme {theme.ToString().ToLowerInvariant()}, accent {ThemeSheet.Name(accent)}");
         }
         collapsed = rail;
         StateHasChanged();

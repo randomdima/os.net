@@ -78,6 +78,12 @@ namespace OsNet.Apps
         public const string DesktopTheme = "desktop.theme";
 
         /// <summary>
+        /// The desktop's and its views' accent colour: <c>sky</c>, <c>indigo</c>, <c>violet</c>, <c>rose</c>, <c>amber</c> or
+        /// <c>emerald</c>. Built-in default <c>sky</c>. The desktop follows it.
+        /// </summary>
+        public const string DesktopAccent = "desktop.accent";
+
+        /// <summary>
         /// How the desktop can be reached from another machine (Desktop-Plan.md §4.6): <c>local</c> (nothing listens),
         /// <c>mirror</c> (a browser shows and drives the live desktop), <c>web</c> (a browser runs a desktop of its own
         /// against the machine's services) or <c>mirror+web</c>. Built-in default <c>local</c>. Whether a change applies at

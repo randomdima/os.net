@@ -9,7 +9,10 @@
     <div class="choices">
         @foreach (string choice in Values)
         {
-            <button class="@(choice == current ? "choice chosen" : "choice")" data-value="@choice" @onclick="() => Set(choice)">@(Labels?.Invoke(choice) ?? choice)</button>
+            <button class="@(choice == current ? "choice chosen" : "choice")" data-value="@choice" @onclick="() => Set(choice)">@if (Swatches != null)
+                {
+                    <span class="swatch" style="@($"background: {Swatches(choice)}")"></span>
+                }@(Labels?.Invoke(choice) ?? choice)</button>
         }
         @if (isSet)
         {
@@ -34,6 +37,9 @@
 
     /// <summary>A value's words on its button; the value itself by default.</summary>
     [Parameter] public Func<string, string> Labels { get; set; }
+
+    /// <summary>A value's colour, any CSS colour, shown as a dot on its button; none by default.</summary>
+    [Parameter] public Func<string, string> Swatches { get; set; }
 
     [Parameter] public string Note { get; set; }
 

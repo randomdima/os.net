@@ -16,7 +16,7 @@ public interface IDesktopHost
     /// The theme every document on the desktop's site follows: the theme sheet at <see cref="ThemeSheet.Url"/> and the
     /// colour scheme views' media features see. The desktop's own page renders <see cref="ThemeSheet.Css"/> itself.
     /// </summary>
-    void SetTheme(DesktopTheme theme);
+    void SetTheme(DesktopTheme theme, DesktopAccent accent);
 
     /// <summary>The element's border-box width in CSS px, as the DOM's <c>getBoundingClientRect().width</c>; 0 before its first layout.</summary>
     double WidthOf(ElementReference element);

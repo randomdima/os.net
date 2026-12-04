@@ -17,7 +17,7 @@ public sealed class NativeDesktopHost : IDesktopHost, IDisposable
     private readonly BlazorNativeViews _views;
     private readonly UiKeyFilter _filter;
     private Interaction _interaction;
-    private DesktopTheme? _theme;
+    private (DesktopTheme Theme, DesktopAccent Accent)? _theme;
 
     public NativeDesktopHost(UiWindow window, BlazorNativeViews views)
     {
@@ -42,14 +42,14 @@ public sealed class NativeDesktopHost : IDesktopHost, IDisposable
         _interaction = _window.Page.Interaction;
         _interaction.AddKeyFilter(_filter);
         if (_theme is { } theme)
-            SetTheme(theme);
+            SetTheme(theme.Theme, theme.Accent);
     }
 
-    public void SetTheme(DesktopTheme theme)
+    public void SetTheme(DesktopTheme theme, DesktopAccent accent)
     {
-        _theme = theme;
+        _theme = (theme, accent);
         ViewPreferences = new MediaPreferences(theme == DesktopTheme.Light ? PreferredColorScheme.Light : PreferredColorScheme.Dark);
-        _window.Page?.Hosted.Set(ThemeSheet.Url, ThemeSheet.Css(theme));
+        _window.Page?.Hosted.Set(ThemeSheet.Url, ThemeSheet.Css(theme, accent));
         foreach (UiView view in _views.Views)
             Prefer(view);
     }

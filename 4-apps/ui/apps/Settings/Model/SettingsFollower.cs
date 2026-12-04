@@ -47,6 +47,11 @@ public static class Choices
 {
     public static readonly string[] Themes = ["dark", "light"];
 
+    public static readonly string[] Accents = ["sky", "indigo", "violet", "rose", "amber", "emerald"];
+
+    /// <summary>The accent's colour in the theme shown, from the desktop's theme sheet (<c>--os-swatch-NAME</c>).</summary>
+    public static string Swatch(string accent) => $"var(--os-swatch-{accent}, var(--os-accent, #0369a1))";
+
     /// <summary><c>auto</c>, then 100 to 400 in steps of 25, as the store keeps them (without <c>%</c>).</summary>
     public static readonly string[] Scales = ["auto", .. Enumerable.Range(0, 13).Select(step => (100 + 25 * step).ToString(System.Globalization.CultureInfo.InvariantCulture))];
 

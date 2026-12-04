@@ -255,6 +255,7 @@ public sealed class FakeSettings : ISettingsStore
             : int.TryParse(value.TrimEnd('%', ' '), out int percent) && percent is >= 100 and <= 400 && percent % 25 == 0 ? percent.ToString(System.Globalization.CultureInfo.InvariantCulture) : null),
         [SettingKeys.InputLayout] = ("us", value => value is "us" or "de" ? value : null),
         [SettingKeys.DesktopTheme] = ("dark", value => value is "dark" or "light" ? value : null),
+        [SettingKeys.DesktopAccent] = ("sky", value => value is "sky" or "indigo" or "violet" or "rose" or "amber" or "emerald" ? value : null),
         [SettingKeys.RemoteMode] = ("local", value => value is "local" or "mirror" or "web" or "mirror+web" ? value : null),
         [SettingKeys.RemoteMirrorAddress] = ("0.0.0.0", Address),
         [SettingKeys.RemoteMirrorPort] = ("8082", Port),

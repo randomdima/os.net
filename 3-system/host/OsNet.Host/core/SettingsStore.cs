@@ -259,6 +259,7 @@ namespace OsNet.Host
             [SettingKeys.DisplayScale] = new SettingRule("200", ScaleValue),
             [SettingKeys.InputLayout] = new SettingRule("us", value => layouts.Contains(value) ? value : null),
             [SettingKeys.DesktopTheme] = new SettingRule("dark", value => value is "dark" or "light" ? value : null),
+            [SettingKeys.DesktopAccent] = new SettingRule("sky", value => value is "sky" or "indigo" or "violet" or "rose" or "amber" or "emerald" ? value : null),
             [SettingKeys.RemoteMode] = new SettingRule("local", value => value is "local" or "mirror" or "web" or "mirror+web" ? value : null),
             [SettingKeys.RemoteMirrorAddress] = new SettingRule("0.0.0.0", AddressValue),
             [SettingKeys.RemoteMirrorPort] = new SettingRule("8082", PortValue),

@@ -435,6 +435,23 @@ public class DesktopTests
         Check(desk, 0x0F172AFFu, "#0f172a");
     }
 
+    /// <summary>The accent is the store's <c>desktop.accent</c>, in the theme's shade; a value the store refuses changes nothing.</summary>
+    [Fact]
+    public void TheAccentIsTheStoresInTheThemesShadeAndFollowsItsChanges()
+    {
+        var settings = new FakeSettings();
+        using var desk = new Desk(settings, false);
+        string Served() => Encoding.UTF8.GetString(desk.Page.Hosted.Load(ThemeSheet.Url, desk.Page.BaseLocation));
+        Assert.Contains("--os-accent: #38bdf8", Served());
+        Assert.Contains("--os-swatch-rose: #fb7185", Served());
+        Assert.False(settings.Set(SettingKeys.DesktopAccent, "teal"));
+        settings.Set(SettingKeys.DesktopAccent, "rose");
+        desk.Until(() => Served().Contains("--os-accent: #fb7185"), "the sheet following the store");
+        settings.Set(SettingKeys.DesktopTheme, "light");
+        desk.Until(() => Served().Contains("--os-accent: #e11d48"), "the light theme's shade");
+        Assert.Contains("--os-accent-soft: rgba(225, 29, 72, 0.14)", Served());
+    }
+
     /// <summary>Desktop-Plan DT6: the sidebar's state is kept in the store, so a desktop started again over it starts as it was left.</summary>
     [Fact]
     public void TheSidebarsStateIsKeptInTheStoreAcrossRestarts()

@@ -301,6 +301,7 @@ Proof in `dotnet build -t:Kernel` (QEMU, KVM, 4 CPUs): `host.system_information`
 | `display.scale` | `auto`, 100–400 in steps of 25 (stored without `%`) | `200` (D73) |
 | `input.layout` | a layout in `/system` (`us`, `de`) | `us` |
 | `desktop.theme` | `dark`, `light` | `dark` |
+| `desktop.accent` | `sky`, `indigo`, `violet`, `rose`, `amber`, `emerald` (added after DT6) | `sky` |
 | `remote.mode` | `local`, `mirror`, `web`, `mirror+web` | `local` |
 | `remote.mirror.address`, `remote.web.address` | a dotted IPv4 address; `0.0.0.0` for every interface | `0.0.0.0` |
 | `remote.mirror.port`, `remote.web.port` | 1–65535 | `8082`, `8083` (beside the admin service's 8081; DT7 may move them) |
@@ -415,3 +416,7 @@ System Monitor and Settings as views in the guest under QEMU, then on the Ryzen 
   - Settings' remote-mode note still said the desktop would apply the mode once remote modes existed; it says a change applies at the desktop's next start.
 - **Found in Blazor Native** (to raise there; nothing worked around): **a hosted resource changed after a viewer loaded it does not reach the viewer:** after `UiPage.Hosted.Set("/theme.css", …)` the guest's views restyle, but a web mirror viewer's frames keep the sheet they first fetched (the viewer's Settings frame stayed `rgb(15, 23, 42)` with `prefers-color-scheme` already light), so the viewer shows the views dark beside a light desktop until it reloads; the tier compares no frames after the theme changes. And a page of monospace lines (System Monitor's log, 12 px) is laid out a fraction of a pixel per line taller natively than in Chromium, so 46 lines drift about 3 px apart and 6.7 % of pixels differ; the tier compares no frames of the log page.
 - **Found in os.net:** a Blazor Native app with no view (Task list, Task list (Razor), Settings sample) chosen on the home screen cannot start while the desktop runs, its copy of Blazor Native refused as the desktop holds the names (D32), and its tab says `exited with 255` (Tech-Debt S150). Seen on the device by a stray click.
+
+### Styles and the accent colour (2026-12-04; on stock .NET; in the guest and on the device never run)
+
+The desktop's and Settings' sheets tell areas apart by background, not borders: the sidebar, the tab strip and the shown tab have no edges, the shown tab is the page's background and runs into its page, and focus is an accent ring (`box-shadow`), which takes no space. Settings' rows put the label beside the controls, so the page fits 800 px. A new setting, `desktop.accent` (§DT6's table), picks the accent from six; `ThemeSheet` gives each a shade per theme, adds `--os-accent-soft` (a translucent accent; the engine has no `color-mix()`), `--os-shadow` and `--os-swatch-NAME` (each accent in the theme, which Settings' swatches use), and keeps the dark theme's background, surface and raised colours and the tabs' geometry that `DriveDesktop` reads. Proof: `TheAccentIsTheStoresInTheThemesShadeAndFollowsItsChanges` and the desktop's other unit tests; frames of the development host headless, dark with violet and light with emerald, looked at.
