@@ -1,0 +1,41 @@
+@* The monitor's pages under one bar: performance, apps, system information, log. A page is a route, so the desktop can open one directly (/apps/system-monitor/apps). *@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject NavigationManager Navigation
+@inject MonitorFeed Feed
+
+<PageTitle>System Monitor</PageTitle>
+<nav class="sections">
+    @foreach ((string path, string label) in Sections)
+    {
+        <button class="@(path == current ? "section active" : "section")" data-section="@(path.Length == 0 ? "performance" : path)" @onclick="() => Go(path)">@label</button>
+    }
+</nav>
+<main class="page">
+    @Body
+</main>
+
+@code {
+    private static readonly (string Path, string Label)[] Sections = [("", "Performance"), ("apps", "Apps"), ("system", "System"), ("log", "Log")];
+
+    private string current = "";
+
+    protected override void OnInitialized()
+    {
+        current = PathOf(Navigation.Uri);
+        Navigation.LocationChanged += OnLocationChanged;
+        Feed.Start();
+    }
+
+    private void Go(string path) => Navigation.NavigateTo(path.Length == 0 ? "./" : path);
+
+    private string PathOf(string uri) => Navigation.ToBaseRelativePath(uri).Split('?', '#')[0].Trim('/');
+
+    private void OnLocationChanged(object sender, LocationChangedEventArgs e) => InvokeAsync(() =>
+    {
+        current = PathOf(e.Location);
+        StateHasChanged();
+    });
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

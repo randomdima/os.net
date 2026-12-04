@@ -1,0 +1,70 @@
+@page "/apps"
+@inherits Ticking
+@inject IAppMetrics Metrics
+@inject IAppManager Manager
+@inject MonitorHost Host
+
+<div class="table apps">
+    <div class="row head">
+        <span class="name">App</span><span class="state">State</span><span class="age">Running for</span><span class="cpu">CPU</span>
+        <span class="time">CPU time</span><span class="threads">Threads</span><span class="fds">Descriptors</span><span class="alloc">Allocated</span><span class="act"></span>
+    </div>
+    @foreach (AppRow row in table.Rows)
+    {
+        AppUsage app = row.Usage;
+        <div @key="app.Id" class="@RowClass(row)" data-app="@app.Id" @onclick="() => Select(app.Id)">
+            <span class="name">@app.Name <span class="id">@(row.IsSystem ? "" : app.Id.ToString())</span>@(app.Id == Host.AppId ? " (these views' host)" : "")</span>
+            <span class="state">@(row.IsSystem ? "" : State(app))</span>
+            <span class="age">@Format.Duration(row.AgeNanoseconds)</span>
+            <span class="cpu">@Format.Percent(row.CpuPercent)</span>
+            <span class="time">@Format.CpuTime(app.CpuNanoseconds)</span>
+            <span class="threads">@app.Threads@(app.ExitedThreads > 0 ? $" (+{app.ExitedThreads} ended)" : "")</span>
+            <span class="fds">@(row.IsSystem ? "" : app.OpenDescriptors.ToString())</span>
+            <span class="alloc">@Format.Bytes(app.AllocatedBytes)</span>
+            <span class="act">
+                @if (!row.IsSystem && app.State == AppState.Running)
+                {
+                    <button class="stop" title="@(app.Id == Host.AppId ? "Stops the desktop and every view in it" : "Stop the app")" @onclick="() => StopAsync(app.Id)" @onclick:stopPropagation>Stop</button>
+                }
+            </span>
+        </div>
+    }
+</div>
+<p class="note">
+    Threads, CPU time and allocations are what the scheduler and the GC can charge to an app: its own threads. Work it hands to the
+    thread pool, timers and the host is the system's; live memory per app is not known (one heap, shared objects). Views shown in the
+    desktop's tabs run in the desktop's app.
+</p>
+@if (selected is { } id)
+{
+    <AppOutput @key="id" AppId="id" />
+}
+
+@code {
+    private AppTable table;
+    private int? selected;
+
+    protected override void OnInitialized()
+    {
+        table = new AppTable(Metrics);
+        base.OnInitialized();
+    }
+
+    protected override void OnTick() => table.Sample(Feed.Newest?.Processors ?? 1);
+
+    private string RowClass(AppRow row) => (row.IsSystem ? "row system" : "row") + (row.Usage.Id == selected ? " selected" : "");
+
+    private static string State(AppUsage app) => (app.Isolated ? "isolated, " : "") + app.State.ToString().ToLowerInvariant();
+
+    private void Select(int id) => selected = id == 0 ? null : id;
+
+    private async Task StopAsync(int id)
+    {
+        if (Manager.Find(id.ToString(System.Globalization.CultureInfo.InvariantCulture)) is not { } app)
+            return;
+        Console.WriteLine($"system-monitor: stopping {app.Name} ({app.Id})");
+        int exitCode = await app.StopAsync();
+        Console.WriteLine($"system-monitor: stopped {app.Name} ({app.Id}) with {exitCode}");
+        table.Sample(Feed.Newest?.Processors ?? 1);
+    }
+}

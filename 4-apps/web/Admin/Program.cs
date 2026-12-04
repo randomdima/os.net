@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Admin;
 using Microsoft.Extensions.Logging;
 using OsNet.Apps;
+using OsNet.Apps.Logs;
 
 // admin [PORT]: os.net's admin service (Remote-Diagnostics-Plan.md A1, A2), started at boot by Apps:Start. Plain HTTP for
 // curl and a page for a browser; no authentication (the plan's U5): anyone who reaches the port may run any command. The

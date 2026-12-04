@@ -1,0 +1,31 @@
+@* A graph as boxes (no SVG or canvas in the engine): a column per value, each a fill scaled by transform, which repaints without layout once the history is full. *@
+<section class="@($"chart-box {Name}")">
+    <div class="chart-head">
+        <span class="label">@Label</span>
+        <span class="now">@Now</span>
+    </div>
+    <div class="chart">
+        @foreach (double value in Values)
+        {
+            <div class="column"><div class="fill" style="@Scale(value)"></div></div>
+        }
+    </div>
+    <div class="axis"><span>@AxisStart</span><span>now</span></div>
+</section>
+
+@code {
+    /// <summary>The chart's class beside <c>chart-box</c>: <c>cpu</c>, <c>memory</c>.</summary>
+    [Parameter, EditorRequired] public string Name { get; set; }
+
+    [Parameter, EditorRequired] public string Label { get; set; }
+
+    /// <summary>The newest value in words.</summary>
+    [Parameter] public string Now { get; set; }
+
+    /// <summary>Percentages, oldest first, at most <see cref="Charts.Columns"/>.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<double> Values { get; set; }
+
+    private static string AxisStart => Format.Invariant($"{Charts.Columns * Charts.SamplesPerColumn / 60} min ago");
+
+    private static string Scale(double percent) => Format.Invariant($"transform: scaleY({Math.Clamp(percent, 0, 100) / 100:0.###})");
+}

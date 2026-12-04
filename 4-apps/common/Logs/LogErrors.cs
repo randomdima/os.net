@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using OsNet.Apps;
 
-namespace Admin;
+namespace OsNet.Apps.Logs;
 
 /// <summary>How bad a log entry is; <see cref="None"/> for every line that is not an error's.</summary>
 internal enum LogSeverity
@@ -17,7 +17,8 @@ internal enum LogSeverity
 
 /// <summary>
 /// Picks the errors out of the log's text, line by line (Remote-Diagnostics-Plan.md §3.4): the one place that decides what
-/// an error is, for <c>/log?errors</c>, the live log's flagged events and the counts in <c>/status</c>.
+/// an error is, for the admin service's <c>/log?errors</c>, live log and <c>/status</c>, and System Monitor's log
+/// (Desktop-Plan.md DT5). Compiled into each of them from here, so that neither depends on the other.
 /// </summary>
 /// <remarks>
 /// <para>An entry starts at a line the host's loggers (<c>NucleusLogger</c>), the apps' unhandled-exception reports

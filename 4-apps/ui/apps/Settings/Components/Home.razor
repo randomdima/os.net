@@ -1,0 +1,76 @@
+@page "/"
+@implements IDisposable
+@inject ISettingsStore Store
+@inject SettingsFollower Follower
+@inject ISystemInformation Information
+@inject KeyboardLayouts Layouts
+
+<PageTitle>Settings</PageTitle>
+
+<main class="settings">
+    <section class="group appearance">
+        <h2>Appearance</h2>
+        <ChoiceRow Key="@SettingKeys.DesktopTheme" Label="Theme" Values="Choices.Themes" Labels="Capitalised" Version="version" OnResult="Said" />
+        <ChoiceRow Key="@SettingKeys.DisplayScale" Label="Display scale" Values="Choices.Scales" Labels="Choices.ScaleLabel" Version="version" OnResult="Said" />
+    </section>
+    <section class="group keyboard">
+        <h2>Keyboard</h2>
+        <ChoiceRow Key="@SettingKeys.InputLayout" Label="Layout" Values="Layouts.Names" Version="version" OnResult="Said" />
+    </section>
+    <section class="group display">
+        <h2>Display</h2>
+        <dl>
+            <div><dt>Monitor</dt><dd class="identity">@Identity</dd></div>
+            <div><dt>Mode</dt><dd class="mode">@Mode</dd></div>
+        </dl>
+        <div class="note">The mode cannot be changed here: no display driver of os.net offers a mode change yet.</div>
+    </section>
+    <section class="group remote">
+        <h2>Remote access</h2>
+        <ChoiceRow Key="@SettingKeys.RemoteMode" Label="Mode" Values="Choices.RemoteModes" Version="version" OnResult="Said"
+                   Note="Mirror: a browser shows and drives this desktop. Web: a browser runs a desktop of its own against this machine. Kept now; the desktop applies it once its remote modes exist." />
+        <TextRow Key="@SettingKeys.RemoteMirrorAddress" Label="Mirror address" Version="version" OnResult="Said" />
+        <TextRow Key="@SettingKeys.RemoteMirrorPort" Label="Mirror port" Version="version" OnResult="Said" />
+        <TextRow Key="@SettingKeys.RemoteWebAddress" Label="Web desktop address" Version="version" OnResult="Said" />
+        <TextRow Key="@SettingKeys.RemoteWebPort" Label="Web desktop port" Version="version" OnResult="Said" />
+    </section>
+    <div class="status">@status</div>
+</main>
+
+@code {
+    private long version;
+    private string status = "";
+    private DisplayInformation display;
+
+    protected override void OnInitialized()
+    {
+        version = Store.Version;
+        display = Information.Read().Display;
+        Follower.Changed += OnChanged;
+        Follower.Start();
+    }
+
+    private static string Capitalised(string value) => char.ToUpperInvariant(value[0]) + value[1..];
+
+    private string Identity => display?.Identity is { } id
+        ? FormattableString.Invariant($"{id.Name}, {id.WidthMillimetres} × {id.HeightMillimetres} mm, native {id.NativeWidth} × {id.NativeHeight} at {id.NativeRefreshMillihertz / 1000.0:0.##} Hz")
+        : display == null ? "no screen" : "unknown (no EDID)";
+
+    private string Mode => display == null ? "none" : FormattableString.Invariant($"{display.Width} × {display.Height} at {display.RefreshMillihertz / 1000.0:0.##} Hz");
+
+    private void Said(string what)
+    {
+        status = what;
+        version = Store.Version;
+        Console.WriteLine($"system-settings: {what}");
+    }
+
+    /// <summary>The store changed, here or elsewhere: every row reads its value again.</summary>
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        version = Store.Version;
+        StateHasChanged();
+    });
+
+    public void Dispose() => Follower.Changed -= OnChanged;
+}

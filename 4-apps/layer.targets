@@ -33,6 +33,9 @@
     <DiskWebRoot Include="$(BnSamples)apps/UiDemo/wwwroot" Endpoints="$(BnSamples)apps/UiDemo/uidemo.staticwebassets.endpoints.json" />
     <!-- Calculator's, from its build (Desktop-Plan.md DT2; its assets on the disk are first read in the guest in DT3). -->
     <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/Calculator/wwwroot" Endpoints="$(BuildDir)bin/Calculator/$(BinTfm)/calculator.staticwebassets.endpoints.json" />
+    <!-- System Monitor's and Settings' (DT5, DT6), as Calculator's. -->
+    <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/SystemMonitor/wwwroot" Endpoints="$(BuildDir)bin/SystemMonitor/$(BinTfm)/system-monitor.staticwebassets.endpoints.json" />
+    <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/Settings/wwwroot" Endpoints="$(BuildDir)bin/Settings/$(BinTfm)/system-settings.staticwebassets.endpoints.json" />
 
     <!-- Libraries every app shares (/disk/shared): loaded once, into the shared load context. The Vulkan samples'
          binding, Vortice.Vulkan, from a package (GPU-Plan.md V3). -->

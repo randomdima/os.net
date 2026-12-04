@@ -7,20 +7,23 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Desktop.Development</RootNamespace>
+    <_DevelopmentViews>../../apps/Calculator/Calculator.csproj;../../apps/SystemMonitor/SystemMonitor.csproj;../../apps/Settings/Settings.csproj;../../samples/Samples.csproj</_DevelopmentViews>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../apps/Desktop/Desktop.csproj" />
     <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" />
+    <!-- App.Current, entered as the fakes' app: the views' guests take the host's contracts from it, as on os.net. -->
+    <ProjectReference Include="../../../../3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" />
     <!-- Built first, then loaded by path as views; not referenced. -->
-    <ProjectReference Include="../../apps/Calculator/Calculator.csproj;../../samples/Samples.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(_DevelopmentViews)" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!-- The apps' manifests, as the image build writes them for /disk/apps (common/build/image.targets, AppManifests), into
        manifests/ beside the host: the desktop's catalogue reads them there. -->
   <Import Project="../../../../common/build/tasks.targets" />
   <Target Name="DevelopmentManifests" AfterTargets="Build">
-    <MSBuild Projects="../../apps/Calculator/Calculator.csproj;../../samples/Samples.csproj" Targets="OsNetImageItems">
+    <MSBuild Projects="$(_DevelopmentViews)" Targets="OsNetImageItems">
       <Output TaskParameter="TargetOutputs" ItemName="_DevelopmentImageItem" />
     </MSBuild>
     <OsNetAppManifest Apps="@(_DevelopmentImageItem->WithMetadataValue('Kind', 'AppManifest'))" Directory="$(OutDir)manifests" />

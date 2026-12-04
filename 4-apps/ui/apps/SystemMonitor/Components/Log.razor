@@ -1,0 +1,29 @@
+@page "/log"
+@inherits Ticking
+@inject ILogHistory History
+
+<div class="log-head">
+    <span class="counts">@lines.Warnings warnings, @lines.Failures failures, @lines.Critical critical</span>
+    <label class="errors-only"><input type="checkbox" checked="@errorsOnly" @onchange="e => errorsOnly = (bool)e.Value" /> Errors only</label>
+</div>
+<div class="log">
+    @foreach (LogLine line in lines.Lines)
+    {
+        if (errorsOnly && line.Class == null)
+            continue;
+        <div @key="line.Number" class="@(line.Class is { } severity ? "line " + severity : "line")">@line.Text</div>
+    }
+</div>
+
+@code {
+    private LogLines lines;
+    private bool errorsOnly;
+
+    protected override void OnInitialized()
+    {
+        lines = new LogLines(History);
+        base.OnInitialized();
+    }
+
+    protected override void OnTick() => lines.Read();
+}

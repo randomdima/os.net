@@ -1,4 +1,5 @@
 using OsNet.Apps;
+using OsNet.Apps.Logs;
 
 namespace Admin;
 

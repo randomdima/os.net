@@ -22,6 +22,9 @@ public static class DesktopSheet
         .brand { font-weight: bold; font-size: 15px; }
         .toggle { width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: var(--os-raised); font-size: 15px; }
         .widget { padding: 8px 10px; border-radius: 8px; background: var(--os-raised); }
+        .widget.link { padding: 6px 8px; border: 2px solid transparent; }
+        .widget.link:hover { border-color: var(--os-border); }
+        .widget.link:focus { border-color: var(--os-accent); outline: none; }
         .widget .label { color: var(--os-muted); font-size: 12px; }
         .widget .value { font-size: 15px; margin-top: 2px; }
         .widget .detail { color: var(--os-muted); font-size: 12px; margin-top: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -13,7 +13,7 @@
 }
 else
 {
-    <iframe class="view" src="@($"/apps/{Uri.EscapeDataString(Tab.View)}/")"></iframe>
+    <iframe class="view" src="@($"/apps/{Uri.EscapeDataString(Tab.View)}/{Tab.ViewPath}")"></iframe>
 }
 
 @code {

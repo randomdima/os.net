@@ -11,9 +11,9 @@ namespace Desktop;
 
 /// <summary>
 /// The desktop's native startup (Blazor Native's hosting model): its document, the host's contracts it reads, the apps'
-/// views, the web mirror by its mode, and the native side of its own interfaces. Configuration:
+/// views, the web mirror by its mode, and the native side of its own interfaces. The theme and the sidebar's state are the
+/// settings store's (<see cref="DesktopSettings"/>). Configuration:
 /// <list type="bullet">
-/// <item><c>--Theme=dark|light</c>, <c>--Sidebar=collapsed</c>;</item>
 /// <item><c>--Manifests=DIR</c>: the apps' folder, with their manifests and assemblies (<c>/disk/apps/</c> by default);</item>
 /// <item><c>--Apps:NAME=PATH</c>: an app's main assembly elsewhere than that folder (the development host's);</item>
 /// <item><c>--Mirror=off|on|PORT|ADDRESS:PORT</c>: the web mirror (Desktop-Plan §4.4, until the settings store holds the
@@ -24,26 +24,23 @@ public static class DesktopStartup
 {
     public const string Manifests = "/disk/apps/";
 
-    public static void Configure(BlazorNativeHostBuilder builder, IAppManager apps, ISystemStatus status, IAppEnvironment self = null, TimeProvider time = null)
+    public static void Configure(BlazorNativeHostBuilder builder, IAppManager apps, ISystemStatus status, ISettingsStore settings,
+        IAppEnvironment self = null, TimeProvider time = null)
     {
         builder.AppName = "desktop";
         builder.RootComponents.AddDocument<DesktopPage>();
         IConfiguration configuration = builder.Configuration;
         string folder = configuration["Manifests"] ?? Manifests;
         var catalog = new NativeAppCatalog(apps, folder);
-        builder.Services.AddSingleton(apps).AddSingleton(status).AddSingleton(time ?? TimeProvider.System)
+        builder.Services.AddSingleton(apps).AddSingleton(status).AddSingleton(settings).AddSingleton(time ?? TimeProvider.System)
             .AddSingleton(provider => new DesktopStatus(status, apps, provider.GetRequiredService<TimeProvider>(), self))
+            .AddSingleton<DesktopSettings>()
             .AddSingleton<IAppCatalog>(catalog)
             .AddSingleton(AddViews(builder, catalog, folder))
             .AddSingleton<NativeDesktopViews>()
             .AddSingleton<IDesktopViews>(provider => provider.GetRequiredService<NativeDesktopViews>())
             .AddSingleton<NativeDesktopHost>()
-            .AddSingleton<IDesktopHost>(provider => provider.GetRequiredService<NativeDesktopHost>())
-            .AddSingleton(new DesktopOptions
-            {
-                Theme = ThemeSheet.Parse(configuration["Theme"]) ?? DesktopTheme.Dark,
-                SidebarCollapsed = string.Equals(configuration["Sidebar"], "collapsed", StringComparison.OrdinalIgnoreCase),
-            });
+            .AddSingleton<IDesktopHost>(provider => provider.GetRequiredService<NativeDesktopHost>());
         if (self != null)
             builder.Services.AddSingleton(self);
         if (MirrorOf(configuration["Mirror"]) is { } mirror)

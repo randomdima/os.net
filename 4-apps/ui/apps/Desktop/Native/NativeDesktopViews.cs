@@ -28,7 +28,7 @@ public sealed class NativeDesktopViews : IDesktopViews, IDisposable
 
     public event Action<string> Changed;
 
-    public string Open(AppEntry app)
+    public string Open(AppEntry app, string path = "")
     {
         if (!_paths.ContainsKey(app.Name))
             return null;
@@ -42,7 +42,7 @@ public sealed class NativeDesktopViews : IDesktopViews, IDisposable
         if (!_views.Apps.Contains(name))
             Add(name, _paths[app.Name]);
         _held[name] = null;
-        _views.Open(name);
+        _views.Open(name, string.IsNullOrEmpty(path) ? null : path);
         return name;
     }
 

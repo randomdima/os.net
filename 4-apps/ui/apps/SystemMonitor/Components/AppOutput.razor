@@ -1,0 +1,53 @@
+@* An app's captured output (IRunningApp.Output) as it comes; apps the shell started share the console instead. *@
+@implements IDisposable
+@inject IAppManager Manager
+
+<section class="output-box">
+    <div class="output-head">Output of @(app?.Name ?? "an app that has ended") @AppId</div>
+    <pre class="output">@text</pre>
+</section>
+
+@code {
+    /// <summary>The newest characters shown.</summary>
+    private const int Shown = 8000;
+
+    [Parameter, EditorRequired] public int AppId { get; set; }
+
+    private readonly CancellationTokenSource stopping = new();
+    private IRunningApp app;
+    private string text = "";
+
+    protected override void OnInitialized()
+    {
+        app = Manager.Find(AppId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        text = Tail();
+        if (app?.Output != null)
+            _ = FollowAsync(app.Output);
+    }
+
+    private string Tail() => app == null ? "" : app.Output == null ? "(not captured: its output goes to the console)"
+        : app.Output.Read(Math.Max(app.Output.Oldest, app.Output.Written - Shown));
+
+    private async Task FollowAsync(IAppOutput output)
+    {
+        try
+        {
+            long seen = output.Written;
+            while (true)
+            {
+                await output.WaitForOutputAsync(seen, stopping.Token);
+                seen = output.Written;
+                await InvokeAsync(() =>
+                {
+                    text = Tail();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public void Dispose() => stopping.Cancel();
+}

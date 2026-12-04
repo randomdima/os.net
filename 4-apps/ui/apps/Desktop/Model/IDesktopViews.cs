@@ -14,9 +14,10 @@ public interface IDesktopViews
     /// <summary>
     /// Opens a view of <paramref name="app"/> and gives its name: the app's own, or for an app that may run in several
     /// tabs (<see cref="AppEntry.Multiple"/>) the first of <c>name</c>, <c>name-2</c>, <c>name-3</c>, … not held by a tab.
-    /// Null when the app has no view, or has one tab only and it is held.
+    /// Null when the app has no view, or has one tab only and it is held. <paramref name="path"/> is where in the app the
+    /// view starts, relative to <c>/apps/{view}/</c> (a page of System Monitor's: <c>apps</c>); its frame's <c>src</c> says the same.
     /// </summary>
-    string Open(AppEntry app);
+    string Open(AppEntry app, string path = "");
 
     /// <summary>Starts an ended view again under its name; its frame shows the new guest.</summary>
     void Reopen(string view);

@@ -1,0 +1,67 @@
+@* A setting whose values are few: a button for each, the value in force marked, and Reset while one is set. *@
+@inject ISettingsStore Store
+
+<div class="setting" data-key="@Key">
+    <div class="what">
+        <span class="label">@Label</span>
+        <span class="source">@Source</span>
+    </div>
+    <div class="choices">
+        @foreach (string choice in Values)
+        {
+            <button class="@(choice == current ? "choice chosen" : "choice")" data-value="@choice" @onclick="() => Set(choice)">@(Labels?.Invoke(choice) ?? choice)</button>
+        }
+        @if (isSet)
+        {
+            <button class="reset" @onclick="Reset">Reset</button>
+        }
+    </div>
+    @if (Note != null)
+    {
+        <div class="note">@Note</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Key { get; set; }
+
+    [Parameter, EditorRequired] public string Label { get; set; }
+
+    /// <summary>The store's version when the page rendered: a change renders the row afresh.</summary>
+    [Parameter] public long Version { get; set; }
+
+    [Parameter, EditorRequired] public IReadOnlyList<string> Values { get; set; }
+
+    /// <summary>A value's words on its button; the value itself by default.</summary>
+    [Parameter] public Func<string, string> Labels { get; set; }
+
+    [Parameter] public string Note { get; set; }
+
+    /// <summary>A value was refused or applied, for the page's status line.</summary>
+    [Parameter] public EventCallback<string> OnResult { get; set; }
+
+    private string current;
+    private bool isSet;
+    private string Source => isSet ? "set" : "default";
+
+    /// <summary>Read again at each render: the page renders its rows when the store changes.</summary>
+    protected override void OnParametersSet()
+    {
+        Setting setting = Store.List().FirstOrDefault(s => s.Key == Key);
+        (current, isSet) = (setting?.Value ?? Store.Get(Key), setting?.IsSet ?? false);
+    }
+
+    private Task Set(string value)
+    {
+        bool done = Store.Set(Key, value);
+        OnParametersSet();
+        return OnResult.InvokeAsync(done ? $"{Key} set to {value}" : $"{Key}: {value} refused");
+    }
+
+    private Task Reset()
+    {
+        Store.Reset(Key);
+        OnParametersSet();
+        return OnResult.InvokeAsync($"{Key} back to its default, {current}");
+    }
+}

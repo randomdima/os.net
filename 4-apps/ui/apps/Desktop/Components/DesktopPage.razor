@@ -1,9 +1,10 @@
-@* The desktop (Desktop-Plan.md DT1, DT2): a strip of tabs, each the home screen or an app chosen there, beside a sidebar of widgets. *@
+@* The desktop (Desktop-Plan.md DT1, DT2, DT5, DT6): a strip of tabs, each the home screen or an app chosen there, beside a sidebar of widgets. *@
 @implements IDisposable
 @inject IDesktopHost Host
 @inject IDesktopViews Views
 @inject IAppManager Apps
-@inject DesktopOptions Options
+@inject IAppCatalog Catalog
+@inject DesktopSettings Settings
 @inject DesktopStatus Status
 
 <html lang="en">
@@ -13,7 +14,7 @@
     <style>@DesktopSheet.Css</style>
 </head>
 <body>
-    <Sidebar Tabs="tabs" Collapsed="collapsed" OnToggle="ToggleSidebar" OnActivate="Activate" />
+    <Sidebar Tabs="tabs" Collapsed="collapsed" OnToggle="ToggleSidebar" OnActivate="Activate" OnOpen="OpenLink" />
     <div class="main">
         <TabStrip Tabs="tabs" OnActivate="Activate" OnClose="Close" OnNew="NewTab" OnMove="moved => Move(moved.Tab, moved.Index)" />
         <div class="content">
@@ -46,11 +47,13 @@
 
     protected override void OnInitialized()
     {
-        theme = Options.Theme;
-        collapsed = Options.SidebarCollapsed;
+        theme = Settings.Theme;
+        collapsed = Settings.SidebarCollapsed;
         Host.SetTheme(theme);
         Host.Shortcut += OnShortcut;
         Views.Changed += OnViewChanged;
+        Settings.Changed += OnSettingsChanged;
+        Settings.Start();
         Status.Start();
         Console.WriteLine($"desktop: tab {tabs.Active.Id} opened (home), theme {theme.ToString().ToLowerInvariant()}");
     }
@@ -99,7 +102,46 @@
     private void ToggleSidebar()
     {
         collapsed = !collapsed;
+        Settings.SetSidebarCollapsed(collapsed);
         Console.WriteLine($"desktop: sidebar {(collapsed ? "collapsed" : "expanded")}");
+    }
+
+    /// <summary>The store changed: the theme and the sidebar follow it, whoever set them (Settings, the shell).</summary>
+    private void OnSettingsChanged() => InvokeAsync(() =>
+    {
+        DesktopTheme now = Settings.Theme;
+        bool rail = Settings.SidebarCollapsed;
+        if (now == theme && rail == collapsed)
+            return;
+        if (now != theme)
+        {
+            theme = now;
+            Host.SetTheme(theme);
+            Console.WriteLine($"desktop: theme {theme.ToString().ToLowerInvariant()}");
+        }
+        collapsed = rail;
+        StateHasChanged();
+    });
+
+    /// <summary>
+    /// A widget's app (System Monitor for CPU, memory, apps and network): the tab that has it shown at the widget's page,
+    /// else opened in the shown tab when that is home, else in a new tab.
+    /// </summary>
+    private void OpenLink(WidgetLink link)
+    {
+        if (Catalog.Find(link.App) is not { HasView: true } app)
+        {
+            Console.WriteLine($"desktop: {link.App} is not installed with a view: the widget opens nothing");
+            return;
+        }
+        if (tabs.All.FirstOrDefault(t => t.App?.Name == app.Name && t.View != null) is { } open)
+        {
+            open.ViewPath = link.Path;
+            Activate(open);
+            return;
+        }
+        DesktopTab tab = tabs.Active.IsHome ? tabs.Active : tabs.Open();
+        OpenView(tab, app, link.Path);
     }
 
     /// <summary>
@@ -133,9 +175,9 @@
         Console.WriteLine($"desktop: started {running.Name} as {running.Id} in tab {tab.Id}, {Environment.TickCount64} ms after boot");
     }
 
-    private void OpenView(DesktopTab tab, AppEntry app)
+    private void OpenView(DesktopTab tab, AppEntry app, string path = "")
     {
-        string view = Views.Open(app);
+        string view = Views.Open(app, path);
         if (view == null)
         {
             if (tabs.All.FirstOrDefault(t => t.App?.Name == app.Name && t.View != null) is { } open)
@@ -147,7 +189,7 @@
                 Console.WriteLine($"desktop: {app.Name} has no view to open");
             return;
         }
-        (tab.App, tab.View, tab.ViewState) = (app, view, Views.Find(view));
+        (tab.App, tab.View, tab.ViewPath, tab.ViewState) = (app, view, path, Views.Find(view));
         Console.WriteLine($"desktop: view {view} opened in tab {tab.Id}, {Environment.TickCount64} ms after boot");
     }
 
@@ -209,5 +251,6 @@
     {
         Host.Shortcut -= OnShortcut;
         Views.Changed -= OnViewChanged;
+        Settings.Changed -= OnSettingsChanged;
     }
 }

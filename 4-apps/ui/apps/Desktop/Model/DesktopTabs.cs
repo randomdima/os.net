@@ -17,6 +17,9 @@ public sealed class DesktopTab(int id)
     /// <summary>The name of the app's view the tab shows (<see cref="IDesktopViews.Open"/>); null for an app without one.</summary>
     public string View { get; set; }
 
+    /// <summary>Where in the app the desktop last sent the view, relative to its root (<see cref="IDesktopViews.Open"/>); the frame's <c>src</c> ends with it.</summary>
+    public string ViewPath { get; set; } = "";
+
     /// <summary>What the view last said of itself, or how it ended (<see cref="IDesktopViews.Find"/>).</summary>
     public DesktopView ViewState { get; set; }
 

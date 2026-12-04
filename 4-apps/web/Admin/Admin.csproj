@@ -12,5 +12,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OsNet.Apps.Tests" />
     <EmbeddedResource Include="admin.html" LogicalName="admin.html" />
+    <!-- The log's error rule, shared with System Monitor (Desktop-Plan.md DT5) as source, so neither depends on the other. -->
+    <Compile Include="../../common/Logs/LogErrors.cs" Link="LogErrors.cs" />
   </ItemGroup>
 </Project>

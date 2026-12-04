@@ -44,35 +44,45 @@ public class DesktopTests
         }
     }
 
-    /// <summary>Calculator's build beside the tests' (build/bin/Calculator/{Configuration}/{TargetFramework}), built with the development host.</summary>
-    private static string Calculator()
+    /// <summary>An app's build beside the tests' (build/bin/{Project}/{Configuration}/{TargetFramework}), built with the development host.</summary>
+    private static string Built(string project, string assembly)
     {
         string here = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         string framework = Path.GetFileName(here), configuration = Path.GetFileName(Path.GetDirectoryName(here));
-        string path = Path.GetFullPath(Path.Combine(here, "..", "..", "..", "..", "bin", "Calculator", configuration, framework, "calculator.dll"));
+        string path = Path.GetFullPath(Path.Combine(here, "..", "..", "..", "..", "bin", project, configuration, framework, assembly + ".dll"));
         Assert.True(File.Exists(path), $"{path} is not built");
         return path;
     }
 
+    private static string Calculator() => Built("Calculator", "calculator");
+
     /// <summary>
     /// The desktop started off screen as its startup configures it, over the development host's fakes and a folder of
     /// manifests. With <paramref name="views"/>, apps with a view too: Calculator (<c>calculator</c>), Calculator again as
-    /// an app that may run in several tabs (<c>calc</c>), and a view whose assembly is missing, so that it ends as it
-    /// starts (<c>crash</c>).
+    /// an app that may run in several tabs (<c>calc</c>), a view whose assembly is missing, so that it ends as it starts
+    /// (<c>crash</c>), System Monitor and Settings. The fakes are entered as the app the desktop runs as, so the guests
+    /// find the host's contracts as on os.net (Desktop-Plan §4.3).
     /// </summary>
     private sealed class Desk : IDisposable
     {
         public readonly FakeApps Apps;
         public readonly FakeStatus Status = new();
+        public readonly FakeSystem Fakes;
         public readonly ManualTime Time = new();
         public readonly BlazorNativeHost Host;
         private readonly string _manifests = Directory.CreateTempSubdirectory("desktop-tests-").FullName;
+        private readonly OsNet.Runtime.App.Scope _app;
 
-        public Desk(params string[] configuration) : this(false, configuration)
+        public Desk(params string[] configuration) : this(null, false, configuration)
         {
         }
 
-        public Desk(bool views, params string[] configuration)
+        public Desk(bool views, params string[] configuration) : this(null, views, configuration)
+        {
+        }
+
+        /// <param name="settings">The store, to start a second desktop over the first's values; a new one when null.</param>
+        public Desk(FakeSettings settings, bool views, params string[] configuration)
         {
             File.WriteAllText(Path.Combine(_manifests, "hello.app.json"), "{ \"title\": \"Hello\" }");
             File.WriteAllText(Path.Combine(_manifests, "triangle.app.json"), $"{{ \"title\": \"Triangle\", \"icon\": \"{SquareIcon}\", \"view\": false }}");
@@ -83,14 +93,19 @@ public class DesktopTests
                 File.WriteAllText(Path.Combine(_manifests, "calculator.app.json"), $"{{ \"title\": \"Calculator\", \"icon\": \"{SquareIcon}\", \"view\": true }}");
                 File.WriteAllText(Path.Combine(_manifests, "calc.app.json"), "{ \"title\": \"Calc\", \"view\": true, \"multiple\": true }");
                 File.WriteAllText(Path.Combine(_manifests, "crash.app.json"), "{ \"title\": \"Crash\", \"view\": true }");
+                File.WriteAllText(Path.Combine(_manifests, "system-monitor.app.json"), "{ \"title\": \"System Monitor\", \"view\": true }");
+                File.WriteAllText(Path.Combine(_manifests, "system-settings.app.json"), "{ \"title\": \"Settings\", \"view\": true }");
                 string calculator = Calculator();
-                installed = [.. installed, "calc", "calculator", "crash"];
-                configuration = ["--Apps:calculator=" + calculator, "--Apps:calc=" + calculator, .. configuration];
+                installed = [.. installed, "calc", "calculator", "crash", "system-monitor", "system-settings"];
+                configuration = ["--Apps:calculator=" + calculator, "--Apps:calc=" + calculator, "--Apps:system-monitor=" + Built("SystemMonitor", "system-monitor"),
+                    "--Apps:system-settings=" + Built("Settings", "system-settings"), .. configuration];
             }
             Apps = new FakeApps(installed);
             Apps.Apps.Add(new FakeApp(2, "admin", Apps) { StartedAt = 1 });
+            Fakes = new FakeSystem(Apps, Status, settings);
+            _app = OsNet.Runtime.App.Enter(Fakes);
             BlazorNativeHostBuilder builder = BlazorNativeHostBuilder.CreateDefault(["--Manifests=" + _manifests, .. configuration]);
-            DesktopStartup.Configure(builder, Apps, Status, time: Time);
+            DesktopStartup.Configure(builder, Apps, Status, Fakes.Settings, time: Time);
             Host = builder.Build();
             Host.Start(Fonts, new GlyphCache(Fonts));
             Frames(3);
@@ -212,9 +227,21 @@ public class DesktopTests
 
         public string Text(string name) => Class(name).Single().TextContent;
 
+        /// <summary>The host's status history takes a sample: <see cref="Status"/> as it is now.</summary>
+        public void Sample() => Fakes.History.Add(Status.Sample());
+
+        /// <summary>The document of a view, by name.</summary>
+        public Document ViewDocument(string view) => Views[view]?.Applier.Document;
+
+        /// <summary>Elements of class <paramref name="name"/> in a view's document.</summary>
+        public IEnumerable<Element> InView(string view, string name)
+            => ViewDocument(view) is { DocumentElement: not null } document ? Tree(document).Where(e => e.HasClass(name)) : [];
+
         public void Dispose()
         {
             Host.Dispose();
+            _app.Dispose();
+            Fakes.Dispose();
             Directory.Delete(_manifests, recursive: true);
         }
     }
@@ -385,16 +412,52 @@ public class DesktopTests
         Assert.False(desk.Class("sidebar").Single().HasClass("rail"));
     }
 
+    /// <summary>Desktop-Plan DT6: the theme is the store's <c>desktop.theme</c>, at start and whenever it changes, in the page and the sheet the site serves.</summary>
     [Fact]
-    public void TheThemeIsTheSheetTheSiteServesAndThePagesOwn()
+    public void TheThemeIsTheStoresInTheSheetTheSiteServesAndThePagesOwnAndFollowsItsChanges()
     {
-        foreach ((string theme, uint background, string token) in new[] { ("dark", 0x0F172AFFu, "#0f172a"), ("light", 0xF1F5F9FFu, "#f1f5f9") })
+        static void Check(Desk desk, uint background, string token)
         {
-            using var desk = new Desk("--Theme=" + theme);
             Element body = desk.Elements().Single(e => e.Tag == KnownAtoms.Body);
             Assert.Equal(background, body.Style.BackgroundColor.Rgba);
             string served = Encoding.UTF8.GetString(desk.Page.Hosted.Load(ThemeSheet.Url, desk.Page.BaseLocation));
             Assert.Contains("--os-background: " + token, served);
+        }
+        using (var dark = new Desk())
+            Check(dark, 0x0F172AFFu, "#0f172a");
+        var settings = new FakeSettings();
+        settings.Set(SettingKeys.DesktopTheme, "light");
+        using var desk = new Desk(settings, false);
+        Check(desk, 0xF1F5F9FFu, "#f1f5f9");
+        settings.Set(SettingKeys.DesktopTheme, "dark");                            // as the shell's settings set would
+        desk.Until(() => desk.Elements().Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0x0F172AFFu, "the page following the store");
+        Check(desk, 0x0F172AFFu, "#0f172a");
+    }
+
+    /// <summary>Desktop-Plan DT6: the sidebar's state is kept in the store, so a desktop started again over it starts as it was left.</summary>
+    [Fact]
+    public void TheSidebarsStateIsKeptInTheStoreAcrossRestarts()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"desktop-tests-{Guid.NewGuid():N}.conf");
+        try
+        {
+            using (var desk = new Desk(new FakeSettings(file), false))
+            {
+                Assert.False(desk.Class("sidebar").Single().HasClass("rail"));
+                desk.Ctrl('b');
+                Assert.True(desk.Class("sidebar").Single().HasClass("rail"));
+            }
+            Assert.Contains("desktop.sidebar=collapsed", File.ReadAllLines(file));
+            using (var desk = new Desk(new FakeSettings(file), false))
+            {
+                Assert.True(desk.Class("sidebar").Single().HasClass("rail"));
+                desk.Click(desk.Class("toggle").Single());
+                Assert.Equal("expanded", desk.Fakes.Settings.Get(DesktopSettings.SidebarKey));
+            }
+        }
+        finally
+        {
+            File.Delete(file);
         }
     }
 
@@ -415,8 +478,8 @@ public class DesktopTests
         string root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "OsNet.proj")))
             root = Path.GetDirectoryName(root.TrimEnd(Path.DirectorySeparatorChar)) ?? throw new DirectoryNotFoundException("the repository's root");
-        string desktop = Path.Combine(root, "4-apps", "ui", "apps", "Desktop");
-        string[] sources = [.. Directory.GetFiles(Path.Combine(desktop, "Components")), .. Directory.GetFiles(Path.Combine(desktop, "Model"))];
+        string[] sources = [.. new[] { "Desktop", "SystemMonitor", "Settings" }.Select(app => Path.Combine(root, "4-apps", "ui", "apps", app))
+            .SelectMany(app => new[] { "Components", "Model" }.SelectMany(part => Directory.GetFiles(Path.Combine(app, part))))];
         Assert.NotEmpty(sources);
         foreach (string source in sources)
         {
@@ -442,7 +505,7 @@ public class DesktopTests
     public void AnAppWithAViewOpensInItsTabTitledByItAndClosingTheTabUnloadsIt()
     {
         using var desk = new Desk(views: true);
-        Assert.Equal(["Calc", "Calculator", "Crash", "Hello", "Triangle"], desk.Tiles);
+        Assert.Equal(["Calc", "Calculator", "Crash", "Hello", "Settings", "System Monitor", "Triangle"], desk.Tiles);
         desk.Click(desk.Within(desk.ShownPage, "tile").Single(t => Attribute(t, "data-app") == "calculator"));
         Element frame = desk.Within(desk.ShownPage, "view").Single();
         Assert.Equal(KnownAtoms.Iframe, frame.Tag);
@@ -546,5 +609,144 @@ public class DesktopTests
         Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control, 'a'));          // the fields' select-all
         Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control | UiModifiers.Alt, 't'));
         Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Tab, UiModifiers.None, 0));
+    }
+
+    private const string Monitor = "system-monitor", Settings = "system-settings";
+
+    /// <summary>A view's element of <paramref name="name"/>, laid out: waits for it.</summary>
+    private static Element Laid(Desk desk, string view, string name, Func<Element, bool> which = null)
+    {
+        Element found = null;
+        desk.Until(() => desk.Views[view]?.Applier.View?.Layout != null
+            && (found = desk.InView(view, name).FirstOrDefault(which ?? (_ => true))) != null, $"{view}'s .{name}");
+        desk.Frames(2);
+        return desk.InView(view, name).First(which ?? (_ => true));
+    }
+
+    /// <summary>
+    /// Desktop-Plan DT5: System Monitor as a view, opened by the sidebar's widgets at their pages, over the host's contracts
+    /// as a guest finds them (the fakes, entered as the desktop's app): CPU and memory over the history, the apps with their
+    /// metrics, an app's captured output, Stop, the system's information and the log with its errors marked, live.
+    /// </summary>
+    [Fact]
+    public void SystemMonitorShowsTheHistoryTheAppsWithMetricsStopsOneAndShowsTheSystemAndTheLog()
+    {
+        using var desk = new Desk(views: true);
+        var output = new FakeOutput();
+        output.Write("hello from the app\n");
+        var worker = new FakeApp(7, "worker 3", desk.Apps) { StartedAt = 3_000_000, Output = output, OpenDescriptors = 4 };
+        desk.Apps.Apps.Add(worker);
+        for (int i = 0; i < 30; i++)
+        {
+            desk.Sample();
+            desk.Status.Uptime += 1_000_000_000;
+            desk.Status.Busy += 1_000_000_000;                                    // a quarter of four processors
+        }
+        desk.Fakes.Log.Append("info: one\nfail: Something[0] it broke\nSystem.InvalidOperationException: why\n   at Somewhere()\ninfo: two\n");
+
+        // The CPU widget opens System Monitor in the home tab, at its first page: both graphs, a column per three seconds.
+        desk.Click(desk.Class("cpu").Single());
+        Assert.Equal("/apps/system-monitor/", Attribute(desk.Within(desk.ShownPage, "view").Single(), "src"));
+        desk.Until(() => desk.Views[Monitor]?.Title == "System Monitor", "the monitor's title");
+        Element cpu = Laid(desk, Monitor, "cpu");
+        Assert.Equal(10, Desk.Tree(desk.ViewDocument(Monitor)).Count(e => e.HasClass("column") && e.Parent is Element p && p.HasClass("chart")
+            && p.Parent == cpu));
+        Assert.Equal("25%", desk.InView(Monitor, "now").First().TextContent);
+
+        // The apps widget: the same tab, at its apps page; the worker with its metrics, then its CPU share a tick later.
+        desk.Ctrl('t');
+        desk.Click(desk.Class("apps").Single());
+        Assert.Single(desk.Class("view"));
+        Assert.Equal("/apps/system-monitor/apps", Attribute(desk.Class("view").Single(), "src"));
+        Element row = Laid(desk, Monitor, "row", e => Attribute(e, "data-app") == "7");
+        Assert.Contains("worker", row.TextContent);
+        Assert.Equal("4", desk.InView(Monitor, "fds").Single(e => e.Parent == row).TextContent);
+        worker.CpuNanoseconds += 2_000_000_000;
+        desk.Status.Uptime += 1_000_000_000;
+        desk.Sample();
+        desk.Until(() => desk.InView(Monitor, "cpu").Any(e => e.Parent is Element r && Attribute(r, "data-app") == "7" && e.TextContent == "50%"),
+            "the worker's CPU share: 2 s of 4 processors' second");
+        Assert.Contains(desk.InView(Monitor, "row"), e => e.HasClass("system"));
+
+        // Its row chosen: its captured output, following what it writes; then Stop.
+        desk.Click(desk.Views[Monitor], Laid(desk, Monitor, "row", e => Attribute(e, "data-app") == "7"));
+        desk.Until(() => desk.InView(Monitor, "output").Any(e => e.TextContent.Contains("hello from the app")), "the worker's output");
+        output.Write("more\n");
+        desk.Until(() => desk.InView(Monitor, "output").Any(e => e.TextContent.Contains("more")), "the output followed");
+        desk.Click(desk.Views[Monitor], Laid(desk, Monitor, "stop", e => e.Parent?.Parent is Element r && Attribute(r, "data-app") == "7"));
+        desk.Until(() => worker.State == AppState.Unloaded, "the worker stopped");
+        desk.Sample();
+        desk.Until(() => !desk.InView(Monitor, "row").Any(e => Attribute(e, "data-app") == "7"), "the worker gone from the table");
+
+        // The network widget: its system page, the hardware and software the host reports.
+        desk.Click(desk.Class("network").Single());
+        Assert.Equal("QEMU Virtual CPU", Laid(desk, Monitor, "cpu-model").TextContent);
+        Assert.Contains("virtio-net", desk.InView(Monitor, "network").Single().TextContent);
+        Assert.Contains("QEMU Monitor, 1280 × 800", desk.InView(Monitor, "display").Single().TextContent);
+        Assert.Equal(3, desk.InView(Monitor, "pci").SelectMany(card => Desk.Tree(desk.ViewDocument(Monitor)).Where(e => e.HasClass("row") && e.Parent?.Parent == card)).Count(r => !r.HasClass("head")));
+
+        // The log page by its own control: the history's lines, the error's entry marked, a fresh line on the next tick.
+        desk.Click(desk.Views[Monitor], Laid(desk, Monitor, "section", e => Attribute(e, "data-section") == "log"));
+        Laid(desk, Monitor, "line");
+        Assert.Equal(["fail: Something[0] it broke", "System.InvalidOperationException: why", "   at Somewhere()"],
+            desk.InView(Monitor, "fail").Select(e => e.TextContent));
+        Assert.Equal("0 warnings, 1 failures, 0 critical", desk.InView(Monitor, "counts").Single().TextContent);
+        desk.Fakes.Log.Append("info: a fresh line\n");
+        desk.Sample();
+        desk.Until(() => desk.InView(Monitor, "line").LastOrDefault()?.TextContent == "info: a fresh line", "the fresh line");
+    }
+
+    /// <summary>
+    /// Desktop-Plan DT6: Settings as a view over the store: the theme chosen there restyles the desktop and the open view
+    /// (its sheet and its frame's colour scheme); the scale and a port set, a bad port refused; a value set elsewhere
+    /// followed; the values kept in the store's file, as a restart reads them.
+    /// </summary>
+    [Fact]
+    public void SettingsChangesTheStoreAndTheDesktopAndItsViewsFollow()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"desktop-tests-{Guid.NewGuid():N}.conf");
+        try
+        {
+            var settings = new FakeSettings(file);
+            using var desk = new Desk(settings, true);
+            desk.Type("settings");
+            desk.Key(UiKey.Enter);
+            desk.Until(() => desk.Views[Settings]?.Title == "Settings", "the settings view's title");
+            UiView view = desk.Views[Settings];
+            Element Choice(string key, string value) => Laid(desk, Settings, "choice",
+                e => Attribute(e, "data-value") == value && e.Parent?.Parent is Element row && Attribute(row, "data-key") == key);
+
+            Element light = Choice(SettingKeys.DesktopTheme, "light");
+            Assert.False(light.HasClass("chosen"));
+            desk.Click(view, light);
+            desk.Until(() => settings.Get(SettingKeys.DesktopTheme) == "light", "the store set by the view");
+            desk.Until(() => desk.Elements().Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0xF1F5F9FFu, "the desktop's page light");
+            Assert.Equal(BlazorNative.Css.PreferredColorScheme.Light, desk.Page.View.Frames.PreferencesOf(view.Applier.Frame).ColorScheme);
+            desk.Until(() => Desk.Tree(view.Applier.Document).Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0xF1F5F9FFu,
+                "the view's body, styled by the theme sheet it links");
+            desk.Until(() => Choice(SettingKeys.DesktopTheme, "light").HasClass("chosen"), "the view's own choice marked");
+
+            desk.Click(view, Choice(SettingKeys.DisplayScale, "150"));
+            desk.Until(() => settings.Get(SettingKeys.DisplayScale) == "150", "the scale set");
+
+            Element port = Laid(desk, Settings, "field", e => e.Parent?.Parent is Element row && Attribute(row, "data-key") == SettingKeys.RemoteMirrorPort);
+            desk.Click(view, port);
+            desk.Interaction.KeyDown(UiKey.Other, UiModifiers.Control, 'a');      // the field's own select-all: not a shortcut of the desktop's
+            foreach (char c in "70000")
+                desk.Interaction.KeyDown(UiKey.Other, UiModifiers.None, c);
+            desk.Interaction.KeyDown(UiKey.Enter, UiModifiers.None, 0);
+            desk.Until(() => desk.InView(Settings, "status").Any(e => e.TextContent == "remote.mirror.port: 70000 refused"), "the bad port refused");
+            Assert.Equal("8082", settings.Get(SettingKeys.RemoteMirrorPort));
+
+            settings.Set(SettingKeys.InputLayout, "de");                         // elsewhere: the shell's settings set
+            desk.Until(() => Choice(SettingKeys.InputLayout, "de").HasClass("chosen"), "the view following the store");
+            Assert.Contains("desktop.theme=light", File.ReadAllLines(file));
+            Assert.Contains("display.scale=150", File.ReadAllLines(file));
+            Assert.Equal("light", new FakeSettings(file).Get(SettingKeys.DesktopTheme));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 }

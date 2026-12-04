@@ -8,18 +8,22 @@ namespace Desktop;
 /// <summary>
 /// <see cref="IDesktopHost"/> on Blazor Native's public API: the shortcuts as a key filter on the page's interaction, which
 /// sees keys before any element, a view's included (Mirror-Plan N2); the theme sheet served by the page itself
-/// (<see cref="BlazorNative.App.UiPage.Hosted"/>), which views link.
+/// (<see cref="BlazorNative.App.UiPage.Hosted"/>), which views link, and the theme's colour scheme as the media features
+/// of every view's frame (<see cref="DocumentFrames.SetPreferences"/>), so a view that links no sheet follows it too.
 /// </summary>
 public sealed class NativeDesktopHost : IDesktopHost, IDisposable
 {
     private readonly UiWindow _window;
+    private readonly BlazorNativeViews _views;
     private readonly UiKeyFilter _filter;
     private Interaction _interaction;
     private DesktopTheme? _theme;
 
-    public NativeDesktopHost(UiWindow window)
+    public NativeDesktopHost(UiWindow window, BlazorNativeViews views)
     {
         _window = window;
+        _views = views;
+        _views.Changed += OnViewChanged;
         _filter = Filter;
         // A page rendered as a whole document is made after its first render, which makes this: filter from its first frame.
         if (window.Page != null)
@@ -30,10 +34,7 @@ public sealed class NativeDesktopHost : IDesktopHost, IDisposable
 
     public event Action<DesktopShortcut> Shortcut;
 
-    /// <summary>
-    /// The media features the views' documents see for the theme; the desktop's own page follows the platform's. Views
-    /// take it as their frames appear (Desktop-Plan DT3, <c>DocumentFrames.SetPreferences</c>).
-    /// </summary>
+    /// <summary>The media features the views' documents see for the theme; the desktop's own page follows the platform's.</summary>
     public MediaPreferences ViewPreferences { get; private set; }
 
     private void Attach()
@@ -49,6 +50,17 @@ public sealed class NativeDesktopHost : IDesktopHost, IDisposable
         _theme = theme;
         ViewPreferences = new MediaPreferences(theme == DesktopTheme.Light ? PreferredColorScheme.Light : PreferredColorScheme.Dark);
         _window.Page?.Hosted.Set(ThemeSheet.Url, ThemeSheet.Css(theme));
+        foreach (UiView view in _views.Views)
+            Prefer(view);
+    }
+
+    /// <summary>A view opened or changed: its frame, once it has one, sees the theme's colour scheme.</summary>
+    private void OnViewChanged(UiView view) => Prefer(view);
+
+    private void Prefer(UiView view)
+    {
+        if (_window.Page is { } page && view.Applier.Frame is { } frame && _theme != null)
+            page.View.Frames.SetPreferences(frame, ViewPreferences);
     }
 
     public double WidthOf(ElementReference element) => _window.Page == null ? 0 : element.GetBoundingClientRect().Width;
@@ -90,5 +102,9 @@ public sealed class NativeDesktopHost : IDesktopHost, IDisposable
         };
     }
 
-    public void Dispose() => _interaction?.RemoveKeyFilter(_filter);
+    public void Dispose()
+    {
+        _views.Changed -= OnViewChanged;
+        _interaction?.RemoveKeyFilter(_filter);
+    }
 }

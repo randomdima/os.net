@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <!-- System Monitor (Desktop-Plan.md §2, DT5): a stock Blazor app shown as a view of the desktop, built as Calculator is.
+       Components/ and Model/ use Blazor's API, HTML and CSS and the host's contracts (OsNet.Abstractions) only; its native
+       startup (Native/) takes those contracts from the os.net app it runs in, the desktop's when it is a view (§4.3). -->
+  <PropertyGroup>
+    <AssemblyName>system-monitor</AssemblyName>
+    <RootNamespace>SystemMonitor</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseOsNetApi>true</UseOsNetApi>
+    <CompressionEnabled>false</CompressionEnabled>
+    <OsNetImage>DiskAspNetApp</OsNetImage>
+    <OsNetAppTitle>System Monitor</OsNetAppTitle>
+    <OsNetAppIcon>wwwroot/system-monitor.svg</OsNetAppIcon>
+    <OsNetAppView>true</OsNetAppView>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="BlazorNative.Components" />
+    <!-- The log's error rule, the admin service's too (4-apps/common/Logs). -->
+    <Compile Include="../../../common/Logs/LogErrors.cs" Link="Model/LogErrors.cs" />
+  </ItemGroup>
+</Project>

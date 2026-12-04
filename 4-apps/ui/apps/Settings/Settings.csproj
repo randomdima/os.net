@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <!-- Settings (Desktop-Plan.md §2, DT6): the system's settings store for people, a stock Blazor app shown as a view of the
+       desktop, built as Calculator is. Components/ and Model/ use Blazor's API, HTML and CSS and the host's contracts
+       only; its native startup (Native/) takes them from the os.net app it runs in (§4.3). Named system-settings: the
+       name settings is Blazor Native's sample's on the disk. -->
+  <PropertyGroup>
+    <AssemblyName>system-settings</AssemblyName>
+    <RootNamespace>SystemSettings</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseOsNetApi>true</UseOsNetApi>
+    <CompressionEnabled>false</CompressionEnabled>
+    <OsNetImage>DiskAspNetApp</OsNetImage>
+    <OsNetAppTitle>Settings</OsNetAppTitle>
+    <OsNetAppIcon>wwwroot/system-settings.svg</OsNetAppIcon>
+    <OsNetAppView>true</OsNetAppView>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="BlazorNative.Components" />
+  </ItemGroup>
+</Project>

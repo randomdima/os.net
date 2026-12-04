@@ -1,0 +1,80 @@
+@page "/system"
+@inherits Ticking
+@inject ISystemInformation Information
+
+<div class="info">
+    <section class="card hardware">
+        <h2>Hardware</h2>
+        <dl>
+            <div><dt>Processor</dt><dd class="cpu-model">@info.Processor?.Model</dd></div>
+            @if (info.Processor is { } cpu)
+            {
+                <div><dt>CPUs</dt><dd>@cpu.Processors, @cpu.Vendor family @cpu.Family model @cpu.ModelNumber stepping @cpu.Stepping, JIT code for @cpu.InstructionSet</dd></div>
+            }
+            <div><dt>Memory</dt><dd>@Format.Bytes(info.MemoryBytes)</dd></div>
+            @foreach (GpuInformation gpu in info.Gpus ?? [])
+            {
+                <div><dt>GPU @gpu.Address</dt><dd>@Format.Hex(gpu.VendorId, 4):@Format.Hex(gpu.DeviceId, 4), @(gpu.Driver ?? "no driver")</dd></div>
+            }
+            <div><dt>Vulkan</dt><dd>@(info.VulkanBackend ?? "none")</dd></div>
+            <div><dt>Display</dt><dd class="display">@Display(info.Display)</dd></div>
+            <div><dt>Network</dt><dd class="network">@Network(info.Network)</dd></div>
+        </dl>
+    </section>
+    <section class="card software">
+        <h2>Software</h2>
+        <dl>
+            <div><dt>System</dt><dd>@info.OperatingSystem</dd></div>
+            <div><dt>Runtime</dt><dd class="runtime">@info.RuntimeVersion</dd></div>
+            <div><dt>Image build</dt><dd>@(info.ImageBuild ?? "not stamped")</dd></div>
+            <div><dt>Built from</dt><dd>@(info.ImageSource ?? "not stamped")</dd></div>
+            <div><dt>Boot</dt><dd class="boot">@info.BootId@(info.ReloadBoot > 0 ? $", reload {info.ReloadBoot}" : "")</dd></div>
+            <div><dt>Uptime</dt><dd class="uptime">@Format.Duration(uptime)</dd></div>
+        </dl>
+    </section>
+    <section class="card pci">
+        <h2>PCI devices</h2>
+        <div class="table">
+            <div class="row head"><span class="address">Address</span><span class="ids">Vendor:device</span><span class="kind">Kind</span><span class="driver">Driver</span></div>
+            @foreach (PciDeviceInformation device in info.PciDevices ?? [])
+            {
+                <div class="row" @key="device.Address">
+                    <span class="address">@device.Address</span>
+                    <span class="ids">@Format.Hex(device.VendorId, 4):@Format.Hex(device.DeviceId, 4)</span>
+                    <span class="kind">@device.Kind</span>
+                    <span class="driver">@(device.Driver is { } driver ? $"{driver}{(device.Name != null ? $" ({device.Name})" : "")}" : "–")</span>
+                </div>
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    private SystemInformation info;
+    private long uptime;
+
+    /// <summary>Read when shown: these facts change only at a hot-plug, a mode change or a lease (ISystemInformation).</summary>
+    protected override void OnInitialized()
+    {
+        info = Information.Read();
+        uptime = info.UptimeNanoseconds;
+        base.OnInitialized();
+    }
+
+    protected override void OnTick() => uptime = Feed.Newest?.UptimeNanoseconds ?? uptime;
+
+    private static string Display(DisplayInformation display)
+    {
+        if (display == null)
+            return "none";
+        string mode = Format.Invariant($"{display.Width} × {display.Height} at {display.RefreshMillihertz / 1000.0:0.##} Hz");
+        return display.Identity is { } id
+            ? Format.Invariant($"{id.Name}, {mode} ({id.WidthMillimetres} × {id.HeightMillimetres} mm, native {id.NativeWidth} × {id.NativeHeight})")
+            : mode;
+    }
+
+    private static string Network(NetworkInformation network)
+        => network == null ? "loopback only"
+           : $"{network.Driver} {network.MacAddress}, {network.Address ?? "no address yet"}"
+             + (network.Address != null ? $" mask {network.SubnetMask}, gateway {network.Gateway}, DNS {network.DnsServer}" : "");
+}

@@ -1,0 +1,35 @@
+@page "/"
+@inherits Ticking
+
+<Chart Name="cpu" Label="CPU" Now="@Format.Percent(cpuNow)" Values="cpu" />
+<Chart Name="memory" Label="Memory" Now="@memoryNow" Values="memory" />
+@if (Feed.Newest is { } newest)
+{
+    <dl class="figures">
+        <div><dt>Processors</dt><dd>@newest.Processors</dd></div>
+        <div><dt>Uptime</dt><dd class="uptime">@Format.Duration(newest.UptimeNanoseconds)</dd></div>
+        <div><dt>Memory free</dt><dd>@Format.Bytes(newest.MemoryFreeBytes)</dd></div>
+        <div><dt>Managed heap</dt><dd>@Format.Bytes(newest.HeapBytes)</dd></div>
+        <div><dt>Collections</dt><dd>@newest.Collections</dd></div>
+        <div><dt>Context switches</dt><dd>@newest.ContextSwitches</dd></div>
+    </dl>
+}
+else
+{
+    <p class="empty">No samples yet: the host takes one a second.</p>
+}
+
+@code {
+    private IReadOnlyList<double> cpu = [], memory = [];
+    private double? cpuNow;
+    private string memoryNow = "";
+
+    protected override void OnTick()
+    {
+        IReadOnlyList<SystemStatus> samples = Feed.Samples;
+        cpu = Charts.Cpu(samples);
+        memory = Charts.Memory(samples);
+        cpuNow = samples.Count >= 2 ? Charts.CpuPercent(samples[^2], samples[^1]) : null;
+        memoryNow = Feed.Newest is { } newest ? $"{Format.Bytes(newest.MemoryBytes - newest.MemoryFreeBytes)} of {Format.Bytes(newest.MemoryBytes)}" : "";
+    }
+}

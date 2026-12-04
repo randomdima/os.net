@@ -1,0 +1,61 @@
+@* A setting typed in (an address, a port): applied by Enter or Apply, which the store refuses for a value the key does not take. *@
+@inject ISettingsStore Store
+
+<div class="setting" data-key="@Key">
+    <div class="what">
+        <span class="label">@Label</span>
+        <span class="source">@(isSet ? "set" : "default")</span>
+    </div>
+    <div class="choices">
+        <input class="field" value="@draft" @oninput="e => draft = (string)e.Value ?? string.Empty" @onkeydown="Key_" />
+        <button class="apply" @onclick="Apply">Apply</button>
+        @if (isSet)
+        {
+            <button class="reset" @onclick="Reset">Reset</button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Key { get; set; }
+
+    [Parameter, EditorRequired] public string Label { get; set; }
+
+    /// <summary>The store's version when the page rendered: a change renders the row afresh.</summary>
+    [Parameter] public long Version { get; set; }
+
+    [Parameter] public EventCallback<string> OnResult { get; set; }
+
+    private string current, draft = "";
+    private bool isSet;
+
+    /// <summary>The store's value at each render; a draft the user is typing stays until applied.</summary>
+    protected override void OnParametersSet()
+    {
+        Setting setting = Store.List().FirstOrDefault(s => s.Key == Key);
+        string value = setting?.Value ?? Store.Get(Key);
+        if (draft.Length == 0 || draft == current)
+            draft = value ?? "";
+        (current, isSet) = (value, setting?.IsSet ?? false);
+    }
+
+    private Task Key_(KeyboardEventArgs e) => e.Key == "Enter" ? Apply() : Task.CompletedTask;
+
+    private Task Apply()
+    {
+        string value = draft.Trim();
+        bool done = Store.Set(Key, value);
+        if (done)
+            draft = Store.Get(Key) ?? value;
+        OnParametersSet();
+        return OnResult.InvokeAsync(done ? $"{Key} set to {Store.Get(Key)}" : $"{Key}: {value} refused");
+    }
+
+    private Task Reset()
+    {
+        Store.Reset(Key);
+        draft = "";
+        OnParametersSet();
+        return OnResult.InvokeAsync($"{Key} back to its default, {current}");
+    }
+}

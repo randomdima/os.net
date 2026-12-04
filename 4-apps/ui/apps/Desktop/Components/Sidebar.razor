@@ -32,17 +32,17 @@ else
             <div class="value">@readings.Clock</div>
             <div class="detail">@readings.Date · @readings.Zone</div>
         </section>
-        <section class="widget cpu">
+        <section class="widget cpu link" tabindex="0" title="@Hint("cpu")" @onclick='() => Open("cpu")' @onkeydown='e => Key(e, "cpu")'>
             <div class="label">CPU</div>
             <div class="value">@readings.CpuPercent.ToString("F0")%</div>
             <div class="bar"><div class="fill" style="@Fill(readings.CpuPercent)"></div></div>
         </section>
-        <section class="widget memory">
+        <section class="widget memory link" tabindex="0" title="@Hint("memory")" @onclick='() => Open("memory")' @onkeydown='e => Key(e, "memory")'>
             <div class="label">Memory</div>
             <div class="value">@(readings.MemoryUsedBytes >> 20) of @(readings.MemoryBytes >> 20) MiB</div>
             <div class="bar"><div class="fill" style="@Fill(readings.MemoryPercent)"></div></div>
         </section>
-        <section class="widget apps">
+        <section class="widget apps link" tabindex="0" title="@Hint("apps")" @onclick='() => Open("apps")' @onkeydown='e => Key(e, "apps")'>
             <div class="label">Running apps</div>
             <div class="value">@readings.AppsRunning</div>
             @if (readings.Newest.Count > 0)
@@ -50,7 +50,7 @@ else
                 <div class="detail">@string.Join(", ", readings.Newest)</div>
             }
         </section>
-        <section class="widget network">
+        <section class="widget network link" tabindex="0" title="@Hint("network")" @onclick='() => Open("network")' @onkeydown='e => Key(e, "network")'>
             <div class="label">Network</div>
             <div class="value">@(readings.NetworkUp ? readings.NetworkAddress : "offline")</div>
         </section>
@@ -66,6 +66,9 @@ else
 
     [Parameter] public EventCallback<DesktopTab> OnActivate { get; set; }
 
+    /// <summary>A widget was activated (a click, Enter or Space): what it opens (<see cref="WidgetLink"/>).</summary>
+    [Parameter] public EventCallback<WidgetLink> OnOpen { get; set; }
+
     private WidgetReadings readings;
 
     protected override void OnInitialized()
@@ -80,6 +83,12 @@ else
         readings = Status.Current;
         StateHasChanged();
     });
+
+    private Task Open(string widget) => WidgetLink.Of(widget) is { } link ? OnOpen.InvokeAsync(link) : Task.CompletedTask;
+
+    private Task Key(KeyboardEventArgs e, string widget) => e.Key is "Enter" or " " ? Open(widget) : Task.CompletedTask;
+
+    private static string Hint(string widget) => WidgetLink.Of(widget) is { } link ? "Open System Monitor" + (link.Path.Length > 0 ? " at " + link.Path : "") : null;
 
     /// <summary>A bar's fill as a scale, which repaints without layout.</summary>
     private static string Fill(double percent)
