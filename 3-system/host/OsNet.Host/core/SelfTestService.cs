@@ -48,6 +48,7 @@ namespace OsNet.Host
             await Check("host.system_information", SystemInformationRead);
             await Check("host.app_metrics", AppMetricsCharged);
             await Check("host.status_history", StatusHistoryKept);
+            await Check("host.settings_store", SettingsStoreKept);
             await Check("host.isolated_uses_service", IsolatedUsesService);
             await Check("host.isolated_contained", IsolatedContained);
             if (Gpu != null)

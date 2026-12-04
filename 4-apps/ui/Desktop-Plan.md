@@ -167,7 +167,7 @@ The desktop and the apps are portable .NET above the platform layer (OS-Plan §3
 
 ### 4.6 Configuration
 
-- **One setting chooses the mode** (local, mirror, web; both remote ones together is allowed), with the address and port for each. Mirror mode is the desktop's to apply; web mode is whether the web desktop service runs. Image definitions give the default, as they give the display scale ("images are definitions"); the Settings app changes it. Whether a change applies live or at the desktop's next start is decided in DT7.
+- **One setting chooses the mode** (local, mirror, web; both remote ones together is allowed), with the address and port for each. They are the settings store's `remote.*` keys (DT6, §9). Mirror mode is the desktop's to apply; web mode is whether the web desktop service runs. Image definitions give the default, as they give the display scale ("images are definitions"); the Settings app changes it. Whether a change applies live or at the desktop's next start is decided in DT7.
 - **The mode is visible:** the desktop's sidebar shows it and the number of viewers whenever a remote mode is on.
 
 ### 4.7 Where code goes
@@ -291,3 +291,20 @@ Three app-facing contracts in `OsNet.Abstractions`, plain values, nothing kept p
 - `ISystemStatusHistory`: §8's history question, decided for a host history: `ISystemStatus` sampled once a second from boot, the newest 300 kept, read after a given uptime, with version and wait.
 
 Proof in `dotnet build -t:Kernel` (QEMU, KVM, 4 CPUs): `host.system_information` (CPUID's names, the PCI list with `virtio-blk disk0` as a storage controller, `virtio-net` with its lease, `.NET 11.0.0`, the image's build and the boot ID equal to `ISystemStatus`'s); `host.app_metrics`: `busy 300 2 16 5` (3-system/host/tests/apps/Busy) spins 300 ms and allocates 16 MiB on each of two threads of its own, then on a pool worker; while it holds, it is charged 1 live and 2 exited threads, 602 ms of CPU and 32,827 KiB (its two threads' 32 MiB and 59 KiB of its own), while the system's share took the pool's 300 ms and 16 MiB; `host.status_history` (samples a second apart, oldest first, a waiter woken). Unit tests (`SystemMonitoringTests`): CPUID's text and signature, PCI kinds, the history ring. The cost: a switch adds a subtraction and two stores; the history one status sample a second. Not yet seen on the device.
+
+### DT6, the settings store (2026-12-04; partial: the Settings app and the display's mode wait for DT3's views; the desktop and its views following `desktop.theme` is the desktop's next change)
+
+`ISettingsStore` in `OsNet.Abstractions` (OS-Plan D80): named text values with `Get`, `List` (each key's value, default and whether it is set), `Set`, `Reset`, and version and wait; no callbacks, so an HTTP client can implement it in the web mode. The host keeps it (`SettingsStore`, `SettingsService`): a value set is written to `/disk/config/settings.conf` (`KEY=VALUE` lines, rewritten whole through a `.new` file and a rename) and read back at boot by a hosted service that starts after the disk is mounted; a value not set is the image's `config` under the same name, else a built-in default; an app's own keys are its name's (`calculator.mode`). The documented keys (`SettingKeys`) and their values:
+
+| Key | Values | Built-in default |
+|---|---|---|
+| `display.scale` | `auto`, 100–400 in steps of 25 (stored without `%`) | `200` (D73) |
+| `input.layout` | a layout in `/system` (`us`, `de`) | `us` |
+| `desktop.theme` | `dark`, `light` | `dark` |
+| `remote.mode` | `local`, `mirror`, `web`, `mirror+web` | `local` |
+| `remote.mirror.address`, `remote.web.address` | a dotted IPv4 address; `0.0.0.0` for every interface | `0.0.0.0` |
+| `remote.mirror.port`, `remote.web.port` | 1–65535 | `8082`, `8083` (beside the admin service's 8081; DT7 may move them) |
+
+Scale and layout keep their typed contracts: the store applies `display.scale` to `IDisplaySettings` and `input.layout` to `IInput` when either is set or loaded, and `IDisplaySettings.SetScale` and `IInput.SetLayout` (the shell's `display scale`, `input layout`) set the key back, so every way of changing them persists; a reset applies the default. Whether a `remote.*` change applies live is DT7's. The shell's `settings`, `settings set KEY VALUE` and `settings reset KEY` drive it.
+
+Proof: `host.settings_store` in `dotnet build -t:Kernel` (the test image's `display.scale=100` as the default, a set value in the file and a waiter woken, refused values, scale and layout applied both ways, a store made afresh over the file reading it back, resets restoring the defaults and emptying the file) and `SettingsStoreTests` on stock .NET. Across a reboot in the guest: two `system-test` boots of the system image on one copy of the data disk with `--keep-disk-writes`. The first set `desktop.theme light`, `display.scale 150%` and `input.layout de` (and was refused `remote.mode teleport`), and the file held the three lines. The second logged `settings: 3 read from /disk/config/settings.conf` and `display: scale 150 %` over the image's `display.scale=100`, and `settings`, `display` and `input` showed the three values set, with layout `de`.

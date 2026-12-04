@@ -8,8 +8,9 @@ namespace OsNet.Host
 {
     /// <summary>
     /// <see cref="IDisplaySettings"/>: the display's scale, from configuration (<c>Display:Scale</c>: <c>auto</c> or a
-    /// percentage; <see cref="IDisplaySettings.DefaultPercent"/> without one) until the shell or the system UI sets it.
-    /// Kept for the boot; the system UI saves its own choice and applies it when it starts, as it does the keyboard layout.
+    /// percentage; <see cref="IDisplaySettings.DefaultPercent"/> without one) until the settings store, the shell or an app
+    /// sets it. The settings store keeps it (<c>display.scale</c>): it applies a persisted value once the disk is mounted,
+    /// and persists each change through <see cref="ScaleSet"/>.
     /// </summary>
     internal sealed class DisplaySettingsService : IDisplaySettings
     {
@@ -33,6 +34,9 @@ namespace OsNet.Host
         }
 
         public int ScalePercent => Volatile.Read(ref _percent);
+
+        /// <summary>The host's: called after each change, outside the lock, with the new scale (the settings store's bridge).</summary>
+        public Action<int> ScaleSet { get; set; }
 
         public long Version => Interlocked.Read(ref _version);
 
@@ -98,6 +102,7 @@ namespace OsNet.Host
             }
             _log($"display: scale {Describe(percent)}");
             previous.TrySetResult();
+            ScaleSet?.Invoke(percent);
             return true;
         }
 

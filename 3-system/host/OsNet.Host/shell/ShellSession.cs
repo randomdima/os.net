@@ -18,7 +18,7 @@ namespace OsNet.Host
     /// (<see cref="IShell"/>, System-UI-Plan.md U5.1) captures the output of the apps it runs into its writer.
     /// </summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        SystemInformationService information, IAppMetrics metrics, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input,
+        SystemInformationService information, IAppMetrics metrics, SettingsStore settings, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input,
         InputDevices inputDevices, VirtualHid virtualHid, ISystemStatus status, ReloadParticipants reload, TextReader reader = null, TextWriter writer = null)
     {
         public const string Prompt = "os.net> ";
@@ -74,6 +74,8 @@ namespace OsNet.Host
                     _output.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
                     _output.WriteLine("  profile S   sample every CPU from now (S=start), or report the samples to the nucleus log (S=report)");
                     _output.WriteLine("  config [S]  the host's configuration (section S), e.g. from the kernel command line");
+                    _output.WriteLine("  settings    the settings store: each key's value, its default and whether it is set (persisted)");
+                    _output.WriteLine("  settings set KEY VALUE | reset KEY   change a setting, or forget it for its default");
                     _output.WriteLine("  devices     PCI functions and the drivers bound to them");
                     GpuCommands.Help(_output);
                     GpuCommands.DisplayHelp(_output);
@@ -164,6 +166,9 @@ namespace OsNet.Host
                     return true;
                 case "config":
                     ShowConfiguration(argument);
+                    return true;
+                case "settings":
+                    Settings(argument);
                     return true;
                 case "devices":
                     foreach (PciDeviceInformation device in information.PciDevices())
@@ -493,6 +498,30 @@ namespace OsNet.Host
                 _output.WriteLine($"  {name} is an alias for {canonicalName}");
             foreach (uint address in addresses)
                 _output.WriteLine($"  {canonicalName} has address {IPv4.Format(address)}");
+        }
+
+        /// <summary>The settings store (Desktop-Plan.md DT6): list, <c>set KEY VALUE</c>, <c>reset KEY</c>.</summary>
+        private void Settings(string argument)
+        {
+            string[] words = argument.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            if (words is ["set", var key, var value])
+            {
+                _output.WriteLine(settings.Set(key, value) ? $"settings: {key}={settings.Get(key)}"
+                    : SettingsStore.IsKey(key) ? $"settings: {key} does not take {value}" : $"settings: not a key: {key}");
+                return;
+            }
+            if (words is ["reset", var reset])
+            {
+                _output.WriteLine(settings.Reset(reset) ? $"settings: {reset}={settings.Get(reset) ?? "(none)"}, its default" : $"settings: not a key: {reset}");
+                return;
+            }
+            if (words.Length != 0)
+            {
+                _output.WriteLine("usage: settings [set KEY VALUE | reset KEY]");
+                return;
+            }
+            foreach (Setting setting in settings.List())
+                _output.WriteLine($"  {setting.Key} = {setting.Value}{(setting.IsSet ? " (set" + (setting.Default != null ? $"; default {setting.Default})" : ")") : " (default)")}");
         }
 
         private void ShowConfiguration(string section)

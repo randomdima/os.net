@@ -92,6 +92,10 @@ namespace OsNet.Host
             builder.Services.AddSingleton<IReloadParticipant>(services => services.GetRequiredService<AmdGpuService>());
             builder.Services.AddSingleton<ReloadParticipants>();
             builder.Services.AddHostedService<StorageService>();
+            builder.Services.AddSingleton(_ => new SettingsStore(SettingsStore.SystemRules(OsNet.Drivers.Input.KeyboardLayout.Available),
+                key => builder.Configuration[key.Replace('.', ':')], SettingsStore.DefaultPath, line => Nucleus.Log(line + "\n")));
+            builder.Services.AddSingleton<OsNet.Apps.ISettingsStore>(services => services.GetRequiredService<SettingsStore>());
+            builder.Services.AddHostedService<SettingsService>();      // after the disk is mounted
             builder.Services.AddHostedService<CodeCacheService>();
             builder.Services.AddHostedService<NetworkService>();
             builder.Services.AddHostedService<NetworkSupervisor>();

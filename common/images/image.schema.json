@@ -70,7 +70,7 @@
   "$defs": {
     "config": {
       "type": ["object", "null"],
-      "description": "The kernel command line: each key a name the nucleus or the host reads (the host as configuration, Apps.Start for Apps:Start); nested objects join names with '.'. true writes the bare name, false and null leave it out, a list joins with ','. Each name is written once, in order.",
+      "description": "The kernel command line: each key a name the nucleus or the host reads (the host as configuration, Apps.Start for Apps:Start), and the defaults of the system's settings under their names (display.scale, input.layout, desktop.theme, remote.mode, ...: ISettingsStore); nested objects join names with '.'. true writes the bare name, false and null leave it out, a list joins with ','. Each name is written once, in order.",
       "additionalProperties": { "$ref": "#/$defs/value" }
     },
     "value": {

@@ -14,6 +14,7 @@
     <Compile Include="../../host/OsNet.Host/graphics/DisplaySettingsService.cs" Link="Host/DisplaySettingsService.cs" />
     <Compile Include="../../host/OsNet.Host/core/SystemFacts.cs" Link="Host/SystemFacts.cs" />
     <Compile Include="../../host/OsNet.Host/core/StatusHistory.cs" Link="Host/StatusHistory.cs" />
+    <Compile Include="../../host/OsNet.Host/core/SettingsStore.cs" Link="Host/SettingsStore.cs" />
   </ItemGroup>
 
   <ItemGroup>

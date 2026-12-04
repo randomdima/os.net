@@ -86,17 +86,24 @@ namespace OsNet.Host
             }
         }
 
+        /// <summary>The host's: called after each switch to another layout, with its name (the settings store's bridge, <c>input.layout</c>).</summary>
+        public Action<string> LayoutSet { get; set; }
+
         /// <summary>Switches the layout keys type through; false when there is no layout of that name.</summary>
         public bool SetLayout(string name)
         {
             KeyboardLayout layout = KeyboardLayout.Load(name);
             if (layout == null)
                 return false;
+            bool changed;
             lock (_lock)
             {
+                changed = _layout.Name != layout.Name;
                 _layout = layout;
                 _dead = 0;
             }
+            if (changed)
+                LayoutSet?.Invoke(layout.Name);
             return true;
         }
 

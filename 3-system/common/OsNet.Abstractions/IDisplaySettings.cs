@@ -6,7 +6,9 @@ namespace OsNet.Devices
     /// <summary>
     /// The display's scale, the system's setting every UI follows (as Windows' 150 %): CSS px are this many percent of
     /// the display's px. Set from configuration at boot (<c>Display:Scale</c>, <c>display.scale=150</c> on the kernel command
-    /// line), by the shell's <c>display scale</c> and by the system UI's settings.
+    /// line), by the shell's <c>display scale</c> and by the system UI's settings. The settings store keeps it as
+    /// <c>display.scale</c> (<c>OsNet.Apps.ISettingsStore</c>): a value set there is applied here, and one set here is
+    /// persisted there.
     /// </summary>
     /// <remarks>
     /// <see cref="Auto"/> leaves the ratio to the UI engine's own rule over the display's size and resolution

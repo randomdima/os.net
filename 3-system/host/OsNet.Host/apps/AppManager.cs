@@ -235,6 +235,7 @@ namespace OsNet.Host.Apps
             services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemInformation>());
             services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemStatusHistory>());
             services.AddSingleton(_ => _hostServices.GetRequiredService<IAppMetrics>());
+            services.AddSingleton(_ => _hostServices.GetRequiredService<ISettingsStore>());
             return services;
         }
 
